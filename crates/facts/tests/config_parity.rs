@@ -63,8 +63,11 @@ fn repo_mcview_toml_matches_python_load() {
     );
     assert!(cfg.excluded_patterns.is_empty());
 
-    let expected_ignored: BTreeSet<String> =
+    let mut expected_ignored: BTreeSet<String> =
         DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
+    // `[exclude] dirs = ["crates"]` in the repo toml (retorno 1 de T-RUST-09):
+    // no Python helper inside a crate enters the oracle inventory.
+    expected_ignored.insert("crates".to_owned());
     assert_eq!(cfg.ignored_dirs, expected_ignored);
 
     let expected_modules: BTreeMap<String, Vec<String>> = [

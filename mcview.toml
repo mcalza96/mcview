@@ -27,3 +27,6 @@ test      = ["selfcheck/"]
 mcview     = "mcview.py"
 gate       = "gate.py"
 mcp_server = "mcp_server.py"
+
+[exclude]
+dirs = ["crates"]

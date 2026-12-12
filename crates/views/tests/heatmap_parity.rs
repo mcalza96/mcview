@@ -161,18 +161,18 @@ fn oracle() -> HeatmapOracle {
 #[test]
 fn golden_graph_counts_match_the_dump() {
     let g = graph();
-    assert_eq!(g.symbols.len(), 364, "symbols");
-    assert_eq!(g.edges.len(), 364, "edges keys");
-    assert_eq!(g.strong_edges.len(), 364, "strong_edges keys");
-    assert_eq!(g.weights.len(), 1597, "weights");
-    assert_eq!(g.call_order.len(), 364, "call_order keys");
-    assert_eq!(g.branches.len(), 2718, "branches");
+    assert_eq!(g.symbols.len(), 365, "symbols");
+    assert_eq!(g.edges.len(), 365, "edges keys");
+    assert_eq!(g.strong_edges.len(), 365, "strong_edges keys");
+    assert_eq!(g.weights.len(), 1599, "weights");
+    assert_eq!(g.call_order.len(), 365, "call_order keys");
+    assert_eq!(g.branches.len(), 2734, "branches");
     assert_eq!(g.module_refs.len(), 30, "module_refs");
     assert_eq!(g.strong_module_refs.len(), 19, "strong_module_refs");
-    assert_eq!(g.roots.len(), 66, "roots");
+    assert_eq!(g.roots.len(), 67, "roots");
     assert_eq!(g.product_roots.len(), 18, "product_roots");
     assert_eq!(g.reasons.len(), 1, "reasons keys");
-    assert_eq!(g.reasons["root_module"], 66, "roots by root_module");
+    assert_eq!(g.reasons["root_module"], 67, "roots by root_module");
     assert_eq!(g.roots_by_reason.len(), 1, "roots_by_reason keys");
     assert_eq!(g.pagerank.len(), 316, "pagerank ranking size (product only)");
 
@@ -182,7 +182,7 @@ fn golden_graph_counts_match_the_dump() {
         BTreeMap::from([
             ("ALIVE_BY_NESTING", 27),
             ("ALIVE_NOT_PRODUCT", 2),
-            ("ALIVE_PRODUCT", 183),
+            ("ALIVE_PRODUCT", 184),
             ("ALIVE_PRODUCT_WEAK", 178),
             ("DEAD_CANDIDATE", 1),
         ]),

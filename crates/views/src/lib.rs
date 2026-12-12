@@ -14,6 +14,7 @@
 pub mod atlas;
 pub mod blueprint;
 pub mod canvas;
+pub mod communities;
 pub mod config;
 pub mod consumption;
 pub mod diff;
@@ -24,7 +25,9 @@ pub mod heatmap;
 pub mod journey;
 pub mod orient;
 pub mod seams;
+pub mod sequence;
 pub mod tokens;
+pub mod views;
 
 pub use atlas::{
     build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
@@ -68,4 +71,12 @@ pub use seams::{
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
 };
+// `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.
+pub use sequence::{
+    collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all, report,
+    report_reach, signature, trace, trace_with, ReachLine, ReachOutcome, ReachResult,
+    ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
+    TOPE_POR_NIVEL,
+};
 pub use tokens::{css_vars, DARK, LIGHT, STATUS, TONES};
+pub use views::CsrMatrix;

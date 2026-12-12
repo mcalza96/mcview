@@ -7,8 +7,9 @@
 //! through it. Adding a language is one new entry plus its extractor
 //! function — it touches neither the facts contract nor the dispatch hook
 //! nor any other extractor. This crate ships the Python entry
-//! (tree-sitter-python) and the TypeScript entry
-//! (tree-sitter-typescript); other lanes add theirs as further rows.
+//! (tree-sitter-python), the TypeScript entry (tree-sitter-typescript)
+//! and the Rust entry (tree-sitter-rust); other lanes add theirs as
+//! further rows.
 //!
 //! Dispatch contract: an unregistered extension returns `None`; a registered
 //! file that does not parse yields empty facts (the oracle's `None` facts),
@@ -25,10 +26,12 @@ use std::path::Path;
 pub mod builtins;
 pub mod py_ast;
 pub mod python_extract;
+pub mod rust_extract;
 pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use python_extract::extract_python;
+pub use rust_extract::extract_rust;
 pub use typescript::extract_typescript;
 
 /// One language entry in the registry table. Extensions carry their dot
@@ -49,6 +52,9 @@ pub const PYTHON_EXTENSIONS: &[&str] = &[".py"];
 /// Extensions of the TypeScript row, mirroring `extraction/ts.py:EXTENSIONS`.
 pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
 
+/// Extensions of the Rust row.
+pub const RUST_EXTENSIONS: &[&str] = &[".rs"];
+
 fn extract_python_entry(src: &str) -> Option<FileFacts> {
     // The Python extractor already maps an unparseable file to empty
     // facts; the registry hook only ever sees that `Some`.
@@ -67,6 +73,11 @@ pub const LANGUAGES: &[LanguageEntry] = &[
         id: "typescript",
         extensions: TYPESCRIPT_EXTENSIONS,
         extract: extract_typescript,
+    },
+    LanguageEntry {
+        id: "rust",
+        extensions: RUST_EXTENSIONS,
+        extract: extract_rust,
     },
 ];
 

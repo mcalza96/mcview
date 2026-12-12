@@ -26,103 +26,120 @@
         "fuerza": 1.0,
         "lexico": true,
         "line": 1,
-        "name": "Greeter"
+        "name": "Greeter",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 1,
-        "name": "helper"
+        "name": "helper",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 3,
-        "name": "seed"
+        "name": "seed",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 4,
-        "name": "greeter"
+        "name": "greeter",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 4,
-        "name": "Greeter"
+        "name": "Greeter",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 5,
-        "name": "label"
+        "name": "label",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 5,
-        "name": "greeter"
+        "name": "greeter",
+        "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 5,
-        "name": "greet"
+        "name": "greet",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 6,
-        "name": "helper"
+        "name": "helper",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 6,
-        "name": "seed"
+        "name": "seed",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 6,
-        "name": "label"
+        "name": "label",
+        "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 6,
-        "name": "text"
+        "name": "text",
+        "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 6,
-        "name": "length"
+        "name": "length",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 9,
-        "name": "doubled"
+        "name": "doubled",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 9,
-        "name": "value"
+        "name": "value",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 9,
-        "name": "helper"
+        "name": "helper",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 9,
-        "name": "value"
+        "name": "value",
+        "path": ""
       }
     ],
     "symbols": [
@@ -130,12 +147,14 @@
         "end": 9,
         "kind": "function",
         "line": 9,
+        "module": "",
         "name": "doubled"
       },
       {
         "end": 7,
         "kind": "function",
         "line": 3,
+        "module": "",
         "name": "run"
       }
     ]
@@ -158,49 +177,57 @@
         "fuerza": 0.25,
         "lexico": false,
         "line": 2,
-        "name": "text"
+        "name": "text",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 5,
-        "name": "value"
+        "name": "value",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 6,
-        "name": "value"
+        "name": "value",
+        "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 10,
-        "name": "greet"
+        "name": "greet",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 10,
-        "name": "name"
+        "name": "name",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 10,
-        "name": "Label"
+        "name": "Label",
+        "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 11,
-        "name": "text"
+        "name": "text",
+        "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 11,
-        "name": "name"
+        "name": "name",
+        "path": ""
       }
     ],
     "symbols": [
@@ -208,18 +235,21 @@
         "end": 3,
         "kind": "type",
         "line": 1,
+        "module": "",
         "name": "Label"
       },
       {
         "end": 7,
         "kind": "function",
         "line": 5,
+        "module": "",
         "name": "helper"
       },
       {
         "end": 13,
         "kind": "class",
         "line": 9,
+        "module": "",
         "name": "Greeter"
       }
     ]

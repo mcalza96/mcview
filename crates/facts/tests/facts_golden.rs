@@ -98,6 +98,8 @@ fn repo_facts_golden_round_trips_without_loss() {
             kind: "function".to_owned(),
             line: 87,
             end: 183,
+            // T-RUST-04Q: only the Rust row resolves modules.
+            module: String::new(),
         }
     );
 
@@ -126,18 +128,24 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
                 kind: "type".to_owned(),
                 line: 1,
                 end: 3,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
             SymbolFact {
                 name: "helper".to_owned(),
                 kind: "function".to_owned(),
                 line: 5,
                 end: 7,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
             SymbolFact {
                 name: "Greeter".to_owned(),
                 kind: "class".to_owned(),
                 line: 9,
                 end: 13,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
         ]
     );
@@ -147,6 +155,8 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
             name: "Label".to_owned(),
             fuerza: 1.0,
             lexico: true,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         }),
         "type annotation site for Label"
     );
@@ -156,6 +166,8 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
             name: "greet".to_owned(),
             fuerza: 0.25,
             lexico: false,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         }),
         "attribute site for greet (method definition)"
     );
@@ -172,6 +184,8 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
             name: "greet".to_owned(),
             fuerza: 0.25,
             lexico: false,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         }),
         "attribute site greeter.greet"
     );
@@ -181,6 +195,8 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
             name: "helper".to_owned(),
             fuerza: 1.0,
             lexico: true,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         }),
         "lexical site helper(...) in run"
     );

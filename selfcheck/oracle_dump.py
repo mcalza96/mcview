@@ -52,7 +52,7 @@ def _facts_json(facts) -> dict:
     """
     return {
         "symbols": [
-            {"name": name, "kind": kind, "line": line, "end": end}
+            {"name": name, "kind": kind, "line": line, "end": end, "module": ""}
             for name, kind, line, end in facts.symbols
         ],
         "locales": [
@@ -65,7 +65,7 @@ def _facts_json(facts) -> dict:
             for line, mark in sorted(facts.branches.items())
         ],
         "ref_sites": [
-            {"line": line, "name": name, "fuerza": fuerza, "lexico": lexico}
+            {"line": line, "name": name, "fuerza": fuerza, "lexico": lexico, "path": ""}
             for line, name, fuerza, lexico in facts.ref_sites
         ],
         "decorators": [
@@ -169,6 +169,7 @@ def _ts_ref_sites(project, root) -> list[dict]:
             "name": _ts._text(node),
             "fuerza": fuerza,
             "lexico": lexico,
+            "path": "",
         })
 
     for n in _ts._walk(root):
@@ -219,7 +220,7 @@ def _ts_exports(factory):
     facts: dict[str, dict] = {}
     for rel in sorted(project._ts_roots):
         symbols = [
-            {"name": s.name, "kind": s.kind, "line": s.line, "end": s.end}
+            {"name": s.name, "kind": s.kind, "line": s.line, "end": s.end, "module": ""}
             for s in project.by_file.get(rel, [])
         ]
         locales = [

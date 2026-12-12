@@ -15,6 +15,8 @@ pub mod atlas;
 pub mod blueprint;
 pub mod config;
 pub mod consumption;
+pub mod diff;
+pub mod duplicates;
 pub mod graph;
 pub mod heatmap;
 pub mod orient;
@@ -31,6 +33,15 @@ pub use blueprint::{
 };
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
+pub use diff::{
+    compare, verdict, DiffConcentration, DiffReport, DupIntroducida, EsqueletoEntry, GramEntry,
+    HuerfanoNuevo, Snapshot, SnapshotSymbol, SymKey, Verdict,
+};
+// `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
+pub use duplicates::{
+    analyze, blake2b, blake2b_hex, ngrams, DuplicatesReport, SkeletonBlock, SkeletonEntry,
+    Type12Group, Type3Pair, N_GRAMA,
+};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,

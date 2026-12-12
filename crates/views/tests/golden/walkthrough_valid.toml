@@ -1,0 +1,41 @@
+title = "recorrido mínimo"
+subtitle = "cuatro cajas en dos carriles"
+
+[[lane]]
+id = "entrada"
+title = "por dónde se entra"
+
+[[lane]]
+id = "vistas"
+title = "las vistas"
+alternatives = true
+color = "#F0FDF4"
+
+[[stage]]
+lane = "entrada"
+title = "CLI"
+note = "cuarenta y ocho banderas y el despacho elige la vista"
+verify = "mcview.py"
+
+[[stage]]
+lane = "entrada"
+title = "servidor MCP"
+note = "once herramientas sobre stdio y el consumidor real es un agente que pide y recibe sin parar"
+measured = "0,13 s por turno con el árbol recién editado"
+verify = "mcp_server.py"
+
+[[stage]]
+lane = "vistas"
+title = "figuras"
+note = "SVG y mermaid propios sin CDN el archivo abre con doble clic en cinco años"
+verify = "render/walkthrough.py"
+
+[[stage]]
+lane = "vistas"
+title = "liveness"
+note = "alcanzabilidad desde raíces declaradas en grados de evidencia con cierre y contención"
+verify = "graph/index.py"
+
+[[cut]]
+after = "entrada"
+text = "ACÁ TERMINA LA ENTRADA — abajo solo se lee el grafo"

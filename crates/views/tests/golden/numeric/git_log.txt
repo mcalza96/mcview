@@ -1,3 +1,4 @@
+62da183dd191f474613794a7af1136475dc590e6
 42935a62d863bb72a889c83523bbee2e0c5f6387
 crates/facts/tests/golden/facts.json
 crates/facts/tests/golden/graph.json
@@ -13,6 +14,10 @@ selfcheck/rust_homonym/src/alfa.rs
 selfcheck/rust_homonym/src/beta.rs
 selfcheck/rust_homonym/src/lib.rs
 
+b7cebcd0ca4e0c7a4079ef4415bcc8a63dec1bcc
+crates/views/tests/golden/sequence.json
+
+3aa7fce929c8803794c0a741bb7ed5ac4af3849a
 951bea4577d3b92f4c473e6687daedcbea0e4d3a
 Cargo.lock
 crates/extract/Cargo.toml
@@ -28,9 +33,18 @@ selfcheck/rust_fixture/mcview.toml
 selfcheck/rust_fixture/src/lib.rs
 selfcheck/rust_fixture/src/red.rs
 
+fdfc2add6a1801bce3a55c5d844afeef45b33f15
+crates/views/tests/atlas_parity.rs
+crates/views/tests/golden/atlas.json
+crates/views/tests/golden/blueprint.json
+crates/views/tests/golden/orient.json
+crates/views/tests/golden/statuses.json
+crates/views/tests/heatmap_parity.rs
+
 aea19c63168591d9c3efab0cef2f5d3be5e8a52e
 168db15c1d951d6ca4b23b6c151676e883eca3ec
 de5986a2bf2b88e762ea96cc92bd7341546cb8b2
+0f13efd40eea59d71e5913935d1e4003294d150d
 dd9c7e02cafb51f010f973ca9a1432a7bde182df
 e5687fb724626485dda4ee634a30993d0ef40b3e
 88512ad7adba3c0260c6342693bb1ca30c855325
@@ -56,8 +70,12 @@ crates/extract/tests/rust_fixture/src/lib.rs
 crates/extract/tests/rust_fixture/src/util.rs
 
 056aa9934aa171e6950c83e4f0c0d7db120886f6
+3638e296d8091e3b5e536b12a107448fc2217711
+crates/views/tests/heatmap_parity.rs
+
 98f1376f2c44427638876fd9a54027334b448ae5
 cf08b437ef98bbabfa44c881baf46880c74fed63
+19f092aad35f272cae2031d123c49a29d7ce7b3a
 1a90394430229952eebf58d803fc01aa1c7f726f
 8ad673ca86851555ca89d48fa54f522f1480f7f4
 bfe9276c1071fc44fbbf788ed19b705b36b7aa76
@@ -150,6 +168,17 @@ crates/views/src/heatmap.rs
 crates/views/src/lib.rs
 crates/views/tests/golden/heatmap.json
 crates/views/tests/heatmap_parity.rs
+
+a93968d42989a1e8c6ad8433a8ce4262da9306fb
+crates/facts/tests/config_parity.rs
+mcview.toml
+
+d34d4648403d2a3789f8e00d220bbe363ac902f2
+2efad1dbbc6d44acd754bfda6612e8846d140538
+crates/facts/tests/golden/facts.json
+crates/facts/tests/golden/graph.json
+selfcheck/oracle_dump.py
+selfcheck/run_gate.py
 
 f9685e503ad3411fd4035ac20aaabb33a12bab3f
 Cargo.lock

@@ -5704,7 +5704,7 @@
   "provenance": {
     "command": "python3 crates/views/tests/gen_oracle_diff.py",
     "generator": "crates/views/tests/gen_oracle_diff.py",
-    "oracle_commit": "42935a62d863bb72a889c83523bbee2e0c5f6387",
+    "oracle_commit": "62da183dd191f474613794a7af1136475dc590e6",
     "python": "3.14.9"
   },
   "synthetic": {

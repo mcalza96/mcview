@@ -5,7 +5,7 @@
     "sources": "file texts read at generation time from repo files named by symbols; only docs_tokens (window + _PALABRA + _subtokens exactly as views.lexical_view) are versioned here",
     "git_log_command": "git -C <repo> log -400 --name-only --pretty=format:%H -- <root_rel>",
     "git_log_root_rel": "cfg.root.replace(repo + '/', '') ; cfg.root == <repo> without trailing slash in this repo, so root_rel stays the absolute repo path and its '<root_rel>/' prefix never matches the repo-relative lines of the log; Rust fixture passes the versionable sentinel '<repo>' with the same no-match semantics and no absolute path is versioned",
-    "commit": "42935a62d863bb72a889c83523bbee2e0c5f6387",
+    "commit": "62da183dd191f474613794a7af1136475dc590e6",
     "python": "3.9.6"
   },
   "config": {

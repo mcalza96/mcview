@@ -13,6 +13,7 @@
 
 pub mod atlas;
 pub mod blueprint;
+pub mod communities;
 pub mod config;
 pub mod consumption;
 pub mod diff;
@@ -22,6 +23,7 @@ pub mod heatmap;
 pub mod orient;
 pub mod seams;
 pub mod sequence;
+pub mod views;
 
 pub use atlas::{
     build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
@@ -66,3 +68,4 @@ pub use sequence::{
     ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
     TOPE_POR_NIVEL,
 };
+pub use views::CsrMatrix;

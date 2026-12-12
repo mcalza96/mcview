@@ -12,22 +12,38 @@
 //! output — no `HashMap` is iterated into a result.
 
 pub mod config;
+pub mod consumption;
 pub mod diff;
 pub mod duplicates;
 pub mod graph;
 pub mod heatmap;
+pub mod orient;
+pub mod seams;
 
 pub use config::ProjectConfig;
+pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
     compare, verdict, DiffConcentration, DiffReport, DupIntroducida, EsqueletoEntry, GramEntry,
     HuerfanoNuevo, Snapshot, SnapshotSymbol, SymKey, Verdict,
 };
+// `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
-    analyze, blake2b, blake2b_hex, ngrams, DupSymbol, DuplicatesReport, SkeletonBlock,
-    SkeletonEntry, Type12Group, Type3Pair, N_GRAMA,
+    analyze, blake2b, blake2b_hex, ngrams, DuplicatesReport, SkeletonBlock, SkeletonEntry,
+    Type12Group, Type3Pair, N_GRAMA,
 };
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
-    by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, FileMass,
-    ModuleMass, DeletionRisk, Concentration, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+    by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,
+    DeletionRisk, FileMass, ModuleMass, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+};
+pub use seams::{
+    crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
+    Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
+    REACH_STATUSES,
+};
+pub use orient::{
+    cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
+    Caliente, DuplicateRow, Duplicates, DupSymbol, DupType12, DupType3, NeighborRow, Neighbors,
+    OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
+    COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };

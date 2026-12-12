@@ -6,6 +6,8 @@ description = "View computations over the exported graph for the Rust port (heat
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
+# `consumes_tool` patterns are Python `re` patterns anchored at the start.
+regex = "1"
 
 # Golden tests parse the exported graph and the heatmap oracle as JSON.
 [dev-dependencies]

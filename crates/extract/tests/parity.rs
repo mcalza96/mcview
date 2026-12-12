@@ -1,0 +1,71 @@
+//! T2 parity harness as a test: the Rust extractor over every `.py` file the
+//! T-RUST-01 golden exports (`crates/facts/tests/golden/facts.json`), facts
+//! compared field by field per file and in aggregate. Run it alone with:
+//!
+//! ```text
+//! cargo test -p mcview-extract --test parity -- --nocapture
+//! ```
+//!
+//! The same comparison as a standalone counter lives in
+//! `examples/parity.rs` (`cargo run -p mcview-extract --example parity`).
+
+use mcview_extract::extract_file;
+use mcview_facts::FileFacts;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn counts(f: &FileFacts) -> [usize; 6] {
+    [
+        f.symbols.len(),
+        f.locales.len(),
+        f.alias.len(),
+        f.branches.len(),
+        f.ref_sites.len(),
+        f.decorators.len(),
+    ]
+}
+
+#[test]
+fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
+    let root = repo_root();
+    let text = std::fs::read_to_string(root.join("crates/facts/tests/golden/facts.json"))
+        .expect("golden facts.json from T-RUST-01");
+    let golden: BTreeMap<String, FileFacts> =
+        serde_json::from_str(&text).expect("golden parses as FileFacts");
+
+    let mut tot_golden = [0usize; 6];
+    let mut tot_rust = [0usize; 6];
+    for (file, want) in &golden {
+        let src = std::fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("read golden file {file}: {e}"));
+        let got = extract_file(Path::new(file), &src)
+            .unwrap_or_else(|| panic!("{file}: .py must dispatch"));
+        // Determinism: a second run over the same text is identical.
+        let again = extract_file(Path::new(file), &src).expect("dispatch again");
+        assert_eq!(got, again, "{file}: extraction is not deterministic");
+
+        for i in 0..6 {
+            tot_golden[i] += counts(want)[i];
+            tot_rust[i] += counts(&got)[i];
+        }
+        assert_eq!(got.symbols, want.symbols, "{file}: symbols");
+        assert_eq!(got.locales, want.locales, "{file}: locales");
+        assert_eq!(got.alias, want.alias, "{file}: alias");
+        assert_eq!(got.branches, want.branches, "{file}: branches");
+        assert_eq!(got.ref_sites, want.ref_sites, "{file}: ref_sites");
+        assert_eq!(got.decorators, want.decorators, "{file}: decorators");
+    }
+    eprintln!(
+        "parity files={} golden symbols={} locales={} alias={} branches={} ref_sites={} decorators={}",
+        golden.len(), tot_golden[0], tot_golden[1], tot_golden[2], tot_golden[3], tot_golden[4], tot_golden[5]
+    );
+    eprintln!(
+        "parity files={} rust   symbols={} locales={} alias={} branches={} ref_sites={} decorators={}",
+        golden.len(), tot_rust[0], tot_rust[1], tot_rust[2], tot_rust[3], tot_rust[4], tot_rust[5]
+    );
+    assert_eq!(tot_rust, tot_golden, "aggregate counts");
+}

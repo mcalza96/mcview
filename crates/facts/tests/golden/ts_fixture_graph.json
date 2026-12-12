@@ -1,0 +1,201 @@
+{
+  "branches": {},
+  "call_order": {
+    "src/main.ts:3:run": [
+      [
+        4,
+        "src/util.ts:9:Greeter"
+      ],
+      [
+        6,
+        "src/util.ts:5:helper"
+      ]
+    ],
+    "src/main.ts:9:doubled": [
+      [
+        9,
+        "src/main.ts:9:doubled"
+      ],
+      [
+        9,
+        "src/util.ts:5:helper"
+      ]
+    ],
+    "src/util.ts:1:Label": [],
+    "src/util.ts:5:helper": [],
+    "src/util.ts:9:Greeter": [
+      [
+        10,
+        "src/util.ts:1:Label"
+      ]
+    ]
+  },
+  "edges": {
+    "src/main.ts:3:run": [
+      "src/util.ts:5:helper",
+      "src/util.ts:9:Greeter"
+    ],
+    "src/main.ts:9:doubled": [
+      "src/main.ts:9:doubled",
+      "src/util.ts:5:helper"
+    ],
+    "src/util.ts:1:Label": [],
+    "src/util.ts:5:helper": [],
+    "src/util.ts:9:Greeter": [
+      "src/util.ts:1:Label"
+    ]
+  },
+  "levels": {
+    "ALIVE_BY_NESTING": [],
+    "ALIVE_NOT_PRODUCT": [],
+    "ALIVE_PRODUCT": [
+      "src/main.ts:3:run",
+      "src/main.ts:9:doubled",
+      "src/util.ts:1:Label",
+      "src/util.ts:5:helper",
+      "src/util.ts:9:Greeter"
+    ],
+    "ALIVE_PRODUCT_WEAK": [],
+    "DEAD_CANDIDATE": []
+  },
+  "module_refs": {
+    "src/main.ts": [
+      "src/util.ts:5:helper",
+      "src/util.ts:9:Greeter"
+    ]
+  },
+  "pagerank": [
+    {
+      "id": "src/util.ts:5:helper",
+      "mass": 0.31394275151827133
+    },
+    {
+      "id": "src/main.ts:3:run",
+      "mass": 0.24622960914409214
+    },
+    {
+      "id": "src/main.ts:9:doubled",
+      "mass": 0.24622960914409214
+    },
+    {
+      "id": "src/util.ts:9:Greeter",
+      "mass": 0.10464758383942378
+    },
+    {
+      "id": "src/util.ts:1:Label",
+      "mass": 0.08895044635412062
+    }
+  ],
+  "product_roots": [
+    "src/main.ts:3:run",
+    "src/main.ts:9:doubled"
+  ],
+  "reasons": {
+    "root_module": 2
+  },
+  "roots": [
+    "src/main.ts:3:run",
+    "src/main.ts:9:doubled"
+  ],
+  "roots_by_reason": {},
+  "strong_edges": {
+    "src/main.ts:3:run": [
+      "src/util.ts:5:helper",
+      "src/util.ts:9:Greeter"
+    ],
+    "src/main.ts:9:doubled": [
+      "src/main.ts:9:doubled",
+      "src/util.ts:5:helper"
+    ],
+    "src/util.ts:1:Label": [],
+    "src/util.ts:5:helper": [],
+    "src/util.ts:9:Greeter": [
+      "src/util.ts:1:Label"
+    ]
+  },
+  "strong_module_refs": {
+    "src/main.ts": [
+      "src/util.ts:5:helper",
+      "src/util.ts:9:Greeter"
+    ]
+  },
+  "symbols": [
+    {
+      "end": 7,
+      "file": "src/main.ts",
+      "id": "src/main.ts:3:run",
+      "kind": "function",
+      "line": 3,
+      "name": "run"
+    },
+    {
+      "end": 9,
+      "file": "src/main.ts",
+      "id": "src/main.ts:9:doubled",
+      "kind": "function",
+      "line": 9,
+      "name": "doubled"
+    },
+    {
+      "end": 3,
+      "file": "src/util.ts",
+      "id": "src/util.ts:1:Label",
+      "kind": "type",
+      "line": 1,
+      "name": "Label"
+    },
+    {
+      "end": 7,
+      "file": "src/util.ts",
+      "id": "src/util.ts:5:helper",
+      "kind": "function",
+      "line": 5,
+      "name": "helper"
+    },
+    {
+      "end": 13,
+      "file": "src/util.ts",
+      "id": "src/util.ts:9:Greeter",
+      "kind": "class",
+      "line": 9,
+      "name": "Greeter"
+    }
+  ],
+  "weights": [
+    {
+      "from": "src/main.ts",
+      "to": "src/util.ts:5:helper",
+      "weight": 1.0
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/util.ts:9:Greeter",
+      "weight": 1.0
+    },
+    {
+      "from": "src/main.ts:3:run",
+      "to": "src/util.ts:5:helper",
+      "weight": 1.0
+    },
+    {
+      "from": "src/main.ts:3:run",
+      "to": "src/util.ts:9:Greeter",
+      "weight": 1.0
+    },
+    {
+      "from": "src/main.ts:9:doubled",
+      "to": "src/main.ts:9:doubled",
+      "weight": 1.0
+    },
+    {
+      "from": "src/main.ts:9:doubled",
+      "to": "src/util.ts:5:helper",
+      "weight": 1.0
+    },
+    {
+      "from": "src/util.ts:9:Greeter",
+      "to": "src/util.ts:1:Label",
+      "weight": 1.0
+    }
+  ]
+}

@@ -11,6 +11,10 @@ __pycache__/
 selfcheck/golden/
 
 # Build artifacts
+/target/
+# Written per machine by `relay config cache-arbol` from [resources.cache];
+# holds absolute paths of this machine's cache, never versioned.
+/.cargo/
 build/
 dist/
 *.egg-info/

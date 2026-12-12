@@ -1,16 +1,31 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
-# Gate estricto de 11 (D-5 + D-8, OK del dueño): selfcheck/run_gate.py corre todos los
-# selfcheck/check_*.py excepto check_external_index.py —fuera por decisión del dueño
-# (D-8): es opcional y local, y codegraph nunca es dependencia del gate— más
-# selfcheck/backtest.py con N=2. Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
-# el JUnit se escribe siempre, también en rojo.
+# Gate estricto de 12 (D-5 + D-8 + D-10, OK del dueño vía PO): selfcheck/run_gate.py
+# corre todos los selfcheck/check_*.py excepto check_external_index.py —fuera por
+# decisión del dueño (D-8): es opcional y local, y codegraph nunca es dependencia del
+# gate— más selfcheck/backtest.py con N=2 y `cargo test --workspace`. Cualquier
+# exit ≠ 0, incluido 2, es fallo (sale 1); el JUnit se escribe siempre, también en rojo.
 gate = "python3 -B selfcheck/run_gate.py"
 junit = ".gate/junit.xml"
 skill_min = "0.10.0"
 # Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.
 motor = true
-compartidos = ["pyproject.toml"]
+compartidos = ["pyproject.toml", "Cargo.toml", "Cargo.lock"]
+
+# Recursos de Cargo (T-RUST-01, D-10): un cache de compilación compartido por
+# contenido (sccache; cada worktree conserva su propio `target/`, sin choques
+# entre árboles), `target/` declarado como salida de build que el motor libera
+# al cerrar, y los comandos pesados tomando ranura.
+[resources]
+build_dirs = ["target"]
+
+[resources.cache]
+dir = "~/.cache/agent-relay/mcview/build-cache"
+requires = "sccache"
+env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}" }
+
+[resources.heavy]
+commands = ["cargo build", "cargo test"]
 
 [firma]
 # Los selfchecks son el gate y el arnés de paridad de la migración: tocarlos exige firma.

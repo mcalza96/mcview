@@ -4,7 +4,10 @@
 //! Same algorithm as Python: same inflation, same column prune
 //! (`poda` + top-40 per column in `cluster`; threshold only in `_mcl_on`,
 //! whose Python `top_k` argument is accepted but never used), same
-//! column normalisation. The expansion (`M @ M`), the inflation power,
+//! column normalisation. T-RUST-05G2 adds the standard MCL prune
+//! (threshold + top-k per column) as an opt-in `PodaMcl` step in
+//! `_mcl_on` and as an override of the hardcoded prune in `cluster`,
+//! both `None` by default so every existing caller is unchanged. The expansion (`M @ M`), the inflation power,
 //! the column pruning and the column sums run in parallel with rayon
 //! over independent units (see `views.rs`); each unit keeps a fixed
 //! summation order, so 1-thread and multi-thread pools give the exact
@@ -169,11 +172,17 @@ pub fn modularity(particion: &[Vec<String>], idx: &BTreeMap<String, usize>, a: &
 // --------------------------------------------------------------------- MCL
 
 /// Options of `communities.py:cluster` (Python defaults).
+///
+/// `poda_mcl` (T-RUST-05G2) overrides the hardcoded prune of T-RUST-05G
+/// (`poda` + top-40 per column) with the standard MCL prune
+/// (`umbral` + top-`top_k` per column). `None` keeps the T-RUST-05G
+/// behaviour exactly, and it is the default so no caller changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClusterOptions {
     pub inflation: f64,
     pub iteraciones: usize,
     pub poda: f64,
+    pub poda_mcl: Option<PodaMcl>,
     pub solo_producto: bool,
     pub solo_nucleo: bool,
     pub quitar_hubs: f64,
@@ -185,11 +194,23 @@ impl Default for ClusterOptions {
             inflation: 1.8,
             iteraciones: 24,
             poda: 1e-5,
+            poda_mcl: None,
             solo_producto: true,
             solo_nucleo: true,
             quitar_hubs: 0.01,
         }
     }
+}
+
+/// Optional standard MCL prune (T-RUST-05G2): after inflation, drop
+/// entries below `umbral` and keep the top-`top_k` per column (ties at
+/// the cut survive, as in `prune_columns`). Every option holding one is
+/// `None` by default, so the T-RUST-05G behaviour is unchanged unless
+/// the caller opts in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PodaMcl {
+    pub umbral: f64,
+    pub top_k: usize,
 }
 
 /// Groups from a converged MCL matrix: each column votes for its argmax
@@ -253,7 +274,10 @@ pub fn cluster_with(graph: &Graph, cfg: &ProjectConfig, opts: &ClusterOptions) -
     for _ in 0..opts.iteraciones {
         m = m.matmat(&m);
         m.inflate(opts.inflation);
-        m = prune_columns(&m, opts.poda, 40);
+        m = match opts.poda_mcl {
+            Some(p) => prune_columns(&m, p.umbral, p.top_k),
+            None => prune_columns(&m, opts.poda, 40),
+        };
         m.normalize_columns();
     }
     groups_from_columns(&m, &nodes)
@@ -268,7 +292,60 @@ pub fn cluster(graph: &Graph, cfg: &ProjectConfig, inflation: f64) -> Vec<Vec<St
 
 /// `communities.py:_mcl_on` with explicit parameters. Python's `top_k`
 /// argument is never used in its body (threshold pruning only); it is
-/// kept here for signature parity and ignored, like upstream.
+/// kept here for signature parity and ignored, like upstream. Pass
+/// `poda = None` for that exact behaviour, or `Some(PodaMcl)` for the
+/// standard MCL prune (threshold + top-k per column) after inflation.
+pub fn mcl_on_with_poda(
+    a: &CsrMatrix,
+    nodes: &[String],
+    inflation: f64,
+    iteraciones: usize,
+    threshold: f64,
+    poda: Option<PodaMcl>,
+) -> Vec<Vec<String>> {
+    mcl_on_run(a, nodes, inflation, iteraciones, threshold, poda).grupos
+}
+
+/// One `_mcl_on` run: the partition plus the converged matrix density
+/// and the iteration count (fixed: neither Python nor Rust MCL has an
+/// early convergence stop, so this echoes `iteraciones`).
+pub struct MclRun {
+    pub grupos: Vec<Vec<String>>,
+    pub nnz: usize,
+    pub iteraciones: usize,
+}
+
+/// `_mcl_on` with explicit parameters and run statistics for the
+/// before/after measurement (T-RUST-05G2): same iterations, same
+/// inflation, with (`Some`) or without (`None`) the standard prune.
+pub fn mcl_on_run(
+    a: &CsrMatrix,
+    nodes: &[String],
+    inflation: f64,
+    iteraciones: usize,
+    threshold: f64,
+    poda: Option<PodaMcl>,
+) -> MclRun {
+    let mut m = a.as_f32().setdiag_row_max();
+    m.normalize_columns();
+    for _ in 0..iteraciones {
+        m = m.matmat(&m);
+        m.inflate(inflation);
+        m = match poda {
+            Some(p) => prune_columns(&m, p.umbral, p.top_k),
+            None => m.filter_threshold(threshold),
+        };
+        m.normalize_columns();
+    }
+    let nnz = m.nnz();
+    let grupos = groups_from_columns(&m, nodes);
+    MclRun {
+        grupos,
+        nnz,
+        iteraciones,
+    }
+}
+
 pub fn mcl_on_with(
     a: &CsrMatrix,
     nodes: &[String],
@@ -277,15 +354,7 @@ pub fn mcl_on_with(
     threshold: f64,
     _top_k: usize,
 ) -> Vec<Vec<String>> {
-    let mut m = a.as_f32().setdiag_row_max();
-    m.normalize_columns();
-    for _ in 0..iteraciones {
-        m = m.matmat(&m);
-        m.inflate(inflation);
-        m = m.filter_threshold(threshold);
-        m.normalize_columns();
-    }
-    groups_from_columns(&m, nodes)
+    mcl_on_with_poda(a, nodes, inflation, iteraciones, threshold, None)
 }
 
 /// `_mcl_on` with Python defaults (20 iterations, threshold 1e-5).

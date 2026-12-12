@@ -23,6 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = HERE
 FIXTURE = os.path.join(HERE, "selfcheck", "rust_fixture")
+HOMONYM = os.path.join(HERE, "selfcheck", "rust_homonym")
 DEBUG_BIN = os.path.join(ROOT, "target", "debug", "mcview-extract")
 BUILD_CMD = "cargo build --release -p mcview-extract"
 BIN_ENV = "MCVIEW_RUST_EXTRACT"
@@ -122,12 +123,121 @@ def main() -> int:
             failures.append(f"orient on ayuda should see 2 symbols "
                             f"(ayuda, sin_uso), saw {r.get('symbols')}")
 
-    for f in failures:
-        print(f"  ✗ {f}")
     if not failures:
         print("  ✓ rust bridge: 9/9 symbols, 3/3 edges, dead={sin_uso}, "
               "orient on ayuda names src/lib.rs as its caller")
+
+    # (a) T-RUST-04P retorno 1: two homonymous functions in different modules
+    # must not cross. Without the Rust scoping (same file → `use`s → weak
+    # only) every `gemela()` site resolves to both and the cross edge exists.
+    failures += _homonym_case()
+    # (b) T-RUST-04P retorno 1, PO's repro: `orient extract_rust` over the
+    # repo's own `crates/` must not list `seams.rs` (crate `mcview-views`,
+    # never imported by `mcview-extract`) among its firm dependencies.
+    failures += _real_tree_case()
+
+    for f in failures:
+        print(f"  ✗ {f}")
+    if not failures:
+        print("  ✓ rust bridge: homonyms do not cross; "
+              "orient extract_rust is clean of seams.rs")
     return 1 if failures else 0
+
+
+def _homonym_case() -> list[str]:
+    """Two `gemela` in `alfa.rs`/`beta.rs`: no edge may cross modules."""
+    failures: list[str] = []
+    import config as _config  # noqa: E402
+    import factory as _factory  # noqa: E402
+
+    cfg = _config.load(os.path.join(HOMONYM, "mcview.toml"))
+    try:
+        p = _factory.make_project(cfg)
+    except Exception as e:  # noqa: BLE001
+        return [f"homonym fixture did not build: {type(e).__name__}: {e}"]
+    if type(p).__name__ != "RSProject":
+        return [f"homonym fixture did not build an RSProject "
+                f"(got {type(p).__name__})"]
+
+    names = sorted(s.name for s in p.symbols.values())
+    if names != ["gemela", "gemela", "llama_alfa", "llama_beta"]:
+        failures.append(f"homonym inventory is not the fixture's: {names}")
+        return failures
+
+    # The only legitimate edges stay inside each file: `llama_alfa` calls
+    # ITS `gemela`, `llama_beta` calls ITS `gemela`. Any alfa↔beta edge is
+    # the homonym crossing the fix must kill.
+    cruzados = sorted(
+        f"{p.symbols[o].file}:{p.symbols[o].name}"
+        f" -> {p.symbols[d].file}:{p.symbols[d].name}"
+        for o, targets in p.edges.items() for d in targets
+        if {p.symbols[o].file, p.symbols[d].file} == {"src/alfa.rs", "src/beta.rs"}
+    )
+    if cruzados:
+        failures.append(f"homonyms cross modules (orient must not): {cruzados}")
+
+    # Same question through the view: `orient llama_alfa` lives in alfa.rs
+    # and must not list beta.rs as a firm dependency.
+    import heatmap as _heatmap  # noqa: E402
+    import orient as _orient  # noqa: E402
+
+    r = _orient.orient(p, _heatmap.pagerank(p), p.levels(), None, "llama_alfa")
+    if r.get("target") != "llama_alfa":
+        failures.append(f"orient did not resolve llama_alfa: {r.get('error', r)!r}")
+    elif any("beta.rs" in x["file"] for x in r.get("outgoing", [])):
+        failures.append(f"orient llama_alfa depends on beta.rs: {r['outgoing']}")
+    if not failures:
+        print("  ✓ rust homonyms: gemela×2 stay in their module, "
+              "no alfa↔beta edge, orient llama_alfa clean")
+    return failures
+
+
+def _real_tree_case() -> list[str]:
+    """PO's repro: `orient extract_rust` over `crates/` without `seams.rs`."""
+    failures: list[str] = []
+    import config as _config  # noqa: E402
+    import factory as _factory  # noqa: E402
+    import heatmap as _heatmap  # noqa: E402
+    import orient as _orient  # noqa: E402
+
+    cfg = _config.Config(name="crates-rust", root=HERE, language="rust",
+                         root_dirs=("crates/",), product_dirs=("crates/",))
+    try:
+        p = _factory.make_project(cfg)
+    except Exception as e:  # noqa: BLE001
+        return [f"crates tree did not build: {type(e).__name__}: {e}"]
+
+    rank = _heatmap.pagerank(p)
+    r = _orient.orient(p, rank, p.levels(), None, "extract_rust")
+    if r.get("target") != "extract_rust":
+        return [f"orient did not resolve extract_rust: {r.get('error', r)!r}"]
+    salientes = [x["file"] for x in r.get("outgoing", [])]
+    if any("seams.rs" in f for f in salientes):
+        failures.append(f"orient extract_rust still depends on seams.rs: {salientes}")
+    if not any(f.endswith("facts/src/facts.rs") for f in salientes):
+        failures.append(f"orient extract_rust lost its true dep "
+                        f"facts/src/facts.rs: {salientes}")
+
+    # Graph level, the ticket's crate rule: no firm edge may leave
+    # `crates/extract/` for `crates/views/` (`mcview-extract` never depends
+    # on `mcview-views`). `push` (Vec::push vs the free `push` in seams.rs)
+    # was the 7-refs row the PO returned.
+    fuertes = sorted(
+        {f"{p.symbols[o].file} -> {p.symbols[d].file}"
+         for o, blancos in p.strong_edges.items() for d in blancos
+         if p.symbols[o].file.startswith("crates/extract/")
+         and p.symbols[d].file.startswith("crates/views/")}
+        | {f"{rel} -> {p.symbols[d].file}"
+           for rel, blancos in p.strong_module_refs.items() for d in blancos
+           if rel.startswith("crates/extract/")
+           and p.symbols[d].file.startswith("crates/views/")}
+    )
+    if fuertes:
+        failures.append(f"firm extract → views edges survive: {fuertes[:6]}")
+    if not failures:
+        print(f"  ✓ real tree: orient extract_rust outgoing={salientes}, "
+              f"no firm extract → views edge")
+    return failures
 
 
 if __name__ == "__main__":

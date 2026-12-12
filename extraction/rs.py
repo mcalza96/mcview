@@ -6,9 +6,12 @@
 `RSProject` is the same contract as `core.Project` with the graph built from
 Rust facts: it runs the `mcview-extract` binary once, adapts the JSON facts
 (`relpath → FileFacts`, the `crates/facts` contract) into the structures the
-superclass consumes (inventory, sources, resolution/graph are reused from
-`Project`, never reimplemented), and leaves the project ready for the current
-views. No tree lives here (`tree` never crosses the border): fingerprints
+superclass consumes (inventory, sources and views are reused from
+`Project`; resolution is the superclass `_refer` narrowed for Rust — same
+file first, then the file's `use`s, never a crate outside the caller
+crate's `Cargo.toml` deps, the rest weak-only — kept here in the disposable
+bridge so `core.py` stays untouched), and leaves the project ready for the
+current views. No tree lives here (`tree` never crosses the border): fingerprints
 stay empty, which only silences duplicates, never liveness.
 
 Binary resolution, in one place (nothing else looks for it): the
@@ -23,12 +26,107 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 
-from core import FileFacts, Project, Symbol
+from core import BUILTIN_METHODS, FileFacts, Project, Symbol
 
 BIN_ENV = "MCVIEW_RUST_EXTRACT"
 BUILD_CMD = "cargo build --release -p mcview-extract"
+
+# A `use` statement, one per line start (`pub use` included). The body runs to
+# `;` and may span lines (`use a::{B,\n C};`). Commented lines never match:
+# after the indent they start with `/`, not with `pub`/`use`.
+_USE_STMT = re.compile(r"(?m)^[ \t]*(?:pub(?:\s*\([^)]*\))?\s*)?use\s+([^;]+);")
+_USE_ALIAS = re.compile(r"(\w+)\s+as\s+(\w+)")
+_USE_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Path keywords bind no name: `use super::x` imports `x`, not `super`.
+_USE_SKIP = {"self", "super", "crate"}
+
+
+def _parse_use_names(src: str) -> tuple[set[str], bool]:
+    """Names a Rust file brings into scope with `use` + whether it has a glob.
+
+    Both the introduced name and the path's own last segment count: the
+    extractor collapses paths (`red::ayuda(... ahead)` → site `ayuda`), so a
+    path call through a declared module and the `as` form (`use red::ayuda as
+    auxilio` → sites `auxilio`, via alias) both have to match. A glob
+    (`use foo::*;`) names nothing we can list, so it only raises the flag and
+    the caller stays fail-open for that file.
+    """
+    names: set[str] = set()
+    glob = False
+    for m in _USE_STMT.finditer(src):
+        stmt = m.group(1)
+        if "*" in stmt:
+            glob = True
+        for orig, alias in _USE_ALIAS.findall(stmt):
+            names.add(alias)
+            names.add(orig)
+        tmp = _USE_ALIAS.sub(" ", stmt).replace("{", " ").replace("}", " ")
+        for part in tmp.split(","):
+            segs = [s.strip() for s in part.split("::") if s.strip()]
+            if segs and _USE_IDENT.fullmatch(segs[-1]) and segs[-1] not in _USE_SKIP:
+                names.add(segs[-1])
+    return names, glob
+
+
+def _cargo_section_value(txt: str, section: str, key: str) -> str | None:
+    """`name = "..."` under an exact `[section]` header (line-based, no TOML lib)."""
+    in_sec = False
+    for ln in txt.splitlines():
+        s = ln.strip()
+        if s.startswith("["):
+            in_sec = (s == f"[{section}]")
+            continue
+        if in_sec:
+            m = re.match(rf"^{re.escape(key)}\s*=\s*\"([^\"]+)\"\s*$", s)
+            if m:
+                return m.group(1)
+    return None
+
+
+def _cargo_dep_names(txt: str) -> set[str]:
+    """Names under the exact `[dependencies]` header (as declared, no norm)."""
+    out: set[str] = set()
+    in_dep = False
+    for ln in txt.splitlines():
+        s = ln.strip()
+        if s.startswith("["):
+            in_dep = (s == "[dependencies]")
+            continue
+        if in_dep:
+            m = re.match(r"^([A-Za-z0-9_-]+)\s*=", s)
+            if m:
+                out.add(m.group(1))
+    return out
+
+
+def _package_maps(root: str) -> tuple[dict[str, str], dict[str, set[str]]]:
+    """({crate_dir: package}, {crate_dir: {dep packages}}) from the layout.
+
+    Empty when root holds no `crates/` tree (a fixture): then nothing is
+    limited and every check below fails open.
+    """
+    if os.path.isdir(os.path.join(root, "crates")):
+        base = os.path.join(root, "crates")
+    elif os.path.basename(os.path.normpath(root)) == "crates":
+        base = root
+    else:
+        return {}, {}
+    pkgs: dict[str, str] = {}
+    deps: dict[str, set[str]] = {}
+    for d in sorted(os.listdir(base)):
+        toml = os.path.join(base, d, "Cargo.toml")
+        if not os.path.isfile(toml):
+            continue
+        try:
+            txt = open(toml, encoding="utf-8").read()
+        except OSError:
+            continue
+        pkgs[d] = _cargo_section_value(txt, "package", "name") or d
+        deps[d] = _cargo_dep_names(txt)
+    return pkgs, deps
 
 
 def resolve_binary() -> str:
@@ -156,7 +254,119 @@ class RSProject(Project):
         for lst in self.by_file.values():
             lst.sort(key=lambda s: s.end - s.line)   # the tightest one first
 
-        # step 2 — roots and name resolution: the ONLY cross-file work, reused
-        # from the superclass untouched.
+        # step 2 — roots and name resolution: the ONLY cross-file work. The
+        # loop calls this class's `_resolve` (Rust-scoped, below), never the
+        # superclass's: same shape, crate/`use` limits added.
+        self._rs_uses: dict[str, tuple[set[str], bool]] = {
+            rel: _parse_use_names(self.sources[rel])
+            for rel in facts_by_file if rel in self.sources
+        }
+        self._rs_pkgs, self._rs_deps = _package_maps(self.cfg.root)
         for rel, facts in facts_by_file.items():
             self._resolve(rel, facts)
+
+    def _rs_crate_dir(self, rel: str) -> str | None:
+        """Which `crates/<dir>` a file belongs to, or None outside the layout."""
+        if rel.startswith("crates/"):
+            if not os.path.isdir(os.path.join(self.cfg.root, "crates")):
+                return None
+            return rel.split("/")[1] if "/" in rel else None
+        if os.path.basename(os.path.normpath(self.cfg.root)) == "crates":
+            return rel.split("/")[0]
+        return None
+
+    def _rs_crate_ok(self, rel: str, target_rel: str) -> bool:
+        """True unless the target lives in a crate the caller never declared.
+
+        Same crate always passes; a declared `[dependencies]` entry passes by
+        package name; anything without crate info (fixture, std, generated)
+        fails open. A crate the caller's `Cargo.toml` does not list never
+        passes — not even as weak evidence.
+        """
+        a = self._rs_crate_dir(rel)
+        b = self._rs_crate_dir(target_rel)
+        if a is None or b is None:
+            return True
+        if a == b:
+            return True
+        return self._rs_pkgs.get(b, b) in self._rs_deps.get(a, set())
+
+    def _resolve(self, rel: str, facts: FileFacts):
+        """Roots (same block as the superclass) + Rust-scoped references.
+
+        An unqualified call resolves first to the same file, then to what the
+        file's `use`s name, never to a crate outside the caller crate's
+        `Cargo.toml` deps; what is left over counts as weak (`ambiguous
+        name`) evidence, never as a firm edge. The override lives here, in
+        the disposable bridge: `core.py` is untouched.
+        """
+        is_root_module = self.cfg.is_root_dir(rel)
+        index = {s.name: s.id for s in self.by_file[rel]}
+
+        for (line, name), decs in facts.decorators.items():
+            reason = None
+            for d in decs:
+                reason = self.cfg.root_reason(d)
+                if reason:
+                    break
+            if reason is None and is_root_module:
+                reason = "root_module"
+            if reason and name in index:
+                self.roots.add(index[name])
+                self.reasons[reason] += 1
+                self.roots_by_reason[reason].add(index[name])
+                if reason != "root_module" or self.cfg.is_product_dir(rel):
+                    self.product_roots.add(index[name])
+
+        uses, glob = self._rs_uses.get(rel, (set(), False))
+        for line, name, fuerza, lexico in facts.ref_sites:
+            self._refer_rust(rel, line, name, fuerza, lexico, uses, glob)
+
+    def _refer_rust(self, rel: str, line: int, name: str, fuerza: float = 1.0,
+                    lexico: bool = True, uses: set[str] = frozenset(),  # type: ignore[assignment]
+                    has_glob: bool = False):
+        """One site, Rust-scoped. Mirrors the superclass `_refer` step by step;
+        only the candidate set changes (same file → `use`s → weak-only)."""
+        targets = self.by_name.get(name)
+        if not targets:
+            real = self._alias.get(rel, {}).get(name)
+            targets = self.by_name.get(real) if real else None
+            key = real or name
+        else:
+            key = name
+        if not targets:
+            return                       # external symbol (stdlib, dependency)
+        source = self._owner(rel, line)
+        if lexico and source and name in self._locales.get(source, ()):
+            return
+        allowed = [t for t in targets if self._rs_crate_ok(rel, self.symbols[t].file)]
+        if not allowed:
+            return                       # a crate the caller never declared
+        same = [t for t in allowed if self.symbols[t].file == rel]
+        if same:
+            chosen, weak_only = same, False
+        elif key in uses or has_glob:
+            chosen, weak_only = allowed, False
+        else:
+            # Ambiguous name: it still counts (fail-open), but weakly — it
+            # never becomes a firm edge, so `orient` lists it as ambiguous,
+            # never as a dependency.
+            chosen, weak_only = allowed, True
+        unambiguous = len(chosen) == 1 and not weak_only
+        if source:
+            self.edges[source].update(chosen)
+            cuota = fuerza / len(chosen)
+            for t in chosen:
+                self.weights[(source, t)] += cuota
+            metodo_nativo = not lexico and name in BUILTIN_METHODS
+            if unambiguous and not metodo_nativo:
+                self.strong_edges[source].update(chosen)
+                self.call_order[source].append((line, next(iter(chosen))))
+        else:
+            # module-level code: it EXECUTES on import
+            self.module_refs[rel].update(chosen)
+            cuota = fuerza / len(chosen)
+            for t in chosen:
+                self.weights[(rel, t)] += cuota
+            if unambiguous:
+                self.strong_module_refs[rel].update(chosen)

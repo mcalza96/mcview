@@ -1,0 +1,240 @@
+//! T-RUST-04R acceptance (a): the Rust fixture against the table written
+//! by hand in the ticket, transcribed literally below — never generated
+//! by running the extractor. Acceptance (b) is the last test here plus
+//! the `rust_workspace` example over the repo's own `crates/`.
+
+use mcview_extract::{extract_file, extract_rust, FileFacts, LocaleScope};
+use mcview_facts::{BranchMark, DecoratorEntry, RefSite, SymbolFact};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixture(rel: &str) -> String {
+    let path = repo_root()
+        .join("crates/extract/tests/rust_fixture")
+        .join(rel);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing fixture {}: {e}", path.display()))
+}
+
+fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
+    SymbolFact {
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        line,
+        end,
+    }
+}
+
+fn refsite(line: u32, name: &str) -> RefSite {
+    RefSite {
+        line,
+        name: name.to_owned(),
+        fuerza: 1.0,
+        lexico: true,
+    }
+}
+
+fn locale(line: u32, name: &str, names: &[&str]) -> LocaleScope {
+    LocaleScope {
+        line,
+        name: name.to_owned(),
+        names: names.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// The fixture's `pub` surface, computed from the source: a symbol is a
+/// root when `pub` appears on its declaration line before its name.
+fn pub_roots(rel: &str, facts: &FileFacts) -> BTreeSet<String> {
+    let src = fixture(rel);
+    let lines: Vec<&str> = src.lines().collect();
+    let mut roots = BTreeSet::new();
+    for s in &facts.symbols {
+        let line_text = lines.get((s.line - 1) as usize).copied().unwrap_or("");
+        let before = match line_text.find(&s.name) {
+            Some(idx) => &line_text[..idx],
+            None => line_text,
+        };
+        if before
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "pub")
+        {
+            roots.insert(s.name.clone());
+        }
+    }
+    roots
+}
+
+#[test]
+fn rust_fixture_facts_match_the_hand_written_table() {
+    let expected_lib = FileFacts {
+        symbols: vec![
+            sym("entrada", "function", 3, 5),
+            sym("helper", "function", 7, 9),
+            sym("Contador", "type", 11, 13),
+            sym("nuevo", "function", 16, 18),
+            sym("incrementar", "function", 19, 21),
+        ],
+        locales: vec![
+            locale(3, "entrada", &["x"]),
+            locale(7, "helper", &["x"]),
+            locale(16, "nuevo", &[]),
+            locale(19, "incrementar", &["self"]),
+        ],
+        alias: BTreeMap::new(),
+        branches: vec![BranchMark {
+            line: 8,
+            mark: "cond#0".to_owned(),
+        }],
+        ref_sites: vec![
+            refsite(4, "doble"),
+            refsite(4, "helper"),
+            refsite(17, "Contador"),
+        ],
+        decorators: Vec::new(),
+    };
+    let expected_util = FileFacts {
+        symbols: vec![sym("doble", "function", 2, 4)],
+        locales: vec![locale(2, "doble", &["x"])],
+        alias: BTreeMap::new(),
+        branches: Vec::new(),
+        ref_sites: Vec::new(),
+        decorators: vec![DecoratorEntry {
+            line: 2,
+            name: "doble".to_owned(),
+            decorators: vec!["inline".to_owned()],
+        }],
+    };
+
+    let mut total_symbols = 0usize;
+    let mut total_ref_sites = 0usize;
+    let mut roots: BTreeSet<String> = BTreeSet::new();
+    for (rel, expected) in [
+        ("src/lib.rs", &expected_lib),
+        ("src/util.rs", &expected_util),
+    ] {
+        let src = fixture(rel);
+        let got = extract_file(Path::new(rel), &src)
+            .unwrap_or_else(|| panic!("{rel}: registry produced no facts"));
+        assert_eq!(got.symbols, expected.symbols, "{rel}: symbols");
+        assert_eq!(got.locales, expected.locales, "{rel}: locales");
+        assert_eq!(got.alias, expected.alias, "{rel}: alias");
+        assert_eq!(got.branches, expected.branches, "{rel}: branches");
+        assert_eq!(got.ref_sites, expected.ref_sites, "{rel}: ref_sites");
+        assert_eq!(got.decorators, expected.decorators, "{rel}: decorators");
+        total_symbols += got.symbols.len();
+        total_ref_sites += got.ref_sites.len();
+        roots.extend(pub_roots(rel, &got));
+        assert_eq!(got, *expected, "{rel}: whole facts");
+    }
+    assert_eq!(total_symbols, 5 + 1, "5 in lib.rs + 1 in util.rs");
+    assert_eq!(total_ref_sites, 3, "3 in lib.rs + 0 in util.rs");
+    assert_eq!(
+        roots,
+        ["Contador", "doble", "entrada", "incrementar", "nuevo"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<BTreeSet<_>>(),
+        "roots are the fixture's pub surface"
+    );
+}
+
+#[test]
+fn alias_only_for_as_renames() {
+    let src = "use a::b::Y as Z;\nuse a::b::W;\npub use c::Q as R;\nuse x::{P as S, T};\n";
+    let facts = extract_rust(src).expect("rust facts");
+    assert_eq!(
+        facts.alias,
+        BTreeMap::from([
+            ("R".to_owned(), "Q".to_owned()),
+            ("S".to_owned(), "P".to_owned()),
+            ("Z".to_owned(), "Y".to_owned()),
+        ])
+    );
+}
+
+#[test]
+fn unparseable_rust_yields_empty_facts_without_panic() {
+    let facts = extract_rust("pub fn broken(:\n    x\n").expect("registered still dispatches");
+    assert_eq!(facts, FileFacts::default());
+    assert_eq!(
+        extract_file(Path::new("broken.rs"), "pub fn broken(:\n").expect(".rs dispatches"),
+        FileFacts::default()
+    );
+    assert_eq!(
+        extract_rust("").expect("empty source parses"),
+        FileFacts::default()
+    );
+}
+
+/// Acceptance (b), determinism half: extraction over the repo's own
+/// `crates/` twice in one process gives byte-identical facts per file.
+/// The orphan table itself is the `rust_workspace` example's output,
+/// transcribed into the ticket report with a category per orphan.
+#[test]
+fn workspace_extraction_is_deterministic() {
+    let root = repo_root();
+    let mut files: Vec<PathBuf> = Vec::new();
+    fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() {
+                if name != "target" && name != "vendor" {
+                    collect(&p, out);
+                }
+            } else if p.extension().map(|x| x == "rs").unwrap_or(false) {
+                out.push(p);
+            }
+        }
+    }
+    collect(&root.join("crates"), &mut files);
+    files.sort();
+    assert!(!files.is_empty(), "workspace .rs files found");
+
+    let run = || -> Vec<(String, FileFacts)> {
+        files
+            .iter()
+            .map(|p| {
+                let rel = p
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let src = std::fs::read_to_string(p).unwrap();
+                let facts = extract_file(Path::new(&rel), &src)
+                    .unwrap_or_else(|| panic!("{rel}: no facts"));
+                (rel, facts)
+            })
+            .collect()
+    };
+    let first = run();
+    let second = run();
+    assert_eq!(first, second, "two runs over crates/ must agree");
+
+    let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
+    let mut total_refs = 0usize;
+    let mut total_symbols = 0usize;
+    for (_, f) in &first {
+        total_symbols += f.symbols.len();
+        total_refs += f.ref_sites.len();
+        for s in &f.symbols {
+            *by_kind.entry(s.kind.clone()).or_default() += 1;
+        }
+    }
+    assert!(total_symbols > 0, "workspace yields symbols");
+    assert!(total_refs > 0, "workspace yields ref_sites");
+    eprintln!(
+        "workspace files={} symbols={} by_kind={:?} ref_sites={}",
+        first.len(),
+        total_symbols,
+        by_kind,
+        total_refs
+    );
+}

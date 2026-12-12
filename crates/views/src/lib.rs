@@ -12,10 +12,20 @@
 //! output — no `HashMap` is iterated into a result.
 
 pub mod config;
+pub mod diff;
+pub mod duplicates;
 pub mod graph;
 pub mod heatmap;
 
 pub use config::ProjectConfig;
+pub use diff::{
+    compare, verdict, DiffConcentration, DiffReport, DupIntroducida, EsqueletoEntry, GramEntry,
+    HuerfanoNuevo, Snapshot, SnapshotSymbol, SymKey, Verdict,
+};
+pub use duplicates::{
+    analyze, blake2b, blake2b_hex, ngrams, DupSymbol, DuplicatesReport, SkeletonBlock,
+    SkeletonEntry, Type12Group, Type3Pair, N_GRAMA,
+};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, FileMass,

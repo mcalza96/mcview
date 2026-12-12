@@ -1,0 +1,555 @@
+//! Parity tests for `duplicates` and `diff` against the Python oracle.
+//!
+//! Provenance of the goldens under `tests/golden/diff/`:
+//! `crates/views/tests/gen_oracle_diff.py` (run from the repo root),
+//! which drives the live oracle (`views/duplicates.py:analyze`,
+//! `views/diff.py:Snapshot/compare/verdict`) over this repo and over a
+//! declared synthetic twin case, and records command + commits in each
+//! JSON. The skeleton strings and the two snapshots are the exported
+//! inputs; computing skeletons from the AST and `snapshot_of` stay in
+//! Python (out of scope, see the module docs of both crates' modules).
+//!
+//! Ordering caveat (measured in the oracle, not assumed): `analyze`
+//! feeds its candidate search from Python sets and `compare` iterates
+//! set differences, so list order in the oracle output depends on the
+//! process hash seed. The parity asserted here is therefore exact on
+//! the *contents* — groups, pairs and signals as sets, plus every
+//! scalar field — with list order canonicalized before comparison.
+//! Type-1/2 group order and membership ARE asserted in oracle order:
+//! both sides derive them from first-seen order over the same entry
+//! list. Floats are re-parsed with the std parser in document order,
+//! as in `heatmap_parity.rs`, to keep the 1-ulp `serde_json` parse
+//! difference out of an otherwise bit-exact comparison.
+
+use mcview_views::{
+    analyze, blake2b_hex, compare, ngrams, verdict, Concentration, DiffReport, DuplicatesReport,
+    FileMass, GramEntry, SkeletonEntry, Snapshot, SnapshotSymbol, SymKey, Type3Pair, N_GRAMA,
+};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+fn golden_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/diff")
+}
+
+fn read_golden(name: &str) -> String {
+    let path = golden_dir().join(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()))
+}
+
+/// Every `"key": <number>` literal of `text`, in document order, parsed
+/// with the std parser (see the module note on the 1-ulp caveat).
+fn exact_floats(text: &str, key: &str) -> Vec<f64> {
+    let pat = format!("\"{key}\": ");
+    text.split(&pat)
+        .skip(1)
+        .map(|part| {
+            let lit: String = part
+                .chars()
+                .take_while(|c| {
+                    c.is_ascii_digit()
+                        || *c == '.'
+                        || *c == '-'
+                        || *c == 'e'
+                        || *c == '+'
+                        || *c == 'n'
+                })
+                .collect();
+            lit.parse::<f64>()
+                .unwrap_or_else(|e| panic!("float literal for {key}: {lit:?}: {e}"))
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// duplicates fixture
+
+#[derive(Deserialize)]
+struct DupConfig {
+    jaccard_threshold: f64,
+    #[allow(dead_code)]
+    min_statements: i64,
+    #[allow(dead_code)]
+    min_statements_block: i64,
+}
+
+#[derive(Deserialize)]
+struct Synthetic {
+    entries: Vec<SkeletonEntry>,
+    expected: DuplicatesReport,
+    expected_no_blocks: DuplicatesReport,
+}
+
+#[derive(Deserialize)]
+struct DupFixture {
+    config: DupConfig,
+    entries: Vec<SkeletonEntry>,
+    expected: DuplicatesReport,
+    expected_no_blocks: DuplicatesReport,
+    synthetic: Synthetic,
+}
+
+fn dup_fixture() -> DupFixture {
+    let text = read_golden("duplicates.json");
+    let mut f: DupFixture =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("duplicates.json deserialize: {e}"));
+    // Jaccard literals in document order: expected.type3, then
+    // expected_no_blocks.type3, then the synthetic pair (sorted-keys dump).
+    let jacs = exact_floats(&text, "jaccard");
+    let total = f.expected.type3.len()
+        + f.expected_no_blocks.type3.len()
+        + f.synthetic.expected.type3.len()
+        + f.synthetic.expected_no_blocks.type3.len();
+    assert_eq!(jacs.len(), total, "jaccard literals vs type3 pairs");
+    let mut it = jacs.into_iter();
+    for report in [
+        &mut f.expected,
+        &mut f.expected_no_blocks,
+        &mut f.synthetic.expected,
+        &mut f.synthetic.expected_no_blocks,
+    ] {
+        for p in &mut report.type3 {
+            p.jaccard = it.next().expect("jaccard literal");
+        }
+    }
+    f
+}
+
+/// Canonical order for Type-3 pairs: the oracle emits them in
+/// hash-set discovery order (see the module note); the pair contents
+/// and scores are the parity contract.
+fn pair_key(p: &Type3Pair) -> (String, String, u32, String, String, u32) {
+    (
+        p.a.file.clone(),
+        p.a.name.clone(),
+        p.a.line,
+        p.b.file.clone(),
+        p.b.name.clone(),
+        p.b.line,
+    )
+}
+
+fn canonical_pairs(mut pairs: Vec<Type3Pair>) -> Vec<Type3Pair> {
+    pairs.sort_by(|a, b| {
+        pair_key(a)
+            .cmp(&pair_key(b))
+            .then_with(|| a.jaccard.partial_cmp(&b.jaccard).unwrap())
+            .then_with(|| a.tokens.cmp(&b.tokens))
+    });
+    pairs
+}
+
+fn assert_report_eq(mine: &DuplicatesReport, expected: &DuplicatesReport, what: &str) {
+    assert_eq!(mine.analizadas, expected.analizadas, "{what}: analizadas");
+    assert_eq!(mine.blocks, expected.blocks, "{what}: blocks");
+    assert_eq!(
+        mine.type12, expected.type12,
+        "{what}: type12 groups (exact, oracle order)"
+    );
+    assert_eq!(
+        canonical_pairs(mine.type3.clone()),
+        canonical_pairs(expected.type3.clone()),
+        "{what}: type3 pairs ({} pairs)",
+        expected.type3.len()
+    );
+}
+
+#[test]
+fn blake2b_matches_hashlib_vectors() {
+    // Vectors from `hashlib.blake2b(data, digest_size=16).hexdigest()`
+    // (and one 64-byte digest), measured with the oracle interpreter.
+    assert_eq!(blake2b_hex(b"", 16), "cae66941d9efbd404e4d88758ea67670");
+    assert_eq!(blake2b_hex(b"abc", 16), "cf4ab791c62b8d2b2109c90275287816");
+    assert_eq!(
+        blake2b_hex(&vec![b'a'; 128], 16),
+        "1271d28e731afb57bdfba6bdaf3501be"
+    );
+    assert_eq!(
+        blake2b_hex(&vec![b'a'; 129], 16),
+        "68b7bafbad5055c4ebe6eb170a0f8524"
+    );
+    assert_eq!(
+        blake2b_hex(b"FunctionDef ( Arguments ) Assign ( Name ( Load )", 16),
+        "26cd69b4e1402058f71e78c801f89567"
+    );
+    assert_eq!(
+        blake2b_hex("1234567890".repeat(30).as_bytes(), 16),
+        "99cb0db39c7146339a5d9b6b3603a691"
+    );
+    assert_eq!(
+        blake2b_hex(b"abc", 64),
+        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"
+    );
+}
+
+#[test]
+fn ngrams_tokenize_like_the_oracle() {
+    assert_eq!(N_GRAMA, 5);
+    // Parentheses are spaced, commas dropped, windows of 5 joined by " ".
+    let grams = ngrams("Call(Name,Load)");
+    assert_eq!(
+        grams,
+        BTreeSet::from(["Call ( Name Load )".to_owned()]),
+        "5 tokens -> exactly one gram"
+    );
+    assert!(
+        ngrams("a b c d").is_empty(),
+        "fewer than 5 tokens -> no grams"
+    );
+    assert_eq!(ngrams("").len(), 0);
+    let two = ngrams("a b c d e f");
+    assert_eq!(two.len(), 2, "6 tokens -> 2 windows");
+    assert!(two.contains("a b c d e") && two.contains("b c d e f"));
+}
+
+#[test]
+fn analyze_matches_oracle_over_this_repo() {
+    let f = dup_fixture();
+    assert_eq!(f.config.jaccard_threshold, 0.80, "oracle threshold");
+
+    let mine = analyze(&f.entries, f.config.jaccard_threshold, true);
+    assert_report_eq(&mine, &f.expected, "repo, with blocks");
+    println!(
+        "repo duplicates: analizadas={} blocks={} type12={} type3={}",
+        mine.analizadas,
+        mine.blocks,
+        mine.type12.len(),
+        mine.type3.len()
+    );
+    assert!(
+        mine.analizadas > 0 && mine.blocks > 0,
+        "fixture is non-trivial"
+    );
+    assert!(!mine.type12.is_empty(), "repo has exact clone groups");
+    assert!(!mine.type3.is_empty(), "repo has near pairs");
+
+    let mine_nb = analyze(&f.entries, f.config.jaccard_threshold, false);
+    assert_report_eq(&mine_nb, &f.expected_no_blocks, "repo, no blocks");
+    assert_eq!(mine_nb.blocks, 0, "with_blocks=False queues no blocks");
+}
+
+#[test]
+fn analyze_matches_oracle_on_the_synthetic_twins() {
+    let f = dup_fixture();
+    let s = &f.synthetic;
+
+    let mine = analyze(&s.entries, f.config.jaccard_threshold, true);
+    assert_report_eq(&mine, &s.expected, "synthetic, with blocks");
+
+    // The declared case, spelled out: twin_a/twin_b share a skeleton
+    // (one Type-1/2 group), near_c is its Type-3 near-twin, and the
+    // nested `if` blocks of twin_a/near_c form a second exact group.
+    assert_eq!(mine.analizadas, 6, "4 functions + 2 blocks");
+    assert_eq!(mine.blocks, 2);
+    assert_eq!(mine.type12.len(), 2, "function twins + block twins");
+    let fn_group = mine
+        .type12
+        .iter()
+        .find(|g| g.symbols.iter().any(|x| x.name == "twin_a"))
+        .expect("twin_a group");
+    let names: Vec<&str> = fn_group.symbols.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["twin_a", "twin_b"], "declared structural twins");
+    assert_eq!(mine.type3.len(), 1, "one near pair: twin_a ~ near_c");
+    let pair = &mine.type3[0];
+    let pair_names = [pair.a.name.as_str(), pair.b.name.as_str()];
+    assert!(
+        (pair_names == ["twin_a", "near_c"]) || (pair_names == ["near_c", "twin_a"]),
+        "near pair is twin_a/near_c, got {pair_names:?}"
+    );
+    assert!(
+        pair.jaccard >= 0.80 && pair.jaccard < 1.0,
+        "near, not exact: {}",
+        pair.jaccard
+    );
+
+    let mine_nb = analyze(&s.entries, f.config.jaccard_threshold, false);
+    assert_report_eq(&mine_nb, &s.expected_no_blocks, "synthetic, no blocks");
+    assert_eq!(
+        mine_nb.type12.len(),
+        1,
+        "without blocks only the function twins remain"
+    );
+}
+
+#[test]
+fn analyze_is_deterministic_across_two_runs() {
+    let f = dup_fixture();
+    let a = analyze(&f.entries, f.config.jaccard_threshold, true);
+    let b = analyze(&f.entries, f.config.jaccard_threshold, true);
+    assert_eq!(a, b, "two runs over the repo fixture differ");
+    let c = analyze(&f.synthetic.entries, f.config.jaccard_threshold, true);
+    let d = analyze(&f.synthetic.entries, f.config.jaccard_threshold, true);
+    assert_eq!(c, d, "two runs over the synthetic fixture differ");
+}
+
+// ---------------------------------------------------------------------------
+// diff fixture
+
+#[derive(Deserialize)]
+struct ExpectedVerdict {
+    label: String,
+    signals: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SnapFixture {
+    #[allow(dead_code)]
+    before_ref: String,
+    #[allow(dead_code)]
+    after_ref: String,
+    before: Snapshot,
+    after: Snapshot,
+    expected_compare: DiffReport,
+    expected_verdict: ExpectedVerdict,
+}
+
+fn snap_fixture() -> SnapFixture {
+    let text = read_golden("snapshots.json");
+    let mut f: SnapFixture =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("snapshots.json deserialize: {e}"));
+    // Patch "pct" literals in document order (after.rows, then
+    // before.rows under sorted keys) into the snapshots, and the single
+    // expected heat, with the std parser (module note).
+    let pcts = exact_floats(&text, "pct");
+    assert_eq!(
+        pcts.len(),
+        f.after.rows.len() + f.before.rows.len(),
+        "pct literals vs rows"
+    );
+    for (row, p) in f.after.rows.iter_mut().zip(pcts.iter().copied()) {
+        row.pct = p;
+    }
+    for (row, p) in f
+        .before
+        .rows
+        .iter_mut()
+        .zip(pcts.iter().skip(f.after.rows.len()).copied())
+    {
+        row.pct = p;
+    }
+    let heats = exact_floats(&text, "change_heat_pct");
+    assert_eq!(heats.len(), 1, "one expected heat literal");
+    f.expected_compare.change_heat_pct = heats[0];
+    let jacs = exact_floats(&text, "jaccard");
+    assert_eq!(
+        jacs.len(),
+        f.expected_compare.duplicacion_introducida.len(),
+        "jaccard literals vs duplicacion_introducida"
+    );
+    for (row, j) in f
+        .expected_compare
+        .duplicacion_introducida
+        .iter_mut()
+        .zip(jacs)
+    {
+        row.jaccard = j;
+    }
+    f
+}
+
+fn canonical_report(mut r: DiffReport) -> DiffReport {
+    r.duplicacion_introducida.sort_by(|a, b| {
+        (a.file.clone(), a.name.clone(), a.twin.clone()).cmp(&(
+            b.file.clone(),
+            b.name.clone(),
+            b.twin.clone(),
+        ))
+    });
+    r.huerfanos_nuevos
+        .sort_by(|a, b| (a.file.clone(), a.name.clone()).cmp(&(b.file.clone(), b.name.clone())));
+    r
+}
+
+#[test]
+fn compare_and_verdict_match_oracle_over_exported_snapshots() {
+    let f = snap_fixture();
+
+    // Measured counts of the exported pair (75bf096^ -> 75bf096).
+    assert_eq!(f.before.symbols.len(), 346, "before symbols");
+    assert_eq!(f.after.symbols.len(), 339, "after symbols");
+    assert_eq!(f.before.grams.len(), 178, "before grams");
+    assert_eq!(f.after.grams.len(), 175, "after grams");
+    assert_eq!(f.before.dead.len(), 4, "before dead");
+    assert_eq!(f.after.dead.len(), 5, "after dead");
+    assert_eq!(f.before.weak.len(), 184, "before weak");
+    assert_eq!(f.after.weak.len(), 174, "after weak");
+
+    let mine = compare(&f.before, &f.after);
+    println!(
+        "diff: net_total={} debiles_delta={} heat={} files_touched={} dup_intro={} huerfanos={}",
+        mine.net_total,
+        mine.debiles_delta,
+        mine.change_heat_pct,
+        mine.files_touched,
+        mine.duplicacion_introducida.len(),
+        mine.huerfanos_nuevos.len()
+    );
+    assert_eq!(
+        canonical_report(mine.clone()),
+        canonical_report(f.expected_compare.clone()),
+        "compare exact ({} dup_intro, {} huerfanos)",
+        f.expected_compare.duplicacion_introducida.len(),
+        f.expected_compare.huerfanos_nuevos.len()
+    );
+
+    let v = verdict(&mine);
+    assert_eq!(v.label, f.expected_verdict.label, "verdict label");
+    assert_eq!(v.signals, f.expected_verdict.signals, "verdict signals");
+    assert_eq!(v.label, "clean");
+    assert_eq!(v.signals, ["NET-REDUCE: 7 fewer symbols"]);
+}
+
+#[test]
+fn compare_is_deterministic_across_two_runs() {
+    let f = snap_fixture();
+    assert_eq!(compare(&f.before, &f.after), compare(&f.before, &f.after));
+    assert_eq!(
+        verdict(&compare(&f.before, &f.after)),
+        verdict(&compare(&f.before, &f.after))
+    );
+    let once = serde_json::to_string(&f.after).expect("serialize snapshot");
+    assert_eq!(serde_json::to_string(&f.after).unwrap(), once);
+}
+
+fn sym(file: &str, name: &str, area: &str) -> SnapshotSymbol {
+    SnapshotSymbol {
+        file: file.to_owned(),
+        name: name.to_owned(),
+        area: area.to_owned(),
+    }
+}
+
+fn gram_entry(file: &str, name: &str, grams: &BTreeSet<String>) -> GramEntry {
+    GramEntry {
+        file: file.to_owned(),
+        name: name.to_owned(),
+        grams: grams.iter().cloned().collect(),
+    }
+}
+
+fn bare_snapshot(symbols: Vec<SnapshotSymbol>) -> Snapshot {
+    Snapshot {
+        symbols,
+        dead: Vec::new(),
+        weak: Vec::new(),
+        rows: Vec::new(),
+        conc: Concentration {
+            archivos_50pct: None,
+            archivos_80pct: None,
+            total: 0,
+        },
+        esqueletos: Vec::new(),
+        grams: Vec::new(),
+        jaccard_threshold: 0.80,
+    }
+}
+
+#[test]
+fn verdict_review_branches_on_synthetic_snapshots() {
+    // Hand-built pair (no oracle): a new structural twin that nothing
+    // references must fire `introduces …` and `adds …` -> "review".
+    let skel = "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) )";
+    let grams = ngrams(skel);
+    assert!(grams.len() >= 3);
+
+    let mut before = bare_snapshot(vec![
+        sym("core/a.py", "foo", "core"),
+        sym("core/b.py", "bar", "core"),
+    ]);
+    before.grams.push(gram_entry("core/a.py", "foo", &grams));
+    before.rows.push(FileMass {
+        file: "core/a.py".into(),
+        mass: 1.0,
+        pct: 60.0,
+        symbols: 1,
+        frios: 0,
+    });
+
+    let mut after = bare_snapshot(vec![
+        sym("core/a.py", "foo", "core"),
+        sym("core/b.py", "bar", "core"),
+        sym("core/c.py", "twin", "core"),
+    ]);
+    after.grams.push(gram_entry("core/a.py", "foo", &grams));
+    after.grams.push(gram_entry("core/c.py", "twin", &grams));
+    after.dead.push(SymKey {
+        file: "core/c.py".into(),
+        name: "twin".into(),
+    });
+    after.rows.push(FileMass {
+        file: "core/a.py".into(),
+        mass: 1.0,
+        pct: 60.0,
+        symbols: 1,
+        frios: 0,
+    });
+    after.rows.push(FileMass {
+        file: "core/c.py".into(),
+        mass: 0.0,
+        pct: 5.0,
+        symbols: 1,
+        frios: 0,
+    });
+
+    let d = compare(&before, &after);
+    assert_eq!(
+        d.duplicacion_introducida.len(),
+        1,
+        "twin introduced: {:?}",
+        d.duplicacion_introducida
+    );
+    assert_eq!(d.duplicacion_introducida[0].twin, "foo (core/a.py)");
+    assert_eq!(d.duplicacion_introducida[0].jaccard, 1.0);
+    assert_eq!(d.huerfanos_nuevos.len(), 1);
+    assert!(d.huerfanos_nuevos[0].nuevo, "the orphan is the new symbol");
+
+    let v = verdict(&d);
+    assert_eq!(v.label, "review");
+    assert_eq!(
+        v.signals,
+        [
+            "introduces 1 function(s) with a structural twin already in the repo",
+            "adds 1 symbol(s) that nothing references",
+        ]
+    );
+
+    // Cold-core branch: net core growth with heat below 0.05%.
+    let mut before2 = bare_snapshot(vec![sym("core/a.py", "foo", "core")]);
+    before2.rows.push(FileMass {
+        file: "core/a.py".into(),
+        mass: 1.0,
+        pct: 99.0,
+        symbols: 1,
+        frios: 0,
+    });
+    let mut after2 = bare_snapshot(vec![
+        sym("core/a.py", "foo", "core"),
+        sym("core/z.py", "cold", "core"),
+    ]);
+    after2.rows.push(FileMass {
+        file: "core/z.py".into(),
+        mass: 0.0,
+        pct: 0.0,
+        symbols: 1,
+        frios: 1,
+    });
+    let d2 = compare(&before2, &after2);
+    assert_eq!(d2.change_heat_pct, 0.0);
+    let v2 = verdict(&d2);
+    assert_eq!(
+        v2.label, "review",
+        "cold-core signal starts with 'adds': {:?}",
+        v2.signals
+    );
+    assert_eq!(
+        v2.signals,
+        ["adds surface to the core in a cold zone (mass < 0.05%)"]
+    );
+
+    // Identical snapshots: clean, no signals.
+    let d3 = compare(&before, &before);
+    let v3 = verdict(&d3);
+    assert_eq!((v3.label.as_str(), v3.signals.len()), ("clean", 0));
+}

@@ -3,10 +3,13 @@
 //! The measured configuration (`UMBRAL_PODA`, `TOP_K_PODA`, mirrored in
 //! `examples/mcl_poda.rs` and the ticket report): same threshold as the
 //! unpruned baseline, so the only delta is the top-k cap per column.
-//! Scan that fixed it (repo graph, `_mcl_on` 1.4 / 20 iters, same method
-//! both sides): top_k 5/10/20/40/60/70/80/90/95 differ, 100 preserves;
-//! umbral 5e-5 preserves, 1e-4 differs. `None` (default) is byte-for-byte
-//! the T-RUST-05G behaviour.
+//! Scan that fixed it (fusion graph with main cf084b7, 319 repo nodes,
+//! `_mcl_on` 1.4 / 20 iters, same method both sides): top_k ≤102 differ,
+//! 103 preserves (103/104/105/110/115/120/150/200/300 verified); umbral
+//! 1e-5 is the unpruned baseline threshold, so the only delta is the
+//! top-k cap per column. `None` (default) is byte-for-byte the
+//! T-RUST-05G behaviour. (Delivery graph had 306 nodes with the boundary
+//! at 95/100; main's growth moved it to 102/103.)
 
 use mcview_views::communities::{
     adjacency, cluster, cluster_with, mcl_on, mcl_on_run, mcl_on_with, mcl_on_with_poda,
@@ -19,7 +22,7 @@ use std::path::PathBuf;
 
 /// Measured configuration: declared here, in the example, and in the report.
 pub const UMBRAL_PODA: f64 = 1e-5;
-pub const TOP_K_PODA: usize = 100;
+pub const TOP_K_PODA: usize = 103;
 
 /// Destructive probe: measured to break group identity on the repo graph,
 /// so the identity test below is not vacuous (if pruning ever became a

@@ -21,20 +21,32 @@ fn fixture(rel: &str) -> String {
 }
 
 fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
+    sym_in("", name, kind, line, end)
+}
+
+/// T-RUST-04Q: the qualified defining module travels with the symbol.
+fn sym_in(module: &str, name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
     SymbolFact {
         name: name.to_owned(),
         kind: kind.to_owned(),
         line,
         end,
+        module: module.to_owned(),
     }
 }
 
 fn refsite(line: u32, name: &str) -> RefSite {
+    refsite_to(line, name, "")
+}
+
+/// T-RUST-04Q: the resolved qualified path travels with the site.
+fn refsite_to(line: u32, name: &str, path: &str) -> RefSite {
     RefSite {
         line,
         name: name.to_owned(),
         fuerza: 1.0,
         lexico: true,
+        path: path.to_owned(),
     }
 }
 
@@ -89,15 +101,19 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             line: 8,
             mark: "cond#0".to_owned(),
         }],
+        // T-RUST-04Q: `util::doble` resolves through the `pub mod util`
+        // child walk; bare same-file names resolve to the caller module
+        // (the crates-less fixture root, `""`).
         ref_sites: vec![
-            refsite(4, "doble"),
-            refsite(4, "helper"),
-            refsite(17, "Contador"),
+            refsite_to(4, "doble", "util::doble"),
+            refsite_to(4, "helper", "helper"),
+            refsite_to(17, "Contador", "Contador"),
         ],
         decorators: Vec::new(),
     };
     let expected_util = FileFacts {
-        symbols: vec![sym("doble", "function", 2, 4)],
+        // T-RUST-04Q: `src/util.rs` defines the `util` module.
+        symbols: vec![sym_in("util", "doble", "function", 2, 4)],
         locales: vec![locale(2, "doble", &["x"])],
         alias: BTreeMap::new(),
         branches: Vec::new(),

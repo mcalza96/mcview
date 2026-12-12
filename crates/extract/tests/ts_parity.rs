@@ -116,24 +116,32 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
                 kind: "type".to_owned(),
                 line: 2,
                 end: 2,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
             SymbolFact {
                 name: "inner".to_owned(),
                 kind: "function".to_owned(),
                 line: 3,
                 end: 3,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
             SymbolFact {
                 name: "Panel".to_owned(),
                 kind: "function".to_owned(),
                 line: 6,
                 end: 6,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
             SymbolFact {
                 name: "outer".to_owned(),
                 kind: "function".to_owned(),
                 line: 1,
                 end: 5,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             },
         ],
         "cfg (call wrap outside _WRAP_FUNCTION) is not a symbol"
@@ -164,6 +172,8 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
             name: "Inner".to_owned(),
             fuerza: 1.0,
             lexico: true,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         }),
         "inline type used as return annotation still references Inner"
     );
@@ -173,6 +183,8 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
             name: "v".to_owned(),
             fuerza: 0.25,
             lexico: false,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         }),
         "attribute site inner(x).v"
     );

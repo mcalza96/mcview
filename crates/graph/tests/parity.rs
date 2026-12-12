@@ -49,6 +49,8 @@ fn contract_facts(
                             kind: k.clone(),
                             line: *l as u32,
                             end: *e as u32,
+                            // T-RUST-04Q: only the Rust row resolves modules.
+                            module: String::new(),
                         })
                         .collect(),
                     locales: f
@@ -77,6 +79,8 @@ fn contract_facts(
                             name: n.clone(),
                             fuerza: *fuerza,
                             lexico: *lexico,
+                            // T-RUST-04Q: only the Rust row resolves paths.
+                            path: String::new(),
                         })
                         .collect(),
                     decorators: f

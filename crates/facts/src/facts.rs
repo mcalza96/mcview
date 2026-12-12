@@ -14,7 +14,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// One inventory entry: `(name, kind, line, end)` in walk order.
+/// One inventory entry: `(name, kind, line, end)` in walk order, plus the
+/// qualified defining module (`T-RUST-04Q`): the crate-rooted path of the
+/// module that defines the symbol (`relay_engine::lanzador::real` for
+/// `crates/relay-engine/src/lanzador/real.rs`, `relay_avisos` for a
+/// `src/lib.rs`, `util` for a crates-less `src/util.rs`). `""` when the
+/// extractor did not know the file's place (unregistered entry points).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SymbolFact {
     pub name: String,
@@ -22,6 +27,8 @@ pub struct SymbolFact {
     pub kind: String,
     pub line: u32,
     pub end: u32,
+    #[serde(default)]
+    pub module: String,
 }
 
 /// Names bound in one function's scope (its own plus inherited closures).
@@ -40,7 +47,14 @@ pub struct BranchMark {
     pub mark: String,
 }
 
-/// One reference site `(line, name, fuerza, lexico)` in walk order.
+/// One reference site `(line, name, fuerza, lexico)` in walk order, plus
+/// the resolved qualified path (`T-RUST-04Q`): what the written path names
+/// once `super::`/`self::`/`crate::`, the file's `use` map and child
+/// modules are resolved against the caller's own module
+/// (`super::real::cita` in `lanzador::encolar_reglas` →
+/// `relay_engine::lanzador::real::cita`). `""` when the written path names
+/// nothing resolvable per-file (bare unknown, `Self::`, `super::` past the
+/// root): the consumer falls back to the bare name.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RefSite {
     pub line: u32,
@@ -49,6 +63,8 @@ pub struct RefSite {
     /// `ATTRIBUTE_WEIGHT`).
     pub fuerza: f64,
     pub lexico: bool,
+    #[serde(default)]
+    pub path: String,
 }
 
 /// Decorator names for one def/class. Sorted by `(line, name)`; the inner

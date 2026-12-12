@@ -629,6 +629,8 @@ mod tests {
                     kind: k.to_string(),
                     line: *l as u32,
                     end: *e as u32,
+                    // T-RUST-04Q: only the Rust row resolves modules.
+                    module: String::new(),
                 })
                 .collect(),
             ref_sites: refs
@@ -638,6 +640,8 @@ mod tests {
                     name: n.to_string(),
                     fuerza: *f,
                     lexico: *x,
+                    // T-RUST-04Q: only the Rust row resolves paths.
+                    path: String::new(),
                 })
                 .collect(),
             ..Default::default()

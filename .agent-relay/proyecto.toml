@@ -1,0 +1,23 @@
+# agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
+#
+# Gate inicial (D-5): corre los selfchecks; exit 1 falla, exit 2 («no midió nada») se
+# tolera solo mientras el repo no tenga su propio mcview.toml, y backtest.py queda fuera.
+# El ticket 0 agrega ese mcview.toml, arregla backtest y vuelve estricto este gate:
+# exit 2 = fallo, los 12 adentro. Ese cambio ya tiene el OK del dueño (regla 4).
+gate = "for f in selfcheck/check_*.py; do python3 -B \"$f\" > /dev/null 2>&1; c=$?; echo \"$c $f\"; [ $c -eq 0 ] || [ $c -eq 2 ] || exit 1; done"
+skill_min = "0.10.0"
+# Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.
+motor = true
+compartidos = ["pyproject.toml"]
+
+[firma]
+# Los selfchecks son el gate y el arnés de paridad de la migración: tocarlos exige firma.
+zonas = [".agent-relay/**", "selfcheck/**", "pyproject.toml", ".github/workflows/**"]
+
+[roles.dev]
+harness = "opencode"
+modelo = "opencode-go/muse-ember-1.1-free"
+
+[roles.pm]
+harness = "opencode"
+modelo = "opencode-go/muse-ember-1.1-free"

@@ -21,6 +21,7 @@ pub mod graph;
 pub mod heatmap;
 pub mod orient;
 pub mod seams;
+pub mod sequence;
 
 pub use atlas::{
     build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
@@ -57,4 +58,11 @@ pub use orient::{
     Caliente, DuplicateRow, Duplicates, DupSymbol, DupType12, DupType3, NeighborRow, Neighbors,
     OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
     COHESION_MINIMA, DEFAULT_TOP, FRIO,
+};
+// `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.
+pub use sequence::{
+    collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all, report,
+    report_reach, signature, trace, trace_with, ReachLine, ReachOutcome, ReachResult,
+    ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
+    TOPE_POR_NIVEL,
 };

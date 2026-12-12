@@ -1,10 +1,14 @@
-//! The slice of project configuration the heatmap reads.
+//! The slice of project configuration the views read.
 //!
-//! Python's heatmap goes through `project.cfg` (`_is_product`, `module_of`,
-//! `area_of`); the exported graph carries none of that, so the config
-//! travels separately. Only the four fields the heatmap queries are
-//! mirrored here, with `extraction/config.py`'s exact rules; whoever builds
-//! a graph (a later ticket) fills this from the `mcview.toml` reader.
+//! Python's views go through `project.cfg` (`_is_product`, `module_of`,
+//! `area_of`, `surfaces`, `crosscutting_modules`, `observability`,
+//! `transport`); the exported graph carries none of that, so the config
+//! travels separately. The fields are mirrored here with
+//! `extraction/config.py`'s exact rules and serde defaults, so a config
+//! JSON written before a field existed still deserializes (empty means
+//! "nothing declared", Python's default for every one of them); whoever
+//! builds a graph (a later ticket) fills this from the `mcview.toml`
+//! reader.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,6 +26,19 @@ pub struct ProjectConfig {
     pub modules: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub areas: BTreeMap<String, Vec<String>>,
+    /// `[surfaces]`: a door a user walks through -> its targets (a handler,
+    /// a `file:symbol`, a module...). Read by `orient::resolve` first.
+    #[serde(default)]
+    pub surfaces: BTreeMap<String, Vec<String>>,
+    /// Modules that are plumbing by nature (top-level `crosscutting_modules`).
+    #[serde(default)]
+    pub crosscutting_modules: Vec<String>,
+    /// `[consumption] observability`: files that only WATCH a value.
+    #[serde(default)]
+    pub observability: Vec<String>,
+    /// `[consumption] transport`: files that only RELAY a value.
+    #[serde(default)]
+    pub transport: Vec<String>,
 }
 
 impl ProjectConfig {

@@ -1,0 +1,31 @@
+# Config propia de este repositorio, derivada con `mcview.py --init` y editada a mano.
+# Raíz del proyecto = este repo. Solo claves que `extraction/config.py:load` lee de verdad.
+# Raíces: procesos que realmente parten, declarados en el código (`if __name__ == "__main__"`)
+# y en `pyproject.toml` [project.scripts]. `selfcheck/` son raíces (lo que solo ellos tocan
+# no es código muerto) pero no producto.
+
+[project]
+name = "mcview"
+
+[roots]
+dirs         = ["mcview.py", "mcp_server.py", "gate.py", "selfcheck/"]
+product_dirs = ["mcview.py", "mcp_server.py", "gate.py"]
+
+[modules]
+"Extracción" = ["extraction/"]
+"Grafo"      = ["graph/"]
+"Vistas"     = ["views/"]
+"Render"     = ["render/"]
+"Selfcheck"  = ["selfcheck/"]
+
+[areas]
+auxiliary = ["scripts/", "skills/", "docs/"]
+test      = ["selfcheck/"]
+
+[services]
+mcview     = "mcview.py"
+gate       = "gate.py"
+mcp_server = "mcp_server.py"
+
+[exclude]
+dirs = ["crates"]

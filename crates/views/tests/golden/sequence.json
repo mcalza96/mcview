@@ -43,7 +43,7 @@
     "Vistas": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas",
       "reach": {
-        "edges": 724,
+        "edges": 687,
         "entries": 139,
         "entry": "Vistas",
         "floor": 0.01,
@@ -51,49 +51,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.46165436460297427,
+            "share": 0.4787633306951787,
             "symbols": 139,
             "unambiguous": 139
           },
           {
             "executed": 0,
-            "line": "mcp_server.py",
-            "share": 0.22385700370866352,
-            "symbols": 4,
-            "unambiguous": 2
-          },
-          {
-            "executed": 0,
             "line": "Extracción",
-            "share": 0.21404410548348912,
+            "share": 0.22524661626798637,
             "symbols": 54,
             "unambiguous": 16
           },
           {
             "executed": 0,
+            "line": "mcp_server.py",
+            "share": 0.22012488658031254,
+            "symbols": 4,
+            "unambiguous": 2
+          },
+          {
+            "executed": 0,
             "line": "Grafo",
-            "share": 0.051464505669087925,
+            "share": 0.05337178641840287,
             "symbols": 33,
             "unambiguous": 14
           },
           {
             "executed": 0,
-            "line": "Selfcheck",
-            "share": 0.02827322825293277,
-            "symbols": 2,
+            "line": "Render",
+            "share": 0.021474188487045853,
+            "symbols": 7,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Render",
-            "share": 0.02070679228285245,
-            "symbols": 7,
+            "line": "Selfcheck",
+            "share": 0.0010191915510738981,
+            "symbols": 1,
             "unambiguous": 0
           }
         ],
-        "not_listed": 16,
-        "of_project": 384,
-        "reachable": 239,
+        "not_listed": 18,
+        "of_project": 379,
+        "reachable": 238,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -136,12 +136,12 @@
             "visits": 16.0301
           },
           {
-            "id": "selfcheck/oracle_dump.py:166:add",
-            "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:166",
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 12.6703
+            "visits": 13.6976
           },
           {
             "id": "extraction/config.py:234:load",
@@ -184,36 +184,12 @@
             "visits": 8.5849
           },
           {
-            "id": "extraction/bootstrap.py:236:add",
-            "line": "Extracción",
-            "loc": "extraction/bootstrap.py:236",
-            "name": "add",
-            "unambiguous": false,
-            "visits": 6.8488
-          },
-          {
             "id": "views/heatmap.py:48:_is_product",
             "line": "Vistas",
             "loc": "views/heatmap.py:48",
             "name": "_is_product",
             "unambiguous": true,
             "visits": 6.4208
-          },
-          {
-            "id": "extraction/ts.py:88:_text",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:88",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 5.3934
-          },
-          {
-            "id": "mcp_server.py:715:_text",
-            "line": "mcp_server.py",
-            "loc": "mcp_server.py:715",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 5.3934
           },
           {
             "id": "extraction/config.py:123:module_of",
@@ -304,9 +280,9 @@
             "visits": 2.0857
           },
           {
-            "id": "views/views.py:138:_prune_rows",
+            "id": "views/views.py:148:_prune_rows",
             "line": "Vistas",
-            "loc": "views/views.py:138",
+            "loc": "views/views.py:148",
             "name": "_prune_rows",
             "unambiguous": true,
             "visits": 2.0289
@@ -336,9 +312,9 @@
             "visits": 1.85
           },
           {
-            "id": "views/views.py:151:_normalize",
+            "id": "views/views.py:161:_normalize",
             "line": "Vistas",
-            "loc": "views/views.py:151",
+            "loc": "views/views.py:161",
             "name": "_normalize",
             "unambiguous": true,
             "visits": 1.85
@@ -624,9 +600,9 @@
             "visits": 1.2752
           },
           {
-            "id": "views/orient.py:278:_duplicates_of_target",
+            "id": "views/orient.py:282:_duplicates_of_target",
             "line": "Vistas",
-            "loc": "views/orient.py:278",
+            "loc": "views/orient.py:282",
             "name": "_duplicates_of_target",
             "unambiguous": true,
             "visits": 1.2752
@@ -1208,9 +1184,9 @@
             "visits": 1.0
           },
           {
-            "id": "views/orient.py:296:print_rows",
+            "id": "views/orient.py:300:print_rows",
             "line": "Vistas",
-            "loc": "views/orient.py:296",
+            "loc": "views/orient.py:300",
             "name": "print_rows",
             "unambiguous": true,
             "visits": 1.0
@@ -1352,25 +1328,25 @@
             "visits": 1.0
           },
           {
-            "id": "views/views.py:156:combine",
+            "id": "views/views.py:166:combine",
             "line": "Vistas",
-            "loc": "views/views.py:156",
+            "loc": "views/views.py:166",
             "name": "combine",
             "unambiguous": true,
             "visits": 1.0
           },
           {
-            "id": "views/views.py:171:purity",
+            "id": "views/views.py:181:purity",
             "line": "Vistas",
-            "loc": "views/views.py:171",
+            "loc": "views/views.py:181",
             "name": "purity",
             "unambiguous": true,
             "visits": 1.0
           },
           {
-            "id": "views/views.py:189:nmi",
+            "id": "views/views.py:199:nmi",
             "line": "Vistas",
-            "loc": "views/views.py:189",
+            "loc": "views/views.py:199",
             "name": "nmi",
             "unambiguous": true,
             "visits": 1.0
@@ -1883,8 +1859,8 @@
         "unambiguous": 171,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — Vistas\n  1 steps (of 1 before collapsing repetition)\n  starts at views/seams.py:309  (the heaviest of 139 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 73 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n",
-      "report_reach": "\n  REACHABLE FROM — Vistas   (139 entry symbol(s))\n  239 symbols · 724 edges · 62% of the project\n  171 of them through UNAMBIGUOUS names (72%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas              139     139   46.2%\n  mcp_server.py         4       2   22.4%\n  Extracción           54      16   21.4%\n  Grafo                33      14    5.1%\n  Selfcheck             2       0    2.8%\n  Render                7       0    2.1%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 16 are below it\n  get                                76.6338  mcp_server.py:234  ~only through a shared name\n  join                               37.0120  views/seams.py:309\n  make_project                       21.9590  extraction/factory.py:16\n  _newest                            21.7464  mcp_server.py:219\n  Project                            16.0301  extraction/core.py:405\n  add                                12.6703  selfcheck/oracle_dump.py:166  ~only through a shared name\n  load                               12.1547  extraction/config.py:234  ~only through a shared name\n  load                               11.0586  graph/index.py:137  ~only through a shared name\n  RSProject                           8.7836  extraction/rs.py:182\n  TSProject                           8.7836  extraction/ts.py:138\n  load                                8.5849  render/walkthrough.py:53  ~only through a shared name\n  add                                 6.8488  extraction/bootstrap.py:236  ~only through a shared name\n  _is_product                         6.4208  views/heatmap.py:48\n  _text                               5.3934  extraction/ts.py:88  ~only through a shared name\n  _text                               5.3934  mcp_server.py:715  ~only through a shared name\n  module_of                           4.6194  extraction/config.py:123  ~only through a shared name\n  _split                              4.1834  graph/weave.py:61  ~only through a shared name\n  module_of                           3.5996  graph/weave.py:65  ~only through a shared name\n  _is_product                         3.4707  views/seams.py:176\n  _nickname                           2.4494  views/flow.py:240\n  … and 203 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — Vistas\n  1 steps (of 1 before collapsing repetition)\n  starts at views/seams.py:309  (the heaviest of 139 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 68 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n",
+      "report_reach": "\n  REACHABLE FROM — Vistas   (139 entry symbol(s))\n  238 symbols · 687 edges · 63% of the project\n  171 of them through UNAMBIGUOUS names (72%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas              139     139   47.9%\n  Extracción           54      16   22.5%\n  mcp_server.py         4       2   22.0%\n  Grafo                33      14    5.3%\n  Render                7       0    2.1%\n  Selfcheck             1       0    0.1%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 18 are below it\n  get                                76.6338  mcp_server.py:234  ~only through a shared name\n  join                               37.0120  views/seams.py:309\n  make_project                       21.9590  extraction/factory.py:16\n  _newest                            21.7464  mcp_server.py:219\n  Project                            16.0301  extraction/core.py:405\n  add                                13.6976  extraction/bootstrap.py:236  ~only through a shared name\n  load                               12.1547  extraction/config.py:234  ~only through a shared name\n  load                               11.0586  graph/index.py:137  ~only through a shared name\n  RSProject                           8.7836  extraction/rs.py:182\n  TSProject                           8.7836  extraction/ts.py:138\n  load                                8.5849  render/walkthrough.py:53  ~only through a shared name\n  _is_product                         6.4208  views/heatmap.py:48\n  module_of                           4.6194  extraction/config.py:123  ~only through a shared name\n  _split                              4.1834  graph/weave.py:61  ~only through a shared name\n  module_of                           3.5996  graph/weave.py:65  ~only through a shared name\n  _is_product                         3.4707  views/seams.py:176\n  _nickname                           2.4494  views/flow.py:240\n  by_file                             2.4213  views/heatmap.py:110\n  _lane                               2.4169  views/sequence.py:130\n  _literal                            2.3323  views/seams.py:44\n  … and 200 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": null,
         "entry": "Vistas",
@@ -1904,7 +1880,7 @@
     "views/sequence.py": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _step\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: collapse\n  Vistas->>Vistas: signature\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: _count",
       "reach": {
-        "edges": 468,
+        "edges": 440,
         "entries": 17,
         "entry": "views/sequence.py",
         "floor": 0.01,
@@ -1912,49 +1888,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.43743841336310046,
+            "share": 0.4608333838883274,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
             "line": "Extracción",
-            "share": 0.21932671384320881,
-            "symbols": 48,
+            "share": 0.23577566732168417,
+            "symbols": 47,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.2181518770536874,
-            "symbols": 4,
+            "share": 0.2124609096878816,
+            "symbols": 3,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Grafo",
-            "share": 0.05006916369310201,
+            "share": 0.052746950035223214,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
-            "line": "Selfcheck",
-            "share": 0.042107285476178626,
-            "symbols": 2,
+            "line": "Render",
+            "share": 0.03466644616708027,
+            "symbols": 6,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Render",
-            "share": 0.03290654657072259,
-            "symbols": 6,
+            "line": "Selfcheck",
+            "share": 0.003516642899803338,
+            "symbols": 1,
             "unambiguous": 0
           }
         ],
         "not_listed": 85,
-        "of_project": 384,
-        "reachable": 155,
+        "of_project": 379,
+        "reachable": 152,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -1989,12 +1965,12 @@
             "visits": 2.906
           },
           {
-            "id": "selfcheck/oracle_dump.py:166:add",
-            "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:166",
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5307
+            "visits": 2.7359
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -2051,14 +2027,6 @@
             "name": "load",
             "unambiguous": false,
             "visits": 1.4614
-          },
-          {
-            "id": "extraction/bootstrap.py:236:add",
-            "line": "Extracción",
-            "loc": "extraction/bootstrap.py:236",
-            "name": "add",
-            "unambiguous": false,
-            "visits": 1.3679
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -2147,22 +2115,6 @@
             "name": "_step",
             "unambiguous": true,
             "visits": 1.1229
-          },
-          {
-            "id": "extraction/ts.py:88:_text",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:88",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
-          },
-          {
-            "id": "mcp_server.py:715:_text",
-            "line": "mcp_server.py",
-            "loc": "mcp_server.py:715",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -2461,9 +2413,9 @@
             "visits": 0.0157
           },
           {
-            "id": "views/orient.py:278:_duplicates_of_target",
+            "id": "views/orient.py:282:_duplicates_of_target",
             "line": "Vistas",
-            "loc": "views/orient.py:278",
+            "loc": "views/orient.py:282",
             "name": "_duplicates_of_target",
             "unambiguous": false,
             "visits": 0.0157
@@ -2520,8 +2472,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 73 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _step                              views/sequence.py:29   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   collapse                           views/sequence.py:219   [Vistas]\n     signature                          views/sequence.py:213   [Vistas]\n     _count_leaves                      views/sequence.py:257   [Vistas]\n   _count                             views/sequence.py:115   [Vistas]\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   43.7%\n  Extracción           48       0   21.9%\n  mcp_server.py         4       0   21.8%\n  Grafo                28       3    5.0%\n  Selfcheck             2       0    4.2%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5307  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  add                                 1.3679  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 68 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _step                              views/sequence.py:29   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   collapse                           views/sequence.py:219   [Vistas]\n     signature                          views/sequence.py:213   [Vistas]\n     _count_leaves                      views/sequence.py:257   [Vistas]\n   _count                             views/sequence.py:115   [Vistas]\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  152 symbols · 440 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   46.1%\n  Extracción           47       0   23.6%\n  mcp_server.py         3       0   21.2%\n  Grafo                28       3    5.3%\n  Render                6       0    3.5%\n  Selfcheck             1       0    0.4%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.7359  extraction/bootstrap.py:236  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  load                                1.1345  render/walkthrough.py:53  ~only through a shared name\n  … and 47 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": null,
         "entry": "views/sequence.py",
@@ -2599,7 +2551,7 @@
     "views/sequence.py (dst)": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: collapse",
       "reach": {
-        "edges": 468,
+        "edges": 440,
         "entries": 17,
         "entry": "views/sequence.py",
         "floor": 0.01,
@@ -2607,49 +2559,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.43743841336310046,
+            "share": 0.4608333838883274,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
             "line": "Extracción",
-            "share": 0.21932671384320881,
-            "symbols": 48,
+            "share": 0.23577566732168417,
+            "symbols": 47,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.2181518770536874,
-            "symbols": 4,
+            "share": 0.2124609096878816,
+            "symbols": 3,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Grafo",
-            "share": 0.05006916369310201,
+            "share": 0.052746950035223214,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
-            "line": "Selfcheck",
-            "share": 0.042107285476178626,
-            "symbols": 2,
+            "line": "Render",
+            "share": 0.03466644616708027,
+            "symbols": 6,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Render",
-            "share": 0.03290654657072259,
-            "symbols": 6,
+            "line": "Selfcheck",
+            "share": 0.003516642899803338,
+            "symbols": 1,
             "unambiguous": 0
           }
         ],
         "not_listed": 85,
-        "of_project": 384,
-        "reachable": 155,
+        "of_project": 379,
+        "reachable": 152,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -2684,12 +2636,12 @@
             "visits": 2.906
           },
           {
-            "id": "selfcheck/oracle_dump.py:166:add",
-            "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:166",
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5307
+            "visits": 2.7359
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -2746,14 +2698,6 @@
             "name": "load",
             "unambiguous": false,
             "visits": 1.4614
-          },
-          {
-            "id": "extraction/bootstrap.py:236:add",
-            "line": "Extracción",
-            "loc": "extraction/bootstrap.py:236",
-            "name": "add",
-            "unambiguous": false,
-            "visits": 1.3679
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -2842,22 +2786,6 @@
             "name": "_step",
             "unambiguous": true,
             "visits": 1.1229
-          },
-          {
-            "id": "extraction/ts.py:88:_text",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:88",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
-          },
-          {
-            "id": "mcp_server.py:715:_text",
-            "line": "mcp_server.py",
-            "loc": "mcp_server.py:715",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -3156,9 +3084,9 @@
             "visits": 0.0157
           },
           {
-            "id": "views/orient.py:278:_duplicates_of_target",
+            "id": "views/orient.py:282:_duplicates_of_target",
             "line": "Vistas",
-            "loc": "views/orient.py:278",
+            "loc": "views/orient.py:282",
             "name": "_duplicates_of_target",
             "unambiguous": false,
             "visits": 0.0157
@@ -3215,8 +3143,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  2 steps (of 2 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 73 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   collapse                           views/sequence.py:219   [Vistas]\n     (2 calls from collapse that do not llevan al target_node)\n   (4 calls from trace that do not llevan al target_node)\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   43.7%\n  Extracción           48       0   21.9%\n  mcp_server.py         4       0   21.8%\n  Grafo                28       3    5.0%\n  Selfcheck             2       0    4.2%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5307  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  add                                 1.3679  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  2 steps (of 2 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 68 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   collapse                           views/sequence.py:219   [Vistas]\n     (2 calls from collapse that do not llevan al target_node)\n   (4 calls from trace that do not llevan al target_node)\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  152 symbols · 440 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   46.1%\n  Extracción           47       0   23.6%\n  mcp_server.py         3       0   21.2%\n  Grafo                28       3    5.3%\n  Render                6       0    3.5%\n  Selfcheck             1       0    0.4%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.7359  extraction/bootstrap.py:236  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  load                                1.1345  render/walkthrough.py:53  ~only through a shared name\n  … and 47 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": "views/sequence.py:collapse",
         "en_algun_camino": 2,
@@ -3248,7 +3176,7 @@
     "views/sequence.py (obs)": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _step\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: collapse\n  Vistas->>Vistas: signature\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: _count",
       "reach": {
-        "edges": 468,
+        "edges": 440,
         "entries": 17,
         "entry": "views/sequence.py",
         "executed": 17,
@@ -3257,49 +3185,49 @@
           {
             "executed": 17,
             "line": "Vistas",
-            "share": 0.43743841336310046,
+            "share": 0.4608333838883274,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
             "line": "Extracción",
-            "share": 0.21932671384320881,
-            "symbols": 48,
+            "share": 0.23577566732168417,
+            "symbols": 47,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.2181518770536874,
-            "symbols": 4,
+            "share": 0.2124609096878816,
+            "symbols": 3,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Grafo",
-            "share": 0.05006916369310201,
+            "share": 0.052746950035223214,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
-            "line": "Selfcheck",
-            "share": 0.042107285476178626,
-            "symbols": 2,
+            "line": "Render",
+            "share": 0.03466644616708027,
+            "symbols": 6,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Render",
-            "share": 0.03290654657072259,
-            "symbols": 6,
+            "line": "Selfcheck",
+            "share": 0.003516642899803338,
+            "symbols": 1,
             "unambiguous": 0
           }
         ],
         "not_listed": 85,
-        "of_project": 384,
-        "reachable": 155,
+        "of_project": 379,
+        "reachable": 152,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -3334,12 +3262,12 @@
             "visits": 2.906
           },
           {
-            "id": "selfcheck/oracle_dump.py:166:add",
-            "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:166",
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5307
+            "visits": 2.7359
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -3396,14 +3324,6 @@
             "name": "load",
             "unambiguous": false,
             "visits": 1.4614
-          },
-          {
-            "id": "extraction/bootstrap.py:236:add",
-            "line": "Extracción",
-            "loc": "extraction/bootstrap.py:236",
-            "name": "add",
-            "unambiguous": false,
-            "visits": 1.3679
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -3492,22 +3412,6 @@
             "name": "_step",
             "unambiguous": true,
             "visits": 1.1229
-          },
-          {
-            "id": "extraction/ts.py:88:_text",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:88",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
-          },
-          {
-            "id": "mcp_server.py:715:_text",
-            "line": "mcp_server.py",
-            "loc": "mcp_server.py:715",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -3806,9 +3710,9 @@
             "visits": 0.0157
           },
           {
-            "id": "views/orient.py:278:_duplicates_of_target",
+            "id": "views/orient.py:282:_duplicates_of_target",
             "line": "Vistas",
-            "loc": "views/orient.py:278",
+            "loc": "views/orient.py:282",
             "name": "_duplicates_of_target",
             "unambiguous": false,
             "visits": 0.0157
@@ -3865,8 +3769,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 73 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   ✓ _resolver_simple                   views/sequence.py:125   [Vistas]\n   ✓ _step                              views/sequence.py:29   [Vistas]\n   ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ collapse                           views/sequence.py:219   [Vistas]\n     ✓ signature                          views/sequence.py:213   [Vistas]\n     ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ _count                             views/sequence.py:115   [Vistas]\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share  executed\n  ---------------------------------------\n  Vistas               67      18   43.7%        17\n  Extracción           48       0   21.9%         0\n  mcp_server.py         4       0   21.8%         0\n  Grafo                28       3    5.0%         0\n  Selfcheck             2       0    4.2%         0\n  Render                6       0    3.3%         0\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5307  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  add                                 1.3679  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n  17 of them were seen executing — that CONFIRMS, it never rules out.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 68 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   ✓ _resolver_simple                   views/sequence.py:125   [Vistas]\n   ✓ _step                              views/sequence.py:29   [Vistas]\n   ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ collapse                           views/sequence.py:219   [Vistas]\n     ✓ signature                          views/sequence.py:213   [Vistas]\n     ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ _count                             views/sequence.py:115   [Vistas]\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  152 symbols · 440 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share  executed\n  ---------------------------------------\n  Vistas               67      18   46.1%        17\n  Extracción           47       0   23.6%         0\n  mcp_server.py         3       0   21.2%         0\n  Grafo                28       3    5.3%         0\n  Render                6       0    3.5%         0\n  Selfcheck             1       0    0.4%         0\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.7359  extraction/bootstrap.py:236  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  load                                1.1345  render/walkthrough.py:53  ~only through a shared name\n  … and 47 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n  17 of them were seen executing — that CONFIRMS, it never rules out.\n",
       "trace": {
         "dst": null,
         "entry": "views/sequence.py",
@@ -3959,7 +3863,7 @@
     "views/sequence.py (top=2)": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _count_leaves",
       "reach": {
-        "edges": 468,
+        "edges": 440,
         "entries": 17,
         "entry": "views/sequence.py",
         "floor": 0.01,
@@ -3967,49 +3871,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.43743841336310046,
+            "share": 0.4608333838883274,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
             "line": "Extracción",
-            "share": 0.21932671384320881,
-            "symbols": 48,
+            "share": 0.23577566732168417,
+            "symbols": 47,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.2181518770536874,
-            "symbols": 4,
+            "share": 0.2124609096878816,
+            "symbols": 3,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Grafo",
-            "share": 0.05006916369310201,
+            "share": 0.052746950035223214,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
-            "line": "Selfcheck",
-            "share": 0.042107285476178626,
-            "symbols": 2,
+            "line": "Render",
+            "share": 0.03466644616708027,
+            "symbols": 6,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Render",
-            "share": 0.03290654657072259,
-            "symbols": 6,
+            "line": "Selfcheck",
+            "share": 0.003516642899803338,
+            "symbols": 1,
             "unambiguous": 0
           }
         ],
         "not_listed": 85,
-        "of_project": 384,
-        "reachable": 155,
+        "of_project": 379,
+        "reachable": 152,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -4044,12 +3948,12 @@
             "visits": 2.906
           },
           {
-            "id": "selfcheck/oracle_dump.py:166:add",
-            "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:166",
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5307
+            "visits": 2.7359
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -4106,14 +4010,6 @@
             "name": "load",
             "unambiguous": false,
             "visits": 1.4614
-          },
-          {
-            "id": "extraction/bootstrap.py:236:add",
-            "line": "Extracción",
-            "loc": "extraction/bootstrap.py:236",
-            "name": "add",
-            "unambiguous": false,
-            "visits": 1.3679
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -4202,22 +4098,6 @@
             "name": "_step",
             "unambiguous": true,
             "visits": 1.1229
-          },
-          {
-            "id": "extraction/ts.py:88:_text",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:88",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
-          },
-          {
-            "id": "mcp_server.py:715:_text",
-            "line": "mcp_server.py",
-            "loc": "mcp_server.py:715",
-            "name": "_text",
-            "unambiguous": false,
-            "visits": 1.0755
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -4516,9 +4396,9 @@
             "visits": 0.0157
           },
           {
-            "id": "views/orient.py:278:_duplicates_of_target",
+            "id": "views/orient.py:282:_duplicates_of_target",
             "line": "Vistas",
-            "loc": "views/orient.py:278",
+            "loc": "views/orient.py:282",
             "name": "_duplicates_of_target",
             "unambiguous": false,
             "visits": 0.0157
@@ -4575,8 +4455,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  3 steps (of 3 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 73 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   … 3 more calls from trace, not expanded (it descends through the heaviest)\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   43.7%\n  Extracción           48       0   21.9%\n  mcp_server.py         4       0   21.8%\n  Grafo                28       3    5.0%\n  Selfcheck             2       0    4.2%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5307  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  add                                 1.3679  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  3 steps (of 3 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 68 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   … 3 more calls from trace, not expanded (it descends through the heaviest)\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  152 symbols · 440 edges · 40% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   46.1%\n  Extracción           47       0   23.6%\n  mcp_server.py         3       0   21.2%\n  Grafo                28       3    5.3%\n  Render                6       0    3.5%\n  Selfcheck             1       0    0.4%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2566  mcp_server.py:234  ~only through a shared name\n  join                                5.9519  views/seams.py:309  ~only through a shared name\n  _newest                             2.9064  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9060  extraction/factory.py:16  ~only through a shared name\n  add                                 2.7359  extraction/bootstrap.py:236  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1214  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6062  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4614  graph/index.py:137  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1624  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1624  extraction/ts.py:138  ~only through a shared name\n  load                                1.1345  render/walkthrough.py:53  ~only through a shared name\n  … and 47 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": null,
         "entry": "views/sequence.py",

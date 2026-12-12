@@ -94665,261 +94665,70 @@
     ]
   },
   "selfcheck/oracle_dump.py": {
-    "alias": {
-      "_config": "config",
-      "_core": "core",
-      "_factory": "factory",
-      "_heatmap": "heatmap",
-      "_ts": "ts"
-    },
+    "alias": {},
     "branches": [
       {
-        "line": 177,
-        "mark": "176#si"
+        "line": 66,
+        "mark": "65#si"
       },
       {
-        "line": 178,
-        "mark": "177#si"
+        "line": 80,
+        "mark": "79#si"
       },
       {
-        "line": 179,
-        "mark": "176#si"
+        "line": 81,
+        "mark": "79#si"
       },
       {
-        "line": 180,
-        "mark": "176#no"
+        "line": 82,
+        "mark": "81#si"
       },
       {
-        "line": 181,
-        "mark": "180#si"
+        "line": 83,
+        "mark": "81#si"
       },
       {
-        "line": 182,
-        "mark": "181#si"
+        "line": 84,
+        "mark": "79#si"
       },
       {
-        "line": 183,
-        "mark": "180#no"
-      },
-      {
-        "line": 184,
-        "mark": "183#si"
-      },
-      {
-        "line": 185,
-        "mark": "183#no"
-      },
-      {
-        "line": 186,
-        "mark": "185#si"
-      },
-      {
-        "line": 187,
-        "mark": "185#no"
-      },
-      {
-        "line": 188,
-        "mark": "187#si"
-      },
-      {
-        "line": 189,
-        "mark": "187#si"
-      },
-      {
-        "line": 190,
-        "mark": "189#si"
-      },
-      {
-        "line": 197,
-        "mark": "196#try"
-      },
-      {
-        "line": 198,
-        "mark": "196#try"
-      },
-      {
-        "line": 255,
-        "mark": "254#si"
-      },
-      {
-        "line": 256,
-        "mark": "254#si"
-      },
-      {
-        "line": 257,
-        "mark": "256#si"
-      },
-      {
-        "line": 258,
-        "mark": "256#si"
-      },
-      {
-        "line": 259,
-        "mark": "254#si"
-      },
-      {
-        "line": 279,
-        "mark": "278#si"
-      },
-      {
-        "line": 280,
-        "mark": "278#si"
-      },
-      {
-        "line": 281,
-        "mark": "278#si"
-      },
-      {
-        "line": 286,
-        "mark": "285#si"
+        "line": 91,
+        "mark": "90#si"
       }
     ],
     "decorators": [
       {
         "decorators": [],
-        "line": 46,
-        "name": "_facts_json"
+        "line": 60,
+        "name": "generate_all"
       },
       {
         "decorators": [],
-        "line": 78,
-        "name": "_graph_json"
-      },
-      {
-        "decorators": [],
-        "line": 144,
-        "name": "_write"
-      },
-      {
-        "decorators": [],
-        "line": 153,
-        "name": "_ts_ref_sites"
-      },
-      {
-        "decorators": [],
-        "line": 166,
-        "name": "add"
-      },
-      {
-        "decorators": [],
-        "line": 194,
-        "name": "_ts_exports"
-      },
-      {
-        "decorators": [],
-        "line": 252,
+        "line": 77,
         "name": "main"
       }
     ],
     "locales": [
       {
-        "line": 46,
-        "name": "_facts_json",
+        "line": 60,
+        "name": "generate_all",
         "names": [
-          "decs",
-          "end",
-          "facts",
-          "fuerza",
-          "kind",
-          "lexico",
-          "line",
-          "mark",
-          "name",
-          "names"
-        ]
-      },
-      {
-        "line": 78,
-        "name": "_graph_json",
-        "names": [
-          "ids",
-          "kv",
-          "level",
-          "line",
-          "mass",
-          "origin",
-          "project",
-          "rank",
-          "reason",
-          "rel",
-          "sid",
-          "symbols",
-          "target",
-          "targets",
-          "weight"
-        ]
-      },
-      {
-        "line": 144,
-        "name": "_write",
-        "names": [
+          "blob",
+          "ctx",
           "dest",
           "fh",
-          "name",
+          "mod",
+          "out",
           "path",
-          "payload",
-          "text"
+          "rel"
         ]
       },
       {
-        "line": 153,
-        "name": "_ts_ref_sites",
-        "names": [
-          "n",
-          "nm",
-          "project",
-          "root",
-          "sites"
-        ]
-      },
-      {
-        "line": 166,
-        "name": "add",
-        "names": [
-          "fuerza",
-          "lexico",
-          "n",
-          "nm",
-          "node",
-          "project",
-          "root",
-          "sites"
-        ]
-      },
-      {
-        "line": 194,
-        "name": "_ts_exports",
-        "names": [
-          "branches",
-          "cfg",
-          "e",
-          "exc",
-          "factory",
-          "facts",
-          "key",
-          "locales",
-          "mark",
-          "names",
-          "project",
-          "rel",
-          "s",
-          "sid",
-          "symbols"
-        ]
-      },
-      {
-        "line": 252,
+        "line": 77,
         "name": "main",
         "names": [
           "at",
-          "cfg",
-          "dest",
-          "exported",
-          "facts",
-          "project",
-          "rel",
-          "ts_facts",
-          "ts_graph"
+          "dest"
         ]
       }
     ],
@@ -94927,209 +94736,272 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 31,
+        "line": 30,
         "name": "annotations",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 33,
-        "name": "json",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 34,
+        "line": 32,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 35,
+        "line": 33,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 40,
+        "line": 39,
         "name": "_layers",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 84,
-        "name": "heatmap",
+        "line": 41,
+        "name": "_ctx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 161,
-        "name": "core",
+        "line": 42,
+        "name": "oracle_atlas",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 162,
-        "name": "ts",
+        "line": 43,
+        "name": "oracle_diff",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 204,
-        "name": "config",
+        "line": 44,
+        "name": "oracle_facts",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 261,
-        "name": "config",
+        "line": 45,
+        "name": "oracle_graph",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 262,
-        "name": "core",
+        "line": 46,
+        "name": "oracle_heatmap",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 263,
-        "name": "factory",
+        "line": 47,
+        "name": "oracle_numeric",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 48,
+        "name": "oracle_orient",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 49,
+        "name": "oracle_render",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 50,
+        "name": "oracle_seams",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 51,
+        "name": "oracle_sequence",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 37,
+        "line": 35,
         "name": "dirname",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 38,
+        "line": 36,
         "name": "dirname",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 38,
+        "line": 36,
         "name": "AQUI",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 39,
+        "line": 37,
         "name": "insert",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 39,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 42,
-        "name": "join",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 42,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 43,
-        "name": "join",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 43,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 144,
-        "name": "GOLDEN",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 191,
-        "name": "sites",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 197,
-        "name": "tree_sitter",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 198,
-        "name": "tree_sitter_typescript",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 253,
-        "name": "GOLDEN",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
         "line": 37,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 38,
+        "name": "insert",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 55,
+        "name": "oracle_facts",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 55,
+        "name": "oracle_graph",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 55,
+        "name": "oracle_heatmap",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 55,
+        "name": "oracle_sequence",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 56,
+        "name": "oracle_orient",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 56,
+        "name": "oracle_atlas",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 56,
+        "name": "oracle_diff",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 56,
+        "name": "oracle_render",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 57,
+        "name": "oracle_seams",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 57,
+        "name": "oracle_numeric",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 63,
+        "name": "MODULES",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 74,
+        "name": "out",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 35,
         "name": "path",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 37,
+        "line": 35,
         "name": "abspath",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 37,
+        "line": 35,
         "name": "__file__",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
+        "line": 36,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 37,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
         "line": 38,
         "name": "path",
         "path": ""
@@ -95137,2426 +95009,522 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 39,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 42,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 43,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 86,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 93,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 94,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 95,
-        "name": "pagerank",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 95,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 145,
+        "line": 38,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 145,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 145,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 146,
-        "name": "makedirs",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 146,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 175,
-        "name": "_walk",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 175,
-        "name": "root",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 210,
-        "name": "Config",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 218,
-        "name": "make_project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 218,
-        "name": "cfg",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 221,
-        "name": "_ts_roots",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 249,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 254,
-        "name": "argv",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 265,
-        "name": "load",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 266,
-        "name": "make_project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 266,
-        "name": "cfg",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 274,
-        "name": "_write",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 274,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 274,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 275,
-        "name": "_write",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 275,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 277,
-        "name": "_ts_exports",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 277,
-        "name": "_factory",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 278,
-        "name": "exported",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 279,
-        "name": "exported",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 37,
-        "name": "os",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 37,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
         "line": 38,
-        "name": "os",
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 61,
+        "name": "Ctx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 39,
-        "name": "sys",
+        "line": 61,
+        "name": "ROOT",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 42,
-        "name": "os",
+        "line": 61,
+        "name": "dest",
         "path": ""
       },
       {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 43,
-        "name": "os",
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 79,
+        "name": "argv",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 86,
-        "name": "project",
+        "name": "generate_all",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 95,
-        "name": "_heatmap",
+        "line": 86,
+        "name": "dest",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 108,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 110,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 117,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 122,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 125,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 128,
-        "name": "roots",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 129,
-        "name": "product_roots",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 132,
-        "name": "reason",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 135,
-        "name": "level",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 145,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 146,
+        "line": 35,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 147,
-        "name": "dumps",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 147,
-        "name": "payload",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 148,
+        "line": 35,
         "name": "path",
         "path": ""
       },
       {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 149,
-        "name": "write",
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 36,
+        "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 149,
-        "name": "text",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 150,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 167,
-        "name": "append",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 175,
-        "name": "_ts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 210,
-        "name": "_config",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 212,
-        "name": "TS_FIXTURE",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 218,
-        "name": "factory",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 221,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 235,
-        "name": "sort",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 241,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 241,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 242,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 243,
-        "name": "locales",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 245,
-        "name": "branches",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 249,
-        "name": "_graph_json",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 249,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 254,
+        "line": 37,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 256,
+        "line": 38,
+        "name": "sys",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 38,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 61,
+        "name": "_ctx",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 64,
+        "name": "items",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 67,
+        "name": "blob",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 79,
+        "name": "sys",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 81,
         "name": "at",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 259,
+        "line": 84,
         "name": "abspath",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 265,
-        "name": "_config",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 265,
-        "name": "join",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 265,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 266,
-        "name": "_factory",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "_facts_json",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 275,
-        "name": "_graph_json",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 275,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 280,
-        "name": "_write",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 280,
-        "name": "ts_facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 280,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 281,
-        "name": "_write",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 281,
-        "name": "ts_graph",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 281,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 286,
+        "line": 91,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 286,
+        "line": 91,
         "name": "main",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 37,
+        "line": 35,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 55,
-        "name": "name",
+        "line": 38,
+        "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 55,
-        "name": "kind",
+        "line": 65,
+        "name": "rel",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 55,
-        "name": "line",
+        "line": 65,
+        "name": "out",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 55,
-        "name": "end",
+        "line": 67,
+        "name": "out",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 67,
+        "name": "rel",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 56,
-        "name": "symbols",
+        "line": 68,
+        "name": "join",
         "path": ""
       },
       {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 59,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 59,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 64,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 64,
-        "name": "mark",
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 68,
+        "name": "dest",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 68,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 68,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 68,
-        "name": "fuerza",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 68,
-        "name": "lexico",
+        "name": "rel",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 69,
-        "name": "ref_sites",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 72,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 72,
-        "name": "name",
+        "name": "makedirs",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 93,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 94,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 99,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 100,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 101,
-        "name": "kind",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 102,
-        "name": "file",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 103,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 104,
-        "name": "end",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 106,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 108,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 110,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 113,
-        "name": "origin",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 113,
-        "name": "target",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 113,
-        "name": "weight",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 118,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 122,
-        "name": "targets",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 125,
-        "name": "targets",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 128,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 129,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 132,
-        "name": "ids",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 135,
-        "name": "ids",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 138,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 138,
-        "name": "mass",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 145,
-        "name": "os",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 147,
-        "name": "json",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 149,
-        "name": "fh",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 150,
-        "name": "startswith",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 150,
-        "name": "relpath",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 150,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 150,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 167,
-        "name": "sites",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 170,
-        "name": "fuerza",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 171,
-        "name": "lexico",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 176,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 179,
-        "name": "add",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 179,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 223,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 223,
-        "name": "kind",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 223,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 223,
-        "name": "end",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 228,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 229,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 235,
-        "name": "locales",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 237,
-        "name": "mark",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 246,
-        "name": "_ts_ref_sites",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 246,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 255,
+        "line": 80,
         "name": "index",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 256,
+        "line": 81,
         "name": "argv",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 259,
+        "line": 84,
         "name": "path",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 259,
+        "line": 84,
         "name": "argv",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 259,
+        "line": 84,
         "name": "at",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 265,
+        "line": 64,
+        "name": "generate",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 64,
+        "name": "ctx",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 68,
         "name": "path",
         "path": ""
       },
       {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 271,
-        "name": "_extract",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 272,
-        "name": "_arboles",
-        "path": ""
-      },
-      {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 56,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 59,
-        "name": "names",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 62,
-        "name": "items",
+        "line": 68,
+        "name": "ctx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 69,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 72,
-        "name": "decs",
+        "name": "os",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 93,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 94,
-        "name": "weights",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 108,
-        "name": "get",
+        "line": 69,
+        "name": "dirname",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 108,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 110,
-        "name": "get",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 110,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 117,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 117,
-        "name": "target",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 120,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 130,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 150,
+        "line": 69,
         "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 150,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 150,
-        "name": "sep",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 150,
+        "line": 70,
         "name": "path",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 169,
-        "name": "_text",
+        "line": 71,
+        "name": "write",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 169,
-        "name": "node",
+        "line": 71,
+        "name": "blob",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 73,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 177,
-        "name": "parent",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 177,
-        "name": "_DECLARES",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 180,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 201,
-        "name": "stderr",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 223,
-        "name": "s",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 223,
-        "name": "s",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 223,
-        "name": "s",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 223,
-        "name": "s",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 224,
-        "name": "get",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 224,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 230,
-        "name": "names",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 239,
-        "name": "startswith",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 246,
-        "name": "_ts_roots",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 246,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 255,
+        "line": 80,
         "name": "argv",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 256,
+        "line": 81,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 257,
+        "line": 82,
         "name": "stderr",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 259,
+        "line": 84,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 259,
+        "line": 84,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 265,
+        "line": 64,
+        "name": "mod",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 68,
         "name": "os",
         "path": ""
       },
       {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "_core",
-        "path": ""
-      },
-      {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 271,
-        "name": "sources",
+        "line": 69,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 271,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 271,
-        "name": "_arboles",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 272,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 60,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 62,
-        "name": "alias",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 65,
-        "name": "items",
+        "line": 71,
+        "name": "fh",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 73,
-        "name": "items",
+        "name": "startswith",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 72,
+        "name": "relpath",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 93,
-        "name": "project",
+        "line": 72,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 94,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 100,
-        "name": "symbols",
+        "line": 72,
+        "name": "ROOT",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 100,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 101,
-        "name": "symbols",
+        "line": 80,
+        "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 101,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 102,
-        "name": "symbols",
+        "line": 82,
+        "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 102,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 103,
-        "name": "symbols",
+        "line": 66,
+        "name": "rel",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 103,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 104,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 104,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 108,
-        "name": "edges",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 110,
-        "name": "strong_edges",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 114,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 117,
-        "name": "get",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 117,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 120,
-        "name": "branches",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 122,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 126,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 130,
-        "name": "reasons",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 132,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 135,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 139,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 150,
+        "line": 69,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 150,
+        "line": 73,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 73,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 73,
+        "name": "sep",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 72,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 66,
+        "name": "mod",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 73,
         "name": "os",
         "path": ""
       },
       {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 168,
-        "name": "start_point",
-        "path": ""
-      },
-      {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 169,
-        "name": "_ts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 177,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 177,
-        "name": "parent",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 177,
-        "name": "_ts",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 181,
-        "name": "parent",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 181,
-        "name": "_DECLARES",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 182,
-        "name": "add",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 182,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 183,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 184,
-        "name": "add",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 184,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 184,
-        "name": "ATTRIBUTE_WEIGHT",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 200,
-        "name": "exc",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 201,
-        "name": "sys",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 224,
-        "name": "by_file",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 228,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 228,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 229,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 229,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 232,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 233,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 233,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 233,
-        "name": "file",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 233,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 238,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 239,
-        "name": "key",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 239,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 244,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 246,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 255,
-        "name": "sys",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 257,
-        "name": "sys",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 60,
-        "name": "locales",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 62,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 65,
-        "name": "branches",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 73,
-        "name": "decorators",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 100,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 101,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 102,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 103,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 104,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 108,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 110,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 114,
-        "name": "weights",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 117,
-        "name": "call_order",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 120,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 122,
-        "name": "module_refs",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 126,
-        "name": "strong_module_refs",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 130,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 132,
-        "name": "roots_by_reason",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 139,
-        "name": "rank",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 168,
-        "name": "node",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 177,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 181,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 181,
-        "name": "parent",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 181,
-        "name": "_ts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 184,
-        "name": "_core",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 185,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 186,
-        "name": "add",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 186,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 224,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 228,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 229,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 232,
-        "name": "_locales",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 233,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 235,
-        "name": "e",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 235,
-        "name": "e",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 237,
-        "name": "rsplit",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 238,
-        "name": "branches",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 60,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 65,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 73,
-        "name": "facts",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 114,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 117,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 122,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 126,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 132,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 135,
-        "name": "levels",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 181,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 187,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 188,
-        "name": "child_by_field_name",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 189,
-        "name": "nm",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 232,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 233,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 233,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 237,
-        "name": "key",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 238,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 244,
-        "name": "get",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 244,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 135,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 139,
-        "name": "kv",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 188,
-        "name": "n",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 190,
-        "name": "add",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 190,
-        "name": "nm",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 233,
-        "name": "project",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 244,
-        "name": "_alias",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 139,
-        "name": "kv",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 244,
-        "name": "project",
+        "line": 72,
+        "name": "os",
         "path": ""
       }
     ],
     "symbols": [
       {
-        "end": 75,
+        "end": 74,
         "kind": "function",
-        "line": 46,
+        "line": 60,
         "module": "",
-        "name": "_facts_json"
+        "name": "generate_all"
       },
       {
-        "end": 141,
+        "end": 87,
         "kind": "function",
-        "line": 78,
-        "module": "",
-        "name": "_graph_json"
-      },
-      {
-        "end": 150,
-        "kind": "function",
-        "line": 144,
-        "module": "",
-        "name": "_write"
-      },
-      {
-        "end": 191,
-        "kind": "function",
-        "line": 153,
-        "module": "",
-        "name": "_ts_ref_sites"
-      },
-      {
-        "end": 249,
-        "kind": "function",
-        "line": 194,
-        "module": "",
-        "name": "_ts_exports"
-      },
-      {
-        "end": 282,
-        "kind": "function",
-        "line": 252,
+        "line": 77,
         "module": "",
         "name": "main"
-      },
-      {
-        "end": 173,
-        "kind": "function",
-        "line": 166,
-        "module": "",
-        "name": "add"
       }
     ]
   },
@@ -97566,64 +95534,48 @@
     },
     "branches": [
       {
-        "line": 61,
-        "mark": "60#si"
+        "line": 78,
+        "mark": "77#si"
       },
       {
-        "line": 64,
-        "mark": "63#si"
-      },
-      {
-        "line": 66,
-        "mark": "65#try"
-      },
-      {
-        "line": 67,
-        "mark": "65#try"
-      },
-      {
-        "line": 68,
-        "mark": "65#try"
-      },
-      {
-        "line": 69,
-        "mark": "65#try"
-      },
-      {
-        "line": 70,
-        "mark": "65#try"
-      },
-      {
-        "line": 71,
-        "mark": "65#try"
-      },
-      {
-        "line": 72,
-        "mark": "65#try"
-      },
-      {
-        "line": 73,
-        "mark": "65#try"
-      },
-      {
-        "line": 74,
-        "mark": "73#si"
+        "line": 92,
+        "mark": "91#si"
       },
       {
         "line": 103,
         "mark": "102#si"
       },
       {
-        "line": 104,
-        "mark": "102#si"
+        "line": 106,
+        "mark": "105#si"
       },
       {
-        "line": 105,
-        "mark": "102#si"
+        "line": 109,
+        "mark": "108#si"
       },
       {
-        "line": 120,
-        "mark": "119#si"
+        "line": 113,
+        "mark": "112#si"
+      },
+      {
+        "line": 117,
+        "mark": "116#si"
+      },
+      {
+        "line": 144,
+        "mark": "143#si"
+      },
+      {
+        "line": 145,
+        "mark": "143#si"
+      },
+      {
+        "line": 146,
+        "mark": "143#si"
+      },
+      {
+        "line": 161,
+        "mark": "160#si"
       }
     ],
     "decorators": [
@@ -97639,7 +95591,7 @@
       },
       {
         "decorators": [],
-        "line": 80,
+        "line": 121,
         "name": "main"
       }
     ],
@@ -97657,19 +95609,32 @@
         "line": 42,
         "name": "_oracle_dump_code",
         "names": [
+          "DELTA_OK",
+          "INPUTS",
+          "_",
+          "base",
+          "blob",
           "blobs",
           "code",
           "dest",
           "dests",
+          "dirpath",
           "fh",
-          "golden",
-          "name",
+          "filenames",
+          "fn",
+          "golden_roots",
+          "got",
+          "missing",
+          "path",
+          "regen",
+          "rel",
           "seed",
-          "tmp"
+          "tmp",
+          "versioned"
         ]
       },
       {
-        "line": 80,
+        "line": 121,
         "name": "main",
         "names": [
           "_",
@@ -97768,7 +95733,14 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 99,
+        "line": 72,
+        "name": "golden_roots",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 140,
         "name": "results",
         "path": ""
       },
@@ -97808,114 +95780,107 @@
         "path": ""
       },
       {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 49,
-        "name": "join",
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 95,
+        "name": "dests",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 49,
-        "name": "ROOT",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 82,
+        "line": 123,
         "name": "_runs",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 83,
+        "line": 124,
         "name": "returncode",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 90,
+        "line": 131,
         "name": "_oracle_dump_code",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 92,
+        "line": 133,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 95,
+        "line": 136,
         "name": "Element",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 106,
+        "line": 147,
         "name": "Element",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 110,
+        "line": 151,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 110,
+        "line": 151,
         "name": "suite",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 112,
+        "line": 153,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 112,
+        "line": 153,
         "name": "ROOT",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 113,
+        "line": 154,
         "name": "makedirs",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 113,
+        "line": 154,
         "name": "gate_dir",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 114,
+        "line": 155,
         "name": "write",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 116,
+        "line": 157,
         "name": "failures",
         "path": ""
       },
@@ -97978,133 +95943,189 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 49,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 51,
-        "name": "TemporaryDirectory",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 54,
-        "name": "returncode",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 60,
-        "name": "code",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 88,
-        "name": "append",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 92,
-        "name": "results",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 92,
-        "name": "oracle_code",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 95,
-        "name": "ET",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 100,
-        "name": "SubElement",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 100,
-        "name": "suite",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 102,
-        "name": "code",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 106,
-        "name": "ET",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 110,
-        "name": "root",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 112,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 113,
-        "name": "os",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 114,
+        "line": 55,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 114,
+        "line": 55,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 56,
+        "name": "join",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 56,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 57,
+        "name": "join",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 57,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 73,
+        "name": "walk",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 73,
+        "name": "base",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 82,
+        "name": "TemporaryDirectory",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 85,
+        "name": "returncode",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 91,
+        "name": "code",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 104,
+        "name": "items",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 129,
+        "name": "append",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 133,
+        "name": "results",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 133,
+        "name": "oracle_code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 136,
+        "name": "ET",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 141,
+        "name": "SubElement",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 141,
+        "name": "suite",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 143,
+        "name": "code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 147,
+        "name": "ET",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 151,
+        "name": "root",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 153,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 154,
+        "name": "os",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 155,
+        "name": "join",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 155,
         "name": "gate_dir",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 120,
+        "line": 161,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 120,
+        "line": 161,
         "name": "main",
         "path": ""
       },
@@ -98144,184 +96165,282 @@
         "path": ""
       },
       {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 55,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 56,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 57,
+        "name": "path",
+        "path": ""
+      },
+      {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 49,
+        "line": 73,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 51,
+        "line": 74,
+        "name": "filenames",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 82,
         "name": "tempfile",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 53,
+        "line": 84,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 53,
+        "line": 84,
         "name": "tmp",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 61,
+        "line": 92,
         "name": "code",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 62,
+        "line": 93,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 62,
+        "line": 93,
         "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 68,
-        "name": "dests",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 83,
-        "name": "run",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 84,
-        "name": "argv",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 88,
-        "name": "results",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 88,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 88,
-        "name": "code",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 91,
-        "name": "oracle_code",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 94,
-        "name": "results",
+        "line": 97,
+        "name": "walk",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 97,
-        "name": "failures",
+        "name": "dest",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 100,
-        "name": "ET",
+        "line": 98,
+        "name": "filenames",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 101,
+        "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 101,
-        "name": "rel",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 103,
-        "name": "SubElement",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 103,
-        "name": "case",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 105,
-        "name": "failure",
+        "name": "got",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 107,
+        "name": "versioned",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 108,
+        "name": "missing",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 108,
+        "name": "DELTA_OK",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 110,
+        "name": "regen",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 110,
+        "name": "regen",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 111,
+        "name": "items",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 124,
+        "name": "run",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 125,
+        "name": "argv",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 129,
+        "name": "results",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 129,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 129,
+        "name": "code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 132,
+        "name": "oracle_code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 135,
+        "name": "results",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 138,
         "name": "failures",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 112,
+        "line": 141,
+        "name": "ET",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 142,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 144,
+        "name": "SubElement",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 144,
+        "name": "case",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 146,
+        "name": "failure",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 148,
+        "name": "failures",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 153,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 114,
+        "line": 155,
         "name": "ElementTree",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 114,
+        "line": 155,
         "name": "root",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 114,
+        "line": 155,
         "name": "path",
         "path": ""
       },
@@ -98396,108 +96515,136 @@
         "path": ""
       },
       {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 55,
+        "name": "os",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 56,
+        "name": "os",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 57,
+        "name": "os",
+        "path": ""
+      },
+      {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 53,
+        "line": 75,
+        "name": "join",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 75,
+        "name": "dirpath",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 75,
+        "name": "fn",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 76,
+        "name": "relpath",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 76,
         "name": "path",
         "path": ""
       },
       {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 54,
-        "name": "run",
-        "path": ""
-      },
-      {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 62,
-        "name": "dests",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 63,
-        "name": "listdir",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 63,
-        "name": "listdir",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 66,
-        "name": "listdir",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 83,
-        "name": "subprocess",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 85,
+        "line": 76,
         "name": "ROOT",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 85,
-        "name": "DEVNULL",
+        "line": 77,
+        "name": "startswith",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 77,
+        "name": "INPUTS",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 84,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 85,
-        "name": "DEVNULL",
+        "name": "run",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 87,
-        "name": "code",
+        "line": 93,
+        "name": "dests",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 87,
-        "name": "rel",
+        "line": 97,
+        "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 94,
-        "name": "code",
+        "line": 101,
+        "name": "regen",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 96,
-        "name": "results",
+        "line": 102,
+        "name": "regen",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 103,
-        "name": "ET",
+        "line": 102,
+        "name": "regen",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 104,
+        "name": "regen",
         "path": ""
       },
       {
@@ -98511,27 +96658,132 @@
         "fuerza": 1.0,
         "lexico": true,
         "line": 105,
-        "name": "code",
+        "name": "versioned",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 105,
+        "name": "blob",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 107,
+        "name": "regen",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 111,
+        "name": "blobs",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 116,
+        "name": "blob",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 124,
+        "name": "subprocess",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 126,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 126,
+        "name": "DEVNULL",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 126,
+        "name": "DEVNULL",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 128,
+        "name": "code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 128,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 135,
+        "name": "code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 137,
         "name": "results",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 114,
+        "line": 144,
         "name": "ET",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 114,
+        "line": 146,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 146,
+        "name": "code",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 148,
+        "name": "results",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 155,
+        "name": "ET",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 155,
         "name": "os",
         "path": ""
       },
@@ -98620,121 +96872,198 @@
         "path": ""
       },
       {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 75,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 76,
+        "name": "path",
+        "path": ""
+      },
+      {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 53,
+        "line": 77,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 79,
+        "name": "path",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 80,
+        "name": "versioned",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 80,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 80,
+        "name": "read",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 84,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 53,
+        "line": 84,
         "name": "seed",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 54,
+        "line": 85,
         "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 55,
+        "line": 86,
         "name": "executable",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 56,
+        "line": 87,
         "name": "dest",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 57,
+        "line": 88,
         "name": "ROOT",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 57,
+        "line": 88,
         "name": "DEVNULL",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 57,
+        "line": 88,
         "name": "DEVNULL",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 63,
-        "name": "os",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 63,
-        "name": "dests",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 63,
-        "name": "os",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 63,
-        "name": "dests",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 66,
-        "name": "os",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 66,
-        "name": "dests",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 72,
-        "name": "append",
+        "line": 99,
+        "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 85,
+        "line": 99,
+        "name": "dirpath",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 99,
+        "name": "fn",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 100,
+        "name": "got",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 100,
+        "name": "read",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 105,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 112,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 112,
+        "name": "versioned",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 112,
+        "name": "blob",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 116,
+        "name": "fsencode",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 116,
+        "name": "ROOT",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 126,
         "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 85,
+        "line": 126,
         "name": "subprocess",
         "path": ""
       },
@@ -98776,91 +97105,119 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 55,
+        "line": 75,
+        "name": "os",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 76,
+        "name": "os",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 80,
+        "name": "fh",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 86,
         "name": "sys",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 55,
+        "line": 86,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 57,
+        "line": 88,
         "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 57,
+        "line": 88,
         "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 58,
+        "line": 89,
         "name": "environ",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 70,
-        "name": "append",
+        "line": 99,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 71,
-        "name": "join",
+        "line": 100,
+        "name": "relpath",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 71,
-        "name": "golden",
+        "line": 100,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 71,
-        "name": "name",
+        "line": 100,
+        "name": "dest",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 72,
-        "name": "blobs",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 72,
-        "name": "read",
+        "line": 105,
+        "name": "regen",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 73,
-        "name": "blobs",
+        "line": 112,
+        "name": "versioned",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 104,
+        "line": 112,
+        "name": "rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 116,
+        "name": "os",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 145,
         "name": "code",
         "path": ""
       },
@@ -98888,105 +97245,56 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 55,
+        "line": 86,
         "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 58,
+        "line": 89,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 58,
+        "line": 89,
         "name": "seed",
         "path": ""
       },
       {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 69,
-        "name": "join",
-        "path": ""
-      },
-      {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 69,
-        "name": "dest",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 69,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 70,
-        "name": "blobs",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 70,
-        "name": "read",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 71,
-        "name": "path",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 72,
-        "name": "fh",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 55,
+        "line": 99,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 69,
+        "line": 100,
         "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 70,
-        "name": "fh",
+        "line": 100,
+        "name": "path",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 71,
+        "line": 86,
         "name": "os",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 69,
+        "line": 100,
         "name": "os",
         "path": ""
       }
@@ -99000,16 +97308,16 @@
         "name": "_runs"
       },
       {
-        "end": 77,
+        "end": 118,
         "kind": "function",
         "line": 42,
         "module": "",
         "name": "_oracle_dump_code"
       },
       {
-        "end": 116,
+        "end": 157,
         "kind": "function",
-        "line": 80,
+        "line": 121,
         "module": "",
         "name": "main"
       }
@@ -129396,40 +127704,24 @@
         "mark": "231#si"
       },
       {
-        "line": 284,
-        "mark": "283#si"
+        "line": 288,
+        "mark": "287#si"
       },
       {
-        "line": 285,
-        "mark": "283#si"
-      },
-      {
-        "line": 286,
-        "mark": "283#si"
+        "line": 289,
+        "mark": "287#si"
       },
       {
         "line": 290,
-        "mark": "289#si"
+        "mark": "287#si"
       },
       {
-        "line": 291,
-        "mark": "289#si"
+        "line": 294,
+        "mark": "293#si"
       },
       {
-        "line": 298,
-        "mark": "297#si"
-      },
-      {
-        "line": 299,
-        "mark": "297#si"
-      },
-      {
-        "line": 300,
-        "mark": "299#si"
-      },
-      {
-        "line": 301,
-        "mark": "299#no"
+        "line": 295,
+        "mark": "293#si"
       },
       {
         "line": 302,
@@ -129437,75 +127729,83 @@
       },
       {
         "line": 303,
-        "mark": "297#si"
+        "mark": "301#si"
       },
       {
         "line": 304,
-        "mark": "297#si"
+        "mark": "303#si"
+      },
+      {
+        "line": 305,
+        "mark": "303#no"
+      },
+      {
+        "line": 306,
+        "mark": "305#si"
+      },
+      {
+        "line": 307,
+        "mark": "301#si"
       },
       {
         "line": 308,
-        "mark": "307#si"
-      },
-      {
-        "line": 309,
-        "mark": "307#si"
-      },
-      {
-        "line": 310,
-        "mark": "307#si"
-      },
-      {
-        "line": 311,
-        "mark": "307#si"
+        "mark": "301#si"
       },
       {
         "line": 312,
-        "mark": "307#si"
+        "mark": "311#si"
       },
       {
         "line": 313,
-        "mark": "307#si"
+        "mark": "311#si"
       },
       {
         "line": 314,
-        "mark": "313#si"
+        "mark": "311#si"
       },
       {
-        "line": 321,
-        "mark": "320#si"
+        "line": 315,
+        "mark": "311#si"
       },
       {
-        "line": 322,
-        "mark": "320#si"
+        "line": 316,
+        "mark": "311#si"
       },
       {
-        "line": 329,
-        "mark": "328#si"
+        "line": 317,
+        "mark": "311#si"
       },
       {
-        "line": 334,
-        "mark": "333#si"
+        "line": 318,
+        "mark": "317#si"
       },
       {
-        "line": 335,
-        "mark": "333#si"
+        "line": 325,
+        "mark": "324#si"
       },
       {
-        "line": 336,
-        "mark": "333#si"
+        "line": 326,
+        "mark": "324#si"
       },
       {
-        "line": 341,
-        "mark": "340#si"
+        "line": 333,
+        "mark": "332#si"
       },
       {
-        "line": 348,
-        "mark": "347#si"
+        "line": 338,
+        "mark": "337#si"
       },
       {
-        "line": 349,
-        "mark": "347#si"
+        "line": 339,
+        "mark": "337#si"
+      },
+      {
+        "line": 340,
+        "mark": "337#si"
+      },
+      {
+        "line": 345,
+        "mark": "344#si"
       },
       {
         "line": 352,
@@ -129516,16 +127816,24 @@
         "mark": "351#si"
       },
       {
-        "line": 354,
-        "mark": "351#si"
-      },
-      {
-        "line": 355,
-        "mark": "351#si"
-      },
-      {
         "line": 356,
-        "mark": "351#si"
+        "mark": "355#si"
+      },
+      {
+        "line": 357,
+        "mark": "355#si"
+      },
+      {
+        "line": 358,
+        "mark": "355#si"
+      },
+      {
+        "line": 359,
+        "mark": "355#si"
+      },
+      {
+        "line": 360,
+        "mark": "355#si"
       }
     ],
     "decorators": [
@@ -129561,12 +127869,12 @@
       },
       {
         "decorators": [],
-        "line": 278,
+        "line": 282,
         "name": "_duplicates_of_target"
       },
       {
         "decorators": [],
-        "line": 296,
+        "line": 300,
         "name": "print_rows"
       }
     ],
@@ -129717,7 +128025,7 @@
         ]
       },
       {
-        "line": 278,
+        "line": 282,
         "name": "_duplicates_of_target",
         "names": [
           "a",
@@ -129733,7 +128041,7 @@
         ]
       },
       {
-        "line": 296,
+        "line": 300,
         "name": "print_rows",
         "names": [
           "ambiguous",
@@ -129827,14 +128135,14 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 253,
+        "line": 257,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 275,
+        "line": 279,
         "name": "out",
         "path": ""
       },
@@ -130163,161 +128471,161 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 242,
+        "line": 246,
         "name": "status",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 252,
+        "line": 256,
         "name": "neighbors",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 252,
+        "line": 256,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 252,
+        "line": 256,
         "name": "inside",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 252,
+        "line": 256,
         "name": "files",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 252,
+        "line": 256,
         "name": "file_mass",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 253,
+        "line": 257,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 264,
+        "line": 268,
         "name": "temperatura",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 265,
+        "line": 269,
         "name": "frios",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 266,
+        "line": 270,
         "name": "calientes",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 281,
+        "line": 285,
         "name": "get",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 287,
+        "line": 291,
         "name": "get",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 292,
+        "line": 296,
         "name": "out",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 297,
+        "line": 301,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 307,
+        "line": 311,
         "name": "get",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 318,
+        "line": 322,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 320,
+        "line": 324,
         "name": "coh",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 320,
+        "line": 324,
         "name": "COHESION_MINIMA",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 328,
+        "line": 332,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 333,
+        "line": 337,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 345,
+        "line": 349,
         "name": "rows",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 347,
+        "line": 351,
         "name": "ambiguous",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 351,
+        "line": 355,
         "name": "r",
         "path": ""
       },
@@ -130660,146 +128968,139 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 250,
+        "line": 254,
         "name": "top",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 256,
-        "name": "target_node",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 257,
-        "name": "target_node",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 258,
-        "name": "get",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 259,
-        "name": "files",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 260,
-        "name": "inside",
+        "name": "target_node",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 261,
-        "name": "target_mass",
+        "name": "target_node",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 263,
-        "name": "crosscutting_modules",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 271,
-        "name": "v",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 272,
-        "name": "v",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 273,
-        "name": "dups",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 281,
-        "name": "dups",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 282,
-        "name": "grupo",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 287,
-        "name": "dups",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 292,
-        "name": "top",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 299,
+        "line": 262,
         "name": "get",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 307,
+        "line": 263,
+        "name": "files",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 264,
+        "name": "inside",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 265,
+        "name": "target_mass",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 267,
+        "name": "crosscutting_modules",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 275,
+        "name": "v",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 276,
+        "name": "v",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 277,
+        "name": "dups",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 285,
+        "name": "dups",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 286,
+        "name": "grupo",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 291,
+        "name": "dups",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 296,
+        "name": "top",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 303,
+        "name": "get",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 311,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 309,
+        "line": 313,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 327,
+        "line": 331,
         "name": "items",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 335,
-        "name": "r",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
         "line": 339,
         "name": "r",
         "path": ""
@@ -130807,28 +129108,35 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 339,
+        "line": 343,
+        "name": "r",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 343,
         "name": "key",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 340,
+        "line": 344,
         "name": "rows",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 342,
+        "line": 346,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 353,
+        "line": 357,
         "name": "r",
         "path": ""
       },
@@ -131136,259 +129444,252 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 239,
+        "line": 243,
         "name": "file_mass",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 239,
+        "line": 243,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 239,
-        "name": "files",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 242,
+        "line": 246,
         "name": "inside",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 242,
+        "line": 246,
         "name": "sids",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 242,
+        "line": 246,
         "name": "items",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 243,
+        "line": 247,
         "name": "inside",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 258,
+        "line": 262,
         "name": "target_node",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 262,
+        "line": 266,
         "name": "cohesion",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 262,
+        "line": 266,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 262,
+        "line": 266,
         "name": "inside",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 263,
+        "line": 267,
         "name": "target_node",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 263,
+        "line": 267,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 267,
+        "line": 271,
         "name": "v",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 267,
+        "line": 271,
         "name": "top",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 268,
+        "line": 272,
         "name": "v",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 268,
+        "line": 272,
         "name": "top",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 269,
-        "name": "v",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 270,
-        "name": "v",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 273,
+        "name": "v",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 274,
+        "name": "v",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 277,
         "name": "_duplicates_of_target",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 273,
+        "line": 277,
         "name": "dups",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 273,
+        "line": 277,
         "name": "files",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 273,
+        "line": 277,
         "name": "top",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 284,
+        "line": 288,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 288,
+        "line": 292,
         "name": "pair",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 288,
+        "line": 292,
         "name": "pair",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 289,
+        "line": 293,
         "name": "file",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 289,
+        "line": 293,
         "name": "files",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 289,
+        "line": 293,
         "name": "file",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 289,
+        "line": 293,
         "name": "files",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 290,
+        "line": 294,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 299,
+        "line": 303,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 301,
+        "line": 305,
         "name": "get",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 323,
+        "line": 327,
         "name": "coh",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 323,
+        "line": 327,
         "name": "note",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 342,
+        "line": 346,
         "name": "key",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 355,
+        "line": 359,
         "name": "d",
         "path": ""
       },
@@ -131626,161 +129927,168 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 242,
-        "name": "levels",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
         "line": 243,
-        "name": "FRIO",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 246,
-        "name": "name",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 247,
-        "name": "loc",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 249,
-        "name": "inside",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 283,
-        "name": "file",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 283,
         "name": "files",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 283,
+        "line": 246,
+        "name": "levels",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 247,
+        "name": "FRIO",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 250,
+        "name": "name",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 251,
+        "name": "loc",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 253,
+        "name": "inside",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 287,
+        "name": "file",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 287,
+        "name": "files",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 287,
         "name": "symbols",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 284,
+        "line": 288,
         "name": "out",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 289,
+        "line": 293,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 289,
+        "line": 293,
         "name": "b",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 290,
+        "line": 294,
         "name": "out",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 291,
+        "line": 295,
         "name": "name",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 301,
+        "line": 305,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 306,
+        "line": 310,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 306,
+        "line": 310,
         "name": "r",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 311,
-        "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 315,
+        "name": "c",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 319,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 316,
+        "line": 320,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 322,
+        "line": 326,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 327,
+        "line": 331,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 330,
+        "line": 334,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 343,
+        "line": 347,
         "name": "etq",
         "path": ""
       },
@@ -131997,133 +130305,133 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 243,
+        "line": 247,
         "name": "get",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 243,
+        "line": 247,
         "name": "sid",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 248,
+        "line": 252,
         "name": "total_mass",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 249,
+        "line": 253,
         "name": "FRIO",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 283,
+        "line": 287,
         "name": "s",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 286,
+        "line": 290,
         "name": "loc",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 291,
+        "line": 295,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 291,
+        "line": 295,
         "name": "loc",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 291,
+        "line": 295,
         "name": "loc",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 298,
+        "line": 302,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 300,
+        "line": 304,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 313,
+        "line": 317,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 315,
+        "line": 319,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 327,
+        "line": 331,
         "name": "kv",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 329,
+        "line": 333,
         "name": "status",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 329,
+        "line": 333,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 344,
+        "line": 348,
         "name": "rows",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 344,
+        "line": 348,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 348,
+        "line": 352,
         "name": "ambiguous",
         "path": ""
       },
@@ -132235,203 +130543,203 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 243,
+        "line": 247,
         "name": "rank",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 246,
+        "line": 250,
         "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 246,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 247,
-        "name": "symbols",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 247,
-        "name": "sid",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 249,
-        "name": "get",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 249,
-        "name": "sid",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 250,
-        "name": "f",
+        "name": "sid",
         "path": ""
       },
       {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 286,
-        "name": "s",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 286,
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 251,
         "name": "symbols",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
+        "line": 251,
+        "name": "sid",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 253,
+        "name": "get",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 253,
+        "name": "sid",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 254,
+        "name": "f",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
         "line": 290,
+        "name": "s",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 290,
+        "name": "symbols",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 294,
         "name": "pair",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 291,
+        "line": 295,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 291,
+        "line": 295,
         "name": "b",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 300,
+        "line": 304,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 302,
+        "line": 306,
         "name": "join",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 310,
+        "line": 314,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 310,
+        "line": 314,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 312,
+        "line": 316,
         "name": "d",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 336,
+        "line": 340,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 336,
+        "line": 340,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 336,
+        "line": 340,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 344,
+        "line": 348,
         "name": "key",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 346,
+        "line": 350,
         "name": "f",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 346,
+        "line": 350,
         "name": "f",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 346,
+        "line": 350,
         "name": "f",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 354,
+        "line": 358,
         "name": "d",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 354,
+        "line": 358,
         "name": "d",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 354,
+        "line": 358,
         "name": "d",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 356,
+        "line": 360,
         "name": "where",
         "path": ""
       },
@@ -132508,70 +130816,70 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 246,
+        "line": 250,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 247,
+        "line": 251,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 248,
+        "line": 252,
         "name": "rank",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 248,
+        "line": 252,
         "name": "sid",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 249,
+        "line": 253,
         "name": "rank",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 250,
+        "line": 254,
         "name": "f",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 285,
+        "line": 289,
         "name": "name",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 302,
+        "line": 306,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 310,
+        "line": 314,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 354,
+        "line": 358,
         "name": "d",
         "path": ""
       },
@@ -132606,14 +130914,14 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 285,
+        "line": 289,
         "name": "s",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 285,
+        "line": 289,
         "name": "symbols",
         "path": ""
       },
@@ -132627,7 +130935,7 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 314,
+        "line": 318,
         "name": "c",
         "path": ""
       }
@@ -132662,23 +130970,23 @@
         "name": "cohesion"
       },
       {
-        "end": 275,
+        "end": 279,
         "kind": "function",
         "line": 221,
         "module": "",
         "name": "orient"
       },
       {
-        "end": 292,
+        "end": 296,
         "kind": "function",
-        "line": 278,
+        "line": 282,
         "module": "",
         "name": "_duplicates_of_target"
       },
       {
-        "end": 357,
+        "end": 361,
         "kind": "function",
-        "line": 296,
+        "line": 300,
         "module": "",
         "name": "print_rows"
       },
@@ -147797,96 +146105,112 @@
         "mark": "71#si"
       },
       {
-        "line": 93,
-        "mark": "92#try"
+        "line": 100,
+        "mark": "99#si"
       },
       {
-        "line": 94,
-        "mark": "92#try"
+        "line": 101,
+        "mark": "100#try"
       },
       {
-        "line": 95,
-        "mark": "92#try"
+        "line": 102,
+        "mark": "100#try"
       },
       {
-        "line": 96,
-        "mark": "92#try"
+        "line": 103,
+        "mark": "100#try"
       },
       {
-        "line": 110,
-        "mark": "109#si"
+        "line": 104,
+        "mark": "100#try"
       },
       {
-        "line": 111,
-        "mark": "109#si"
+        "line": 105,
+        "mark": "99#si"
       },
       {
-        "line": 112,
-        "mark": "111#si"
+        "line": 106,
+        "mark": "99#si"
       },
       {
-        "line": 113,
-        "mark": "111#si"
+        "line": 108,
+        "mark": "99#no"
       },
       {
-        "line": 114,
-        "mark": "111#si"
-      },
-      {
-        "line": 115,
-        "mark": "111#si"
-      },
-      {
-        "line": 116,
-        "mark": "111#si"
-      },
-      {
-        "line": 117,
-        "mark": "109#si"
-      },
-      {
-        "line": 118,
-        "mark": "109#si"
+        "line": 120,
+        "mark": "119#si"
       },
       {
         "line": 121,
-        "mark": "120#si"
+        "mark": "119#si"
+      },
+      {
+        "line": 122,
+        "mark": "121#si"
+      },
+      {
+        "line": 123,
+        "mark": "121#si"
+      },
+      {
+        "line": 124,
+        "mark": "121#si"
+      },
+      {
+        "line": 125,
+        "mark": "121#si"
+      },
+      {
+        "line": 126,
+        "mark": "121#si"
+      },
+      {
+        "line": 127,
+        "mark": "119#si"
       },
       {
         "line": 128,
-        "mark": "127#si"
+        "mark": "119#si"
       },
       {
-        "line": 144,
-        "mark": "143#si"
+        "line": 131,
+        "mark": "130#si"
       },
       {
-        "line": 145,
-        "mark": "143#si"
+        "line": 138,
+        "mark": "137#si"
       },
       {
-        "line": 146,
-        "mark": "143#si"
+        "line": 154,
+        "mark": "153#si"
       },
       {
-        "line": 165,
-        "mark": "164#si"
+        "line": 155,
+        "mark": "153#si"
       },
       {
-        "line": 167,
-        "mark": "166#si"
+        "line": 156,
+        "mark": "153#si"
       },
       {
-        "line": 182,
-        "mark": "181#si"
+        "line": 175,
+        "mark": "174#si"
       },
       {
-        "line": 201,
-        "mark": "200#si"
+        "line": 177,
+        "mark": "176#si"
       },
       {
-        "line": 205,
-        "mark": "204#si"
+        "line": 192,
+        "mark": "191#si"
+      },
+      {
+        "line": 211,
+        "mark": "210#si"
+      },
+      {
+        "line": 215,
+        "mark": "214#si"
       }
     ],
     "decorators": [
@@ -147907,27 +146231,27 @@
       },
       {
         "decorators": [],
-        "line": 138,
+        "line": 148,
         "name": "_prune_rows"
       },
       {
         "decorators": [],
-        "line": 151,
+        "line": 161,
         "name": "_normalize"
       },
       {
         "decorators": [],
-        "line": 156,
+        "line": 166,
         "name": "combine"
       },
       {
         "decorators": [],
-        "line": 171,
+        "line": 181,
         "name": "purity"
       },
       {
         "decorators": [],
-        "line": 189,
+        "line": 199,
         "name": "nmi"
       }
     ],
@@ -147988,6 +146312,7 @@
           "j",
           "k",
           "line",
+          "log_text",
           "n",
           "nodes",
           "output",
@@ -148006,7 +146331,7 @@
         ]
       },
       {
-        "line": 138,
+        "line": 148,
         "name": "_prune_rows",
         "names": [
           "S",
@@ -148019,7 +146344,7 @@
         ]
       },
       {
-        "line": 151,
+        "line": 161,
         "name": "_normalize",
         "names": [
           "S",
@@ -148027,7 +146352,7 @@
         ]
       },
       {
-        "line": 156,
+        "line": 166,
         "name": "combine",
         "names": [
           "S",
@@ -148041,7 +146366,7 @@
         ]
       },
       {
-        "line": 171,
+        "line": 181,
         "name": "purity",
         "names": [
           "acum",
@@ -148057,7 +146382,7 @@
         ]
       },
       {
-        "line": 189,
+        "line": 199,
         "name": "nmi",
         "names": [
           "c",
@@ -148141,28 +146466,28 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 88,
+        "line": 95,
         "name": "numpy",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 89,
+        "line": 96,
         "name": "sparse",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 139,
+        "line": 149,
         "name": "numpy",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 196,
+        "line": 206,
         "name": "math",
         "path": ""
       },
@@ -148183,42 +146508,42 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 148,
+        "line": 158,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 162,
+        "line": 172,
         "name": "weights",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 178,
+        "line": 188,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 180,
+        "line": 190,
         "name": "grupos",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 197,
+        "line": 207,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 208,
+        "line": 218,
         "name": "pairs",
         "path": ""
       },
@@ -148358,203 +146683,210 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 91,
+        "line": 98,
         "name": "replace",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 93,
-        "name": "stdout",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 100,
+        "line": 99,
+        "name": "log_text",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 108,
+        "name": "log_text",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 110,
         "name": "defaultdict",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 101,
+        "line": 111,
         "name": "nodes",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 104,
+        "line": 114,
         "name": "Counter",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 105,
+        "line": 115,
         "name": "Counter",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 124,
-        "name": "items",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 133,
-        "name": "csr_matrix",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
         "line": 134,
+        "name": "items",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 143,
+        "name": "csr_matrix",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 144,
         "name": "sum_duplicates",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 135,
+        "line": 145,
         "name": "_prune_rows",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 135,
+        "line": 145,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 135,
+        "line": 145,
         "name": "top_k",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 140,
+        "line": 150,
         "name": "tocsr",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 147,
+        "line": 157,
         "name": "eliminate_zeros",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 153,
+        "line": 163,
         "name": "m",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 153,
+        "line": 163,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 163,
+        "line": 173,
         "name": "we",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 164,
+        "line": 174,
         "name": "wl",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 164,
+        "line": 174,
         "name": "nnz",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 166,
+        "line": 176,
         "name": "wv",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 166,
+        "line": 176,
         "name": "nnz",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 168,
+        "line": 178,
         "name": "tocsr",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 178,
+        "line": 188,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 186,
+        "line": 196,
         "name": "total",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 197,
+        "line": 207,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 199,
+        "line": 209,
         "name": "grupos",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 202,
+        "line": 212,
         "name": "g",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 204,
+        "line": 214,
         "name": "pairs",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 206,
+        "line": 216,
         "name": "pairs",
         "path": ""
       },
@@ -148708,343 +147040,336 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 91,
+        "line": 98,
         "name": "root",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 91,
+        "line": 98,
         "name": "repo",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 97,
-        "name": "CalledProcessError",
+        "line": 101,
+        "name": "stdout",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 97,
-        "name": "TimeoutExpired",
-        "path": ""
-      },
-      {
-        "fuerza": 0.25,
-        "lexico": false,
-        "line": 102,
+        "line": 112,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 102,
+        "line": 112,
         "name": "i",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 107,
+        "line": 117,
         "name": "split",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 108,
+        "line": 118,
         "name": "strip",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 119,
+        "line": 129,
         "name": "replace",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 120,
+        "line": 130,
         "name": "endswith",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 124,
+        "line": 134,
         "name": "pairs",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 126,
+        "line": 136,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 127,
+        "line": 137,
         "name": "j",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 129,
+        "line": 139,
         "name": "files_of",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 129,
+        "line": 139,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "sp",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "va",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 133,
+        "line": 143,
         "name": "float32",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 134,
+        "line": 144,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 140,
+        "line": 150,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 141,
+        "line": 151,
         "name": "shape",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 143,
+        "line": 153,
         "name": "top_k",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 147,
+        "line": 157,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 152,
+        "line": 162,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 153,
+        "line": 163,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 153,
+        "line": 163,
         "name": "m",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 163,
+        "line": 173,
         "name": "_normalize",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 163,
+        "line": 173,
         "name": "estructural",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 164,
+        "line": 174,
         "name": "lexica",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 165,
+        "line": 175,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 166,
+        "line": 176,
         "name": "evolutiva",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 167,
+        "line": 177,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 168,
+        "line": 178,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 181,
+        "line": 191,
         "name": "min_grupo",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 183,
+        "line": 193,
         "name": "Counter",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 185,
+        "line": 195,
         "name": "g",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 186,
+        "line": 196,
         "name": "acum",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 186,
+        "line": 196,
         "name": "total",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 200,
+        "line": 210,
         "name": "min_grupo",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 207,
+        "line": 217,
         "name": "Counter",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 207,
+        "line": 217,
         "name": "Counter",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 207,
+        "line": 217,
         "name": "Counter",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "cx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "x",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "cy",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "y",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "cxy",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 214,
+        "line": 224,
         "name": "hx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 214,
+        "line": 224,
         "name": "hy",
         "path": ""
       },
@@ -149289,77 +147614,35 @@
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 91,
+        "line": 98,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 93,
-        "name": "run",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 97,
-        "name": "subprocess",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 97,
-        "name": "subprocess",
+        "line": 105,
+        "name": "CalledProcessError",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 98,
-        "name": "csr_matrix",
+        "line": 105,
+        "name": "TimeoutExpired",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 107,
+        "line": 117,
         "name": "output",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 108,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 109,
-        "name": "line",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 110,
-        "name": "a",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 112,
-        "name": "touched",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 119,
+        "line": 118,
         "name": "line",
         "path": ""
       },
@@ -149367,202 +147650,230 @@
         "fuerza": 1.0,
         "lexico": true,
         "line": 119,
-        "name": "root_rel",
+        "name": "line",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 120,
+        "name": "a",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 122,
+        "name": "touched",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 129,
+        "name": "line",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 129,
+        "name": "root_rel",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 130,
         "name": "rel",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 121,
+        "line": 131,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 121,
+        "line": 131,
         "name": "rel",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 126,
+        "line": 136,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 130,
+        "line": 140,
         "name": "files_of",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 130,
+        "line": 140,
         "name": "b",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "fi",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "co",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "np",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 141,
+        "line": 151,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 142,
+        "line": 152,
         "name": "indptr",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 142,
+        "line": 152,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 142,
+        "line": 152,
         "name": "indptr",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 143,
+        "line": 153,
         "name": "b",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 143,
+        "line": 153,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 144,
+        "line": 154,
         "name": "data",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 146,
+        "line": 156,
         "name": "tramo",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 165,
+        "line": 175,
         "name": "wl",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 167,
+        "line": 177,
         "name": "wv",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 181,
+        "line": 191,
         "name": "g",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 184,
+        "line": 194,
         "name": "values",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 200,
+        "line": 210,
         "name": "g",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 203,
+        "line": 213,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "x",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 209,
+        "line": 219,
         "name": "y",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 214,
+        "line": 224,
         "name": "i",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 214,
+        "line": 224,
         "name": "hx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 214,
+        "line": 224,
         "name": "hy",
         "path": ""
       },
@@ -149688,357 +147999,350 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 91,
+        "line": 98,
         "name": "project",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 101,
+        "name": "run",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 93,
+        "line": 105,
         "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 94,
-        "name": "repo",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 95,
-        "name": "root_rel",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 98,
-        "name": "sp",
+        "line": 105,
+        "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 98,
-        "name": "float32",
+        "line": 106,
+        "name": "csr_matrix",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 102,
+        "line": 112,
         "name": "files_of",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 102,
+        "line": 112,
         "name": "file",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 109,
+        "line": 119,
         "name": "line",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 110,
+        "line": 120,
         "name": "current",
-        "path": ""
-      },
-      {
-        "fuerza": 1.0,
-        "lexico": true,
-        "line": 111,
-        "name": "touched",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
         "line": 121,
+        "name": "touched",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 131,
         "name": "current",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 131,
+        "line": 141,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 131,
+        "line": 141,
         "name": "i",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 131,
+        "line": 141,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 131,
+        "line": 141,
         "name": "k",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 131,
+        "line": 141,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 131,
+        "line": 141,
         "name": "j",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 132,
+        "line": 142,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 132,
+        "line": 142,
         "name": "k",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 132,
+        "line": 142,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 132,
+        "line": 142,
         "name": "i",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 132,
+        "line": 142,
         "name": "append",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 132,
+        "line": 142,
         "name": "j",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "nodes",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 133,
+        "line": 143,
         "name": "nodes",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 142,
+        "line": 152,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 142,
+        "line": 152,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 142,
+        "line": 152,
         "name": "r",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 144,
+        "line": 154,
         "name": "S",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 144,
+        "line": 154,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 144,
+        "line": 154,
         "name": "b",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 145,
+        "line": 155,
         "name": "partition",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 145,
+        "line": 155,
         "name": "tramo",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 145,
+        "line": 155,
         "name": "top_k",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 146,
+        "line": 156,
         "name": "tramo",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 146,
+        "line": 156,
         "name": "corte",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 165,
+        "line": 175,
         "name": "_normalize",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 165,
+        "line": 175,
         "name": "lexica",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 167,
+        "line": 177,
         "name": "_normalize",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 167,
+        "line": 177,
         "name": "evolutiva",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 183,
+        "line": 193,
         "name": "module_of",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 183,
+        "line": 193,
         "name": "file",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 183,
+        "line": 193,
         "name": "g",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 184,
+        "line": 194,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 203,
+        "line": 213,
         "name": "pairs",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 203,
+        "line": 213,
         "name": "gi",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 212,
+        "line": 222,
         "name": "log",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 213,
+        "line": 223,
         "name": "items",
         "path": ""
       },
@@ -150101,238 +148405,252 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 98,
-        "name": "nodes",
+        "line": 101,
+        "name": "subprocess",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 98,
-        "name": "nodes",
+        "line": 102,
+        "name": "repo",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 98,
-        "name": "np",
+        "line": 103,
+        "name": "root_rel",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 109,
+        "line": 106,
+        "name": "sp",
+        "path": ""
+      },
+      {
+        "fuerza": 0.25,
+        "lexico": false,
+        "line": 106,
+        "name": "float32",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 119,
         "name": "line",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 110,
+        "line": 120,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 110,
+        "line": 120,
         "name": "files_of",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 113,
+        "line": 123,
         "name": "veces",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 113,
+        "line": 123,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 114,
+        "line": 124,
         "name": "touched",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 126,
+        "line": 136,
         "name": "veces",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 126,
+        "line": 136,
         "name": "a",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 126,
+        "line": 136,
         "name": "veces",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 126,
+        "line": 136,
         "name": "b",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 131,
+        "line": 141,
         "name": "fi",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 131,
+        "line": 141,
         "name": "co",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 131,
+        "line": 141,
         "name": "va",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 132,
+        "line": 142,
         "name": "fi",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 132,
+        "line": 142,
         "name": "co",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 132,
+        "line": 142,
         "name": "va",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 145,
+        "line": 155,
         "name": "np",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 145,
+        "line": 155,
         "name": "top_k",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 183,
+        "line": 193,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 203,
+        "line": 213,
         "name": "module_of",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 203,
+        "line": 213,
         "name": "file",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 210,
+        "line": 220,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 210,
+        "line": 220,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 210,
+        "line": 220,
         "name": "log",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 210,
+        "line": 220,
         "name": "values",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 211,
+        "line": 221,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 211,
+        "line": 221,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 211,
+        "line": 221,
         "name": "log",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 211,
+        "line": 221,
         "name": "values",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "math",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 213,
+        "line": 223,
         "name": "cxy",
         "path": ""
       },
@@ -150409,140 +148727,154 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 94,
-        "name": "commits",
+        "line": 106,
+        "name": "nodes",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 106,
+        "name": "nodes",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 106,
+        "name": "np",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 102,
+        "line": 112,
         "name": "symbols",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 102,
+        "line": 112,
         "name": "sid",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 115,
+        "line": 125,
         "name": "x",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 115,
+        "line": 125,
         "name": "touched",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 116,
+        "line": 126,
         "name": "pairs",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 183,
+        "line": 193,
         "name": "symbols",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 183,
+        "line": 193,
         "name": "s",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 203,
+        "line": 213,
         "name": "cfg",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 210,
+        "line": 220,
         "name": "math",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 210,
+        "line": 220,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 210,
+        "line": 220,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 210,
+        "line": 220,
         "name": "cx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 211,
+        "line": 221,
         "name": "math",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 211,
+        "line": 221,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 211,
+        "line": 221,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 211,
+        "line": 221,
         "name": "cy",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "c",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "n",
         "path": ""
       },
@@ -150613,27 +148945,34 @@
         "fuerza": 1.0,
         "lexico": true,
         "line": 102,
+        "name": "commits",
+        "path": ""
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 112,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 183,
+        "line": 193,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 203,
+        "line": 213,
         "name": "symbols",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 203,
+        "line": 213,
         "name": "sid",
         "path": ""
       },
@@ -150654,70 +148993,70 @@
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 203,
+        "line": 213,
         "name": "project",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "n",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "cy",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "y",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "cx",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 212,
+        "line": 222,
         "name": "x",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 116,
+        "line": 126,
         "name": "touched",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 116,
+        "line": 126,
         "name": "x",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 116,
+        "line": 126,
         "name": "touched",
         "path": ""
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 116,
+        "line": 126,
         "name": "y",
         "path": ""
       }
@@ -150738,44 +149077,44 @@
         "name": "lexical_view"
       },
       {
-        "end": 135,
+        "end": 145,
         "kind": "function",
         "line": 86,
         "module": "",
         "name": "evolution_view"
       },
       {
-        "end": 148,
+        "end": 158,
         "kind": "function",
-        "line": 138,
+        "line": 148,
         "module": "",
         "name": "_prune_rows"
       },
       {
-        "end": 153,
+        "end": 163,
         "kind": "function",
-        "line": 151,
+        "line": 161,
         "module": "",
         "name": "_normalize"
       },
       {
-        "end": 168,
+        "end": 178,
         "kind": "function",
-        "line": 156,
+        "line": 166,
         "module": "",
         "name": "combine"
       },
       {
-        "end": 186,
+        "end": 196,
         "kind": "function",
-        "line": 171,
+        "line": 181,
         "module": "",
         "name": "purity"
       },
       {
-        "end": 214,
+        "end": 224,
         "kind": "function",
-        "line": 189,
+        "line": 199,
         "module": "",
         "name": "nmi"
       }

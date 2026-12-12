@@ -21,10 +21,10 @@
     }
   },
   "meta": {
-    "attr_calls": 2942,
-    "decorator_calls": 5,
-    "files": 65,
-    "route_prefixes": 3,
-    "string_constants": 7142
+    "attr_calls": 3045,
+    "decorator_calls": 0,
+    "files": 62,
+    "route_prefixes": 0,
+    "string_constants": 7027
   }
 }

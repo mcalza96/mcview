@@ -111,10 +111,9 @@ def duplicates_case():
 
     # -- Synthetic case: a declared pair of structural twins ---------------
     class Sym:
-        kind = "function"
-
         def __init__(self, name, file, line):
             self.name, self.file, self.line = name, file, line
+            self.kind = "function"
 
     declared = [
         ("twin_a", "synth/a.py", 1, _BASE, [(3, "if", _BLOCK)]),

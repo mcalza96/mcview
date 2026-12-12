@@ -11,9 +11,11 @@
 //! weights sorted), so two runs over the same graph produce bit-identical
 //! output — no `HashMap` is iterated into a result.
 
+pub mod communities;
 pub mod config;
 pub mod graph;
 pub mod heatmap;
+pub mod views;
 
 pub use config::ProjectConfig;
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
@@ -21,3 +23,4 @@ pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, FileMass,
     ModuleMass, DeletionRisk, Concentration, AMORTIGUACION, ITERACIONES, TOLERANCIA,
 };
+pub use views::CsrMatrix;

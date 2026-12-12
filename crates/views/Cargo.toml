@@ -6,6 +6,8 @@ description = "View computations over the exported graph for the Rust port (heat
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
+# Approved for T-RUST-05G only (M-8): parallel MCL expansion / pruning.
+rayon = "1.12"
 
 # Golden tests parse the exported graph and the heatmap oracle as JSON.
 [dev-dependencies]

@@ -12,11 +12,14 @@
 //! output — no `HashMap` is iterated into a result.
 
 pub mod config;
+pub mod consumption;
 pub mod graph;
 pub mod heatmap;
+pub mod orient;
 pub mod seams;
 
 pub use config::ProjectConfig;
+pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,
@@ -26,4 +29,10 @@ pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
+};
+pub use orient::{
+    cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
+    Caliente, DuplicateRow, Duplicates, DupSymbol, DupType12, DupType3, NeighborRow, Neighbors,
+    OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
+    COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };

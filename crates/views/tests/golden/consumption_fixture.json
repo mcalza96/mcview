@@ -1,0 +1,161 @@
+{
+  "config": {
+    "observability": [
+      "telemetry.py",
+      "audit.py"
+    ],
+    "transport": [
+      "relay.py"
+    ]
+  },
+  "graph": {
+    "branches": {},
+    "call_order": {},
+    "edges": {
+      "local.py:2:local_user": [
+        "local.py:3:internal_helper"
+      ],
+      "main.py:1:run_main": [
+        "core.py:5:decision_value"
+      ],
+      "relay.py:1:forward_payload": [
+        "carried.py:9:carried_value",
+        "metric.py:10:metric_value"
+      ],
+      "telemetry.py:1:log_metric": [
+        "core.py:5:decision_value",
+        "metric.py:10:metric_value"
+      ]
+    },
+    "levels": {},
+    "module_refs": {
+      "audit.py": [
+        "watched.py:7:watched_value"
+      ]
+    },
+    "pagerank": [],
+    "product_roots": [],
+    "reasons": {},
+    "roots": [],
+    "roots_by_reason": {},
+    "strong_edges": {},
+    "strong_module_refs": {},
+    "symbols": [
+      {
+        "end": 11,
+        "file": "metric.py",
+        "id": "metric.py:10:metric_value",
+        "kind": "function",
+        "line": 10,
+        "name": "metric_value"
+      },
+      {
+        "end": 6,
+        "file": "core.py",
+        "id": "core.py:5:decision_value",
+        "kind": "function",
+        "line": 5,
+        "name": "decision_value"
+      },
+      {
+        "end": 4,
+        "file": "local.py",
+        "id": "local.py:3:internal_helper",
+        "kind": "function",
+        "line": 3,
+        "name": "internal_helper"
+      },
+      {
+        "end": 8,
+        "file": "watched.py",
+        "id": "watched.py:7:watched_value",
+        "kind": "function",
+        "line": 7,
+        "name": "watched_value"
+      },
+      {
+        "end": 10,
+        "file": "carried.py",
+        "id": "carried.py:9:carried_value",
+        "kind": "function",
+        "line": 9,
+        "name": "carried_value"
+      },
+      {
+        "end": 5,
+        "file": "quiet.py",
+        "id": "quiet.py:4:unread_value",
+        "kind": "function",
+        "line": 4,
+        "name": "unread_value"
+      },
+      {
+        "end": 2,
+        "file": "telemetry.py",
+        "id": "telemetry.py:1:log_metric",
+        "kind": "function",
+        "line": 1,
+        "name": "log_metric"
+      },
+      {
+        "end": 2,
+        "file": "relay.py",
+        "id": "relay.py:1:forward_payload",
+        "kind": "function",
+        "line": 1,
+        "name": "forward_payload"
+      },
+      {
+        "end": 2,
+        "file": "main.py",
+        "id": "main.py:1:run_main",
+        "kind": "function",
+        "line": 1,
+        "name": "run_main"
+      },
+      {
+        "end": 3,
+        "file": "local.py",
+        "id": "local.py:2:local_user",
+        "kind": "function",
+        "line": 2,
+        "name": "local_user"
+      }
+    ],
+    "weights": []
+  },
+  "no_consumer": [
+    {
+      "layers": [
+        "transporta"
+      ],
+      "readers": [
+        "relay.py"
+      ],
+      "symbol": "carried.py:9:carried_value",
+      "where": "carried.py:9"
+    },
+    {
+      "layers": [
+        "observa",
+        "transporta"
+      ],
+      "readers": [
+        "relay.py",
+        "telemetry.py"
+      ],
+      "symbol": "metric.py:10:metric_value",
+      "where": "metric.py:10"
+    },
+    {
+      "layers": [
+        "observa"
+      ],
+      "readers": [
+        "audit.py"
+      ],
+      "symbol": "watched.py:7:watched_value",
+      "where": "watched.py:7"
+    }
+  ]
+}

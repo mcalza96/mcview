@@ -1,10 +1,10 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
-# Gate inicial (D-5): corre los selfchecks; exit 1 falla, exit 2 («no midió nada») se
-# tolera solo mientras el repo no tenga su propio mcview.toml, y backtest.py queda fuera.
-# El ticket 0 agrega ese mcview.toml, arregla backtest y vuelve estricto este gate:
-# exit 2 = fallo, los 12 adentro. Ese cambio ya tiene el OK del dueño (regla 4).
-gate = "for f in selfcheck/check_*.py; do python3 -B \"$f\" > /dev/null 2>&1; c=$?; echo \"$c $f\"; [ $c -eq 0 ] || [ $c -eq 2 ] || exit 1; done"
+# Gate estricto (D-5 + D-8, OK del dueño): corre todos los selfcheck/check_*.py excepto
+# check_external_index.py —fuera por decisión del dueño (D-8): es opcional y local, y
+# codegraph nunca es dependencia del gate— más selfcheck/backtest.py con N=2 (~2 s medido
+# en árbol limpio). Cualquier exit ≠ 0, incluido 2, es fallo y se propaga.
+gate = "for f in selfcheck/check_*.py; do case \"$f\" in selfcheck/check_external_index.py) continue ;; esac; python3 -B \"$f\" > /dev/null 2>&1; c=$?; echo \"$c $f\"; [ $c -eq 0 ] || exit 1; done; python3 -B selfcheck/backtest.py 2 > /dev/null 2>&1; c=$?; echo \"$c selfcheck/backtest.py\"; [ $c -eq 0 ] || exit 1"
 skill_min = "0.10.0"
 # Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.
 motor = true

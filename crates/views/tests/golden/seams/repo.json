@@ -1,0 +1,30 @@
+{
+  "expected": {
+    "consumes": {},
+    "declarado": false,
+    "exports": {},
+    "touches": {}
+  },
+  "input": {
+    "language": "python",
+    "name": "mcview",
+    "py": {
+      "calls": [],
+      "decorators": [],
+      "is_product": {},
+      "route_prefixes": [],
+      "strings": []
+    },
+    "seams": null,
+    "ts": {
+      "files": []
+    }
+  },
+  "meta": {
+    "attr_calls": 2942,
+    "decorator_calls": 5,
+    "files": 65,
+    "route_prefixes": 3,
+    "string_constants": 7142
+  }
+}

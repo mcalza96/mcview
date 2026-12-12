@@ -5,7 +5,7 @@ Additive only: this reads the existing extraction/graph code and writes files
 under `crates/facts/tests/golden/`. It changes no behaviour of anything
 existing.
 
-    python3 selfcheck/oracle_dump.py
+    python3 selfcheck/oracle_dump.py [--dest DIR]
 
 Outputs (JSON with sorted keys; lists built in sorted order):
 
@@ -84,6 +84,14 @@ def _graph_json(project) -> dict:
     import heatmap as _heatmap
 
     symbols = sorted(project.symbols)
+    # PageRank adds floats in dict order, and the insertion order of
+    # `symbols`/`weights` follows the os.walk of the tree: shuffling those
+    # dicts moved 180-263 of 316 masses by <=8.4e-17 when measured, enough
+    # to change the bytes. Canonical sorted order makes the masses
+    # independent of directory order; the project built here is dump-owned
+    # scratch, so reordering its dicts changes nothing else.
+    project.symbols = dict(sorted(project.symbols.items()))
+    project.weights = dict(sorted(project.weights.items()))
     rank = _heatmap.pagerank(project)
     return {
         "symbols": [
@@ -133,13 +141,13 @@ def _graph_json(project) -> dict:
     }
 
 
-def _write(name: str, payload: dict) -> None:
-    path = os.path.join(GOLDEN, name)
-    os.makedirs(GOLDEN, exist_ok=True)
+def _write(name: str, payload: dict, dest: str = GOLDEN) -> None:
+    path = os.path.join(dest, name)
+    os.makedirs(dest, exist_ok=True)
     text = json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
-    print(f"crates/facts/tests/golden/{name}")
+    print(os.path.relpath(path, ROOT) if path.startswith(ROOT + os.sep) else path)
 
 
 def _ts_ref_sites(project, root) -> list[dict]:
@@ -241,6 +249,14 @@ def _ts_exports(factory):
 
 
 def main() -> int:
+    dest = GOLDEN
+    if "--dest" in sys.argv:
+        at = sys.argv.index("--dest") + 1
+        if at >= len(sys.argv):
+            print("usage: oracle_dump.py [--dest DIR]", file=sys.stderr)
+            return 2
+        dest = os.path.abspath(sys.argv[at])
+
     import config as _config
     import core as _core
     import factory as _factory
@@ -254,14 +270,14 @@ def main() -> int:
         rel: _facts_json(_core._extract(project.sources[rel], project._arboles[rel]))
         for rel in sorted(project._arboles)
     }
-    _write("facts.json", facts)
-    _write("graph.json", _graph_json(project))
+    _write("facts.json", facts, dest)
+    _write("graph.json", _graph_json(project), dest)
 
     exported = _ts_exports(_factory)
     if exported is not None:
         ts_facts, ts_graph = exported
-        _write("ts_fixture_facts.json", ts_facts)
-        _write("ts_fixture_graph.json", ts_graph)
+        _write("ts_fixture_facts.json", ts_facts, dest)
+        _write("ts_fixture_graph.json", ts_graph, dest)
     return 0
 
 

@@ -1,0 +1,15 @@
+[package]
+name = "mcview-graph"
+version = "0.1.0"
+edition.workspace = true
+description = "Resolución cross-file y grafo sobre el contrato mcview-facts"
+
+[dependencies]
+mcview-facts = { path = "../facts" }
+serde = { version = "1.0", features = ["derive"] }
+# `float_roundtrip`: sin él, el parser de serde_json puede quedar 1 ulp fuera
+# en decimales como los del golden `graph.json` (medido: 3 pesos).
+serde_json = { version = "1.0", features = ["arbitrary_precision", "float_roundtrip"] }
+# Solo para construir el `toml::Value` vacío de una `Config` de prueba en los
+# tests unitarios de `lib.rs` (los campos free-form del contrato son de ese tipo).
+toml = "1.1"

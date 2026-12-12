@@ -184,10 +184,21 @@ def _generic_commands(d: str) -> list[str]:
 
 def main() -> int:
     failures = []
+    def _ignore_copy(dirpath, names):
+        # Exclude this repo's OWN mcview*.toml at the tool root (config of this repo, not part
+        # of the tool that travels) — only at that exact root, so a project config nested
+        # anywhere inside the copy is still carried and still detected below.
+        ignored = set(shutil.ignore_patterns("__pycache__", "*.pyc", "golden")(dirpath, names))
+        if os.path.abspath(dirpath) == os.path.abspath(HERE):
+            ignored.update(n for n in names
+                           if n == "mcview.toml"
+                           or (n.startswith("mcview.") and n.endswith(".toml")
+                               and n != "mcview.workspace.toml"))
+        return ignored
+
     with tempfile.TemporaryDirectory() as d:
         # the tool, copied as is — the way somebody installing it would
-        shutil.copytree(HERE, os.path.join(d, "mcview"),
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "golden"))
+        shutil.copytree(HERE, os.path.join(d, "mcview"), ignore=_ignore_copy)
         for rel, content in PROYECTO.items():
             p = os.path.join(d, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)

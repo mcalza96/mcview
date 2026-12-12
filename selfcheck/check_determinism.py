@@ -133,10 +133,11 @@ def main() -> int:
             print(f"{name}\t{sha}")
         return 0
 
-    raiz = os.path.dirname(os.path.dirname(AQUI))
-    configs = sorted(f for f in os.listdir(raiz)
-                     if f.startswith("mcview") and f.endswith(".toml")
-                     and "workspace" not in f)
+    raiz = os.path.dirname(AQUI)
+    import config as _config
+    _candidates = [p for p in _config.both_layout_configs(raiz)
+                   if "workspace" not in os.path.basename(p)]
+    configs = sorted(os.path.basename(c) for c in _candidates)
     if not configs:
         print("  ~ SKIPPED: no mcview*.toml found — nothing was measured")
         return 2
@@ -148,7 +149,8 @@ def main() -> int:
     # The MAIN project, not whichever sorts first. It was picking `mcview.frontend.toml` by
     # alphabet — which does exercise the TypeScript parser, but the machinery under suspicion
     # is shared and the main config is the bigger, more representative graph.
-    cfg = os.path.join(raiz, "mcview.toml" if "mcview.toml" in configs else configs[0])
+    cfg = next((c for c in _candidates if os.path.basename(c) == "mcview.toml"),
+               next(c for c in _candidates if os.path.basename(c) == configs[0]))
     outputs = []
     for seed in SEEDS:
         env = dict(os.environ, PYTHONHASHSEED=seed)

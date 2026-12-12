@@ -17,3 +17,4 @@ dist/
 
 # agent-relay: datos de instalación de esta máquina
 .agent-relay/local.toml
+.gate/

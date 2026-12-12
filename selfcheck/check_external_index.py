@@ -198,16 +198,16 @@ def compare(cfg_path: str) -> dict | None:
 def main() -> int:
     record = "--record" in sys.argv
     root = os.path.dirname(AQUI)
-    configs = sorted(f for f in os.listdir(os.path.dirname(root))
-                     if f.startswith("mcview") and f.endswith(".toml")
-                     and not f.startswith("mcview.workspace"))
+    _by_name = {os.path.basename(p): p for p in _config.both_layout_configs(root)
+                if not os.path.basename(p).startswith("mcview.workspace")}
+    configs = sorted(_by_name)
     base = {}
     if os.path.exists(BASELINE):
         base = json.load(open(BASELINE, encoding="utf-8"))
 
-    failures, results, skipped = [], {}, []
+    failures, results, skipped, compared = [], {}, [], 0
     for name in configs:
-        path = os.path.join(os.path.dirname(root), name)
+        path = _by_name[name]
         try:
             r = compare(path)
         except SystemExit as e:            # optional parser missing: BaseException, not Exception
@@ -225,6 +225,7 @@ def main() -> int:
             skipped.append(f"{name} (the tree changed since the baseline — any difference is "
                            f"unattributable; re-record on a quiet tree)")
             continue
+        compared += 1
         for k, label in (("only_mine", "symbols only mcview has"),
                          ("only_theirs", "symbols only the index has"),
                          ("missing_calls", "resolved calls mcview lacks")):
@@ -248,13 +249,13 @@ def main() -> int:
               f"resolved calls missing")
     for s in skipped:
         print(f"  ~ SKIPPED {s}")
-    if not failures and not results:
+    if not failures and compared == 0:
         print(f"  ~ SKIPPED: 0 compared · {len(skipped)} skipped — nothing was measured")
         return 2
     if not failures:
         # It says how many it compared AND how many it skipped, on the same line, because a
         # green that covered nothing is the failure mode this whole directory exists against.
-        print(f"  ✓ external index: {len(results)} compared · {len(skipped)} skipped")
+        print(f"  ✓ external index: {compared} compared · {len(skipped)} skipped")
     return 1 if failures else 0
 
 

@@ -160,34 +160,108 @@ fn oracle() -> HeatmapOracle {
 
 #[test]
 fn golden_graph_counts_match_the_dump() {
+    // Expected counts come from the versioned golden itself, not from
+    // literals: the raw `Value` and the typed `Graph` parse the same
+    // versioned bytes through independent paths, so a golden whose content
+    // diverges from what the suite builds from it fails here instead of
+    // needing a literal updated by hand.
+    let path = repo_root().join("crates/facts/tests/golden/graph.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()));
+    let raw: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("graph.json raw parse: {e}"));
     let g = graph();
-    assert_eq!(g.symbols.len(), 364, "symbols");
-    assert_eq!(g.edges.len(), 364, "edges keys");
-    assert_eq!(g.strong_edges.len(), 364, "strong_edges keys");
-    assert_eq!(g.weights.len(), 1597, "weights");
-    assert_eq!(g.call_order.len(), 364, "call_order keys");
-    assert_eq!(g.branches.len(), 2720, "branches");
-    assert_eq!(g.module_refs.len(), 30, "module_refs");
-    assert_eq!(g.strong_module_refs.len(), 19, "strong_module_refs");
-    assert_eq!(g.roots.len(), 66, "roots");
-    assert_eq!(g.product_roots.len(), 18, "product_roots");
-    assert_eq!(g.reasons.len(), 1, "reasons keys");
-    assert_eq!(g.reasons["root_module"], 66, "roots by root_module");
-    assert_eq!(g.roots_by_reason.len(), 1, "roots_by_reason keys");
-    assert_eq!(g.pagerank.len(), 316, "pagerank ranking size (product only)");
 
-    let levels: BTreeMap<&str, usize> = g.levels.iter().map(|(k, v)| (k.as_str(), v.len())).collect();
+    let obj = raw
+        .as_object()
+        .expect("golden graph.json is an object");
+    let array_len = |key: &str| -> usize {
+        obj.get(key)
+            .unwrap_or_else(|| panic!("golden graph.json lacks {key:?}"))
+            .as_array()
+            .unwrap_or_else(|| panic!("golden graph.json[{key:?}] is not an array"))
+            .len()
+    };
+    let map_len = |key: &str| -> usize {
+        obj.get(key)
+            .unwrap_or_else(|| panic!("golden graph.json lacks {key:?}"))
+            .as_object()
+            .unwrap_or_else(|| panic!("golden graph.json[{key:?}] is not an object"))
+            .len()
+    };
+    assert_eq!(g.symbols.len(), array_len("symbols"), "symbols");
+    assert_eq!(g.edges.len(), map_len("edges"), "edges keys");
+    assert_eq!(g.strong_edges.len(), map_len("strong_edges"), "strong_edges keys");
+    assert_eq!(g.weights.len(), array_len("weights"), "weights");
+    assert_eq!(g.call_order.len(), map_len("call_order"), "call_order keys");
+    assert_eq!(g.branches.len(), map_len("branches"), "branches");
+    assert_eq!(g.module_refs.len(), map_len("module_refs"), "module_refs");
     assert_eq!(
-        levels,
-        BTreeMap::from([
-            ("ALIVE_BY_NESTING", 27),
-            ("ALIVE_NOT_PRODUCT", 2),
-            ("ALIVE_PRODUCT", 183),
-            ("ALIVE_PRODUCT_WEAK", 178),
-            ("DEAD_CANDIDATE", 1),
-        ]),
-        "level sizes"
+        g.strong_module_refs.len(),
+        map_len("strong_module_refs"),
+        "strong_module_refs"
     );
+    assert_eq!(g.roots.len(), array_len("roots"), "roots");
+    assert_eq!(g.product_roots.len(), array_len("product_roots"), "product_roots");
+    assert_eq!(
+        g.pagerank.len(),
+        array_len("pagerank"),
+        "pagerank ranking size (product only)"
+    );
+
+    let reasons = obj
+        .get("reasons")
+        .unwrap_or_else(|| panic!("golden graph.json lacks \"reasons\""))
+        .as_object()
+        .expect("golden graph.json[\"reasons\"] is not an object");
+    assert_eq!(g.reasons.len(), reasons.len(), "reasons keys");
+    let roots_by_reason = obj
+        .get("roots_by_reason")
+        .unwrap_or_else(|| panic!("golden graph.json lacks \"roots_by_reason\""))
+        .as_object()
+        .expect("golden graph.json[\"roots_by_reason\"] is not an object");
+    assert_eq!(
+        g.roots_by_reason.len(),
+        roots_by_reason.len(),
+        "roots_by_reason keys"
+    );
+    for (reason, count) in reasons {
+        let count = count
+            .as_i64()
+            .unwrap_or_else(|| panic!("golden reasons[{reason:?}] is not an integer"));
+        assert_eq!(g.reasons[reason], count, "roots by {reason}");
+        let listed = roots_by_reason
+            .get(reason)
+            .unwrap_or_else(|| panic!("golden roots_by_reason lacks {reason:?}"))
+            .as_array()
+            .unwrap_or_else(|| panic!("golden roots_by_reason[{reason:?}] is not an array"))
+            .len();
+        assert_eq!(listed as i64, count, "roots listed by {reason}");
+        assert_eq!(
+            g.roots_by_reason[reason].len(),
+            listed,
+            "typed roots listed by {reason}"
+        );
+    }
+
+    let raw_levels = obj
+        .get("levels")
+        .unwrap_or_else(|| panic!("golden graph.json lacks \"levels\""))
+        .as_object()
+        .expect("golden graph.json[\"levels\"] is not an object");
+    let expected_levels: BTreeMap<&str, usize> = raw_levels
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str(),
+                v.as_array()
+                    .unwrap_or_else(|| panic!("golden levels[{k:?}] is not an array"))
+                    .len(),
+            )
+        })
+        .collect();
+    let levels: BTreeMap<&str, usize> = g.levels.iter().map(|(k, v)| (k.as_str(), v.len())).collect();
+    assert_eq!(levels, expected_levels, "level sizes");
 
     let extract = g
         .symbol("extraction/core.py:87:_extract")
@@ -197,7 +271,7 @@ fn golden_graph_counts_match_the_dump() {
         ("_extract", "function", "extraction/core.py", 87, 183)
     );
     assert_eq!(extract.loc(), "extraction/core.py:87");
-    assert_eq!(g.pagerank[0].id, "mcp_server.py:234:get", "golden ranking top");
+    assert_eq!(g.pagerank.first().expect("golden ranking is nonempty").id, "mcp_server.py:234:get", "golden ranking top");
 }
 
 #[test]

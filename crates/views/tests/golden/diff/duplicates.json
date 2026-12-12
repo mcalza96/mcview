@@ -556,267 +556,6 @@
     },
     {
       "blocks": [],
-      "file": "crates/graph/tests/gen_oracle.py",
-      "kind": "function",
-      "line": 45,
-      "name": "conv_value",
-      "skeleton": "Module([If(Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), [Return(Call(Name('_', Load()), [Name('_', Load())]))]), If(Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())]), [Return(ListComp(Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]))]), If(Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())]), [Return(Dict([Constant('_')], [Call(Attribute(Name('_', Load()), '_', Load()))]))]), If(Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())]), [Return(Dict([Constant('_')], [List([Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load())], Load())]))]), If(Compare(Name('_', Load()), [Is()], [Name('_', Load())]), [Return(Dict([Constant('_')], [Constant('_')]))]), Return(Name('_', Load()))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/graph/tests/gen_oracle.py",
-      "kind": "function",
-      "line": 59,
-      "name": "conv_node",
-      "skeleton": "Module([Assign([Name('_', Store())], Dict([Constant('_'), Constant('_')], [Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), List([], Load())])), Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Constant('_')])), If(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), [Assign([Subscript(Name('_', Load()), Constant('_'), Store())], Name('_', Load()))]), Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Constant('_')])), If(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), [Assign([Subscript(Name('_', Load()), Constant('_'), Store())], Name('_', Load()))]), For(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load())])), If(Compare(Name('_', Load()), [Is()], [Name('_', Load())]), [Expr(Call(Attribute(Subscript(Name('_', Load()), Constant('_'), Load()), '_', Load()), [List([Name('_', Load()), Dict([Constant('_')], [Constant('_')])], Load())]))], [Expr(Call(Attribute(Subscript(Name('_', Load()), Constant('_'), Load()), '_', Load()), [List([Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())])], Load())]))])]), Return(Name('_', Load()))])"
-    },
-    {
-      "blocks": [
-        {
-          "label": "for",
-          "line": 79,
-          "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())])), If(UnaryOp(Not(), BoolOp(And(), [Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())])])), [Continue()]), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Compare(Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [Is()], [Constant('_')])], 0)])), Assign([Name('_', Store())], BoolOp(Or(), [Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Dict()]), Dict()])), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Compare(Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_'), Constant('_')]), [Is()], [Name('_', Load())])], 0)])), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Dict([Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load())]))])"
-        }
-      ],
-      "file": "crates/graph/tests/gen_oracle.py",
-      "kind": "function",
-      "line": 76,
-      "name": "ast_meta",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()))), Assign([Name('_', Store())], Dict()), For(Name('_', Store()), Call(Name('_', Load()), [Name('_', Load())]), [Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())])), If(UnaryOp(Not(), BoolOp(And(), [Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())])])), [Continue()]), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Compare(Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [Is()], [Constant('_')])], 0)])), Assign([Name('_', Store())], BoolOp(Or(), [Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Dict()]), Dict()])), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Compare(Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_'), Constant('_')]), [Is()], [Name('_', Load())])], 0)])), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Dict([Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load())]))]), Return(Name('_', Load()))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/graph/tests/gen_oracle.py",
-      "kind": "function",
-      "line": 93,
-      "name": "facts_json",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/graph/tests/gen_oracle.py",
-      "kind": "function",
-      "line": 110,
-      "name": "condense_case",
-      "skeleton": "Module([Assign([Name('_', Store())], List([Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_')], [Constant('_'), Constant('_')])], Load())), Assign([Name('_', Store())], List([Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_')])], Load())), Assign([Name('_', Store())], DictComp(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)])), Assign([Subscript(Name('_', Load()), Constant('_'), Store())], Constant('_')), Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Lambda(arguments([], [arg('_')]), Subscript(Name('_', Load()), Name('_', Load()), Load())), Set([Constant('_')])])), Return(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load()), List([Constant('_')], Load()), Name('_', Load()), Name('_', Load())]))])"
-    },
-    {
-      "blocks": [
-        {
-          "label": "for",
-          "line": 199,
-          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])], [keyword('_', Constant('_'))]), '_', Load()))), Assign([Name('_', Store())], Dict()), For(Name('_', Store()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), [Assign([Subscript(Name('_', Load()), Attribute(Name('_', Load()), '_', Load()), Store())], Dict([Constant('_'), Constant('_')], [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), ListComp(List([Name('_', Load()), Name('_', Load()), Name('_', Load())], Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), [], 0)])]))]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Dict([Constant('_'), Constant('_')], [Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])]), Name('_', Load())]))])"
-        }
-      ],
-      "file": "crates/graph/tests/gen_oracle.py",
-      "kind": "function",
-      "line": 154,
-      "name": "main",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Dict()), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load())), [Try([Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))]), '_', Load()))), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])]))], [ExceptHandler(Tuple([Name('_', Load()), Name('_', Load()), Name('_', Load())], Load()), body=[Continue()])]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Call(Name('_', Load()), [Name('_', Load())]))]), Assign([Name('_', Store())], Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [DictComp(Name('_', Load()), List([Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load())], Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(Name('_', Load()), ListComp(List([Name('_', Load()), Name('_', Load())], Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load())), '_', Load())), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load())), [], 0)])])), Assign([Name('_', Store())], Dict()), For(Name('_', Store()), Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])], [keyword('_', Constant('_'))]), '_', Load()))), Assign([Name('_', Store())], Dict()), For(Name('_', Store()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), [Assign([Subscript(Name('_', Load()), Attribute(Name('_', Load()), '_', Load()), Store())], Dict([Constant('_'), Constant('_')], [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), ListComp(List([Name('_', Load()), Name('_', Load()), Name('_', Load())], Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), [], 0)])]))]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Dict([Constant('_'), Constant('_')], [Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])]), Name('_', Load())]))]), Assign([Name('_', Store())], BoolOp(Or(), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_')]), Call(Attribute(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [List([Constant('_'), Constant('_'), Name('_', Load()), Constant('_'), Constant('_')], Load())], [keyword('_', Constant('_')), keyword('_', Constant('_')), keyword('_', Constant('_'))]), '_', Load()), '_', Load())), Constant('_')])), Assign([Name('_', Store())], Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Call(Attribute(Name('_', Load()), '_', Load())), Name('_', Load()), Constant('_')]), Call(Name('_', Load()), [GeneratorExp(Name('_', Load()), [comprehension(Name('_', Store()), Tuple([Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load())], Load()), [], 0), comprehension(Name('_', Store()), Call(Name('_', Load()), [Name('_', Load())]), [UnaryOp(Not(), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))], 0)])]), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)]), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), ListComp(Attribute(Name('_', Load()), '_', Load()), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [], 0)])]), Name('_', Load()), Name('_', Load()), Dict([Constant('_'), Constant('_')], [Call(Name('_', Load())), Name('_', Load())]), Call(Name('_', Load()))])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])], [keyword('_', Constant('_'))])), With([withitem(Call(Name('_', Load()), [Name('_', Load()), Constant('_')], [keyword('_', Constant('_'))]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())], [keyword('_', Constant('_')), keyword('_', Constant('_')), keyword('_', Tuple([Constant('_'), Constant('_')], Load()))])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))]), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Name('_', Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [GeneratorExp(Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Call(Attribute(Subscript(Name('_', Load()), Constant('_'), Load()), '_', Load())), [], 0)])]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [GeneratorExp(Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Call(Attribute(Subscript(Name('_', Load()), Constant('_'), Load()), '_', Load())), [], 0)])]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [GeneratorExp(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load())), [], 0)])]), -1)])])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), -1), Constant('_'), FormattedValue(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), -1), Constant('_')])]))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 55,
-      "name": "_sym_json",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 59,
-      "name": "_analyze_json",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 76,
-      "name": "_revparse",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 83,
-      "name": "_provenance",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 92,
-      "name": "duplicates_case",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], List([], Load())), For(Name('_', Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [If(BoolOp(Or(), [Compare(Attribute(Name('_', Load()), '_', Load()), [NotEq()], [Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())])]), [Continue()]), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), ListComp(Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), [], 0)])])]))]), ClassDef('Sym', [], [], [FunctionDef('__init__', arguments([], [arg('_'), arg('_'), arg('_'), arg('_')]), [Assign([Tuple([Attribute(Name('_', Load()), '_', Store()), Attribute(Name('_', Load()), '_', Store()), Attribute(Name('_', Load()), '_', Store())], Store())], Tuple([Name('_', Load()), Name('_', Load()), Name('_', Load())], Load())), Assign([Attribute(Name('_', Load()), '_', Store())], Constant('_'))])]), Assign([Name('_', Store())], List([Tuple([Constant('_'), Constant('_'), Constant('_'), Name('_', Load()), List([Tuple([Constant('_'), Constant('_'), Name('_', Load())], Load())], Load())], Load()), Tuple([Constant('_'), Constant('_'), Constant('_'), Name('_', Load()), List([], Load())], Load()), Tuple([Constant('_'), Constant('_'), Constant('_'), Name('_', Load()), List([Tuple([Constant('_'), Constant('_'), Name('_', Load())], Load())], Load())], Load()), Tuple([Constant('_'), Constant('_'), Constant('_'), Name('_', Load()), List([], Load())], Load())], Load())), ClassDef('Stub', [], [], [Pass()]), Assign([Name('_', Store())], Call(Name('_', Load()))), Assign([Attribute(Name('_', Load()), '_', Store())], Name('_', Load())), Assign([Attribute(Name('_', Load()), '_', Store())], DictComp(JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]), Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])), Assign([Name('_', Store())], DictComp(Name('_', Load()), Name('_', Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])), Assign([Name('_', Store())], DictComp(Name('_', Load()), Name('_', Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])), Assign([Attribute(Name('_', Load()), '_', Store())], Lambda(arguments([], [arg('_'), arg('_')]), Subscript(Name('_', Load()), Attribute(Name('_', Load()), '_', Load()), Load()))), Assign([Attribute(Name('_', Load()), '_', Store())], Lambda(arguments([], [arg('_'), arg('_')]), Subscript(Name('_', Load()), Attribute(Name('_', Load()), '_', Load()), Load()))), Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load()), Constant('_'), Name('_', Load()), ListComp(Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])]), [comprehension(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])), Return(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_')], [Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load())]), Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])]), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])]), Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])]), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])])])]))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 160,
-      "name": "_snapshot_json",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 176,
-      "name": "snapshots_case",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Return(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Call(Name('_', Load()), [Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load())]), Name('_', Load()), Dict([Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load())])]))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 192,
-      "name": "_write",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])), With([withitem(Call(Name('_', Load()), [Name('_', Load()), Constant('_')], [keyword('_', Constant('_'))]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())], [keyword('_', Constant('_')), keyword('_', Constant('_')), keyword('_', Constant('_'))])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))]), Return(Name('_', Load()))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 201,
-      "name": "main",
-      "skeleton": "Module([Assign([Name('_', Store())], Dict([Constant('_'), None], [Call(Name('_', Load())), Call(Name('_', Load()))])), Assign([Name('_', Store())], Dict([Constant('_'), None], [Call(Name('_', Load())), Call(Name('_', Load()))])), Assign([Name('_', Store())], Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Assign([Name('_', Store())], Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Assign([Name('_', Store())], Subscript(Name('_', Load()), Constant('_'), Load())), Assign([Name('_', Store())], Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), Load())), Assign([Name('_', Store())], Subscript(Name('_', Load()), Constant('_'), Load())), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1)])])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1)])])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Slice(upper=Constant('_')), Load()), -1), Constant('_'), FormattedValue(Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Slice(upper=Constant('_')), Load()), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), Load()), -1)])])), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Tuple([Tuple([Constant('_'), Name('_', Load())], Load()), Tuple([Constant('_'), Name('_', Load())], Load())], Load()), [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), -1), Constant('_'), FormattedValue(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), -1), Constant('_')])]))])])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/gen_oracle_diff.py",
-      "kind": "function",
-      "line": 114,
-      "name": "__init__",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/oracle_seams.py",
-      "kind": "function",
-      "line": 55,
-      "name": "_write",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])), Assign([Name('_', Store())], BinOp(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_')), keyword('_', Constant('_')), keyword('_', Constant('_'))]), Add(), Constant('_'))), With([withitem(Call(Name('_', Load()), [Name('_', Load()), Constant('_')], [keyword('_', Constant('_'))]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))])"
-    },
-    {
-      "blocks": [
-        {
-          "label": "for",
-          "line": 76,
-          "skeleton": "Module([If(UnaryOp(Not(), Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())])), [Continue()]), Assign([Name('_', Store())], Attribute(Name('_', Load()), '_', Load())), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Attribute(Name('_', Load()), '_', Load()), IfExp(Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), Attribute(Name('_', Load()), '_', Load()), Constant('_')), IfExp(BoolOp(And(), [Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load())])]), Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), Constant('_')), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_')]), IfExp(Attribute(Name('_', Load()), '_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load())]), Constant('_'))])]))])"
-        }
-      ],
-      "file": "crates/views/tests/oracle_seams.py",
-      "kind": "function",
-      "line": 64,
-      "name": "_py_observations",
-      "skeleton": null
-    },
-    {
-      "blocks": [
-        {
-          "label": "for",
-          "line": 116,
-          "skeleton": "Module([Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Tuple([List([], Load()), List([], Load())], Load())), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())]), [If(Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], Constant('_')), If(BoolOp(And(), [Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')])]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), Constant('_')))]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_')], [BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), Name('_', Load()), IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), ListComp(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [], 0)]), List([], Load()))])]))], [If(Compare(Attribute(Name('_', Load()), '_', Load()), [In()], [Tuple([Constant('_'), Constant('_')], Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_')], [BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])])]))])])]), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load())])]))])"
-        },
-        {
-          "label": "if",
-          "line": 119,
-          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], Constant('_')), If(BoolOp(And(), [Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')])]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), Constant('_')))]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_')], [BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), Name('_', Load()), IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), ListComp(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [], 0)]), List([], Load()))])]))])"
-        }
-      ],
-      "file": "crates/views/tests/oracle_seams.py",
-      "kind": "function",
-      "line": 110,
-      "name": "_ts_observations",
-      "skeleton": "Module([Import([alias('ts', '_ts')]), Assign([Name('_', Store())], List([], Load())), For(Name('_', Store()), Call(Name('_', Load()), [Name('_', Load())]), [Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Tuple([List([], Load()), List([], Load())], Load())), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())]), [If(Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], Constant('_')), If(BoolOp(And(), [Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')])]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), Constant('_')))]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_')], [BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), Name('_', Load()), IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), ListComp(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [], 0)]), List([], Load()))])]))], [If(Compare(Attribute(Name('_', Load()), '_', Load()), [In()], [Tuple([Constant('_'), Constant('_')], Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_')], [BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])])]))])])]), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load())])]))]), Return(Name('_', Load()))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/oracle_seams.py",
-      "kind": "function",
-      "line": 138,
-      "name": "_backend_stub",
-      "skeleton": "Module([Import([alias('config', '_config')]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Constant('_')), keyword('_', Name('_', Load())), keyword('_', Constant('_')), keyword('_', Tuple([Constant('_'), Constant('_'), Constant('_'), Constant('_')], Load())), keyword('_', Tuple([Constant('_'), Constant('_'), Constant('_')], Load())), keyword('_', Dict([Constant('_')], [Tuple([Constant('_'), Constant('_'), Constant('_')], Load())])), keyword('_', Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load())]))])), Assign([Name('_', Store())], Dict()), For(Name('_', Store()), Name('_', Load()), [With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])], [keyword('_', Constant('_'))]), Name('_', Store()))], [Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))])]), Return(Call(Name('_', Load()), [], [keyword('_', Name('_', Load())), keyword('_', Name('_', Load())), keyword('_', Call(Name('_', Load()), [Name('_', Load())]))]))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/oracle_seams.py",
-      "kind": "function",
-      "line": 163,
-      "name": "_frontend_stub",
-      "skeleton": "Module([Import([alias('config', '_config')]), Import([alias('ts', '_ts')]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Constant('_')), keyword('_', Name('_', Load())), keyword('_', Constant('_')), keyword('_', Tuple([Constant('_')], Load())), keyword('_', Tuple([Constant('_')], Load())), keyword('_', Dict([Constant('_')], [Tuple([Constant('_')], Load())])), keyword('_', Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load()), List([Constant('_')], Load()), Constant('_')]))])), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))), Assign([Name('_', Store())], Dict()), For(Name('_', Store()), Name('_', Load()), [With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]), '_', Load()))])]), Return(Call(Name('_', Load()), [], [keyword('_', Name('_', Load())), keyword('_', Name('_', Load()))]))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/oracle_seams.py",
-      "kind": "function",
-      "line": 189,
-      "name": "main",
-      "skeleton": "Module([Try([Import([alias('tree_sitter')]), Import([alias('tree_sitter_typescript')])], [ExceptHandler(Name('_', Load()), 'exc', [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])], [keyword('_', Attribute(Name('_', Load()), '_', Load()))])), Return(Constant('_'))])]), Assign([Name('_', Store())], Call(Name('_', Load()))), Assign([Name('_', Store())], Call(Name('_', Load()))), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Dict([Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load())])), Assign([Name('_', Store())], ListComp(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Name('_', Load())]), [comprehension(Name('_', Store()), Tuple([Constant('_'), Constant('_')], Load()), [], 0)])), Assign([Name('_', Store())], Call(Name('_', Load()), [Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict()]), '_', Load()), [Constant('_'), Dict()])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Tuple([], Load())])), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Tuple([Tuple([Constant('_'), Name('_', Load())], Load()), Tuple([Constant('_'), Name('_', Load())], Load())], Load()), [Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())], 0)])), Assign([Name('_', Store())], Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), Call(Name('_', Load()), [Name('_', Load())]), Dict([Constant('_')], [List([], Load())])]), Name('_', Load())]), Dict([Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [List([], Load()), List([], Load()), List([], Load()), List([], Load()), Dict()]), Dict([Constant('_')], [Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())])])]), Name('_', Load())]), Dict([Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Constant('_'), Constant('_'), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [List([], Load()), List([], Load()), List([], Load()), List([], Load()), Dict()]), Dict([Constant('_')], [List([], Load())])])])]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Set([Constant('_'), Constant('_'), Constant('_')]), Dict([Constant('_')], [Name('_', Load())])]), Dict([Constant('_'), Constant('_'), Constant('_')], [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load())), [], 0)]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())], [keyword('_', Tuple([Constant('_'), Constant('_')], Load())), keyword('_', Tuple([Constant('_')], Load()))]), Dict([Constant('_'), Constant('_')], [Name('_', Load()), ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Name('_', Load()), [Compare(Name('_', Load()), [NotEq()], [Constant('_')])], 0)])])])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Import([alias('config', '_config')]), Import([alias('factory', '_factory')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Dict([Constant('_'), Constant('_'), Constant('_')], [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])]), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), BoolOp(Or(), [Attribute(Name('_', Load()), '_', Load()), Constant('_')]), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [List([], Load()), List([], Load()), List([], Load()), List([], Load()), Dict()]), Dict([Constant('_')], [List([], Load())])]), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), -1)])])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), -1)])])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Subscript(Name('_', Load()), Constant('_'), Load()), Constant('_'), Load())]), -1), Constant('_'), FormattedValue(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), -1)])])), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1), Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1)])])), Return(Constant('_'))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/worker.py",
-      "kind": "function",
-      "line": 1,
-      "name": "run",
-      "skeleton": "Module([Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], Constant('_')), Return(Name('_', Load()))])"
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/tests/test_api.py",
-      "kind": "function",
-      "line": 1,
-      "name": "test_contracts",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
-      "kind": "function",
-      "line": 7,
-      "name": "query",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
-      "kind": "function",
-      "line": 12,
-      "name": "summarize",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
-      "kind": "function",
-      "line": 17,
-      "name": "ghost",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
-      "kind": "function",
-      "line": 22,
-      "name": "reingest",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
-      "file": "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
-      "kind": "function",
-      "line": 27,
-      "name": "status",
-      "skeleton": null
-    },
-    {
-      "blocks": [],
       "file": "graph/index.py",
       "kind": "function",
       "line": 35,
@@ -1835,26 +1574,109 @@
       "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Dict([Constant('_')], [Constant('_')]))]), Constant('_')])), Import([alias('journey', '_journey')]), Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Constant('_')])], [keyword('_', Constant('_'))]), '_', Load()))), If(Compare(Constant('_'), [NotIn()], [Name('_', Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))]), If(BoolOp(Or(), [Compare(Constant('_'), [NotIn()], [Name('_', Load())]), Compare(Constant('_'), [NotIn()], [Name('_', Load())])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))]), Delete([Name('_', Del())]), For(Name('_', Store()), Name('_', Load()), [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))]), If(UnaryOp(Not(), Name('_', Load())), [Expr(Call(Name('_', Load()), [Constant('_')]))]), Return(IfExp(Name('_', Load()), Constant('_'), Constant('_')))])"
     },
     {
+      "blocks": [
+        {
+          "label": "if",
+          "line": 45,
+          "skeleton": "Module([Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store())], Name('_', Load())), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Return(Name('_', Load()))])"
+        },
+        {
+          "label": "if",
+          "line": 38,
+          "skeleton": "Module([If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Return(Name('_', Load()))]), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])])), Return(Constant('_'))])"
+        }
+      ],
+      "file": "selfcheck/check_rust_bridge.py",
+      "kind": "function",
+      "line": 35,
+      "name": "_resolve",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(Name('_', Load()), [If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Return(Name('_', Load()))]), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])])), Return(Constant('_'))]), If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store())], Name('_', Load())), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Return(Name('_', Load()))]), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])])), Return(Constant('_'))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "else",
+          "line": 116,
+          "skeleton": "Module([Assign([Name('_', Store())], SetComp(Subscript(Name('_', Load()), Constant('_'), Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), If(Compare(Name('_', Load()), [NotEq()], [Set([Constant('_')])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Name('_', Load())]), -1)])]))]), If(Compare(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')]), [NotEq()], [Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), -1)])]))])])"
+        },
+        {
+          "label": "for",
+          "line": 88,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(UnaryOp(Not(), Name('_', Load())), [Continue()]), For(Name('_', Store()), Name('_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Attribute(Name('_', Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load())], Load())]))])])"
+        },
+        {
+          "label": "if",
+          "line": 64,
+          "skeleton": "Module([Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Name('_', Load()), [BinOp(Constant('_'), Add(), Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load()))])), Return(Constant('_'))])"
+        }
+      ],
+      "file": "selfcheck/check_rust_bridge.py",
+      "kind": "function",
+      "line": 55,
+      "name": "main",
+      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Name('_', Load()), Load()), List([], Load()), 1), If(Compare(Call(Name('_', Load())), [Is()], [Constant('_')]), [Return(Constant('_'))]), Import([alias('config', '_config')]), Import([alias('factory', '_factory')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), If(Compare(Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Constant('_')]), [NotEq()], [Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Expr(Call(Name('_', Load()), [BinOp(Constant('_'), Add(), Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load()))])), Return(Constant('_'))]), Try([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))], [ExceptHandler(Name('_', Load()), 'e', [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Return(Constant('_'))])]), If(Compare(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), [NotEq()], [Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), -1), Constant('_')])]))]), Assign([Name('_', Store())], SetComp(Attribute(Name('_', Load()), '_', Load()), [comprehension(Name('_', Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)])), For(Name('_', Store()), Tuple([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], Load()), [If(Compare(Name('_', Load()), [NotIn()], [Name('_', Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])]))])]), If(Compare(Name('_', Load()), [NotEq()], [Set([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Name('_', Load())]), -1)])]))]), AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Load()), Load()), Call(Name('_', Load())), 1), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(UnaryOp(Not(), Name('_', Load())), [Continue()]), For(Name('_', Store()), Name('_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Attribute(Name('_', Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load())], Load())]))])]), For(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Tuple([Tuple([Constant('_'), Constant('_'), Constant('_')], Load()), Tuple([Constant('_'), Constant('_'), Constant('_')], Load()), Tuple([Constant('_'), Constant('_'), Constant('_')], Load())], Load()), [If(Compare(Tuple([Name('_', Load()), Name('_', Load())], Load()), [NotIn()], [Name('_', Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])]))])]), If(Call(Name('_', Load()), [GeneratorExp(Compare(Name('_', Load()), [Eq()], [Constant('_')]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))]), If(Call(Name('_', Load()), [GeneratorExp(BoolOp(Or(), [Compare(Name('_', Load()), [Eq()], [Constant('_')]), Compare(Name('_', Load()), [Eq()], [Constant('_')])]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [], 0)])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))]), Assign([Name('_', Store())], SetComp(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [comprehension(Name('_', Store()), Subscript(Call(Attribute(Name('_', Load()), '_', Load())), Constant('_'), Load()), [], 0)])), If(Compare(Name('_', Load()), [NotEq()], [Set([Constant('_')])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Name('_', Load())]), -1)])]))]), Import([alias('heatmap', '_heatmap')]), Import([alias('orient', '_orient')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load())), Constant('_'), Constant('_')])), If(Compare(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [NotEq()], [Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())]), 114)])]))], [Assign([Name('_', Store())], SetComp(Subscript(Name('_', Load()), Constant('_'), Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), If(Compare(Name('_', Load()), [NotEq()], [Set([Constant('_')])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Name('_', Load()), [Name('_', Load())]), -1)])]))]), If(Compare(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')]), [NotEq()], [Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), -1)])]))])]), If(UnaryOp(Not(), Name('_', Load())), [Expr(Call(Name('_', Load()), [Constant('_')]))]), AugAssign(Name('_', Store()), Add(), Call(Name('_', Load()))), AugAssign(Name('_', Store()), Add(), Call(Name('_', Load()))), For(Name('_', Store()), Name('_', Load()), [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))]), If(UnaryOp(Not(), Name('_', Load())), [Expr(Call(Name('_', Load()), [Constant('_')]))]), Return(IfExp(Name('_', Load()), Constant('_'), Constant('_')))])"
+    },
+    {
+      "blocks": [],
+      "file": "selfcheck/check_rust_bridge.py",
+      "kind": "function",
+      "line": 147,
+      "name": "_homonym_case",
+      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Name('_', Load()), Load()), List([], Load()), 1), Import([alias('config', '_config')]), Import([alias('factory', '_factory')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), Try([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))], [ExceptHandler(Name('_', Load()), 'e', [Return(List([JoinedStr([Constant('_'), FormattedValue(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])], Load()))])]), If(Compare(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), [NotEq()], [Constant('_')]), [Return(List([JoinedStr([Constant('_'), FormattedValue(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), -1), Constant('_')])], Load()))]), Assign([Name('_', Store())], Call(Name('_', Load()), [GeneratorExp(Attribute(Name('_', Load()), '_', Load()), [comprehension(Name('_', Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0)])])), If(Compare(Name('_', Load()), [NotEq()], [List([Constant('_'), Constant('_'), Constant('_'), Constant('_')], Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Return(Name('_', Load()))]), Assign([Name('_', Store())], Call(Name('_', Load()), [GeneratorExp(JoinedStr([FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1), Constant('_'), FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1), Constant('_'), FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1), Constant('_'), FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1)]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0), comprehension(Name('_', Store()), Name('_', Load()), [Compare(Set([Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load())]), [Eq()], [Set([Constant('_'), Constant('_')])])], 0)])])), If(Name('_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))]), Import([alias('heatmap', '_heatmap')]), Import([alias('orient', '_orient')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), Call(Attribute(Name('_', Load()), '_', Load())), Constant('_'), Constant('_')])), If(Compare(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [NotEq()], [Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())]), 114)])]))], [If(Call(Name('_', Load()), [GeneratorExp(Compare(Constant('_'), [In()], [Subscript(Name('_', Load()), Constant('_'), Load())]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Subscript(Name('_', Load()), Constant('_'), Load()), -1)])]))])]), If(UnaryOp(Not(), Name('_', Load())), [Expr(Call(Name('_', Load()), [Constant('_')]))]), Return(Name('_', Load()))])"
+    },
+    {
+      "blocks": [],
+      "file": "selfcheck/check_rust_bridge.py",
+      "kind": "function",
+      "line": 195,
+      "name": "_real_tree_case",
+      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Name('_', Load()), Load()), List([], Load()), 1), Import([alias('config', '_config')]), Import([alias('factory', '_factory')]), Import([alias('heatmap', '_heatmap')]), Import([alias('orient', '_orient')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Constant('_')), keyword('_', Name('_', Load())), keyword('_', Constant('_')), keyword('_', Tuple([Constant('_')], Load())), keyword('_', Tuple([Constant('_')], Load()))])), Try([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))], [ExceptHandler(Name('_', Load()), 'e', [Return(List([JoinedStr([Constant('_'), FormattedValue(Attribute(Call(Name('_', Load()), [Name('_', Load())]), '_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])], Load()))])]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load())), Constant('_'), Constant('_')])), If(Compare(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [NotEq()], [Constant('_')]), [Return(List([JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())]), 114)])], Load()))]), Assign([Name('_', Store())], ListComp(Subscript(Name('_', Load()), Constant('_'), Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), If(Call(Name('_', Load()), [GeneratorExp(Compare(Constant('_'), [In()], [Name('_', Load())]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))]), If(UnaryOp(Not(), Call(Name('_', Load()), [GeneratorExp(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)])])), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))]), Assign([Name('_', Store())], Call(Name('_', Load()), [BinOp(SetComp(JoinedStr([FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1), Constant('_'), FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1)]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0), comprehension(Name('_', Store()), Name('_', Load()), [BoolOp(And(), [Call(Attribute(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), '_', Load()), [Constant('_')]), Call(Attribute(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), '_', Load()), [Constant('_')])])], 0)]), BitOr(), SetComp(JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), -1)]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [], 0), comprehension(Name('_', Store()), Name('_', Load()), [BoolOp(And(), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), Call(Attribute(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), '_', Load()), [Constant('_')])])], 0)]))])), If(Name('_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Subscript(Name('_', Load()), Slice(upper=Constant('_')), Load()), -1)])]))]), If(UnaryOp(Not(), Name('_', Load())), [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])]))]), Return(Name('_', Load()))])"
+    },
+    {
       "blocks": [],
       "file": "selfcheck/run_gate.py",
       "kind": "function",
-      "line": 23,
+      "line": 25,
       "name": "_runs",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()), [GeneratorExp(Name('_', Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])]), [Compare(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [NotEq()], [Name('_', Load())])], 0)])])), Assign([Name('_', Store())], ListComp(Tuple([Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])], Load())], Load()), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_')], Load())], Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Constant('_'), List([Constant('_'), Constant('_'), Constant('_')], Load())], Load())])), Return(Name('_', Load()))])"
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()), [GeneratorExp(Name('_', Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])]), [Compare(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [NotEq()], [Name('_', Load())])], 0)])])), Assign([Name('_', Store())], List([Tuple([Constant('_'), List([Constant('_'), Constant('_'), Constant('_')], Load())], Load())], Load())), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [ListComp(Tuple([Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])], Load())], Load()), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_')], Load())], Load())])), Return(Name('_', Load()))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "with",
+          "line": 51,
+          "skeleton": "Module([For(Name('_', Store()), Tuple([Constant('_'), Constant('_')], Load()), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Assign([Name('_', Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_'), Name('_', Load())], Load())], [keyword('_', Name('_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())], [keyword('_', Name('_', Load()))]))]), '_', Load())), If(Name('_', Load()), [Return(Name('_', Load()))]), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), If(Compare(Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])]), [NotEq()], [Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])])]), [Return(Constant('_'))]), Try([For(Name('_', Store()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])]), [Assign([Name('_', Store())], List([], Load())), For(Name('_', Store()), Name('_', Load()), [With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))])]), With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))]), If(Compare(Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), [NotEq()], [Constant('_')]), [Return(Constant('_'))])])], [ExceptHandler(Name('_', Load()), body=[Return(Constant('_'))])])])"
+        },
+        {
+          "label": "for",
+          "line": 66,
+          "skeleton": "Module([Assign([Name('_', Store())], List([], Load())), For(Name('_', Store()), Name('_', Load()), [With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))])]), With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))]), If(Compare(Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), [NotEq()], [Constant('_')]), [Return(Constant('_'))])])"
+        },
+        {
+          "label": "for",
+          "line": 52,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Assign([Name('_', Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_'), Name('_', Load())], Load())], [keyword('_', Name('_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())], [keyword('_', Name('_', Load()))]))]), '_', Load())), If(Name('_', Load()), [Return(Name('_', Load()))]), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))])"
+        }
+      ],
+      "file": "selfcheck/run_gate.py",
+      "kind": "function",
+      "line": 42,
+      "name": "_oracle_dump_code",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Constant('_'), Constant('_'), Constant('_')])), Assign([Name('_', Store())], List([], Load())), With([withitem(Call(Attribute(Name('_', Load()), '_', Load())), Name('_', Store()))], [For(Name('_', Store()), Tuple([Constant('_'), Constant('_')], Load()), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Assign([Name('_', Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [List([Attribute(Name('_', Load()), '_', Load()), Constant('_'), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_'), Name('_', Load())], Load())], [keyword('_', Name('_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())], [keyword('_', Name('_', Load()))]))]), '_', Load())), If(Name('_', Load()), [Return(Name('_', Load()))]), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), If(Compare(Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])]), [NotEq()], [Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])])]), [Return(Constant('_'))]), Try([For(Name('_', Store()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])]), [Assign([Name('_', Store())], List([], Load())), For(Name('_', Store()), Name('_', Load()), [With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))])]), With([withitem(Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Constant('_')]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))]))]), If(Compare(Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), [NotEq()], [Constant('_')]), [Return(Constant('_'))])])], [ExceptHandler(Name('_', Load()), body=[Return(Constant('_'))])])]), Return(Constant('_'))])"
     },
     {
       "blocks": [
         {
           "label": "for",
-          "line": 42,
+          "line": 82,
           "skeleton": "Module([Assign([Name('_', Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Name('_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load()))]), '_', Load())), Expr(Call(Name('_', Load()), [JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Name('_', Load()), Name('_', Load())], Load())]))])"
         }
       ],
       "file": "selfcheck/run_gate.py",
       "kind": "function",
-      "line": 40,
+      "line": 80,
       "name": "main",
-      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Load()), Load()), List([], Load()), 1), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load())), [Assign([Name('_', Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Name('_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load()))]), '_', Load())), Expr(Call(Name('_', Load()), [JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Name('_', Load()), Name('_', Load())], Load())]))]), Assign([Name('_', Store())], Call(Name('_', Load()), [GeneratorExp(Constant('_'), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [Compare(Name('_', Load()), [NotEq()], [Constant('_')])], 0)])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), Call(Name('_', Load()), [Name('_', Load())]), Constant('_'), Constant('_')])])), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Dict([Constant('_'), Constant('_')], [Constant('_'), Name('_', Load())])])), If(Compare(Name('_', Load()), [NotEq()], [Constant('_')]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Dict([Constant('_')], [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])])), Assign([Attribute(Name('_', Load()), '_', Store())], JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]))])]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), Call(Name('_', Load()), [Name('_', Load())]), Constant('_'), Constant('_')])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])), Expr(Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])], [keyword('_', Constant('_')), keyword('_', Constant('_'))])), Return(IfExp(Name('_', Load()), Constant('_'), Constant('_')))])"
+      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Load()), Load()), List([], Load()), 1), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load())), [Assign([Name('_', Store())], Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Name('_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load())), keyword('_', Attribute(Name('_', Load()), '_', Load()))]), '_', Load())), Expr(Call(Name('_', Load()), [JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Name('_', Load()), Name('_', Load())], Load())]))]), Assign([Name('_', Store())], Call(Name('_', Load()))), Expr(Call(Name('_', Load()), [JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_')])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Tuple([Constant('_'), Name('_', Load())], Load())])), Assign([Name('_', Store())], Call(Name('_', Load()), [GeneratorExp(Constant('_'), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [Compare(Name('_', Load()), [NotEq()], [Constant('_')])], 0)])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Constant('_'), Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), Call(Name('_', Load()), [Name('_', Load())]), Constant('_'), Constant('_')])])), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Dict([Constant('_'), Constant('_')], [Constant('_'), Name('_', Load())])])), If(Compare(Name('_', Load()), [NotEq()], [Constant('_')]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Dict([Constant('_')], [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])])])), Assign([Attribute(Name('_', Load()), '_', Store())], JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]))])]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])]), Call(Name('_', Load()), [Name('_', Load())]), Constant('_'), Constant('_')])])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])), Expr(Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])], [keyword('_', Constant('_')), keyword('_', Constant('_'))])), Return(IfExp(Name('_', Load()), Constant('_'), Constant('_')))])"
     },
     {
       "blocks": [],
@@ -1870,21 +1692,21 @@
       "kind": "function",
       "line": 78,
       "name": "_graph_json",
-      "skeleton": "Module([Import([alias('heatmap', '_heatmap')]), Assign([Name('_', Store())], Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Return(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [ListComp(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load())]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())])]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())])]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), ListComp(Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), DictComp(Name('_', Load()), ListComp(List([Name('_', Load()), Name('_', Load())], Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())]), [], 0)]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))])]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))])]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load())), '_', Load()))]), [], 0)]), ListComp(Dict([Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))], [keyword('_', Lambda(arguments([], [arg('_')]), Tuple([UnaryOp(USub(), Subscript(Name('_', Load()), Constant('_'), Load())), Subscript(Name('_', Load()), Constant('_'), Load())], Load())))]), [], 0)])]))])"
+      "skeleton": "Module([Import([alias('heatmap', '_heatmap')]), Assign([Name('_', Store())], Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())])), Assign([Attribute(Name('_', Load()), '_', Store())], Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))])])), Assign([Attribute(Name('_', Load()), '_', Store())], Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Return(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [ListComp(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load())]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())])]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())])]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), ListComp(Dict([Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), DictComp(Name('_', Load()), ListComp(List([Name('_', Load()), Name('_', Load())], Load()), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())]), [], 0)]), [comprehension(Name('_', Store()), Name('_', Load()), [], 0)]), Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))])]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))])]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [], 0)]), DictComp(Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load())), '_', Load()))]), [], 0)]), ListComp(Dict([Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))], [keyword('_', Lambda(arguments([], [arg('_')]), Tuple([UnaryOp(USub(), Subscript(Name('_', Load()), Constant('_'), Load())), Subscript(Name('_', Load()), Constant('_'), Load())], Load())))]), [], 0)])]))])"
     },
     {
       "blocks": [],
       "file": "selfcheck/oracle_dump.py",
       "kind": "function",
-      "line": 136,
+      "line": 144,
       "name": "_write",
-      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])), Assign([Name('_', Store())], BinOp(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_')), keyword('_', Constant('_')), keyword('_', Constant('_'))]), Add(), Constant('_'))), With([withitem(Call(Name('_', Load()), [Name('_', Load()), Constant('_')], [keyword('_', Constant('_'))]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1)])]))])"
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))])), Assign([Name('_', Store())], BinOp(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())], [keyword('_', Constant('_')), keyword('_', Constant('_')), keyword('_', Constant('_'))]), Add(), Constant('_'))), With([withitem(Call(Name('_', Load()), [Name('_', Load()), Constant('_')], [keyword('_', Constant('_'))]), Name('_', Store()))], [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), Expr(Call(Name('_', Load()), [IfExp(Call(Attribute(Name('_', Load()), '_', Load()), [BinOp(Name('_', Load()), Add(), Attribute(Name('_', Load()), '_', Load()))]), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), Name('_', Load()))]))])"
     },
     {
       "blocks": [],
       "file": "selfcheck/oracle_dump.py",
       "kind": "function",
-      "line": 145,
+      "line": 153,
       "name": "_ts_ref_sites",
       "skeleton": "Module([Import([alias('core', '_core')]), Import([alias('ts', '_ts')]), AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Name('_', Load()), Load()), List([], Load()), 1), FunctionDef('add', arguments([], [arg('_'), arg('_'), arg('_')], defaults=[Constant('_'), Constant('_')]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), Name('_', Load()), Name('_', Load())])]))]), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [If(Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')]), [If(BoolOp(And(), [Compare(Attribute(Name('_', Load()), '_', Load()), [IsNot()], [Constant('_')]), Compare(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [In()], [Attribute(Name('_', Load()), '_', Load())])]), [Continue()]), Expr(Call(Name('_', Load()), [Name('_', Load())]))], [If(Compare(Attribute(Name('_', Load()), '_', Load()), [In()], [Tuple([Constant('_'), Constant('_')], Load())]), [If(BoolOp(Or(), [Compare(Attribute(Name('_', Load()), '_', Load()), [Is()], [Constant('_')]), Compare(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [NotIn()], [Attribute(Name('_', Load()), '_', Load())])]), [Expr(Call(Name('_', Load()), [Name('_', Load())]))])], [If(Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')]), [Expr(Call(Name('_', Load()), [Name('_', Load()), Attribute(Name('_', Load()), '_', Load()), Constant('_')]))], [If(Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Constant('_')]), [Expr(Call(Name('_', Load()), [Name('_', Load())]))], [If(Compare(Attribute(Name('_', Load()), '_', Load()), [In()], [Tuple([Constant('_'), Constant('_')], Load())]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), If(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), [Expr(Call(Name('_', Load()), [Name('_', Load())]))])])])])])])]), Return(Name('_', Load()))])"
     },
@@ -1892,13 +1714,13 @@
       "blocks": [
         {
           "label": "for",
-          "line": 212,
+          "line": 220,
           "skeleton": "Module([Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load())]), [comprehension(Name('_', Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), List([], Load())]), [], 0)])), Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_'), Constant('_')], [Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Call(Name('_', Load()), [Name('_', Load())])]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [BoolOp(And(), [Compare(Name('_', Load()), [In()], [Attribute(Name('_', Load()), '_', Load())]), Compare(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Eq()], [Name('_', Load())])])], 0)])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Lambda(arguments([], [arg('_')]), Tuple([Subscript(Name('_', Load()), Constant('_'), Load()), Subscript(Name('_', Load()), Constant('_'), Load())], Load())))])), Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_')], [Call(Name('_', Load()), [Subscript(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_'), Load())]), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [Call(Attribute(Name('_', Load()), '_', Load()), [BinOp(Name('_', Load()), Add(), Constant('_'))])], 0)])), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Dict()]), '_', Load()))])]), Name('_', Load()), Call(Name('_', Load()), [Name('_', Load()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())]), List([], Load())]))])"
         }
       ],
       "file": "selfcheck/oracle_dump.py",
       "kind": "function",
-      "line": 185,
+      "line": 193,
       "name": "_ts_exports",
       "skeleton": "Module([Try([Import([alias('tree_sitter')]), Import([alias('tree_sitter_typescript')])], [ExceptHandler(Name('_', Load()), 'exc', [Expr(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])], [keyword('_', Attribute(Name('_', Load()), '_', Load()))])), Return(Constant('_'))])]), Import([alias('config', '_config')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Constant('_')), keyword('_', Name('_', Load())), keyword('_', Constant('_')), keyword('_', Tuple([Constant('_')], Load())), keyword('_', Tuple([Constant('_')], Load())), keyword('_', Dict([Constant('_')], [Tuple([Constant('_')], Load())]))])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Load()), Dict(), 1), For(Name('_', Store()), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), [Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load())]), [comprehension(Name('_', Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), List([], Load())]), [], 0)])), Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_'), Constant('_')], [Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), Call(Name('_', Load()), [Name('_', Load())])]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [BoolOp(And(), [Compare(Name('_', Load()), [In()], [Attribute(Name('_', Load()), '_', Load())]), Compare(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Eq()], [Name('_', Load())])])], 0)])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Lambda(arguments([], [arg('_')]), Tuple([Subscript(Name('_', Load()), Constant('_'), Load()), Subscript(Name('_', Load()), Constant('_'), Load())], Load())))])), Assign([Name('_', Store())], ListComp(Dict([Constant('_'), Constant('_')], [Call(Name('_', Load()), [Subscript(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')]), Constant('_'), Load())]), Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Name('_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()))]), [Call(Attribute(Name('_', Load()), '_', Load()), [BinOp(Name('_', Load()), Add(), Constant('_'))])], 0)])), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Dict([Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_'), Constant('_')], [Name('_', Load()), Name('_', Load()), Call(Name('_', Load()), [Call(Name('_', Load()), [Call(Attribute(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Dict()]), '_', Load()))])]), Name('_', Load()), Call(Name('_', Load()), [Name('_', Load()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())]), List([], Load())]))]), Return(Tuple([Name('_', Load()), Call(Name('_', Load()), [Name('_', Load())])], Load()))])"
     },
@@ -1906,21 +1728,26 @@
       "blocks": [
         {
           "label": "if",
-          "line": 261,
-          "skeleton": "Module([Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Name('_', Load())), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())]))])"
+          "line": 277,
+          "skeleton": "Module([Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Name('_', Load())), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load()), Name('_', Load())])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load()), Name('_', Load())]))])"
+        },
+        {
+          "label": "if",
+          "line": 253,
+          "skeleton": "Module([Assign([Name('_', Store())], BinOp(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_')]), Add(), Constant('_'))), If(Compare(Name('_', Load()), [GtE()], [Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())])]), [Expr(Call(Name('_', Load()), [Constant('_')], [keyword('_', Attribute(Name('_', Load()), '_', Load()))])), Return(Constant('_'))]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())]))])"
         }
       ],
       "file": "selfcheck/oracle_dump.py",
       "kind": "function",
-      "line": 243,
+      "line": 251,
       "name": "main",
-      "skeleton": "Module([Import([alias('config', '_config')]), Import([alias('core', '_core')]), Import([alias('factory', '_factory')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], DictComp(Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())])]), [comprehension(Name('_', Store()), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), [], 0)])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Expr(Call(Name('_', Load()), [Constant('_'), Call(Name('_', Load()), [Name('_', Load())])])), Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load())])), If(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), [Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Name('_', Load())), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load())]))]), Return(Constant('_'))])"
+      "skeleton": "Module([Assign([Name('_', Store())], Name('_', Load())), If(Compare(Constant('_'), [In()], [Attribute(Name('_', Load()), '_', Load())]), [Assign([Name('_', Store())], BinOp(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Constant('_')]), Add(), Constant('_'))), If(Compare(Name('_', Load()), [GtE()], [Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())])]), [Expr(Call(Name('_', Load()), [Constant('_')], [keyword('_', Attribute(Name('_', Load()), '_', Load()))])), Return(Constant('_'))]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())]))]), Import([alias('config', '_config')]), Import([alias('core', '_core')]), Import([alias('factory', '_factory')]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], DictComp(Name('_', Load()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())])]), [comprehension(Name('_', Store()), Call(Name('_', Load()), [Attribute(Name('_', Load()), '_', Load())]), [], 0)])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load()), Name('_', Load())])), Expr(Call(Name('_', Load()), [Constant('_'), Call(Name('_', Load()), [Name('_', Load())]), Name('_', Load())])), Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load())])), If(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), [Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Name('_', Load())), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load()), Name('_', Load())])), Expr(Call(Name('_', Load()), [Constant('_'), Name('_', Load()), Name('_', Load())]))]), Return(Constant('_'))])"
     },
     {
       "blocks": [],
       "file": "selfcheck/oracle_dump.py",
       "kind": "function",
-      "line": 158,
+      "line": 166,
       "name": "add",
       "skeleton": null
     },
@@ -4869,11 +4696,181 @@
       "line": 292,
       "name": "skeleton",
       "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())])), If(Compare(Name('_', Load()), [Is()], [Constant('_')]), [Return(Constant('_'))]), For(Name('_', Store()), Call(Name('_', Load()), [Name('_', Load())]), [If(BoolOp(Or(), [Compare(BinOp(Subscript(Attribute(Name('_', Load()), '_', Load()), Constant('_'), Load()), Add(), Constant('_')), [NotEq()], [Attribute(Name('_', Load()), '_', Load())]), Compare(Call(Name('_', Load()), [Name('_', Load())]), [NotEq()], [Attribute(Name('_', Load()), '_', Load())])]), [Continue()]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), If(BoolOp(And(), [Compare(Name('_', Load()), [Is()], [Constant('_')]), Compare(Attribute(Name('_', Load()), '_', Load()), [Eq()], [Name('_', Load())])]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), Assign([Name('_', Store())], IfExp(Compare(Name('_', Load()), [IsNot()], [Constant('_')]), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), Constant('_')))]), If(Compare(Name('_', Load()), [Is()], [Constant('_')]), [Return(Constant('_'))]), Assign([Name('_', Store())], ListComp(Attribute(Name('_', Load()), '_', Load()), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())], 0)])), If(Compare(Call(Name('_', Load()), [Name('_', Load())]), [Lt()], [Name('_', Load())]), [Return(Constant('_'))]), Return(Call(Attribute(Constant('_'), '_', Load()), [GeneratorExp(Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Attribute(Name('_', Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())], 0)])]))]), Return(Constant('_'))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 59,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), If(Compare(Constant('_'), [In()], [Name('_', Load())]), [Assign([Name('_', Store())], Constant('_'))]), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), Assign([Name('_', Store())], Call(Attribute(Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())]), '_', Load()), [Constant('_'), Constant('_')]), '_', Load()), [Constant('_'), Constant('_')])), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Assign([Name('_', Store())], ListComp(Call(Attribute(Name('_', Load()), '_', Load())), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Call(Attribute(Name('_', Load()), '_', Load()))], 0)])), If(BoolOp(And(), [Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load())]), Compare(Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load()), [NotIn()], [Name('_', Load())])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load())]))])])])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 47,
+      "name": "_parse_use_names",
+      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Name('_', Load()), Load()), Call(Name('_', Load())), 1), Assign([Name('_', Store())], Constant('_')), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), If(Compare(Constant('_'), [In()], [Name('_', Load())]), [Assign([Name('_', Store())], Constant('_'))]), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]))]), Assign([Name('_', Store())], Call(Attribute(Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())]), '_', Load()), [Constant('_'), Constant('_')]), '_', Load()), [Constant('_'), Constant('_')])), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Assign([Name('_', Store())], ListComp(Call(Attribute(Name('_', Load()), '_', Load())), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Call(Attribute(Name('_', Load()), '_', Load()))], 0)])), If(BoolOp(And(), [Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load())]), Compare(Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load()), [NotIn()], [Name('_', Load())])]), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Subscript(Name('_', Load()), UnaryOp(USub(), Constant('_')), Load())]))])])]), Return(Tuple([Name('_', Load()), Name('_', Load())], Load()))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 77,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()))), If(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Assign([Name('_', Store())], Compare(Name('_', Load()), [Eq()], [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])])), Continue()]), If(Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [JoinedStr([Constant('_'), FormattedValue(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())]), -1), Constant('_')]), Name('_', Load())])), If(Name('_', Load()), [Return(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]))])])])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 74,
+      "name": "_cargo_section_value",
+      "skeleton": null
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 93,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()))), If(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Assign([Name('_', Store())], Compare(Name('_', Load()), [Eq()], [Constant('_')])), Continue()]), If(Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())])), If(Name('_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])]))])])])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 89,
+      "name": "_cargo_dep_names",
+      "skeleton": "Module([AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Name('_', Load()), Load()), Call(Name('_', Load())), 1), Assign([Name('_', Store())], Constant('_')), For(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load())), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()))), If(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')]), [Assign([Name('_', Store())], Compare(Name('_', Load()), [Eq()], [Constant('_')])), Continue()]), If(Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Name('_', Load())])), If(Name('_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])]))])])]), Return(Name('_', Load()))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 119,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Constant('_')])), If(UnaryOp(Not(), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), [Continue()]), Try([Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))]), '_', Load())))], [ExceptHandler(Name('_', Load()), body=[Continue()])]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], BoolOp(Or(), [Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Constant('_')]), Name('_', Load())])), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Call(Name('_', Load()), [Name('_', Load())]))])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 105,
+      "name": "_package_maps",
+      "skeleton": "Module([If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')])]), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_')]))], [If(Compare(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])]), [Eq()], [Constant('_')]), [Assign([Name('_', Store())], Name('_', Load()))], [Return(Tuple([Dict(), Dict()], Load()))])]), AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Load()), Dict(), 1), AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Subscript(Name('_', Load()), Name('_', Load()), Load())], Load()), Load()), Dict(), 1), For(Name('_', Store()), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])]), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Constant('_')])), If(UnaryOp(Not(), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), [Continue()]), Try([Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))]), '_', Load())))], [ExceptHandler(Name('_', Load()), body=[Continue()])]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], BoolOp(Or(), [Call(Name('_', Load()), [Name('_', Load()), Constant('_'), Constant('_')]), Name('_', Load())])), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Call(Name('_', Load()), [Name('_', Load())]))]), Return(Tuple([Name('_', Load()), Name('_', Load())], Load()))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "while",
+          "line": 149,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Constant('_'), Constant('_')])), If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Return(Name('_', Load()))]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(Compare(Name('_', Load()), [Eq()], [Name('_', Load())]), [Break()]), Assign([Name('_', Store())], Name('_', Load()))])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 132,
+      "name": "resolve_binary",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(Name('_', Load()), [If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Return(Name('_', Load()))]), Raise(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])]))]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()))])), While(Constant('_'), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Constant('_'), Constant('_'), Constant('_')])), If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Return(Name('_', Load()))]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(Compare(Name('_', Load()), [Eq()], [Name('_', Load())]), [Break()]), Assign([Name('_', Store())], Name('_', Load()))]), Raise(Call(Name('_', Load()), [JoinedStr([Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_')])]))])"
+    },
+    {
+      "blocks": [],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 163,
+      "name": "_run_binary",
+      "skeleton": null
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 189,
+          "skeleton": "Module([If(UnaryOp(Not(), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_')])), [Continue()]), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())])), If(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), [Continue()]), Expr(Yield(Tuple([Name('_', Load()), Name('_', Load())], Load())))])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 185,
+      "name": "_files",
+      "skeleton": null
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 206,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), If(UnaryOp(Not(), Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())])), [Continue()]), Try([Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))]), '_', Load())))], [ExceptHandler(Tuple([Name('_', Load()), Name('_', Load())], Load()), body=[Continue()])]), Assign([Name('_', Store())], Call(Name('_', Load()), [], [keyword('_', Name('_', Load())), keyword('_', Constant('_')), keyword('_', ListComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])], Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', DictComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])], Load()), Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())])])]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', DictComp(Call(Name('_', Load()), [Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict()]), '_', Load())), [], 0)])), keyword('_', DictComp(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', ListComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')])]), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')])])], Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', DictComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])], Load()), ListComp(Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)]))])), For(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Attribute(Name('_', Load()), '_', Load()), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Tuple([Name('_', Load()), Name('_', Load())], Load()), List([], Load())]))]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Name('_', Load())), Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store())], Attribute(Name('_', Load()), '_', Load())), For(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Attribute(Name('_', Load()), '_', Load()), [Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load())])), Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Store())], Name('_', Load())), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())]))]), For(Tuple([Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]), Store())], Name('_', Load()))]), If(Attribute(Name('_', Load()), '_', Load()), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store())], Attribute(Name('_', Load()), '_', Load()))]), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]), Store())], Name('_', Load()))])])"
+        },
+        {
+          "label": "for",
+          "line": 242,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load())])), Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Store())], Name('_', Load())), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())]))])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 199,
+      "name": "_build",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Name('_', Load()), [Call(Name('_', Load())), Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())])), AnnAssign(Name('_', Store()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Load()), Dict(), 1), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load())), [Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), If(UnaryOp(Not(), Call(Name('_', Load()), [Name('_', Load()), Name('_', Load())])), [Continue()]), Try([Assign([Name('_', Store())], Call(Attribute(Call(Name('_', Load()), [Name('_', Load())], [keyword('_', Constant('_'))]), '_', Load())))], [ExceptHandler(Tuple([Name('_', Load()), Name('_', Load())], Load()), body=[Continue()])]), Assign([Name('_', Store())], Call(Name('_', Load()), [], [keyword('_', Name('_', Load())), keyword('_', Constant('_')), keyword('_', ListComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])], Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', DictComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])], Load()), Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())])])]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', DictComp(Call(Name('_', Load()), [Name('_', Load())]), Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Dict()]), '_', Load())), [], 0)])), keyword('_', DictComp(Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', ListComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')])]), Call(Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), Constant('_')])])], Load()), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)])), keyword('_', DictComp(Tuple([Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())]), Call(Name('_', Load()), [Subscript(Name('_', Load()), Constant('_'), Load())])], Load()), ListComp(Call(Name('_', Load()), [Name('_', Load())]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)]), [comprehension(Name('_', Store()), Call(Attribute(Name('_', Load()), '_', Load()), [Constant('_'), List([], Load())]), [], 0)]))])), For(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Attribute(Name('_', Load()), '_', Load()), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Tuple([Name('_', Load()), Name('_', Load())], Load()), List([], Load())]))]), Assign([Subscript(Name('_', Load()), Name('_', Load()), Store())], Name('_', Load())), Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store())], Attribute(Name('_', Load()), '_', Load())), For(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Attribute(Name('_', Load()), '_', Load()), [Assign([Name('_', Store())], Call(Name('_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load())])), Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), Store())], Name('_', Load())), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Attribute(Name('_', Load()), '_', Load())]))]), For(Tuple([Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]), Store())], Name('_', Load()))]), If(Attribute(Name('_', Load()), '_', Load()), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store())], Attribute(Name('_', Load()), '_', Load()))]), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Assign([Subscript(Attribute(Name('_', Load()), '_', Load()), JoinedStr([FormattedValue(Name('_', Load()), -1), Constant('_'), FormattedValue(Name('_', Load()), -1)]), Store())], Name('_', Load()))])]), For(Name('_', Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [], [keyword('_', Lambda(arguments([], [arg('_')]), BinOp(Attribute(Name('_', Load()), '_', Load()), Sub(), Attribute(Name('_', Load()), '_', Load()))))]))]), AnnAssign(Attribute(Name('_', Load()), '_', Store()), Subscript(Name('_', Load()), Tuple([Name('_', Load()), Subscript(Name('_', Load()), Tuple([Subscript(Name('_', Load()), Name('_', Load()), Load()), Name('_', Load())], Load()), Load())], Load()), Load()), DictComp(Name('_', Load()), Call(Name('_', Load()), [Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load())]), [comprehension(Name('_', Store()), Name('_', Load()), [Compare(Name('_', Load()), [In()], [Attribute(Name('_', Load()), '_', Load())])], 0)]), 0), Assign([Tuple([Attribute(Name('_', Load()), '_', Store()), Attribute(Name('_', Load()), '_', Store())], Store())], Call(Name('_', Load()), [Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())])), For(Tuple([Name('_', Store()), Name('_', Store())], Store()), Call(Attribute(Name('_', Load()), '_', Load())), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]))])])"
+    },
+    {
+      "blocks": [],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 268,
+      "name": "_rs_crate_dir",
+      "skeleton": null
+    },
+    {
+      "blocks": [],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 278,
+      "name": "_rs_crate_ok",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load())])), If(BoolOp(Or(), [Compare(Name('_', Load()), [Is()], [Constant('_')]), Compare(Name('_', Load()), [Is()], [Constant('_')])]), [Return(Constant('_'))]), If(Compare(Name('_', Load()), [Eq()], [Name('_', Load())]), [Return(Constant('_'))]), Return(Compare(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())]), [In()], [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Call(Name('_', Load()))])]))])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "for",
+          "line": 306,
+          "skeleton": "Module([Assign([Name('_', Store())], Constant('_')), For(Name('_', Store()), Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(Name('_', Load()), [Break()])]), If(BoolOp(And(), [Compare(Name('_', Load()), [Is()], [Constant('_')]), Name('_', Load())]), [Assign([Name('_', Store())], Constant('_'))]), If(BoolOp(And(), [Name('_', Load()), Compare(Name('_', Load()), [In()], [Name('_', Load())])]), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())])), AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store()), Add(), Constant('_')), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())])), If(BoolOp(Or(), [Compare(Name('_', Load()), [NotEq()], [Constant('_')]), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])]), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())]))])])])"
+        },
+        {
+          "label": "if",
+          "line": 314,
+          "skeleton": "Module([Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())])), AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store()), Add(), Constant('_')), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())])), If(BoolOp(Or(), [Compare(Name('_', Load()), [NotEq()], [Constant('_')]), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])]), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())]))])])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 294,
+      "name": "_resolve",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], DictComp(Attribute(Name('_', Load()), '_', Load()), Attribute(Name('_', Load()), '_', Load()), [comprehension(Name('_', Store()), Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), [], 0)])), For(Tuple([Tuple([Name('_', Store()), Name('_', Store())], Store()), Name('_', Store())], Store()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load())), [Assign([Name('_', Store())], Constant('_')), For(Name('_', Store()), Name('_', Load()), [Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(Name('_', Load()), [Break()])]), If(BoolOp(And(), [Compare(Name('_', Load()), [Is()], [Constant('_')]), Name('_', Load())]), [Assign([Name('_', Store())], Constant('_'))]), If(BoolOp(And(), [Name('_', Load()), Compare(Name('_', Load()), [In()], [Name('_', Load())])]), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())])), AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Store()), Add(), Constant('_')), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())])), If(BoolOp(Or(), [Compare(Name('_', Load()), [NotEq()], [Constant('_')]), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])]), [Expr(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Subscript(Name('_', Load()), Name('_', Load()), Load())]))])])]), Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([Call(Name('_', Load())), Constant('_')], Load())])), For(Tuple([Name('_', Store()), Name('_', Store()), Name('_', Store()), Name('_', Store())], Store()), Attribute(Name('_', Load()), '_', Load()), [Expr(Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load()), Name('_', Load())]))])])"
+    },
+    {
+      "blocks": [
+        {
+          "label": "if",
+          "line": 356,
+          "skeleton": "Module([Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], BinOp(Name('_', Load()), Div(), Call(Name('_', Load()), [Name('_', Load())]))), For(Name('_', Store()), Name('_', Load()), [AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Store()), Add(), Name('_', Load()))]), Assign([Name('_', Store())], BoolOp(And(), [UnaryOp(Not(), Name('_', Load())), Compare(Name('_', Load()), [In()], [Name('_', Load())])])), If(BoolOp(And(), [Name('_', Load()), UnaryOp(Not(), Name('_', Load()))]), [Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Tuple([Name('_', Load()), Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])])], Load())]))])])"
+        },
+        {
+          "label": "else",
+          "line": 356,
+          "skeleton": "Module([Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], BinOp(Name('_', Load()), Div(), Call(Name('_', Load()), [Name('_', Load())]))), For(Name('_', Store()), Name('_', Load()), [AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Store()), Add(), Name('_', Load()))]), If(Name('_', Load()), [Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())]))])])"
+        },
+        {
+          "label": "if",
+          "line": 331,
+          "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Dict()]), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], IfExp(Name('_', Load()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), Constant('_'))), Assign([Name('_', Store())], BoolOp(Or(), [Name('_', Load()), Name('_', Load())]))])"
+        }
+      ],
+      "file": "extraction/rs.py",
+      "kind": "function",
+      "line": 325,
+      "name": "_refer_rust",
+      "skeleton": "Module([Assign([Name('_', Store())], Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())])), If(UnaryOp(Not(), Name('_', Load())), [Assign([Name('_', Store())], Call(Attribute(Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Dict()]), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], IfExp(Name('_', Load()), Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load())]), Constant('_'))), Assign([Name('_', Store())], BoolOp(Or(), [Name('_', Load()), Name('_', Load())]))], [Assign([Name('_', Store())], Name('_', Load()))]), If(UnaryOp(Not(), Name('_', Load())), [Return()]), Assign([Name('_', Store())], Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Name('_', Load())])), If(BoolOp(And(), [Name('_', Load()), Name('_', Load()), Compare(Name('_', Load()), [In()], [Call(Attribute(Attribute(Name('_', Load()), '_', Load()), '_', Load()), [Name('_', Load()), Tuple([], Load())])])]), [Return()]), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Name('_', Load()), [Call(Attribute(Name('_', Load()), '_', Load()), [Name('_', Load()), Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load())])], 0)])), If(UnaryOp(Not(), Name('_', Load())), [Return()]), Assign([Name('_', Store())], ListComp(Name('_', Load()), [comprehension(Name('_', Store()), Name('_', Load()), [Compare(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Eq()], [Name('_', Load())])], 0)])), If(Name('_', Load()), [Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Tuple([Name('_', Load()), Constant('_')], Load()))], [If(BoolOp(Or(), [Compare(Name('_', Load()), [In()], [Name('_', Load())]), Name('_', Load())]), [Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Tuple([Name('_', Load()), Constant('_')], Load()))], [Assign([Tuple([Name('_', Store()), Name('_', Store())], Store())], Tuple([Name('_', Load()), Constant('_')], Load()))])]), Assign([Name('_', Store())], BoolOp(And(), [Compare(Call(Name('_', Load()), [Name('_', Load())]), [Eq()], [Constant('_')]), UnaryOp(Not(), Name('_', Load()))])), If(Name('_', Load()), [Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], BinOp(Name('_', Load()), Div(), Call(Name('_', Load()), [Name('_', Load())]))), For(Name('_', Store()), Name('_', Load()), [AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Store()), Add(), Name('_', Load()))]), Assign([Name('_', Store())], BoolOp(And(), [UnaryOp(Not(), Name('_', Load())), Compare(Name('_', Load()), [In()], [Name('_', Load())])])), If(BoolOp(And(), [Name('_', Load()), UnaryOp(Not(), Name('_', Load()))]), [Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Tuple([Name('_', Load()), Call(Name('_', Load()), [Call(Name('_', Load()), [Name('_', Load())])])], Load())]))])], [Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())])), Assign([Name('_', Store())], BinOp(Name('_', Load()), Div(), Call(Name('_', Load()), [Name('_', Load())]))), For(Name('_', Store()), Name('_', Load()), [AugAssign(Subscript(Attribute(Name('_', Load()), '_', Load()), Tuple([Name('_', Load()), Name('_', Load())], Load()), Store()), Add(), Name('_', Load()))]), If(Name('_', Load()), [Expr(Call(Attribute(Subscript(Attribute(Name('_', Load()), '_', Load()), Name('_', Load()), Load()), '_', Load()), [Name('_', Load())]))])])])"
     }
   ],
   "expected": {
-    "analizadas": 541,
-    "blocks": 338,
+    "analizadas": 556,
+    "blocks": 355,
     "type12": [
       {
         "fingerprint": "dac75fa4",
@@ -4899,19 +4896,19 @@
         ]
       },
       {
-        "fingerprint": "40a57fff",
+        "fingerprint": "07cf214e",
         "symbols": [
           {
-            "file": "crates/views/tests/oracle_seams.py",
-            "kind": "function",
-            "line": 55,
-            "name": "_write"
+            "file": "selfcheck/check_reach.py",
+            "kind": "block",
+            "line": 129,
+            "name": "_edges_by_name/for"
           },
           {
-            "file": "selfcheck/oracle_dump.py",
-            "kind": "function",
-            "line": 136,
-            "name": "_write"
+            "file": "selfcheck/check_rust_bridge.py",
+            "kind": "block",
+            "line": 88,
+            "name": "main/for"
           }
         ]
       },
@@ -4963,6 +4960,108 @@
             "kind": "block",
             "line": 383,
             "name": "mermaid/if"
+          }
+        ]
+      },
+      {
+        "fingerprint": "8d4e17bb",
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "kind": "block",
+            "line": 473,
+            "name": "_files/for"
+          },
+          {
+            "file": "extraction/rs.py",
+            "kind": "block",
+            "line": 189,
+            "name": "_files/for"
+          }
+        ]
+      },
+      {
+        "fingerprint": "79b165ef",
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "kind": "block",
+            "line": 517,
+            "name": "_build/for"
+          },
+          {
+            "file": "extraction/rs.py",
+            "kind": "block",
+            "line": 242,
+            "name": "_build/for"
+          }
+        ]
+      },
+      {
+        "fingerprint": "897a9e16",
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "kind": "block",
+            "line": 584,
+            "name": "_resolve/for"
+          },
+          {
+            "file": "extraction/rs.py",
+            "kind": "block",
+            "line": 306,
+            "name": "_resolve/for"
+          }
+        ]
+      },
+      {
+        "fingerprint": "91475079",
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "kind": "block",
+            "line": 592,
+            "name": "_resolve/if"
+          },
+          {
+            "file": "extraction/rs.py",
+            "kind": "block",
+            "line": 314,
+            "name": "_resolve/if"
+          }
+        ]
+      },
+      {
+        "fingerprint": "24c03164",
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "kind": "block",
+            "line": 625,
+            "name": "_refer/if"
+          },
+          {
+            "file": "extraction/rs.py",
+            "kind": "block",
+            "line": 356,
+            "name": "_refer_rust/if"
+          }
+        ]
+      },
+      {
+        "fingerprint": "9c7dd691",
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "kind": "block",
+            "line": 625,
+            "name": "_refer/else"
+          },
+          {
+            "file": "extraction/rs.py",
+            "kind": "block",
+            "line": 356,
+            "name": "_refer_rust/else"
           }
         ]
       },
@@ -5083,6 +5182,22 @@
       },
       {
         "a": {
+          "file": "selfcheck/run_gate.py",
+          "kind": "function",
+          "line": 42,
+          "name": "_oracle_dump_code"
+        },
+        "b": {
+          "file": "selfcheck/run_gate.py",
+          "kind": "block",
+          "line": 51,
+          "name": "_oracle_dump_code/with"
+        },
+        "jaccard": 0.9307958477508651,
+        "tokens": 236
+      },
+      {
+        "a": {
           "file": "views/services.py",
           "kind": "function",
           "line": 54,
@@ -5099,19 +5214,19 @@
       },
       {
         "a": {
-          "file": "crates/views/tests/oracle_seams.py",
+          "file": "extraction/core.py",
           "kind": "function",
-          "line": 110,
-          "name": "_ts_observations"
+          "line": 577,
+          "name": "_resolve"
         },
         "b": {
-          "file": "crates/views/tests/oracle_seams.py",
-          "kind": "block",
-          "line": 116,
-          "name": "_ts_observations/for"
+          "file": "extraction/rs.py",
+          "kind": "function",
+          "line": 294,
+          "name": "_resolve"
         },
-        "jaccard": 0.9119718309859155,
-        "tokens": 205
+        "jaccard": 0.9090909090909091,
+        "tokens": 208
       },
       {
         "a": {
@@ -5195,19 +5310,19 @@
       },
       {
         "a": {
-          "file": "crates/views/tests/oracle_seams.py",
+          "file": "extraction/rs.py",
           "kind": "function",
-          "line": 138,
-          "name": "_backend_stub"
+          "line": 47,
+          "name": "_parse_use_names"
         },
         "b": {
-          "file": "crates/views/tests/oracle_seams.py",
-          "kind": "function",
-          "line": 163,
-          "name": "_frontend_stub"
+          "file": "extraction/rs.py",
+          "kind": "block",
+          "line": 59,
+          "name": "_parse_use_names/for"
         },
-        "jaccard": 0.8164251207729468,
-        "tokens": 151
+        "jaccard": 0.8506787330316742,
+        "tokens": 147
       },
       {
         "a": {
@@ -5240,22 +5355,6 @@
         },
         "jaccard": 0.9296482412060302,
         "tokens": 111
-      },
-      {
-        "a": {
-          "file": "crates/graph/tests/gen_oracle.py",
-          "kind": "function",
-          "line": 76,
-          "name": "ast_meta"
-        },
-        "b": {
-          "file": "crates/graph/tests/gen_oracle.py",
-          "kind": "block",
-          "line": 79,
-          "name": "ast_meta/for"
-        },
-        "jaccard": 0.8704663212435233,
-        "tokens": 116
       },
       {
         "a": {
@@ -5473,6 +5572,22 @@
           "name": "_find_db/while"
         },
         "b": {
+          "file": "extraction/rs.py",
+          "kind": "block",
+          "line": 149,
+          "name": "resolve_binary/while"
+        },
+        "jaccard": 0.8586956521739131,
+        "tokens": 54
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_external_index.py",
+          "kind": "block",
+          "line": 89,
+          "name": "_find_db/while"
+        },
+        "b": {
           "file": "extraction/config.py",
           "kind": "block",
           "line": 191,
@@ -5532,43 +5647,25 @@
     ]
   },
   "expected_no_blocks": {
-    "analizadas": 203,
+    "analizadas": 201,
     "blocks": 0,
-    "type12": [
-      {
-        "fingerprint": "40a57fff",
-        "symbols": [
-          {
-            "file": "crates/views/tests/oracle_seams.py",
-            "kind": "function",
-            "line": 55,
-            "name": "_write"
-          },
-          {
-            "file": "selfcheck/oracle_dump.py",
-            "kind": "function",
-            "line": 136,
-            "name": "_write"
-          }
-        ]
-      }
-    ],
+    "type12": [],
     "type3": [
       {
         "a": {
-          "file": "crates/views/tests/oracle_seams.py",
+          "file": "extraction/core.py",
           "kind": "function",
-          "line": 138,
-          "name": "_backend_stub"
+          "line": 577,
+          "name": "_resolve"
         },
         "b": {
-          "file": "crates/views/tests/oracle_seams.py",
+          "file": "extraction/rs.py",
           "kind": "function",
-          "line": 163,
-          "name": "_frontend_stub"
+          "line": 294,
+          "name": "_resolve"
         },
-        "jaccard": 0.8164251207729468,
-        "tokens": 151
+        "jaccard": 0.9090909090909091,
+        "tokens": 208
       },
       {
         "a": {
@@ -5607,7 +5704,7 @@
   "provenance": {
     "command": "python3 crates/views/tests/gen_oracle_diff.py",
     "generator": "crates/views/tests/gen_oracle_diff.py",
-    "oracle_commit": "5cbb83c34071b59780085bd357b798a4e8ace49a",
+    "oracle_commit": "42935a62d863bb72a889c83523bbee2e0c5f6387",
     "python": "3.14.9"
   },
   "synthetic": {

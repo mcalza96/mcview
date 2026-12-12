@@ -1,0 +1,401 @@
+//! Structural redundancy — clones over exported skeletons.
+//!
+//! Rust mirror of `views/duplicates.py` (118 lines). The skeleton itself is
+//! NOT computed here: that is AST work (out of scope for this ticket, it
+//! arrives with the Rust extraction). The input is the exported candidate
+//! entries — functions already filtered by the oracle export (`kind`,
+//! duplicates exclusion and the minimum-statements rule are applied
+//! upstream, because the export carries the skeleton, not the AST) — each
+//! with its skeleton string and its nested blocks. `analyze` then applies
+//! exactly the Python criteria:
+//!
+//! - Type-1/2: identical BLAKE2b-128 fingerprint of the skeleton.
+//! - Type-3: AllPairs prefix filtering over skeleton 5-grams, Jaccard
+//!   threshold `t`, pairs sharing fewer than 3 grams discarded, ranked by
+//!   duplicated volume (`jaccard * tokens`).
+//!
+//! Parity notes (what makes this comparable with the oracle):
+//! - The fingerprint is the full 16-byte BLAKE2b hex of the skeleton
+//!   (the codebase has no BLAKE2 crate; the implementation below is the
+//!   RFC 7693 core, verified against `hashlib.blake2b` vectors in tests).
+//! - Python iterates sets (`_ngrams` results, candidate indexes), whose
+//!   order depends on the process hash seed; the pair *set* is exact
+//!   either way (AllPairs prefix filtering is exact for any choice of
+//!   rarest grams), but tie order in the output list is not reproducible
+//!   across seeds. Here every set is a `BTreeSet`, gram ids are assigned
+//!   in sorted order, candidates ascend, and the final sort is stable —
+//!   so two Rust runs are bit-identical, and parity is asserted on the
+//!   groups/pairs themselves, not on hash-order accidents.
+//! - `tokens` mirrors Python `len(skeleton)`: a count of characters
+//!   (Unicode scalar values), not bytes.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+/// `N_GRAMA` in the oracle: skeleton n-grams of this size.
+pub const N_GRAMA: usize = 5;
+
+/// One exported candidate (`kind == "function"` upstream) with its
+/// skeleton and nested blocks. `skeleton: None` mirrors the oracle's
+/// falsy-skeleton case: no fingerprint for the function itself, but its
+/// blocks still enter the queue when `with_blocks` is set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonEntry {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+    pub kind: String,
+    #[serde(default)]
+    pub skeleton: Option<String>,
+    #[serde(default)]
+    pub blocks: Vec<SkeletonBlock>,
+}
+
+/// One nested block of an entry: `(line, label, skeleton)` as
+/// `project.blocks(...)` yields it. The exported symbol name is
+/// `"{entry.name}/{label}"`, like the oracle's `core.Fragment`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonBlock {
+    pub line: u32,
+    pub label: String,
+    pub skeleton: String,
+}
+
+/// A symbol (or nested block) as it appears in a clone group or pair.
+/// Mirrors the `name`/`file`/`line`/`kind` contract both `Symbol` and
+/// `core.Fragment` present to consumers.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct DupSymbol {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+    pub kind: String,
+}
+
+impl DupSymbol {
+    /// `"file:line"` — the `loc` property.
+    pub fn loc(&self) -> String {
+        format!("{}:{}", self.file, self.line)
+    }
+}
+
+/// One Type-1/2 group: identical skeleton fingerprint. `fingerprint` is
+/// the oracle's `h[:8]` (first 8 hex chars of the 16-byte digest).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Type12Group {
+    pub fingerprint: String,
+    pub symbols: Vec<DupSymbol>,
+}
+
+/// One Type-3 pair. `a` is the earlier representative (prefix owner),
+/// `b` the later one being probed — as in the oracle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Type3Pair {
+    pub jaccard: f64,
+    pub a: DupSymbol,
+    pub b: DupSymbol,
+    pub tokens: usize,
+}
+
+/// The result of `analyze`, with the oracle's dict keys.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DuplicatesReport {
+    /// Total fingerprints queued (`analizadas` in the oracle dict).
+    pub analizadas: usize,
+    /// Nested-block fingerprints queued.
+    pub blocks: usize,
+    pub type12: Vec<Type12Group>,
+    pub type3: Vec<Type3Pair>,
+}
+
+/// `views/duplicates.py:_ngrams`: tokenize by spacing parentheses and
+/// dropping commas, then every window of `N_GRAMA` tokens joined by a
+/// single space. A skeleton with fewer than 5 tokens yields no grams.
+pub fn ngrams(s: &str) -> BTreeSet<String> {
+    let spaced = s.replace('(', " ( ").replace(')', " ) ").replace(',', " ");
+    let toks: Vec<&str> = spaced.split_whitespace().collect();
+    let mut out = BTreeSet::new();
+    if toks.len() < N_GRAMA {
+        return out;
+    }
+    for w in toks.windows(N_GRAMA) {
+        out.insert(w.join(" "));
+    }
+    out
+}
+
+/// `analyze(project, with_blocks)` over the exported entries, with the
+/// Jaccard threshold explicit (the oracle reads `cfg.jaccard_threshold`).
+/// Entries are consumed in export order, which is the order the oracle
+/// iterates `project.symbols`.
+pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> DuplicatesReport {
+    let mut fingerprints: Vec<(DupSymbol, String, String)> = Vec::new();
+    let mut blocks = 0usize;
+    for e in entries {
+        if e.kind != "function" {
+            continue;
+        }
+        if let Some(esq) = &e.skeleton {
+            if !esq.is_empty() {
+                let sym = DupSymbol {
+                    name: e.name.clone(),
+                    file: e.file.clone(),
+                    line: e.line,
+                    kind: e.kind.clone(),
+                };
+                fingerprints.push((sym, esq.clone(), blake2b_hex(esq.as_bytes(), 16)));
+            }
+        }
+        if !with_blocks {
+            continue;
+        }
+        for b in &e.blocks {
+            let frag = DupSymbol {
+                name: format!("{}/{}", e.name, b.label),
+                file: e.file.clone(),
+                line: b.line,
+                kind: "block".to_owned(),
+            };
+            fingerprints.push((
+                frag,
+                b.skeleton.clone(),
+                blake2b_hex(b.skeleton.as_bytes(), 16),
+            ));
+            blocks += 1;
+        }
+    }
+
+    // -- Type-1/2: identical fingerprint (first-seen order preserved). --
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: Vec<Vec<(DupSymbol, String)>> = Vec::new();
+    let mut index_of: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (s, esq, h) in &fingerprints {
+        let idx = match index_of.get(h) {
+            Some(&i) => i,
+            None => {
+                let i = groups.len();
+                index_of.insert(h.clone(), i);
+                order.push(h.clone());
+                groups.push(Vec::new());
+                i
+            }
+        };
+        groups[idx].push((s.clone(), esq.clone()));
+    }
+    let mut exact: Vec<(String, Vec<(DupSymbol, String)>)> = Vec::new();
+    for (h, v) in order.into_iter().zip(groups) {
+        if v.len() > 1 {
+            exact.push((h, v));
+        }
+    }
+
+    // -- Type-3: skeleton n-grams, one representative per fingerprint. --
+    let t = threshold;
+    let unicos: Vec<(DupSymbol, String)> = {
+        // first entry of every fingerprint group, in first-seen order
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut out: Vec<(DupSymbol, String)> = Vec::new();
+        for (i, (_, _, h)) in fingerprints.iter().enumerate() {
+            let gi = index_of[h.as_str()];
+            if seen.insert(gi) {
+                let (s, esq, _) = &fingerprints[i];
+                out.push((s.clone(), esq.clone()));
+            }
+        }
+        out
+    };
+
+    // Gram ids in sorted order (deterministic analogue of the oracle's
+    // set-iteration assignment; see the module note).
+    let mut gram_ids: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
+    let mut grams: Vec<BTreeSet<u32>> = Vec::with_capacity(unicos.len());
+    for (_, esq) in &unicos {
+        let mut set = BTreeSet::new();
+        for ng in ngrams(esq) {
+            let next = gram_ids.len() as u32;
+            let id = *gram_ids.entry(ng).or_insert(next);
+            set.insert(id);
+        }
+        grams.push(set);
+    }
+    let mut freq: Vec<usize> = vec![0; gram_ids.len()];
+    for g in &grams {
+        for &id in g {
+            freq[id as usize] += 1;
+        }
+    }
+
+    let mut index: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    let mut pairs: Vec<Type3Pair> = Vec::new();
+    for (i, (s_i, esq_i)) in unicos.iter().enumerate() {
+        let g_i = &grams[i];
+        let mut candidatos: BTreeSet<usize> = BTreeSet::new();
+        for ng in g_i {
+            if let Some(posting) = index.get(ng) {
+                candidatos.extend(posting.iter().copied());
+            }
+        }
+        for j in candidatos {
+            let g_j = &grams[j];
+            if !(t * g_i.len() as f64 <= g_j.len() as f64
+                && g_j.len() as f64 <= g_i.len() as f64 / t)
+            {
+                continue;
+            }
+            let comunes = g_i.intersection(g_j).count();
+            if comunes < 3 {
+                continue;
+            }
+            let union = g_i.len() + g_j.len() - comunes;
+            if union > 0 && comunes as f64 / union as f64 >= t {
+                let (s_j, esq_j) = &unicos[j];
+                pairs.push(Type3Pair {
+                    jaccard: comunes as f64 / union as f64,
+                    a: s_j.clone(),
+                    b: s_i.clone(),
+                    tokens: std::cmp::min(esq_i.chars().count(), esq_j.chars().count()) / 10,
+                });
+            }
+        }
+        // Prefix: the globally rarest grams, `|g| - ceil(t*|g| - 1e-9) + 1` of them.
+        let prefijo = g_i.len() as i64 - (t * g_i.len() as f64 - 1e-9).ceil() as i64 + 1;
+        let mut sorted: Vec<u32> = g_i.iter().copied().collect();
+        sorted.sort_by_key(|&id| (freq[id as usize], id));
+        for ng in sorted.into_iter().take(prefijo.max(0) as usize) {
+            index.entry(ng).or_default().push(i);
+        }
+    }
+
+    // Rank by duplicated VOLUME, not by similarity (stable, as Python).
+    pairs.sort_by(|a, b| {
+        (b.jaccard * b.tokens as f64)
+            .partial_cmp(&(a.jaccard * a.tokens as f64))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    // Type-1/2 groups sorted by descending size (stable over first-seen).
+    exact.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+
+    DuplicatesReport {
+        analizadas: fingerprints.len(),
+        blocks,
+        type12: exact
+            .into_iter()
+            .map(|(h, v)| Type12Group {
+                fingerprint: h[..8].to_owned(),
+                symbols: v.into_iter().map(|(s, _)| s).collect(),
+            })
+            .collect(),
+        type3: pairs,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BLAKE2b (RFC 7693), keyless sequential mode — the digest the oracle takes
+// from `hashlib.blake2b(..., digest_size=16)`. No crate in the workspace
+// provides it, and the fingerprint bytes are part of the parity contract.
+
+const BLAKE2B_IV: [u64; 8] = [
+    0x6a09e667f3bcc908,
+    0xbb67ae8584caa73b,
+    0x3c6ef372fe94f82b,
+    0xa54ff53a5f1d36f1,
+    0x510e527fade682d1,
+    0x9b05688c2b3e6c1f,
+    0x1f83d9abfb41bd6b,
+    0x5be0cd19137e2179,
+];
+
+const BLAKE2B_SIGMA: [[usize; 16]; 12] = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+    [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+    [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+    [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+    [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+    [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+    [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+    [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+    [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+];
+
+fn blake2b_g(v: &mut [u64; 16], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64) {
+    v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
+    v[d] = (v[d] ^ v[a]).rotate_right(32);
+    v[c] = v[c].wrapping_add(v[d]);
+    v[b] = (v[b] ^ v[c]).rotate_right(24);
+    v[a] = v[a].wrapping_add(v[b]).wrapping_add(y);
+    v[d] = (v[d] ^ v[a]).rotate_right(16);
+    v[c] = v[c].wrapping_add(v[d]);
+    v[b] = (v[b] ^ v[c]).rotate_right(63);
+}
+
+fn blake2b_compress(h: &mut [u64; 8], block: &[u8; 128], t: u128, last: bool) {
+    let mut m = [0u64; 16];
+    for i in 0..16 {
+        m[i] = u64::from_le_bytes(block[i * 8..i * 8 + 8].try_into().expect("8 bytes"));
+    }
+    let mut v = [0u64; 16];
+    v[..8].copy_from_slice(h);
+    v[8..].copy_from_slice(&BLAKE2B_IV);
+    v[12] ^= t as u64;
+    v[13] ^= (t >> 64) as u64;
+    if last {
+        v[14] = !v[14];
+    }
+    for round in &BLAKE2B_SIGMA {
+        blake2b_g(&mut v, 0, 4, 8, 12, m[round[0]], m[round[1]]);
+        blake2b_g(&mut v, 1, 5, 9, 13, m[round[2]], m[round[3]]);
+        blake2b_g(&mut v, 2, 6, 10, 14, m[round[4]], m[round[5]]);
+        blake2b_g(&mut v, 3, 7, 11, 15, m[round[6]], m[round[7]]);
+        blake2b_g(&mut v, 0, 5, 10, 15, m[round[8]], m[round[9]]);
+        blake2b_g(&mut v, 1, 6, 11, 12, m[round[10]], m[round[11]]);
+        blake2b_g(&mut v, 2, 7, 8, 13, m[round[12]], m[round[13]]);
+        blake2b_g(&mut v, 3, 4, 9, 14, m[round[14]], m[round[15]]);
+    }
+    for i in 0..8 {
+        h[i] ^= v[i] ^ v[i + 8];
+    }
+}
+
+/// Keyless BLAKE2b of `data` at `outlen` bytes (1..=64), as the raw digest.
+pub fn blake2b(data: &[u8], outlen: usize) -> Vec<u8> {
+    debug_assert!((1..=64).contains(&outlen));
+    let mut h = BLAKE2B_IV;
+    // Parameter block: digest length, no key, fanout 1, depth 1 (sequential).
+    h[0] ^= 0x0101_0000 ^ (outlen as u64);
+    let mut offset = 0usize;
+    let mut t: u128 = 0;
+    loop {
+        let remaining = data.len() - offset;
+        if remaining > 128 {
+            let mut block = [0u8; 128];
+            block.copy_from_slice(&data[offset..offset + 128]);
+            t += 128;
+            blake2b_compress(&mut h, &block, t, false);
+            offset += 128;
+        } else {
+            let mut block = [0u8; 128];
+            block[..remaining].copy_from_slice(&data[offset..]);
+            t += remaining as u128;
+            blake2b_compress(&mut h, &block, t, true);
+            break;
+        }
+    }
+    let mut out = Vec::with_capacity(64);
+    for w in h {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    out.truncate(outlen);
+    out
+}
+
+/// Lowercase hex of `blake2b(data, digest_size)` — `hashlib...hexdigest()`.
+pub fn blake2b_hex(data: &[u8], digest_size: usize) -> String {
+    blake2b(data, digest_size)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}

@@ -1,0 +1,1712 @@
+{
+  "config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "dispatch": {},
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "name": "mcview",
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ],
+    "seams": {},
+    "surfaces": {}
+  },
+  "default": {
+    "caveats": {
+      "cuts": "where the graph provably stops. A diagram must show the cut, not bridge it: on the other side something chooses by name, and no static edge crosses that.",
+      "dead": "DEAD_CANDIDATE is a hypothesis with no static evidence of use, never a deletion order.",
+      "edges": "the WRITTEN call graph. A call inside an `if` is here; one made by dynamic dispatch is not.",
+      "mass": "structural centrality, MEASURED not to predict execution (AUC 0.506). It says where the system passes through, never what is most important.",
+      "unambiguous": "an edge is `unambiguous` when the name it resolves through belongs to a single symbol. The rest may be homonyms — reach you cannot stand on."
+    },
+    "cuts": [],
+    "doors": [],
+    "edges": [
+      {
+        "evidence": [
+          "views/decisions.py:36 build → extraction/core.py:751 blocks",
+          "views/diff.py:83 snapshot_of → extraction/factory.py:16 make_project",
+          "views/duplicates.py:30 analyze → extraction/core.py:187 Fragment"
+        ],
+        "from": "Vistas",
+        "refs": 116,
+        "to": "Extracción",
+        "unambiguous": 9
+      },
+      {
+        "evidence": [
+          "views/route.py:48 trace → mcp_server.py:244 weave"
+        ],
+        "from": "Vistas",
+        "refs": 72,
+        "to": "mcp_server.py",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → views/atlas.py:217 from_surface",
+          "mcview.py:87 main → views/communities.py:156 describe",
+          "mcview.py:87 main → views/communities.py:179 contrast"
+        ],
+        "from": "mcview.py",
+        "refs": 71,
+        "to": "Vistas",
+        "unambiguous": 42
+      },
+      {
+        "evidence": [
+          "views/decisions.py:36 build → graph/blocks.py:31 condense",
+          "views/decisions.py:36 build → graph/markov.py:103 expected_visits",
+          "views/decisions.py:36 build → graph/markov.py:135 decisions"
+        ],
+        "from": "Vistas",
+        "refs": 56,
+        "to": "Grafo",
+        "unambiguous": 14
+      },
+      {
+        "evidence": [
+          "extraction/bootstrap.py:158 _detect_py → views/seams.py:272 search",
+          "extraction/config.py:147 excluded → views/seams.py:272 search",
+          "extraction/core.py:482 _build → views/heatmap.py:110 by_file"
+        ],
+        "from": "Extracción",
+        "refs": 33,
+        "to": "Vistas",
+        "unambiguous": 9
+      },
+      {
+        "evidence": [
+          "mcp_server.py:455 call → views/blueprint.py:247 door_candidates",
+          "mcp_server.py:455 call → views/diff.py:83 snapshot_of",
+          "mcp_server.py:455 call → views/duplicates.py:30 analyze"
+        ],
+        "from": "mcp_server.py",
+        "refs": 28,
+        "to": "Vistas",
+        "unambiguous": 13
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 21,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "graph/index.py:39 skeleton_of → extraction/core.py:101 visit",
+          "graph/index.py:39 skeleton_of → extraction/core.py:239 _Anonymizer",
+          "graph/index.py:88 build → extraction/config.py:147 excluded"
+        ],
+        "from": "Grafo",
+        "refs": 21,
+        "to": "Extracción",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 19,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Grafo",
+        "refs": 16,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "graph/index.py:51 signature_of → views/duplicates.py:25 _ngrams",
+          "graph/weave.py:89 __init__ → views/heatmap.py:110 by_file"
+        ],
+        "from": "Grafo",
+        "refs": 13,
+        "to": "Vistas",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Vistas",
+        "refs": 12,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcp_server.py:234 get → extraction/factory.py:16 make_project",
+          "mcp_server.py:269 _resolve_config → extraction/config.py:174 discover",
+          "mcp_server.py:455 call → extraction/factory.py:16 make_project"
+        ],
+        "from": "mcp_server.py",
+        "refs": 12,
+        "to": "Extracción",
+        "unambiguous": 3
+      },
+      {
+        "evidence": [
+          "mcp_server.py:455 call → graph/index.py:148 query",
+          "mcp_server.py:455 call → graph/runtime.py:62 observed"
+        ],
+        "from": "mcp_server.py",
+        "refs": 11,
+        "to": "Grafo",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → graph/index.py:148 query",
+          "mcview.py:87 main → graph/markov.py:135 decisions",
+          "mcview.py:87 main → graph/runtime.py:62 observed"
+        ],
+        "from": "mcview.py",
+        "refs": 11,
+        "to": "Grafo",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 10,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → render/canvas.py:321 page",
+          "mcview.py:87 main → render/page.py:412 render_bridges",
+          "mcview.py:87 main → render/page.py:478 render_sequence"
+        ],
+        "from": "mcview.py",
+        "refs": 9,
+        "to": "Render",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → extraction/config.py:174 discover",
+          "mcview.py:87 main → extraction/factory.py:16 make_project"
+        ],
+        "from": "mcview.py",
+        "refs": 8,
+        "to": "Extracción",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 6,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "mcp_server.py",
+        "refs": 5,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "gate.py:45 main → graph/index.py:148 query"
+        ],
+        "from": "gate.py",
+        "refs": 4,
+        "to": "Grafo",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 4,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcview.py:81 CACHE_WEAVE → mcp_server.py:244 weave",
+          "mcview.py:87 main → mcp_server.py:244 weave",
+          "mcview.py:87 main → mcp_server.py:721 serve"
+        ],
+        "from": "mcview.py",
+        "refs": 4,
+        "to": "mcp_server.py",
+        "unambiguous": 3
+      },
+      {
+        "evidence": [],
+        "from": "Grafo",
+        "refs": 3,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "gate.py:45 main → extraction/config.py:174 discover"
+        ],
+        "from": "gate.py",
+        "refs": 3,
+        "to": "Extracción",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [
+          "skills/mcview-repo/scripts/check_dead.py:47 clasificar → views/seams.py:272 search",
+          "skills/mcview-repo/scripts/check_dead.py:67 main → views/seams.py:272 search"
+        ],
+        "from": "skills/mcview-repo",
+        "refs": 3,
+        "to": "Vistas",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 2,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "_layers.py",
+        "refs": 2,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "docs",
+        "refs": 1,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "docs",
+        "refs": 1,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 1,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 1,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "mcp_server.py",
+        "refs": 1,
+        "to": "mcview.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "skills/mcview-repo/scripts/check_dead.py:67 main → docs/liveness_probe.py:81 start"
+        ],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "docs",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      }
+    ],
+    "for_whoever_draws_it": [
+      "Fill `responsibility` on each node: one line, what it is FOR.",
+      "Do NOT add nodes or edges. Every id you draw must appear above; anything else is fabricated and the reader has no way to notice.",
+      "Draw `cuts` as cuts. Joining both sides of a dispatch invents a call.",
+      "An edge with `unambiguous: 0` is weak evidence — draw it dashed or leave it out.",
+      "If you cannot name a node, say so. An unnamed node is honest; a guessed one is the failure this output exists to prevent."
+    ],
+    "grouping": "declared",
+    "grouping_note": null,
+    "nodes": [
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "mcp_server.py",
+        "levels": {
+          "ALIVE_PRODUCT": 12
+        },
+        "mass_pct": 50.07,
+        "responsibility": null,
+        "symbols": 12
+      },
+      {
+        "area": "core",
+        "cold": 26,
+        "declared": true,
+        "files": 5,
+        "id": "Extracción",
+        "levels": {
+          "ALIVE_BY_NESTING": 21,
+          "ALIVE_PRODUCT": 25,
+          "ALIVE_PRODUCT_WEAK": 33
+        },
+        "mass_pct": 16.27,
+        "responsibility": null,
+        "symbols": 79
+      },
+      {
+        "area": "core",
+        "cold": 3,
+        "declared": true,
+        "files": 17,
+        "id": "Vistas",
+        "levels": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_PRODUCT": 68,
+          "ALIVE_PRODUCT_WEAK": 68
+        },
+        "mass_pct": 11.44,
+        "responsibility": null,
+        "symbols": 139
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "mcview.py",
+        "levels": {
+          "ALIVE_PRODUCT": 4
+        },
+        "mass_pct": 9.34,
+        "responsibility": null,
+        "symbols": 4
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "gate.py",
+        "levels": {
+          "ALIVE_PRODUCT": 2
+        },
+        "mass_pct": 5.91,
+        "responsibility": null,
+        "symbols": 2
+      },
+      {
+        "area": "core",
+        "cold": 3,
+        "declared": true,
+        "files": 7,
+        "id": "Grafo",
+        "levels": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_PRODUCT": 15,
+          "ALIVE_PRODUCT_WEAK": 22
+        },
+        "mass_pct": 4.25,
+        "responsibility": null,
+        "symbols": 40
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": true,
+        "files": 6,
+        "id": "Render",
+        "levels": {
+          "ALIVE_PRODUCT": 9,
+          "ALIVE_PRODUCT_WEAK": 22
+        },
+        "mass_pct": 2.73,
+        "responsibility": null,
+        "symbols": 31
+      },
+      {
+        "area": "core",
+        "cold": 2,
+        "declared": false,
+        "files": 1,
+        "id": "_layers.py",
+        "levels": {
+          "ALIVE_NOT_PRODUCT": 1,
+          "ALIVE_PRODUCT": 1
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "symbols": 2
+      },
+      {
+        "area": "auxiliary",
+        "cold": 5,
+        "declared": false,
+        "files": 1,
+        "id": "docs",
+        "levels": {
+          "ALIVE_PRODUCT_WEAK": 4,
+          "DEAD_CANDIDATE": 1
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "symbols": 5
+      },
+      {
+        "area": "auxiliary",
+        "cold": 2,
+        "declared": false,
+        "files": 1,
+        "id": "skills/mcview-repo",
+        "levels": {
+          "ALIVE_PRODUCT_WEAK": 2
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "symbols": 2
+      }
+    ],
+    "project": "mcview",
+    "warnings": [
+      "6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.",
+      "NO DOORS: this project declares no `[surfaces]`, so the diagram cannot show where a user enters. That is a declaration, not a measurement — `mcview --init` proposes the candidates commented out; naming and grouping them is the part only a person can do."
+    ]
+  },
+  "door_candidates": {
+    "candidates": [],
+    "question": "There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow."
+  },
+  "report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 0 doors · 0 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  ⚠ NO DOORS: this project declares no `[surfaces]`, so the diagram cannot show where a user enters. That is a declaration, not a measurement — `mcview --init` proposes the candidates commented out; naming and grouping them is the part only a person can do.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  50.07%     0   — to be named  [folder]\n  Extracción             79  16.27%    26   — to be named\n  Vistas                139  11.44%     3   — to be named\n  mcview.py               4   9.34%     0   — to be named  [folder]\n  gate.py                 2   5.91%     0   — to be named  [folder]\n  Grafo                  40   4.25%     3   — to be named\n  Render                 31   2.73%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 116 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      33 · 9\n  mcp_server.py            → Vistas                      28 · 13\n  Extracción               → mcp_server.py               21 · 0\n  Grafo                    → Extracción                  21 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n",
+  "with_obs": {
+    "caveats": {
+      "cuts": "where the graph provably stops. A diagram must show the cut, not bridge it: on the other side something chooses by name, and no static edge crosses that.",
+      "dead": "DEAD_CANDIDATE is a hypothesis with no static evidence of use, never a deletion order.",
+      "edges": "the WRITTEN call graph. A call inside an `if` is here; one made by dynamic dispatch is not.",
+      "mass": "structural centrality, MEASURED not to predict execution (AUC 0.506). It says where the system passes through, never what is most important.",
+      "unambiguous": "an edge is `unambiguous` when the name it resolves through belongs to a single symbol. The rest may be homonyms — reach you cannot stand on."
+    },
+    "cuts": [],
+    "doors": [],
+    "edges": [
+      {
+        "evidence": [
+          "views/decisions.py:36 build → extraction/core.py:751 blocks",
+          "views/diff.py:83 snapshot_of → extraction/factory.py:16 make_project",
+          "views/duplicates.py:30 analyze → extraction/core.py:187 Fragment"
+        ],
+        "from": "Vistas",
+        "refs": 116,
+        "to": "Extracción",
+        "unambiguous": 9
+      },
+      {
+        "evidence": [
+          "views/route.py:48 trace → mcp_server.py:244 weave"
+        ],
+        "from": "Vistas",
+        "refs": 72,
+        "to": "mcp_server.py",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → views/atlas.py:217 from_surface",
+          "mcview.py:87 main → views/communities.py:156 describe",
+          "mcview.py:87 main → views/communities.py:179 contrast"
+        ],
+        "from": "mcview.py",
+        "refs": 71,
+        "to": "Vistas",
+        "unambiguous": 42
+      },
+      {
+        "evidence": [
+          "views/decisions.py:36 build → graph/blocks.py:31 condense",
+          "views/decisions.py:36 build → graph/markov.py:103 expected_visits",
+          "views/decisions.py:36 build → graph/markov.py:135 decisions"
+        ],
+        "from": "Vistas",
+        "refs": 56,
+        "to": "Grafo",
+        "unambiguous": 14
+      },
+      {
+        "evidence": [
+          "extraction/bootstrap.py:158 _detect_py → views/seams.py:272 search",
+          "extraction/config.py:147 excluded → views/seams.py:272 search",
+          "extraction/core.py:482 _build → views/heatmap.py:110 by_file"
+        ],
+        "from": "Extracción",
+        "refs": 33,
+        "to": "Vistas",
+        "unambiguous": 9
+      },
+      {
+        "evidence": [
+          "mcp_server.py:455 call → views/blueprint.py:247 door_candidates",
+          "mcp_server.py:455 call → views/diff.py:83 snapshot_of",
+          "mcp_server.py:455 call → views/duplicates.py:30 analyze"
+        ],
+        "from": "mcp_server.py",
+        "refs": 28,
+        "to": "Vistas",
+        "unambiguous": 13
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 21,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "graph/index.py:39 skeleton_of → extraction/core.py:101 visit",
+          "graph/index.py:39 skeleton_of → extraction/core.py:239 _Anonymizer",
+          "graph/index.py:88 build → extraction/config.py:147 excluded"
+        ],
+        "from": "Grafo",
+        "refs": 21,
+        "to": "Extracción",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 19,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Grafo",
+        "refs": 16,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "graph/index.py:51 signature_of → views/duplicates.py:25 _ngrams",
+          "graph/weave.py:89 __init__ → views/heatmap.py:110 by_file"
+        ],
+        "from": "Grafo",
+        "refs": 13,
+        "to": "Vistas",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Vistas",
+        "refs": 12,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcp_server.py:234 get → extraction/factory.py:16 make_project",
+          "mcp_server.py:269 _resolve_config → extraction/config.py:174 discover",
+          "mcp_server.py:455 call → extraction/factory.py:16 make_project"
+        ],
+        "from": "mcp_server.py",
+        "refs": 12,
+        "to": "Extracción",
+        "unambiguous": 3
+      },
+      {
+        "evidence": [
+          "mcp_server.py:455 call → graph/index.py:148 query",
+          "mcp_server.py:455 call → graph/runtime.py:62 observed"
+        ],
+        "from": "mcp_server.py",
+        "refs": 11,
+        "to": "Grafo",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → graph/index.py:148 query",
+          "mcview.py:87 main → graph/markov.py:135 decisions",
+          "mcview.py:87 main → graph/runtime.py:62 observed"
+        ],
+        "from": "mcview.py",
+        "refs": 11,
+        "to": "Grafo",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 10,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → render/canvas.py:321 page",
+          "mcview.py:87 main → render/page.py:412 render_bridges",
+          "mcview.py:87 main → render/page.py:478 render_sequence"
+        ],
+        "from": "mcview.py",
+        "refs": 9,
+        "to": "Render",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → extraction/config.py:174 discover",
+          "mcview.py:87 main → extraction/factory.py:16 make_project"
+        ],
+        "from": "mcview.py",
+        "refs": 8,
+        "to": "Extracción",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 6,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "mcp_server.py",
+        "refs": 5,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "gate.py:45 main → graph/index.py:148 query"
+        ],
+        "from": "gate.py",
+        "refs": 4,
+        "to": "Grafo",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 4,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcview.py:81 CACHE_WEAVE → mcp_server.py:244 weave",
+          "mcview.py:87 main → mcp_server.py:244 weave",
+          "mcview.py:87 main → mcp_server.py:721 serve"
+        ],
+        "from": "mcview.py",
+        "refs": 4,
+        "to": "mcp_server.py",
+        "unambiguous": 3
+      },
+      {
+        "evidence": [],
+        "from": "Grafo",
+        "refs": 3,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "gate.py:45 main → extraction/config.py:174 discover"
+        ],
+        "from": "gate.py",
+        "refs": 3,
+        "to": "Extracción",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [
+          "skills/mcview-repo/scripts/check_dead.py:47 clasificar → views/seams.py:272 search",
+          "skills/mcview-repo/scripts/check_dead.py:67 main → views/seams.py:272 search"
+        ],
+        "from": "skills/mcview-repo",
+        "refs": 3,
+        "to": "Vistas",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 2,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "_layers.py",
+        "refs": 2,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "docs",
+        "refs": 1,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "docs",
+        "refs": 1,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 1,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 1,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "mcp_server.py",
+        "refs": 1,
+        "to": "mcview.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "skills/mcview-repo/scripts/check_dead.py:67 main → docs/liveness_probe.py:81 start"
+        ],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "docs",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      }
+    ],
+    "for_whoever_draws_it": [
+      "Fill `responsibility` on each node: one line, what it is FOR.",
+      "Do NOT add nodes or edges. Every id you draw must appear above; anything else is fabricated and the reader has no way to notice.",
+      "Draw `cuts` as cuts. Joining both sides of a dispatch invents a call.",
+      "An edge with `unambiguous: 0` is weak evidence — draw it dashed or leave it out.",
+      "If you cannot name a node, say so. An unnamed node is honest; a guessed one is the failure this output exists to prevent."
+    ],
+    "grouping": "declared",
+    "grouping_note": null,
+    "nodes": [
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "mcp_server.py",
+        "levels": {
+          "ALIVE_PRODUCT": 12
+        },
+        "mass_pct": 50.07,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 12
+      },
+      {
+        "area": "core",
+        "cold": 26,
+        "declared": true,
+        "files": 5,
+        "id": "Extracción",
+        "levels": {
+          "ALIVE_BY_NESTING": 21,
+          "ALIVE_PRODUCT": 25,
+          "ALIVE_PRODUCT_WEAK": 33
+        },
+        "mass_pct": 16.27,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 79
+      },
+      {
+        "area": "core",
+        "cold": 3,
+        "declared": true,
+        "files": 17,
+        "id": "Vistas",
+        "levels": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_PRODUCT": 68,
+          "ALIVE_PRODUCT_WEAK": 68
+        },
+        "mass_pct": 11.44,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 139
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "mcview.py",
+        "levels": {
+          "ALIVE_PRODUCT": 4
+        },
+        "mass_pct": 9.34,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 4
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "gate.py",
+        "levels": {
+          "ALIVE_PRODUCT": 2
+        },
+        "mass_pct": 5.91,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 2
+      },
+      {
+        "area": "core",
+        "cold": 3,
+        "declared": true,
+        "files": 7,
+        "id": "Grafo",
+        "levels": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_PRODUCT": 15,
+          "ALIVE_PRODUCT_WEAK": 22
+        },
+        "mass_pct": 4.25,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 40
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": true,
+        "files": 6,
+        "id": "Render",
+        "levels": {
+          "ALIVE_PRODUCT": 9,
+          "ALIVE_PRODUCT_WEAK": 22
+        },
+        "mass_pct": 2.73,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 31
+      },
+      {
+        "area": "core",
+        "cold": 2,
+        "declared": false,
+        "files": 1,
+        "id": "_layers.py",
+        "levels": {
+          "ALIVE_NOT_PRODUCT": 1,
+          "ALIVE_PRODUCT": 1
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "seen_running": 2,
+        "symbols": 2
+      },
+      {
+        "area": "auxiliary",
+        "cold": 5,
+        "declared": false,
+        "files": 1,
+        "id": "docs",
+        "levels": {
+          "ALIVE_PRODUCT_WEAK": 4,
+          "DEAD_CANDIDATE": 1
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "seen_running": 1,
+        "symbols": 5
+      },
+      {
+        "area": "auxiliary",
+        "cold": 2,
+        "declared": false,
+        "files": 1,
+        "id": "skills/mcview-repo",
+        "levels": {
+          "ALIVE_PRODUCT_WEAK": 2
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "seen_running": 0,
+        "symbols": 2
+      }
+    ],
+    "project": "mcview",
+    "warnings": [
+      "6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.",
+      "NO DOORS: this project declares no `[surfaces]`, so the diagram cannot show where a user enters. That is a declaration, not a measurement — `mcview --init` proposes the candidates commented out; naming and grouping them is the part only a person can do."
+    ]
+  },
+  "with_surface": {
+    "caveats": {
+      "cuts": "where the graph provably stops. A diagram must show the cut, not bridge it: on the other side something chooses by name, and no static edge crosses that.",
+      "dead": "DEAD_CANDIDATE is a hypothesis with no static evidence of use, never a deletion order.",
+      "edges": "the WRITTEN call graph. A call inside an `if` is here; one made by dynamic dispatch is not.",
+      "mass": "structural centrality, MEASURED not to predict execution (AUC 0.506). It says where the system passes through, never what is most important.",
+      "unambiguous": "an edge is `unambiguous` when the name it resolves through belongs to a single symbol. The rest may be homonyms — reach you cannot stand on."
+    },
+    "cuts": [
+      {
+        "at": "mcview.py:main",
+        "kind": "dispatch",
+        "note": "beyond this point the target is chosen BY NAME. No edge in this graph crosses it — draw it as a cut, never as an arrow.",
+        "opens": "decorator:root_module"
+      },
+      {
+        "id": "exports_tool",
+        "kind": "seam",
+        "literals": [
+          "tool_a"
+        ],
+        "note": "the join to another repository travels as a literal, not as a call."
+      },
+      {
+        "id": "touches_table",
+        "kind": "seam",
+        "literals": [
+          "t0",
+          "t1",
+          "t2",
+          "t3",
+          "t4",
+          "t5",
+          "t6",
+          "t7"
+        ],
+        "note": "the join to another repository travels as a literal, not as a call."
+      }
+    ],
+    "doors": [
+      {
+        "declared": [
+          "mcp_server.py:get",
+          "gate.py"
+        ],
+        "enters": [
+          "gate.py",
+          "mcp_server.py"
+        ],
+        "id": "cli"
+      },
+      {
+        "declared": [
+          "mcview.py:main"
+        ],
+        "enters": [
+          "mcview.py"
+        ],
+        "id": "web"
+      }
+    ],
+    "edges": [
+      {
+        "evidence": [
+          "views/decisions.py:36 build → extraction/core.py:751 blocks",
+          "views/diff.py:83 snapshot_of → extraction/factory.py:16 make_project",
+          "views/duplicates.py:30 analyze → extraction/core.py:187 Fragment"
+        ],
+        "from": "Vistas",
+        "refs": 116,
+        "to": "Extracción",
+        "unambiguous": 9
+      },
+      {
+        "evidence": [
+          "views/route.py:48 trace → mcp_server.py:244 weave"
+        ],
+        "from": "Vistas",
+        "refs": 72,
+        "to": "mcp_server.py",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → views/atlas.py:217 from_surface",
+          "mcview.py:87 main → views/communities.py:156 describe",
+          "mcview.py:87 main → views/communities.py:179 contrast"
+        ],
+        "from": "mcview.py",
+        "refs": 71,
+        "to": "Vistas",
+        "unambiguous": 42
+      },
+      {
+        "evidence": [
+          "views/decisions.py:36 build → graph/blocks.py:31 condense",
+          "views/decisions.py:36 build → graph/markov.py:103 expected_visits",
+          "views/decisions.py:36 build → graph/markov.py:135 decisions"
+        ],
+        "from": "Vistas",
+        "refs": 56,
+        "to": "Grafo",
+        "unambiguous": 14
+      },
+      {
+        "evidence": [
+          "extraction/bootstrap.py:158 _detect_py → views/seams.py:272 search",
+          "extraction/config.py:147 excluded → views/seams.py:272 search",
+          "extraction/core.py:482 _build → views/heatmap.py:110 by_file"
+        ],
+        "from": "Extracción",
+        "refs": 33,
+        "to": "Vistas",
+        "unambiguous": 9
+      },
+      {
+        "evidence": [
+          "mcp_server.py:455 call → views/blueprint.py:247 door_candidates",
+          "mcp_server.py:455 call → views/diff.py:83 snapshot_of",
+          "mcp_server.py:455 call → views/duplicates.py:30 analyze"
+        ],
+        "from": "mcp_server.py",
+        "refs": 28,
+        "to": "Vistas",
+        "unambiguous": 13
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 21,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "graph/index.py:39 skeleton_of → extraction/core.py:101 visit",
+          "graph/index.py:39 skeleton_of → extraction/core.py:239 _Anonymizer",
+          "graph/index.py:88 build → extraction/config.py:147 excluded"
+        ],
+        "from": "Grafo",
+        "refs": 21,
+        "to": "Extracción",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 19,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Grafo",
+        "refs": 16,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "graph/index.py:51 signature_of → views/duplicates.py:25 _ngrams",
+          "graph/weave.py:89 __init__ → views/heatmap.py:110 by_file"
+        ],
+        "from": "Grafo",
+        "refs": 13,
+        "to": "Vistas",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Vistas",
+        "refs": 12,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcp_server.py:234 get → extraction/factory.py:16 make_project",
+          "mcp_server.py:269 _resolve_config → extraction/config.py:174 discover",
+          "mcp_server.py:455 call → extraction/factory.py:16 make_project"
+        ],
+        "from": "mcp_server.py",
+        "refs": 12,
+        "to": "Extracción",
+        "unambiguous": 3
+      },
+      {
+        "evidence": [
+          "mcp_server.py:455 call → graph/index.py:148 query",
+          "mcp_server.py:455 call → graph/runtime.py:62 observed"
+        ],
+        "from": "mcp_server.py",
+        "refs": 11,
+        "to": "Grafo",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → graph/index.py:148 query",
+          "mcview.py:87 main → graph/markov.py:135 decisions",
+          "mcview.py:87 main → graph/runtime.py:62 observed"
+        ],
+        "from": "mcview.py",
+        "refs": 11,
+        "to": "Grafo",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 10,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → render/canvas.py:321 page",
+          "mcview.py:87 main → render/page.py:412 render_bridges",
+          "mcview.py:87 main → render/page.py:478 render_sequence"
+        ],
+        "from": "mcview.py",
+        "refs": 9,
+        "to": "Render",
+        "unambiguous": 4
+      },
+      {
+        "evidence": [
+          "mcview.py:87 main → extraction/config.py:174 discover",
+          "mcview.py:87 main → extraction/factory.py:16 make_project"
+        ],
+        "from": "mcview.py",
+        "refs": 8,
+        "to": "Extracción",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 6,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "mcp_server.py",
+        "refs": 5,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "gate.py:45 main → graph/index.py:148 query"
+        ],
+        "from": "gate.py",
+        "refs": 4,
+        "to": "Grafo",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 4,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "mcview.py:81 CACHE_WEAVE → mcp_server.py:244 weave",
+          "mcview.py:87 main → mcp_server.py:244 weave",
+          "mcview.py:87 main → mcp_server.py:721 serve"
+        ],
+        "from": "mcview.py",
+        "refs": 4,
+        "to": "mcp_server.py",
+        "unambiguous": 3
+      },
+      {
+        "evidence": [],
+        "from": "Grafo",
+        "refs": 3,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "gate.py:45 main → extraction/config.py:174 discover"
+        ],
+        "from": "gate.py",
+        "refs": 3,
+        "to": "Extracción",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [
+          "skills/mcview-repo/scripts/check_dead.py:47 clasificar → views/seams.py:272 search",
+          "skills/mcview-repo/scripts/check_dead.py:67 main → views/seams.py:272 search"
+        ],
+        "from": "skills/mcview-repo",
+        "refs": 3,
+        "to": "Vistas",
+        "unambiguous": 2
+      },
+      {
+        "evidence": [],
+        "from": "Render",
+        "refs": 2,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "_layers.py",
+        "refs": 2,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "docs",
+        "refs": 1,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "docs",
+        "refs": 1,
+        "to": "Vistas",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 1,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "gate.py",
+        "refs": 1,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "mcp_server.py",
+        "refs": 1,
+        "to": "mcview.py",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "Render",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [
+          "skills/mcview-repo/scripts/check_dead.py:67 main → docs/liveness_probe.py:81 start"
+        ],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "docs",
+        "unambiguous": 1
+      },
+      {
+        "evidence": [],
+        "from": "skills/mcview-repo",
+        "refs": 1,
+        "to": "mcp_server.py",
+        "unambiguous": 0
+      }
+    ],
+    "for_whoever_draws_it": [
+      "Fill `responsibility` on each node: one line, what it is FOR.",
+      "Do NOT add nodes or edges. Every id you draw must appear above; anything else is fabricated and the reader has no way to notice.",
+      "Draw `cuts` as cuts. Joining both sides of a dispatch invents a call.",
+      "An edge with `unambiguous: 0` is weak evidence — draw it dashed or leave it out.",
+      "If you cannot name a node, say so. An unnamed node is honest; a guessed one is the failure this output exists to prevent."
+    ],
+    "grouping": "declared",
+    "grouping_note": null,
+    "nodes": [
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "mcp_server.py",
+        "levels": {
+          "ALIVE_PRODUCT": 12
+        },
+        "mass_pct": 50.07,
+        "responsibility": null,
+        "symbols": 12
+      },
+      {
+        "area": "core",
+        "cold": 26,
+        "declared": true,
+        "files": 5,
+        "id": "Extracción",
+        "levels": {
+          "ALIVE_BY_NESTING": 21,
+          "ALIVE_PRODUCT": 25,
+          "ALIVE_PRODUCT_WEAK": 33
+        },
+        "mass_pct": 16.27,
+        "responsibility": null,
+        "symbols": 79
+      },
+      {
+        "area": "core",
+        "cold": 3,
+        "declared": true,
+        "files": 17,
+        "id": "Vistas",
+        "levels": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_PRODUCT": 68,
+          "ALIVE_PRODUCT_WEAK": 68
+        },
+        "mass_pct": 11.44,
+        "responsibility": null,
+        "symbols": 139
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "mcview.py",
+        "levels": {
+          "ALIVE_PRODUCT": 4
+        },
+        "mass_pct": 9.34,
+        "responsibility": null,
+        "symbols": 4
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": false,
+        "files": 1,
+        "id": "gate.py",
+        "levels": {
+          "ALIVE_PRODUCT": 2
+        },
+        "mass_pct": 5.91,
+        "responsibility": null,
+        "symbols": 2
+      },
+      {
+        "area": "core",
+        "cold": 3,
+        "declared": true,
+        "files": 7,
+        "id": "Grafo",
+        "levels": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_PRODUCT": 15,
+          "ALIVE_PRODUCT_WEAK": 22
+        },
+        "mass_pct": 4.25,
+        "responsibility": null,
+        "symbols": 40
+      },
+      {
+        "area": "core",
+        "cold": 0,
+        "declared": true,
+        "files": 6,
+        "id": "Render",
+        "levels": {
+          "ALIVE_PRODUCT": 9,
+          "ALIVE_PRODUCT_WEAK": 22
+        },
+        "mass_pct": 2.73,
+        "responsibility": null,
+        "symbols": 31
+      },
+      {
+        "area": "core",
+        "cold": 2,
+        "declared": false,
+        "files": 1,
+        "id": "_layers.py",
+        "levels": {
+          "ALIVE_NOT_PRODUCT": 1,
+          "ALIVE_PRODUCT": 1
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "symbols": 2
+      },
+      {
+        "area": "auxiliary",
+        "cold": 5,
+        "declared": false,
+        "files": 1,
+        "id": "docs",
+        "levels": {
+          "ALIVE_PRODUCT_WEAK": 4,
+          "DEAD_CANDIDATE": 1
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "symbols": 5
+      },
+      {
+        "area": "auxiliary",
+        "cold": 2,
+        "declared": false,
+        "files": 1,
+        "id": "skills/mcview-repo",
+        "levels": {
+          "ALIVE_PRODUCT_WEAK": 2
+        },
+        "mass_pct": 0.0,
+        "responsibility": null,
+        "symbols": 2
+      }
+    ],
+    "project": "mcview",
+    "warnings": [
+      "6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them."
+    ]
+  },
+  "with_surface_config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "dispatch": {
+      "at": "mcview.py:main",
+      "opens": "decorator:root_module"
+    },
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "name": "mcview",
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ],
+    "seams": {
+      "exports_tool": [
+        "tool_a"
+      ],
+      "inert": [
+        "x"
+      ],
+      "selectors": [
+        "y"
+      ],
+      "touches_table": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8"
+      ]
+    },
+    "surfaces": {
+      "cli": [
+        "mcp_server.py:get",
+        "gate.py"
+      ],
+      "web": [
+        "mcview.py:main"
+      ]
+    }
+  },
+  "with_surface_report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 2 doors · 3 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  50.07%     0   — to be named  [folder]\n  Extracción             79  16.27%    26   — to be named\n  Vistas                139  11.44%     3   — to be named\n  mcview.py               4   9.34%     0   — to be named  [folder]\n  gate.py                 2   5.91%     0   — to be named  [folder]\n  Grafo                  40   4.25%     3   — to be named\n  Render                 31   2.73%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 116 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      33 · 9\n  mcp_server.py            → Vistas                      28 · 13\n  Extracción               → mcp_server.py               21 · 0\n  Grafo                    → Extracción                  21 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  DOORS\n  cli                      → gate.py, mcp_server.py\n  web                      → mcview.py\n\n  CUTS — the graph stops here; do not draw an arrow across\n  dispatch: mcview.py:main\n  seam: exports_tool\n  seam: touches_table\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n"
+}

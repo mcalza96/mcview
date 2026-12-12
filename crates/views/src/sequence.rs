@@ -1,0 +1,1201 @@
+//! Sequence and reach — what happens, and in what order; and everything
+//! reachable from an entry, grouped by line of work.
+//!
+//! Rust mirror of `views/sequence.py` (426 lines). `trace` narrates the
+//! WRITTEN call order (`call_order` from the export), descending by mass at
+//! each level and DECLARING every cut (`pruned`, plus `off_path` when a
+//! destination is given); `collapse` then compresses repetition without
+//! hiding the counter. `reach_all` is the exhaustive counterpart: two
+//! closures (complete graph, unambiguous names) and a Markov weighting.
+//!
+//! Scope notes vs the Python module, both forced by the export shape:
+//! - Resolution (`resolve`) mirrors `locks._resolve` over `orient.resolve`
+//!   steps 0.5–3 (file:symbol, declared module, path, symbol name). The
+//!   surface step (0) and the seam-literal step (4) are absent: the 05A
+//!   config slice carries no `surfaces` and the export carries no seam
+//!   catalog. A target that only Python's seam step would resolve returns
+//!   the same `did not resolve: …` error here.
+//! - `--to` (`dst`) is ported over this resolver (route `inside` =
+//!   forward ∩ backward over the strong graph, plus the no-path error).
+//!   Python only takes that branch with a workspace weave (`hasattr
+//!   weave, "resolve"`); the Rust consumer has the simple resolver by
+//!   construction, so it follows the weave semantics.
+//! - The Markov chain (`transitions`/`expected_visits`) is mirrored
+//!   privately from `graph/markov.py`: that crate port does not exist in
+//!   main yet, and the exported graph has no `applied_seams`, so the seam
+//!   exclusion set is empty exactly as on a stub project.
+
+use crate::config::ProjectConfig;
+use crate::graph::Graph;
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// `TOPE_POR_NIVEL`: most calls expanded per level, chosen by mass.
+pub const TOPE_POR_NIVEL: usize = 8;
+/// `HONDO`: default recursion depth of the narrative.
+pub const HONDO: i64 = 4;
+/// `PISO_VISITAS`: expected-visits floor for the per-symbol reach list.
+pub const PISO_VISITAS: f64 = 0.01;
+
+const MARKOV_TOLERANCE: f64 = 1e-9;
+const MARKOV_MAX_PASSES: usize = 200;
+const MARKOV_DAMPING: f64 = 0.85;
+
+/// CPython `sum()` for floats (≥3.12) is Neumaier compensated summation;
+/// mirrored from `heatmap.rs` so every Python `sum()` rounds the same way.
+fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
+    let mut sum = 0.0f64;
+    let mut compensated = 0.0f64;
+    for x in items {
+        let t = sum + x;
+        if sum.abs() >= x.abs() {
+            compensated += (sum - t) + x;
+        } else {
+            compensated += (x - t) + sum;
+        }
+        sum = t;
+    }
+    sum + compensated
+}
+
+fn char_len(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Python `s[:n]` (code points).
+fn trunc_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// Python `f"{s:<width}"` (pads by code points).
+fn pad_right(s: &str, width: usize) -> String {
+    let len = char_len(s);
+    if len < width {
+        format!("{}{}", s, " ".repeat(width - len))
+    } else {
+        s.to_owned()
+    }
+}
+
+/// One narrative step — the export mirror of the dicts `_step` builds.
+/// Optional keys appear exactly where Python sets them (`line` on every
+/// non-root step, `repeats` only on a cut leaf, `off_path` only with a
+/// destination, `ejecutado` only with runtime observation, `times` /
+/// `already_told` / `hidden` only after `collapse`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StepNode {
+    pub id: String,
+    pub name: String,
+    pub loc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    pub steps: Vec<StepNode>,
+    pub pruned: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_path: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ejecutado: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub already_told: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<usize>,
+}
+
+/// The SHAPE of a subtree (`signature`): name and children's, recursively.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Signature(pub String, pub Vec<Signature>);
+
+pub fn signature(n: &StepNode) -> Signature {
+    Signature(n.name.clone(), n.steps.iter().map(signature).collect())
+}
+
+/// `_count_leaves`: 1 + sum over children.
+pub fn count_leaves(n: &StepNode) -> usize {
+    1 + n.steps.iter().map(count_leaves).sum::<usize>()
+}
+
+/// `_collect_ids`: the ids the narrative actually reached.
+pub fn collect_ids(n: &StepNode, out: &mut BTreeSet<String>) {
+    out.insert(n.id.clone());
+    for p in &n.steps {
+        collect_ids(p, out);
+    }
+}
+
+/// `_count`: (observed, total) over the tree, `ejecutado` marking.
+pub fn count(n: &StepNode) -> (usize, usize) {
+    let mut seen = if n.ejecutado == Some(true) { 1 } else { 0 };
+    let mut total = 1usize;
+    for p in &n.steps {
+        let (v, t) = count(p);
+        seen += v;
+        total += t;
+    }
+    (seen, total)
+}
+
+/// `_lane`: the line of work of a symbol.
+pub fn lane(graph: &Graph, cfg: &ProjectConfig, sid: &str) -> String {
+    let s = graph
+        .symbol(sid)
+        .unwrap_or_else(|| panic!("sequence: unknown symbol id {sid:?} (Python raises KeyError)"));
+    cfg.module_of(&s.file)
+}
+
+/// Compresses what repeats, with the counter in view (`collapse`):
+/// consecutive siblings with the same shape become one with «×N», and a
+/// shape already narrated above is referenced (`already_told`/`hidden`),
+/// not repeated. The narration registry is shared across the whole tree.
+pub fn collapse(root: StepNode) -> StepNode {
+    let mut already_told: BTreeMap<Signature, String> = BTreeMap::new();
+    collapse_inner(root, &mut already_told)
+}
+
+fn collapse_inner(n: StepNode, already_told: &mut BTreeMap<Signature, String>) -> StepNode {
+    let mut n = n;
+    let children = std::mem::take(&mut n.steps);
+    let mut output: Vec<StepNode> = Vec::new();
+    for p in children {
+        let f = signature(&p);
+        if !p.steps.is_empty() {
+            if let Some(loc) = already_told.get(&f) {
+                let loc = loc.clone();
+                let hidden = count_leaves(&p);
+                output.push(StepNode {
+                    steps: Vec::new(),
+                    already_told: Some(loc),
+                    hidden: Some(hidden),
+                    ..p
+                });
+                continue;
+            }
+            already_told.insert(f, p.loc.clone());
+        }
+        output.push(collapse_inner(p, already_told));
+    }
+    let mut compressed: Vec<StepNode> = Vec::new();
+    for p in output {
+        let same_shape = compressed
+            .last()
+            .map(|last| signature(last) == signature(&p))
+            .unwrap_or(false);
+        if same_shape {
+            let last = compressed.last_mut().expect("last exists");
+            last.times = Some(last.times.unwrap_or(1) + 1);
+        } else {
+            compressed.push(p);
+        }
+    }
+    n.steps = compressed;
+    n
+}
+
+// ------------------------------------------------------------- resolution
+
+struct Resolved {
+    files: Vec<String>,
+    symbol_ids: Option<Vec<String>>,
+}
+
+/// `config.split_surface_target`: `"cli.py:main"` → `("cli.py", "main")`.
+fn split_surface_target(t: &str) -> (String, String) {
+    match t.rfind(':') {
+        Some(i) if i > 0 => (t[..i].to_owned(), t[i + 1..].to_owned()),
+        _ => (String::new(), t.to_owned()),
+    }
+}
+
+fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> Resolved {
+    let mut files: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for s in &graph.symbols {
+        if cfg.module_of(&s.file) == name && seen.insert(s.file.as_str()) {
+            files.push(s.file.clone());
+        }
+    }
+    files.sort();
+    Resolved {
+        files,
+        symbol_ids: None,
+    }
+}
+
+/// `orient.resolve` steps 0.5–3 (see the module note for 0 and 4).
+fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Resolved, String> {
+    let obj = target.trim().trim_end_matches('/');
+    let plegado = obj.to_lowercase();
+
+    // 0.5 — `file.py:symbol`
+    let (arch_obj, simbolo_obj) = split_surface_target(obj);
+    if !arch_obj.is_empty() {
+        let ids: Vec<String> = graph
+            .symbols
+            .iter()
+            .filter(|s| s.name == simbolo_obj && s.file == arch_obj)
+            .map(|s| s.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            let mut files: Vec<String> = ids
+                .iter()
+                .filter_map(|id| graph.symbol(id))
+                .map(|s| s.file.clone())
+                .collect();
+            files.sort();
+            files.dedup();
+            return Ok(Resolved {
+                files,
+                symbol_ids: Some(ids),
+            });
+        }
+    }
+
+    // 1 — declared module (exact casefold, then unique substring)
+    for name in cfg.modules.keys() {
+        if name.to_lowercase() == plegado {
+            return Ok(by_module(graph, cfg, name));
+        }
+    }
+    let coincidencias: Vec<&str> = cfg
+        .modules
+        .keys()
+        .map(String::as_str)
+        .filter(|n| n.to_lowercase().contains(&plegado))
+        .collect();
+    if coincidencias.len() == 1 {
+        return Ok(by_module(graph, cfg, coincidencias[0]));
+    }
+
+    // 2 — path: file or directory
+    let prefix = format!("{obj}/");
+    let mut files_set: BTreeSet<&str> = BTreeSet::new();
+    for s in &graph.symbols {
+        if s.file == obj || s.file.starts_with(&prefix) {
+            files_set.insert(s.file.as_str());
+        }
+    }
+    if !files_set.is_empty() {
+        return Ok(Resolved {
+            files: files_set.into_iter().map(str::to_owned).collect(),
+            symbol_ids: None,
+        });
+    }
+
+    // 3 — symbol name (widens to its files, as Python does here)
+    let mut name_files: BTreeSet<&str> = BTreeSet::new();
+    for s in &graph.symbols {
+        if s.name == obj {
+            name_files.insert(s.file.as_str());
+        }
+    }
+    if !name_files.is_empty() {
+        return Ok(Resolved {
+            files: name_files.into_iter().map(str::to_owned).collect(),
+            symbol_ids: None,
+        });
+    }
+
+    Err(format!("did not resolve: {target}"))
+}
+
+/// `locks._resolve` over the exported graph: declared target → symbol ids.
+pub fn resolve(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    target: &str,
+) -> Result<BTreeSet<String>, String> {
+    let d = orient_resolve(graph, cfg, target)?;
+    if let Some(ids) = d.symbol_ids.filter(|v| !v.is_empty()) {
+        return Ok(ids.into_iter().collect());
+    }
+    let wanted: BTreeSet<&str> = d.files.iter().map(String::as_str).collect();
+    let ids: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| wanted.contains(s.file.as_str()))
+        .map(|s| s.id.clone())
+        .collect();
+    if ids.is_empty() {
+        // Python reads `d.get('class', '?')` over orient dicts that carry
+        // "kind", never "class" — the '?' is the literal output. Mirrored.
+        return Err(format!("«{target}» resolved to ? with no symbols"));
+    }
+    Ok(ids)
+}
+
+// ------------------------------------------------------------------- trace
+
+struct StepCtx<'a> {
+    rank: &'a BTreeMap<String, f64>,
+    top: usize,
+    inside: Option<&'a BTreeSet<String>>,
+    obs: Option<&'a BTreeSet<String>>,
+}
+
+fn step(graph: &Graph, ctx: &StepCtx, sid: &str, depth: i64, seen: &BTreeSet<String>) -> StepNode {
+    let StepCtx {
+        rank,
+        top,
+        inside,
+        obs,
+    } = *ctx;
+    let s = graph
+        .symbol(sid)
+        .unwrap_or_else(|| panic!("sequence: unknown symbol id {sid:?} (Python raises KeyError)"));
+    let mut node = StepNode {
+        id: sid.to_owned(),
+        name: s.name.clone(),
+        loc: s.loc(),
+        line: None,
+        steps: Vec::new(),
+        pruned: 0,
+        off_path: None,
+        ejecutado: obs.map(|o| o.contains(sid)),
+        repeats: None,
+        times: None,
+        already_told: None,
+        hidden: None,
+    };
+    if depth <= 0 || seen.contains(sid) {
+        // A cycle is cut and marked, not recursed forever nor omitted.
+        node.repeats = Some(seen.contains(sid));
+        return node;
+    }
+    let mut seen2 = seen.clone();
+    seen2.insert(sid.to_owned());
+
+    // Written order first: by line, stable for same-line ties.
+    let mut calls: Vec<(u32, String)> = graph.call_order.get(sid).cloned().unwrap_or_default();
+    calls.sort_by_key(|(line, _)| *line);
+    let mut vistos_destino: BTreeSet<String> = BTreeSet::new();
+    let mut ordered: Vec<(u32, String)> = Vec::new();
+    for (line, target) in calls {
+        if target == sid || !vistos_destino.insert(target.clone()) {
+            continue; // the same function called thrice is ONE narrative step
+        }
+        ordered.push((line, target));
+    }
+
+    let chosen: Vec<(u32, String)>;
+    if let Some(inside) = inside {
+        // With a target, relevance is being on some path to it.
+        chosen = ordered
+            .iter()
+            .filter(|(_, d)| inside.contains(d))
+            .cloned()
+            .collect();
+        node.pruned = 0;
+        node.off_path = Some(ordered.len() - chosen.len());
+    } else {
+        let mut by_mass = ordered.clone();
+        by_mass.sort_by(|a, b| {
+            rank.get(b.1.as_str())
+                .copied()
+                .unwrap_or(0.0)
+                .partial_cmp(&rank.get(a.1.as_str()).copied().unwrap_or(0.0))
+                .unwrap_or(Ordering::Equal)
+        });
+        by_mass.truncate(top);
+        node.pruned = ordered.len() - by_mass.len();
+        chosen = by_mass;
+    }
+    // Chosen by mass, narrated by line.
+    let mut narrated = chosen;
+    narrated.sort_by_key(|(line, _)| *line);
+    for (line, target) in narrated {
+        let mut child = step(graph, ctx, &target, depth - 1, &seen2);
+        child.line = Some(line);
+        node.steps.push(child);
+    }
+    node
+}
+
+fn reachable_from(
+    edges: &BTreeMap<String, Vec<String>>,
+    src: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut seen: BTreeSet<String> = src.clone();
+    let mut stack: Vec<String> = src.iter().cloned().collect();
+    while let Some(cur) = stack.pop() {
+        if let Some(nexts) = edges.get(&cur) {
+            for nxt in nexts {
+                if seen.insert(nxt.clone()) {
+                    stack.push(nxt.clone());
+                }
+            }
+        }
+    }
+    seen
+}
+
+fn reaches_exists(
+    edges: &BTreeMap<String, Vec<String>>,
+    src: &BTreeSet<String>,
+    dst: &BTreeSet<String>,
+) -> bool {
+    if src.is_empty() || dst.is_empty() {
+        return false;
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut stack: Vec<String> = Vec::new();
+    for s in src {
+        if seen.insert(s.clone()) {
+            stack.push(s.clone());
+        }
+    }
+    while let Some(cur) = stack.pop() {
+        if dst.contains(&cur) {
+            return true;
+        }
+        if let Some(nexts) = edges.get(&cur) {
+            for nxt in nexts {
+                if seen.insert(nxt.clone()) {
+                    stack.push(nxt.clone());
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The `inside` set of `route.trace` (sequence consumes only that and the
+/// no-path error), over this crate's resolver.
+fn route_inside(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    src: &str,
+    dst: &str,
+) -> Result<BTreeSet<String>, String> {
+    let origin = resolve(graph, cfg, src)?;
+    let sink = resolve(graph, cfg, dst)?;
+    if !reaches_exists(&graph.strong_edges, &origin, &sink) {
+        return Err(format!(
+            "there is no unambiguous path from «{src}» to «{dst}». \
+             If there has to be one, the junction is probably a seam that is \
+             not declared in the `.toml` of the project that uses it."
+        ));
+    }
+    let forward = reachable_from(&graph.strong_edges, &origin);
+    let mut invert: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (o, ds) in &graph.strong_edges {
+        for d in ds {
+            invert.entry(d.clone()).or_default().push(o.clone());
+        }
+    }
+    let backward = reachable_from(&invert, &sink);
+    Ok(forward.intersection(&backward).cloned().collect())
+}
+
+/// A successful `trace` (Python's dict without the `error` key).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TraceResult {
+    pub entry: String,
+    pub steps_before_collapse: usize,
+    pub steps: usize,
+    pub dst: Option<String>,
+    pub starts_at: String,
+    pub of_candidates: usize,
+    pub tree: StepNode,
+    pub en_algun_camino: Option<usize>,
+    /// `_count(tree)` = (observed, total) when observation was given
+    /// (Python stores the whole tuple under `runtime.observados_en_el_relato`).
+    pub runtime_observados: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TraceOutcome {
+    Error(String),
+    Traced(Box<TraceResult>),
+}
+
+/// Knobs of `trace_with` (Python's `depth`/`top`/`dst`/`obs` parameters).
+/// `obs` is the observed set (Python's `dict[str, int]`; only membership
+/// is ever read).
+#[derive(Clone, Copy, Debug)]
+pub struct TraceOptions<'a> {
+    pub depth: i64,
+    pub top: usize,
+    pub dst: Option<&'a str>,
+    pub obs: Option<&'a BTreeSet<String>>,
+}
+
+impl Default for TraceOptions<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TraceOptions<'_> {
+    /// Python's defaults: `HONDO` depth, `TOPE_POR_NIVEL` per level.
+    pub fn new() -> Self {
+        TraceOptions {
+            depth: HONDO,
+            top: TOPE_POR_NIVEL,
+            dst: None,
+            obs: None,
+        }
+    }
+}
+
+/// `trace` with `HONDO` depth and `TOPE_POR_NIVEL` per level.
+pub fn trace(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    entry: &str,
+) -> TraceOutcome {
+    trace_with(graph, cfg, rank, entry, &TraceOptions::new())
+}
+
+/// `trace` with explicit knobs.
+pub fn trace_with(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    entry: &str,
+    options: &TraceOptions,
+) -> TraceOutcome {
+    let (depth, top, dst, obs) = (options.depth, options.top, options.dst, options.obs);
+    let ids = match resolve(graph, cfg, entry) {
+        Ok(ids) => ids,
+        Err(e) => return TraceOutcome::Error(e),
+    };
+    let inside = match dst {
+        None => None,
+        Some(d) => match route_inside(graph, cfg, entry, d) {
+            Ok(s) => Some(s),
+            Err(e) => return TraceOutcome::Error(e),
+        },
+    };
+    // The entry is ONE symbol: the heaviest candidate. Python takes max
+    // over a set (hash-ordered on ties); here the smallest id wins a tie.
+    let mut sid: Option<String> = None;
+    let mut best = 0.0f64;
+    for id in &ids {
+        let r = rank.get(id).copied().unwrap_or(0.0);
+        if sid.is_none() || r > best {
+            sid = Some(id.clone());
+            best = r;
+        }
+    }
+    let sid = sid.expect("resolve returned no ids");
+    let starts_at = graph.symbol(&sid).expect("resolved id in symbols").loc();
+    let ctx = StepCtx {
+        rank,
+        top,
+        inside: inside.as_ref(),
+        obs,
+    };
+    let tree0 = step(graph, &ctx, &sid, depth, &BTreeSet::new());
+    let before = count_leaves(&tree0);
+    let tree = collapse(tree0);
+    let en_algun_camino = inside.as_ref().map(|s| s.len());
+    let runtime_observados = obs.map(|_| count(&tree));
+    TraceOutcome::Traced(Box::new(TraceResult {
+        entry: entry.to_owned(),
+        steps_before_collapse: before,
+        steps: count_leaves(&tree),
+        dst: dst.map(str::to_owned),
+        starts_at,
+        of_candidates: ids.len(),
+        tree,
+        en_algun_camino,
+        runtime_observados,
+    }))
+}
+
+// ------------------------------------------------------------------- reach
+
+fn transitions(graph: &Graph, inside: &BTreeSet<String>) -> BTreeMap<String, Vec<(String, f64)>> {
+    // raw[i] as insertion-ordered targets: Python's dict order is the
+    // golden weights order, and the stable sort below ties on it.
+    let mut raw: Vec<(String, Vec<(String, f64)>)> = Vec::new();
+    for w in &graph.weights {
+        if !inside.contains(&w.origin) || !inside.contains(&w.target) {
+            continue;
+        }
+        if w.origin == w.target {
+            continue;
+        }
+        let i = match raw.iter().position(|(o, _)| *o == w.origin) {
+            Some(i) => i,
+            None => {
+                raw.push((w.origin.clone(), Vec::new()));
+                raw.len() - 1
+            }
+        };
+        let ds = &mut raw[i].1;
+        match ds.iter_mut().find(|(j, _)| *j == w.target) {
+            Some(e) => e.1 += w.weight,
+            None => ds.push((w.target.clone(), w.weight)),
+        }
+    }
+    let mut out: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
+    for (i, ds) in raw {
+        let total = py_sum(ds.iter().map(|(_, w)| *w));
+        if total <= 0.0 {
+            continue;
+        }
+        let mut row: Vec<(String, f64)> = ds.into_iter().map(|(j, w)| (j, w / total)).collect();
+        row.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+        out.insert(i, row);
+    }
+    out
+}
+
+fn ordered_add(v: &mut Vec<(String, f64)>, key: &str, delta: f64) {
+    match v.iter_mut().find(|(k, _)| k == key) {
+        Some(e) => e.1 += delta,
+        None => v.push((key.to_owned(), delta)),
+    }
+}
+
+/// `markov.expected_visits`, preserving insertion order (entry sorted,
+/// then pass order) because float sums follow it.
+fn expected_visits(
+    p: &BTreeMap<String, Vec<(String, f64)>>,
+    entry: &BTreeSet<String>,
+) -> Vec<(String, f64)> {
+    let mut visits: Vec<(String, f64)> = entry.iter().map(|e| (e.clone(), 1.0)).collect();
+    let mut front = visits.clone();
+    for _ in 0..MARKOV_MAX_PASSES {
+        let mut nxt: Vec<(String, f64)> = Vec::new();
+        for (i, mass) in &front {
+            if let Some(row) = p.get(i) {
+                for (j, prob) in row {
+                    ordered_add(&mut nxt, j, mass * prob * MARKOV_DAMPING);
+                }
+            }
+        }
+        let movement = py_sum(nxt.iter().map(|(_, v)| *v));
+        if movement < MARKOV_TOLERANCE {
+            break;
+        }
+        for (j, v) in &nxt {
+            ordered_add(&mut visits, j, *v);
+        }
+        front = nxt;
+    }
+    visits
+}
+
+/// One `lines` row of `reach_all`, aggregated by line of work.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReachLine {
+    pub line: String,
+    pub symbols: usize,
+    pub unambiguous: usize,
+    pub share: f64,
+    pub executed: usize,
+}
+
+/// One `symbols` row of `reach_all` (above the visits floor).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReachSymbol {
+    pub id: String,
+    pub name: String,
+    pub loc: String,
+    pub line: String,
+    pub visits: f64,
+    pub unambiguous: bool,
+}
+
+/// A successful `reach_all` (Python's dict without the `error` key).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReachResult {
+    pub entry: String,
+    pub entries: usize,
+    pub reachable: usize,
+    pub unambiguous: usize,
+    pub edges: usize,
+    pub of_project: usize,
+    pub weighted: bool,
+    pub lines: Vec<ReachLine>,
+    pub symbols: Vec<ReachSymbol>,
+    pub floor: f64,
+    pub not_listed: usize,
+    pub executed: Option<usize>,
+    pub narrated: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReachOutcome {
+    Error(String),
+    Reached(ReachResult),
+}
+
+/// Everything reachable from `entry`, weighted by the expected-visits
+/// chain. All resolved symbols are entries. Python also receives `rank`;
+/// `reach_all` never reads it (the weighting is the chain's), so it is
+/// not a parameter here.
+pub fn reach_all(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    entry: &str,
+    obs: Option<&BTreeSet<String>>,
+    narrated: Option<&BTreeSet<String>>,
+) -> ReachOutcome {
+    let ids = match resolve(graph, cfg, entry) {
+        Ok(ids) => ids,
+        Err(e) => return ReachOutcome::Error(e),
+    };
+
+    let closure = |edges: &BTreeMap<String, Vec<String>>| -> BTreeSet<String> {
+        let mut seen: BTreeSet<String> = ids.clone();
+        let mut frontier: BTreeSet<String> = ids.clone();
+        while !frontier.is_empty() {
+            let mut next: BTreeSet<String> = BTreeSet::new();
+            for sid in &frontier {
+                if let Some(ds) = edges.get(sid) {
+                    for d in ds {
+                        if !seen.contains(d) && graph.symbol(d).is_some() {
+                            seen.insert(d.clone());
+                            next.insert(d.clone());
+                        }
+                    }
+                }
+            }
+            frontier = next;
+        }
+        seen
+    };
+    let reachable = closure(&graph.edges);
+    let unambiguous = closure(&graph.strong_edges);
+
+    let aristas: usize = reachable
+        .iter()
+        .map(|s| {
+            graph
+                .edges
+                .get(s)
+                .map(|ds| ds.iter().filter(|d| reachable.contains(*d)).count())
+                .unwrap_or(0)
+        })
+        .sum();
+
+    let chain = transitions(graph, &reachable);
+    let visitas = expected_visits(&chain, &ids);
+    let weighted = !visitas.is_empty();
+    let total_raw = py_sum(visitas.iter().map(|(_, v)| *v));
+    let total = if total_raw == 0.0 { 1.0 } else { total_raw };
+
+    let visits_of = |sid: &str| -> f64 {
+        visitas
+            .iter()
+            .find(|(k, _)| k == sid)
+            .map(|(_, v)| *v)
+            .unwrap_or(0.0)
+    };
+
+    // Insertion order = first lane seen over sorted(reachable); the stable
+    // sort by (-share, -symbols) keeps it on ties, as Python's does.
+    let mut lines: Vec<ReachLine> = Vec::new();
+    for sid in &reachable {
+        let linea = lane(graph, cfg, sid);
+        let idx = match lines.iter().position(|r| r.line == linea) {
+            Some(i) => i,
+            None => {
+                lines.push(ReachLine {
+                    line: linea,
+                    symbols: 0,
+                    unambiguous: 0,
+                    share: 0.0,
+                    executed: 0,
+                });
+                lines.len() - 1
+            }
+        };
+        let row = &mut lines[idx];
+        row.symbols += 1;
+        if unambiguous.contains(sid) {
+            row.unambiguous += 1;
+        }
+        row.share += visits_of(sid) / total;
+        if obs.map(|o| o.contains(sid)).unwrap_or(false) {
+            row.executed += 1;
+        }
+    }
+    lines.sort_by(|a, b| {
+        b.share
+            .partial_cmp(&a.share)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| b.symbols.cmp(&a.symbols))
+    });
+
+    let mut per_symbol: Vec<ReachSymbol> = visitas
+        .iter()
+        .filter(|(sid, v)| *v >= PISO_VISITAS && reachable.contains(sid.as_str()))
+        .map(|(sid, v)| {
+            let s = graph.symbol(sid).expect("visited id is a symbol");
+            ReachSymbol {
+                id: sid.clone(),
+                name: s.name.clone(),
+                loc: s.loc(),
+                line: lane(graph, cfg, sid),
+                visits: (v * 10000.0).round_ties_even() / 10000.0,
+                unambiguous: unambiguous.contains(sid),
+            }
+        })
+        .collect();
+    per_symbol.sort_by(|a, b| {
+        b.visits
+            .partial_cmp(&a.visits)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    ReachOutcome::Reached(ReachResult {
+        entry: entry.to_owned(),
+        entries: ids.len(),
+        reachable: reachable.len(),
+        unambiguous: unambiguous.len(),
+        edges: aristas,
+        of_project: graph.symbols.len(),
+        weighted,
+        not_listed: reachable.len() - per_symbol.len(),
+        symbols: per_symbol,
+        floor: PISO_VISITAS,
+        lines,
+        executed: obs.map(|o| reachable.iter().filter(|s| o.contains(s.as_str())).count()),
+        narrated: narrated.map(|n| n.intersection(&reachable).count()),
+    })
+}
+
+// ------------------------------------------------------------------ report
+
+/// `blueprint.door_candidates` over the exported graph (top 8). Only the
+/// branch this crate can reach is not special-cased: `roots_by_reason`
+/// drives it, exactly as Python.
+fn door_candidates(graph: &Graph) -> (Vec<String>, String) {
+    let mut puertas: Vec<(String, usize)> = Vec::new();
+    for (razon, ids) in &graph.roots_by_reason {
+        if razon == "root_module" {
+            continue;
+        }
+        for sid in ids {
+            if let Some(s) = graph.symbol(sid) {
+                match puertas.iter_mut().find(|(a, _)| *a == s.file) {
+                    Some(e) => e.1 += 1,
+                    None => puertas.push((s.file.clone(), 1)),
+                }
+            }
+        }
+    }
+    if !puertas.is_empty() {
+        puertas.sort_by_key(|a| std::cmp::Reverse(a.1));
+        let candidates = puertas
+            .into_iter()
+            .take(8)
+            .map(|(a, n)| format!("{a}  ({n} entries)"))
+            .collect();
+        return (
+            candidates,
+            "ASK THE USER which of these files are the doors of the product and how to \
+             GROUP them (\"the web app\", \"the Telegram webhook\"). The grouping is a \
+             statement about the product; nothing in the code knows it. Then declare them \
+             under [surfaces] and run this again."
+                .to_owned(),
+        );
+    }
+    let n = graph
+        .roots_by_reason
+        .get("root_module")
+        .map(|v| v.len())
+        .unwrap_or(0);
+    (
+        Vec::new(),
+        format!(
+            "There are no route or handler roots to propose: all {n} roots come from \
+             declaring DIRECTORIES in `dirs`. When everything is an entrance there is no \
+             'how do you get in', and surfaces will not fix that. ASK THE USER what really \
+             starts this project — `mcview --init` finds it — before trusting any flow."
+        ),
+    )
+}
+
+fn report_descend(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    n: &StepNode,
+    depth_lvl: usize,
+    f: &mut Vec<String>,
+) {
+    let indent = format!("   {}", "  ".repeat(depth_lvl));
+    for p in &n.steps {
+        let mark = if p.repeats == Some(true) { "↻ " } else { "" };
+        let run = match p.ejecutado {
+            None => "",
+            Some(true) => "✓ ",
+            Some(false) => "· ",
+        };
+        let times = match p.times {
+            Some(t) if t != 0 => format!("  ×{t}"),
+            _ => String::new(),
+        };
+        let echo_note = match &p.already_told {
+            Some(loc) if !loc.is_empty() => {
+                format!(
+                    "  ↑ already told at {loc} ({} steps)",
+                    p.hidden.unwrap_or(0)
+                )
+            }
+            _ => String::new(),
+        };
+        f.push(format!(
+            "{indent}{run}{mark}{} {}   [{}]{times}{echo_note}",
+            pad_right(&p.name, 34),
+            p.loc,
+            lane(graph, cfg, &p.id)
+        ));
+        report_descend(graph, cfg, p, depth_lvl + 1, f);
+    }
+    if let Some(off) = n.off_path {
+        if off != 0 {
+            f.push(format!(
+                "{indent}({off} calls from {} that do not llevan al target_node)",
+                n.name
+            ));
+        }
+    }
+    if n.pruned != 0 {
+        f.push(format!(
+            "{indent}… {} more calls from {}, not expanded (it descends through the heaviest)",
+            n.pruned, n.name
+        ));
+    }
+}
+
+/// `sequence.report` as text. The "no [surfaces] declared" warning fires
+/// whenever the entry had several candidates: the 05A config slice has
+/// no `surfaces` (Python's `getattr(cfg, "surfaces", None)` branch).
+pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> String {
+    let r = match outcome {
+        TraceOutcome::Error(e) => return format!("\n  {e}\n"),
+        TraceOutcome::Traced(r) => r,
+    };
+    let heaviest = if r.of_candidates > 1 {
+        format!("  (the heaviest of {} symbols)", r.of_candidates)
+    } else {
+        String::new()
+    };
+    let mut f: Vec<String> = vec![
+        format!("\n  SEQUENCE — {}", r.entry),
+        format!(
+            "  {} steps (of {} before collapsing repetition)",
+            r.steps, r.steps_before_collapse
+        ),
+        format!("  starts at {}{}\n", r.starts_at, heaviest),
+        "  the order is the WRITTEN one, not the executed one: a call inside an `if`".to_owned(),
+        "  shows up anyway, and a dynamically dispatched one does not\n".to_owned(),
+    ];
+    if r.of_candidates > 1 {
+        let (candidates, question) = door_candidates(graph);
+        f.push(
+            "  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.".to_owned(),
+        );
+        f.push(
+            "    Everything below is conditioned on a starting point nobody declared.".to_owned(),
+        );
+        f.push(String::new());
+        for c in &candidates {
+            f.push(format!("      {c}"));
+        }
+        f.push(String::new());
+        f.push(format!("    {question}"));
+        f.push(String::new());
+    }
+    report_descend(graph, cfg, &r.tree, 0, &mut f);
+    f.join("\n") + "\n"
+}
+
+// ----------------------------------------------------------------- mermaid
+
+/// `_id`: Mermaid-safe participant id (alphanumerics kept, else `_`,
+/// first 24 chars).
+pub fn mermaid_id(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| if ch.is_alphanumeric() { ch } else { '_' })
+        .collect();
+    trunc_chars(&cleaned, 24)
+}
+
+fn mermaid_descend(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    n: &StepNode,
+    lanes: &mut Vec<String>,
+    messages: &mut Vec<(String, String, String, Option<bool>)>,
+) {
+    let c_parent = lane(graph, cfg, &n.id);
+    if !lanes.contains(&c_parent) {
+        lanes.push(c_parent.clone());
+    }
+    for p in &n.steps {
+        let c = lane(graph, cfg, &p.id);
+        if !lanes.contains(&c) {
+            lanes.push(c.clone());
+        }
+        messages.push((c_parent.clone(), c, p.name.clone(), p.repeats));
+        mermaid_descend(graph, cfg, p, lanes, messages);
+    }
+}
+
+/// `sequence.mermaid`: a sequence diagram with lanes by line of work.
+pub fn mermaid(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> String {
+    let r = match outcome {
+        TraceOutcome::Error(e) => return e.clone(),
+        TraceOutcome::Traced(r) => r,
+    };
+    let mut lanes: Vec<String> = Vec::new();
+    let mut messages: Vec<(String, String, String, Option<bool>)> = Vec::new();
+    mermaid_descend(graph, cfg, &r.tree, &mut lanes, &mut messages);
+    let mut lines: Vec<String> = vec!["sequenceDiagram".to_owned()];
+    for c in &lanes {
+        lines.push(format!("  participant {} as {}", mermaid_id(c), c));
+    }
+    for (frm, to, what, repeats) in &messages {
+        let arrow = if *repeats == Some(true) {
+            "-->>"
+        } else {
+            "->>"
+        };
+        lines.push(format!(
+            "  {}{arrow}{}: {what}",
+            mermaid_id(frm),
+            mermaid_id(to)
+        ));
+    }
+    lines.join("\n")
+}
+
+// ------------------------------------------------------------- report_reach
+
+/// `sequence.report_reach` as text.
+pub fn report_reach(graph: &Graph, cfg: &ProjectConfig, outcome: &ReachOutcome) -> String {
+    let _ = (graph, cfg); // Python takes the weave; the text needs only `r`.
+    let r = match outcome {
+        ReachOutcome::Error(e) => return format!("\n  {e}\n"),
+        ReachOutcome::Reached(r) => r,
+    };
+    let pct = 100.0 * r.reachable as f64 / r.of_project.max(1) as f64;
+    let unamb_pct = 100.0 * r.unambiguous as f64 / r.reachable.max(1) as f64;
+    let mut f: Vec<String> = vec![
+        format!(
+            "\n  REACHABLE FROM — {}   ({} entry symbol(s))",
+            r.entry, r.entries
+        ),
+        format!(
+            "  {} symbols · {} edges · {:.0}% of the project",
+            r.reachable, r.edges, pct
+        ),
+        format!(
+            "  {} of them through UNAMBIGUOUS names ({:.0}%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n",
+            r.unambiguous, unamb_pct
+        ),
+    ];
+    if let Some(narrated) = r.narrated {
+        let pct_n = 100.0 * narrated as f64 / r.reachable.max(1) as f64;
+        f.push(format!(
+            "  the narrative (`--sequence` without `--all`) shows {narrated} of them — {pct_n:.1}%\n"
+        ));
+    }
+    let ancho = r
+        .lines
+        .iter()
+        .map(|x| char_len(&x.line))
+        .max()
+        .unwrap_or(10);
+    let cab = if r.weighted { "  share" } else { "" };
+    let executed_col = if r.executed.is_some() {
+        "  executed"
+    } else {
+        ""
+    };
+    f.push(format!(
+        "  {}  {:>8}  {:>6}{}{}",
+        pad_right("line of work", ancho),
+        "symbols",
+        "unamb",
+        cab,
+        executed_col
+    ));
+    f.push(format!("  {}", "-".repeat(ancho + 26)));
+    for x in r.lines.iter().take(20) {
+        let share = if r.weighted {
+            format!("  {:5.1}%", 100.0 * x.share)
+        } else {
+            String::new()
+        };
+        let vis = if r.executed.is_some() {
+            format!("  {:8}", x.executed)
+        } else {
+            String::new()
+        };
+        f.push(format!(
+            "  {}  {:8}  {:6}{}{}",
+            pad_right(&trunc_chars(&x.line, ancho), ancho),
+            x.symbols,
+            x.unambiguous,
+            share,
+            vis
+        ));
+    }
+    if r.lines.len() > 20 {
+        f.push(format!("  … and {} more lines of work", r.lines.len() - 20));
+    }
+
+    if !r.symbols.is_empty() {
+        f.push(format!(
+            "\n  {} {:>7}  where — expected visits ≥ {}, the other {} are below it",
+            pad_right("symbol", 34),
+            "visits",
+            r.floor,
+            r.not_listed
+        ));
+        for x in r.symbols.iter().take(20) {
+            let weak = if x.unambiguous {
+                ""
+            } else {
+                "  ~only through a shared name"
+            };
+            f.push(format!(
+                "  {} {:7.4}  {}{}",
+                pad_right(&trunc_chars(&x.name, 34), 34),
+                x.visits,
+                x.loc,
+                weak
+            ));
+        }
+        if r.symbols.len() > 20 {
+            f.push(format!(
+                "  … and {} more above the floor",
+                r.symbols.len() - 20
+            ));
+        }
+    }
+
+    f.push(String::new());
+    f.push(
+        "  This is what the flow CAN traverse, not what it does. The set is reachability"
+            .to_owned(),
+    );
+    f.push(
+        "  over the WRITTEN call graph: a call inside an `if` is in here, and one made by"
+            .to_owned(),
+    );
+    f.push("  dynamic dispatch is not.".to_owned());
+    if !r.weighted {
+        f.push("  No share column: the chain could not be built. The set above is complete — it is the weighting that is missing, not the reach.".to_owned());
+    }
+    if let Some(executed) = r.executed {
+        f.push(format!(
+            "  {executed} of them were seen executing — that CONFIRMS, it never rules out."
+        ));
+    }
+    f.join("\n") + "\n"
+}

@@ -14,10 +14,17 @@
 pub mod config;
 pub mod graph;
 pub mod heatmap;
+pub mod sequence;
 
 pub use config::ProjectConfig;
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, FileMass,
     ModuleMass, DeletionRisk, Concentration, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+};
+pub use sequence::{
+    collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all, report,
+    report_reach, resolve, signature, trace, trace_with, ReachLine, ReachOutcome, ReachResult,
+    ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
+    TOPE_POR_NIVEL,
 };

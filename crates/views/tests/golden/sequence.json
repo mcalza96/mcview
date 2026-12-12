@@ -1,0 +1,4518 @@
+{
+  "config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ]
+  },
+  "targets": {
+    "Vistas": {
+      "mermaid": "sequenceDiagram\n  participant Vistas as Vistas",
+      "reach": {
+        "edges": 688,
+        "entries": 139,
+        "entry": "Vistas",
+        "floor": 0.01,
+        "lines": [
+          {
+            "executed": 0,
+            "line": "Vistas",
+            "share": 0.4642451872091714,
+            "symbols": 139,
+            "unambiguous": 139
+          },
+          {
+            "executed": 0,
+            "line": "mcp_server.py",
+            "share": 0.22404917018343823,
+            "symbols": 4,
+            "unambiguous": 2
+          },
+          {
+            "executed": 0,
+            "line": "Extracción",
+            "share": 0.21209942811467095,
+            "symbols": 49,
+            "unambiguous": 15
+          },
+          {
+            "executed": 0,
+            "line": "Grafo",
+            "share": 0.051581339694706255,
+            "symbols": 33,
+            "unambiguous": 14
+          },
+          {
+            "executed": 0,
+            "line": "Selfcheck",
+            "share": 0.02729801890748948,
+            "symbols": 1,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Render",
+            "share": 0.020726855890523452,
+            "symbols": 7,
+            "unambiguous": 0
+          }
+        ],
+        "not_listed": 14,
+        "of_project": 364,
+        "reachable": 233,
+        "symbols": [
+          {
+            "id": "mcp_server.py:234:get",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:234",
+            "name": "get",
+            "unambiguous": false,
+            "visits": 76.582
+          },
+          {
+            "id": "views/seams.py:309:join",
+            "line": "Vistas",
+            "loc": "views/seams.py:309",
+            "name": "join",
+            "unambiguous": true,
+            "visits": 37.0111
+          },
+          {
+            "id": "extraction/factory.py:16:make_project",
+            "line": "Extracción",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project",
+            "unambiguous": true,
+            "visits": 21.9443
+          },
+          {
+            "id": "mcp_server.py:219:_newest",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:219",
+            "name": "_newest",
+            "unambiguous": true,
+            "visits": 21.7317
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": true,
+            "visits": 16.5802
+          },
+          {
+            "id": "extraction/core.py:405:Project",
+            "line": "Extracción",
+            "loc": "extraction/core.py:405",
+            "name": "Project",
+            "unambiguous": true,
+            "visits": 16.1657
+          },
+          {
+            "id": "selfcheck/oracle_dump.py:158:add",
+            "line": "Selfcheck",
+            "loc": "selfcheck/oracle_dump.py:158",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 12.654
+          },
+          {
+            "id": "extraction/config.py:234:load",
+            "line": "Extracción",
+            "loc": "extraction/config.py:234",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 12.1466
+          },
+          {
+            "id": "graph/index.py:137:load",
+            "line": "Grafo",
+            "loc": "graph/index.py:137",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 11.0512
+          },
+          {
+            "id": "render/walkthrough.py:53:load",
+            "line": "Render",
+            "loc": "render/walkthrough.py:53",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 8.5792
+          },
+          {
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 6.84
+          },
+          {
+            "id": "views/heatmap.py:48:_is_product",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:48",
+            "name": "_is_product",
+            "unambiguous": true,
+            "visits": 6.4209
+          },
+          {
+            "id": "extraction/ts.py:88:_text",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:88",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 5.3865
+          },
+          {
+            "id": "mcp_server.py:715:_text",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:715",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 5.3865
+          },
+          {
+            "id": "extraction/config.py:123:module_of",
+            "line": "Extracción",
+            "loc": "extraction/config.py:123",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 4.6221
+          },
+          {
+            "id": "graph/weave.py:61:_split",
+            "line": "Grafo",
+            "loc": "graph/weave.py:61",
+            "name": "_split",
+            "unambiguous": false,
+            "visits": 4.1813
+          },
+          {
+            "id": "graph/weave.py:65:module_of",
+            "line": "Grafo",
+            "loc": "graph/weave.py:65",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 3.6016
+          },
+          {
+            "id": "views/seams.py:176:_is_product",
+            "line": "Vistas",
+            "loc": "views/seams.py:176",
+            "name": "_is_product",
+            "unambiguous": true,
+            "visits": 3.4708
+          },
+          {
+            "id": "views/flow.py:240:_nickname",
+            "line": "Vistas",
+            "loc": "views/flow.py:240",
+            "name": "_nickname",
+            "unambiguous": true,
+            "visits": 2.4494
+          },
+          {
+            "id": "views/heatmap.py:110:by_file",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:110",
+            "name": "by_file",
+            "unambiguous": true,
+            "visits": 2.4209
+          },
+          {
+            "id": "views/sequence.py:130:_lane",
+            "line": "Vistas",
+            "loc": "views/sequence.py:130",
+            "name": "_lane",
+            "unambiguous": true,
+            "visits": 2.4169
+          },
+          {
+            "id": "views/seams.py:44:_literal",
+            "line": "Vistas",
+            "loc": "views/seams.py:44",
+            "name": "_literal",
+            "unambiguous": true,
+            "visits": 2.3324
+          },
+          {
+            "id": "views/communities.py:223:_matrix",
+            "line": "Vistas",
+            "loc": "views/communities.py:223",
+            "name": "_matrix",
+            "unambiguous": true,
+            "visits": 2.2815
+          },
+          {
+            "id": "views/seams.py:486:_ts_text",
+            "line": "Vistas",
+            "loc": "views/seams.py:486",
+            "name": "_ts_text",
+            "unambiguous": true,
+            "visits": 2.1564
+          },
+          {
+            "id": "views/diff.py:35:Snapshot",
+            "line": "Vistas",
+            "loc": "views/diff.py:35",
+            "name": "Snapshot",
+            "unambiguous": true,
+            "visits": 2.0857
+          },
+          {
+            "id": "views/views.py:138:_prune_rows",
+            "line": "Vistas",
+            "loc": "views/views.py:138",
+            "name": "_prune_rows",
+            "unambiguous": true,
+            "visits": 2.0289
+          },
+          {
+            "id": "views/communities.py:361:norm",
+            "line": "Vistas",
+            "loc": "views/communities.py:361",
+            "name": "norm",
+            "unambiguous": true,
+            "visits": 1.9532
+          },
+          {
+            "id": "extraction/config.py:63:Config",
+            "line": "Extracción",
+            "loc": "extraction/config.py:63",
+            "name": "Config",
+            "unambiguous": false,
+            "visits": 1.8915
+          },
+          {
+            "id": "views/services.py:106:shared",
+            "line": "Vistas",
+            "loc": "views/services.py:106",
+            "name": "shared",
+            "unambiguous": true,
+            "visits": 1.85
+          },
+          {
+            "id": "views/views.py:151:_normalize",
+            "line": "Vistas",
+            "loc": "views/views.py:151",
+            "name": "_normalize",
+            "unambiguous": true,
+            "visits": 1.85
+          },
+          {
+            "id": "extraction/config.py:150:is_root_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:150",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 1.7858
+          },
+          {
+            "id": "extraction/config.py:153:is_product_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:153",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 1.7858
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": true,
+            "visits": 1.7647
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": true,
+            "visits": 1.7647
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": true,
+            "visits": 1.75
+          },
+          {
+            "id": "extraction/core.py:197:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:197",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 1.7428
+          },
+          {
+            "id": "extraction/core.py:61:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:61",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 1.7428
+          },
+          {
+            "id": "views/orient.py:191:_rows",
+            "line": "Vistas",
+            "loc": "views/orient.py:191",
+            "name": "_rows",
+            "unambiguous": true,
+            "visits": 1.7353
+          },
+          {
+            "id": "views/sequence.py:213:signature",
+            "line": "Vistas",
+            "loc": "views/sequence.py:213",
+            "name": "signature",
+            "unambiguous": true,
+            "visits": 1.6744
+          },
+          {
+            "id": "views/sequence.py:209:_id",
+            "line": "Vistas",
+            "loc": "views/sequence.py:209",
+            "name": "_id",
+            "unambiguous": true,
+            "visits": 1.6
+          },
+          {
+            "id": "views/atlas.py:43:depths",
+            "line": "Vistas",
+            "loc": "views/atlas.py:43",
+            "name": "depths",
+            "unambiguous": true,
+            "visits": 1.5862
+          },
+          {
+            "id": "views/communities.py:242:modularity",
+            "line": "Vistas",
+            "loc": "views/communities.py:242",
+            "name": "modularity",
+            "unambiguous": true,
+            "visits": 1.5706
+          },
+          {
+            "id": "views/seams.py:675:_count_of",
+            "line": "Vistas",
+            "loc": "views/seams.py:675",
+            "name": "_count_of",
+            "unambiguous": true,
+            "visits": 1.5667
+          },
+          {
+            "id": "views/views.py:35:_subtokens",
+            "line": "Vistas",
+            "loc": "views/views.py:35",
+            "name": "_subtokens",
+            "unambiguous": true,
+            "visits": 1.5368
+          },
+          {
+            "id": "views/duplicates.py:25:_ngrams",
+            "line": "Vistas",
+            "loc": "views/duplicates.py:25",
+            "name": "_ngrams",
+            "unambiguous": true,
+            "visits": 1.5315
+          },
+          {
+            "id": "views/atlas.py:86:level",
+            "line": "Vistas",
+            "loc": "views/atlas.py:86",
+            "name": "level",
+            "unambiguous": true,
+            "visits": 1.4831
+          },
+          {
+            "id": "views/sequence.py:257:_count_leaves",
+            "line": "Vistas",
+            "loc": "views/sequence.py:257",
+            "name": "_count_leaves",
+            "unambiguous": true,
+            "visits": 1.4729
+          },
+          {
+            "id": "views/orient.py:149:_by_module",
+            "line": "Vistas",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
+            "unambiguous": true,
+            "visits": 1.4704
+          },
+          {
+            "id": "views/atlas.py:99:_compact",
+            "line": "Vistas",
+            "loc": "views/atlas.py:99",
+            "name": "_compact",
+            "unambiguous": true,
+            "visits": 1.4263
+          },
+          {
+            "id": "views/seams.py:441:_in_target",
+            "line": "Vistas",
+            "loc": "views/seams.py:441",
+            "name": "_in_target",
+            "unambiguous": true,
+            "visits": 1.425
+          },
+          {
+            "id": "graph/weave.py:73:is_product_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:73",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 1.3915
+          },
+          {
+            "id": "graph/weave.py:77:is_root_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:77",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 1.3915
+          },
+          {
+            "id": "views/consumption.py:66:_classify",
+            "line": "Vistas",
+            "loc": "views/consumption.py:66",
+            "name": "_classify",
+            "unambiguous": true,
+            "visits": 1.3778
+          },
+          {
+            "id": "views/consumption.py:76:_readers_by_symbol",
+            "line": "Vistas",
+            "loc": "views/consumption.py:76",
+            "name": "_readers_by_symbol",
+            "unambiguous": true,
+            "visits": 1.3778
+          },
+          {
+            "id": "views/sequence.py:188:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:188",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3442
+          },
+          {
+            "id": "views/seams.py:55:_module_to_file",
+            "line": "Vistas",
+            "loc": "views/seams.py:55",
+            "name": "_module_to_file",
+            "unambiguous": true,
+            "visits": 1.3405
+          },
+          {
+            "id": "views/sequence.py:157:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:157",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3379
+          },
+          {
+            "id": "views/seams.py:48:_kwarg",
+            "line": "Vistas",
+            "loc": "views/seams.py:48",
+            "name": "_kwarg",
+            "unambiguous": true,
+            "visits": 1.3286
+          },
+          {
+            "id": "views/orient.py:50:resolve",
+            "line": "Vistas",
+            "loc": "views/orient.py:50",
+            "name": "resolve",
+            "unambiguous": true,
+            "visits": 1.3142
+          },
+          {
+            "id": "views/communities.py:118:normalize",
+            "line": "Vistas",
+            "loc": "views/communities.py:118",
+            "name": "normalize",
+            "unambiguous": true,
+            "visits": 1.314
+          },
+          {
+            "id": "views/atlas.py:180:_close",
+            "line": "Vistas",
+            "loc": "views/atlas.py:180",
+            "name": "_close",
+            "unambiguous": true,
+            "visits": 1.3033
+          },
+          {
+            "id": "views/services.py:71:_close",
+            "line": "Vistas",
+            "loc": "views/services.py:71",
+            "name": "_close",
+            "unambiguous": true,
+            "visits": 1.3033
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": true,
+            "visits": 1.2975
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": true,
+            "visits": 1.2975
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": true,
+            "visits": 1.2975
+          },
+          {
+            "id": "views/seams.py:181:detect",
+            "line": "Vistas",
+            "loc": "views/seams.py:181",
+            "name": "detect",
+            "unambiguous": true,
+            "visits": 1.2846
+          },
+          {
+            "id": "views/locks.py:160:_reachable",
+            "line": "Vistas",
+            "loc": "views/locks.py:160",
+            "name": "_reachable",
+            "unambiguous": true,
+            "visits": 1.2639
+          },
+          {
+            "id": "views/route.py:30:_reachable",
+            "line": "Vistas",
+            "loc": "views/route.py:30",
+            "name": "_reachable",
+            "unambiguous": true,
+            "visits": 1.2639
+          },
+          {
+            "id": "views/communities.py:354:_mcl_on",
+            "line": "Vistas",
+            "loc": "views/communities.py:354",
+            "name": "_mcl_on",
+            "unambiguous": true,
+            "visits": 1.2615
+          },
+          {
+            "id": "views/sequence.py:296:closure",
+            "line": "Vistas",
+            "loc": "views/sequence.py:296",
+            "name": "closure",
+            "unambiguous": true,
+            "visits": 1.2615
+          },
+          {
+            "id": "views/sequence.py:125:_resolver_simple",
+            "line": "Vistas",
+            "loc": "views/sequence.py:125",
+            "name": "_resolver_simple",
+            "unambiguous": true,
+            "visits": 1.2548
+          },
+          {
+            "id": "views/seams.py:490:_ts_strings",
+            "line": "Vistas",
+            "loc": "views/seams.py:490",
+            "name": "_ts_strings",
+            "unambiguous": true,
+            "visits": 1.227
+          },
+          {
+            "id": "views/workshop.py:34:_is_product_loc",
+            "line": "Vistas",
+            "loc": "views/workshop.py:34",
+            "name": "_is_product_loc",
+            "unambiguous": true,
+            "visits": 1.1943
+          },
+          {
+            "id": "views/workshop.py:39:_module_of_loc",
+            "line": "Vistas",
+            "loc": "views/workshop.py:39",
+            "name": "_module_of_loc",
+            "unambiguous": true,
+            "visits": 1.1943
+          },
+          {
+            "id": "views/atlas.py:126:sort_rows",
+            "line": "Vistas",
+            "loc": "views/atlas.py:126",
+            "name": "sort_rows",
+            "unambiguous": true,
+            "visits": 1.1572
+          },
+          {
+            "id": "views/communities.py:123:prune",
+            "line": "Vistas",
+            "loc": "views/communities.py:123",
+            "name": "prune",
+            "unambiguous": true,
+            "visits": 1.157
+          },
+          {
+            "id": "views/communities.py:32:nodes_of",
+            "line": "Vistas",
+            "loc": "views/communities.py:32",
+            "name": "nodes_of",
+            "unambiguous": true,
+            "visits": 1.1545
+          },
+          {
+            "id": "views/communities.py:51:adjacency",
+            "line": "Vistas",
+            "loc": "views/communities.py:51",
+            "name": "adjacency",
+            "unambiguous": true,
+            "visits": 1.1545
+          },
+          {
+            "id": "views/communities.py:69:cluster",
+            "line": "Vistas",
+            "loc": "views/communities.py:69",
+            "name": "cluster",
+            "unambiguous": true,
+            "visits": 1.1545
+          },
+          {
+            "id": "views/blueprint.py:247:door_candidates",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:247",
+            "name": "door_candidates",
+            "unambiguous": true,
+            "visits": 1.1417
+          },
+          {
+            "id": "extraction/config.py:135:area_of",
+            "line": "Extracción",
+            "loc": "extraction/config.py:135",
+            "name": "area_of",
+            "unambiguous": false,
+            "visits": 1.1394
+          },
+          {
+            "id": "views/flow.py:130:targets",
+            "line": "Vistas",
+            "loc": "views/flow.py:130",
+            "name": "targets",
+            "unambiguous": true,
+            "visits": 1.1335
+          },
+          {
+            "id": "views/locks.py:152:_invert",
+            "line": "Vistas",
+            "loc": "views/locks.py:152",
+            "name": "_invert",
+            "unambiguous": true,
+            "visits": 1.1319
+          },
+          {
+            "id": "views/route.py:40:_invert",
+            "line": "Vistas",
+            "loc": "views/route.py:40",
+            "name": "_invert",
+            "unambiguous": true,
+            "visits": 1.1319
+          },
+          {
+            "id": "views/heatmap.py:58:pagerank",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:58",
+            "name": "pagerank",
+            "unambiguous": true,
+            "visits": 1.1305
+          },
+          {
+            "id": "views/atlas.py:61:layers",
+            "line": "Vistas",
+            "loc": "views/atlas.py:61",
+            "name": "layers",
+            "unambiguous": true,
+            "visits": 1.1285
+          },
+          {
+            "id": "views/sequence.py:115:_count",
+            "line": "Vistas",
+            "loc": "views/sequence.py:115",
+            "name": "_count",
+            "unambiguous": true,
+            "visits": 1.1241
+          },
+          {
+            "id": "views/sequence.py:219:collapse",
+            "line": "Vistas",
+            "loc": "views/sequence.py:219",
+            "name": "collapse",
+            "unambiguous": true,
+            "visits": 1.1241
+          },
+          {
+            "id": "views/sequence.py:29:_step",
+            "line": "Vistas",
+            "loc": "views/sequence.py:29",
+            "name": "_step",
+            "unambiguous": true,
+            "visits": 1.1241
+          },
+          {
+            "id": "views/diff.py:76:by_area",
+            "line": "Vistas",
+            "loc": "views/diff.py:76",
+            "name": "by_area",
+            "unambiguous": true,
+            "visits": 1.1214
+          },
+          {
+            "id": "views/seams.py:505:_path_by_convention",
+            "line": "Vistas",
+            "loc": "views/seams.py:505",
+            "name": "_path_by_convention",
+            "unambiguous": true,
+            "visits": 1.1135
+          },
+          {
+            "id": "views/heatmap.py:134:concentration",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:134",
+            "name": "concentration",
+            "unambiguous": true,
+            "visits": 1.1062
+          },
+          {
+            "id": "views/locks.py:145:_toml",
+            "line": "Vistas",
+            "loc": "views/locks.py:145",
+            "name": "_toml",
+            "unambiguous": true,
+            "visits": 1.1062
+          },
+          {
+            "id": "views/flow.py:116:branchings",
+            "line": "Vistas",
+            "loc": "views/flow.py:116",
+            "name": "branchings",
+            "unambiguous": true,
+            "visits": 1.1051
+          },
+          {
+            "id": "views/flow.py:161:_for_sequence",
+            "line": "Vistas",
+            "loc": "views/flow.py:161",
+            "name": "_for_sequence",
+            "unambiguous": true,
+            "visits": 1.1051
+          },
+          {
+            "id": "views/flow.py:54:_UnambiguousOnly",
+            "line": "Vistas",
+            "loc": "views/flow.py:54",
+            "name": "_UnambiguousOnly",
+            "unambiguous": true,
+            "visits": 1.1051
+          },
+          {
+            "id": "views/flow.py:77:_raices_de_producto",
+            "line": "Vistas",
+            "loc": "views/flow.py:77",
+            "name": "_raices_de_producto",
+            "unambiguous": true,
+            "visits": 1.1051
+          },
+          {
+            "id": "views/flow.py:83:gates",
+            "line": "Vistas",
+            "loc": "views/flow.py:83",
+            "name": "gates",
+            "unambiguous": true,
+            "visits": 1.1051
+          },
+          {
+            "id": "views/flow.py:98:common_steps",
+            "line": "Vistas",
+            "loc": "views/flow.py:98",
+            "name": "common_steps",
+            "unambiguous": true,
+            "visits": 1.1051
+          },
+          {
+            "id": "views/atlas.py:164:_group",
+            "line": "Vistas",
+            "loc": "views/atlas.py:164",
+            "name": "_group",
+            "unambiguous": true,
+            "visits": 1.1042
+          },
+          {
+            "id": "views/atlas.py:193:_edges",
+            "line": "Vistas",
+            "loc": "views/atlas.py:193",
+            "name": "_edges",
+            "unambiguous": true,
+            "visits": 1.1042
+          },
+          {
+            "id": "views/seams.py:520:detect_ts",
+            "line": "Vistas",
+            "loc": "views/seams.py:520",
+            "name": "detect_ts",
+            "unambiguous": true,
+            "visits": 1.1016
+          },
+          {
+            "id": "views/seams.py:75:route_prefixes",
+            "line": "Vistas",
+            "loc": "views/seams.py:75",
+            "name": "route_prefixes",
+            "unambiguous": true,
+            "visits": 1.1016
+          },
+          {
+            "id": "views/locks.py:47:read_rows",
+            "line": "Vistas",
+            "loc": "views/locks.py:47",
+            "name": "read_rows",
+            "unambiguous": true,
+            "visits": 1.0911
+          },
+          {
+            "id": "views/seams.py:272:search",
+            "line": "Vistas",
+            "loc": "views/seams.py:272",
+            "name": "search",
+            "unambiguous": true,
+            "visits": 1.0611
+          },
+          {
+            "id": "views/flow.py:182:trace",
+            "line": "Vistas",
+            "loc": "views/flow.py:182",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0199
+          },
+          {
+            "id": "views/route.py:48:trace",
+            "line": "Vistas",
+            "loc": "views/route.py:48",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0199
+          },
+          {
+            "id": "views/atlas.py:270:build",
+            "line": "Vistas",
+            "loc": "views/atlas.py:270",
+            "name": "build",
+            "unambiguous": true,
+            "visits": 1.0116
+          },
+          {
+            "id": "views/blueprint.py:48:build",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:48",
+            "name": "build",
+            "unambiguous": true,
+            "visits": 1.0116
+          },
+          {
+            "id": "views/decisions.py:36:build",
+            "line": "Vistas",
+            "loc": "views/decisions.py:36",
+            "name": "build",
+            "unambiguous": true,
+            "visits": 1.0116
+          },
+          {
+            "id": "views/sequence.py:74:trace",
+            "line": "Vistas",
+            "loc": "views/sequence.py:74",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0096
+          },
+          {
+            "id": "views/atlas.py:217:from_surface",
+            "line": "Vistas",
+            "loc": "views/atlas.py:217",
+            "name": "from_surface",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/blueprint.py:209:report",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:209",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/communities.py:156:describe",
+            "line": "Vistas",
+            "loc": "views/communities.py:156",
+            "name": "describe",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/communities.py:179:contrast",
+            "line": "Vistas",
+            "loc": "views/communities.py:179",
+            "name": "contrast",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/communities.py:266:sweep_k",
+            "line": "Vistas",
+            "loc": "views/communities.py:266",
+            "name": "sweep_k",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/communities.py:306:submodules",
+            "line": "Vistas",
+            "loc": "views/communities.py:306",
+            "name": "submodules",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/communities.py:382:merges",
+            "line": "Vistas",
+            "loc": "views/communities.py:382",
+            "name": "merges",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/communities.py:416:islands",
+            "line": "Vistas",
+            "loc": "views/communities.py:416",
+            "name": "islands",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/consumption.py:128:print_rows",
+            "line": "Vistas",
+            "loc": "views/consumption.py:128",
+            "name": "print_rows",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/consumption.py:98:no_consumer",
+            "line": "Vistas",
+            "loc": "views/consumption.py:98",
+            "name": "no_consumer",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/decisions.py:163:report",
+            "line": "Vistas",
+            "loc": "views/decisions.py:163",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/diff.py:108:compare",
+            "line": "Vistas",
+            "loc": "views/diff.py:108",
+            "name": "compare",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/diff.py:168:verdict",
+            "line": "Vistas",
+            "loc": "views/diff.py:168",
+            "name": "verdict",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/diff.py:38:__init__",
+            "line": "Vistas",
+            "loc": "views/diff.py:38",
+            "name": "__init__",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/diff.py:83:snapshot_of",
+            "line": "Vistas",
+            "loc": "views/diff.py:83",
+            "name": "snapshot_of",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/duplicates.py:30:analyze",
+            "line": "Vistas",
+            "loc": "views/duplicates.py:30",
+            "name": "analyze",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:246:neighbors_by_module",
+            "line": "Vistas",
+            "loc": "views/flow.py:246",
+            "name": "neighbors_by_module",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:281:_internal_parts",
+            "line": "Vistas",
+            "loc": "views/flow.py:281",
+            "name": "_internal_parts",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:292:mermaid_sequence",
+            "line": "Vistas",
+            "loc": "views/flow.py:292",
+            "name": "mermaid_sequence",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:359:mermaid",
+            "line": "Vistas",
+            "loc": "views/flow.py:359",
+            "name": "mermaid",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:416:print_rows",
+            "line": "Vistas",
+            "loc": "views/flow.py:416",
+            "name": "print_rows",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:68:__init__",
+            "line": "Vistas",
+            "loc": "views/flow.py:68",
+            "name": "__init__",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/flow.py:73:__getattr__",
+            "line": "Vistas",
+            "loc": "views/flow.py:73",
+            "name": "__getattr__",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/heatmap.py:147:by_module",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:147",
+            "name": "by_module",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/heatmap.py:169:deletion_risk",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:169",
+            "name": "deletion_risk",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/locks.py:68:verify",
+            "line": "Vistas",
+            "loc": "views/locks.py:68",
+            "name": "verify",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/locks.py:94:propose",
+            "line": "Vistas",
+            "loc": "views/locks.py:94",
+            "name": "propose",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/orient.py:296:print_rows",
+            "line": "Vistas",
+            "loc": "views/orient.py:296",
+            "name": "print_rows",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/route.py:83:report",
+            "line": "Vistas",
+            "loc": "views/route.py:83",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:288:print_rows",
+            "line": "Vistas",
+            "loc": "views/seams.py:288",
+            "name": "print_rows",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:370:print_bridges",
+            "line": "Vistas",
+            "loc": "views/seams.py:370",
+            "name": "print_bridges",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:410:workspace_catalogs",
+            "line": "Vistas",
+            "loc": "views/seams.py:410",
+            "name": "workspace_catalogs",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:430:crossings",
+            "line": "Vistas",
+            "loc": "views/seams.py:430",
+            "name": "crossings",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:470:print_crossings",
+            "line": "Vistas",
+            "loc": "views/seams.py:470",
+            "name": "print_crossings",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:629:scan_mentions",
+            "line": "Vistas",
+            "loc": "views/seams.py:629",
+            "name": "scan_mentions",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:659:reachability",
+            "line": "Vistas",
+            "loc": "views/seams.py:659",
+            "name": "reachability",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/seams.py:701:print_reach",
+            "line": "Vistas",
+            "loc": "views/seams.py:701",
+            "name": "print_reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:108:_collect_ids",
+            "line": "Vistas",
+            "loc": "views/sequence.py:108",
+            "name": "_collect_ids",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:134:report",
+            "line": "Vistas",
+            "loc": "views/sequence.py:134",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:180:mermaid",
+            "line": "Vistas",
+            "loc": "views/sequence.py:180",
+            "name": "mermaid",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:282:reach_all",
+            "line": "Vistas",
+            "loc": "views/sequence.py:282",
+            "name": "reach_all",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:382:report_reach",
+            "line": "Vistas",
+            "loc": "views/sequence.py:382",
+            "name": "report_reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/services.py:101:from_files",
+            "line": "Vistas",
+            "loc": "views/services.py:101",
+            "name": "from_files",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/services.py:115:print_rows",
+            "line": "Vistas",
+            "loc": "views/services.py:115",
+            "name": "print_rows",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/services.py:54:reach",
+            "line": "Vistas",
+            "loc": "views/services.py:54",
+            "name": "reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/views.py:156:combine",
+            "line": "Vistas",
+            "loc": "views/views.py:156",
+            "name": "combine",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/views.py:171:purity",
+            "line": "Vistas",
+            "loc": "views/views.py:171",
+            "name": "purity",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/views.py:189:nmi",
+            "line": "Vistas",
+            "loc": "views/views.py:189",
+            "name": "nmi",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/views.py:43:lexical_view",
+            "line": "Vistas",
+            "loc": "views/views.py:43",
+            "name": "lexical_view",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/views.py:86:evolution_view",
+            "line": "Vistas",
+            "loc": "views/views.py:86",
+            "name": "evolution_view",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/workshop.py:43:combine",
+            "line": "Vistas",
+            "loc": "views/workshop.py:43",
+            "name": "combine",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "graph/weave.py:69:area_of",
+            "line": "Grafo",
+            "loc": "graph/weave.py:69",
+            "name": "area_of",
+            "unambiguous": false,
+            "visits": 0.8879
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.7647
+          },
+          {
+            "id": "graph/weave.py:141:resolve",
+            "line": "Grafo",
+            "loc": "graph/weave.py:141",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.4318
+          },
+          {
+            "id": "render/page.py:495:descend",
+            "line": "Render",
+            "loc": "render/page.py:495",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.4041
+          },
+          {
+            "id": "render/journey.py:50:descend",
+            "line": "Render",
+            "loc": "render/journey.py:50",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.383
+          },
+          {
+            "id": "extraction/core.py:136:descend",
+            "line": "Extracción",
+            "loc": "extraction/core.py:136",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.3608
+          },
+          {
+            "id": "extraction/core.py:751:blocks",
+            "line": "Extracción",
+            "loc": "extraction/core.py:751",
+            "name": "blocks",
+            "unambiguous": true,
+            "visits": 0.3355
+          },
+          {
+            "id": "extraction/core.py:565:file_of",
+            "line": "Extracción",
+            "loc": "extraction/core.py:565",
+            "name": "file_of",
+            "unambiguous": true,
+            "visits": 0.3146
+          },
+          {
+            "id": "extraction/core.py:659:_close",
+            "line": "Extracción",
+            "loc": "extraction/core.py:659",
+            "name": "_close",
+            "unambiguous": false,
+            "visits": 0.3033
+          },
+          {
+            "id": "extraction/bootstrap.py:96:detect",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:96",
+            "name": "detect",
+            "unambiguous": false,
+            "visits": 0.2846
+          },
+          {
+            "id": "extraction/config.py:49:split_surface_target",
+            "line": "Extracción",
+            "loc": "extraction/config.py:49",
+            "name": "split_surface_target",
+            "unambiguous": true,
+            "visits": 0.2352
+          },
+          {
+            "id": "extraction/core.py:49:Symbol",
+            "line": "Extracción",
+            "loc": "extraction/core.py:49",
+            "name": "Symbol",
+            "unambiguous": true,
+            "visits": 0.224
+          },
+          {
+            "id": "extraction/core.py:66:FileFacts",
+            "line": "Extracción",
+            "loc": "extraction/core.py:66",
+            "name": "FileFacts",
+            "unambiguous": false,
+            "visits": 0.2167
+          },
+          {
+            "id": "graph/contracts.py:55:reaches",
+            "line": "Grafo",
+            "loc": "graph/contracts.py:55",
+            "name": "reaches",
+            "unambiguous": true,
+            "visits": 0.1937
+          },
+          {
+            "id": "extraction/bootstrap.py:71:_walk",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:71",
+            "name": "_walk",
+            "unambiguous": false,
+            "visits": 0.1831
+          },
+          {
+            "id": "extraction/ts.py:414:_walk",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:414",
+            "name": "_walk",
+            "unambiguous": false,
+            "visits": 0.1831
+          },
+          {
+            "id": "mcp_server.py:244:weave",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:244",
+            "name": "weave",
+            "unambiguous": true,
+            "visits": 0.1576
+          },
+          {
+            "id": "extraction/config.py:144:excluded_from_duplicates",
+            "line": "Extracción",
+            "loc": "extraction/config.py:144",
+            "name": "excluded_from_duplicates",
+            "unambiguous": false,
+            "visits": 0.1364
+          },
+          {
+            "id": "extraction/core.py:216:_nested_bodies",
+            "line": "Extracción",
+            "loc": "extraction/core.py:216",
+            "name": "_nested_bodies",
+            "unambiguous": true,
+            "visits": 0.1141
+          },
+          {
+            "id": "extraction/core.py:187:Fragment",
+            "line": "Extracción",
+            "loc": "extraction/core.py:187",
+            "name": "Fragment",
+            "unambiguous": true,
+            "visits": 0.1062
+          },
+          {
+            "id": "extraction/core.py:747:skeleton",
+            "line": "Extracción",
+            "loc": "extraction/core.py:747",
+            "name": "skeleton",
+            "unambiguous": false,
+            "visits": 0.1062
+          },
+          {
+            "id": "extraction/ts.py:292:skeleton",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:292",
+            "name": "skeleton",
+            "unambiguous": false,
+            "visits": 0.1062
+          },
+          {
+            "id": "graph/weave.py:81:excluded_from_duplicates",
+            "line": "Grafo",
+            "loc": "graph/weave.py:81",
+            "name": "excluded_from_duplicates",
+            "unambiguous": false,
+            "visits": 0.1062
+          },
+          {
+            "id": "extraction/core.py:698:levels",
+            "line": "Extracción",
+            "loc": "extraction/core.py:698",
+            "name": "levels",
+            "unambiguous": false,
+            "visits": 0.0939
+          },
+          {
+            "id": "graph/weave.py:138:levels",
+            "line": "Grafo",
+            "loc": "graph/weave.py:138",
+            "name": "levels",
+            "unambiguous": false,
+            "visits": 0.0939
+          },
+          {
+            "id": "graph/runtime.py:33:read_rows",
+            "line": "Grafo",
+            "loc": "graph/runtime.py:33",
+            "name": "read_rows",
+            "unambiguous": false,
+            "visits": 0.0911
+          },
+          {
+            "id": "render/figure.py:32:_e",
+            "line": "Render",
+            "loc": "render/figure.py:32",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/journey.py:41:_e",
+            "line": "Render",
+            "loc": "render/journey.py:41",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/page.py:179:_e",
+            "line": "Render",
+            "loc": "render/page.py:179",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "graph/markov.py:42:seam_pairs",
+            "line": "Grafo",
+            "loc": "graph/markov.py:42",
+            "name": "seam_pairs",
+            "unambiguous": true,
+            "visits": 0.0704
+          },
+          {
+            "id": "graph/markov.py:103:expected_visits",
+            "line": "Grafo",
+            "loc": "graph/markov.py:103",
+            "name": "expected_visits",
+            "unambiguous": true,
+            "visits": 0.0614
+          },
+          {
+            "id": "graph/markov.py:53:transitions",
+            "line": "Grafo",
+            "loc": "graph/markov.py:53",
+            "name": "transitions",
+            "unambiguous": true,
+            "visits": 0.0614
+          },
+          {
+            "id": "extraction/config.py:156:root_reason",
+            "line": "Extracción",
+            "loc": "extraction/config.py:156",
+            "name": "root_reason",
+            "unambiguous": false,
+            "visits": 0.0542
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0542
+          },
+          {
+            "id": "extraction/bootstrap.py:158:_detect_py",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:158",
+            "name": "_detect_py",
+            "unambiguous": false,
+            "visits": 0.0509
+          },
+          {
+            "id": "extraction/bootstrap.py:275:_detect_ts",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:275",
+            "name": "_detect_ts",
+            "unambiguous": false,
+            "visits": 0.0509
+          },
+          {
+            "id": "extraction/core.py:724:_fingerprint",
+            "line": "Extracción",
+            "loc": "extraction/core.py:724",
+            "name": "_fingerprint",
+            "unambiguous": true,
+            "visits": 0.0436
+          },
+          {
+            "id": "extraction/core.py:737:_def_of",
+            "line": "Extracción",
+            "loc": "extraction/core.py:737",
+            "name": "_def_of",
+            "unambiguous": true,
+            "visits": 0.0436
+          },
+          {
+            "id": "graph/contracts.py:84:evaluate",
+            "line": "Grafo",
+            "loc": "graph/contracts.py:84",
+            "name": "evaluate",
+            "unambiguous": true,
+            "visits": 0.0395
+          },
+          {
+            "id": "extraction/core.py:685:_alive_fixpoint",
+            "line": "Extracción",
+            "loc": "extraction/core.py:685",
+            "name": "_alive_fixpoint",
+            "unambiguous": false,
+            "visits": 0.0319
+          },
+          {
+            "id": "extraction/core.py:239:_Anonymizer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:239",
+            "name": "_Anonymizer",
+            "unambiguous": true,
+            "visits": 0.0306
+          },
+          {
+            "id": "extraction/bootstrap.py:89:_read",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:89",
+            "name": "_read",
+            "unambiguous": false,
+            "visits": 0.0299
+          },
+          {
+            "id": "graph/blocks.py:31:condense",
+            "line": "Grafo",
+            "loc": "graph/blocks.py:31",
+            "name": "condense",
+            "unambiguous": true,
+            "visits": 0.0287
+          },
+          {
+            "id": "graph/markov.py:135:decisions",
+            "line": "Grafo",
+            "loc": "graph/markov.py:135",
+            "name": "decisions",
+            "unambiguous": true,
+            "visits": 0.0287
+          },
+          {
+            "id": "graph/markov.py:158:forks",
+            "line": "Grafo",
+            "loc": "graph/markov.py:158",
+            "name": "forks",
+            "unambiguous": true,
+            "visits": 0.0287
+          },
+          {
+            "id": "graph/markov.py:197:annotate_with_runtime",
+            "line": "Grafo",
+            "loc": "graph/markov.py:197",
+            "name": "annotate_with_runtime",
+            "unambiguous": true,
+            "visits": 0.0287
+          },
+          {
+            "id": "graph/paths.py:57:paths_to",
+            "line": "Grafo",
+            "loc": "graph/paths.py:57",
+            "name": "paths_to",
+            "unambiguous": true,
+            "visits": 0.0263
+          },
+          {
+            "id": "graph/paths.py:95:discovered_guards",
+            "line": "Grafo",
+            "loc": "graph/paths.py:95",
+            "name": "discovered_guards",
+            "unambiguous": true,
+            "visits": 0.0263
+          },
+          {
+            "id": "extraction/ts.py:319:_shape",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:319",
+            "name": "_shape",
+            "unambiguous": false,
+            "visits": 0.0201
+          },
+          {
+            "id": "extraction/ts.py:92:_declared_name",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:92",
+            "name": "_declared_name",
+            "unambiguous": false,
+            "visits": 0.0201
+          },
+          {
+            "id": "graph/contracts.py:104:verify",
+            "line": "Grafo",
+            "loc": "graph/contracts.py:104",
+            "name": "verify",
+            "unambiguous": false,
+            "visits": 0.0152
+          },
+          {
+            "id": "render/walkthrough.py:58:verify",
+            "line": "Render",
+            "loc": "render/walkthrough.py:58",
+            "name": "verify",
+            "unambiguous": false,
+            "visits": 0.0152
+          },
+          {
+            "id": "graph/paths.py:49:_incoming",
+            "line": "Grafo",
+            "loc": "graph/paths.py:49",
+            "name": "_incoming",
+            "unambiguous": true,
+            "visits": 0.0149
+          },
+          {
+            "id": "graph/index.py:88:build",
+            "line": "Grafo",
+            "loc": "graph/index.py:88",
+            "name": "build",
+            "unambiguous": false,
+            "visits": 0.0116
+          },
+          {
+            "id": "graph/weave.py:173:build",
+            "line": "Grafo",
+            "loc": "graph/weave.py:173",
+            "name": "build",
+            "unambiguous": false,
+            "visits": 0.0116
+          },
+          {
+            "id": "graph/blocks.py:41:cuts",
+            "line": "Grafo",
+            "loc": "graph/blocks.py:41",
+            "name": "cuts",
+            "unambiguous": true,
+            "visits": 0.0115
+          },
+          {
+            "id": "graph/contracts.py:49:callers_of",
+            "line": "Grafo",
+            "loc": "graph/contracts.py:49",
+            "name": "callers_of",
+            "unambiguous": true,
+            "visits": 0.0112
+          }
+        ],
+        "unambiguous": 170,
+        "weighted": true
+      },
+      "report": "\n  SEQUENCE — Vistas\n  1 steps (of 1 before collapsing repetition)\n  starts at views/seams.py:309  (the heaviest of 139 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n",
+      "report_reach": "\n  REACHABLE FROM — Vistas   (139 entry symbol(s))\n  233 symbols · 688 edges · 64% of the project\n  170 of them through UNAMBIGUOUS names (73%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas              139     139   46.4%\n  mcp_server.py         4       2   22.4%\n  Extracción           49      15   21.2%\n  Grafo                33      14    5.2%\n  Selfcheck             1       0    2.7%\n  Render                7       0    2.1%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 14 are below it\n  get                                76.5820  mcp_server.py:234  ~only through a shared name\n  join                               37.0111  views/seams.py:309\n  make_project                       21.9443  extraction/factory.py:16\n  _newest                            21.7317  mcp_server.py:219\n  TSProject                          16.5802  extraction/ts.py:138\n  Project                            16.1657  extraction/core.py:405\n  add                                12.6540  selfcheck/oracle_dump.py:158  ~only through a shared name\n  load                               12.1466  extraction/config.py:234  ~only through a shared name\n  load                               11.0512  graph/index.py:137  ~only through a shared name\n  load                                8.5792  render/walkthrough.py:53  ~only through a shared name\n  add                                 6.8400  extraction/bootstrap.py:236  ~only through a shared name\n  _is_product                         6.4209  views/heatmap.py:48\n  _text                               5.3865  extraction/ts.py:88  ~only through a shared name\n  _text                               5.3865  mcp_server.py:715  ~only through a shared name\n  module_of                           4.6221  extraction/config.py:123  ~only through a shared name\n  _split                              4.1813  graph/weave.py:61  ~only through a shared name\n  module_of                           3.6016  graph/weave.py:65  ~only through a shared name\n  _is_product                         3.4708  views/seams.py:176\n  _nickname                           2.4494  views/flow.py:240\n  by_file                             2.4209  views/heatmap.py:110\n  … and 199 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "trace": {
+        "dst": null,
+        "entry": "Vistas",
+        "of_candidates": 139,
+        "starts_at": "views/seams.py:309",
+        "steps": 1,
+        "steps_before_collapse": 1,
+        "tree": {
+          "id": "views/seams.py:309:join",
+          "loc": "views/seams.py:309",
+          "name": "join",
+          "pruned": 0,
+          "steps": []
+        }
+      }
+    },
+    "views/sequence.py": {
+      "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _step\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: collapse\n  Vistas->>Vistas: signature\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: _count",
+      "reach": {
+        "edges": 440,
+        "entries": 17,
+        "entry": "views/sequence.py",
+        "floor": 0.01,
+        "lines": [
+          {
+            "executed": 0,
+            "line": "Vistas",
+            "share": 0.4441832517856113,
+            "symbols": 67,
+            "unambiguous": 18
+          },
+          {
+            "executed": 0,
+            "line": "mcp_server.py",
+            "share": 0.21781589266543644,
+            "symbols": 4,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Extracción",
+            "share": 0.2161818240904615,
+            "symbols": 43,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Grafo",
+            "share": 0.050238468832197555,
+            "symbols": 28,
+            "unambiguous": 3
+          },
+          {
+            "executed": 0,
+            "line": "Selfcheck",
+            "share": 0.03868558497501168,
+            "symbols": 1,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Render",
+            "share": 0.032894977651281486,
+            "symbols": 6,
+            "unambiguous": 0
+          }
+        ],
+        "not_listed": 81,
+        "of_project": 364,
+        "reachable": 149,
+        "symbols": [
+          {
+            "id": "mcp_server.py:234:get",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:234",
+            "name": "get",
+            "unambiguous": false,
+            "visits": 10.2319
+          },
+          {
+            "id": "views/seams.py:309:join",
+            "line": "Vistas",
+            "loc": "views/seams.py:309",
+            "name": "join",
+            "unambiguous": false,
+            "visits": 5.9515
+          },
+          {
+            "id": "mcp_server.py:219:_newest",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:219",
+            "name": "_newest",
+            "unambiguous": false,
+            "visits": 2.8994
+          },
+          {
+            "id": "extraction/factory.py:16:make_project",
+            "line": "Extracción",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project",
+            "unambiguous": false,
+            "visits": 2.899
+          },
+          {
+            "id": "selfcheck/oracle_dump.py:158:add",
+            "line": "Selfcheck",
+            "loc": "selfcheck/oracle_dump.py:158",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 2.5229
+          },
+          {
+            "id": "views/sequence.py:130:_lane",
+            "line": "Vistas",
+            "loc": "views/sequence.py:130",
+            "name": "_lane",
+            "unambiguous": true,
+            "visits": 2.4169
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 2.1904
+          },
+          {
+            "id": "extraction/core.py:405:Project",
+            "line": "Extracción",
+            "loc": "extraction/core.py:405",
+            "name": "Project",
+            "unambiguous": false,
+            "visits": 2.1356
+          },
+          {
+            "id": "views/sequence.py:213:signature",
+            "line": "Vistas",
+            "loc": "views/sequence.py:213",
+            "name": "signature",
+            "unambiguous": true,
+            "visits": 1.6737
+          },
+          {
+            "id": "extraction/config.py:234:load",
+            "line": "Extracción",
+            "loc": "extraction/config.py:234",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.6023
+          },
+          {
+            "id": "views/sequence.py:209:_id",
+            "line": "Vistas",
+            "loc": "views/sequence.py:209",
+            "name": "_id",
+            "unambiguous": true,
+            "visits": 1.6
+          },
+          {
+            "id": "views/sequence.py:257:_count_leaves",
+            "line": "Vistas",
+            "loc": "views/sequence.py:257",
+            "name": "_count_leaves",
+            "unambiguous": true,
+            "visits": 1.4704
+          },
+          {
+            "id": "graph/index.py:137:load",
+            "line": "Grafo",
+            "loc": "graph/index.py:137",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.4578
+          },
+          {
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 1.3637
+          },
+          {
+            "id": "views/sequence.py:188:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:188",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3442
+          },
+          {
+            "id": "views/sequence.py:157:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:157",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3379
+          },
+          {
+            "id": "extraction/config.py:123:module_of",
+            "line": "Extracción",
+            "loc": "extraction/config.py:123",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.3246
+          },
+          {
+            "id": "views/sequence.py:296:closure",
+            "line": "Vistas",
+            "loc": "views/sequence.py:296",
+            "name": "closure",
+            "unambiguous": true,
+            "visits": 1.2615
+          },
+          {
+            "id": "views/sequence.py:125:_resolver_simple",
+            "line": "Vistas",
+            "loc": "views/sequence.py:125",
+            "name": "_resolver_simple",
+            "unambiguous": true,
+            "visits": 1.2537
+          },
+          {
+            "id": "render/walkthrough.py:53:load",
+            "line": "Render",
+            "loc": "render/walkthrough.py:53",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.1318
+          },
+          {
+            "id": "views/sequence.py:115:_count",
+            "line": "Vistas",
+            "loc": "views/sequence.py:115",
+            "name": "_count",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:219:collapse",
+            "line": "Vistas",
+            "loc": "views/sequence.py:219",
+            "name": "collapse",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:29:_step",
+            "line": "Vistas",
+            "loc": "views/sequence.py:29",
+            "name": "_step",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "extraction/ts.py:88:_text",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:88",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "mcp_server.py:715:_text",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:715",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "graph/weave.py:65:module_of",
+            "line": "Grafo",
+            "loc": "graph/weave.py:65",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.0321
+          },
+          {
+            "id": "views/sequence.py:108:_collect_ids",
+            "line": "Vistas",
+            "loc": "views/sequence.py:108",
+            "name": "_collect_ids",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:134:report",
+            "line": "Vistas",
+            "loc": "views/sequence.py:134",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:180:mermaid",
+            "line": "Vistas",
+            "loc": "views/sequence.py:180",
+            "name": "mermaid",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:282:reach_all",
+            "line": "Vistas",
+            "loc": "views/sequence.py:282",
+            "name": "reach_all",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:382:report_reach",
+            "line": "Vistas",
+            "loc": "views/sequence.py:382",
+            "name": "report_reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:74:trace",
+            "line": "Vistas",
+            "loc": "views/sequence.py:74",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "graph/weave.py:61:_split",
+            "line": "Grafo",
+            "loc": "graph/weave.py:61",
+            "name": "_split",
+            "unambiguous": false,
+            "visits": 0.5998
+          },
+          {
+            "id": "render/page.py:495:descend",
+            "line": "Render",
+            "loc": "render/page.py:495",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.4041
+          },
+          {
+            "id": "render/journey.py:50:descend",
+            "line": "Render",
+            "loc": "render/journey.py:50",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.383
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "extraction/core.py:136:descend",
+            "line": "Extracción",
+            "loc": "extraction/core.py:136",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.3608
+          },
+          {
+            "id": "extraction/config.py:63:Config",
+            "line": "Extracción",
+            "loc": "extraction/config.py:63",
+            "name": "Config",
+            "unambiguous": false,
+            "visits": 0.2495
+          },
+          {
+            "id": "extraction/core.py:197:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:197",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "extraction/core.py:61:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:61",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.1552
+          },
+          {
+            "id": "views/blueprint.py:247:door_candidates",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:247",
+            "name": "door_candidates",
+            "unambiguous": true,
+            "visits": 0.1417
+          },
+          {
+            "id": "extraction/core.py:66:FileFacts",
+            "line": "Extracción",
+            "loc": "extraction/core.py:66",
+            "name": "FileFacts",
+            "unambiguous": false,
+            "visits": 0.1035
+          },
+          {
+            "id": "render/figure.py:32:_e",
+            "line": "Render",
+            "loc": "render/figure.py:32",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/journey.py:41:_e",
+            "line": "Render",
+            "loc": "render/journey.py:41",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/page.py:179:_e",
+            "line": "Render",
+            "loc": "render/page.py:179",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "graph/weave.py:141:resolve",
+            "line": "Grafo",
+            "loc": "graph/weave.py:141",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0705
+          },
+          {
+            "id": "views/orient.py:50:resolve",
+            "line": "Vistas",
+            "loc": "views/orient.py:50",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0647
+          },
+          {
+            "id": "views/heatmap.py:110:by_file",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:110",
+            "name": "by_file",
+            "unambiguous": false,
+            "visits": 0.0402
+          },
+          {
+            "id": "graph/markov.py:103:expected_visits",
+            "line": "Grafo",
+            "loc": "graph/markov.py:103",
+            "name": "expected_visits",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "graph/markov.py:53:transitions",
+            "line": "Grafo",
+            "loc": "graph/markov.py:53",
+            "name": "transitions",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "extraction/config.py:156:root_reason",
+            "line": "Extracción",
+            "loc": "extraction/config.py:156",
+            "name": "root_reason",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "views/orient.py:149:_by_module",
+            "line": "Vistas",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
+            "unambiguous": false,
+            "visits": 0.0232
+          },
+          {
+            "id": "graph/markov.py:42:seam_pairs",
+            "line": "Grafo",
+            "loc": "graph/markov.py:42",
+            "name": "seam_pairs",
+            "unambiguous": true,
+            "visits": 0.0222
+          },
+          {
+            "id": "extraction/config.py:150:is_root_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:150",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "extraction/config.py:153:is_product_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:153",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "views/orient.py:191:_rows",
+            "line": "Vistas",
+            "loc": "views/orient.py:191",
+            "name": "_rows",
+            "unambiguous": false,
+            "visits": 0.015
+          },
+          {
+            "id": "graph/weave.py:73:is_product_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:73",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "graph/weave.py:77:is_root_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:77",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "extraction/config.py:49:split_surface_target",
+            "line": "Extracción",
+            "loc": "extraction/config.py:49",
+            "name": "split_surface_target",
+            "unambiguous": false,
+            "visits": 0.0116
+          },
+          {
+            "id": "views/flow.py:182:trace",
+            "line": "Vistas",
+            "loc": "views/flow.py:182",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          },
+          {
+            "id": "views/route.py:48:trace",
+            "line": "Vistas",
+            "loc": "views/route.py:48",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          }
+        ],
+        "unambiguous": 21,
+        "weighted": true
+      },
+      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _step                              views/sequence.py:29   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   collapse                           views/sequence.py:219   [Vistas]\n     signature                          views/sequence.py:213   [Vistas]\n     _count_leaves                      views/sequence.py:257   [Vistas]\n   _count                             views/sequence.py:115   [Vistas]\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   44.4%\n  mcp_server.py         4       0   21.8%\n  Extracción           43       0   21.6%\n  Grafo                28       3    5.0%\n  Selfcheck             1       0    3.9%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "trace": {
+        "dst": null,
+        "entry": "views/sequence.py",
+        "of_candidates": 17,
+        "starts_at": "views/sequence.py:74",
+        "steps": 8,
+        "steps_before_collapse": 8,
+        "tree": {
+          "id": "views/sequence.py:74:trace",
+          "loc": "views/sequence.py:74",
+          "name": "trace",
+          "pruned": 0,
+          "steps": [
+            {
+              "id": "views/sequence.py:125:_resolver_simple",
+              "line": 78,
+              "loc": "views/sequence.py:125",
+              "name": "_resolver_simple",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "id": "views/sequence.py:29:_step",
+              "line": 94,
+              "loc": "views/sequence.py:29",
+              "name": "_step",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "id": "views/sequence.py:257:_count_leaves",
+              "line": 95,
+              "loc": "views/sequence.py:257",
+              "name": "_count_leaves",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "id": "views/sequence.py:219:collapse",
+              "line": 96,
+              "loc": "views/sequence.py:219",
+              "name": "collapse",
+              "pruned": 0,
+              "steps": [
+                {
+                  "id": "views/sequence.py:213:signature",
+                  "line": 238,
+                  "loc": "views/sequence.py:213",
+                  "name": "signature",
+                  "pruned": 0,
+                  "steps": []
+                },
+                {
+                  "id": "views/sequence.py:257:_count_leaves",
+                  "line": 241,
+                  "loc": "views/sequence.py:257",
+                  "name": "_count_leaves",
+                  "pruned": 0,
+                  "steps": []
+                }
+              ]
+            },
+            {
+              "id": "views/sequence.py:115:_count",
+              "line": 103,
+              "loc": "views/sequence.py:115",
+              "name": "_count",
+              "pruned": 0,
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    "views/sequence.py (dst)": {
+      "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: collapse",
+      "reach": {
+        "edges": 440,
+        "entries": 17,
+        "entry": "views/sequence.py",
+        "floor": 0.01,
+        "lines": [
+          {
+            "executed": 0,
+            "line": "Vistas",
+            "share": 0.4441832517856113,
+            "symbols": 67,
+            "unambiguous": 18
+          },
+          {
+            "executed": 0,
+            "line": "mcp_server.py",
+            "share": 0.21781589266543644,
+            "symbols": 4,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Extracción",
+            "share": 0.2161818240904615,
+            "symbols": 43,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Grafo",
+            "share": 0.050238468832197555,
+            "symbols": 28,
+            "unambiguous": 3
+          },
+          {
+            "executed": 0,
+            "line": "Selfcheck",
+            "share": 0.03868558497501168,
+            "symbols": 1,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Render",
+            "share": 0.032894977651281486,
+            "symbols": 6,
+            "unambiguous": 0
+          }
+        ],
+        "not_listed": 81,
+        "of_project": 364,
+        "reachable": 149,
+        "symbols": [
+          {
+            "id": "mcp_server.py:234:get",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:234",
+            "name": "get",
+            "unambiguous": false,
+            "visits": 10.2319
+          },
+          {
+            "id": "views/seams.py:309:join",
+            "line": "Vistas",
+            "loc": "views/seams.py:309",
+            "name": "join",
+            "unambiguous": false,
+            "visits": 5.9515
+          },
+          {
+            "id": "mcp_server.py:219:_newest",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:219",
+            "name": "_newest",
+            "unambiguous": false,
+            "visits": 2.8994
+          },
+          {
+            "id": "extraction/factory.py:16:make_project",
+            "line": "Extracción",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project",
+            "unambiguous": false,
+            "visits": 2.899
+          },
+          {
+            "id": "selfcheck/oracle_dump.py:158:add",
+            "line": "Selfcheck",
+            "loc": "selfcheck/oracle_dump.py:158",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 2.5229
+          },
+          {
+            "id": "views/sequence.py:130:_lane",
+            "line": "Vistas",
+            "loc": "views/sequence.py:130",
+            "name": "_lane",
+            "unambiguous": true,
+            "visits": 2.4169
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 2.1904
+          },
+          {
+            "id": "extraction/core.py:405:Project",
+            "line": "Extracción",
+            "loc": "extraction/core.py:405",
+            "name": "Project",
+            "unambiguous": false,
+            "visits": 2.1356
+          },
+          {
+            "id": "views/sequence.py:213:signature",
+            "line": "Vistas",
+            "loc": "views/sequence.py:213",
+            "name": "signature",
+            "unambiguous": true,
+            "visits": 1.6737
+          },
+          {
+            "id": "extraction/config.py:234:load",
+            "line": "Extracción",
+            "loc": "extraction/config.py:234",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.6023
+          },
+          {
+            "id": "views/sequence.py:209:_id",
+            "line": "Vistas",
+            "loc": "views/sequence.py:209",
+            "name": "_id",
+            "unambiguous": true,
+            "visits": 1.6
+          },
+          {
+            "id": "views/sequence.py:257:_count_leaves",
+            "line": "Vistas",
+            "loc": "views/sequence.py:257",
+            "name": "_count_leaves",
+            "unambiguous": true,
+            "visits": 1.4704
+          },
+          {
+            "id": "graph/index.py:137:load",
+            "line": "Grafo",
+            "loc": "graph/index.py:137",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.4578
+          },
+          {
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 1.3637
+          },
+          {
+            "id": "views/sequence.py:188:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:188",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3442
+          },
+          {
+            "id": "views/sequence.py:157:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:157",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3379
+          },
+          {
+            "id": "extraction/config.py:123:module_of",
+            "line": "Extracción",
+            "loc": "extraction/config.py:123",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.3246
+          },
+          {
+            "id": "views/sequence.py:296:closure",
+            "line": "Vistas",
+            "loc": "views/sequence.py:296",
+            "name": "closure",
+            "unambiguous": true,
+            "visits": 1.2615
+          },
+          {
+            "id": "views/sequence.py:125:_resolver_simple",
+            "line": "Vistas",
+            "loc": "views/sequence.py:125",
+            "name": "_resolver_simple",
+            "unambiguous": true,
+            "visits": 1.2537
+          },
+          {
+            "id": "render/walkthrough.py:53:load",
+            "line": "Render",
+            "loc": "render/walkthrough.py:53",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.1318
+          },
+          {
+            "id": "views/sequence.py:115:_count",
+            "line": "Vistas",
+            "loc": "views/sequence.py:115",
+            "name": "_count",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:219:collapse",
+            "line": "Vistas",
+            "loc": "views/sequence.py:219",
+            "name": "collapse",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:29:_step",
+            "line": "Vistas",
+            "loc": "views/sequence.py:29",
+            "name": "_step",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "extraction/ts.py:88:_text",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:88",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "mcp_server.py:715:_text",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:715",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "graph/weave.py:65:module_of",
+            "line": "Grafo",
+            "loc": "graph/weave.py:65",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.0321
+          },
+          {
+            "id": "views/sequence.py:108:_collect_ids",
+            "line": "Vistas",
+            "loc": "views/sequence.py:108",
+            "name": "_collect_ids",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:134:report",
+            "line": "Vistas",
+            "loc": "views/sequence.py:134",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:180:mermaid",
+            "line": "Vistas",
+            "loc": "views/sequence.py:180",
+            "name": "mermaid",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:282:reach_all",
+            "line": "Vistas",
+            "loc": "views/sequence.py:282",
+            "name": "reach_all",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:382:report_reach",
+            "line": "Vistas",
+            "loc": "views/sequence.py:382",
+            "name": "report_reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:74:trace",
+            "line": "Vistas",
+            "loc": "views/sequence.py:74",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "graph/weave.py:61:_split",
+            "line": "Grafo",
+            "loc": "graph/weave.py:61",
+            "name": "_split",
+            "unambiguous": false,
+            "visits": 0.5998
+          },
+          {
+            "id": "render/page.py:495:descend",
+            "line": "Render",
+            "loc": "render/page.py:495",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.4041
+          },
+          {
+            "id": "render/journey.py:50:descend",
+            "line": "Render",
+            "loc": "render/journey.py:50",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.383
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "extraction/core.py:136:descend",
+            "line": "Extracción",
+            "loc": "extraction/core.py:136",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.3608
+          },
+          {
+            "id": "extraction/config.py:63:Config",
+            "line": "Extracción",
+            "loc": "extraction/config.py:63",
+            "name": "Config",
+            "unambiguous": false,
+            "visits": 0.2495
+          },
+          {
+            "id": "extraction/core.py:197:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:197",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "extraction/core.py:61:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:61",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.1552
+          },
+          {
+            "id": "views/blueprint.py:247:door_candidates",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:247",
+            "name": "door_candidates",
+            "unambiguous": true,
+            "visits": 0.1417
+          },
+          {
+            "id": "extraction/core.py:66:FileFacts",
+            "line": "Extracción",
+            "loc": "extraction/core.py:66",
+            "name": "FileFacts",
+            "unambiguous": false,
+            "visits": 0.1035
+          },
+          {
+            "id": "render/figure.py:32:_e",
+            "line": "Render",
+            "loc": "render/figure.py:32",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/journey.py:41:_e",
+            "line": "Render",
+            "loc": "render/journey.py:41",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/page.py:179:_e",
+            "line": "Render",
+            "loc": "render/page.py:179",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "graph/weave.py:141:resolve",
+            "line": "Grafo",
+            "loc": "graph/weave.py:141",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0705
+          },
+          {
+            "id": "views/orient.py:50:resolve",
+            "line": "Vistas",
+            "loc": "views/orient.py:50",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0647
+          },
+          {
+            "id": "views/heatmap.py:110:by_file",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:110",
+            "name": "by_file",
+            "unambiguous": false,
+            "visits": 0.0402
+          },
+          {
+            "id": "graph/markov.py:103:expected_visits",
+            "line": "Grafo",
+            "loc": "graph/markov.py:103",
+            "name": "expected_visits",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "graph/markov.py:53:transitions",
+            "line": "Grafo",
+            "loc": "graph/markov.py:53",
+            "name": "transitions",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "extraction/config.py:156:root_reason",
+            "line": "Extracción",
+            "loc": "extraction/config.py:156",
+            "name": "root_reason",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "views/orient.py:149:_by_module",
+            "line": "Vistas",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
+            "unambiguous": false,
+            "visits": 0.0232
+          },
+          {
+            "id": "graph/markov.py:42:seam_pairs",
+            "line": "Grafo",
+            "loc": "graph/markov.py:42",
+            "name": "seam_pairs",
+            "unambiguous": true,
+            "visits": 0.0222
+          },
+          {
+            "id": "extraction/config.py:150:is_root_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:150",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "extraction/config.py:153:is_product_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:153",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "views/orient.py:191:_rows",
+            "line": "Vistas",
+            "loc": "views/orient.py:191",
+            "name": "_rows",
+            "unambiguous": false,
+            "visits": 0.015
+          },
+          {
+            "id": "graph/weave.py:73:is_product_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:73",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "graph/weave.py:77:is_root_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:77",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "extraction/config.py:49:split_surface_target",
+            "line": "Extracción",
+            "loc": "extraction/config.py:49",
+            "name": "split_surface_target",
+            "unambiguous": false,
+            "visits": 0.0116
+          },
+          {
+            "id": "views/flow.py:182:trace",
+            "line": "Vistas",
+            "loc": "views/flow.py:182",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          },
+          {
+            "id": "views/route.py:48:trace",
+            "line": "Vistas",
+            "loc": "views/route.py:48",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          }
+        ],
+        "unambiguous": 21,
+        "weighted": true
+      },
+      "report": "\n  SEQUENCE — views/sequence.py\n  2 steps (of 2 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   collapse                           views/sequence.py:219   [Vistas]\n     (2 calls from collapse that do not llevan al target_node)\n   (4 calls from trace that do not llevan al target_node)\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   44.4%\n  mcp_server.py         4       0   21.8%\n  Extracción           43       0   21.6%\n  Grafo                28       3    5.0%\n  Selfcheck             1       0    3.9%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "trace": {
+        "dst": "views/sequence.py:collapse",
+        "en_algun_camino": 2,
+        "entry": "views/sequence.py",
+        "of_candidates": 17,
+        "starts_at": "views/sequence.py:74",
+        "steps": 2,
+        "steps_before_collapse": 2,
+        "tree": {
+          "id": "views/sequence.py:74:trace",
+          "loc": "views/sequence.py:74",
+          "name": "trace",
+          "off_path": 4,
+          "pruned": 0,
+          "steps": [
+            {
+              "id": "views/sequence.py:219:collapse",
+              "line": 96,
+              "loc": "views/sequence.py:219",
+              "name": "collapse",
+              "off_path": 2,
+              "pruned": 0,
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    "views/sequence.py (obs)": {
+      "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _step\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: collapse\n  Vistas->>Vistas: signature\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: _count",
+      "reach": {
+        "edges": 440,
+        "entries": 17,
+        "entry": "views/sequence.py",
+        "executed": 17,
+        "floor": 0.01,
+        "lines": [
+          {
+            "executed": 17,
+            "line": "Vistas",
+            "share": 0.4441832517856113,
+            "symbols": 67,
+            "unambiguous": 18
+          },
+          {
+            "executed": 0,
+            "line": "mcp_server.py",
+            "share": 0.21781589266543644,
+            "symbols": 4,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Extracción",
+            "share": 0.2161818240904615,
+            "symbols": 43,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Grafo",
+            "share": 0.050238468832197555,
+            "symbols": 28,
+            "unambiguous": 3
+          },
+          {
+            "executed": 0,
+            "line": "Selfcheck",
+            "share": 0.03868558497501168,
+            "symbols": 1,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Render",
+            "share": 0.032894977651281486,
+            "symbols": 6,
+            "unambiguous": 0
+          }
+        ],
+        "not_listed": 81,
+        "of_project": 364,
+        "reachable": 149,
+        "symbols": [
+          {
+            "id": "mcp_server.py:234:get",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:234",
+            "name": "get",
+            "unambiguous": false,
+            "visits": 10.2319
+          },
+          {
+            "id": "views/seams.py:309:join",
+            "line": "Vistas",
+            "loc": "views/seams.py:309",
+            "name": "join",
+            "unambiguous": false,
+            "visits": 5.9515
+          },
+          {
+            "id": "mcp_server.py:219:_newest",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:219",
+            "name": "_newest",
+            "unambiguous": false,
+            "visits": 2.8994
+          },
+          {
+            "id": "extraction/factory.py:16:make_project",
+            "line": "Extracción",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project",
+            "unambiguous": false,
+            "visits": 2.899
+          },
+          {
+            "id": "selfcheck/oracle_dump.py:158:add",
+            "line": "Selfcheck",
+            "loc": "selfcheck/oracle_dump.py:158",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 2.5229
+          },
+          {
+            "id": "views/sequence.py:130:_lane",
+            "line": "Vistas",
+            "loc": "views/sequence.py:130",
+            "name": "_lane",
+            "unambiguous": true,
+            "visits": 2.4169
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 2.1904
+          },
+          {
+            "id": "extraction/core.py:405:Project",
+            "line": "Extracción",
+            "loc": "extraction/core.py:405",
+            "name": "Project",
+            "unambiguous": false,
+            "visits": 2.1356
+          },
+          {
+            "id": "views/sequence.py:213:signature",
+            "line": "Vistas",
+            "loc": "views/sequence.py:213",
+            "name": "signature",
+            "unambiguous": true,
+            "visits": 1.6737
+          },
+          {
+            "id": "extraction/config.py:234:load",
+            "line": "Extracción",
+            "loc": "extraction/config.py:234",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.6023
+          },
+          {
+            "id": "views/sequence.py:209:_id",
+            "line": "Vistas",
+            "loc": "views/sequence.py:209",
+            "name": "_id",
+            "unambiguous": true,
+            "visits": 1.6
+          },
+          {
+            "id": "views/sequence.py:257:_count_leaves",
+            "line": "Vistas",
+            "loc": "views/sequence.py:257",
+            "name": "_count_leaves",
+            "unambiguous": true,
+            "visits": 1.4704
+          },
+          {
+            "id": "graph/index.py:137:load",
+            "line": "Grafo",
+            "loc": "graph/index.py:137",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.4578
+          },
+          {
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 1.3637
+          },
+          {
+            "id": "views/sequence.py:188:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:188",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3442
+          },
+          {
+            "id": "views/sequence.py:157:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:157",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3379
+          },
+          {
+            "id": "extraction/config.py:123:module_of",
+            "line": "Extracción",
+            "loc": "extraction/config.py:123",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.3246
+          },
+          {
+            "id": "views/sequence.py:296:closure",
+            "line": "Vistas",
+            "loc": "views/sequence.py:296",
+            "name": "closure",
+            "unambiguous": true,
+            "visits": 1.2615
+          },
+          {
+            "id": "views/sequence.py:125:_resolver_simple",
+            "line": "Vistas",
+            "loc": "views/sequence.py:125",
+            "name": "_resolver_simple",
+            "unambiguous": true,
+            "visits": 1.2537
+          },
+          {
+            "id": "render/walkthrough.py:53:load",
+            "line": "Render",
+            "loc": "render/walkthrough.py:53",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.1318
+          },
+          {
+            "id": "views/sequence.py:115:_count",
+            "line": "Vistas",
+            "loc": "views/sequence.py:115",
+            "name": "_count",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:219:collapse",
+            "line": "Vistas",
+            "loc": "views/sequence.py:219",
+            "name": "collapse",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:29:_step",
+            "line": "Vistas",
+            "loc": "views/sequence.py:29",
+            "name": "_step",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "extraction/ts.py:88:_text",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:88",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "mcp_server.py:715:_text",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:715",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "graph/weave.py:65:module_of",
+            "line": "Grafo",
+            "loc": "graph/weave.py:65",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.0321
+          },
+          {
+            "id": "views/sequence.py:108:_collect_ids",
+            "line": "Vistas",
+            "loc": "views/sequence.py:108",
+            "name": "_collect_ids",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:134:report",
+            "line": "Vistas",
+            "loc": "views/sequence.py:134",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:180:mermaid",
+            "line": "Vistas",
+            "loc": "views/sequence.py:180",
+            "name": "mermaid",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:282:reach_all",
+            "line": "Vistas",
+            "loc": "views/sequence.py:282",
+            "name": "reach_all",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:382:report_reach",
+            "line": "Vistas",
+            "loc": "views/sequence.py:382",
+            "name": "report_reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:74:trace",
+            "line": "Vistas",
+            "loc": "views/sequence.py:74",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "graph/weave.py:61:_split",
+            "line": "Grafo",
+            "loc": "graph/weave.py:61",
+            "name": "_split",
+            "unambiguous": false,
+            "visits": 0.5998
+          },
+          {
+            "id": "render/page.py:495:descend",
+            "line": "Render",
+            "loc": "render/page.py:495",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.4041
+          },
+          {
+            "id": "render/journey.py:50:descend",
+            "line": "Render",
+            "loc": "render/journey.py:50",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.383
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "extraction/core.py:136:descend",
+            "line": "Extracción",
+            "loc": "extraction/core.py:136",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.3608
+          },
+          {
+            "id": "extraction/config.py:63:Config",
+            "line": "Extracción",
+            "loc": "extraction/config.py:63",
+            "name": "Config",
+            "unambiguous": false,
+            "visits": 0.2495
+          },
+          {
+            "id": "extraction/core.py:197:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:197",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "extraction/core.py:61:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:61",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.1552
+          },
+          {
+            "id": "views/blueprint.py:247:door_candidates",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:247",
+            "name": "door_candidates",
+            "unambiguous": true,
+            "visits": 0.1417
+          },
+          {
+            "id": "extraction/core.py:66:FileFacts",
+            "line": "Extracción",
+            "loc": "extraction/core.py:66",
+            "name": "FileFacts",
+            "unambiguous": false,
+            "visits": 0.1035
+          },
+          {
+            "id": "render/figure.py:32:_e",
+            "line": "Render",
+            "loc": "render/figure.py:32",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/journey.py:41:_e",
+            "line": "Render",
+            "loc": "render/journey.py:41",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/page.py:179:_e",
+            "line": "Render",
+            "loc": "render/page.py:179",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "graph/weave.py:141:resolve",
+            "line": "Grafo",
+            "loc": "graph/weave.py:141",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0705
+          },
+          {
+            "id": "views/orient.py:50:resolve",
+            "line": "Vistas",
+            "loc": "views/orient.py:50",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0647
+          },
+          {
+            "id": "views/heatmap.py:110:by_file",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:110",
+            "name": "by_file",
+            "unambiguous": false,
+            "visits": 0.0402
+          },
+          {
+            "id": "graph/markov.py:103:expected_visits",
+            "line": "Grafo",
+            "loc": "graph/markov.py:103",
+            "name": "expected_visits",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "graph/markov.py:53:transitions",
+            "line": "Grafo",
+            "loc": "graph/markov.py:53",
+            "name": "transitions",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "extraction/config.py:156:root_reason",
+            "line": "Extracción",
+            "loc": "extraction/config.py:156",
+            "name": "root_reason",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "views/orient.py:149:_by_module",
+            "line": "Vistas",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
+            "unambiguous": false,
+            "visits": 0.0232
+          },
+          {
+            "id": "graph/markov.py:42:seam_pairs",
+            "line": "Grafo",
+            "loc": "graph/markov.py:42",
+            "name": "seam_pairs",
+            "unambiguous": true,
+            "visits": 0.0222
+          },
+          {
+            "id": "extraction/config.py:150:is_root_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:150",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "extraction/config.py:153:is_product_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:153",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "views/orient.py:191:_rows",
+            "line": "Vistas",
+            "loc": "views/orient.py:191",
+            "name": "_rows",
+            "unambiguous": false,
+            "visits": 0.015
+          },
+          {
+            "id": "graph/weave.py:73:is_product_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:73",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "graph/weave.py:77:is_root_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:77",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "extraction/config.py:49:split_surface_target",
+            "line": "Extracción",
+            "loc": "extraction/config.py:49",
+            "name": "split_surface_target",
+            "unambiguous": false,
+            "visits": 0.0116
+          },
+          {
+            "id": "views/flow.py:182:trace",
+            "line": "Vistas",
+            "loc": "views/flow.py:182",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          },
+          {
+            "id": "views/route.py:48:trace",
+            "line": "Vistas",
+            "loc": "views/route.py:48",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          }
+        ],
+        "unambiguous": 21,
+        "weighted": true
+      },
+      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   ✓ _resolver_simple                   views/sequence.py:125   [Vistas]\n   ✓ _step                              views/sequence.py:29   [Vistas]\n   ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ collapse                           views/sequence.py:219   [Vistas]\n     ✓ signature                          views/sequence.py:213   [Vistas]\n     ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ _count                             views/sequence.py:115   [Vistas]\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share  executed\n  ---------------------------------------\n  Vistas               67      18   44.4%        17\n  mcp_server.py         4       0   21.8%         0\n  Extracción           43       0   21.6%         0\n  Grafo                28       3    5.0%         0\n  Selfcheck             1       0    3.9%         0\n  Render                6       0    3.3%         0\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n  17 of them were seen executing — that CONFIRMS, it never rules out.\n",
+      "trace": {
+        "dst": null,
+        "entry": "views/sequence.py",
+        "of_candidates": 17,
+        "runtime": {
+          "observados_en_el_relato": [
+            8,
+            8
+          ],
+          "regla": "confirma, no descarta"
+        },
+        "starts_at": "views/sequence.py:74",
+        "steps": 8,
+        "steps_before_collapse": 8,
+        "tree": {
+          "ejecutado": true,
+          "id": "views/sequence.py:74:trace",
+          "loc": "views/sequence.py:74",
+          "name": "trace",
+          "pruned": 0,
+          "steps": [
+            {
+              "ejecutado": true,
+              "id": "views/sequence.py:125:_resolver_simple",
+              "line": 78,
+              "loc": "views/sequence.py:125",
+              "name": "_resolver_simple",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "ejecutado": true,
+              "id": "views/sequence.py:29:_step",
+              "line": 94,
+              "loc": "views/sequence.py:29",
+              "name": "_step",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "ejecutado": true,
+              "id": "views/sequence.py:257:_count_leaves",
+              "line": 95,
+              "loc": "views/sequence.py:257",
+              "name": "_count_leaves",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "ejecutado": true,
+              "id": "views/sequence.py:219:collapse",
+              "line": 96,
+              "loc": "views/sequence.py:219",
+              "name": "collapse",
+              "pruned": 0,
+              "steps": [
+                {
+                  "ejecutado": true,
+                  "id": "views/sequence.py:213:signature",
+                  "line": 238,
+                  "loc": "views/sequence.py:213",
+                  "name": "signature",
+                  "pruned": 0,
+                  "steps": []
+                },
+                {
+                  "ejecutado": true,
+                  "id": "views/sequence.py:257:_count_leaves",
+                  "line": 241,
+                  "loc": "views/sequence.py:257",
+                  "name": "_count_leaves",
+                  "pruned": 0,
+                  "steps": []
+                }
+              ]
+            },
+            {
+              "ejecutado": true,
+              "id": "views/sequence.py:115:_count",
+              "line": 103,
+              "loc": "views/sequence.py:115",
+              "name": "_count",
+              "pruned": 0,
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    "views/sequence.py (top=2)": {
+      "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _count_leaves",
+      "reach": {
+        "edges": 440,
+        "entries": 17,
+        "entry": "views/sequence.py",
+        "floor": 0.01,
+        "lines": [
+          {
+            "executed": 0,
+            "line": "Vistas",
+            "share": 0.4441832517856113,
+            "symbols": 67,
+            "unambiguous": 18
+          },
+          {
+            "executed": 0,
+            "line": "mcp_server.py",
+            "share": 0.21781589266543644,
+            "symbols": 4,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Extracción",
+            "share": 0.2161818240904615,
+            "symbols": 43,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Grafo",
+            "share": 0.050238468832197555,
+            "symbols": 28,
+            "unambiguous": 3
+          },
+          {
+            "executed": 0,
+            "line": "Selfcheck",
+            "share": 0.03868558497501168,
+            "symbols": 1,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
+            "line": "Render",
+            "share": 0.032894977651281486,
+            "symbols": 6,
+            "unambiguous": 0
+          }
+        ],
+        "not_listed": 81,
+        "of_project": 364,
+        "reachable": 149,
+        "symbols": [
+          {
+            "id": "mcp_server.py:234:get",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:234",
+            "name": "get",
+            "unambiguous": false,
+            "visits": 10.2319
+          },
+          {
+            "id": "views/seams.py:309:join",
+            "line": "Vistas",
+            "loc": "views/seams.py:309",
+            "name": "join",
+            "unambiguous": false,
+            "visits": 5.9515
+          },
+          {
+            "id": "mcp_server.py:219:_newest",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:219",
+            "name": "_newest",
+            "unambiguous": false,
+            "visits": 2.8994
+          },
+          {
+            "id": "extraction/factory.py:16:make_project",
+            "line": "Extracción",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project",
+            "unambiguous": false,
+            "visits": 2.899
+          },
+          {
+            "id": "selfcheck/oracle_dump.py:158:add",
+            "line": "Selfcheck",
+            "loc": "selfcheck/oracle_dump.py:158",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 2.5229
+          },
+          {
+            "id": "views/sequence.py:130:_lane",
+            "line": "Vistas",
+            "loc": "views/sequence.py:130",
+            "name": "_lane",
+            "unambiguous": true,
+            "visits": 2.4169
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 2.1904
+          },
+          {
+            "id": "extraction/core.py:405:Project",
+            "line": "Extracción",
+            "loc": "extraction/core.py:405",
+            "name": "Project",
+            "unambiguous": false,
+            "visits": 2.1356
+          },
+          {
+            "id": "views/sequence.py:213:signature",
+            "line": "Vistas",
+            "loc": "views/sequence.py:213",
+            "name": "signature",
+            "unambiguous": true,
+            "visits": 1.6737
+          },
+          {
+            "id": "extraction/config.py:234:load",
+            "line": "Extracción",
+            "loc": "extraction/config.py:234",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.6023
+          },
+          {
+            "id": "views/sequence.py:209:_id",
+            "line": "Vistas",
+            "loc": "views/sequence.py:209",
+            "name": "_id",
+            "unambiguous": true,
+            "visits": 1.6
+          },
+          {
+            "id": "views/sequence.py:257:_count_leaves",
+            "line": "Vistas",
+            "loc": "views/sequence.py:257",
+            "name": "_count_leaves",
+            "unambiguous": true,
+            "visits": 1.4704
+          },
+          {
+            "id": "graph/index.py:137:load",
+            "line": "Grafo",
+            "loc": "graph/index.py:137",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.4578
+          },
+          {
+            "id": "extraction/bootstrap.py:236:add",
+            "line": "Extracción",
+            "loc": "extraction/bootstrap.py:236",
+            "name": "add",
+            "unambiguous": false,
+            "visits": 1.3637
+          },
+          {
+            "id": "views/sequence.py:188:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:188",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3442
+          },
+          {
+            "id": "views/sequence.py:157:descend",
+            "line": "Vistas",
+            "loc": "views/sequence.py:157",
+            "name": "descend",
+            "unambiguous": true,
+            "visits": 1.3379
+          },
+          {
+            "id": "extraction/config.py:123:module_of",
+            "line": "Extracción",
+            "loc": "extraction/config.py:123",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.3246
+          },
+          {
+            "id": "views/sequence.py:296:closure",
+            "line": "Vistas",
+            "loc": "views/sequence.py:296",
+            "name": "closure",
+            "unambiguous": true,
+            "visits": 1.2615
+          },
+          {
+            "id": "views/sequence.py:125:_resolver_simple",
+            "line": "Vistas",
+            "loc": "views/sequence.py:125",
+            "name": "_resolver_simple",
+            "unambiguous": true,
+            "visits": 1.2537
+          },
+          {
+            "id": "render/walkthrough.py:53:load",
+            "line": "Render",
+            "loc": "render/walkthrough.py:53",
+            "name": "load",
+            "unambiguous": false,
+            "visits": 1.1318
+          },
+          {
+            "id": "views/sequence.py:115:_count",
+            "line": "Vistas",
+            "loc": "views/sequence.py:115",
+            "name": "_count",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:219:collapse",
+            "line": "Vistas",
+            "loc": "views/sequence.py:219",
+            "name": "collapse",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "views/sequence.py:29:_step",
+            "line": "Vistas",
+            "loc": "views/sequence.py:29",
+            "name": "_step",
+            "unambiguous": true,
+            "visits": 1.1229
+          },
+          {
+            "id": "extraction/ts.py:88:_text",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:88",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "mcp_server.py:715:_text",
+            "line": "mcp_server.py",
+            "loc": "mcp_server.py:715",
+            "name": "_text",
+            "unambiguous": false,
+            "visits": 1.0722
+          },
+          {
+            "id": "graph/weave.py:65:module_of",
+            "line": "Grafo",
+            "loc": "graph/weave.py:65",
+            "name": "module_of",
+            "unambiguous": false,
+            "visits": 1.0321
+          },
+          {
+            "id": "views/sequence.py:108:_collect_ids",
+            "line": "Vistas",
+            "loc": "views/sequence.py:108",
+            "name": "_collect_ids",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:134:report",
+            "line": "Vistas",
+            "loc": "views/sequence.py:134",
+            "name": "report",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:180:mermaid",
+            "line": "Vistas",
+            "loc": "views/sequence.py:180",
+            "name": "mermaid",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:282:reach_all",
+            "line": "Vistas",
+            "loc": "views/sequence.py:282",
+            "name": "reach_all",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:382:report_reach",
+            "line": "Vistas",
+            "loc": "views/sequence.py:382",
+            "name": "report_reach",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "views/sequence.py:74:trace",
+            "line": "Vistas",
+            "loc": "views/sequence.py:74",
+            "name": "trace",
+            "unambiguous": true,
+            "visits": 1.0
+          },
+          {
+            "id": "graph/weave.py:61:_split",
+            "line": "Grafo",
+            "loc": "graph/weave.py:61",
+            "name": "_split",
+            "unambiguous": false,
+            "visits": 0.5998
+          },
+          {
+            "id": "render/page.py:495:descend",
+            "line": "Render",
+            "loc": "render/page.py:495",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.4041
+          },
+          {
+            "id": "render/journey.py:50:descend",
+            "line": "Render",
+            "loc": "render/journey.py:50",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.383
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.3652
+          },
+          {
+            "id": "extraction/core.py:136:descend",
+            "line": "Extracción",
+            "loc": "extraction/core.py:136",
+            "name": "descend",
+            "unambiguous": false,
+            "visits": 0.3608
+          },
+          {
+            "id": "extraction/config.py:63:Config",
+            "line": "Extracción",
+            "loc": "extraction/config.py:63",
+            "name": "Config",
+            "unambiguous": false,
+            "visits": 0.2495
+          },
+          {
+            "id": "extraction/core.py:197:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:197",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "extraction/core.py:61:loc",
+            "line": "Extracción",
+            "loc": "extraction/core.py:61",
+            "name": "loc",
+            "unambiguous": false,
+            "visits": 0.1621
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.1552
+          },
+          {
+            "id": "views/blueprint.py:247:door_candidates",
+            "line": "Vistas",
+            "loc": "views/blueprint.py:247",
+            "name": "door_candidates",
+            "unambiguous": true,
+            "visits": 0.1417
+          },
+          {
+            "id": "extraction/core.py:66:FileFacts",
+            "line": "Extracción",
+            "loc": "extraction/core.py:66",
+            "name": "FileFacts",
+            "unambiguous": false,
+            "visits": 0.1035
+          },
+          {
+            "id": "render/figure.py:32:_e",
+            "line": "Render",
+            "loc": "render/figure.py:32",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/journey.py:41:_e",
+            "line": "Render",
+            "loc": "render/journey.py:41",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "render/page.py:179:_e",
+            "line": "Render",
+            "loc": "render/page.py:179",
+            "name": "_e",
+            "unambiguous": false,
+            "visits": 0.0755
+          },
+          {
+            "id": "graph/weave.py:141:resolve",
+            "line": "Grafo",
+            "loc": "graph/weave.py:141",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0705
+          },
+          {
+            "id": "views/orient.py:50:resolve",
+            "line": "Vistas",
+            "loc": "views/orient.py:50",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.0647
+          },
+          {
+            "id": "views/heatmap.py:110:by_file",
+            "line": "Vistas",
+            "loc": "views/heatmap.py:110",
+            "name": "by_file",
+            "unambiguous": false,
+            "visits": 0.0402
+          },
+          {
+            "id": "graph/markov.py:103:expected_visits",
+            "line": "Grafo",
+            "loc": "graph/markov.py:103",
+            "name": "expected_visits",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "graph/markov.py:53:transitions",
+            "line": "Grafo",
+            "loc": "graph/markov.py:53",
+            "name": "transitions",
+            "unambiguous": true,
+            "visits": 0.0327
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0264
+          },
+          {
+            "id": "extraction/config.py:156:root_reason",
+            "line": "Extracción",
+            "loc": "extraction/config.py:156",
+            "name": "root_reason",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0259
+          },
+          {
+            "id": "views/orient.py:149:_by_module",
+            "line": "Vistas",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
+            "unambiguous": false,
+            "visits": 0.0232
+          },
+          {
+            "id": "graph/markov.py:42:seam_pairs",
+            "line": "Grafo",
+            "loc": "graph/markov.py:42",
+            "name": "seam_pairs",
+            "unambiguous": true,
+            "visits": 0.0222
+          },
+          {
+            "id": "extraction/config.py:150:is_root_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:150",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "extraction/config.py:153:is_product_dir",
+            "line": "Extracción",
+            "loc": "extraction/config.py:153",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0169
+          },
+          {
+            "id": "views/orient.py:191:_rows",
+            "line": "Vistas",
+            "loc": "views/orient.py:191",
+            "name": "_rows",
+            "unambiguous": false,
+            "visits": 0.015
+          },
+          {
+            "id": "graph/weave.py:73:is_product_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:73",
+            "name": "is_product_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "graph/weave.py:77:is_root_dir",
+            "line": "Grafo",
+            "loc": "graph/weave.py:77",
+            "name": "is_root_dir",
+            "unambiguous": false,
+            "visits": 0.0132
+          },
+          {
+            "id": "extraction/config.py:49:split_surface_target",
+            "line": "Extracción",
+            "loc": "extraction/config.py:49",
+            "name": "split_surface_target",
+            "unambiguous": false,
+            "visits": 0.0116
+          },
+          {
+            "id": "views/flow.py:182:trace",
+            "line": "Vistas",
+            "loc": "views/flow.py:182",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          },
+          {
+            "id": "views/route.py:48:trace",
+            "line": "Vistas",
+            "loc": "views/route.py:48",
+            "name": "trace",
+            "unambiguous": false,
+            "visits": 0.0102
+          }
+        ],
+        "unambiguous": 21,
+        "weighted": true
+      },
+      "report": "\n  SEQUENCE — views/sequence.py\n  3 steps (of 3 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   … 3 more calls from trace, not expanded (it descends through the heaviest)\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   44.4%\n  mcp_server.py         4       0   21.8%\n  Extracción           43       0   21.6%\n  Grafo                28       3    5.0%\n  Selfcheck             1       0    3.9%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "trace": {
+        "dst": null,
+        "entry": "views/sequence.py",
+        "of_candidates": 17,
+        "starts_at": "views/sequence.py:74",
+        "steps": 3,
+        "steps_before_collapse": 3,
+        "tree": {
+          "id": "views/sequence.py:74:trace",
+          "loc": "views/sequence.py:74",
+          "name": "trace",
+          "pruned": 3,
+          "steps": [
+            {
+              "id": "views/sequence.py:125:_resolver_simple",
+              "line": 78,
+              "loc": "views/sequence.py:125",
+              "name": "_resolver_simple",
+              "pruned": 0,
+              "steps": []
+            },
+            {
+              "id": "views/sequence.py:257:_count_leaves",
+              "line": 95,
+              "loc": "views/sequence.py:257",
+              "name": "_count_leaves",
+              "pruned": 0,
+              "steps": []
+            }
+          ]
+        }
+      }
+    }
+  }
+}

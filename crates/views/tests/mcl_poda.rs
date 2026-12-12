@@ -9,7 +9,10 @@
 //! 1e-5 is the unpruned baseline threshold, so the only delta is the
 //! top-k cap per column. `None` (default) is byte-for-byte the
 //! T-RUST-05G behaviour. (Delivery graph had 306 nodes with the boundary
-//! at 95/100; main's growth moved it to 102/103.)
+//! at 95/100; main's growth moved it to 102/103. T-RUST-03C recalibrated
+//! on the frozen corpus graph, 379 symbols: top_k ≤149 differ, 150
+//! preserves — 149/150/155/200 verified — because the corpus grew and the
+//! max column degree moved with it.)
 
 use mcview_views::communities::{
     adjacency, cluster, cluster_with, mcl_on, mcl_on_run, mcl_on_with, mcl_on_with_poda,
@@ -22,7 +25,7 @@ use std::path::PathBuf;
 
 /// Measured configuration: declared here, in the example, and in the report.
 pub const UMBRAL_PODA: f64 = 1e-5;
-pub const TOP_K_PODA: usize = 103;
+pub const TOP_K_PODA: usize = 150;
 
 /// Destructive probe: measured to break group identity on the repo graph,
 /// so the identity test below is not vacuous (if pruning ever became a

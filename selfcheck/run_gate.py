@@ -40,13 +40,44 @@ def _runs() -> list[tuple[str, list[str]]]:
 
 
 def _oracle_dump_code() -> int:
-    """Regenerate the Python oracle twice into temp dirs — PYTHONHASHSEED 0 and
-    12345, the seeds `check_determinism.py` uses — and compare every generated
-    file byte for byte against the versioned goldens and against each other.
-    Files the dump does not generate in this environment (the TS pair without
-    `tree_sitter`) are not compared; where the parser runs they are generated
-    and compared like the rest."""
-    golden = os.path.join(ROOT, "crates", "facts", "tests", "golden")
+    """Regenera el oráculo Python dos veces en temp dirs — PYTHONHASHSEED 0 y
+    12345, las semillas que usa `check_determinism.py` — y compara cada
+    golden versionado bajo `crates/*/tests/golden/` byte a byte contra lo
+    regenerado y entre corridas.
+
+    Cubre el árbol completo salvo los inputs que no se regeneran (el
+    fixture sintético de seams: fuentes versionadas, no un golden) y los
+    deltas declarados (el par TS y el par de seams sin `tree_sitter` en el
+    intérprete que corre el gate: se generan donde el parser corre, en vez
+    de inventar el export). Sin rutas absolutas versionadas: el repo raíz
+    no puede aparecer en ningún golden."""
+    golden_roots = [
+        os.path.join(ROOT, "crates", "facts", "tests", "golden"),
+        os.path.join(ROOT, "crates", "graph", "tests", "golden"),
+        os.path.join(ROOT, "crates", "views", "tests", "golden"),
+    ]
+    # Inputs versionados que el oráculo no genera (fuentes del caso
+    # sintético de seams bajo `synthetic/`, no goldens; la barra final
+    # importa: `synthetic.json` SÍ es un golden y se compara).
+    INPUTS = ("crates/views/tests/golden/seams/synthetic/",)
+    # Deltas declarados: pares que el dump omite sin su dependencia
+    # opcional; donde el parser corre se generan y comparan como el resto.
+    DELTA_OK = {
+        "crates/facts/tests/golden/ts_fixture_facts.json",
+        "crates/facts/tests/golden/ts_fixture_graph.json",
+        "crates/views/tests/golden/seams/repo.json",
+        "crates/views/tests/golden/seams/synthetic.json",
+    }
+    versioned: dict[str, bytes] = {}
+    for base in golden_roots:
+        for dirpath, _, filenames in os.walk(base):
+            for fn in sorted(filenames):
+                path = os.path.join(dirpath, fn)
+                rel = os.path.relpath(path, ROOT)
+                if rel.startswith(INPUTS):
+                    continue
+                with open(path, "rb") as fh:
+                    versioned[rel] = fh.read()
     dests = []
     with tempfile.TemporaryDirectory() as tmp:
         for seed in ("0", "12345"):
@@ -60,20 +91,30 @@ def _oracle_dump_code() -> int:
             if code:
                 return code
             dests.append(dest)
-        if sorted(os.listdir(dests[0])) != sorted(os.listdir(dests[1])):
+        regen: list[dict[str, bytes]] = []
+        for dest in dests:
+            got: dict[str, bytes] = {}
+            for dirpath, _, filenames in os.walk(dest):
+                for fn in filenames:
+                    path = os.path.join(dirpath, fn)
+                    got[os.path.relpath(path, dest)] = open(path, "rb").read()
+            regen.append(got)
+        if set(regen[0]) != set(regen[1]):
             return 1
-        try:
-            for name in sorted(os.listdir(dests[0])):
-                blobs = []
-                for dest in dests:
-                    with open(os.path.join(dest, name), "rb") as fh:
-                        blobs.append(fh.read())
-                with open(os.path.join(golden, name), "rb") as fh:
-                    blobs.append(fh.read())
-                if len(set(blobs)) != 1:
+        for rel, blob in regen[0].items():
+            if rel not in versioned or regen[1][rel] != blob:
+                return 1
+        missing = set(versioned) - set(regen[0])
+        if not missing <= DELTA_OK:
+            return 1
+        for blobs in (regen[0], regen[1]):
+            for rel, blob in blobs.items():
+                if rel not in versioned or versioned[rel] != blob:
                     return 1
-        except OSError:
-            return 1
+                # Sin rutas absolutas versionadas: el repo raíz no puede
+                # aparecer en ningún golden.
+                if os.fsencode(ROOT) in blob:
+                    return 1
     return 0
 
 

@@ -4,7 +4,7 @@
 //! itself (`views/sequence.py: trace/report/mermaid/reach_all/
 //! report_reach`) over a stub project built from
 //! `crates/facts/tests/golden/graph.json` — symbols, edges, weights and
-//! call_order in golden order — with the real cfg from `mcview.toml`, the
+//! call_order in golden order — with the corpus cfg, the
 //! golden PageRank ranking as the rank input, and a stub `resolve`
 //! delegating to `locks._resolve` (so the `--to` branch takes the route
 //! path, as with a workspace weave). Targets: the `check_view` largest
@@ -14,61 +14,12 @@
 //! unique — a non-product file such as `selfcheck/` has all-zero rank and
 //! Python's set-max would pick by hash order), plus three variants of the
 //! fixed target exercising top-by-mass pruning, runtime observation and
-//! a destination route. The generator (run from the repo root; the JSON
-//! it writes is the versioned golden):
+//! a destination route. The generator is the single oracle
+//! (`python3 selfcheck/oracle_dump.py`, module
+//! `selfcheck/oracle/oracle_sequence.py`, T-RUST-03C); see that module
+//! for the exact calls (stub from the golden graph, corpus cfg, golden
+//! PageRank as rank input, `resolve` delegating to `locks._resolve`).
 //!
-//! ```python
-//! import json, os, sys
-//! sys.path.insert(0, os.getcwd())
-//! import _layers  # noqa
-//! import config as _config, sequence as _seq, locks as _locks
-//! from collections import Counter, defaultdict
-//! ROOT = os.getcwd()
-//! g = json.load(open("crates/facts/tests/golden/graph.json"))
-//! class Sym:
-//!     def __init__(self, d):
-//!         self.id, self.name, self.kind = d["id"], d["name"], d["kind"]
-//!         self.file, self.line, self.end = d["file"], d["line"], d["end"]
-//!     @property
-//!     def loc(self): return f"{self.file}:{self.line}"
-//! class Stub: pass
-//! p = Stub()
-//! p.symbols = {d["id"]: Sym(d) for d in g["symbols"]}
-//! p.edges = {k: list(v) for k, v in g["edges"].items()}
-//! p.strong_edges = {k: list(v) for k, v in g["strong_edges"].items()}
-//! p.weights = {(w["from"], w["to"]): w["weight"] for w in g["weights"]}
-//! p.call_order = {k: [tuple(x) for x in v] for k, v in g["call_order"].items()}
-//! p.roots_by_reason = {k: list(v) for k, v in g["roots_by_reason"].items()}
-//! p.applied_seams = []
-//! p.cfg = _config.load(os.path.join(ROOT, "mcview.toml"))
-//! p.by_file = defaultdict(list)
-//! for sid, s in p.symbols.items(): p.by_file[s.file].append(s)
-//! p.by_name = defaultdict(list)
-//! for sid, s in p.symbols.items(): p.by_name[s.name].append(sid)
-//! p.resolve = lambda target: _locks._resolve(p, target)
-//! c = Counter(p.cfg.module_of(a) for a in p.by_file)
-//! OBJ = next(n for n, _ in c.most_common() if n in p.cfg.modules)
-//! rank = {e["id"]: e["mass"] for e in g["pagerank"]}
-//! FIXED = "views/sequence.py"
-//! obs = {sid: 1 for sid, s in p.symbols.items() if s.file == FIXED}
-//! SPECS = [(OBJ, OBJ, {}), (FIXED, FIXED, {}),
-//!          (FIXED + " (top=2)", FIXED, {"top": 2}),
-//!          (FIXED + " (obs)", FIXED, {"obs": obs}),
-//!          (FIXED + " (dst)", FIXED, {"dst": FIXED + ":collapse"})]
-//! out = {"config": {"root_dirs": list(p.cfg.root_dirs),
-//!                   "product_dirs": list(p.cfg.product_dirs),
-//!                   "modules": {k: list(v) for k, v in sorted(p.cfg.modules.items())},
-//!                   "areas": {k: list(v) for k, v in sorted(p.cfg.areas.items())}},
-//!        "targets": {}}
-//! for key, entry, kw in SPECS:
-//!     tr = _seq.trace(p, entry, rank, **kw)
-//!     rc = _seq.reach_all(p, entry, rank, obs=kw.get("obs"))
-//!     out["targets"][key] = {"trace": tr, "report": _seq.report(p, tr),
-//!         "mermaid": _seq.mermaid(p, tr), "reach": rc,
-//!         "report_reach": _seq.report_reach(p, rc)}
-//! open("crates/views/tests/golden/sequence.json", "w").write(
-//!     json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False) + "\n")
-//! ```
 //!
 //! Float literals are re-parsed with the std parser (serde_json differs
 //! by 1 ulp on some literals; see heatmap_parity.rs): "share" runs over

@@ -1,37 +1,18 @@
-#!/usr/bin/env python3
-"""Genera los goldens del oráculo para T-RUST-06A (tokens/figure/canvas/journey).
+"""render.json: movido desde `crates/views/tests/gen_oracle_render.py` (borrado).
 
-Procedencia
------------
 Cada valor esperado lo computan las funciones Python bajo prueba
 (`render/tokens.py`, `render/figure.py`, `render/canvas.py`,
-`render/journey.py`) importadas vía `_layers`, sobre entradas fijas
-declaradas abajo. El test de Rust (`render_parity.rs`) corre el port
-sobre las mismas entradas y compara.
-
-Uso (desde la raíz del repo):
-    python3 crates/views/tests/gen_oracle_render.py
-
-Escribe `crates/views/tests/golden/render.json`. No modifica el árbol
-Python ni `selfcheck/oracle_dump.py`.
+`render/journey.py`) sobre entradas fijas declaradas abajo. Sin
+dependencia del árbol (vivo o corpus): las entradas son constantes del
+script. El test de Rust corre el port sobre las mismas entradas y compara.
 """
 from __future__ import annotations
 
-import json
 import os
-import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(AQUI)))
-sys.path.insert(0, ROOT)
-import _layers  # noqa: E402,F401  — monta extraction/, views/ y render/
 
-import canvas as _canvas  # noqa: E402
-import figure as _figure  # noqa: E402
-import journey as _journey  # noqa: E402
-import tokens as _tokens  # noqa: E402
-
-GOLDEN = os.path.join(AQUI, "golden")
+from _ctx import Ctx, dump  # noqa: E402  (lo carga oracle_dump por ruta)
 
 LARGOS = "L" * 70
 
@@ -75,7 +56,13 @@ MODELO_MINI = {
 }
 
 
-def main() -> int:
+def generate(ctx: Ctx) -> dict[str, bytes]:
+    import canvas as _canvas
+    import figure as _figure
+    import journey as _journey
+    import tokens as _tokens
+
+    _ = ctx
     svg = _journey.draw(None, {"tree": ARBOL}, lambda _w, sid: CARRILES[sid])
     vacio = _journey.draw(None, {"tree": {"steps": []}}, lambda _w, sid: CARRILES[sid])
     payload = {
@@ -116,17 +103,4 @@ def main() -> int:
             "page": _canvas.page(MODELO_MINI),
         },
     }
-    path = os.path.join(GOLDEN, "render.json")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(payload, sort_keys=True, indent=2,
-                            ensure_ascii=False) + "\n")
-    print("crates/views/tests/golden/render.json")
-    print("journey svg:", len(svg), "bytes,",
-          svg.count("<circle"), "circles,",
-          svg.count("<path"), "connectors")
-    print("canvas page:", len(payload["canvas"]["page"]), "bytes")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    return {"crates/views/tests/golden/render.json": dump(payload)}

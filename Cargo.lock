@@ -91,6 +91,7 @@ name = "mcview-extract"
 version = "0.1.0"
 dependencies = [
  "mcview-facts",
+ "regex",
  "serde_json",
  "tree-sitter",
  "tree-sitter-python",

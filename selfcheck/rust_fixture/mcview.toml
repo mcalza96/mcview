@@ -1,0 +1,7 @@
+[project]
+name = "fixture-rust-bridge"
+language = "rust"
+
+[roots]
+dirs = ["src/lib.rs"]
+product_dirs = ["src/lib.rs"]

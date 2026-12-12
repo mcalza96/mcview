@@ -29,13 +29,13 @@ def _runs() -> list[tuple[str, list[str]]]:
         p for p in glob.glob(os.path.join(SELFCHECK, "check_*.py"))
         if os.path.basename(p) != EXCLUDED
     )
-    runs = [
+    runs = [("cargo-test", ["cargo", "test", "--workspace"])]
+    runs.extend([
         (os.path.relpath(p, ROOT), [sys.executable, "-B", os.path.relpath(p, ROOT)])
         for p in checks
-    ]
+    ])
     runs.append((os.path.join("selfcheck", "backtest.py"),
                  [sys.executable, "-B", os.path.join("selfcheck", "backtest.py"), "2"]))
-    runs.append(("cargo-test", ["cargo", "test", "--workspace"]))
     return runs
 
 

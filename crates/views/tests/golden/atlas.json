@@ -63,6 +63,11 @@
             "weight": 6
           },
           {
+            "from": "extraction/rs.py",
+            "to": "extraction/core.py",
+            "weight": 5
+          },
+          {
             "from": "mcview.py",
             "to": "views/heatmap.py",
             "weight": 5
@@ -128,6 +133,21 @@
             "weight": 3
           },
           {
+            "from": "selfcheck/check_rust_bridge.py",
+            "to": "extraction/factory.py",
+            "weight": 3
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py",
+            "to": "views/heatmap.py",
+            "weight": 3
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py",
+            "to": "views/orient.py",
+            "weight": 3
+          },
+          {
             "from": "selfcheck/check_view.py",
             "to": "views/flow.py",
             "weight": 3
@@ -136,6 +156,16 @@
             "from": "views/diff.py",
             "to": "views/heatmap.py",
             "weight": 3
+          },
+          {
+            "from": "extraction/rs.py",
+            "to": "extraction/config.py",
+            "weight": 2
+          },
+          {
+            "from": "extraction/rs.py",
+            "to": "views/heatmap.py",
+            "weight": 2
           },
           {
             "from": "graph/index.py",
@@ -280,6 +310,11 @@
           {
             "from": "extraction/factory.py",
             "to": "extraction/core.py",
+            "weight": 1
+          },
+          {
+            "from": "extraction/factory.py",
+            "to": "extraction/rs.py",
             "weight": 1
           },
           {
@@ -518,6 +553,11 @@
             "weight": 1
           },
           {
+            "from": "selfcheck/check_rust_bridge.py",
+            "to": "extraction/config.py",
+            "weight": 1
+          },
+          {
             "from": "selfcheck/check_view.py",
             "to": "extraction/factory.py",
             "weight": 1
@@ -652,7 +692,7 @@
             "symbols": 2
           },
           {
-            "col": 5,
+            "col": 4,
             "depth": -1,
             "id": "docs/liveness_probe.py",
             "layer": 0,
@@ -668,7 +708,7 @@
             "symbols": 5
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": -1,
             "id": "extraction/bootstrap.py",
             "layer": 0,
@@ -683,14 +723,14 @@
             "symbols": 10
           },
           {
-            "col": 1,
+            "col": 2,
             "depth": 1,
             "id": "extraction/config.py",
             "layer": 0,
             "level": "file",
             "name": "extraction/config.py",
             "parent": "Extracción",
-            "pct": 4.106,
+            "pct": 4.1,
             "statuses": {
               "ALIVE_PRODUCT": 6,
               "ALIVE_PRODUCT_WEAK": 7
@@ -702,11 +742,11 @@
             "col": 5,
             "depth": 2,
             "id": "extraction/core.py",
-            "layer": 6,
+            "layer": 5,
             "level": "file",
             "name": "extraction/core.py",
             "parent": "Extracción",
-            "pct": 3.608,
+            "pct": 3.569,
             "statuses": {
               "ALIVE_BY_NESTING": 10,
               "ALIVE_PRODUCT": 15,
@@ -723,7 +763,7 @@
             "level": "file",
             "name": "extraction/factory.py",
             "parent": "Extracción",
-            "pct": 4.232,
+            "pct": 4.225,
             "statuses": {
               "ALIVE_PRODUCT": 1
             },
@@ -731,14 +771,31 @@
             "symbols": 1
           },
           {
-            "col": 5,
+            "col": 4,
+            "depth": 2,
+            "id": "extraction/rs.py",
+            "layer": 6,
+            "level": "file",
+            "name": "extraction/rs.py",
+            "parent": "Extracción",
+            "pct": 1.703,
+            "statuses": {
+              "ALIVE_BY_NESTING": 8,
+              "ALIVE_PRODUCT": 1,
+              "ALIVE_PRODUCT_WEAK": 4
+            },
+            "sueltos": 12,
+            "symbols": 13
+          },
+          {
+            "col": 2,
             "depth": 2,
             "id": "extraction/ts.py",
-            "layer": 7,
+            "layer": 6,
             "level": "file",
             "name": "extraction/ts.py",
             "parent": "Extracción",
-            "pct": 3.434,
+            "pct": 1.926,
             "statuses": {
               "ALIVE_BY_NESTING": 11,
               "ALIVE_PRODUCT": 3,
@@ -748,14 +805,14 @@
             "symbols": 19
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": 0,
             "id": "gate.py",
             "layer": 0,
             "level": "file",
             "name": "gate.py",
             "parent": "gate.py",
-            "pct": 5.907,
+            "pct": 5.898,
             "statuses": {
               "ALIVE_PRODUCT": 2
             },
@@ -763,7 +820,7 @@
             "symbols": 2
           },
           {
-            "col": 0,
+            "col": 7,
             "depth": -1,
             "id": "graph/blocks.py",
             "layer": 0,
@@ -778,14 +835,14 @@
             "symbols": 2
           },
           {
-            "col": 5,
+            "col": 0,
             "depth": 2,
             "id": "graph/contracts.py",
-            "layer": 1,
+            "layer": 0,
             "level": "file",
             "name": "graph/contracts.py",
             "parent": "Grafo",
-            "pct": 0.044,
+            "pct": 0.045,
             "statuses": {
               "ALIVE_PRODUCT": 3,
               "ALIVE_PRODUCT_WEAK": 1
@@ -801,7 +858,7 @@
             "level": "file",
             "name": "graph/index.py",
             "parent": "Grafo",
-            "pct": 3.268,
+            "pct": 3.263,
             "statuses": {
               "ALIVE_PRODUCT": 6,
               "ALIVE_PRODUCT_WEAK": 2
@@ -810,14 +867,14 @@
             "symbols": 8
           },
           {
-            "col": 1,
+            "col": 4,
             "depth": 1,
             "id": "graph/markov.py",
             "layer": 1,
             "level": "file",
             "name": "graph/markov.py",
             "parent": "Grafo",
-            "pct": 0.147,
+            "pct": 0.146,
             "statuses": {
               "ALIVE_PRODUCT": 4,
               "ALIVE_PRODUCT_WEAK": 2
@@ -826,7 +883,7 @@
             "symbols": 6
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": -1,
             "id": "graph/paths.py",
             "layer": 1,
@@ -841,7 +898,7 @@
             "symbols": 3
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": 1,
             "id": "graph/runtime.py",
             "layer": 1,
@@ -857,7 +914,7 @@
             "symbols": 3
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": -1,
             "id": "graph/weave.py",
             "layer": 1,
@@ -873,14 +930,14 @@
             "symbols": 14
           },
           {
-            "col": 3,
+            "col": 1,
             "depth": 0,
             "id": "mcp_server.py",
             "layer": 6,
             "level": "file",
             "name": "mcp_server.py",
             "parent": "mcp_server.py",
-            "pct": 50.069,
+            "pct": 49.991,
             "statuses": {
               "ALIVE_PRODUCT": 12
             },
@@ -895,7 +952,7 @@
             "level": "file",
             "name": "mcview.py",
             "parent": "mcview.py",
-            "pct": 9.338,
+            "pct": 9.324,
             "statuses": {
               "ALIVE_PRODUCT": 4
             },
@@ -903,7 +960,7 @@
             "symbols": 4
           },
           {
-            "col": 0,
+            "col": 2,
             "depth": 1,
             "id": "render/canvas.py",
             "layer": 1,
@@ -918,10 +975,10 @@
             "symbols": 1
           },
           {
-            "col": 6,
+            "col": 0,
             "depth": -1,
             "id": "render/figure.py",
-            "layer": 2,
+            "layer": 1,
             "level": "file",
             "name": "render/figure.py",
             "parent": "Render",
@@ -933,10 +990,10 @@
             "symbols": 3
           },
           {
-            "col": 5,
+            "col": 6,
             "depth": -1,
             "id": "render/journey.py",
-            "layer": 2,
+            "layer": 1,
             "level": "file",
             "name": "render/journey.py",
             "parent": "Render",
@@ -948,7 +1005,7 @@
             "symbols": 8
           },
           {
-            "col": 2,
+            "col": 4,
             "depth": 1,
             "id": "render/page.py",
             "layer": 2,
@@ -964,7 +1021,7 @@
             "symbols": 11
           },
           {
-            "col": 1,
+            "col": 2,
             "depth": 2,
             "id": "render/tokens.py",
             "layer": 2,
@@ -986,7 +1043,7 @@
             "level": "file",
             "name": "render/walkthrough.py",
             "parent": "Render",
-            "pct": 2.12,
+            "pct": 2.117,
             "statuses": {
               "ALIVE_PRODUCT": 1,
               "ALIVE_PRODUCT_WEAK": 5
@@ -995,7 +1052,7 @@
             "symbols": 6
           },
           {
-            "col": 3,
+            "col": 1,
             "depth": -1,
             "id": "selfcheck/backtest.py",
             "layer": 2,
@@ -1010,7 +1067,7 @@
             "symbols": 1
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": -1,
             "id": "selfcheck/check_blocks.py",
             "layer": 2,
@@ -1025,10 +1082,10 @@
             "symbols": 3
           },
           {
-            "col": 1,
+            "col": 3,
             "depth": -1,
             "id": "selfcheck/check_config_keys.py",
-            "layer": 3,
+            "layer": 2,
             "level": "file",
             "name": "selfcheck/check_config_keys.py",
             "parent": "Selfcheck",
@@ -1040,10 +1097,10 @@
             "symbols": 3
           },
           {
-            "col": 0,
+            "col": 6,
             "depth": -1,
             "id": "selfcheck/check_contracts.py",
-            "layer": 3,
+            "layer": 2,
             "level": "file",
             "name": "selfcheck/check_contracts.py",
             "parent": "Selfcheck",
@@ -1055,10 +1112,10 @@
             "symbols": 3
           },
           {
-            "col": 5,
+            "col": 7,
             "depth": -1,
             "id": "selfcheck/check_dead_names.py",
-            "layer": 3,
+            "layer": 2,
             "level": "file",
             "name": "selfcheck/check_dead_names.py",
             "parent": "Selfcheck",
@@ -1070,10 +1127,10 @@
             "symbols": 3
           },
           {
-            "col": 2,
+            "col": 5,
             "depth": -1,
             "id": "selfcheck/check_determinism.py",
-            "layer": 7,
+            "layer": 6,
             "level": "file",
             "name": "selfcheck/check_determinism.py",
             "parent": "Selfcheck",
@@ -1085,7 +1142,7 @@
             "symbols": 3
           },
           {
-            "col": 3,
+            "col": 1,
             "depth": -1,
             "id": "selfcheck/check_external_index.py",
             "layer": 3,
@@ -1100,7 +1157,7 @@
             "symbols": 5
           },
           {
-            "col": 2,
+            "col": 4,
             "depth": -1,
             "id": "selfcheck/check_figures.py",
             "layer": 3,
@@ -1115,7 +1172,7 @@
             "symbols": 2
           },
           {
-            "col": 4,
+            "col": 2,
             "depth": -1,
             "id": "selfcheck/check_incremental.py",
             "layer": 3,
@@ -1145,10 +1202,10 @@
             "symbols": 4
           },
           {
-            "col": 4,
+            "col": 0,
             "depth": -1,
             "id": "selfcheck/check_reach.py",
-            "layer": 4,
+            "layer": 3,
             "level": "file",
             "name": "selfcheck/check_reach.py",
             "parent": "Selfcheck",
@@ -1162,8 +1219,23 @@
           {
             "col": 3,
             "depth": -1,
+            "id": "selfcheck/check_rust_bridge.py",
+            "layer": 6,
+            "level": "file",
+            "name": "selfcheck/check_rust_bridge.py",
+            "parent": "Selfcheck",
+            "pct": 0.0,
+            "statuses": {
+              "ALIVE_PRODUCT": 4
+            },
+            "sueltos": 4,
+            "symbols": 4
+          },
+          {
+            "col": 6,
+            "depth": -1,
             "id": "selfcheck/check_view.py",
-            "layer": 7,
+            "layer": 6,
             "level": "file",
             "name": "selfcheck/check_view.py",
             "parent": "Selfcheck",
@@ -1179,7 +1251,7 @@
             "col": 3,
             "depth": -1,
             "id": "selfcheck/oracle_dump.py",
-            "layer": 4,
+            "layer": 3,
             "level": "file",
             "name": "selfcheck/oracle_dump.py",
             "parent": "Selfcheck",
@@ -1191,10 +1263,10 @@
             "symbols": 7
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": -1,
             "id": "selfcheck/run_gate.py",
-            "layer": 4,
+            "layer": 3,
             "level": "file",
             "name": "selfcheck/run_gate.py",
             "parent": "Selfcheck",
@@ -1209,7 +1281,7 @@
             "col": 5,
             "depth": -1,
             "id": "skills/mcview-repo/scripts/check_dead.py",
-            "layer": 4,
+            "layer": 3,
             "level": "file",
             "name": "skills/mcview-repo/scripts/check_dead.py",
             "parent": "skills/mcview-repo",
@@ -1221,7 +1293,7 @@
             "symbols": 2
           },
           {
-            "col": 2,
+            "col": 7,
             "depth": 1,
             "id": "views/atlas.py",
             "layer": 4,
@@ -1237,7 +1309,7 @@
             "symbols": 10
           },
           {
-            "col": 1,
+            "col": 3,
             "depth": 1,
             "id": "views/blueprint.py",
             "layer": 4,
@@ -1260,7 +1332,7 @@
             "level": "file",
             "name": "views/communities.py",
             "parent": "Vistas",
-            "pct": 0.123,
+            "pct": 0.122,
             "statuses": {
               "ALIVE_PRODUCT": 15
             },
@@ -1268,10 +1340,10 @@
             "symbols": 15
           },
           {
-            "col": 0,
+            "col": 1,
             "depth": 1,
             "id": "views/consumption.py",
-            "layer": 5,
+            "layer": 4,
             "level": "file",
             "name": "views/consumption.py",
             "parent": "Vistas",
@@ -1284,10 +1356,10 @@
             "symbols": 4
           },
           {
-            "col": 1,
+            "col": 7,
             "depth": -1,
             "id": "views/decisions.py",
-            "layer": 7,
+            "layer": 6,
             "level": "file",
             "name": "views/decisions.py",
             "parent": "Vistas",
@@ -1299,10 +1371,10 @@
             "symbols": 2
           },
           {
-            "col": 4,
+            "col": 0,
             "depth": 1,
             "id": "views/diff.py",
-            "layer": 7,
+            "layer": 6,
             "level": "file",
             "name": "views/diff.py",
             "parent": "Vistas",
@@ -1316,10 +1388,10 @@
             "symbols": 6
           },
           {
-            "col": 3,
+            "col": 4,
             "depth": 1,
             "id": "views/duplicates.py",
-            "layer": 5,
+            "layer": 4,
             "level": "file",
             "name": "views/duplicates.py",
             "parent": "Vistas",
@@ -1331,10 +1403,10 @@
             "symbols": 2
           },
           {
-            "col": 4,
+            "col": 6,
             "depth": 1,
             "id": "views/flow.py",
-            "layer": 5,
+            "layer": 4,
             "level": "file",
             "name": "views/flow.py",
             "parent": "Vistas",
@@ -1351,11 +1423,11 @@
             "col": 5,
             "depth": 1,
             "id": "views/heatmap.py",
-            "layer": 5,
+            "layer": 4,
             "level": "file",
             "name": "views/heatmap.py",
             "parent": "Vistas",
-            "pct": 0.467,
+            "pct": 0.466,
             "statuses": {
               "ALIVE_PRODUCT": 5,
               "ALIVE_PRODUCT_WEAK": 1
@@ -1367,11 +1439,11 @@
             "col": 2,
             "depth": 1,
             "id": "views/locks.py",
-            "layer": 5,
+            "layer": 4,
             "level": "file",
             "name": "views/locks.py",
             "parent": "Vistas",
-            "pct": 0.131,
+            "pct": 0.126,
             "statuses": {
               "ALIVE_PRODUCT": 2,
               "ALIVE_PRODUCT_WEAK": 5
@@ -1380,14 +1452,14 @@
             "symbols": 7
           },
           {
-            "col": 1,
+            "col": 4,
             "depth": 1,
             "id": "views/orient.py",
             "layer": 5,
             "level": "file",
             "name": "views/orient.py",
             "parent": "Vistas",
-            "pct": 0.367,
+            "pct": 0.361,
             "statuses": {
               "ALIVE_PRODUCT": 5,
               "ALIVE_PRODUCT_WEAK": 3
@@ -1396,7 +1468,7 @@
             "symbols": 8
           },
           {
-            "col": 6,
+            "col": 2,
             "depth": -1,
             "id": "views/route.py",
             "layer": 5,
@@ -1411,14 +1483,14 @@
             "symbols": 4
           },
           {
-            "col": 4,
+            "col": 6,
             "depth": 1,
             "id": "views/seams.py",
-            "layer": 6,
+            "layer": 5,
             "level": "file",
             "name": "views/seams.py",
             "parent": "Vistas",
-            "pct": 8.395,
+            "pct": 8.377,
             "statuses": {
               "ALIVE_PRODUCT": 11,
               "ALIVE_PRODUCT_WEAK": 12
@@ -1427,10 +1499,10 @@
             "symbols": 23
           },
           {
-            "col": 2,
+            "col": 3,
             "depth": 1,
             "id": "views/sequence.py",
-            "layer": 6,
+            "layer": 5,
             "level": "file",
             "name": "views/sequence.py",
             "parent": "Vistas",
@@ -1443,10 +1515,10 @@
             "symbols": 17
           },
           {
-            "col": 0,
+            "col": 1,
             "depth": 1,
             "id": "views/services.py",
-            "layer": 6,
+            "layer": 5,
             "level": "file",
             "name": "views/services.py",
             "parent": "Vistas",
@@ -1459,10 +1531,10 @@
             "symbols": 5
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": 1,
             "id": "views/views.py",
-            "layer": 6,
+            "layer": 5,
             "level": "file",
             "name": "views/views.py",
             "parent": "Vistas",
@@ -1475,10 +1547,10 @@
             "symbols": 8
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": -1,
             "id": "views/workshop.py",
-            "layer": 6,
+            "layer": 5,
             "level": "file",
             "name": "views/workshop.py",
             "parent": "Vistas",
@@ -1501,12 +1573,12 @@
           {
             "from": "Selfcheck",
             "to": "Extracción",
-            "weight": 23
+            "weight": 27
           },
           {
             "from": "Selfcheck",
             "to": "Vistas",
-            "weight": 19
+            "weight": 25
           },
           {
             "from": "Vistas",
@@ -1521,7 +1593,7 @@
           {
             "from": "Extracción",
             "to": "Vistas",
-            "weight": 9
+            "weight": 11
           },
           {
             "from": "Vistas",
@@ -1651,14 +1723,14 @@
             "level": "module",
             "name": "Extracción",
             "parent": null,
-            "pct": 16.269,
+            "pct": 16.411,
             "statuses": {
-              "ALIVE_BY_NESTING": 21,
-              "ALIVE_PRODUCT": 25,
-              "ALIVE_PRODUCT_WEAK": 33
+              "ALIVE_BY_NESTING": 29,
+              "ALIVE_PRODUCT": 26,
+              "ALIVE_PRODUCT_WEAK": 37
             },
-            "sueltos": 64,
-            "symbols": 79
+            "sueltos": 76,
+            "symbols": 92
           },
           {
             "col": 0,
@@ -1668,7 +1740,7 @@
             "level": "module",
             "name": "gate.py",
             "parent": null,
-            "pct": 5.907,
+            "pct": 5.898,
             "statuses": {
               "ALIVE_PRODUCT": 2
             },
@@ -1683,7 +1755,7 @@
             "level": "module",
             "name": "Grafo",
             "parent": null,
-            "pct": 4.246,
+            "pct": 4.241,
             "statuses": {
               "ALIVE_BY_NESTING": 3,
               "ALIVE_PRODUCT": 15,
@@ -1700,7 +1772,7 @@
             "level": "module",
             "name": "mcp_server.py",
             "parent": null,
-            "pct": 50.069,
+            "pct": 49.991,
             "statuses": {
               "ALIVE_PRODUCT": 12
             },
@@ -1715,7 +1787,7 @@
             "level": "module",
             "name": "mcview.py",
             "parent": null,
-            "pct": 9.338,
+            "pct": 9.324,
             "statuses": {
               "ALIVE_PRODUCT": 4
             },
@@ -1730,7 +1802,7 @@
             "level": "module",
             "name": "Render",
             "parent": null,
-            "pct": 2.728,
+            "pct": 2.723,
             "statuses": {
               "ALIVE_PRODUCT": 9,
               "ALIVE_PRODUCT_WEAK": 22
@@ -1749,10 +1821,10 @@
             "pct": 0.0,
             "statuses": {
               "ALIVE_NOT_PRODUCT": 1,
-              "ALIVE_PRODUCT": 48
+              "ALIVE_PRODUCT": 52
             },
-            "sueltos": 49,
-            "symbols": 49
+            "sueltos": 53,
+            "symbols": 53
           },
           {
             "col": 2,
@@ -1777,7 +1849,7 @@
             "level": "module",
             "name": "Vistas",
             "parent": null,
-            "pct": 11.444,
+            "pct": 11.412,
             "statuses": {
               "ALIVE_BY_NESTING": 3,
               "ALIVE_PRODUCT": 68,
@@ -2042,7 +2114,102 @@
           },
           {
             "from": "extraction/factory.py:16:make_project",
+            "to": "extraction/rs.py:182:RSProject",
+            "weight": 1
+          },
+          {
+            "from": "extraction/factory.py:16:make_project",
             "to": "extraction/ts.py:138:TSProject",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:105:_package_maps",
+            "to": "extraction/rs.py:74:_cargo_section_value",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:105:_package_maps",
+            "to": "extraction/rs.py:89:_cargo_dep_names",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:182:RSProject",
+            "to": "extraction/core.py:405:Project",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:185:_files",
+            "to": "extraction/config.py:147:excluded",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "extraction/core.py:49:Symbol",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "extraction/core.py:66:FileFacts",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "extraction/rs.py:105:_package_maps",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "extraction/rs.py:132:resolve_binary",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "extraction/rs.py:163:_run_binary",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "extraction/rs.py:47:_parse_use_names",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:199:_build",
+            "to": "views/heatmap.py:110:by_file",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:278:_rs_crate_ok",
+            "to": "extraction/rs.py:268:_rs_crate_dir",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:294:_resolve",
+            "to": "extraction/config.py:156:root_reason",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:294:_resolve",
+            "to": "extraction/core.py:66:FileFacts",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:294:_resolve",
+            "to": "extraction/rs.py:325:_refer_rust",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:294:_resolve",
+            "to": "views/heatmap.py:110:by_file",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:325:_refer_rust",
+            "to": "extraction/core.py:571:_owner",
+            "weight": 1
+          },
+          {
+            "from": "extraction/rs.py:325:_refer_rust",
+            "to": "extraction/rs.py:278:_rs_crate_ok",
             "weight": 1
           },
           {
@@ -3111,6 +3278,66 @@
             "weight": 1
           },
           {
+            "from": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+            "to": "extraction/factory.py:16:make_project",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+            "to": "views/heatmap.py:58:pagerank",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+            "to": "views/orient.py:221:orient",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+            "to": "extraction/config.py:63:Config",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+            "to": "extraction/factory.py:16:make_project",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+            "to": "views/heatmap.py:58:pagerank",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+            "to": "views/orient.py:221:orient",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:55:main",
+            "to": "extraction/factory.py:16:make_project",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:55:main",
+            "to": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:55:main",
+            "to": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:55:main",
+            "to": "views/heatmap.py:58:pagerank",
+            "weight": 1
+          },
+          {
+            "from": "selfcheck/check_rust_bridge.py:55:main",
+            "to": "views/orient.py:221:orient",
+            "weight": 1
+          },
+          {
             "from": "selfcheck/check_view.py:44:_find_toml",
             "to": "extraction/config.py:174:discover",
             "weight": 1
@@ -3844,7 +4071,7 @@
             "status": "ALIVE_NOT_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 12,
             "depth": -1,
             "id": "_layers.py:35:collisions",
             "layer": 0,
@@ -3854,7 +4081,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "docs/liveness_probe.py:116:on_enter",
             "layer": 0,
@@ -3864,7 +4091,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 16,
             "depth": -1,
             "id": "docs/liveness_probe.py:142:state",
             "layer": 0,
@@ -3874,7 +4101,7 @@
             "status": "DEAD_CANDIDATE"
           },
           {
-            "col": 17,
+            "col": 18,
             "depth": -1,
             "id": "docs/liveness_probe.py:58:_flush",
             "layer": 0,
@@ -3894,7 +4121,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "docs/liveness_probe.py:81:start",
             "layer": 15,
@@ -3924,7 +4151,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 10,
             "depth": -1,
             "id": "extraction/bootstrap.py:275:_detect_ts",
             "layer": 11,
@@ -3934,7 +4161,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 3,
             "depth": -1,
             "id": "extraction/bootstrap.py:302:render",
             "layer": 15,
@@ -3944,7 +4171,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 4,
             "depth": -1,
             "id": "extraction/bootstrap.py:317:in_config",
             "layer": 0,
@@ -3954,7 +4181,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 3,
             "depth": -1,
             "id": "extraction/bootstrap.py:320:door_label",
             "layer": 11,
@@ -3964,7 +4191,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 5,
+            "col": 6,
             "depth": -1,
             "id": "extraction/bootstrap.py:71:_walk",
             "layer": 0,
@@ -3994,7 +4221,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 8,
+            "col": 9,
             "depth": -1,
             "id": "extraction/bootstrap.py:96:detect",
             "layer": 15,
@@ -4014,7 +4241,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 8,
             "depth": -1,
             "id": "extraction/config.py:135:area_of",
             "layer": 0,
@@ -4024,7 +4251,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 10,
             "depth": -1,
             "id": "extraction/config.py:144:excluded_from_duplicates",
             "layer": 0,
@@ -4034,7 +4261,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 13,
             "depth": -1,
             "id": "extraction/config.py:147:excluded",
             "layer": 11,
@@ -4054,7 +4281,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": -1,
             "id": "extraction/config.py:153:is_product_dir",
             "layer": 0,
@@ -4064,13 +4291,13 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 15,
             "depth": -1,
             "id": "extraction/config.py:156:root_reason",
             "layer": 0,
             "name": "root_reason",
             "parent": "extraction/config.py",
-            "pct": 0.001,
+            "pct": 0.002,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
@@ -4084,7 +4311,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "extraction/config.py:201:workspace_configs",
             "layer": 0,
@@ -4094,7 +4321,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 7,
             "depth": -1,
             "id": "extraction/config.py:214:both_layout_configs",
             "layer": 0,
@@ -4104,37 +4331,37 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 14,
+            "col": 15,
             "depth": -1,
             "id": "extraction/config.py:234:load",
             "layer": 11,
             "name": "load",
             "parent": "extraction/config.py",
-            "pct": 2.964,
+            "pct": 2.959,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 14,
             "depth": -1,
             "id": "extraction/config.py:49:split_surface_target",
-            "layer": 1,
+            "layer": 0,
             "name": "split_surface_target",
             "parent": "extraction/config.py",
             "pct": 0.004,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 14,
             "depth": -1,
             "id": "extraction/config.py:63:Config",
             "layer": 1,
             "name": "Config",
             "parent": "extraction/config.py",
-            "pct": 0.462,
+            "pct": 0.461,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 6,
             "depth": 4,
             "id": "extraction/core.py:101:visit",
             "layer": 15,
@@ -4144,7 +4371,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 11,
             "depth": -1,
             "id": "extraction/core.py:136:descend",
             "layer": 1,
@@ -4154,7 +4381,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 0,
+            "col": 1,
             "depth": 2,
             "id": "extraction/core.py:187:Fragment",
             "layer": 1,
@@ -4174,7 +4401,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 3,
+            "col": 0,
             "depth": 3,
             "id": "extraction/core.py:216:_nested_bodies",
             "layer": 1,
@@ -4194,7 +4421,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 13,
             "depth": -1,
             "id": "extraction/core.py:242:visit_Name",
             "layer": 1,
@@ -4204,7 +4431,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 12,
+            "col": 15,
             "depth": -1,
             "id": "extraction/core.py:245:visit_arg",
             "layer": 1,
@@ -4214,7 +4441,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 14,
+            "col": 16,
             "depth": -1,
             "id": "extraction/core.py:249:visit_Attribute",
             "layer": 1,
@@ -4224,7 +4451,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "extraction/core.py:254:visit_Constant",
             "layer": 1,
@@ -4234,7 +4461,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 17,
+            "col": 18,
             "depth": -1,
             "id": "extraction/core.py:257:visit_keyword",
             "layer": 1,
@@ -4254,7 +4481,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 7,
             "depth": 5,
             "id": "extraction/core.py:308:_own_bound",
             "layer": 11,
@@ -4274,17 +4501,17 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 1,
+            "col": 5,
             "depth": 2,
             "id": "extraction/core.py:405:Project",
             "layer": 1,
             "name": "Project",
             "parent": "extraction/core.py",
-            "pct": 3.118,
+            "pct": 3.084,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 8,
             "depth": -1,
             "id": "extraction/core.py:408:__init__",
             "layer": 15,
@@ -4294,7 +4521,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 11,
+            "col": 12,
             "depth": -1,
             "id": "extraction/core.py:470:_files",
             "layer": 15,
@@ -4304,7 +4531,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 11,
+            "col": 9,
             "depth": -1,
             "id": "extraction/core.py:482:_build",
             "layer": 18,
@@ -4314,7 +4541,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 7,
+            "col": 6,
             "depth": 3,
             "id": "extraction/core.py:49:Symbol",
             "layer": 1,
@@ -4324,7 +4551,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 12,
             "depth": -1,
             "id": "extraction/core.py:542:_seed_from_surfaces",
             "layer": 11,
@@ -4334,7 +4561,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 5,
+            "col": 3,
             "depth": 2,
             "id": "extraction/core.py:565:file_of",
             "layer": 1,
@@ -4344,7 +4571,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 16,
             "depth": -1,
             "id": "extraction/core.py:571:_owner",
             "layer": 11,
@@ -4354,17 +4581,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 13,
             "depth": -1,
             "id": "extraction/core.py:577:_resolve",
-            "layer": 17,
+            "layer": 16,
             "name": "_resolve",
             "parent": "extraction/core.py",
-            "pct": 0.018,
+            "pct": 0.012,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "extraction/core.py:57:__post_init__",
             "layer": 1,
@@ -4374,7 +4601,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 17,
+            "col": 16,
             "depth": -1,
             "id": "extraction/core.py:602:_refer",
             "layer": 15,
@@ -4384,7 +4611,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": -1,
             "id": "extraction/core.py:61:loc",
             "layer": 1,
@@ -4394,17 +4621,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 3,
+            "col": 8,
             "depth": -1,
             "id": "extraction/core.py:659:_close",
-            "layer": 2,
+            "layer": 1,
             "name": "_close",
             "parent": "extraction/core.py",
             "pct": 0.029,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 14,
             "depth": -1,
             "id": "extraction/core.py:668:_by_containment",
             "layer": 11,
@@ -4414,17 +4641,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 13,
+            "col": 12,
             "depth": -1,
             "id": "extraction/core.py:66:FileFacts",
-            "layer": 2,
+            "layer": 1,
             "name": "FileFacts",
             "parent": "extraction/core.py",
-            "pct": 0.006,
+            "pct": 0.007,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 14,
+            "col": 11,
             "depth": -1,
             "id": "extraction/core.py:685:_alive_fixpoint",
             "layer": 15,
@@ -4434,37 +4661,37 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 10,
             "depth": -1,
             "id": "extraction/core.py:698:levels",
-            "layer": 17,
+            "layer": 16,
             "name": "levels",
             "parent": "extraction/core.py",
             "pct": 0.042,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 3,
             "depth": 3,
             "id": "extraction/core.py:724:_fingerprint",
-            "layer": 17,
+            "layer": 16,
             "name": "_fingerprint",
             "parent": "extraction/core.py",
             "pct": 0.006,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 2,
             "depth": 3,
             "id": "extraction/core.py:737:_def_of",
-            "layer": 12,
+            "layer": 11,
             "name": "_def_of",
             "parent": "extraction/core.py",
             "pct": 0.006,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 4,
+            "col": 2,
             "depth": -1,
             "id": "extraction/core.py:747:skeleton",
             "layer": 18,
@@ -4474,7 +4701,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 3,
+            "col": 0,
             "depth": 2,
             "id": "extraction/core.py:751:blocks",
             "layer": 18,
@@ -4484,27 +4711,157 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 9,
             "depth": -1,
             "id": "extraction/core.py:87:_extract",
-            "layer": 17,
+            "layer": 16,
             "name": "_extract",
             "parent": "extraction/core.py",
             "pct": 0.0,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 7,
             "depth": 1,
             "id": "extraction/factory.py:16:make_project",
             "layer": 15,
             "name": "make_project",
             "parent": "extraction/factory.py",
-            "pct": 4.232,
+            "pct": 4.225,
             "status": "ALIVE_PRODUCT"
           },
           {
+            "col": 17,
+            "depth": -1,
+            "id": "extraction/rs.py:105:_package_maps",
+            "layer": 11,
+            "name": "_package_maps",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 13,
+            "depth": -1,
+            "id": "extraction/rs.py:132:resolve_binary",
+            "layer": 2,
+            "name": "resolve_binary",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 14,
+            "depth": -1,
+            "id": "extraction/rs.py:163:_run_binary",
+            "layer": 2,
+            "name": "_run_binary",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 5,
+            "depth": 2,
+            "id": "extraction/rs.py:182:RSProject",
+            "layer": 11,
+            "name": "RSProject",
+            "parent": "extraction/rs.py",
+            "pct": 1.69,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 13,
+            "depth": -1,
+            "id": "extraction/rs.py:185:_files",
+            "layer": 15,
+            "name": "_files",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
             "col": 15,
+            "depth": -1,
+            "id": "extraction/rs.py:199:_build",
+            "layer": 15,
+            "name": "_build",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 19,
+            "depth": -1,
+            "id": "extraction/rs.py:268:_rs_crate_dir",
+            "layer": 2,
+            "name": "_rs_crate_dir",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_PRODUCT_WEAK"
+          },
+          {
+            "col": 19,
+            "depth": -1,
+            "id": "extraction/rs.py:278:_rs_crate_ok",
+            "layer": 11,
+            "name": "_rs_crate_ok",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_PRODUCT_WEAK"
+          },
+          {
+            "col": 17,
+            "depth": -1,
+            "id": "extraction/rs.py:294:_resolve",
+            "layer": 17,
+            "name": "_resolve",
+            "parent": "extraction/rs.py",
+            "pct": 0.012,
+            "status": "ALIVE_PRODUCT_WEAK"
+          },
+          {
+            "col": 18,
+            "depth": -1,
+            "id": "extraction/rs.py:325:_refer_rust",
+            "layer": 15,
+            "name": "_refer_rust",
+            "parent": "extraction/rs.py",
+            "pct": 0.001,
+            "status": "ALIVE_PRODUCT_WEAK"
+          },
+          {
+            "col": 15,
+            "depth": -1,
+            "id": "extraction/rs.py:47:_parse_use_names",
+            "layer": 2,
+            "name": "_parse_use_names",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 17,
+            "depth": -1,
+            "id": "extraction/rs.py:74:_cargo_section_value",
+            "layer": 2,
+            "name": "_cargo_section_value",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 18,
+            "depth": -1,
+            "id": "extraction/rs.py:89:_cargo_dep_names",
+            "layer": 2,
+            "name": "_cargo_dep_names",
+            "parent": "extraction/rs.py",
+            "pct": 0.0,
+            "status": "ALIVE_BY_NESTING"
+          },
+          {
+            "col": 10,
             "depth": -1,
             "id": "extraction/ts.py:114:_is_functional",
             "layer": 2,
@@ -4514,17 +4871,17 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 1,
+            "col": 6,
             "depth": 2,
             "id": "extraction/ts.py:138:TSProject",
-            "layer": 12,
+            "layer": 11,
             "name": "TSProject",
             "parent": "extraction/ts.py",
-            "pct": 3.198,
+            "pct": 1.69,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 14,
             "depth": -1,
             "id": "extraction/ts.py:141:_files",
             "layer": 15,
@@ -4534,7 +4891,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 12,
+            "col": 8,
             "depth": -1,
             "id": "extraction/ts.py:154:_build",
             "layer": 18,
@@ -4544,7 +4901,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 15,
+            "col": 10,
             "depth": -1,
             "id": "extraction/ts.py:192:_map_reach_ts",
             "layer": 15,
@@ -4564,7 +4921,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 8,
+            "col": 6,
             "depth": -1,
             "id": "extraction/ts.py:292:skeleton",
             "layer": 12,
@@ -4574,7 +4931,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 5,
             "depth": -1,
             "id": "extraction/ts.py:319:_shape",
             "layer": 2,
@@ -4584,7 +4941,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 11,
             "depth": -1,
             "id": "extraction/ts.py:349:_names_of_pattern",
             "layer": 2,
@@ -4594,7 +4951,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 17,
+            "col": 10,
             "depth": -1,
             "id": "extraction/ts.py:358:_ts_bound",
             "layer": 12,
@@ -4604,7 +4961,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 16,
+            "col": 12,
             "depth": -1,
             "id": "extraction/ts.py:399:_reach_of",
             "layer": 2,
@@ -4614,7 +4971,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 6,
+            "col": 3,
             "depth": -1,
             "id": "extraction/ts.py:414:_walk",
             "layer": 2,
@@ -4624,7 +4981,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 17,
+            "col": 16,
             "depth": -1,
             "id": "extraction/ts.py:422:_is_default",
             "layer": 2,
@@ -4634,7 +4991,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 15,
+            "col": 11,
             "depth": -1,
             "id": "extraction/ts.py:426:_exported",
             "layer": 12,
@@ -4644,7 +5001,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 10,
+            "col": 6,
             "depth": -1,
             "id": "extraction/ts.py:63:_Parser",
             "layer": 2,
@@ -4654,7 +5011,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 7,
             "depth": -1,
             "id": "extraction/ts.py:70:create",
             "layer": 2,
@@ -4664,7 +5021,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 8,
             "depth": -1,
             "id": "extraction/ts.py:84:tree",
             "layer": 2,
@@ -4674,17 +5031,17 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": -1,
             "id": "extraction/ts.py:88:_text",
             "layer": 2,
             "name": "_text",
             "parent": "extraction/ts.py",
-            "pct": 0.221,
+            "pct": 0.22,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 9,
             "depth": -1,
             "id": "extraction/ts.py:92:_declared_name",
             "layer": 2,
@@ -4700,7 +5057,7 @@
             "layer": 2,
             "name": "_silently",
             "parent": "gate.py",
-            "pct": 3.624,
+            "pct": 3.619,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -4710,11 +5067,11 @@
             "layer": 20,
             "name": "main",
             "parent": "gate.py",
-            "pct": 2.283,
+            "pct": 2.279,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 1,
             "depth": -1,
             "id": "graph/blocks.py:31:condense",
             "layer": 12,
@@ -4724,7 +5081,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 2,
             "depth": -1,
             "id": "graph/blocks.py:41:cuts",
             "layer": 2,
@@ -4734,17 +5091,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 2,
             "depth": -1,
             "id": "graph/contracts.py:104:verify",
-            "layer": 16,
+            "layer": 15,
             "name": "verify",
             "parent": "graph/contracts.py",
             "pct": 0.013,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 8,
+            "col": 4,
             "depth": 3,
             "id": "graph/contracts.py:49:callers_of",
             "layer": 2,
@@ -4757,14 +5114,14 @@
             "col": 5,
             "depth": 2,
             "id": "graph/contracts.py:55:reaches",
-            "layer": 2,
+            "layer": 3,
             "name": "reaches",
             "parent": "graph/contracts.py",
-            "pct": 0.015,
+            "pct": 0.016,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 3,
             "depth": 2,
             "id": "graph/contracts.py:84:evaluate",
             "layer": 12,
@@ -4774,13 +5131,13 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": -1,
             "id": "graph/index.py:137:load",
-            "layer": 2,
+            "layer": 3,
             "name": "load",
             "parent": "graph/index.py",
-            "pct": 2.697,
+            "pct": 2.692,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
@@ -4790,21 +5147,21 @@
             "layer": 19,
             "name": "query",
             "parent": "graph/index.py",
-            "pct": 0.079,
+            "pct": 0.078,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 13,
             "depth": 4,
             "id": "graph/index.py:35:_h",
-            "layer": 2,
+            "layer": 3,
             "name": "_h",
             "parent": "graph/index.py",
             "pct": 0.029,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": 3,
             "id": "graph/index.py:39:skeleton_of",
             "layer": 17,
@@ -4814,7 +5171,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 4,
+            "col": 8,
             "depth": 3,
             "id": "graph/index.py:51:signature_of",
             "layer": 12,
@@ -4850,11 +5207,11 @@
             "layer": 19,
             "name": "build",
             "parent": "graph/index.py",
-            "pct": 0.255,
+            "pct": 0.254,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 8,
+            "col": 9,
             "depth": 2,
             "id": "graph/markov.py:103:expected_visits",
             "layer": 3,
@@ -4874,7 +5231,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 6,
             "depth": -1,
             "id": "graph/markov.py:158:forks",
             "layer": 3,
@@ -4884,7 +5241,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": -1,
             "id": "graph/markov.py:197:annotate_with_runtime",
             "layer": 3,
@@ -4894,7 +5251,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 7,
+            "col": 8,
             "depth": 3,
             "id": "graph/markov.py:42:seam_pairs",
             "layer": 3,
@@ -4904,7 +5261,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 4,
             "depth": 2,
             "id": "graph/markov.py:53:transitions",
             "layer": 12,
@@ -4924,7 +5281,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 7,
             "depth": -1,
             "id": "graph/paths.py:57:paths_to",
             "layer": 12,
@@ -4934,7 +5291,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 10,
             "depth": -1,
             "id": "graph/paths.py:95:discovered_guards",
             "layer": 3,
@@ -4944,7 +5301,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "graph/runtime.py:33:read_rows",
             "layer": 3,
@@ -4974,7 +5331,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 14,
+            "col": 15,
             "depth": -1,
             "id": "graph/weave.py:138:levels",
             "layer": 3,
@@ -4984,17 +5341,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 16,
             "depth": -1,
             "id": "graph/weave.py:141:resolve",
             "layer": 3,
             "name": "resolve",
             "parent": "graph/weave.py",
-            "pct": 0.024,
+            "pct": 0.023,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 12,
             "depth": -1,
             "id": "graph/weave.py:158:_symbol_at",
             "layer": 3,
@@ -5004,17 +5361,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 11,
             "depth": -1,
             "id": "graph/weave.py:173:build",
             "layer": 17,
             "name": "build",
             "parent": "graph/weave.py",
-            "pct": 0.255,
+            "pct": 0.254,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 17,
+            "col": 18,
             "depth": -1,
             "id": "graph/weave.py:36:_WeaveConfig",
             "layer": 3,
@@ -5024,7 +5381,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "graph/weave.py:41:__init__",
             "layer": 3,
@@ -5034,7 +5391,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 13,
+            "col": 14,
             "depth": -1,
             "id": "graph/weave.py:61:_split",
             "layer": 3,
@@ -5044,7 +5401,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 12,
             "depth": -1,
             "id": "graph/weave.py:65:module_of",
             "layer": 12,
@@ -5054,7 +5411,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 13,
+            "col": 15,
             "depth": -1,
             "id": "graph/weave.py:69:area_of",
             "layer": 12,
@@ -5064,7 +5421,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 11,
+            "col": 13,
             "depth": -1,
             "id": "graph/weave.py:73:is_product_dir",
             "layer": 12,
@@ -5074,7 +5431,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 14,
             "depth": -1,
             "id": "graph/weave.py:77:is_root_dir",
             "layer": 12,
@@ -5084,7 +5441,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 16,
             "depth": -1,
             "id": "graph/weave.py:81:excluded_from_duplicates",
             "layer": 12,
@@ -5094,17 +5451,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 9,
             "depth": -1,
             "id": "graph/weave.py:86:Weave",
-            "layer": 3,
+            "layer": 4,
             "name": "Weave",
             "parent": "graph/weave.py",
             "pct": 0.069,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 18,
             "depth": -1,
             "id": "graph/weave.py:89:__init__",
             "layer": 12,
@@ -5114,13 +5471,13 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 0,
+            "col": 6,
             "depth": 0,
             "id": "mcp_server.py:198:_Cache",
-            "layer": 3,
+            "layer": 4,
             "name": "_Cache",
             "parent": "mcp_server.py",
-            "pct": 2.283,
+            "pct": 2.279,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5130,27 +5487,27 @@
             "layer": 4,
             "name": "__init__",
             "parent": "mcp_server.py",
-            "pct": 2.283,
+            "pct": 2.279,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 0,
+            "col": 1,
             "depth": 0,
             "id": "mcp_server.py:219:_newest",
             "layer": 4,
             "name": "_newest",
             "parent": "mcp_server.py",
-            "pct": 7.347,
+            "pct": 7.335,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 0,
+            "col": 2,
             "depth": 0,
             "id": "mcp_server.py:234:get",
             "layer": 17,
             "name": "get",
             "parent": "mcp_server.py",
-            "pct": 14.747,
+            "pct": 14.721,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5160,7 +5517,7 @@
             "layer": 12,
             "name": "weave",
             "parent": "mcp_server.py",
-            "pct": 4.171,
+            "pct": 4.165,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5170,7 +5527,7 @@
             "layer": 12,
             "name": "_resolve_config",
             "parent": "mcp_server.py",
-            "pct": 2.376,
+            "pct": 2.373,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5180,7 +5537,7 @@
             "layer": 4,
             "name": "_Missing",
             "parent": "mcp_server.py",
-            "pct": 4.045,
+            "pct": 4.039,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5190,7 +5547,7 @@
             "layer": 4,
             "name": "_t",
             "parent": "mcp_server.py",
-            "pct": 2.283,
+            "pct": 2.279,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5200,67 +5557,67 @@
             "layer": 20,
             "name": "call",
             "parent": "mcp_server.py",
-            "pct": 2.43,
-            "status": "ALIVE_PRODUCT"
-          },
-          {
-            "col": 1,
-            "depth": 0,
-            "id": "mcp_server.py:710:_send",
-            "layer": 4,
-            "name": "_send",
-            "parent": "mcp_server.py",
-            "pct": 3.311,
-            "status": "ALIVE_PRODUCT"
-          },
-          {
-            "col": 5,
-            "depth": 0,
-            "id": "mcp_server.py:715:_text",
-            "layer": 4,
-            "name": "_text",
-            "parent": "mcp_server.py",
-            "pct": 2.503,
-            "status": "ALIVE_PRODUCT"
-          },
-          {
-            "col": 0,
-            "depth": 0,
-            "id": "mcp_server.py:721:serve",
-            "layer": 21,
-            "name": "serve",
-            "parent": "mcp_server.py",
-            "pct": 2.29,
+            "pct": 2.426,
             "status": "ALIVE_PRODUCT"
           },
           {
             "col": 2,
             "depth": 0,
+            "id": "mcp_server.py:710:_send",
+            "layer": 4,
+            "name": "_send",
+            "parent": "mcp_server.py",
+            "pct": 3.306,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 4,
+            "depth": 0,
+            "id": "mcp_server.py:715:_text",
+            "layer": 4,
+            "name": "_text",
+            "parent": "mcp_server.py",
+            "pct": 2.5,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 1,
+            "depth": 0,
+            "id": "mcp_server.py:721:serve",
+            "layer": 21,
+            "name": "serve",
+            "parent": "mcp_server.py",
+            "pct": 2.287,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 0,
+            "depth": 0,
             "id": "mcview.py:58:require_algebra",
             "layer": 4,
             "name": "require_algebra",
             "parent": "mcview.py",
-            "pct": 2.43,
+            "pct": 2.426,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 5,
             "depth": 0,
             "id": "mcview.py:603:verdict",
             "layer": 4,
             "name": "verdict",
             "parent": "mcview.py",
-            "pct": 2.313,
+            "pct": 2.309,
             "status": "ALIVE_PRODUCT"
           },
           {
             "col": 0,
             "depth": 0,
             "id": "mcview.py:81:CACHE_WEAVE",
-            "layer": 16,
+            "layer": 15,
             "name": "CACHE_WEAVE",
             "parent": "mcview.py",
-            "pct": 2.312,
+            "pct": 2.309,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -5270,21 +5627,21 @@
             "layer": 22,
             "name": "main",
             "parent": "mcview.py",
-            "pct": 2.283,
+            "pct": 2.279,
             "status": "ALIVE_PRODUCT"
           },
           {
             "col": 1,
             "depth": 1,
             "id": "render/canvas.py:321:page",
-            "layer": 16,
+            "layer": 15,
             "name": "page",
             "parent": "render/canvas.py",
             "pct": 0.206,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 10,
             "depth": -1,
             "id": "render/figure.py:32:_e",
             "layer": 4,
@@ -5294,7 +5651,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 13,
+            "col": 14,
             "depth": -1,
             "id": "render/figure.py:36:open_svg",
             "layer": 4,
@@ -5304,7 +5661,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 17,
             "depth": -1,
             "id": "render/figure.py:56:node_title",
             "layer": 4,
@@ -5314,7 +5671,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 11,
             "depth": -1,
             "id": "render/journey.py:41:_e",
             "layer": 4,
@@ -5324,7 +5681,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 18,
             "depth": -1,
             "id": "render/journey.py:45:_flatten",
             "layer": 4,
@@ -5334,7 +5691,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 13,
             "depth": -1,
             "id": "render/journey.py:50:descend",
             "layer": 4,
@@ -5344,7 +5701,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 15,
             "depth": -1,
             "id": "render/journey.py:64:_project",
             "layer": 4,
@@ -5354,7 +5711,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 18,
             "depth": -1,
             "id": "render/journey.py:71:draw",
             "layer": 16,
@@ -5364,7 +5721,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 16,
             "depth": -1,
             "id": "render/journey.py:93:y",
             "layer": 4,
@@ -5374,7 +5731,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 17,
+            "col": 19,
             "depth": -1,
             "id": "render/journey.py:96:x",
             "layer": 4,
@@ -5384,7 +5741,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 17,
             "depth": -1,
             "id": "render/journey.py:99:tone",
             "layer": 12,
@@ -5394,7 +5751,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 11,
+            "col": 12,
             "depth": -1,
             "id": "render/page.py:179:_e",
             "layer": 4,
@@ -5404,17 +5761,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 7,
             "depth": 2,
             "id": "render/page.py:183:_table",
-            "layer": 4,
+            "layer": 5,
             "name": "_table",
             "parent": "render/page.py",
             "pct": 0.003,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 13,
             "depth": 2,
             "id": "render/page.py:195:_figure",
             "layer": 5,
@@ -5424,17 +5781,17 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 9,
             "depth": -1,
             "id": "render/page.py:200:render",
-            "layer": 13,
+            "layer": 12,
             "name": "render",
             "parent": "render/page.py",
             "pct": 0.019,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 7,
+            "col": 17,
             "depth": -1,
             "id": "render/page.py:325:_journey_css",
             "layer": 5,
@@ -5444,17 +5801,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 19,
             "depth": -1,
             "id": "render/page.py:330:_wrap",
-            "layer": 13,
+            "layer": 12,
             "name": "_wrap",
             "parent": "render/page.py",
             "pct": 0.002,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 6,
             "depth": 2,
             "id": "render/page.py:382:_bridge_diagram",
             "layer": 5,
@@ -5464,17 +5821,17 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": 1,
             "id": "render/page.py:412:render_bridges",
-            "layer": 13,
+            "layer": 12,
             "name": "render_bridges",
             "parent": "render/page.py",
             "pct": 0.007,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 18,
             "depth": -1,
             "id": "render/page.py:41:_renderer",
             "layer": 5,
@@ -5494,7 +5851,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 5,
             "depth": -1,
             "id": "render/page.py:495:descend",
             "layer": 5,
@@ -5504,7 +5861,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": 2,
             "id": "render/tokens.py:80:css_vars",
             "layer": 13,
@@ -5514,7 +5871,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": 3,
             "id": "render/tokens.py:91:block",
             "layer": 5,
@@ -5524,7 +5881,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 14,
             "depth": -1,
             "id": "render/walkthrough.py:115:_box_height",
             "layer": 5,
@@ -5534,7 +5891,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 13,
             "depth": -1,
             "id": "render/walkthrough.py:121:draw",
             "layer": 13,
@@ -5544,7 +5901,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 1,
+            "col": 2,
             "depth": 1,
             "id": "render/walkthrough.py:246:to_png",
             "layer": 5,
@@ -5560,11 +5917,11 @@
             "layer": 5,
             "name": "load",
             "parent": "render/walkthrough.py",
-            "pct": 2.094,
+            "pct": 2.09,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 5,
+            "col": 4,
             "depth": -1,
             "id": "render/walkthrough.py:58:verify",
             "layer": 5,
@@ -5574,7 +5931,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 11,
+            "col": 8,
             "depth": -1,
             "id": "render/walkthrough.py:92:_wrap",
             "layer": 5,
@@ -5584,7 +5941,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 5,
+            "col": 3,
             "depth": -1,
             "id": "selfcheck/backtest.py:28:main",
             "layer": 18,
@@ -5594,7 +5951,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": -1,
             "id": "selfcheck/check_blocks.py:109:main",
             "layer": 21,
@@ -5624,7 +5981,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 14,
+            "col": 9,
             "depth": -1,
             "id": "selfcheck/check_config_keys.py:46:_keys",
             "layer": 5,
@@ -5634,7 +5991,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 15,
+            "col": 10,
             "depth": -1,
             "id": "selfcheck/check_config_keys.py:61:_source",
             "layer": 5,
@@ -5644,7 +6001,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 10,
             "depth": -1,
             "id": "selfcheck/check_config_keys.py:73:main",
             "layer": 13,
@@ -5664,7 +6021,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "selfcheck/check_contracts.py:26:__init__",
             "layer": 5,
@@ -5674,7 +6031,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "selfcheck/check_contracts.py:90:main",
             "layer": 13,
@@ -5684,7 +6041,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 15,
             "depth": -1,
             "id": "selfcheck/check_dead_names.py:46:_exempt",
             "layer": 5,
@@ -5694,7 +6051,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 15,
             "depth": -1,
             "id": "selfcheck/check_dead_names.py:50:dead_names",
             "layer": 13,
@@ -5704,7 +6061,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 15,
             "depth": -1,
             "id": "selfcheck/check_dead_names.py:79:main",
             "layer": 16,
@@ -5714,7 +6071,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 6,
             "depth": -1,
             "id": "selfcheck/check_determinism.py:126:main",
             "layer": 18,
@@ -5724,7 +6081,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 9,
             "depth": -1,
             "id": "selfcheck/check_determinism.py:51:_render",
             "layer": 17,
@@ -5734,7 +6091,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 12,
             "depth": -1,
             "id": "selfcheck/check_determinism.py:95:firma",
             "layer": 5,
@@ -5744,7 +6101,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 11,
             "depth": -1,
             "id": "selfcheck/check_external_index.py:117:mine_too",
             "layer": 16,
@@ -5754,7 +6111,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 10,
             "depth": -1,
             "id": "selfcheck/check_external_index.py:139:compare",
             "layer": 18,
@@ -5774,7 +6131,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 11,
             "depth": -1,
             "id": "selfcheck/check_external_index.py:85:_find_db",
             "layer": 5,
@@ -5784,7 +6141,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 14,
             "depth": -1,
             "id": "selfcheck/check_external_index.py:99:_theirs",
             "layer": 17,
@@ -5794,7 +6151,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 17,
             "depth": -1,
             "id": "selfcheck/check_figures.py:126:main",
             "layer": 16,
@@ -5804,7 +6161,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 16,
             "depth": -1,
             "id": "selfcheck/check_figures.py:63:_revisar",
             "layer": 13,
@@ -5814,7 +6171,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 8,
             "depth": -1,
             "id": "selfcheck/check_incremental.py:68:_digest",
             "layer": 13,
@@ -5824,7 +6181,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 8,
             "depth": -1,
             "id": "selfcheck/check_incremental.py:69:canon",
             "layer": 6,
@@ -5834,7 +6191,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 4,
             "depth": -1,
             "id": "selfcheck/check_incremental.py:84:main",
             "layer": 18,
@@ -5844,7 +6201,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 4,
             "depth": -1,
             "id": "selfcheck/check_incremental.py:93:cold",
             "layer": 17,
@@ -5854,7 +6211,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 5,
             "depth": -1,
             "id": "selfcheck/check_incremental.py:96:warm",
             "layer": 17,
@@ -5864,7 +6221,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 9,
             "depth": -1,
             "id": "selfcheck/check_portability.py:115:_run",
             "layer": 6,
@@ -5874,7 +6231,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 10,
             "depth": -1,
             "id": "selfcheck/check_portability.py:148:_generic_commands",
             "layer": 6,
@@ -5884,7 +6241,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 11,
             "depth": -1,
             "id": "selfcheck/check_portability.py:185:main",
             "layer": 13,
@@ -5894,7 +6251,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 11,
             "depth": -1,
             "id": "selfcheck/check_portability.py:187:_ignore_copy",
             "layer": 6,
@@ -5904,7 +6261,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 6,
             "depth": -1,
             "id": "selfcheck/check_reach.py:127:_edges_by_name",
             "layer": 6,
@@ -5914,7 +6271,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 7,
             "depth": -1,
             "id": "selfcheck/check_reach.py:184:_ts_phase",
             "layer": 17,
@@ -5924,7 +6281,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 5,
             "depth": -1,
             "id": "selfcheck/check_reach.py:244:main",
             "layer": 18,
@@ -5934,7 +6291,47 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 10,
+            "depth": -1,
+            "id": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+            "layer": 17,
+            "name": "_homonym_case",
+            "parent": "selfcheck/check_rust_bridge.py",
+            "pct": 0.0,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 12,
+            "depth": -1,
+            "id": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+            "layer": 17,
+            "name": "_real_tree_case",
+            "parent": "selfcheck/check_rust_bridge.py",
+            "pct": 0.0,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 14,
+            "depth": -1,
+            "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+            "layer": 6,
+            "name": "_resolve",
+            "parent": "selfcheck/check_rust_bridge.py",
+            "pct": 0.0,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 7,
+            "depth": -1,
+            "id": "selfcheck/check_rust_bridge.py:55:main",
+            "layer": 18,
+            "name": "main",
+            "parent": "selfcheck/check_rust_bridge.py",
+            "pct": 0.0,
+            "status": "ALIVE_PRODUCT"
+          },
+          {
+            "col": 7,
             "depth": -1,
             "id": "selfcheck/check_view.py:44:_find_toml",
             "layer": 13,
@@ -5944,7 +6341,7 @@
             "status": "ALIVE_NOT_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 14,
             "depth": -1,
             "id": "selfcheck/check_view.py:57:_largest_target",
             "layer": 13,
@@ -5954,7 +6351,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 15,
             "depth": -1,
             "id": "selfcheck/check_view.py:75:_mermaid_safe",
             "layer": 6,
@@ -5964,7 +6361,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 13,
             "depth": -1,
             "id": "selfcheck/check_view.py:93:main",
             "layer": 17,
@@ -5984,7 +6381,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 15,
+            "col": 16,
             "depth": -1,
             "id": "selfcheck/oracle_dump.py:153:_ts_ref_sites",
             "layer": 6,
@@ -5994,7 +6391,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "selfcheck/oracle_dump.py:166:add",
             "layer": 6,
@@ -6004,7 +6401,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 15,
             "depth": -1,
             "id": "selfcheck/oracle_dump.py:193:_ts_exports",
             "layer": 17,
@@ -6014,7 +6411,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 11,
             "depth": -1,
             "id": "selfcheck/oracle_dump.py:251:main",
             "layer": 18,
@@ -6034,7 +6431,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 12,
             "depth": -1,
             "id": "selfcheck/oracle_dump.py:78:_graph_json",
             "layer": 13,
@@ -6044,7 +6441,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 18,
             "depth": -1,
             "id": "selfcheck/run_gate.py:25:_runs",
             "layer": 6,
@@ -6054,7 +6451,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "selfcheck/run_gate.py:42:_oracle_dump_code",
             "layer": 6,
@@ -6064,7 +6461,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "selfcheck/run_gate.py:80:main",
             "layer": 13,
@@ -6074,7 +6471,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 15,
+            "col": 18,
             "depth": -1,
             "id": "skills/mcview-repo/scripts/check_dead.py:47:clasificar",
             "layer": 13,
@@ -6084,7 +6481,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 17,
+            "col": 19,
             "depth": -1,
             "id": "skills/mcview-repo/scripts/check_dead.py:67:main",
             "layer": 17,
@@ -6094,7 +6491,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 3,
             "depth": -1,
             "id": "views/atlas.py:126:sort_rows",
             "layer": 6,
@@ -6104,7 +6501,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": -1,
             "id": "views/atlas.py:164:_group",
             "layer": 6,
@@ -6124,7 +6521,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": -1,
             "id": "views/atlas.py:193:_edges",
             "layer": 6,
@@ -6134,7 +6531,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 0,
+            "col": 1,
             "depth": 1,
             "id": "views/atlas.py:217:from_surface",
             "layer": 13,
@@ -6144,17 +6541,17 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 0,
             "depth": -1,
             "id": "views/atlas.py:270:build",
             "layer": 16,
             "name": "build",
             "parent": "views/atlas.py",
-            "pct": 0.255,
+            "pct": 0.254,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 0,
+            "col": 2,
             "depth": 2,
             "id": "views/atlas.py:43:depths",
             "layer": 6,
@@ -6164,17 +6561,17 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 6,
             "depth": -1,
             "id": "views/atlas.py:61:layers",
-            "layer": 14,
+            "layer": 13,
             "name": "layers",
             "parent": "views/atlas.py",
             "pct": 0.026,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 7,
             "depth": -1,
             "id": "views/atlas.py:86:level",
             "layer": 6,
@@ -6184,7 +6581,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 4,
             "depth": -1,
             "id": "views/atlas.py:99:_compact",
             "layer": 6,
@@ -6194,7 +6591,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "views/blueprint.py:209:report",
             "layer": 7,
@@ -6204,7 +6601,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 11,
             "depth": 1,
             "id": "views/blueprint.py:247:door_candidates",
             "layer": 7,
@@ -6220,7 +6617,7 @@
             "layer": 7,
             "name": "build",
             "parent": "views/blueprint.py",
-            "pct": 0.255,
+            "pct": 0.254,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
@@ -6264,7 +6661,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 9,
             "depth": 2,
             "id": "views/communities.py:223:_matrix",
             "layer": 7,
@@ -6274,7 +6671,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 8,
             "depth": 2,
             "id": "views/communities.py:242:modularity",
             "layer": 7,
@@ -6284,7 +6681,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 4,
             "depth": 1,
             "id": "views/communities.py:266:sweep_k",
             "layer": 16,
@@ -6294,7 +6691,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 5,
             "depth": 1,
             "id": "views/communities.py:306:submodules",
             "layer": 16,
@@ -6314,17 +6711,17 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 10,
+            "col": 3,
             "depth": 1,
             "id": "views/communities.py:354:_mcl_on",
-            "layer": 14,
+            "layer": 13,
             "name": "_mcl_on",
             "parent": "views/communities.py",
             "pct": 0.009,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 7,
             "depth": 2,
             "id": "views/communities.py:361:norm",
             "layer": 7,
@@ -6334,20 +6731,20 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": 1,
             "id": "views/communities.py:382:merges",
-            "layer": 14,
+            "layer": 13,
             "name": "merges",
             "parent": "views/communities.py",
             "pct": 0.007,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 3,
+            "col": 4,
             "depth": 1,
             "id": "views/communities.py:416:islands",
-            "layer": 14,
+            "layer": 13,
             "name": "islands",
             "parent": "views/communities.py",
             "pct": 0.015,
@@ -6364,7 +6761,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 6,
             "depth": 1,
             "id": "views/communities.py:69:cluster",
             "layer": 14,
@@ -6374,7 +6771,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 18,
             "depth": -1,
             "id": "views/consumption.py:128:print_rows",
             "layer": 7,
@@ -6404,7 +6801,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": 1,
             "id": "views/consumption.py:98:no_consumer",
             "layer": 14,
@@ -6414,7 +6811,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "views/decisions.py:163:report",
             "layer": 7,
@@ -6430,7 +6827,7 @@
             "layer": 19,
             "name": "build",
             "parent": "views/decisions.py",
-            "pct": 0.255,
+            "pct": 0.254,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
@@ -6444,7 +6841,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 8,
+            "col": 15,
             "depth": -1,
             "id": "views/diff.py:168:verdict",
             "layer": 7,
@@ -6454,7 +6851,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 11,
+            "col": 10,
             "depth": 2,
             "id": "views/diff.py:35:Snapshot",
             "layer": 7,
@@ -6464,7 +6861,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 12,
             "depth": -1,
             "id": "views/diff.py:38:__init__",
             "layer": 14,
@@ -6474,7 +6871,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 15,
+            "col": 16,
             "depth": -1,
             "id": "views/diff.py:76:by_area",
             "layer": 7,
@@ -6484,7 +6881,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 5,
+            "col": 3,
             "depth": 1,
             "id": "views/diff.py:83:snapshot_of",
             "layer": 17,
@@ -6494,10 +6891,10 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 12,
             "depth": 2,
             "id": "views/duplicates.py:25:_ngrams",
-            "layer": 8,
+            "layer": 7,
             "name": "_ngrams",
             "parent": "views/duplicates.py",
             "pct": 0.023,
@@ -6514,7 +6911,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 5,
             "depth": -1,
             "id": "views/flow.py:116:branchings",
             "layer": 8,
@@ -6524,7 +6921,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 14,
             "depth": -1,
             "id": "views/flow.py:130:targets",
             "layer": 8,
@@ -6534,7 +6931,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 6,
             "depth": -1,
             "id": "views/flow.py:161:_for_sequence",
             "layer": 8,
@@ -6544,7 +6941,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 8,
             "depth": -1,
             "id": "views/flow.py:182:trace",
             "layer": 16,
@@ -6554,7 +6951,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 2,
+            "col": 12,
             "depth": 2,
             "id": "views/flow.py:240:_nickname",
             "layer": 8,
@@ -6564,7 +6961,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 4,
             "depth": 1,
             "id": "views/flow.py:246:neighbors_by_module",
             "layer": 14,
@@ -6574,7 +6971,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 11,
             "depth": 1,
             "id": "views/flow.py:281:_internal_parts",
             "layer": 8,
@@ -6584,7 +6981,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 8,
             "depth": 1,
             "id": "views/flow.py:292:mermaid_sequence",
             "layer": 14,
@@ -6594,7 +6991,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 1,
+            "col": 13,
             "depth": -1,
             "id": "views/flow.py:359:mermaid",
             "layer": 14,
@@ -6614,7 +7011,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 7,
             "depth": -1,
             "id": "views/flow.py:54:_UnambiguousOnly",
             "layer": 8,
@@ -6624,7 +7021,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 17,
+            "col": 18,
             "depth": -1,
             "id": "views/flow.py:68:__init__",
             "layer": 8,
@@ -6634,7 +7031,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "views/flow.py:73:__getattr__",
             "layer": 8,
@@ -6644,7 +7041,7 @@
             "status": "ALIVE_BY_NESTING"
           },
           {
-            "col": 11,
+            "col": 8,
             "depth": -1,
             "id": "views/flow.py:77:_raices_de_producto",
             "layer": 8,
@@ -6654,7 +7051,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 9,
             "depth": -1,
             "id": "views/flow.py:83:gates",
             "layer": 8,
@@ -6664,7 +7061,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 13,
+            "col": 10,
             "depth": -1,
             "id": "views/flow.py:98:common_steps",
             "layer": 8,
@@ -6674,7 +7071,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 15,
             "depth": 1,
             "id": "views/heatmap.py:110:by_file",
             "layer": 8,
@@ -6724,7 +7121,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 7,
+            "col": 13,
             "depth": 1,
             "id": "views/heatmap.py:58:pagerank",
             "layer": 8,
@@ -6734,27 +7131,27 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 2,
             "depth": 2,
             "id": "views/locks.py:145:_toml",
-            "layer": 9,
+            "layer": 8,
             "name": "_toml",
             "parent": "views/locks.py",
-            "pct": 0.006,
+            "pct": 0.007,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 17,
             "depth": -1,
             "id": "views/locks.py:152:_invert",
-            "layer": 9,
+            "layer": 8,
             "name": "_invert",
             "parent": "views/locks.py",
             "pct": 0.007,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 9,
             "depth": -1,
             "id": "views/locks.py:160:_reachable",
             "layer": 9,
@@ -6770,11 +7167,11 @@
             "layer": 17,
             "name": "_resolve",
             "parent": "views/locks.py",
-            "pct": 0.018,
+            "pct": 0.012,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 9,
+            "col": 8,
             "depth": -1,
             "id": "views/locks.py:47:read_rows",
             "layer": 9,
@@ -6784,7 +7181,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 11,
+            "col": 10,
             "depth": -1,
             "id": "views/locks.py:68:verify",
             "layer": 9,
@@ -6794,7 +7191,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 4,
+            "col": 1,
             "depth": 1,
             "id": "views/locks.py:94:propose",
             "layer": 16,
@@ -6804,7 +7201,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 15,
+            "col": 16,
             "depth": -1,
             "id": "views/orient.py:149:_by_module",
             "layer": 14,
@@ -6814,13 +7211,13 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 7,
+            "col": 3,
             "depth": 2,
             "id": "views/orient.py:156:neighbors",
             "layer": 14,
             "name": "neighbors",
             "parent": "views/orient.py",
-            "pct": 0.035,
+            "pct": 0.034,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -6840,17 +7237,17 @@
             "layer": 9,
             "name": "cohesion",
             "parent": "views/orient.py",
-            "pct": 0.035,
+            "pct": 0.034,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 6,
             "depth": 1,
             "id": "views/orient.py:221:orient",
             "layer": 16,
             "name": "orient",
             "parent": "views/orient.py",
-            "pct": 0.205,
+            "pct": 0.202,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -6860,11 +7257,11 @@
             "layer": 9,
             "name": "_duplicates_of_target",
             "parent": "views/orient.py",
-            "pct": 0.035,
+            "pct": 0.034,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 15,
+            "col": 13,
             "depth": -1,
             "id": "views/orient.py:296:print_rows",
             "layer": 9,
@@ -6880,11 +7277,11 @@
             "layer": 16,
             "name": "resolve",
             "parent": "views/orient.py",
-            "pct": 0.022,
+            "pct": 0.021,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 12,
+            "col": 11,
             "depth": -1,
             "id": "views/route.py:30:_reachable",
             "layer": 9,
@@ -6894,7 +7291,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 15,
             "depth": -1,
             "id": "views/route.py:40:_invert",
             "layer": 9,
@@ -6924,17 +7321,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 8,
+            "col": 12,
             "depth": -1,
             "id": "views/seams.py:132:_resolve",
             "layer": 9,
             "name": "_resolve",
             "parent": "views/seams.py",
-            "pct": 0.018,
+            "pct": 0.012,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 3,
+            "col": 5,
             "depth": -1,
             "id": "views/seams.py:176:_is_product",
             "layer": 9,
@@ -6980,7 +7377,7 @@
             "layer": 9,
             "name": "join",
             "parent": "views/seams.py",
-            "pct": 8.107,
+            "pct": 8.096,
             "status": "ALIVE_PRODUCT"
           },
           {
@@ -6994,10 +7391,10 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 0,
+            "col": 1,
             "depth": 1,
             "id": "views/seams.py:410:workspace_catalogs",
-            "layer": 18,
+            "layer": 17,
             "name": "workspace_catalogs",
             "parent": "views/seams.py",
             "pct": 0.007,
@@ -7014,7 +7411,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 3,
             "depth": 2,
             "id": "views/seams.py:441:_in_target",
             "layer": 9,
@@ -7027,27 +7424,27 @@
             "col": 16,
             "depth": -1,
             "id": "views/seams.py:44:_literal",
-            "layer": 10,
+            "layer": 9,
             "name": "_literal",
             "parent": "views/seams.py",
             "pct": 0.015,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 0,
+            "col": 2,
             "depth": 1,
             "id": "views/seams.py:470:print_crossings",
-            "layer": 10,
+            "layer": 9,
             "name": "print_crossings",
             "parent": "views/seams.py",
             "pct": 0.007,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 17,
+            "col": 19,
             "depth": -1,
             "id": "views/seams.py:486:_ts_text",
-            "layer": 10,
+            "layer": 9,
             "name": "_ts_text",
             "parent": "views/seams.py",
             "pct": 0.001,
@@ -7064,7 +7461,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "views/seams.py:490:_ts_strings",
             "layer": 14,
@@ -7074,7 +7471,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "views/seams.py:505:_path_by_convention",
             "layer": 10,
@@ -7084,7 +7481,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 18,
+            "col": 19,
             "depth": -1,
             "id": "views/seams.py:520:detect_ts",
             "layer": 16,
@@ -7094,7 +7491,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 15,
             "depth": -1,
             "id": "views/seams.py:55:_module_to_file",
             "layer": 14,
@@ -7104,7 +7501,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 1,
+            "col": 0,
             "depth": 1,
             "id": "views/seams.py:629:scan_mentions",
             "layer": 10,
@@ -7114,7 +7511,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 8,
+            "col": 2,
             "depth": 1,
             "id": "views/seams.py:659:reachability",
             "layer": 14,
@@ -7124,7 +7521,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 11,
+            "col": 6,
             "depth": 2,
             "id": "views/seams.py:675:_count_of",
             "layer": 10,
@@ -7134,7 +7531,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 2,
+            "col": 1,
             "depth": 1,
             "id": "views/seams.py:701:print_reach",
             "layer": 10,
@@ -7144,7 +7541,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 16,
+            "col": 12,
             "depth": -1,
             "id": "views/seams.py:75:route_prefixes",
             "layer": 16,
@@ -7164,7 +7561,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 14,
             "depth": -1,
             "id": "views/sequence.py:115:_count",
             "layer": 10,
@@ -7174,7 +7571,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 10,
+            "col": 13,
             "depth": 2,
             "id": "views/sequence.py:125:_resolver_simple",
             "layer": 10,
@@ -7184,7 +7581,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 7,
+            "col": 11,
             "depth": 1,
             "id": "views/sequence.py:130:_lane",
             "layer": 10,
@@ -7194,7 +7591,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 9,
             "depth": -1,
             "id": "views/sequence.py:134:report",
             "layer": 14,
@@ -7204,10 +7601,10 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 5,
+            "col": 10,
             "depth": -1,
             "id": "views/sequence.py:157:descend",
-            "layer": 15,
+            "layer": 14,
             "name": "descend",
             "parent": "views/sequence.py",
             "pct": 0.003,
@@ -7217,24 +7614,24 @@
             "col": 7,
             "depth": -1,
             "id": "views/sequence.py:180:mermaid",
-            "layer": 15,
+            "layer": 14,
             "name": "mermaid",
             "parent": "views/sequence.py",
             "pct": 0.022,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 11,
             "depth": -1,
             "id": "views/sequence.py:188:descend",
-            "layer": 15,
+            "layer": 14,
             "name": "descend",
             "parent": "views/sequence.py",
             "pct": 0.003,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 8,
+            "col": 9,
             "depth": -1,
             "id": "views/sequence.py:209:_id",
             "layer": 10,
@@ -7244,7 +7641,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 15,
+            "col": 18,
             "depth": -1,
             "id": "views/sequence.py:213:signature",
             "layer": 10,
@@ -7254,17 +7651,17 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 13,
+            "col": 18,
             "depth": -1,
             "id": "views/sequence.py:219:collapse",
-            "layer": 15,
+            "layer": 14,
             "name": "collapse",
             "parent": "views/sequence.py",
             "pct": 0.005,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 14,
+            "col": 16,
             "depth": -1,
             "id": "views/sequence.py:257:_count_leaves",
             "layer": 10,
@@ -7274,7 +7671,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": 1,
             "id": "views/sequence.py:282:reach_all",
             "layer": 16,
@@ -7284,7 +7681,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 9,
+            "col": 10,
             "depth": 2,
             "id": "views/sequence.py:296:closure",
             "layer": 10,
@@ -7294,7 +7691,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 13,
+            "col": 15,
             "depth": -1,
             "id": "views/sequence.py:29:_step",
             "layer": 10,
@@ -7304,7 +7701,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 3,
+            "col": 2,
             "depth": 1,
             "id": "views/sequence.py:382:report_reach",
             "layer": 10,
@@ -7314,7 +7711,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 12,
+            "col": 16,
             "depth": -1,
             "id": "views/sequence.py:74:trace",
             "layer": 16,
@@ -7334,7 +7731,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 7,
             "depth": 1,
             "id": "views/services.py:106:shared",
             "layer": 10,
@@ -7344,10 +7741,10 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 4,
+            "col": 5,
             "depth": -1,
             "id": "views/services.py:115:print_rows",
-            "layer": 15,
+            "layer": 14,
             "name": "print_rows",
             "parent": "views/services.py",
             "pct": 0.007,
@@ -7357,44 +7754,44 @@
             "col": 3,
             "depth": 1,
             "id": "views/services.py:54:reach",
-            "layer": 11,
+            "layer": 10,
             "name": "reach",
             "parent": "views/services.py",
             "pct": 0.053,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 5,
+            "col": 12,
             "depth": -1,
             "id": "views/services.py:71:_close",
-            "layer": 11,
+            "layer": 10,
             "name": "_close",
             "parent": "views/services.py",
             "pct": 0.029,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 2,
+            "col": 8,
             "depth": 2,
             "id": "views/views.py:138:_prune_rows",
-            "layer": 11,
+            "layer": 10,
             "name": "_prune_rows",
             "parent": "views/views.py",
             "pct": 0.008,
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "views/views.py:151:_normalize",
-            "layer": 11,
+            "layer": 10,
             "name": "_normalize",
             "parent": "views/views.py",
             "pct": 0.006,
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 16,
+            "col": 17,
             "depth": -1,
             "id": "views/views.py:156:combine",
             "layer": 15,
@@ -7434,7 +7831,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 1,
+            "col": 4,
             "depth": 1,
             "id": "views/views.py:43:lexical_view",
             "layer": 15,
@@ -7444,7 +7841,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 0,
+            "col": 5,
             "depth": 1,
             "id": "views/views.py:86:evolution_view",
             "layer": 15,
@@ -7454,7 +7851,7 @@
             "status": "ALIVE_PRODUCT"
           },
           {
-            "col": 6,
+            "col": 8,
             "depth": -1,
             "id": "views/workshop.py:34:_is_product_loc",
             "layer": 11,
@@ -7464,7 +7861,7 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 7,
+            "col": 9,
             "depth": -1,
             "id": "views/workshop.py:39:_module_of_loc",
             "layer": 11,
@@ -7474,10 +7871,10 @@
             "status": "ALIVE_PRODUCT_WEAK"
           },
           {
-            "col": 6,
+            "col": 8,
             "depth": -1,
             "id": "views/workshop.py:43:combine",
-            "layer": 18,
+            "layer": 17,
             "name": "combine",
             "parent": "views/workshop.py",
             "pct": 0.007,
@@ -7488,8 +7885,8 @@
     },
     "max_depth": 6,
     "project": "mcview",
-    "sueltos": 243,
-    "symbols": 365
+    "sueltos": 259,
+    "symbols": 382
   },
   "surface": {
     "config": {
@@ -7595,6 +7992,7 @@
         "extraction/core.py:751:blocks",
         "extraction/core.py:87:_extract",
         "extraction/factory.py:16:make_project",
+        "extraction/rs.py:182:RSProject",
         "extraction/ts.py:138:TSProject",
         "extraction/ts.py:63:_Parser",
         "extraction/ts.py:70:create",
@@ -7675,6 +8073,10 @@
         "selfcheck/check_reach.py:127:_edges_by_name",
         "selfcheck/check_reach.py:184:_ts_phase",
         "selfcheck/check_reach.py:244:main",
+        "selfcheck/check_rust_bridge.py:147:_homonym_case",
+        "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+        "selfcheck/check_rust_bridge.py:35:_resolve",
+        "selfcheck/check_rust_bridge.py:55:main",
         "selfcheck/check_view.py:44:_find_toml",
         "selfcheck/check_view.py:57:_largest_target",
         "selfcheck/check_view.py:75:_mermaid_safe",
@@ -7814,6 +8216,10 @@
           "selfcheck/check_reach.py:127:_edges_by_name",
           "selfcheck/check_reach.py:184:_ts_phase",
           "selfcheck/check_reach.py:244:main",
+          "selfcheck/check_rust_bridge.py:147:_homonym_case",
+          "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+          "selfcheck/check_rust_bridge.py:35:_resolve",
+          "selfcheck/check_rust_bridge.py:55:main",
           "selfcheck/check_view.py:44:_find_toml",
           "selfcheck/check_view.py:57:_largest_target",
           "selfcheck/check_view.py:75:_mermaid_safe",
@@ -7890,6 +8296,21 @@
             {
               "from": "selfcheck/check_determinism.py",
               "to": "views/heatmap.py",
+              "weight": 3
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py",
+              "to": "extraction/factory.py",
+              "weight": 3
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py",
+              "to": "views/heatmap.py",
+              "weight": 3
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py",
+              "to": "views/orient.py",
               "weight": 3
             },
             {
@@ -7999,7 +8420,17 @@
             },
             {
               "from": "extraction/factory.py",
+              "to": "extraction/rs.py",
+              "weight": 1
+            },
+            {
+              "from": "extraction/factory.py",
               "to": "extraction/ts.py",
+              "weight": 1
+            },
+            {
+              "from": "extraction/rs.py",
+              "to": "extraction/core.py",
               "weight": 1
             },
             {
@@ -8203,6 +8634,11 @@
               "weight": 1
             },
             {
+              "from": "selfcheck/check_rust_bridge.py",
+              "to": "extraction/config.py",
+              "weight": 1
+            },
+            {
               "from": "selfcheck/check_view.py",
               "to": "extraction/factory.py",
               "weight": 1
@@ -8329,6 +8765,12 @@
             {
               "from": "· dispatch ·",
               "seam": true,
+              "to": "selfcheck/check_rust_bridge.py",
+              "weight": 3
+            },
+            {
+              "from": "· dispatch ·",
+              "seam": true,
               "to": "selfcheck/check_view.py",
               "weight": 3
             },
@@ -8371,7 +8813,7 @@
               "level": "file",
               "name": "extraction/config.py",
               "parent": "Extracción",
-              "pct": 1.18,
+              "pct": 1.177,
               "statuses": {
                 "ALIVE_PRODUCT": 4
               },
@@ -8386,7 +8828,7 @@
               "level": "file",
               "name": "extraction/core.py",
               "parent": "Extracción",
-              "pct": 4.159,
+              "pct": 4.116,
               "statuses": {
                 "ALIVE_PRODUCT": 15
               },
@@ -8401,7 +8843,7 @@
               "level": "file",
               "name": "extraction/factory.py",
               "parent": "Extracción",
-              "pct": 5.317,
+              "pct": 5.306,
               "statuses": {
                 "ALIVE_PRODUCT": 1
               },
@@ -8411,12 +8853,27 @@
             {
               "col": 5,
               "depth": 2,
+              "id": "extraction/rs.py",
+              "layer": 0,
+              "level": "file",
+              "name": "extraction/rs.py",
+              "parent": "Extracción",
+              "pct": 2.122,
+              "statuses": {
+                "ALIVE_PRODUCT": 1
+              },
+              "sueltos": 0,
+              "symbols": 1
+            },
+            {
+              "col": 6,
+              "depth": 2,
               "id": "extraction/ts.py",
               "layer": 0,
               "level": "file",
               "name": "extraction/ts.py",
               "parent": "Extracción",
-              "pct": 4.017,
+              "pct": 2.122,
               "statuses": {
                 "ALIVE_PRODUCT": 3
               },
@@ -8431,7 +8888,7 @@
               "level": "file",
               "name": "gate.py",
               "parent": "gate.py",
-              "pct": 7.421,
+              "pct": 7.408,
               "statuses": {
                 "ALIVE_PRODUCT": 2
               },
@@ -8443,7 +8900,7 @@
               "col": 6,
               "depth": 2,
               "id": "graph/contracts.py",
-              "layer": 0,
+              "layer": 1,
               "level": "file",
               "name": "graph/contracts.py",
               "parent": "Grafo",
@@ -8455,14 +8912,14 @@
               "symbols": 3
             },
             {
-              "col": 6,
+              "col": 5,
               "depth": 1,
               "id": "graph/index.py",
               "layer": 1,
               "level": "file",
               "name": "graph/index.py",
               "parent": "Grafo",
-              "pct": 0.398,
+              "pct": 0.397,
               "statuses": {
                 "ALIVE_PRODUCT": 6
               },
@@ -8470,7 +8927,7 @@
               "symbols": 6
             },
             {
-              "col": 3,
+              "col": 2,
               "depth": 1,
               "id": "graph/markov.py",
               "layer": 1,
@@ -8485,14 +8942,14 @@
               "symbols": 4
             },
             {
-              "col": 5,
+              "col": 4,
               "depth": 1,
               "id": "graph/runtime.py",
               "layer": 1,
               "level": "file",
               "name": "graph/runtime.py",
               "parent": "Grafo",
-              "pct": 0.076,
+              "pct": 0.075,
               "statuses": {
                 "ALIVE_PRODUCT": 2
               },
@@ -8507,7 +8964,7 @@
               "level": "file",
               "name": "mcp_server.py",
               "parent": "mcp_server.py",
-              "pct": 62.906,
+              "pct": 62.782,
               "statuses": {
                 "ALIVE_PRODUCT": 12
               },
@@ -8522,7 +8979,7 @@
               "level": "file",
               "name": "mcview.py",
               "parent": "mcview.py",
-              "pct": 11.732,
+              "pct": 11.71,
               "statuses": {
                 "ALIVE_PRODUCT": 4
               },
@@ -8545,7 +9002,7 @@
               "symbols": 1
             },
             {
-              "col": 4,
+              "col": 3,
               "depth": 1,
               "id": "render/page.py",
               "layer": 1,
@@ -8575,10 +9032,10 @@
               "symbols": 2
             },
             {
-              "col": 2,
+              "col": 0,
               "depth": 1,
               "id": "render/walkthrough.py",
-              "layer": 1,
+              "layer": 2,
               "level": "file",
               "name": "render/walkthrough.py",
               "parent": "Render",
@@ -8590,7 +9047,7 @@
               "symbols": 1
             },
             {
-              "col": 2,
+              "col": 4,
               "depth": -1,
               "id": "selfcheck/backtest.py",
               "layer": 2,
@@ -8622,7 +9079,7 @@
               "via_despacho": true
             },
             {
-              "col": 1,
+              "col": 2,
               "depth": -1,
               "id": "selfcheck/check_config_keys.py",
               "layer": 2,
@@ -8638,7 +9095,7 @@
               "via_despacho": true
             },
             {
-              "col": 0,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/check_contracts.py",
               "layer": 2,
@@ -8670,10 +9127,10 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/check_determinism.py",
-              "layer": 5,
+              "layer": 6,
               "level": "file",
               "name": "selfcheck/check_determinism.py",
               "parent": "Selfcheck",
@@ -8702,10 +9159,10 @@
               "via_despacho": true
             },
             {
-              "col": 4,
+              "col": 3,
               "depth": -1,
               "id": "selfcheck/check_figures.py",
-              "layer": 2,
+              "layer": 3,
               "level": "file",
               "name": "selfcheck/check_figures.py",
               "parent": "Selfcheck",
@@ -8718,7 +9175,7 @@
               "via_despacho": true
             },
             {
-              "col": 3,
+              "col": 4,
               "depth": -1,
               "id": "selfcheck/check_incremental.py",
               "layer": 3,
@@ -8750,7 +9207,7 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 6,
               "depth": -1,
               "id": "selfcheck/check_reach.py",
               "layer": 3,
@@ -8768,6 +9225,22 @@
             {
               "col": 0,
               "depth": -1,
+              "id": "selfcheck/check_rust_bridge.py",
+              "layer": 6,
+              "level": "file",
+              "name": "selfcheck/check_rust_bridge.py",
+              "parent": "Selfcheck",
+              "pct": 0.0,
+              "statuses": {
+                "ALIVE_PRODUCT": 4
+              },
+              "sueltos": 4,
+              "symbols": 4,
+              "via_despacho": true
+            },
+            {
+              "col": 2,
+              "depth": -1,
               "id": "selfcheck/check_view.py",
               "layer": 6,
               "level": "file",
@@ -8783,7 +9256,7 @@
               "via_despacho": true
             },
             {
-              "col": 4,
+              "col": 5,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py",
               "layer": 3,
@@ -8833,7 +9306,7 @@
               "col": 6,
               "depth": 3,
               "id": "views/blueprint.py",
-              "layer": 3,
+              "layer": 4,
               "level": "file",
               "name": "views/blueprint.py",
               "parent": "Vistas",
@@ -8875,7 +9348,7 @@
               "symbols": 3
             },
             {
-              "col": 2,
+              "col": 4,
               "depth": 1,
               "id": "views/diff.py",
               "layer": 4,
@@ -8890,7 +9363,7 @@
               "symbols": 2
             },
             {
-              "col": 6,
+              "col": 5,
               "depth": 1,
               "id": "views/duplicates.py",
               "layer": 4,
@@ -8905,7 +9378,7 @@
               "symbols": 2
             },
             {
-              "col": 4,
+              "col": 3,
               "depth": 1,
               "id": "views/flow.py",
               "layer": 4,
@@ -8920,14 +9393,14 @@
               "symbols": 5
             },
             {
-              "col": 3,
+              "col": 2,
               "depth": 1,
               "id": "views/heatmap.py",
               "layer": 4,
               "level": "file",
               "name": "views/heatmap.py",
               "parent": "Vistas",
-              "pct": 0.374,
+              "pct": 0.373,
               "statuses": {
                 "ALIVE_PRODUCT": 5
               },
@@ -8938,7 +9411,7 @@
               "col": 5,
               "depth": 1,
               "id": "views/locks.py",
-              "layer": 4,
+              "layer": 5,
               "level": "file",
               "name": "views/locks.py",
               "parent": "Vistas",
@@ -8950,14 +9423,14 @@
               "symbols": 2
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": 1,
               "id": "views/orient.py",
               "layer": 5,
               "level": "file",
               "name": "views/orient.py",
               "parent": "Vistas",
-              "pct": 0.415,
+              "pct": 0.408,
               "statuses": {
                 "ALIVE_PRODUCT": 5
               },
@@ -8980,14 +9453,14 @@
               "symbols": 10
             },
             {
-              "col": 3,
+              "col": 2,
               "depth": 1,
               "id": "views/sequence.py",
               "layer": 5,
               "level": "file",
               "name": "views/sequence.py",
               "parent": "Vistas",
-              "pct": 0.131,
+              "pct": 0.13,
               "statuses": {
                 "ALIVE_PRODUCT": 6
               },
@@ -9042,6 +9515,7 @@
                 "selfcheck/check_incremental.py",
                 "selfcheck/check_portability.py",
                 "selfcheck/check_reach.py",
+                "selfcheck/check_rust_bridge.py",
                 "selfcheck/check_view.py",
                 "selfcheck/oracle_dump.py",
                 "selfcheck/run_gate.py"
@@ -9054,7 +9528,7 @@
               "pct": 0.0,
               "statuses": {},
               "sueltos": 0,
-              "symbols": 68
+              "symbols": 72
             }
           ]
         },
@@ -9068,12 +9542,12 @@
             {
               "from": "Selfcheck",
               "to": "Extracción",
-              "weight": 23
+              "weight": 27
             },
             {
               "from": "Selfcheck",
               "to": "Vistas",
-              "weight": 19
+              "weight": 25
             },
             {
               "from": "mcp_server.py",
@@ -9211,12 +9685,12 @@
               "level": "module",
               "name": "Extracción",
               "parent": null,
-              "pct": 14.673,
+              "pct": 14.844,
               "statuses": {
-                "ALIVE_PRODUCT": 23
+                "ALIVE_PRODUCT": 24
               },
               "sueltos": 8,
-              "symbols": 23
+              "symbols": 24
             },
             {
               "col": 1,
@@ -9226,7 +9700,7 @@
               "level": "module",
               "name": "gate.py",
               "parent": null,
-              "pct": 7.421,
+              "pct": 7.408,
               "statuses": {
                 "ALIVE_PRODUCT": 2
               },
@@ -9242,7 +9716,7 @@
               "level": "module",
               "name": "Grafo",
               "parent": null,
-              "pct": 0.679,
+              "pct": 0.678,
               "statuses": {
                 "ALIVE_PRODUCT": 15
               },
@@ -9257,7 +9731,7 @@
               "level": "module",
               "name": "mcp_server.py",
               "parent": null,
-              "pct": 62.906,
+              "pct": 62.782,
               "statuses": {
                 "ALIVE_PRODUCT": 12
               },
@@ -9272,7 +9746,7 @@
               "level": "module",
               "name": "mcview.py",
               "parent": null,
-              "pct": 11.732,
+              "pct": 11.71,
               "statuses": {
                 "ALIVE_PRODUCT": 4
               },
@@ -9287,7 +9761,7 @@
               "level": "module",
               "name": "Render",
               "parent": null,
-              "pct": 0.701,
+              "pct": 0.699,
               "statuses": {
                 "ALIVE_PRODUCT": 9
               },
@@ -9305,10 +9779,10 @@
               "pct": 0.0,
               "statuses": {
                 "ALIVE_NOT_PRODUCT": 1,
-                "ALIVE_PRODUCT": 48
+                "ALIVE_PRODUCT": 52
               },
-              "sueltos": 49,
-              "symbols": 49,
+              "sueltos": 53,
+              "symbols": 53,
               "via_despacho": true
             },
             {
@@ -9319,7 +9793,7 @@
               "level": "module",
               "name": "Vistas",
               "parent": null,
-              "pct": 1.887,
+              "pct": 1.879,
               "statuses": {
                 "ALIVE_PRODUCT": 67
               },
@@ -9343,7 +9817,7 @@
               "pct": 0.0,
               "statuses": {},
               "sueltos": 0,
-              "symbols": 68
+              "symbols": 72
             }
           ]
         },
@@ -9421,7 +9895,17 @@
             },
             {
               "from": "extraction/factory.py:16:make_project",
+              "to": "extraction/rs.py:182:RSProject",
+              "weight": 1
+            },
+            {
+              "from": "extraction/factory.py:16:make_project",
               "to": "extraction/ts.py:138:TSProject",
+              "weight": 1
+            },
+            {
+              "from": "extraction/rs.py:182:RSProject",
+              "to": "extraction/core.py:405:Project",
               "weight": 1
             },
             {
@@ -10210,6 +10694,66 @@
               "weight": 1
             },
             {
+              "from": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+              "to": "extraction/factory.py:16:make_project",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+              "to": "views/heatmap.py:58:pagerank",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+              "to": "views/orient.py:221:orient",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "to": "extraction/config.py:63:Config",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "to": "extraction/factory.py:16:make_project",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "to": "views/heatmap.py:58:pagerank",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "to": "views/orient.py:221:orient",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:55:main",
+              "to": "extraction/factory.py:16:make_project",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:55:main",
+              "to": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:55:main",
+              "to": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:55:main",
+              "to": "views/heatmap.py:58:pagerank",
+              "weight": 1
+            },
+            {
+              "from": "selfcheck/check_rust_bridge.py:55:main",
+              "to": "views/orient.py:221:orient",
+              "weight": 1
+            },
+            {
               "from": "selfcheck/check_view.py:44:_find_toml",
               "to": "extraction/config.py:174:discover",
               "weight": 1
@@ -10860,6 +11404,30 @@
             {
               "from": "· dispatch ·",
               "seam": true,
+              "to": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+              "weight": 3
+            },
+            {
+              "from": "· dispatch ·",
+              "seam": true,
+              "to": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "weight": 3
+            },
+            {
+              "from": "· dispatch ·",
+              "seam": true,
+              "to": "selfcheck/check_rust_bridge.py:35:_resolve",
+              "weight": 3
+            },
+            {
+              "from": "· dispatch ·",
+              "seam": true,
+              "to": "selfcheck/check_rust_bridge.py:55:main",
+              "weight": 3
+            },
+            {
+              "from": "· dispatch ·",
+              "seam": true,
               "to": "selfcheck/check_view.py:44:_find_toml",
               "weight": 3
             },
@@ -10957,7 +11525,7 @@
           "layers": 18,
           "nodes": [
             {
-              "col": 9,
+              "col": 6,
               "depth": -1,
               "id": "_layers.py:35:collisions",
               "layer": 0,
@@ -10968,7 +11536,7 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 6,
               "depth": -1,
               "id": "extraction/config.py:147:excluded",
               "layer": 7,
@@ -10979,17 +11547,17 @@
               "via_despacho": true
             },
             {
-              "col": 2,
+              "col": 1,
               "depth": 1,
               "id": "extraction/config.py:174:discover",
               "layer": 0,
               "name": "discover",
               "parent": "extraction/config.py",
-              "pct": 0.577,
+              "pct": 0.576,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 2,
               "depth": -1,
               "id": "extraction/config.py:214:both_layout_configs",
               "layer": 0,
@@ -11000,18 +11568,18 @@
               "via_despacho": true
             },
             {
-              "col": 7,
+              "col": 8,
               "depth": -1,
               "id": "extraction/config.py:63:Config",
               "layer": 0,
               "name": "Config",
               "parent": "extraction/config.py",
-              "pct": 0.58,
+              "pct": 0.579,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
             {
-              "col": 12,
+              "col": 13,
               "depth": 4,
               "id": "extraction/core.py:101:visit",
               "layer": 10,
@@ -11031,7 +11599,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 7,
               "depth": 3,
               "id": "extraction/core.py:216:_nested_bodies",
               "layer": 0,
@@ -11071,7 +11639,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 5,
+              "col": 4,
               "depth": -1,
               "id": "extraction/core.py:396:_decorator_name",
               "layer": 0,
@@ -11082,17 +11650,17 @@
               "via_despacho": true
             },
             {
-              "col": 8,
+              "col": 10,
               "depth": 2,
               "id": "extraction/core.py:405:Project",
               "layer": 0,
               "name": "Project",
               "parent": "extraction/core.py",
-              "pct": 3.917,
+              "pct": 3.873,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 9,
               "depth": 3,
               "id": "extraction/core.py:49:Symbol",
               "layer": 0,
@@ -11102,7 +11670,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 1,
+              "col": 11,
               "depth": 2,
               "id": "extraction/core.py:565:file_of",
               "layer": 0,
@@ -11112,18 +11680,18 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 3,
               "depth": -1,
               "id": "extraction/core.py:66:FileFacts",
               "layer": 0,
               "name": "FileFacts",
               "parent": "extraction/core.py",
-              "pct": 0.007,
+              "pct": 0.009,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
             {
-              "col": 12,
+              "col": 13,
               "depth": 3,
               "id": "extraction/core.py:724:_fingerprint",
               "layer": 11,
@@ -11133,7 +11701,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 9,
+              "col": 7,
               "depth": 3,
               "id": "extraction/core.py:737:_def_of",
               "layer": 7,
@@ -11143,17 +11711,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 5,
               "depth": 2,
               "id": "extraction/core.py:751:blocks",
               "layer": 12,
               "name": "blocks",
               "parent": "extraction/core.py",
-              "pct": 0.078,
+              "pct": 0.077,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 6,
               "depth": -1,
               "id": "extraction/core.py:87:_extract",
               "layer": 11,
@@ -11164,27 +11732,37 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 7,
               "depth": 1,
               "id": "extraction/factory.py:16:make_project",
               "layer": 10,
               "name": "make_project",
               "parent": "extraction/factory.py",
-              "pct": 5.317,
+              "pct": 5.306,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 8,
+              "depth": 2,
+              "id": "extraction/rs.py:182:RSProject",
+              "layer": 7,
+              "name": "RSProject",
+              "parent": "extraction/rs.py",
+              "pct": 2.122,
+              "status": "ALIVE_PRODUCT"
+            },
+            {
+              "col": 9,
               "depth": 2,
               "id": "extraction/ts.py:138:TSProject",
               "layer": 7,
               "name": "TSProject",
               "parent": "extraction/ts.py",
-              "pct": 4.017,
+              "pct": 2.122,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 5,
               "depth": -1,
               "id": "extraction/ts.py:63:_Parser",
               "layer": 0,
@@ -11206,29 +11784,29 @@
               "via_despacho": true
             },
             {
-              "col": 4,
+              "col": 0,
               "depth": -1,
               "id": "gate.py:39:_silently",
               "layer": 1,
               "name": "_silently",
               "parent": "gate.py",
-              "pct": 4.553,
+              "pct": 4.545,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
             {
-              "col": 1,
+              "col": 0,
               "depth": -1,
               "id": "gate.py:45:main",
               "layer": 14,
               "name": "main",
               "parent": "gate.py",
-              "pct": 2.868,
+              "pct": 2.863,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
             {
-              "col": 11,
+              "col": 12,
               "depth": 3,
               "id": "graph/contracts.py:49:callers_of",
               "layer": 1,
@@ -11238,17 +11816,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 11,
               "depth": 2,
               "id": "graph/contracts.py:55:reaches",
               "layer": 1,
               "name": "reaches",
               "parent": "graph/contracts.py",
-              "pct": 0.019,
+              "pct": 0.02,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 11,
               "depth": 2,
               "id": "graph/contracts.py:84:evaluate",
               "layer": 7,
@@ -11278,7 +11856,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 12,
               "depth": 3,
               "id": "graph/index.py:39:skeleton_of",
               "layer": 11,
@@ -11288,10 +11866,10 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 9,
               "depth": 3,
               "id": "graph/index.py:51:signature_of",
-              "layer": 7,
+              "layer": 8,
               "name": "signature_of",
               "parent": "graph/index.py",
               "pct": 0.053,
@@ -11308,7 +11886,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 7,
               "depth": 2,
               "id": "graph/index.py:68:_analyze_source",
               "layer": 12,
@@ -11318,7 +11896,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 12,
+              "col": 10,
               "depth": 2,
               "id": "graph/markov.py:103:expected_visits",
               "layer": 1,
@@ -11328,7 +11906,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": 1,
               "id": "graph/markov.py:135:decisions",
               "layer": 1,
@@ -11348,10 +11926,10 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 12,
+              "col": 13,
               "depth": 2,
               "id": "graph/markov.py:53:transitions",
-              "layer": 7,
+              "layer": 8,
               "name": "transitions",
               "parent": "graph/markov.py",
               "pct": 0.01,
@@ -11368,7 +11946,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 4,
               "depth": 1,
               "id": "graph/runtime.py:99:summary",
               "layer": 1,
@@ -11378,24 +11956,24 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 0,
+              "col": 1,
               "depth": -1,
               "id": "mcp_server.py:198:_Cache",
               "layer": 1,
               "name": "_Cache",
               "parent": "mcp_server.py",
-              "pct": 2.868,
+              "pct": 2.863,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
             {
-              "col": 1,
+              "col": 2,
               "depth": -1,
               "id": "mcp_server.py:206:__init__",
               "layer": 1,
               "name": "__init__",
               "parent": "mcp_server.py",
-              "pct": 2.868,
+              "pct": 2.863,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
@@ -11406,38 +11984,38 @@
               "layer": 1,
               "name": "_newest",
               "parent": "mcp_server.py",
-              "pct": 9.231,
+              "pct": 9.212,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 5,
+              "col": 4,
               "depth": -1,
               "id": "mcp_server.py:234:get",
               "layer": 11,
               "name": "get",
               "parent": "mcp_server.py",
-              "pct": 18.527,
+              "pct": 18.487,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": 1,
               "id": "mcp_server.py:244:weave",
               "layer": 8,
               "name": "weave",
               "parent": "mcp_server.py",
-              "pct": 5.241,
+              "pct": 5.231,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 5,
               "depth": 3,
               "id": "mcp_server.py:269:_resolve_config",
               "layer": 8,
               "name": "_resolve_config",
               "parent": "mcp_server.py",
-              "pct": 2.985,
+              "pct": 2.98,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11447,7 +12025,7 @@
               "layer": 2,
               "name": "_Missing",
               "parent": "mcp_server.py",
-              "pct": 5.083,
+              "pct": 5.073,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11457,7 +12035,7 @@
               "layer": 2,
               "name": "_t",
               "parent": "mcp_server.py",
-              "pct": 2.868,
+              "pct": 2.863,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
@@ -11468,7 +12046,7 @@
               "layer": 14,
               "name": "call",
               "parent": "mcp_server.py",
-              "pct": 3.053,
+              "pct": 3.047,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11478,7 +12056,7 @@
               "layer": 2,
               "name": "_send",
               "parent": "mcp_server.py",
-              "pct": 4.16,
+              "pct": 4.152,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11488,7 +12066,7 @@
               "layer": 2,
               "name": "_text",
               "parent": "mcp_server.py",
-              "pct": 3.145,
+              "pct": 3.139,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
@@ -11499,7 +12077,7 @@
               "layer": 15,
               "name": "serve",
               "parent": "mcp_server.py",
-              "pct": 2.877,
+              "pct": 2.872,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11509,7 +12087,7 @@
               "layer": 2,
               "name": "require_algebra",
               "parent": "mcview.py",
-              "pct": 3.053,
+              "pct": 3.047,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11519,7 +12097,7 @@
               "layer": 2,
               "name": "verdict",
               "parent": "mcview.py",
-              "pct": 2.906,
+              "pct": 2.9,
               "status": "ALIVE_PRODUCT",
               "via_despacho": true
             },
@@ -11530,7 +12108,7 @@
               "layer": 10,
               "name": "CACHE_WEAVE",
               "parent": "mcview.py",
-              "pct": 2.905,
+              "pct": 2.9,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -11540,11 +12118,11 @@
               "layer": 17,
               "name": "main",
               "parent": "mcview.py",
-              "pct": 2.868,
+              "pct": 2.863,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 5,
               "depth": 1,
               "id": "render/canvas.py:321:page",
               "layer": 10,
@@ -11554,7 +12132,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 11,
               "depth": 2,
               "id": "render/page.py:183:_table",
               "layer": 2,
@@ -11584,7 +12162,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 12,
               "depth": 1,
               "id": "render/page.py:412:render_bridges",
               "layer": 8,
@@ -11594,7 +12172,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 8,
               "depth": 1,
               "id": "render/page.py:478:render_sequence",
               "layer": 8,
@@ -11604,7 +12182,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 12,
+              "col": 10,
               "depth": 2,
               "id": "render/tokens.py:80:css_vars",
               "layer": 8,
@@ -11614,7 +12192,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 10,
               "depth": 3,
               "id": "render/tokens.py:91:block",
               "layer": 2,
@@ -11634,7 +12212,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 1,
+              "col": 0,
               "depth": -1,
               "id": "selfcheck/backtest.py:28:main",
               "layer": 12,
@@ -11656,7 +12234,7 @@
               "via_despacho": true
             },
             {
-              "col": 0,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/check_blocks.py:91:_analyze",
               "layer": 14,
@@ -11700,7 +12278,7 @@
               "via_despacho": true
             },
             {
-              "col": 9,
+              "col": 6,
               "depth": -1,
               "id": "selfcheck/check_config_keys.py:73:main",
               "layer": 8,
@@ -11766,7 +12344,7 @@
               "via_despacho": true
             },
             {
-              "col": 2,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/check_dead_names.py:79:main",
               "layer": 10,
@@ -11777,10 +12355,10 @@
               "via_despacho": true
             },
             {
-              "col": 4,
+              "col": 2,
               "depth": -1,
               "id": "selfcheck/check_determinism.py:126:main",
-              "layer": 12,
+              "layer": 13,
               "name": "main",
               "parent": "selfcheck/check_determinism.py",
               "pct": 0.0,
@@ -11788,10 +12366,10 @@
               "via_despacho": true
             },
             {
-              "col": 9,
+              "col": 8,
               "depth": -1,
               "id": "selfcheck/check_determinism.py:51:_render",
-              "layer": 11,
+              "layer": 12,
               "name": "_render",
               "parent": "selfcheck/check_determinism.py",
               "pct": 0.0,
@@ -11799,7 +12377,7 @@
               "via_despacho": true
             },
             {
-              "col": 9,
+              "col": 8,
               "depth": -1,
               "id": "selfcheck/check_determinism.py:95:firma",
               "layer": 3,
@@ -11810,7 +12388,7 @@
               "via_despacho": true
             },
             {
-              "col": 1,
+              "col": 2,
               "depth": -1,
               "id": "selfcheck/check_external_index.py:117:mine_too",
               "layer": 10,
@@ -11821,7 +12399,7 @@
               "via_despacho": true
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": -1,
               "id": "selfcheck/check_external_index.py:139:compare",
               "layer": 12,
@@ -11832,7 +12410,7 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/check_external_index.py:198:main",
               "layer": 8,
@@ -11843,7 +12421,7 @@
               "via_despacho": true
             },
             {
-              "col": 3,
+              "col": 4,
               "depth": -1,
               "id": "selfcheck/check_external_index.py:85:_find_db",
               "layer": 3,
@@ -11876,7 +12454,7 @@
               "via_despacho": true
             },
             {
-              "col": 8,
+              "col": 7,
               "depth": -1,
               "id": "selfcheck/check_figures.py:63:_revisar",
               "layer": 8,
@@ -11887,7 +12465,7 @@
               "via_despacho": true
             },
             {
-              "col": 1,
+              "col": 2,
               "depth": -1,
               "id": "selfcheck/check_incremental.py:68:_digest",
               "layer": 8,
@@ -11898,7 +12476,7 @@
               "via_despacho": true
             },
             {
-              "col": 4,
+              "col": 3,
               "depth": -1,
               "id": "selfcheck/check_incremental.py:69:canon",
               "layer": 3,
@@ -11909,7 +12487,7 @@
               "via_despacho": true
             },
             {
-              "col": 0,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/check_incremental.py:84:main",
               "layer": 12,
@@ -11920,7 +12498,7 @@
               "via_despacho": true
             },
             {
-              "col": 1,
+              "col": 2,
               "depth": -1,
               "id": "selfcheck/check_incremental.py:93:cold",
               "layer": 11,
@@ -11931,7 +12509,7 @@
               "via_despacho": true
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": -1,
               "id": "selfcheck/check_incremental.py:96:warm",
               "layer": 11,
@@ -11942,7 +12520,7 @@
               "via_despacho": true
             },
             {
-              "col": 11,
+              "col": 10,
               "depth": -1,
               "id": "selfcheck/check_portability.py:115:_run",
               "layer": 3,
@@ -11953,7 +12531,7 @@
               "via_despacho": true
             },
             {
-              "col": 12,
+              "col": 11,
               "depth": -1,
               "id": "selfcheck/check_portability.py:148:_generic_commands",
               "layer": 3,
@@ -11964,7 +12542,7 @@
               "via_despacho": true
             },
             {
-              "col": 13,
+              "col": 11,
               "depth": -1,
               "id": "selfcheck/check_portability.py:185:main",
               "layer": 8,
@@ -11975,7 +12553,7 @@
               "via_despacho": true
             },
             {
-              "col": 13,
+              "col": 12,
               "depth": -1,
               "id": "selfcheck/check_portability.py:187:_ignore_copy",
               "layer": 3,
@@ -11986,7 +12564,7 @@
               "via_despacho": true
             },
             {
-              "col": 7,
+              "col": 6,
               "depth": -1,
               "id": "selfcheck/check_reach.py:127:_edges_by_name",
               "layer": 3,
@@ -11997,7 +12575,7 @@
               "via_despacho": true
             },
             {
-              "col": 6,
+              "col": 5,
               "depth": -1,
               "id": "selfcheck/check_reach.py:184:_ts_phase",
               "layer": 11,
@@ -12008,7 +12586,7 @@
               "via_despacho": true
             },
             {
-              "col": 3,
+              "col": 4,
               "depth": -1,
               "id": "selfcheck/check_reach.py:244:main",
               "layer": 12,
@@ -12019,10 +12597,54 @@
               "via_despacho": true
             },
             {
-              "col": 3,
+              "col": 9,
+              "depth": -1,
+              "id": "selfcheck/check_rust_bridge.py:147:_homonym_case",
+              "layer": 11,
+              "name": "_homonym_case",
+              "parent": "selfcheck/check_rust_bridge.py",
+              "pct": 0.0,
+              "status": "ALIVE_PRODUCT",
+              "via_despacho": true
+            },
+            {
+              "col": 10,
+              "depth": -1,
+              "id": "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+              "layer": 11,
+              "name": "_real_tree_case",
+              "parent": "selfcheck/check_rust_bridge.py",
+              "pct": 0.0,
+              "status": "ALIVE_PRODUCT",
+              "via_despacho": true
+            },
+            {
+              "col": 2,
+              "depth": -1,
+              "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+              "layer": 3,
+              "name": "_resolve",
+              "parent": "selfcheck/check_rust_bridge.py",
+              "pct": 0.0,
+              "status": "ALIVE_PRODUCT",
+              "via_despacho": true
+            },
+            {
+              "col": 9,
+              "depth": -1,
+              "id": "selfcheck/check_rust_bridge.py:55:main",
+              "layer": 12,
+              "name": "main",
+              "parent": "selfcheck/check_rust_bridge.py",
+              "pct": 0.0,
+              "status": "ALIVE_PRODUCT",
+              "via_despacho": true
+            },
+            {
+              "col": 0,
               "depth": -1,
               "id": "selfcheck/check_view.py:44:_find_toml",
-              "layer": 8,
+              "layer": 9,
               "name": "_find_toml",
               "parent": "selfcheck/check_view.py",
               "pct": 0.0,
@@ -12030,10 +12652,10 @@
               "via_despacho": true
             },
             {
-              "col": 10,
+              "col": 9,
               "depth": -1,
               "id": "selfcheck/check_view.py:57:_largest_target",
-              "layer": 8,
+              "layer": 9,
               "name": "_largest_target",
               "parent": "selfcheck/check_view.py",
               "pct": 0.0,
@@ -12041,7 +12663,7 @@
               "via_despacho": true
             },
             {
-              "col": 10,
+              "col": 13,
               "depth": -1,
               "id": "selfcheck/check_view.py:75:_mermaid_safe",
               "layer": 3,
@@ -12052,7 +12674,7 @@
               "via_despacho": true
             },
             {
-              "col": 10,
+              "col": 11,
               "depth": -1,
               "id": "selfcheck/check_view.py:93:main",
               "layer": 11,
@@ -12063,7 +12685,7 @@
               "via_despacho": true
             },
             {
-              "col": 6,
+              "col": 7,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:144:_write",
               "layer": 3,
@@ -12074,7 +12696,7 @@
               "via_despacho": true
             },
             {
-              "col": 8,
+              "col": 9,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:153:_ts_ref_sites",
               "layer": 3,
@@ -12088,7 +12710,7 @@
               "col": 2,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:166:add",
-              "layer": 3,
+              "layer": 4,
               "name": "add",
               "parent": "selfcheck/oracle_dump.py",
               "pct": 0.0,
@@ -12096,7 +12718,7 @@
               "via_despacho": true
             },
             {
-              "col": 8,
+              "col": 7,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:193:_ts_exports",
               "layer": 11,
@@ -12107,7 +12729,7 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 6,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:251:main",
               "layer": 12,
@@ -12118,7 +12740,7 @@
               "via_despacho": true
             },
             {
-              "col": 5,
+              "col": 7,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:46:_facts_json",
               "layer": 4,
@@ -12129,7 +12751,7 @@
               "via_despacho": true
             },
             {
-              "col": 9,
+              "col": 10,
               "depth": -1,
               "id": "selfcheck/oracle_dump.py:78:_graph_json",
               "layer": 9,
@@ -12140,7 +12762,7 @@
               "via_despacho": true
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": -1,
               "id": "selfcheck/run_gate.py:25:_runs",
               "layer": 4,
@@ -12151,7 +12773,7 @@
               "via_despacho": true
             },
             {
-              "col": 3,
+              "col": 4,
               "depth": -1,
               "id": "selfcheck/run_gate.py:42:_oracle_dump_code",
               "layer": 4,
@@ -12162,7 +12784,7 @@
               "via_despacho": true
             },
             {
-              "col": 0,
+              "col": 1,
               "depth": -1,
               "id": "selfcheck/run_gate.py:80:main",
               "layer": 9,
@@ -12173,7 +12795,7 @@
               "via_despacho": true
             },
             {
-              "col": 6,
+              "col": 7,
               "depth": 1,
               "id": "views/atlas.py:217:from_surface",
               "layer": 9,
@@ -12183,7 +12805,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 9,
+              "col": 10,
               "depth": 2,
               "id": "views/atlas.py:43:depths",
               "layer": 4,
@@ -12193,7 +12815,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 5,
               "depth": 3,
               "id": "views/blueprint.py:247:door_candidates",
               "layer": 4,
@@ -12229,7 +12851,7 @@
               "layer": 4,
               "name": "describe",
               "parent": "views/communities.py",
-              "pct": 0.019,
+              "pct": 0.018,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -12243,7 +12865,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 8,
+              "col": 6,
               "depth": 2,
               "id": "views/communities.py:223:_matrix",
               "layer": 4,
@@ -12263,7 +12885,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 11,
               "depth": 1,
               "id": "views/communities.py:266:sweep_k",
               "layer": 10,
@@ -12273,7 +12895,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 9,
+              "col": 8,
               "depth": 1,
               "id": "views/communities.py:306:submodules",
               "layer": 10,
@@ -12283,7 +12905,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 8,
               "depth": 1,
               "id": "views/communities.py:32:nodes_of",
               "layer": 4,
@@ -12293,7 +12915,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 6,
               "depth": 1,
               "id": "views/communities.py:354:_mcl_on",
               "layer": 9,
@@ -12303,7 +12925,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 9,
               "depth": 2,
               "id": "views/communities.py:361:norm",
               "layer": 4,
@@ -12313,7 +12935,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 3,
               "depth": 1,
               "id": "views/communities.py:382:merges",
               "layer": 9,
@@ -12323,27 +12945,27 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 2,
               "depth": 1,
               "id": "views/communities.py:416:islands",
               "layer": 9,
               "name": "islands",
               "parent": "views/communities.py",
-              "pct": 0.019,
+              "pct": 0.018,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 6,
               "depth": 1,
               "id": "views/communities.py:51:adjacency",
-              "layer": 4,
+              "layer": 5,
               "name": "adjacency",
               "parent": "views/communities.py",
               "pct": 0.011,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 13,
+              "col": 12,
               "depth": 1,
               "id": "views/communities.py:69:cluster",
               "layer": 9,
@@ -12353,7 +12975,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 7,
               "depth": 2,
               "id": "views/consumption.py:66:_classify",
               "layer": 5,
@@ -12363,7 +12985,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 8,
               "depth": 2,
               "id": "views/consumption.py:76:_readers_by_symbol",
               "layer": 5,
@@ -12373,17 +12995,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 2,
+              "col": 5,
               "depth": 1,
               "id": "views/consumption.py:98:no_consumer",
               "layer": 9,
               "name": "no_consumer",
               "parent": "views/consumption.py",
-              "pct": 0.019,
+              "pct": 0.018,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 8,
+              "col": 1,
               "depth": 2,
               "id": "views/diff.py:35:Snapshot",
               "layer": 5,
@@ -12393,7 +13015,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 1,
               "depth": 1,
               "id": "views/diff.py:83:snapshot_of",
               "layer": 11,
@@ -12403,7 +13025,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 4,
               "depth": 2,
               "id": "views/duplicates.py:25:_ngrams",
               "layer": 5,
@@ -12423,7 +13045,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 5,
+              "col": 3,
               "depth": -1,
               "id": "views/flow.py:130:targets",
               "layer": 5,
@@ -12444,7 +13066,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 5,
+              "col": 8,
               "depth": 1,
               "id": "views/flow.py:246:neighbors_by_module",
               "layer": 9,
@@ -12454,23 +13076,23 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 10,
               "depth": 1,
               "id": "views/flow.py:281:_internal_parts",
               "layer": 5,
               "name": "_internal_parts",
               "parent": "views/flow.py",
-              "pct": 0.019,
+              "pct": 0.018,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 12,
+              "col": 11,
               "depth": 1,
               "id": "views/flow.py:292:mermaid_sequence",
               "layer": 9,
               "name": "mermaid_sequence",
               "parent": "views/flow.py",
-              "pct": 0.019,
+              "pct": 0.018,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -12490,11 +13112,11 @@
               "layer": 5,
               "name": "concentration",
               "parent": "views/heatmap.py",
-              "pct": 0.039,
+              "pct": 0.038,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 5,
               "depth": 1,
               "id": "views/heatmap.py:147:by_module",
               "layer": 5,
@@ -12504,7 +13126,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 1,
+              "col": 0,
               "depth": 1,
               "id": "views/heatmap.py:169:deletion_risk",
               "layer": 5,
@@ -12514,13 +13136,13 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 11,
               "depth": 1,
               "id": "views/heatmap.py:58:pagerank",
               "layer": 5,
               "name": "pagerank",
               "parent": "views/heatmap.py",
-              "pct": 0.258,
+              "pct": 0.257,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -12534,67 +13156,67 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 8,
+              "col": 9,
               "depth": 1,
               "id": "views/locks.py:94:propose",
               "layer": 10,
               "name": "propose",
               "parent": "views/locks.py",
-              "pct": 0.076,
+              "pct": 0.075,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 1,
+              "col": 13,
               "depth": 2,
               "id": "views/orient.py:156:neighbors",
               "layer": 9,
               "name": "neighbors",
               "parent": "views/orient.py",
-              "pct": 0.044,
+              "pct": 0.043,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 0,
+              "col": 11,
               "depth": 3,
               "id": "views/orient.py:191:_rows",
-              "layer": 5,
+              "layer": 6,
               "name": "_rows",
               "parent": "views/orient.py",
-              "pct": 0.025,
+              "pct": 0.024,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 8,
+              "col": 12,
               "depth": 2,
               "id": "views/orient.py:204:cohesion",
               "layer": 6,
               "name": "cohesion",
               "parent": "views/orient.py",
-              "pct": 0.044,
+              "pct": 0.043,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 12,
               "depth": 1,
               "id": "views/orient.py:221:orient",
               "layer": 10,
               "name": "orient",
               "parent": "views/orient.py",
-              "pct": 0.258,
+              "pct": 0.254,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 9,
+              "col": 13,
               "depth": 2,
               "id": "views/orient.py:278:_duplicates_of_target",
               "layer": 6,
               "name": "_duplicates_of_target",
               "parent": "views/orient.py",
-              "pct": 0.044,
+              "pct": 0.043,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 6,
+              "col": 5,
               "depth": -1,
               "id": "views/seams.py:272:search",
               "layer": 6,
@@ -12615,17 +13237,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 2,
               "depth": 1,
               "id": "views/seams.py:410:workspace_catalogs",
-              "layer": 11,
+              "layer": 12,
               "name": "workspace_catalogs",
               "parent": "views/seams.py",
               "pct": 0.009,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 7,
+              "col": 4,
               "depth": 1,
               "id": "views/seams.py:430:crossings",
               "layer": 9,
@@ -12635,7 +13257,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 10,
+              "col": 8,
               "depth": 2,
               "id": "views/seams.py:441:_in_target",
               "layer": 6,
@@ -12665,17 +13287,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 8,
+              "col": 3,
               "depth": 1,
               "id": "views/seams.py:659:reachability",
-              "layer": 9,
+              "layer": 10,
               "name": "reachability",
               "parent": "views/seams.py",
               "pct": 0.009,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 6,
               "depth": 2,
               "id": "views/seams.py:675:_count_of",
               "layer": 6,
@@ -12695,17 +13317,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 5,
+              "col": 4,
               "depth": 1,
               "id": "views/sequence.py:108:_collect_ids",
               "layer": 6,
               "name": "_collect_ids",
               "parent": "views/sequence.py",
-              "pct": 0.039,
+              "pct": 0.038,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 12,
+              "col": 9,
               "depth": 2,
               "id": "views/sequence.py:125:_resolver_simple",
               "layer": 6,
@@ -12725,17 +13347,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 8,
               "depth": 1,
               "id": "views/sequence.py:282:reach_all",
-              "layer": 10,
+              "layer": 11,
               "name": "reach_all",
               "parent": "views/sequence.py",
-              "pct": 0.039,
+              "pct": 0.038,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 13,
+              "col": 10,
               "depth": 2,
               "id": "views/sequence.py:296:closure",
               "layer": 6,
@@ -12745,23 +13367,23 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 1,
               "depth": 1,
               "id": "views/sequence.py:382:report_reach",
-              "layer": 6,
+              "layer": 7,
               "name": "report_reach",
               "parent": "views/sequence.py",
               "pct": 0.009,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 4,
+              "col": 5,
               "depth": 1,
               "id": "views/services.py:101:from_files",
               "layer": 7,
               "name": "from_files",
               "parent": "views/services.py",
-              "pct": 0.039,
+              "pct": 0.038,
               "status": "ALIVE_PRODUCT"
             },
             {
@@ -12775,7 +13397,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 4,
               "depth": 1,
               "id": "views/services.py:54:reach",
               "layer": 7,
@@ -12785,7 +13407,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 8,
+              "col": 10,
               "depth": 2,
               "id": "views/views.py:138:_prune_rows",
               "layer": 7,
@@ -12795,7 +13417,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 1,
+              "col": 2,
               "depth": 1,
               "id": "views/views.py:171:purity",
               "layer": 7,
@@ -12805,7 +13427,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 2,
+              "col": 3,
               "depth": 1,
               "id": "views/views.py:189:nmi",
               "layer": 7,
@@ -12815,7 +13437,7 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 12,
               "depth": 2,
               "id": "views/views.py:35:_subtokens",
               "layer": 7,
@@ -12825,17 +13447,17 @@
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 11,
+              "col": 10,
               "depth": 1,
               "id": "views/views.py:43:lexical_view",
-              "layer": 9,
+              "layer": 10,
               "name": "lexical_view",
               "parent": "views/views.py",
               "pct": 0.009,
               "status": "ALIVE_PRODUCT"
             },
             {
-              "col": 3,
+              "col": 6,
               "depth": 1,
               "id": "views/views.py:86:evolution_view",
               "layer": 10,
@@ -12901,6 +13523,10 @@
                 "selfcheck/check_reach.py:127:_edges_by_name",
                 "selfcheck/check_reach.py:184:_ts_phase",
                 "selfcheck/check_reach.py:244:main",
+                "selfcheck/check_rust_bridge.py:147:_homonym_case",
+                "selfcheck/check_rust_bridge.py:195:_real_tree_case",
+                "selfcheck/check_rust_bridge.py:35:_resolve",
+                "selfcheck/check_rust_bridge.py:55:main",
                 "selfcheck/check_view.py:44:_find_toml",
                 "selfcheck/check_view.py:57:_largest_target",
                 "selfcheck/check_view.py:75:_mermaid_safe",
@@ -12929,8 +13555,8 @@
       },
       "max_depth": 6,
       "project": "mcview",
-      "sueltos": 251,
-      "symbols": 182
+      "sueltos": 267,
+      "symbols": 187
     },
     "name": "web"
   },

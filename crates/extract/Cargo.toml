@@ -1,0 +1,13 @@
+[package]
+name = "mcview-extract"
+version = "0.1.0"
+edition.workspace = true
+description = "Per-file extraction behind the mcview-facts contract, one language at a time"
+
+[dependencies]
+mcview-facts = { path = "../facts" }
+tree-sitter = "0.23"
+tree-sitter-typescript = "0.23.2"
+
+[dev-dependencies]
+serde_json = "1.0"

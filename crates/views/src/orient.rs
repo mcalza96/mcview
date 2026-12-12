@@ -1,0 +1,722 @@
+//! Focused orientation — the brief for ONE target area, computed.
+//!
+//! Rust mirror of `views/orient.py` minus `print_rows` (CLI presentation,
+//! T-RUST-07). Everything expensive arrives precomputed (`rank`, `levels`,
+//! `dups`), exactly as in Python: this view composes, it does not
+//! recompute. `duplicates.analyze` itself is T-RUST-05J; `dups` here is a
+//! parameter in the exported shape the oracle writes for the parity test.
+//!
+//! Parity notes (what makes the output comparable with the oracle):
+//! accumulation follows the export's order — `graph.weights` as listed,
+//! symbols in export order — and neighbor rows keep first-seen order so
+//! the stable sort by mass breaks ties the way Python's dict order does.
+//! Every `sum()` the oracle calls is mirrored through `py_sum`
+//! (Neumaier), as in `heatmap`. The one sum Python takes over a `set`
+//! (`sum(file_mass[a] for a in files)`) is taken here over the sorted
+//! files: a set's iteration order is hash-seed noise, and the Rust side
+//! is deterministic by construction; the values agree to within float
+//! summation noise (measured in the parity test).
+//!
+//! Two declared deltas, both unreachable on this repository's config:
+//! `resolve`'s seam-literal step searches a caller-supplied catalog
+//! (`seam_search`, the pure half of `views/seams.py:search`); building
+//! that catalog (`seams.detect`) walks ASTs the exported graph does not
+//! carry, so `orient` resolves seam literals against an empty catalog —
+//! which is also what the oracle returns here, where `[seams]` is not
+//! declared. And `coincidencias` comes out in sorted module order
+//! (`BTreeMap`) where Python lists it in toml order; the exact/prefix
+//! resolution that consumes it is unaffected.
+
+use crate::config::ProjectConfig;
+use crate::graph::Graph;
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Same threshold as `heatmap.by_file`: at or below this a symbol is cold.
+pub const FRIO: f64 = 1e-12;
+/// Below this cohesion a target is not a unit: crosscutting infrastructure.
+pub const COHESION_MINIMA: f64 = 0.15;
+/// Default number of rows kept per section (`orient`'s `top`).
+pub const DEFAULT_TOP: usize = 8;
+
+/// CPython's built-in `sum()` for floats (≥3.12): Neumaier compensated
+/// summation. Mirrors `heatmap::py_sum`; duplicated here so this module
+/// only touches its own file.
+fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
+    let mut sum = 0.0f64;
+    let mut compensated = 0.0f64;
+    for x in items {
+        let t = sum + x;
+        if sum.abs() >= x.abs() {
+            compensated += (sum - t) + x;
+        } else {
+            compensated += (x - t) + sum;
+        }
+        sum = t;
+    }
+    sum + compensated
+}
+
+/// Python's `round(x, ndigits)`: round-half-even on the decimal value.
+fn py_round(x: f64, ndigits: i32) -> f64 {
+    let factor = 10f64.powi(ndigits);
+    (x * factor).round_ties_even() / factor
+}
+
+/// `"cli.py:main"` → `("cli.py", "main")`; `"_handle_text"` → `("", "_handle_text")`.
+/// Twin of `extraction/config.py:split_surface_target` (`rsplit(":", 1)`,
+/// including the empty-file case).
+pub fn split_surface_target(target: &str) -> (String, String) {
+    match target.rsplit_once(':') {
+        Some((file, symbol)) if !file.is_empty() => (file.to_owned(), symbol.to_owned()),
+        _ => (String::new(), target.to_owned()),
+    }
+}
+
+/// One seam hit: where a literal appears, on which side and of which kind.
+/// Mirror of a `seams.search` tuple `(side, kind, locs)`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeamHit {
+    pub side: String,
+    pub kind: String,
+    #[serde(rename = "where")]
+    pub where_: Vec<String>,
+}
+
+/// The injection-mounted modules-only check of `seams.detect`'s output:
+/// side -> kind -> literal -> locations. `detect` itself (AST walk) is not
+/// ported here; see the module note.
+pub type SeamCatalog = BTreeMap<String, BTreeMap<String, BTreeMap<String, Vec<String>>>>;
+
+/// `views/seams.py:search`: a literal appears on any of the three sides
+/// when it matches exactly or contains the asked string; its locations
+/// come out sorted.
+pub fn seam_search(catalog: &SeamCatalog, literal: &str) -> Vec<SeamHit> {
+    let mut out = Vec::new();
+    for side in ["exports", "touches", "consumes"] {
+        let Some(kinds) = catalog.get(side) else { continue };
+        for (kind, mapping) in kinds {
+            for (lit, locs) in mapping {
+                if lit == literal || lit.contains(literal) {
+                    let mut sorted = locs.clone();
+                    sorted.sort();
+                    out.push(SeamHit {
+                        side: side.to_owned(),
+                        kind: kind.clone(),
+                        where_: sorted,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A resolved target: an area (files), optionally pinned to exact symbols
+/// (a surface door is usually a handler, not a file) or to a seam literal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedTarget {
+    pub kind: String,
+    pub name: String,
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam: Option<Vec<SeamHit>>,
+}
+
+/// The unresolved-target error: declared modules named, coincidencias
+/// listed — an error that orients nobody helps nobody.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResolveError {
+    pub error: String,
+    pub modules: Vec<String>,
+    pub coincidencias: Vec<String>,
+}
+
+/// `resolve`'s result: what Python returns as one dict, split by outcome.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ResolveOutcome {
+    Target(ResolvedTarget),
+    Error(ResolveError),
+}
+
+/// `orient`'s error: either `resolve`'s dict, returned untouched, or the
+/// bare "has no analyzable symbols" message.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum OrientError {
+    Resolve {
+        error: String,
+        modules: Vec<String>,
+        coincidencias: Vec<String>,
+    },
+    Message {
+        error: String,
+    },
+}
+
+fn fold(s: &str) -> String {
+    // Python `str.casefold()`; `to_lowercase` agrees on every name this
+    // codebase declares (its casefold specials are not Σ/ß-class chars).
+    s.to_lowercase()
+}
+
+/// `views/orient.py:_by_module`: the files of a declared module, sorted.
+fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> ResolvedTarget {
+    let files: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| cfg.module_of(&s.file) == name)
+        .map(|s| s.file.clone())
+        .collect();
+    ResolvedTarget {
+        kind: "module".to_owned(),
+        name: name.to_owned(),
+        files: files.into_iter().collect(),
+        symbol_ids: None,
+        seam: None,
+    }
+}
+
+/// `views/orient.py:resolve` against an empty seam catalog (see the
+/// module note): the calls `orient` itself makes.
+pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutcome {
+    resolve_with_seams(graph, cfg, target, &SeamCatalog::new())
+}
+
+/// `views/orient.py:resolve`: a declared module, a path, or a symbol name,
+/// tried in that order — surfaces first, then `file:symbol`, module
+/// (exact, then prefix), path, symbol name, seam literal. Nothing is
+/// guessed: if nothing resolves, the candidates come back in the error.
+pub fn resolve_with_seams(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    target: &str,
+    catalog: &SeamCatalog,
+) -> ResolveOutcome {
+    let obj = target.trim().trim_end_matches('/');
+    let plegado = fold(obj);
+
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let files_all: BTreeSet<&str> = graph.symbols.iter().map(|s| s.file.as_str()).collect();
+
+    // 0 — declared surface, the most specific thing anybody said.
+    for (name, targets) in &cfg.surfaces {
+        if fold(name) != plegado {
+            continue;
+        }
+        let mut archivos: BTreeSet<String> = BTreeSet::new();
+        let mut exactos: BTreeSet<String> = BTreeSet::new();
+        for t in targets {
+            match resolve_with_seams(graph, cfg, t, catalog) {
+                ResolveOutcome::Error(_) => continue,
+                ResolveOutcome::Target(d) => {
+                    archivos.extend(d.files.iter().cloned());
+                    match d.symbol_ids {
+                        Some(ids) => exactos.extend(ids),
+                        None => exactos.extend(
+                            graph
+                                .symbols
+                                .iter()
+                                .filter(|s| &s.name == t)
+                                .map(|s| s.id.clone()),
+                        ),
+                    }
+                }
+            }
+        }
+        if !exactos.is_empty() {
+            let files: BTreeSet<String> = exactos
+                .iter()
+                .filter_map(|id| index.get(id.as_str()))
+                .map(|s| s.file.clone())
+                .collect();
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "surface".to_owned(),
+                name: name.clone(),
+                files: files.into_iter().collect(),
+                symbol_ids: Some(exactos.into_iter().collect()),
+                seam: None,
+            });
+        }
+        if !archivos.is_empty() {
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "surface".to_owned(),
+                name: name.clone(),
+                files: archivos.into_iter().collect(),
+                symbol_ids: None,
+                seam: None,
+            });
+        }
+        // Declared but nothing under it resolved: fall through, as Python.
+    }
+
+    // 0.5 — `file.py:symbol`, a first-class target form.
+    let (arch_obj, simbolo_obj) = split_surface_target(obj);
+    if !arch_obj.is_empty() {
+        let ids: BTreeSet<String> = graph
+            .symbols
+            .iter()
+            .filter(|s| s.name == simbolo_obj && s.file == arch_obj)
+            .map(|s| s.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            let files: BTreeSet<String> = ids
+                .iter()
+                .filter_map(|id| index.get(id.as_str()))
+                .map(|s| s.file.clone())
+                .collect();
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "symbol".to_owned(),
+                name: obj.to_owned(),
+                files: files.into_iter().collect(),
+                symbol_ids: Some(ids.into_iter().collect()),
+                seam: None,
+            });
+        }
+    }
+
+    // 1 — declared module (exact, then by prefix).
+    for name in cfg.modules.keys() {
+        if fold(name) == plegado {
+            return ResolveOutcome::Target(by_module(graph, cfg, name));
+        }
+    }
+    let coincidencias: Vec<String> = cfg
+        .modules
+        .keys()
+        .filter(|n| fold(n).contains(&plegado))
+        .cloned()
+        .collect();
+    if coincidencias.len() == 1 {
+        return ResolveOutcome::Target(by_module(graph, cfg, &coincidencias[0]));
+    }
+
+    // 2 — path: file or directory, relative to the project root.
+    let path_files: Vec<String> = files_all
+        .iter()
+        .filter(|a| **a == obj || a.starts_with(&format!("{obj}/")))
+        .map(|a| a.to_string())
+        .collect();
+    if !path_files.is_empty() {
+        return ResolveOutcome::Target(ResolvedTarget {
+            kind: "path".to_owned(),
+            name: obj.to_owned(),
+            files: path_files,
+            symbol_ids: None,
+            seam: None,
+        });
+    }
+
+    // 3 — symbol name: it orients on the file where it lives.
+    let name_files: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| s.name == obj)
+        .map(|s| s.file.clone())
+        .collect();
+    if !name_files.is_empty() {
+        return ResolveOutcome::Target(ResolvedTarget {
+            kind: "symbol".to_owned(),
+            name: obj.to_owned(),
+            files: name_files.into_iter().collect(),
+            symbol_ids: None,
+            seam: None,
+        });
+    }
+
+    // 4 — a seam literal: a table, an RPC, a route, a tool.
+    let findings = seam_search(catalog, obj);
+    if !findings.is_empty() {
+        let files: BTreeSet<String> = findings
+            .iter()
+            .flat_map(|f| f.where_.iter())
+            .map(|loc| loc.split(':').next().unwrap_or(loc).to_owned())
+            .collect();
+        return ResolveOutcome::Target(ResolvedTarget {
+            kind: "seam".to_owned(),
+            name: obj.to_owned(),
+            files: files.into_iter().collect(),
+            symbol_ids: None,
+            seam: Some(findings),
+        });
+    }
+
+    ResolveOutcome::Error(ResolveError {
+        error: format!("did not resolve: {target}"),
+        modules: cfg.modules.keys().cloned().collect(),
+        coincidencias,
+    })
+}
+
+/// One `neighbors` row: a file on the other side of the target.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeighborRow {
+    pub file: String,
+    pub refs: f64,
+    pub mass_pct: f64,
+}
+
+/// `neighbors`' result: who enters, where it exits, and how many files
+/// link only ambiguously (counted, not listed — weak evidence).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Neighbors {
+    pub incoming: Vec<NeighborRow>,
+    pub outgoing: Vec<NeighborRow>,
+    pub incoming_ambiguous: usize,
+    pub outgoing_ambiguous: usize,
+}
+
+/// Who enters the target and where it exits to, aggregated per file,
+/// ordered by the mass of the file on the OTHER side. Only neighbors with
+/// at least one unambiguous reference are listed; the ambiguous-only ones
+/// are counted separately.
+pub fn neighbors(
+    graph: &Graph,
+    inside: &BTreeSet<String>,
+    files: &BTreeSet<String>,
+    file_mass: &BTreeMap<String, f64>,
+) -> Neighbors {
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let file_of = |extremo: &str| -> String {
+        index
+            .get(extremo)
+            .map(|s| s.file.clone())
+            .unwrap_or_else(|| extremo.to_owned())
+    };
+
+    let mut seen_in: Vec<String> = Vec::new();
+    let mut seen_out: Vec<String> = Vec::new();
+    let mut incoming: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    let mut outgoing: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+
+    for w in &graph.weights {
+        let origin = w.origin.as_str();
+        let target_node = w.target.as_str();
+        let o_dentro = inside.contains(origin) || files.contains(&file_of(origin));
+        let d_inside = inside.contains(target_node);
+        if o_dentro == d_inside {
+            continue; // interno, o ajeno al target
+        }
+        let unambiguous = graph
+            .strong_edges
+            .get(origin)
+            .map(|ts| ts.iter().any(|t| t == target_node))
+            .unwrap_or(false)
+            || graph
+                .strong_module_refs
+                .get(origin)
+                .map(|ts| ts.iter().any(|t| t == target_node))
+                .unwrap_or(false);
+        let (side, seen) = if d_inside {
+            (&mut incoming, &mut seen_in)
+        } else {
+            (&mut outgoing, &mut seen_out)
+        };
+        let other = file_of(if d_inside { origin } else { target_node });
+        let e = side.entry(other.clone()).or_insert_with(|| {
+            seen.push(other);
+            (0.0, 0.0)
+        });
+        e.0 += w.weight;
+        if unambiguous {
+            e.1 += w.weight;
+        }
+    }
+
+    fn rows(
+        agregado: &BTreeMap<String, (f64, f64)>,
+        seen: &[String],
+        file_mass: &BTreeMap<String, f64>,
+    ) -> (Vec<NeighborRow>, usize) {
+        let mut rows: Vec<NeighborRow> = seen
+            .iter()
+            .filter_map(|a| {
+                let &(p, f) = agregado.get(a)?;
+                (f > 0.0).then(|| NeighborRow {
+                    file: a.clone(),
+                    refs: py_round(p, 1),
+                    mass_pct: 100.0 * file_mass.get(a).copied().unwrap_or(0.0),
+                })
+            })
+            .collect();
+        // Stable: ties keep first-seen order, as Python's dict order does.
+        rows.sort_by(|a, b| {
+            b.mass_pct
+                .partial_cmp(&a.mass_pct)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| b.refs.partial_cmp(&a.refs).unwrap_or(Ordering::Equal))
+        });
+        let ambiguous = agregado.values().filter(|&&(_, f)| f <= 0.0).count();
+        (rows, ambiguous)
+    }
+
+    let (inbound, ent_amb) = rows(&incoming, &seen_in, file_mass);
+    let (outbound, sal_amb) = rows(&outgoing, &seen_out, file_mass);
+    Neighbors {
+        incoming: inbound,
+        outgoing: outbound,
+        incoming_ambiguous: ent_amb,
+        outgoing_ambiguous: sal_amb,
+    }
+}
+
+/// The fraction of the target's references that stay inside it, over the
+/// complete graph. Below `COHESION_MINIMA` the target is crosscutting.
+pub fn cohesion(graph: &Graph, inside: &BTreeSet<String>) -> f64 {
+    let mut internal = 0.0f64;
+    let mut total = 0.0f64;
+    for w in &graph.weights {
+        if !inside.contains(&w.origin) {
+            continue;
+        }
+        total += w.weight;
+        if inside.contains(&w.target) {
+            internal += w.weight;
+        }
+    }
+    if total == 0.0 {
+        0.0
+    } else {
+        internal / total
+    }
+}
+
+/// One symbol of a duplicate group/pair, in the exported shape
+/// (`duplicates.analyze` hands Python objects with the same contract:
+/// `name`, `file`, `line` — a symbol or a block fragment).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DupSymbol {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+}
+
+impl DupSymbol {
+    /// `"file:line"` — the `loc` of `extraction/core.py:Symbol`/`Fragment`.
+    pub fn loc(&self) -> String {
+        format!("{}:{}", self.file, self.line)
+    }
+}
+
+/// One identical-fingerprint group (`dups["type12"]` entry).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DupType12 {
+    pub symbols: Vec<DupSymbol>,
+}
+
+/// One near-duplicate pair (`dups["type3"]` entry).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DupType3 {
+    pub a: DupSymbol,
+    pub b: DupSymbol,
+    pub jaccard: f64,
+}
+
+/// Precomputed duplicates, as `duplicates.analyze` returns them; arriving
+/// as a parameter is what keeps `orient` a composition, not a recompute.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Duplicates {
+    #[serde(default)]
+    pub type12: Vec<DupType12>,
+    #[serde(default)]
+    pub type3: Vec<DupType3>,
+}
+
+/// One row of the brief's duplicates section: a twin touching the target.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DuplicateRow {
+    pub kind: String,
+    pub jaccard: f64,
+    pub what: String,
+    #[serde(rename = "where")]
+    pub where_: Vec<String>,
+}
+
+/// The twins that TOUCH the target — the "this already exists" before
+/// writing. Identical groups first (in `dups` order), then near pairs.
+pub fn duplicates_of_target(
+    dups: &Duplicates,
+    files: &BTreeSet<String>,
+    top: usize,
+) -> Vec<DuplicateRow> {
+    let mut out: Vec<DuplicateRow> = Vec::new();
+    for grupo in &dups.type12 {
+        if grupo.symbols.iter().any(|s| files.contains(&s.file)) {
+            let mut names: Vec<&str> = grupo.symbols.iter().map(|s| s.name.as_str()).collect();
+            names.sort();
+            names.dedup();
+            out.push(DuplicateRow {
+                kind: "identical".to_owned(),
+                jaccard: 1.0,
+                what: names.first().copied().unwrap_or("").to_owned(),
+                where_: grupo.symbols.iter().map(DupSymbol::loc).collect(),
+            });
+        }
+    }
+    for pair in &dups.type3 {
+        if files.contains(&pair.a.file) || files.contains(&pair.b.file) {
+            out.push(DuplicateRow {
+                kind: "casi".to_owned(),
+                jaccard: py_round(pair.jaccard, 2),
+                what: pair.a.name.clone(),
+                where_: vec![pair.a.loc(), pair.b.loc()],
+            });
+        }
+    }
+    out.truncate(top);
+    out
+}
+
+/// One hot symbol inside the target.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Caliente {
+    pub symbol: String,
+    pub loc: String,
+    pub mass_pct: f64,
+}
+
+/// The complete brief for a target (`views/orient.py:orient`'s dict).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrientBrief {
+    pub target: String,
+    pub kind: String,
+    pub seam: Option<Vec<SeamHit>>,
+    pub files: Vec<String>,
+    pub symbols: usize,
+    pub mass_pct: f64,
+    pub cohesion: f64,
+    pub transversal_declarado: bool,
+    pub temperatura: BTreeMap<String, usize>,
+    pub frios: usize,
+    pub calientes: Vec<Caliente>,
+    pub incoming: Vec<NeighborRow>,
+    pub outgoing: Vec<NeighborRow>,
+    pub incoming_total: usize,
+    pub outgoing_total: usize,
+    pub incoming_ambiguous: usize,
+    pub outgoing_ambiguous: usize,
+    pub duplicates: Vec<DuplicateRow>,
+}
+
+/// The complete brief for a target. Everything expensive (rank, levels,
+/// duplicates) arrives precomputed: this view composes, it does not
+/// recompute. An unresolved target returns `resolve`'s error untouched.
+pub fn orient(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    levels: &BTreeMap<String, Vec<String>>,
+    dups: Option<&Duplicates>,
+    target: &str,
+    top: usize,
+) -> Result<OrientBrief, OrientError> {
+    let target_node = match resolve(graph, cfg, target) {
+        ResolveOutcome::Error(e) => {
+            return Err(OrientError::Resolve {
+                error: e.error,
+                modules: e.modules,
+                coincidencias: e.coincidencias,
+            });
+        }
+        ResolveOutcome::Target(t) => t,
+    };
+
+    let files: BTreeSet<String> = target_node.files.iter().cloned().collect();
+    let inside: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| files.contains(&s.file))
+        .map(|s| s.id.clone())
+        .collect();
+    if inside.is_empty() {
+        return Err(OrientError::Message {
+            error: format!("{} has no analyzable symbols", target_node.name),
+        });
+    }
+
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+
+    let total_mass = {
+        let t = py_sum(rank.values().copied());
+        if t == 0.0 {
+            1.0
+        } else {
+            t
+        }
+    };
+    let mut file_mass: BTreeMap<String, f64> = BTreeMap::new();
+    for (sid, r) in rank {
+        if let Some(s) = index.get(sid.as_str()) {
+            *file_mass.entry(s.file.clone()).or_default() += r / total_mass;
+        }
+    }
+    // Python sums this over a set; sorted order here (see module note).
+    let target_mass = py_sum(files.iter().map(|a| file_mass.get(a).copied().unwrap_or(0.0)));
+
+    // Temperature: how liveness is distributed inside the target.
+    let mut temperatura: BTreeMap<String, usize> = BTreeMap::new();
+    for (status, sids) in levels {
+        temperatura.insert(
+            status.clone(),
+            sids.iter().filter(|id| inside.contains(*id)).count(),
+        );
+    }
+    let frios = inside
+        .iter()
+        .filter(|sid| rank.get(*sid).copied().unwrap_or(0.0) <= FRIO)
+        .count();
+
+    let mut calientes: Vec<Caliente> = inside
+        .iter()
+        .filter_map(|sid| {
+            let &r = rank.get(sid)?;
+            (r > FRIO).then(|| {
+                let s = index[sid.as_str()];
+                Caliente {
+                    symbol: s.name.clone(),
+                    loc: s.loc(),
+                    mass_pct: 100.0 * r / total_mass,
+                }
+            })
+        })
+        .collect();
+    calientes.sort_by(|a, b| {
+        b.mass_pct
+            .partial_cmp(&a.mass_pct)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.loc.cmp(&b.loc))
+    });
+    calientes.truncate(top);
+
+    let v = neighbors(graph, &inside, &files, &file_mass);
+
+    Ok(OrientBrief {
+        target: target_node.name.clone(),
+        kind: target_node.kind.clone(),
+        seam: target_node.seam.clone(),
+        files: files.iter().cloned().collect(),
+        symbols: inside.len(),
+        mass_pct: 100.0 * target_mass,
+        cohesion: py_round(cohesion(graph, &inside), 3),
+        transversal_declarado: cfg.crosscutting_modules.contains(&target_node.name),
+        temperatura,
+        frios,
+        calientes,
+        incoming_total: v.incoming.len(),
+        outgoing_total: v.outgoing.len(),
+        incoming: v.incoming.into_iter().take(top).collect(),
+        outgoing: v.outgoing.into_iter().take(top).collect(),
+        incoming_ambiguous: v.incoming_ambiguous,
+        outgoing_ambiguous: v.outgoing_ambiguous,
+        duplicates: dups
+            .map(|d| duplicates_of_target(d, &files, top))
+            .unwrap_or_default(),
+    })
+}

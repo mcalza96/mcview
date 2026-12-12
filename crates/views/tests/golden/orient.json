@@ -1,0 +1,1289 @@
+{
+  "config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "crosscutting_modules": [],
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "observability": [],
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ],
+    "surfaces": {},
+    "transport": []
+  },
+  "dups": {
+    "type12": [
+      {
+        "symbols": [
+          {
+            "file": "mcview.py",
+            "line": 910,
+            "name": "main/if"
+          },
+          {
+            "file": "mcview.py",
+            "line": 679,
+            "name": "main/if"
+          },
+          {
+            "file": "mcview.py",
+            "line": 234,
+            "name": "main/else"
+          }
+        ]
+      },
+      {
+        "symbols": [
+          {
+            "file": "views/communities.py",
+            "line": 132,
+            "name": "prune/if"
+          },
+          {
+            "file": "views/views.py",
+            "line": 143,
+            "name": "_prune_rows/if"
+          }
+        ]
+      },
+      {
+        "symbols": [
+          {
+            "file": "views/services.py",
+            "line": 117,
+            "name": "print_rows/if"
+          },
+          {
+            "file": "views/seams.py",
+            "line": 289,
+            "name": "print_rows/if"
+          }
+        ]
+      },
+      {
+        "symbols": [
+          {
+            "file": "views/flow.py",
+            "line": 394,
+            "name": "mermaid/if"
+          },
+          {
+            "file": "views/flow.py",
+            "line": 383,
+            "name": "mermaid/if"
+          }
+        ]
+      },
+      {
+        "symbols": [
+          {
+            "file": "extraction/ts.py",
+            "line": 233,
+            "name": "_analyze_ts/if"
+          },
+          {
+            "file": "extraction/ts.py",
+            "line": 237,
+            "name": "_analyze_ts/if"
+          }
+        ]
+      }
+    ],
+    "type3": [
+      {
+        "a": {
+          "file": "selfcheck/check_portability.py",
+          "line": 185,
+          "name": "main"
+        },
+        "b": {
+          "file": "selfcheck/check_portability.py",
+          "line": 199,
+          "name": "main/with"
+        },
+        "jaccard": 0.8339100346020761
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_incremental.py",
+          "line": 84,
+          "name": "main"
+        },
+        "b": {
+          "file": "selfcheck/check_incremental.py",
+          "line": 86,
+          "name": "main/with"
+        },
+        "jaccard": 0.8398876404494382
+      },
+      {
+        "a": {
+          "file": "views/communities.py",
+          "line": 416,
+          "name": "islands"
+        },
+        "b": {
+          "file": "views/communities.py",
+          "line": 437,
+          "name": "islands/for"
+        },
+        "jaccard": 0.8373015873015873
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_blocks.py",
+          "line": 109,
+          "name": "main"
+        },
+        "b": {
+          "file": "selfcheck/check_blocks.py",
+          "line": 111,
+          "name": "main/with"
+        },
+        "jaccard": 0.8515406162464986
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_reach.py",
+          "line": 209,
+          "name": "_ts_phase/with"
+        },
+        "b": {
+          "file": "selfcheck/check_reach.py",
+          "line": 246,
+          "name": "main/with"
+        },
+        "jaccard": 0.9049586776859504
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_dead_names.py",
+          "line": 50,
+          "name": "dead_names"
+        },
+        "b": {
+          "file": "selfcheck/check_dead_names.py",
+          "line": 53,
+          "name": "dead_names/for"
+        },
+        "jaccard": 0.8921568627450981
+      },
+      {
+        "a": {
+          "file": "views/services.py",
+          "line": 54,
+          "name": "reach"
+        },
+        "b": {
+          "file": "views/services.py",
+          "line": 65,
+          "name": "reach/for"
+        },
+        "jaccard": 0.8189415041782729
+      },
+      {
+        "a": {
+          "file": "views/seams.py",
+          "line": 701,
+          "name": "print_reach"
+        },
+        "b": {
+          "file": "views/seams.py",
+          "line": 710,
+          "name": "print_reach/for"
+        },
+        "jaccard": 0.8532934131736527
+      },
+      {
+        "a": {
+          "file": "graph/weave.py",
+          "line": 192,
+          "name": "build/for"
+        },
+        "b": {
+          "file": "graph/weave.py",
+          "line": 198,
+          "name": "build/for"
+        },
+        "jaccard": 0.8209606986899564
+      },
+      {
+        "a": {
+          "file": "graph/weave.py",
+          "line": 198,
+          "name": "build/for"
+        },
+        "b": {
+          "file": "graph/weave.py",
+          "line": 202,
+          "name": "build/for"
+        },
+        "jaccard": 0.9368421052631579
+      },
+      {
+        "a": {
+          "file": "extraction/ts.py",
+          "line": 292,
+          "name": "skeleton"
+        },
+        "b": {
+          "file": "extraction/ts.py",
+          "line": 303,
+          "name": "skeleton/for"
+        },
+        "jaccard": 0.904
+      },
+      {
+        "a": {
+          "file": "views/blueprint.py",
+          "line": 105,
+          "name": "build/for"
+        },
+        "b": {
+          "file": "views/blueprint.py",
+          "line": 117,
+          "name": "build/for"
+        },
+        "jaccard": 0.8866995073891626
+      },
+      {
+        "a": {
+          "file": "views/seams.py",
+          "line": 288,
+          "name": "print_rows"
+        },
+        "b": {
+          "file": "views/seams.py",
+          "line": 295,
+          "name": "print_rows/for"
+        },
+        "jaccard": 0.81640625
+      },
+      {
+        "a": {
+          "file": "views/communities.py",
+          "line": 40,
+          "name": "nodes_of/if"
+        },
+        "b": {
+          "file": "views/communities.py",
+          "line": 86,
+          "name": "cluster/if"
+        },
+        "jaccard": 0.9296482412060302
+      },
+      {
+        "a": {
+          "file": "crates/graph/tests/gen_oracle.py",
+          "line": 76,
+          "name": "ast_meta"
+        },
+        "b": {
+          "file": "crates/graph/tests/gen_oracle.py",
+          "line": 79,
+          "name": "ast_meta/for"
+        },
+        "jaccard": 0.8704663212435233
+      },
+      {
+        "a": {
+          "file": "graph/index.py",
+          "line": 39,
+          "name": "skeleton_of"
+        },
+        "b": {
+          "file": "extraction/core.py",
+          "line": 724,
+          "name": "_fingerprint"
+        },
+        "jaccard": 0.9888888888888889
+      },
+      {
+        "a": {
+          "file": "views/communities.py",
+          "line": 128,
+          "name": "prune/if"
+        },
+        "b": {
+          "file": "views/views.py",
+          "line": 138,
+          "name": "_prune_rows"
+        },
+        "jaccard": 0.9142857142857143
+      },
+      {
+        "a": {
+          "file": "views/communities.py",
+          "line": 123,
+          "name": "prune"
+        },
+        "b": {
+          "file": "views/communities.py",
+          "line": 128,
+          "name": "prune/if"
+        },
+        "jaccard": 0.9069767441860465
+      },
+      {
+        "a": {
+          "file": "graph/markov.py",
+          "line": 103,
+          "name": "expected_visits"
+        },
+        "b": {
+          "file": "graph/markov.py",
+          "line": 121,
+          "name": "expected_visits/for"
+        },
+        "jaccard": 0.8472222222222222
+      },
+      {
+        "a": {
+          "file": "views/communities.py",
+          "line": 123,
+          "name": "prune"
+        },
+        "b": {
+          "file": "views/views.py",
+          "line": 138,
+          "name": "_prune_rows"
+        },
+        "jaccard": 0.8347826086956521
+      },
+      {
+        "a": {
+          "file": "mcp_server.py",
+          "line": 674,
+          "name": "call/if"
+        },
+        "b": {
+          "file": "mcp_server.py",
+          "line": 676,
+          "name": "call/if"
+        },
+        "jaccard": 0.8045977011494253
+      },
+      {
+        "a": {
+          "file": "views/seams.py",
+          "line": 392,
+          "name": "print_bridges/if"
+        },
+        "b": {
+          "file": "views/seams.py",
+          "line": 386,
+          "name": "print_bridges/if"
+        },
+        "jaccard": 0.823170731707317
+      },
+      {
+        "a": {
+          "file": "views/flow.py",
+          "line": 340,
+          "name": "mermaid_sequence/if"
+        },
+        "b": {
+          "file": "views/flow.py",
+          "line": 405,
+          "name": "mermaid/if"
+        },
+        "jaccard": 1.0
+      },
+      {
+        "a": {
+          "file": "extraction/ts.py",
+          "line": 114,
+          "name": "_is_functional"
+        },
+        "b": {
+          "file": "extraction/ts.py",
+          "line": 124,
+          "name": "_is_functional/if"
+        },
+        "jaccard": 0.918918918918919
+      },
+      {
+        "a": {
+          "file": "views/atlas.py",
+          "line": 197,
+          "name": "_edges/for"
+        },
+        "b": {
+          "file": "views/atlas.py",
+          "line": 202,
+          "name": "_edges/for"
+        },
+        "jaccard": 0.9148936170212766
+      },
+      {
+        "a": {
+          "file": "views/seams.py",
+          "line": 458,
+          "name": "crossings/for"
+        },
+        "b": {
+          "file": "views/seams.py",
+          "line": 446,
+          "name": "crossings/for"
+        },
+        "jaccard": 0.8243243243243243
+      },
+      {
+        "a": {
+          "file": "mcview.py",
+          "line": 1000,
+          "name": "main/if"
+        },
+        "b": {
+          "file": "mcview.py",
+          "line": 1005,
+          "name": "main/for"
+        },
+        "jaccard": 0.8333333333333334
+      },
+      {
+        "a": {
+          "file": "mcview.py",
+          "line": 746,
+          "name": "main/for"
+        },
+        "b": {
+          "file": "mcview.py",
+          "line": 733,
+          "name": "main/if"
+        },
+        "jaccard": 0.8014705882352942
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_external_index.py",
+          "line": 89,
+          "name": "_find_db/while"
+        },
+        "b": {
+          "file": "extraction/config.py",
+          "line": 191,
+          "name": "discover/while"
+        },
+        "jaccard": 0.8444444444444444
+      },
+      {
+        "a": {
+          "file": "selfcheck/check_incremental.py",
+          "line": 87,
+          "name": "main/for"
+        },
+        "b": {
+          "file": "selfcheck/check_portability.py",
+          "line": 202,
+          "name": "main/for"
+        },
+        "jaccard": 0.9367088607594937
+      },
+      {
+        "a": {
+          "file": "mcview.py",
+          "line": 733,
+          "name": "main/if"
+        },
+        "b": {
+          "file": "mcview.py",
+          "line": 735,
+          "name": "main/if"
+        },
+        "jaccard": 0.8134328358208955
+      },
+      {
+        "a": {
+          "file": "views/services.py",
+          "line": 117,
+          "name": "print_rows/if"
+        },
+        "b": {
+          "file": "views/consumption.py",
+          "line": 129,
+          "name": "print_rows/if"
+        },
+        "jaccard": 1.0
+      }
+    ]
+  },
+  "no_consumer_real": [],
+  "nonexistent": {
+    "coincidencias": [],
+    "error": "did not resolve: this-target-does-not-exist-xyz",
+    "modules": [
+      "Extracción",
+      "Grafo",
+      "Render",
+      "Selfcheck",
+      "Vistas"
+    ]
+  },
+  "targets": {
+    "Grafo": {
+      "none": {
+        "calientes": [
+          {
+            "loc": "graph/index.py:137",
+            "mass_pct": 2.6970027460940726,
+            "symbol": "load"
+          },
+          {
+            "loc": "graph/index.py:88",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "graph/weave.py:173",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "graph/markov.py:135",
+            "mass_pct": 0.10294159353470479,
+            "symbol": "decisions"
+          },
+          {
+            "loc": "graph/index.py:68",
+            "mass_pct": 0.09887518609566294,
+            "symbol": "_analyze_source"
+          },
+          {
+            "loc": "graph/weave.py:61",
+            "mass_pct": 0.08701956659069562,
+            "symbol": "_split"
+          },
+          {
+            "loc": "graph/index.py:148",
+            "mass_pct": 0.07860780357749458,
+            "symbol": "query"
+          },
+          {
+            "loc": "graph/weave.py:158",
+            "mass_pct": 0.06926259157229032,
+            "symbol": "_symbol_at"
+          }
+        ],
+        "cohesion": 0.558,
+        "duplicates": [],
+        "files": [
+          "graph/blocks.py",
+          "graph/contracts.py",
+          "graph/index.py",
+          "graph/markov.py",
+          "graph/paths.py",
+          "graph/runtime.py",
+          "graph/weave.py"
+        ],
+        "frios": 3,
+        "incoming": [
+          {
+            "file": "mcp_server.py",
+            "mass_pct": 50.06890182003501,
+            "refs": 1.6
+          },
+          {
+            "file": "mcview.py",
+            "mass_pct": 9.337661266303234,
+            "refs": 7.0
+          },
+          {
+            "file": "gate.py",
+            "mass_pct": 5.90687623175136,
+            "refs": 0.6
+          },
+          {
+            "file": "views/decisions.py",
+            "mass_pct": 0.26200547629200455,
+            "refs": 1.9
+          },
+          {
+            "file": "views/sequence.py",
+            "mass_pct": 0.22649224358426714,
+            "refs": 0.9
+          },
+          {
+            "file": "views/flow.py",
+            "mass_pct": 0.20683669846002598,
+            "refs": 0.6
+          },
+          {
+            "file": "views/locks.py",
+            "mass_pct": 0.13119774628021824,
+            "refs": 1.5
+          },
+          {
+            "file": "views/route.py",
+            "mass_pct": 0.07088044287579363,
+            "refs": 1.0
+          }
+        ],
+        "incoming_ambiguous": 24,
+        "incoming_total": 9,
+        "kind": "module",
+        "mass_pct": 4.246214146659158,
+        "outgoing": [
+          {
+            "file": "extraction/factory.py",
+            "mass_pct": 4.232112033304372,
+            "refs": 0.2
+          },
+          {
+            "file": "extraction/config.py",
+            "mass_pct": 4.105615584005403,
+            "refs": 1.1
+          },
+          {
+            "file": "extraction/core.py",
+            "mass_pct": 3.608192820585084,
+            "refs": 2.7
+          },
+          {
+            "file": "views/heatmap.py",
+            "mass_pct": 0.46657682980388515,
+            "refs": 0.2
+          },
+          {
+            "file": "views/duplicates.py",
+            "mass_pct": 0.06138290095389522,
+            "refs": 0.2
+          }
+        ],
+        "outgoing_ambiguous": 6,
+        "outgoing_total": 5,
+        "seam": null,
+        "symbols": 40,
+        "target": "Grafo",
+        "temperatura": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_NOT_PRODUCT": 0,
+          "ALIVE_PRODUCT": 15,
+          "ALIVE_PRODUCT_WEAK": 25,
+          "DEAD_CANDIDATE": 0
+        },
+        "transversal_declarado": false
+      },
+      "with_dups": {
+        "calientes": [
+          {
+            "loc": "graph/index.py:137",
+            "mass_pct": 2.6970027460940726,
+            "symbol": "load"
+          },
+          {
+            "loc": "graph/index.py:88",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "graph/weave.py:173",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "graph/markov.py:135",
+            "mass_pct": 0.10294159353470479,
+            "symbol": "decisions"
+          },
+          {
+            "loc": "graph/index.py:68",
+            "mass_pct": 0.09887518609566294,
+            "symbol": "_analyze_source"
+          },
+          {
+            "loc": "graph/weave.py:61",
+            "mass_pct": 0.08701956659069562,
+            "symbol": "_split"
+          },
+          {
+            "loc": "graph/index.py:148",
+            "mass_pct": 0.07860780357749458,
+            "symbol": "query"
+          },
+          {
+            "loc": "graph/weave.py:158",
+            "mass_pct": 0.06926259157229032,
+            "symbol": "_symbol_at"
+          }
+        ],
+        "cohesion": 0.558,
+        "duplicates": [
+          {
+            "jaccard": 0.82,
+            "kind": "casi",
+            "what": "build/for",
+            "where": [
+              "graph/weave.py:192",
+              "graph/weave.py:198"
+            ]
+          },
+          {
+            "jaccard": 0.94,
+            "kind": "casi",
+            "what": "build/for",
+            "where": [
+              "graph/weave.py:198",
+              "graph/weave.py:202"
+            ]
+          },
+          {
+            "jaccard": 0.99,
+            "kind": "casi",
+            "what": "skeleton_of",
+            "where": [
+              "graph/index.py:39",
+              "extraction/core.py:724"
+            ]
+          },
+          {
+            "jaccard": 0.85,
+            "kind": "casi",
+            "what": "expected_visits",
+            "where": [
+              "graph/markov.py:103",
+              "graph/markov.py:121"
+            ]
+          }
+        ],
+        "files": [
+          "graph/blocks.py",
+          "graph/contracts.py",
+          "graph/index.py",
+          "graph/markov.py",
+          "graph/paths.py",
+          "graph/runtime.py",
+          "graph/weave.py"
+        ],
+        "frios": 3,
+        "incoming": [
+          {
+            "file": "mcp_server.py",
+            "mass_pct": 50.06890182003501,
+            "refs": 1.6
+          },
+          {
+            "file": "mcview.py",
+            "mass_pct": 9.337661266303234,
+            "refs": 7.0
+          },
+          {
+            "file": "gate.py",
+            "mass_pct": 5.90687623175136,
+            "refs": 0.6
+          },
+          {
+            "file": "views/decisions.py",
+            "mass_pct": 0.26200547629200455,
+            "refs": 1.9
+          },
+          {
+            "file": "views/sequence.py",
+            "mass_pct": 0.22649224358426714,
+            "refs": 0.9
+          },
+          {
+            "file": "views/flow.py",
+            "mass_pct": 0.20683669846002598,
+            "refs": 0.6
+          },
+          {
+            "file": "views/locks.py",
+            "mass_pct": 0.13119774628021824,
+            "refs": 1.5
+          },
+          {
+            "file": "views/route.py",
+            "mass_pct": 0.07088044287579363,
+            "refs": 1.0
+          }
+        ],
+        "incoming_ambiguous": 24,
+        "incoming_total": 9,
+        "kind": "module",
+        "mass_pct": 4.246214146659158,
+        "outgoing": [
+          {
+            "file": "extraction/factory.py",
+            "mass_pct": 4.232112033304372,
+            "refs": 0.2
+          },
+          {
+            "file": "extraction/config.py",
+            "mass_pct": 4.105615584005403,
+            "refs": 1.1
+          },
+          {
+            "file": "extraction/core.py",
+            "mass_pct": 3.608192820585084,
+            "refs": 2.7
+          },
+          {
+            "file": "views/heatmap.py",
+            "mass_pct": 0.46657682980388515,
+            "refs": 0.2
+          },
+          {
+            "file": "views/duplicates.py",
+            "mass_pct": 0.06138290095389522,
+            "refs": 0.2
+          }
+        ],
+        "outgoing_ambiguous": 6,
+        "outgoing_total": 5,
+        "seam": null,
+        "symbols": 40,
+        "target": "Grafo",
+        "temperatura": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_NOT_PRODUCT": 0,
+          "ALIVE_PRODUCT": 15,
+          "ALIVE_PRODUCT_WEAK": 25,
+          "DEAD_CANDIDATE": 0
+        },
+        "transversal_declarado": false
+      }
+    },
+    "Vistas": {
+      "none": {
+        "calientes": [
+          {
+            "loc": "views/seams.py:309",
+            "mass_pct": 8.107286307623344,
+            "symbol": "join"
+          },
+          {
+            "loc": "views/atlas.py:270",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "views/blueprint.py:48",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "views/decisions.py:36",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "views/orient.py:221",
+            "mass_pct": 0.20543425298245716,
+            "symbol": "orient"
+          },
+          {
+            "loc": "views/heatmap.py:58",
+            "mass_pct": 0.20522148555000097,
+            "symbol": "pagerank"
+          },
+          {
+            "loc": "views/heatmap.py:48",
+            "mass_pct": 0.16907581200607463,
+            "symbol": "_is_product"
+          },
+          {
+            "loc": "views/seams.py:176",
+            "mass_pct": 0.09139233083089401,
+            "symbol": "_is_product"
+          }
+        ],
+        "cohesion": 0.653,
+        "duplicates": [],
+        "files": [
+          "views/atlas.py",
+          "views/blueprint.py",
+          "views/communities.py",
+          "views/consumption.py",
+          "views/decisions.py",
+          "views/diff.py",
+          "views/duplicates.py",
+          "views/flow.py",
+          "views/heatmap.py",
+          "views/locks.py",
+          "views/orient.py",
+          "views/route.py",
+          "views/seams.py",
+          "views/sequence.py",
+          "views/services.py",
+          "views/views.py",
+          "views/workshop.py"
+        ],
+        "frios": 3,
+        "incoming": [
+          {
+            "file": "mcp_server.py",
+            "mass_pct": 50.06890182003501,
+            "refs": 9.9
+          },
+          {
+            "file": "mcview.py",
+            "mass_pct": 9.337661266303234,
+            "refs": 32.9
+          },
+          {
+            "file": "extraction/config.py",
+            "mass_pct": 4.105615584005403,
+            "refs": 1.5
+          },
+          {
+            "file": "extraction/core.py",
+            "mass_pct": 3.608192820585084,
+            "refs": 3.1
+          },
+          {
+            "file": "extraction/ts.py",
+            "mass_pct": 3.434208335190029,
+            "refs": 2.2
+          },
+          {
+            "file": "graph/index.py",
+            "mass_pct": 3.268473106853794,
+            "refs": 1.0
+          },
+          {
+            "file": "extraction/bootstrap.py",
+            "mass_pct": 0.8887454090117647,
+            "refs": 5.8
+          },
+          {
+            "file": "graph/weave.py",
+            "mass_pct": 0.699307336039287,
+            "refs": 1.0
+          }
+        ],
+        "incoming_ambiguous": 14,
+        "incoming_total": 22,
+        "kind": "module",
+        "mass_pct": 11.443655425621266,
+        "outgoing": [
+          {
+            "file": "mcp_server.py",
+            "mass_pct": 50.06890182003501,
+            "refs": 48.5
+          },
+          {
+            "file": "extraction/factory.py",
+            "mass_pct": 4.232112033304372,
+            "refs": 1.0
+          },
+          {
+            "file": "extraction/config.py",
+            "mass_pct": 4.105615584005403,
+            "refs": 6.2
+          },
+          {
+            "file": "extraction/core.py",
+            "mass_pct": 3.608192820585084,
+            "refs": 13.8
+          },
+          {
+            "file": "graph/markov.py",
+            "mass_pct": 0.14661166308109716,
+            "refs": 2.0
+          },
+          {
+            "file": "graph/contracts.py",
+            "mass_pct": 0.044360272119791655,
+            "refs": 1.6
+          },
+          {
+            "file": "graph/blocks.py",
+            "mass_pct": 0.010380079248264711,
+            "refs": 0.2
+          },
+          {
+            "file": "graph/paths.py",
+            "mass_pct": 0.0029524859413035402,
+            "refs": 0.5
+          }
+        ],
+        "outgoing_ambiguous": 9,
+        "outgoing_total": 8,
+        "seam": null,
+        "symbols": 139,
+        "target": "Vistas",
+        "temperatura": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_NOT_PRODUCT": 0,
+          "ALIVE_PRODUCT": 68,
+          "ALIVE_PRODUCT_WEAK": 71,
+          "DEAD_CANDIDATE": 0
+        },
+        "transversal_declarado": false
+      },
+      "with_dups": {
+        "calientes": [
+          {
+            "loc": "views/seams.py:309",
+            "mass_pct": 8.107286307623344,
+            "symbol": "join"
+          },
+          {
+            "loc": "views/atlas.py:270",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "views/blueprint.py:48",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "views/decisions.py:36",
+            "mass_pct": 0.2546418808884719,
+            "symbol": "build"
+          },
+          {
+            "loc": "views/orient.py:221",
+            "mass_pct": 0.20543425298245716,
+            "symbol": "orient"
+          },
+          {
+            "loc": "views/heatmap.py:58",
+            "mass_pct": 0.20522148555000097,
+            "symbol": "pagerank"
+          },
+          {
+            "loc": "views/heatmap.py:48",
+            "mass_pct": 0.16907581200607463,
+            "symbol": "_is_product"
+          },
+          {
+            "loc": "views/seams.py:176",
+            "mass_pct": 0.09139233083089401,
+            "symbol": "_is_product"
+          }
+        ],
+        "cohesion": 0.653,
+        "duplicates": [
+          {
+            "jaccard": 1.0,
+            "kind": "identical",
+            "what": "_prune_rows/if",
+            "where": [
+              "views/communities.py:132",
+              "views/views.py:143"
+            ]
+          },
+          {
+            "jaccard": 1.0,
+            "kind": "identical",
+            "what": "print_rows/if",
+            "where": [
+              "views/services.py:117",
+              "views/seams.py:289"
+            ]
+          },
+          {
+            "jaccard": 1.0,
+            "kind": "identical",
+            "what": "mermaid/if",
+            "where": [
+              "views/flow.py:394",
+              "views/flow.py:383"
+            ]
+          },
+          {
+            "jaccard": 0.84,
+            "kind": "casi",
+            "what": "islands",
+            "where": [
+              "views/communities.py:416",
+              "views/communities.py:437"
+            ]
+          },
+          {
+            "jaccard": 0.82,
+            "kind": "casi",
+            "what": "reach",
+            "where": [
+              "views/services.py:54",
+              "views/services.py:65"
+            ]
+          },
+          {
+            "jaccard": 0.85,
+            "kind": "casi",
+            "what": "print_reach",
+            "where": [
+              "views/seams.py:701",
+              "views/seams.py:710"
+            ]
+          },
+          {
+            "jaccard": 0.89,
+            "kind": "casi",
+            "what": "build/for",
+            "where": [
+              "views/blueprint.py:105",
+              "views/blueprint.py:117"
+            ]
+          },
+          {
+            "jaccard": 0.82,
+            "kind": "casi",
+            "what": "print_rows",
+            "where": [
+              "views/seams.py:288",
+              "views/seams.py:295"
+            ]
+          }
+        ],
+        "files": [
+          "views/atlas.py",
+          "views/blueprint.py",
+          "views/communities.py",
+          "views/consumption.py",
+          "views/decisions.py",
+          "views/diff.py",
+          "views/duplicates.py",
+          "views/flow.py",
+          "views/heatmap.py",
+          "views/locks.py",
+          "views/orient.py",
+          "views/route.py",
+          "views/seams.py",
+          "views/sequence.py",
+          "views/services.py",
+          "views/views.py",
+          "views/workshop.py"
+        ],
+        "frios": 3,
+        "incoming": [
+          {
+            "file": "mcp_server.py",
+            "mass_pct": 50.06890182003501,
+            "refs": 9.9
+          },
+          {
+            "file": "mcview.py",
+            "mass_pct": 9.337661266303234,
+            "refs": 32.9
+          },
+          {
+            "file": "extraction/config.py",
+            "mass_pct": 4.105615584005403,
+            "refs": 1.5
+          },
+          {
+            "file": "extraction/core.py",
+            "mass_pct": 3.608192820585084,
+            "refs": 3.1
+          },
+          {
+            "file": "extraction/ts.py",
+            "mass_pct": 3.434208335190029,
+            "refs": 2.2
+          },
+          {
+            "file": "graph/index.py",
+            "mass_pct": 3.268473106853794,
+            "refs": 1.0
+          },
+          {
+            "file": "extraction/bootstrap.py",
+            "mass_pct": 0.8887454090117647,
+            "refs": 5.8
+          },
+          {
+            "file": "graph/weave.py",
+            "mass_pct": 0.699307336039287,
+            "refs": 1.0
+          }
+        ],
+        "incoming_ambiguous": 14,
+        "incoming_total": 22,
+        "kind": "module",
+        "mass_pct": 11.443655425621266,
+        "outgoing": [
+          {
+            "file": "mcp_server.py",
+            "mass_pct": 50.06890182003501,
+            "refs": 48.5
+          },
+          {
+            "file": "extraction/factory.py",
+            "mass_pct": 4.232112033304372,
+            "refs": 1.0
+          },
+          {
+            "file": "extraction/config.py",
+            "mass_pct": 4.105615584005403,
+            "refs": 6.2
+          },
+          {
+            "file": "extraction/core.py",
+            "mass_pct": 3.608192820585084,
+            "refs": 13.8
+          },
+          {
+            "file": "graph/markov.py",
+            "mass_pct": 0.14661166308109716,
+            "refs": 2.0
+          },
+          {
+            "file": "graph/contracts.py",
+            "mass_pct": 0.044360272119791655,
+            "refs": 1.6
+          },
+          {
+            "file": "graph/blocks.py",
+            "mass_pct": 0.010380079248264711,
+            "refs": 0.2
+          },
+          {
+            "file": "graph/paths.py",
+            "mass_pct": 0.0029524859413035402,
+            "refs": 0.5
+          }
+        ],
+        "outgoing_ambiguous": 9,
+        "outgoing_total": 8,
+        "seam": null,
+        "symbols": 139,
+        "target": "Vistas",
+        "temperatura": {
+          "ALIVE_BY_NESTING": 3,
+          "ALIVE_NOT_PRODUCT": 0,
+          "ALIVE_PRODUCT": 68,
+          "ALIVE_PRODUCT_WEAK": 71,
+          "DEAD_CANDIDATE": 0
+        },
+        "transversal_declarado": false
+      }
+    }
+  }
+}

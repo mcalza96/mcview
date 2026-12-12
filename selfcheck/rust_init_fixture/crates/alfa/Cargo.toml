@@ -1,0 +1,8 @@
+[package]
+name = "alfa"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "alfa"
+path = "src/main.rs"

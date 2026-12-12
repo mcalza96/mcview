@@ -1,0 +1,7 @@
+[project]
+name = "fixture-rust-homonimas"
+language = "rust"
+
+[roots]
+dirs = ["src/"]
+product_dirs = ["src/"]

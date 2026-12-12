@@ -43,7 +43,7 @@
     "Vistas": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas",
       "reach": {
-        "edges": 688,
+        "edges": 724,
         "entries": 139,
         "entry": "Vistas",
         "floor": 0.01,
@@ -51,49 +51,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.4642451872091714,
+            "share": 0.46170152397162323,
             "symbols": 139,
             "unambiguous": 139
           },
           {
             "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.22404917018343823,
+            "share": 0.22379231330434685,
             "symbols": 4,
             "unambiguous": 2
           },
           {
             "executed": 0,
             "line": "Extracción",
-            "share": 0.21209942811467095,
-            "symbols": 49,
-            "unambiguous": 15
+            "share": 0.2140503726001337,
+            "symbols": 54,
+            "unambiguous": 16
           },
           {
             "executed": 0,
             "line": "Grafo",
-            "share": 0.051581339694706255,
+            "share": 0.051467736741515224,
             "symbols": 33,
             "unambiguous": 14
           },
           {
             "executed": 0,
             "line": "Selfcheck",
-            "share": 0.02729801890748948,
-            "symbols": 1,
+            "share": 0.028287001198652705,
+            "symbols": 2,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Render",
-            "share": 0.020726855890523452,
+            "share": 0.020701052183728145,
             "symbols": 7,
             "unambiguous": 0
           }
         ],
-        "not_listed": 14,
-        "of_project": 364,
-        "reachable": 233,
+        "not_listed": 16,
+        "of_project": 382,
+        "reachable": 239,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -101,7 +101,7 @@
             "loc": "mcp_server.py:234",
             "name": "get",
             "unambiguous": false,
-            "visits": 76.582
+            "visits": 76.5977
           },
           {
             "id": "views/seams.py:309:join",
@@ -109,7 +109,7 @@
             "loc": "views/seams.py:309",
             "name": "join",
             "unambiguous": true,
-            "visits": 37.0111
+            "visits": 37.0017
           },
           {
             "id": "extraction/factory.py:16:make_project",
@@ -117,7 +117,7 @@
             "loc": "extraction/factory.py:16",
             "name": "make_project",
             "unambiguous": true,
-            "visits": 21.9443
+            "visits": 21.9488
           },
           {
             "id": "mcp_server.py:219:_newest",
@@ -125,15 +125,7 @@
             "loc": "mcp_server.py:219",
             "name": "_newest",
             "unambiguous": true,
-            "visits": 21.7317
-          },
-          {
-            "id": "extraction/ts.py:138:TSProject",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:138",
-            "name": "TSProject",
-            "unambiguous": true,
-            "visits": 16.5802
+            "visits": 21.7362
           },
           {
             "id": "extraction/core.py:405:Project",
@@ -141,15 +133,15 @@
             "loc": "extraction/core.py:405",
             "name": "Project",
             "unambiguous": true,
-            "visits": 16.1657
+            "visits": 16.0226
           },
           {
-            "id": "selfcheck/oracle_dump.py:158:add",
+            "id": "selfcheck/oracle_dump.py:166:add",
             "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:158",
+            "loc": "selfcheck/oracle_dump.py:166",
             "name": "add",
             "unambiguous": false,
-            "visits": 12.654
+            "visits": 12.6749
           },
           {
             "id": "extraction/config.py:234:load",
@@ -157,7 +149,7 @@
             "loc": "extraction/config.py:234",
             "name": "load",
             "unambiguous": false,
-            "visits": 12.1466
+            "visits": 12.149
           },
           {
             "id": "graph/index.py:137:load",
@@ -165,7 +157,23 @@
             "loc": "graph/index.py:137",
             "name": "load",
             "unambiguous": false,
-            "visits": 11.0512
+            "visits": 11.0534
+          },
+          {
+            "id": "extraction/rs.py:182:RSProject",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:182",
+            "name": "RSProject",
+            "unambiguous": true,
+            "visits": 8.7795
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": true,
+            "visits": 8.7795
           },
           {
             "id": "render/walkthrough.py:53:load",
@@ -173,7 +181,7 @@
             "loc": "render/walkthrough.py:53",
             "name": "load",
             "unambiguous": false,
-            "visits": 8.5792
+            "visits": 8.5809
           },
           {
             "id": "extraction/bootstrap.py:236:add",
@@ -181,7 +189,7 @@
             "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 6.84
+            "visits": 6.8513
           },
           {
             "id": "views/heatmap.py:48:_is_product",
@@ -189,7 +197,7 @@
             "loc": "views/heatmap.py:48",
             "name": "_is_product",
             "unambiguous": true,
-            "visits": 6.4209
+            "visits": 6.4208
           },
           {
             "id": "extraction/ts.py:88:_text",
@@ -197,7 +205,7 @@
             "loc": "extraction/ts.py:88",
             "name": "_text",
             "unambiguous": false,
-            "visits": 5.3865
+            "visits": 5.3953
           },
           {
             "id": "mcp_server.py:715:_text",
@@ -205,7 +213,7 @@
             "loc": "mcp_server.py:715",
             "name": "_text",
             "unambiguous": false,
-            "visits": 5.3865
+            "visits": 5.3953
           },
           {
             "id": "extraction/config.py:123:module_of",
@@ -213,7 +221,7 @@
             "loc": "extraction/config.py:123",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 4.6221
+            "visits": 4.6194
           },
           {
             "id": "graph/weave.py:61:_split",
@@ -221,7 +229,7 @@
             "loc": "graph/weave.py:61",
             "name": "_split",
             "unambiguous": false,
-            "visits": 4.1813
+            "visits": 4.1846
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -229,7 +237,7 @@
             "loc": "graph/weave.py:65",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 3.6016
+            "visits": 3.5996
           },
           {
             "id": "views/seams.py:176:_is_product",
@@ -237,7 +245,7 @@
             "loc": "views/seams.py:176",
             "name": "_is_product",
             "unambiguous": true,
-            "visits": 3.4708
+            "visits": 3.4707
           },
           {
             "id": "views/flow.py:240:_nickname",
@@ -253,7 +261,7 @@
             "loc": "views/heatmap.py:110",
             "name": "by_file",
             "unambiguous": true,
-            "visits": 2.4209
+            "visits": 2.4237
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -269,7 +277,7 @@
             "loc": "views/seams.py:44",
             "name": "_literal",
             "unambiguous": true,
-            "visits": 2.3324
+            "visits": 2.3323
           },
           {
             "id": "views/communities.py:223:_matrix",
@@ -317,7 +325,7 @@
             "loc": "extraction/config.py:63",
             "name": "Config",
             "unambiguous": false,
-            "visits": 1.8915
+            "visits": 1.8919
           },
           {
             "id": "views/services.py:106:shared",
@@ -341,7 +349,7 @@
             "loc": "extraction/config.py:150",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 1.7858
+            "visits": 1.7909
           },
           {
             "id": "extraction/config.py:153:is_product_dir",
@@ -349,31 +357,7 @@
             "loc": "extraction/config.py:153",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 1.7858
-          },
-          {
-            "id": "views/locks.py:24:_resolve",
-            "line": "Vistas",
-            "loc": "views/locks.py:24",
-            "name": "_resolve",
-            "unambiguous": true,
-            "visits": 1.7647
-          },
-          {
-            "id": "views/seams.py:132:_resolve",
-            "line": "Vistas",
-            "loc": "views/seams.py:132",
-            "name": "_resolve",
-            "unambiguous": true,
-            "visits": 1.7647
-          },
-          {
-            "id": "views/orient.py:221:orient",
-            "line": "Vistas",
-            "loc": "views/orient.py:221",
-            "name": "orient",
-            "unambiguous": true,
-            "visits": 1.75
+            "visits": 1.7909
           },
           {
             "id": "extraction/core.py:197:loc",
@@ -381,7 +365,7 @@
             "loc": "extraction/core.py:197",
             "name": "loc",
             "unambiguous": false,
-            "visits": 1.7428
+            "visits": 1.7344
           },
           {
             "id": "extraction/core.py:61:loc",
@@ -389,7 +373,7 @@
             "loc": "extraction/core.py:61",
             "name": "loc",
             "unambiguous": false,
-            "visits": 1.7428
+            "visits": 1.7344
           },
           {
             "id": "views/orient.py:191:_rows",
@@ -397,7 +381,7 @@
             "loc": "views/orient.py:191",
             "name": "_rows",
             "unambiguous": true,
-            "visits": 1.7353
+            "visits": 1.7226
           },
           {
             "id": "views/sequence.py:213:signature",
@@ -406,6 +390,14 @@
             "name": "signature",
             "unambiguous": true,
             "visits": 1.6744
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": true,
+            "visits": 1.6189
           },
           {
             "id": "views/sequence.py:209:_id",
@@ -477,7 +469,23 @@
             "loc": "views/orient.py:149",
             "name": "_by_module",
             "unambiguous": true,
-            "visits": 1.4704
+            "visits": 1.4605
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": true,
+            "visits": 1.4563
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": true,
+            "visits": 1.4563
           },
           {
             "id": "views/atlas.py:99:_compact",
@@ -501,7 +509,7 @@
             "loc": "graph/weave.py:73",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 1.3915
+            "visits": 1.3955
           },
           {
             "id": "graph/weave.py:77:is_root_dir",
@@ -509,7 +517,7 @@
             "loc": "graph/weave.py:77",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 1.3915
+            "visits": 1.3955
           },
           {
             "id": "views/consumption.py:66:_classify",
@@ -557,15 +565,7 @@
             "loc": "views/seams.py:48",
             "name": "_kwarg",
             "unambiguous": true,
-            "visits": 1.3286
-          },
-          {
-            "id": "views/orient.py:50:resolve",
-            "line": "Vistas",
-            "loc": "views/orient.py:50",
-            "name": "resolve",
-            "unambiguous": true,
-            "visits": 1.3142
+            "visits": 1.3285
           },
           {
             "id": "views/communities.py:118:normalize",
@@ -592,28 +592,12 @@
             "visits": 1.3033
           },
           {
-            "id": "views/orient.py:156:neighbors",
+            "id": "views/orient.py:50:resolve",
             "line": "Vistas",
-            "loc": "views/orient.py:156",
-            "name": "neighbors",
+            "loc": "views/orient.py:50",
+            "name": "resolve",
             "unambiguous": true,
-            "visits": 1.2975
-          },
-          {
-            "id": "views/orient.py:204:cohesion",
-            "line": "Vistas",
-            "loc": "views/orient.py:204",
-            "name": "cohesion",
-            "unambiguous": true,
-            "visits": 1.2975
-          },
-          {
-            "id": "views/orient.py:278:_duplicates_of_target",
-            "line": "Vistas",
-            "loc": "views/orient.py:278",
-            "name": "_duplicates_of_target",
-            "unambiguous": true,
-            "visits": 1.2975
+            "visits": 1.2867
           },
           {
             "id": "views/seams.py:181:detect",
@@ -621,7 +605,31 @@
             "loc": "views/seams.py:181",
             "name": "detect",
             "unambiguous": true,
-            "visits": 1.2846
+            "visits": 1.284
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": true,
+            "visits": 1.2752
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": true,
+            "visits": 1.2752
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": true,
+            "visits": 1.2752
           },
           {
             "id": "views/locks.py:160:_reachable",
@@ -909,7 +917,7 @@
             "loc": "views/seams.py:520",
             "name": "detect_ts",
             "unambiguous": true,
-            "visits": 1.1016
+            "visits": 1.1015
           },
           {
             "id": "views/seams.py:75:route_prefixes",
@@ -917,7 +925,7 @@
             "loc": "views/seams.py:75",
             "name": "route_prefixes",
             "unambiguous": true,
-            "visits": 1.1016
+            "visits": 1.1015
           },
           {
             "id": "views/locks.py:47:read_rows",
@@ -933,7 +941,7 @@
             "loc": "views/seams.py:272",
             "name": "search",
             "unambiguous": true,
-            "visits": 1.0611
+            "visits": 1.0598
           },
           {
             "id": "views/flow.py:182:trace",
@@ -1405,15 +1413,23 @@
             "loc": "extraction/core.py:577",
             "name": "_resolve",
             "unambiguous": false,
-            "visits": 0.7647
+            "visits": 0.4563
           },
           {
-            "id": "graph/weave.py:141:resolve",
-            "line": "Grafo",
-            "loc": "graph/weave.py:141",
-            "name": "resolve",
+            "id": "extraction/rs.py:294:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:294",
+            "name": "_resolve",
             "unambiguous": false,
-            "visits": 0.4318
+            "visits": 0.4563
+          },
+          {
+            "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+            "line": "Selfcheck",
+            "loc": "selfcheck/check_rust_bridge.py:35",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.4563
           },
           {
             "id": "render/page.py:495:descend",
@@ -1422,6 +1438,14 @@
             "name": "descend",
             "unambiguous": false,
             "visits": 0.4041
+          },
+          {
+            "id": "graph/weave.py:141:resolve",
+            "line": "Grafo",
+            "loc": "graph/weave.py:141",
+            "name": "resolve",
+            "unambiguous": false,
+            "visits": 0.4018
           },
           {
             "id": "render/journey.py:50:descend",
@@ -1453,7 +1477,7 @@
             "loc": "extraction/core.py:565",
             "name": "file_of",
             "unambiguous": true,
-            "visits": 0.3146
+            "visits": 0.3114
           },
           {
             "id": "extraction/core.py:659:_close",
@@ -1469,7 +1493,15 @@
             "loc": "extraction/bootstrap.py:96",
             "name": "detect",
             "unambiguous": false,
-            "visits": 0.2846
+            "visits": 0.284
+          },
+          {
+            "id": "extraction/core.py:66:FileFacts",
+            "line": "Extracción",
+            "loc": "extraction/core.py:66",
+            "name": "FileFacts",
+            "unambiguous": false,
+            "visits": 0.2486
           },
           {
             "id": "extraction/config.py:49:split_surface_target",
@@ -1477,7 +1509,7 @@
             "loc": "extraction/config.py:49",
             "name": "split_surface_target",
             "unambiguous": true,
-            "visits": 0.2352
+            "visits": 0.2303
           },
           {
             "id": "extraction/core.py:49:Symbol",
@@ -1486,14 +1518,6 @@
             "name": "Symbol",
             "unambiguous": true,
             "visits": 0.224
-          },
-          {
-            "id": "extraction/core.py:66:FileFacts",
-            "line": "Extracción",
-            "loc": "extraction/core.py:66",
-            "name": "FileFacts",
-            "unambiguous": false,
-            "visits": 0.2167
           },
           {
             "id": "graph/contracts.py:55:reaches",
@@ -1509,7 +1533,7 @@
             "loc": "extraction/bootstrap.py:71",
             "name": "_walk",
             "unambiguous": false,
-            "visits": 0.1831
+            "visits": 0.183
           },
           {
             "id": "extraction/ts.py:414:_walk",
@@ -1517,7 +1541,7 @@
             "loc": "extraction/ts.py:414",
             "name": "_walk",
             "unambiguous": false,
-            "visits": 0.1831
+            "visits": 0.183
           },
           {
             "id": "mcp_server.py:244:weave",
@@ -1632,6 +1656,14 @@
             "visits": 0.0704
           },
           {
+            "id": "extraction/config.py:156:root_reason",
+            "line": "Extracción",
+            "loc": "extraction/config.py:156",
+            "name": "root_reason",
+            "unambiguous": false,
+            "visits": 0.0622
+          },
+          {
             "id": "graph/markov.py:103:expected_visits",
             "line": "Grafo",
             "loc": "graph/markov.py:103",
@@ -1648,28 +1680,12 @@
             "visits": 0.0614
           },
           {
-            "id": "extraction/config.py:156:root_reason",
-            "line": "Extracción",
-            "loc": "extraction/config.py:156",
-            "name": "root_reason",
-            "unambiguous": false,
-            "visits": 0.0542
-          },
-          {
-            "id": "extraction/core.py:602:_refer",
-            "line": "Extracción",
-            "loc": "extraction/core.py:602",
-            "name": "_refer",
-            "unambiguous": false,
-            "visits": 0.0542
-          },
-          {
             "id": "extraction/bootstrap.py:158:_detect_py",
             "line": "Extracción",
             "loc": "extraction/bootstrap.py:158",
             "name": "_detect_py",
             "unambiguous": false,
-            "visits": 0.0509
+            "visits": 0.0508
           },
           {
             "id": "extraction/bootstrap.py:275:_detect_ts",
@@ -1677,7 +1693,7 @@
             "loc": "extraction/bootstrap.py:275",
             "name": "_detect_ts",
             "unambiguous": false,
-            "visits": 0.0509
+            "visits": 0.0508
           },
           {
             "id": "extraction/core.py:724:_fingerprint",
@@ -1704,6 +1720,14 @@
             "visits": 0.0395
           },
           {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0323
+          },
+          {
             "id": "extraction/core.py:685:_alive_fixpoint",
             "line": "Extracción",
             "loc": "extraction/core.py:685",
@@ -1725,7 +1749,15 @@
             "loc": "extraction/bootstrap.py:89",
             "name": "_read",
             "unambiguous": false,
-            "visits": 0.0299
+            "visits": 0.0298
+          },
+          {
+            "id": "extraction/rs.py:325:_refer_rust",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:325",
+            "name": "_refer_rust",
+            "unambiguous": false,
+            "visits": 0.0298
           },
           {
             "id": "graph/blocks.py:31:condense",
@@ -1848,11 +1880,11 @@
             "visits": 0.0112
           }
         ],
-        "unambiguous": 170,
+        "unambiguous": 171,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — Vistas\n  1 steps (of 1 before collapsing repetition)\n  starts at views/seams.py:309  (the heaviest of 139 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n",
-      "report_reach": "\n  REACHABLE FROM — Vistas   (139 entry symbol(s))\n  233 symbols · 688 edges · 64% of the project\n  170 of them through UNAMBIGUOUS names (73%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas              139     139   46.4%\n  mcp_server.py         4       2   22.4%\n  Extracción           49      15   21.2%\n  Grafo                33      14    5.2%\n  Selfcheck             1       0    2.7%\n  Render                7       0    2.1%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 14 are below it\n  get                                76.5820  mcp_server.py:234  ~only through a shared name\n  join                               37.0111  views/seams.py:309\n  make_project                       21.9443  extraction/factory.py:16\n  _newest                            21.7317  mcp_server.py:219\n  TSProject                          16.5802  extraction/ts.py:138\n  Project                            16.1657  extraction/core.py:405\n  add                                12.6540  selfcheck/oracle_dump.py:158  ~only through a shared name\n  load                               12.1466  extraction/config.py:234  ~only through a shared name\n  load                               11.0512  graph/index.py:137  ~only through a shared name\n  load                                8.5792  render/walkthrough.py:53  ~only through a shared name\n  add                                 6.8400  extraction/bootstrap.py:236  ~only through a shared name\n  _is_product                         6.4209  views/heatmap.py:48\n  _text                               5.3865  extraction/ts.py:88  ~only through a shared name\n  _text                               5.3865  mcp_server.py:715  ~only through a shared name\n  module_of                           4.6221  extraction/config.py:123  ~only through a shared name\n  _split                              4.1813  graph/weave.py:61  ~only through a shared name\n  module_of                           3.6016  graph/weave.py:65  ~only through a shared name\n  _is_product                         3.4708  views/seams.py:176\n  _nickname                           2.4494  views/flow.py:240\n  by_file                             2.4209  views/heatmap.py:110\n  … and 199 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — Vistas\n  1 steps (of 1 before collapsing repetition)\n  starts at views/seams.py:309  (the heaviest of 139 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n",
+      "report_reach": "\n  REACHABLE FROM — Vistas   (139 entry symbol(s))\n  239 symbols · 724 edges · 63% of the project\n  171 of them through UNAMBIGUOUS names (72%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas              139     139   46.2%\n  mcp_server.py         4       2   22.4%\n  Extracción           54      16   21.4%\n  Grafo                33      14    5.1%\n  Selfcheck             2       0    2.8%\n  Render                7       0    2.1%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 16 are below it\n  get                                76.5977  mcp_server.py:234  ~only through a shared name\n  join                               37.0017  views/seams.py:309\n  make_project                       21.9488  extraction/factory.py:16\n  _newest                            21.7362  mcp_server.py:219\n  Project                            16.0226  extraction/core.py:405\n  add                                12.6749  selfcheck/oracle_dump.py:166  ~only through a shared name\n  load                               12.1490  extraction/config.py:234  ~only through a shared name\n  load                               11.0534  graph/index.py:137  ~only through a shared name\n  RSProject                           8.7795  extraction/rs.py:182\n  TSProject                           8.7795  extraction/ts.py:138\n  load                                8.5809  render/walkthrough.py:53  ~only through a shared name\n  add                                 6.8513  extraction/bootstrap.py:236  ~only through a shared name\n  _is_product                         6.4208  views/heatmap.py:48\n  _text                               5.3953  extraction/ts.py:88  ~only through a shared name\n  _text                               5.3953  mcp_server.py:715  ~only through a shared name\n  module_of                           4.6194  extraction/config.py:123  ~only through a shared name\n  _split                              4.1846  graph/weave.py:61  ~only through a shared name\n  module_of                           3.5996  graph/weave.py:65  ~only through a shared name\n  _is_product                         3.4707  views/seams.py:176\n  _nickname                           2.4494  views/flow.py:240\n  … and 203 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": null,
         "entry": "Vistas",
@@ -1872,7 +1904,7 @@
     "views/sequence.py": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _step\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: collapse\n  Vistas->>Vistas: signature\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: _count",
       "reach": {
-        "edges": 440,
+        "edges": 468,
         "entries": 17,
         "entry": "views/sequence.py",
         "floor": 0.01,
@@ -1880,49 +1912,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.4441832517856113,
+            "share": 0.43758725501816714,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
+            "line": "Extracción",
+            "share": 0.21935049378659083,
+            "symbols": 48,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.21781589266543644,
+            "share": 0.21792938959776592,
             "symbols": 4,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Extracción",
-            "share": 0.2161818240904615,
-            "symbols": 43,
-            "unambiguous": 0
-          },
-          {
-            "executed": 0,
             "line": "Grafo",
-            "share": 0.050238468832197555,
+            "share": 0.050079485541642356,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
             "line": "Selfcheck",
-            "share": 0.03868558497501168,
-            "symbols": 1,
+            "share": 0.04216059237921274,
+            "symbols": 2,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Render",
-            "share": 0.032894977651281486,
+            "share": 0.03289278367662086,
             "symbols": 6,
             "unambiguous": 0
           }
         ],
-        "not_listed": 81,
-        "of_project": 364,
-        "reachable": 149,
+        "not_listed": 85,
+        "of_project": 382,
+        "reachable": 155,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -1930,7 +1962,7 @@
             "loc": "mcp_server.py:234",
             "name": "get",
             "unambiguous": false,
-            "visits": 10.2319
+            "visits": 10.2393
           },
           {
             "id": "views/seams.py:309:join",
@@ -1938,7 +1970,7 @@
             "loc": "views/seams.py:309",
             "name": "join",
             "unambiguous": false,
-            "visits": 5.9515
+            "visits": 5.947
           },
           {
             "id": "mcp_server.py:219:_newest",
@@ -1946,7 +1978,7 @@
             "loc": "mcp_server.py:219",
             "name": "_newest",
             "unambiguous": false,
-            "visits": 2.8994
+            "visits": 2.9015
           },
           {
             "id": "extraction/factory.py:16:make_project",
@@ -1954,15 +1986,15 @@
             "loc": "extraction/factory.py:16",
             "name": "make_project",
             "unambiguous": false,
-            "visits": 2.899
+            "visits": 2.9011
           },
           {
-            "id": "selfcheck/oracle_dump.py:158:add",
+            "id": "selfcheck/oracle_dump.py:166:add",
             "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:158",
+            "loc": "selfcheck/oracle_dump.py:166",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5229
+            "visits": 2.5329
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -1973,20 +2005,12 @@
             "visits": 2.4169
           },
           {
-            "id": "extraction/ts.py:138:TSProject",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:138",
-            "name": "TSProject",
-            "unambiguous": false,
-            "visits": 2.1904
-          },
-          {
             "id": "extraction/core.py:405:Project",
             "line": "Extracción",
             "loc": "extraction/core.py:405",
             "name": "Project",
             "unambiguous": false,
-            "visits": 2.1356
+            "visits": 2.1178
           },
           {
             "id": "views/sequence.py:213:signature",
@@ -2002,7 +2026,7 @@
             "loc": "extraction/config.py:234",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.6023
+            "visits": 1.6035
           },
           {
             "id": "views/sequence.py:209:_id",
@@ -2026,7 +2050,7 @@
             "loc": "graph/index.py:137",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.4578
+            "visits": 1.4589
           },
           {
             "id": "extraction/bootstrap.py:236:add",
@@ -2034,7 +2058,7 @@
             "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 1.3637
+            "visits": 1.3691
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -2058,7 +2082,7 @@
             "loc": "extraction/config.py:123",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.3246
+            "visits": 1.3233
           },
           {
             "id": "views/sequence.py:296:closure",
@@ -2077,12 +2101,28 @@
             "visits": 1.2537
           },
           {
+            "id": "extraction/rs.py:182:RSProject",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:182",
+            "name": "RSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
             "id": "render/walkthrough.py:53:load",
             "line": "Render",
             "loc": "render/walkthrough.py:53",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.1318
+            "visits": 1.1326
           },
           {
             "id": "views/sequence.py:115:_count",
@@ -2114,7 +2154,7 @@
             "loc": "extraction/ts.py:88",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "mcp_server.py:715:_text",
@@ -2122,7 +2162,7 @@
             "loc": "mcp_server.py:715",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -2130,7 +2170,7 @@
             "loc": "graph/weave.py:65",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.0321
+            "visits": 1.0311
           },
           {
             "id": "views/sequence.py:108:_collect_ids",
@@ -2186,7 +2226,7 @@
             "loc": "graph/weave.py:61",
             "name": "_split",
             "unambiguous": false,
-            "visits": 0.5998
+            "visits": 0.6014
           },
           {
             "id": "render/page.py:495:descend",
@@ -2205,30 +2245,6 @@
             "visits": 0.383
           },
           {
-            "id": "extraction/core.py:577:_resolve",
-            "line": "Extracción",
-            "loc": "extraction/core.py:577",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/locks.py:24:_resolve",
-            "line": "Vistas",
-            "loc": "views/locks.py:24",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/seams.py:132:_resolve",
-            "line": "Vistas",
-            "loc": "views/seams.py:132",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
             "id": "extraction/core.py:136:descend",
             "line": "Extracción",
             "loc": "extraction/core.py:136",
@@ -2242,7 +2258,47 @@
             "loc": "extraction/config.py:63",
             "name": "Config",
             "unambiguous": false,
-            "visits": 0.2495
+            "visits": 0.2497
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "extraction/rs.py:294:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:294",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+            "line": "Selfcheck",
+            "loc": "selfcheck/check_rust_bridge.py:35",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
           },
           {
             "id": "extraction/core.py:197:loc",
@@ -2250,7 +2306,7 @@
             "loc": "extraction/core.py:197",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
+            "visits": 0.1581
           },
           {
             "id": "extraction/core.py:61:loc",
@@ -2258,15 +2314,7 @@
             "loc": "extraction/core.py:61",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
-          },
-          {
-            "id": "views/orient.py:221:orient",
-            "line": "Vistas",
-            "loc": "views/orient.py:221",
-            "name": "orient",
-            "unambiguous": false,
-            "visits": 0.1552
+            "visits": 0.1581
           },
           {
             "id": "views/blueprint.py:247:door_candidates",
@@ -2282,7 +2330,15 @@
             "loc": "extraction/core.py:66",
             "name": "FileFacts",
             "unambiguous": false,
-            "visits": 0.1035
+            "visits": 0.1187
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.0926
           },
           {
             "id": "render/figure.py:32:_e",
@@ -2314,7 +2370,7 @@
             "loc": "graph/weave.py:141",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0705
+            "visits": 0.0562
           },
           {
             "id": "views/orient.py:50:resolve",
@@ -2322,7 +2378,7 @@
             "loc": "views/orient.py:50",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0647
+            "visits": 0.0516
           },
           {
             "id": "views/heatmap.py:110:by_file",
@@ -2330,7 +2386,7 @@
             "loc": "views/heatmap.py:110",
             "name": "by_file",
             "unambiguous": false,
-            "visits": 0.0402
+            "visits": 0.0415
           },
           {
             "id": "graph/markov.py:103:expected_visits",
@@ -2349,52 +2405,12 @@
             "visits": 0.0327
           },
           {
-            "id": "views/orient.py:156:neighbors",
-            "line": "Vistas",
-            "loc": "views/orient.py:156",
-            "name": "neighbors",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:204:cohesion",
-            "line": "Vistas",
-            "loc": "views/orient.py:204",
-            "name": "cohesion",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:278:_duplicates_of_target",
-            "line": "Vistas",
-            "loc": "views/orient.py:278",
-            "name": "_duplicates_of_target",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
             "id": "extraction/config.py:156:root_reason",
             "line": "Extracción",
             "loc": "extraction/config.py:156",
             "name": "root_reason",
             "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "extraction/core.py:602:_refer",
-            "line": "Extracción",
-            "loc": "extraction/core.py:602",
-            "name": "_refer",
-            "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "views/orient.py:149:_by_module",
-            "line": "Vistas",
-            "loc": "views/orient.py:149",
-            "name": "_by_module",
-            "unambiguous": false,
-            "visits": 0.0232
+            "visits": 0.0297
           },
           {
             "id": "graph/markov.py:42:seam_pairs",
@@ -2410,7 +2426,7 @@
             "loc": "extraction/config.py:150",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
             "id": "extraction/config.py:153:is_product_dir",
@@ -2418,15 +2434,47 @@
             "loc": "extraction/config.py:153",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
-            "id": "views/orient.py:191:_rows",
+            "id": "views/orient.py:149:_by_module",
             "line": "Vistas",
-            "loc": "views/orient.py:191",
-            "name": "_rows",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
             "unambiguous": false,
-            "visits": 0.015
+            "visits": 0.0184
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0154
           },
           {
             "id": "graph/weave.py:73:is_product_dir",
@@ -2434,7 +2482,7 @@
             "loc": "graph/weave.py:73",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
             "id": "graph/weave.py:77:is_root_dir",
@@ -2442,15 +2490,15 @@
             "loc": "graph/weave.py:77",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
-            "id": "extraction/config.py:49:split_surface_target",
+            "id": "extraction/rs.py:325:_refer_rust",
             "line": "Extracción",
-            "loc": "extraction/config.py:49",
-            "name": "split_surface_target",
+            "loc": "extraction/rs.py:325",
+            "name": "_refer_rust",
             "unambiguous": false,
-            "visits": 0.0116
+            "visits": 0.0142
           },
           {
             "id": "views/flow.py:182:trace",
@@ -2472,8 +2520,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _step                              views/sequence.py:29   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   collapse                           views/sequence.py:219   [Vistas]\n     signature                          views/sequence.py:213   [Vistas]\n     _count_leaves                      views/sequence.py:257   [Vistas]\n   _count                             views/sequence.py:115   [Vistas]\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   44.4%\n  mcp_server.py         4       0   21.8%\n  Extracción           43       0   21.6%\n  Grafo                28       3    5.0%\n  Selfcheck             1       0    3.9%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _step                              views/sequence.py:29   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   collapse                           views/sequence.py:219   [Vistas]\n     signature                          views/sequence.py:213   [Vistas]\n     _count_leaves                      views/sequence.py:257   [Vistas]\n   _count                             views/sequence.py:115   [Vistas]\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   43.8%\n  Extracción           48       0   21.9%\n  mcp_server.py         4       0   21.8%\n  Grafo                28       3    5.0%\n  Selfcheck             2       0    4.2%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2393  mcp_server.py:234  ~only through a shared name\n  join                                5.9470  views/seams.py:309  ~only through a shared name\n  _newest                             2.9015  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9011  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5329  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1178  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6035  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4589  graph/index.py:137  ~only through a shared name\n  add                                 1.3691  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1605  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1605  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": null,
         "entry": "views/sequence.py",
@@ -2551,7 +2599,7 @@
     "views/sequence.py (dst)": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: collapse",
       "reach": {
-        "edges": 440,
+        "edges": 468,
         "entries": 17,
         "entry": "views/sequence.py",
         "floor": 0.01,
@@ -2559,49 +2607,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.4441832517856113,
+            "share": 0.43758725501816714,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
+            "line": "Extracción",
+            "share": 0.21935049378659083,
+            "symbols": 48,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.21781589266543644,
+            "share": 0.21792938959776592,
             "symbols": 4,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Extracción",
-            "share": 0.2161818240904615,
-            "symbols": 43,
-            "unambiguous": 0
-          },
-          {
-            "executed": 0,
             "line": "Grafo",
-            "share": 0.050238468832197555,
+            "share": 0.050079485541642356,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
             "line": "Selfcheck",
-            "share": 0.03868558497501168,
-            "symbols": 1,
+            "share": 0.04216059237921274,
+            "symbols": 2,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Render",
-            "share": 0.032894977651281486,
+            "share": 0.03289278367662086,
             "symbols": 6,
             "unambiguous": 0
           }
         ],
-        "not_listed": 81,
-        "of_project": 364,
-        "reachable": 149,
+        "not_listed": 85,
+        "of_project": 382,
+        "reachable": 155,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -2609,7 +2657,7 @@
             "loc": "mcp_server.py:234",
             "name": "get",
             "unambiguous": false,
-            "visits": 10.2319
+            "visits": 10.2393
           },
           {
             "id": "views/seams.py:309:join",
@@ -2617,7 +2665,7 @@
             "loc": "views/seams.py:309",
             "name": "join",
             "unambiguous": false,
-            "visits": 5.9515
+            "visits": 5.947
           },
           {
             "id": "mcp_server.py:219:_newest",
@@ -2625,7 +2673,7 @@
             "loc": "mcp_server.py:219",
             "name": "_newest",
             "unambiguous": false,
-            "visits": 2.8994
+            "visits": 2.9015
           },
           {
             "id": "extraction/factory.py:16:make_project",
@@ -2633,15 +2681,15 @@
             "loc": "extraction/factory.py:16",
             "name": "make_project",
             "unambiguous": false,
-            "visits": 2.899
+            "visits": 2.9011
           },
           {
-            "id": "selfcheck/oracle_dump.py:158:add",
+            "id": "selfcheck/oracle_dump.py:166:add",
             "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:158",
+            "loc": "selfcheck/oracle_dump.py:166",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5229
+            "visits": 2.5329
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -2652,20 +2700,12 @@
             "visits": 2.4169
           },
           {
-            "id": "extraction/ts.py:138:TSProject",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:138",
-            "name": "TSProject",
-            "unambiguous": false,
-            "visits": 2.1904
-          },
-          {
             "id": "extraction/core.py:405:Project",
             "line": "Extracción",
             "loc": "extraction/core.py:405",
             "name": "Project",
             "unambiguous": false,
-            "visits": 2.1356
+            "visits": 2.1178
           },
           {
             "id": "views/sequence.py:213:signature",
@@ -2681,7 +2721,7 @@
             "loc": "extraction/config.py:234",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.6023
+            "visits": 1.6035
           },
           {
             "id": "views/sequence.py:209:_id",
@@ -2705,7 +2745,7 @@
             "loc": "graph/index.py:137",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.4578
+            "visits": 1.4589
           },
           {
             "id": "extraction/bootstrap.py:236:add",
@@ -2713,7 +2753,7 @@
             "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 1.3637
+            "visits": 1.3691
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -2737,7 +2777,7 @@
             "loc": "extraction/config.py:123",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.3246
+            "visits": 1.3233
           },
           {
             "id": "views/sequence.py:296:closure",
@@ -2756,12 +2796,28 @@
             "visits": 1.2537
           },
           {
+            "id": "extraction/rs.py:182:RSProject",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:182",
+            "name": "RSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
             "id": "render/walkthrough.py:53:load",
             "line": "Render",
             "loc": "render/walkthrough.py:53",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.1318
+            "visits": 1.1326
           },
           {
             "id": "views/sequence.py:115:_count",
@@ -2793,7 +2849,7 @@
             "loc": "extraction/ts.py:88",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "mcp_server.py:715:_text",
@@ -2801,7 +2857,7 @@
             "loc": "mcp_server.py:715",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -2809,7 +2865,7 @@
             "loc": "graph/weave.py:65",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.0321
+            "visits": 1.0311
           },
           {
             "id": "views/sequence.py:108:_collect_ids",
@@ -2865,7 +2921,7 @@
             "loc": "graph/weave.py:61",
             "name": "_split",
             "unambiguous": false,
-            "visits": 0.5998
+            "visits": 0.6014
           },
           {
             "id": "render/page.py:495:descend",
@@ -2884,30 +2940,6 @@
             "visits": 0.383
           },
           {
-            "id": "extraction/core.py:577:_resolve",
-            "line": "Extracción",
-            "loc": "extraction/core.py:577",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/locks.py:24:_resolve",
-            "line": "Vistas",
-            "loc": "views/locks.py:24",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/seams.py:132:_resolve",
-            "line": "Vistas",
-            "loc": "views/seams.py:132",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
             "id": "extraction/core.py:136:descend",
             "line": "Extracción",
             "loc": "extraction/core.py:136",
@@ -2921,7 +2953,47 @@
             "loc": "extraction/config.py:63",
             "name": "Config",
             "unambiguous": false,
-            "visits": 0.2495
+            "visits": 0.2497
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "extraction/rs.py:294:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:294",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+            "line": "Selfcheck",
+            "loc": "selfcheck/check_rust_bridge.py:35",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
           },
           {
             "id": "extraction/core.py:197:loc",
@@ -2929,7 +3001,7 @@
             "loc": "extraction/core.py:197",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
+            "visits": 0.1581
           },
           {
             "id": "extraction/core.py:61:loc",
@@ -2937,15 +3009,7 @@
             "loc": "extraction/core.py:61",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
-          },
-          {
-            "id": "views/orient.py:221:orient",
-            "line": "Vistas",
-            "loc": "views/orient.py:221",
-            "name": "orient",
-            "unambiguous": false,
-            "visits": 0.1552
+            "visits": 0.1581
           },
           {
             "id": "views/blueprint.py:247:door_candidates",
@@ -2961,7 +3025,15 @@
             "loc": "extraction/core.py:66",
             "name": "FileFacts",
             "unambiguous": false,
-            "visits": 0.1035
+            "visits": 0.1187
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.0926
           },
           {
             "id": "render/figure.py:32:_e",
@@ -2993,7 +3065,7 @@
             "loc": "graph/weave.py:141",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0705
+            "visits": 0.0562
           },
           {
             "id": "views/orient.py:50:resolve",
@@ -3001,7 +3073,7 @@
             "loc": "views/orient.py:50",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0647
+            "visits": 0.0516
           },
           {
             "id": "views/heatmap.py:110:by_file",
@@ -3009,7 +3081,7 @@
             "loc": "views/heatmap.py:110",
             "name": "by_file",
             "unambiguous": false,
-            "visits": 0.0402
+            "visits": 0.0415
           },
           {
             "id": "graph/markov.py:103:expected_visits",
@@ -3028,52 +3100,12 @@
             "visits": 0.0327
           },
           {
-            "id": "views/orient.py:156:neighbors",
-            "line": "Vistas",
-            "loc": "views/orient.py:156",
-            "name": "neighbors",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:204:cohesion",
-            "line": "Vistas",
-            "loc": "views/orient.py:204",
-            "name": "cohesion",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:278:_duplicates_of_target",
-            "line": "Vistas",
-            "loc": "views/orient.py:278",
-            "name": "_duplicates_of_target",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
             "id": "extraction/config.py:156:root_reason",
             "line": "Extracción",
             "loc": "extraction/config.py:156",
             "name": "root_reason",
             "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "extraction/core.py:602:_refer",
-            "line": "Extracción",
-            "loc": "extraction/core.py:602",
-            "name": "_refer",
-            "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "views/orient.py:149:_by_module",
-            "line": "Vistas",
-            "loc": "views/orient.py:149",
-            "name": "_by_module",
-            "unambiguous": false,
-            "visits": 0.0232
+            "visits": 0.0297
           },
           {
             "id": "graph/markov.py:42:seam_pairs",
@@ -3089,7 +3121,7 @@
             "loc": "extraction/config.py:150",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
             "id": "extraction/config.py:153:is_product_dir",
@@ -3097,15 +3129,47 @@
             "loc": "extraction/config.py:153",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
-            "id": "views/orient.py:191:_rows",
+            "id": "views/orient.py:149:_by_module",
             "line": "Vistas",
-            "loc": "views/orient.py:191",
-            "name": "_rows",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
             "unambiguous": false,
-            "visits": 0.015
+            "visits": 0.0184
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0154
           },
           {
             "id": "graph/weave.py:73:is_product_dir",
@@ -3113,7 +3177,7 @@
             "loc": "graph/weave.py:73",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
             "id": "graph/weave.py:77:is_root_dir",
@@ -3121,15 +3185,15 @@
             "loc": "graph/weave.py:77",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
-            "id": "extraction/config.py:49:split_surface_target",
+            "id": "extraction/rs.py:325:_refer_rust",
             "line": "Extracción",
-            "loc": "extraction/config.py:49",
-            "name": "split_surface_target",
+            "loc": "extraction/rs.py:325",
+            "name": "_refer_rust",
             "unambiguous": false,
-            "visits": 0.0116
+            "visits": 0.0142
           },
           {
             "id": "views/flow.py:182:trace",
@@ -3151,8 +3215,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  2 steps (of 2 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   collapse                           views/sequence.py:219   [Vistas]\n     (2 calls from collapse that do not llevan al target_node)\n   (4 calls from trace that do not llevan al target_node)\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   44.4%\n  mcp_server.py         4       0   21.8%\n  Extracción           43       0   21.6%\n  Grafo                28       3    5.0%\n  Selfcheck             1       0    3.9%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  2 steps (of 2 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   collapse                           views/sequence.py:219   [Vistas]\n     (2 calls from collapse that do not llevan al target_node)\n   (4 calls from trace that do not llevan al target_node)\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   43.8%\n  Extracción           48       0   21.9%\n  mcp_server.py         4       0   21.8%\n  Grafo                28       3    5.0%\n  Selfcheck             2       0    4.2%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2393  mcp_server.py:234  ~only through a shared name\n  join                                5.9470  views/seams.py:309  ~only through a shared name\n  _newest                             2.9015  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9011  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5329  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1178  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6035  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4589  graph/index.py:137  ~only through a shared name\n  add                                 1.3691  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1605  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1605  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": "views/sequence.py:collapse",
         "en_algun_camino": 2,
@@ -3184,7 +3248,7 @@
     "views/sequence.py (obs)": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _step\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: collapse\n  Vistas->>Vistas: signature\n  Vistas->>Vistas: _count_leaves\n  Vistas->>Vistas: _count",
       "reach": {
-        "edges": 440,
+        "edges": 468,
         "entries": 17,
         "entry": "views/sequence.py",
         "executed": 17,
@@ -3193,49 +3257,49 @@
           {
             "executed": 17,
             "line": "Vistas",
-            "share": 0.4441832517856113,
+            "share": 0.43758725501816714,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
+            "line": "Extracción",
+            "share": 0.21935049378659083,
+            "symbols": 48,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.21781589266543644,
+            "share": 0.21792938959776592,
             "symbols": 4,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Extracción",
-            "share": 0.2161818240904615,
-            "symbols": 43,
-            "unambiguous": 0
-          },
-          {
-            "executed": 0,
             "line": "Grafo",
-            "share": 0.050238468832197555,
+            "share": 0.050079485541642356,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
             "line": "Selfcheck",
-            "share": 0.03868558497501168,
-            "symbols": 1,
+            "share": 0.04216059237921274,
+            "symbols": 2,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Render",
-            "share": 0.032894977651281486,
+            "share": 0.03289278367662086,
             "symbols": 6,
             "unambiguous": 0
           }
         ],
-        "not_listed": 81,
-        "of_project": 364,
-        "reachable": 149,
+        "not_listed": 85,
+        "of_project": 382,
+        "reachable": 155,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -3243,7 +3307,7 @@
             "loc": "mcp_server.py:234",
             "name": "get",
             "unambiguous": false,
-            "visits": 10.2319
+            "visits": 10.2393
           },
           {
             "id": "views/seams.py:309:join",
@@ -3251,7 +3315,7 @@
             "loc": "views/seams.py:309",
             "name": "join",
             "unambiguous": false,
-            "visits": 5.9515
+            "visits": 5.947
           },
           {
             "id": "mcp_server.py:219:_newest",
@@ -3259,7 +3323,7 @@
             "loc": "mcp_server.py:219",
             "name": "_newest",
             "unambiguous": false,
-            "visits": 2.8994
+            "visits": 2.9015
           },
           {
             "id": "extraction/factory.py:16:make_project",
@@ -3267,15 +3331,15 @@
             "loc": "extraction/factory.py:16",
             "name": "make_project",
             "unambiguous": false,
-            "visits": 2.899
+            "visits": 2.9011
           },
           {
-            "id": "selfcheck/oracle_dump.py:158:add",
+            "id": "selfcheck/oracle_dump.py:166:add",
             "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:158",
+            "loc": "selfcheck/oracle_dump.py:166",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5229
+            "visits": 2.5329
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -3286,20 +3350,12 @@
             "visits": 2.4169
           },
           {
-            "id": "extraction/ts.py:138:TSProject",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:138",
-            "name": "TSProject",
-            "unambiguous": false,
-            "visits": 2.1904
-          },
-          {
             "id": "extraction/core.py:405:Project",
             "line": "Extracción",
             "loc": "extraction/core.py:405",
             "name": "Project",
             "unambiguous": false,
-            "visits": 2.1356
+            "visits": 2.1178
           },
           {
             "id": "views/sequence.py:213:signature",
@@ -3315,7 +3371,7 @@
             "loc": "extraction/config.py:234",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.6023
+            "visits": 1.6035
           },
           {
             "id": "views/sequence.py:209:_id",
@@ -3339,7 +3395,7 @@
             "loc": "graph/index.py:137",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.4578
+            "visits": 1.4589
           },
           {
             "id": "extraction/bootstrap.py:236:add",
@@ -3347,7 +3403,7 @@
             "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 1.3637
+            "visits": 1.3691
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -3371,7 +3427,7 @@
             "loc": "extraction/config.py:123",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.3246
+            "visits": 1.3233
           },
           {
             "id": "views/sequence.py:296:closure",
@@ -3390,12 +3446,28 @@
             "visits": 1.2537
           },
           {
+            "id": "extraction/rs.py:182:RSProject",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:182",
+            "name": "RSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
             "id": "render/walkthrough.py:53:load",
             "line": "Render",
             "loc": "render/walkthrough.py:53",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.1318
+            "visits": 1.1326
           },
           {
             "id": "views/sequence.py:115:_count",
@@ -3427,7 +3499,7 @@
             "loc": "extraction/ts.py:88",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "mcp_server.py:715:_text",
@@ -3435,7 +3507,7 @@
             "loc": "mcp_server.py:715",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -3443,7 +3515,7 @@
             "loc": "graph/weave.py:65",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.0321
+            "visits": 1.0311
           },
           {
             "id": "views/sequence.py:108:_collect_ids",
@@ -3499,7 +3571,7 @@
             "loc": "graph/weave.py:61",
             "name": "_split",
             "unambiguous": false,
-            "visits": 0.5998
+            "visits": 0.6014
           },
           {
             "id": "render/page.py:495:descend",
@@ -3518,30 +3590,6 @@
             "visits": 0.383
           },
           {
-            "id": "extraction/core.py:577:_resolve",
-            "line": "Extracción",
-            "loc": "extraction/core.py:577",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/locks.py:24:_resolve",
-            "line": "Vistas",
-            "loc": "views/locks.py:24",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/seams.py:132:_resolve",
-            "line": "Vistas",
-            "loc": "views/seams.py:132",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
             "id": "extraction/core.py:136:descend",
             "line": "Extracción",
             "loc": "extraction/core.py:136",
@@ -3555,7 +3603,47 @@
             "loc": "extraction/config.py:63",
             "name": "Config",
             "unambiguous": false,
-            "visits": 0.2495
+            "visits": 0.2497
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "extraction/rs.py:294:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:294",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+            "line": "Selfcheck",
+            "loc": "selfcheck/check_rust_bridge.py:35",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
           },
           {
             "id": "extraction/core.py:197:loc",
@@ -3563,7 +3651,7 @@
             "loc": "extraction/core.py:197",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
+            "visits": 0.1581
           },
           {
             "id": "extraction/core.py:61:loc",
@@ -3571,15 +3659,7 @@
             "loc": "extraction/core.py:61",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
-          },
-          {
-            "id": "views/orient.py:221:orient",
-            "line": "Vistas",
-            "loc": "views/orient.py:221",
-            "name": "orient",
-            "unambiguous": false,
-            "visits": 0.1552
+            "visits": 0.1581
           },
           {
             "id": "views/blueprint.py:247:door_candidates",
@@ -3595,7 +3675,15 @@
             "loc": "extraction/core.py:66",
             "name": "FileFacts",
             "unambiguous": false,
-            "visits": 0.1035
+            "visits": 0.1187
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.0926
           },
           {
             "id": "render/figure.py:32:_e",
@@ -3627,7 +3715,7 @@
             "loc": "graph/weave.py:141",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0705
+            "visits": 0.0562
           },
           {
             "id": "views/orient.py:50:resolve",
@@ -3635,7 +3723,7 @@
             "loc": "views/orient.py:50",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0647
+            "visits": 0.0516
           },
           {
             "id": "views/heatmap.py:110:by_file",
@@ -3643,7 +3731,7 @@
             "loc": "views/heatmap.py:110",
             "name": "by_file",
             "unambiguous": false,
-            "visits": 0.0402
+            "visits": 0.0415
           },
           {
             "id": "graph/markov.py:103:expected_visits",
@@ -3662,52 +3750,12 @@
             "visits": 0.0327
           },
           {
-            "id": "views/orient.py:156:neighbors",
-            "line": "Vistas",
-            "loc": "views/orient.py:156",
-            "name": "neighbors",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:204:cohesion",
-            "line": "Vistas",
-            "loc": "views/orient.py:204",
-            "name": "cohesion",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:278:_duplicates_of_target",
-            "line": "Vistas",
-            "loc": "views/orient.py:278",
-            "name": "_duplicates_of_target",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
             "id": "extraction/config.py:156:root_reason",
             "line": "Extracción",
             "loc": "extraction/config.py:156",
             "name": "root_reason",
             "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "extraction/core.py:602:_refer",
-            "line": "Extracción",
-            "loc": "extraction/core.py:602",
-            "name": "_refer",
-            "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "views/orient.py:149:_by_module",
-            "line": "Vistas",
-            "loc": "views/orient.py:149",
-            "name": "_by_module",
-            "unambiguous": false,
-            "visits": 0.0232
+            "visits": 0.0297
           },
           {
             "id": "graph/markov.py:42:seam_pairs",
@@ -3723,7 +3771,7 @@
             "loc": "extraction/config.py:150",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
             "id": "extraction/config.py:153:is_product_dir",
@@ -3731,15 +3779,47 @@
             "loc": "extraction/config.py:153",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
-            "id": "views/orient.py:191:_rows",
+            "id": "views/orient.py:149:_by_module",
             "line": "Vistas",
-            "loc": "views/orient.py:191",
-            "name": "_rows",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
             "unambiguous": false,
-            "visits": 0.015
+            "visits": 0.0184
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0154
           },
           {
             "id": "graph/weave.py:73:is_product_dir",
@@ -3747,7 +3827,7 @@
             "loc": "graph/weave.py:73",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
             "id": "graph/weave.py:77:is_root_dir",
@@ -3755,15 +3835,15 @@
             "loc": "graph/weave.py:77",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
-            "id": "extraction/config.py:49:split_surface_target",
+            "id": "extraction/rs.py:325:_refer_rust",
             "line": "Extracción",
-            "loc": "extraction/config.py:49",
-            "name": "split_surface_target",
+            "loc": "extraction/rs.py:325",
+            "name": "_refer_rust",
             "unambiguous": false,
-            "visits": 0.0116
+            "visits": 0.0142
           },
           {
             "id": "views/flow.py:182:trace",
@@ -3785,8 +3865,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   ✓ _resolver_simple                   views/sequence.py:125   [Vistas]\n   ✓ _step                              views/sequence.py:29   [Vistas]\n   ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ collapse                           views/sequence.py:219   [Vistas]\n     ✓ signature                          views/sequence.py:213   [Vistas]\n     ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ _count                             views/sequence.py:115   [Vistas]\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share  executed\n  ---------------------------------------\n  Vistas               67      18   44.4%        17\n  mcp_server.py         4       0   21.8%         0\n  Extracción           43       0   21.6%         0\n  Grafo                28       3    5.0%         0\n  Selfcheck             1       0    3.9%         0\n  Render                6       0    3.3%         0\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n  17 of them were seen executing — that CONFIRMS, it never rules out.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  8 steps (of 8 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   ✓ _resolver_simple                   views/sequence.py:125   [Vistas]\n   ✓ _step                              views/sequence.py:29   [Vistas]\n   ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ collapse                           views/sequence.py:219   [Vistas]\n     ✓ signature                          views/sequence.py:213   [Vistas]\n     ✓ _count_leaves                      views/sequence.py:257   [Vistas]\n   ✓ _count                             views/sequence.py:115   [Vistas]\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share  executed\n  ---------------------------------------\n  Vistas               67      18   43.8%        17\n  Extracción           48       0   21.9%         0\n  mcp_server.py         4       0   21.8%         0\n  Grafo                28       3    5.0%         0\n  Selfcheck             2       0    4.2%         0\n  Render                6       0    3.3%         0\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2393  mcp_server.py:234  ~only through a shared name\n  join                                5.9470  views/seams.py:309  ~only through a shared name\n  _newest                             2.9015  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9011  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5329  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1178  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6035  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4589  graph/index.py:137  ~only through a shared name\n  add                                 1.3691  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1605  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1605  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n  17 of them were seen executing — that CONFIRMS, it never rules out.\n",
       "trace": {
         "dst": null,
         "entry": "views/sequence.py",
@@ -3879,7 +3959,7 @@
     "views/sequence.py (top=2)": {
       "mermaid": "sequenceDiagram\n  participant Vistas as Vistas\n  Vistas->>Vistas: _resolver_simple\n  Vistas->>Vistas: _count_leaves",
       "reach": {
-        "edges": 440,
+        "edges": 468,
         "entries": 17,
         "entry": "views/sequence.py",
         "floor": 0.01,
@@ -3887,49 +3967,49 @@
           {
             "executed": 0,
             "line": "Vistas",
-            "share": 0.4441832517856113,
+            "share": 0.43758725501816714,
             "symbols": 67,
             "unambiguous": 18
           },
           {
             "executed": 0,
+            "line": "Extracción",
+            "share": 0.21935049378659083,
+            "symbols": 48,
+            "unambiguous": 0
+          },
+          {
+            "executed": 0,
             "line": "mcp_server.py",
-            "share": 0.21781589266543644,
+            "share": 0.21792938959776592,
             "symbols": 4,
             "unambiguous": 0
           },
           {
             "executed": 0,
-            "line": "Extracción",
-            "share": 0.2161818240904615,
-            "symbols": 43,
-            "unambiguous": 0
-          },
-          {
-            "executed": 0,
             "line": "Grafo",
-            "share": 0.050238468832197555,
+            "share": 0.050079485541642356,
             "symbols": 28,
             "unambiguous": 3
           },
           {
             "executed": 0,
             "line": "Selfcheck",
-            "share": 0.03868558497501168,
-            "symbols": 1,
+            "share": 0.04216059237921274,
+            "symbols": 2,
             "unambiguous": 0
           },
           {
             "executed": 0,
             "line": "Render",
-            "share": 0.032894977651281486,
+            "share": 0.03289278367662086,
             "symbols": 6,
             "unambiguous": 0
           }
         ],
-        "not_listed": 81,
-        "of_project": 364,
-        "reachable": 149,
+        "not_listed": 85,
+        "of_project": 382,
+        "reachable": 155,
         "symbols": [
           {
             "id": "mcp_server.py:234:get",
@@ -3937,7 +4017,7 @@
             "loc": "mcp_server.py:234",
             "name": "get",
             "unambiguous": false,
-            "visits": 10.2319
+            "visits": 10.2393
           },
           {
             "id": "views/seams.py:309:join",
@@ -3945,7 +4025,7 @@
             "loc": "views/seams.py:309",
             "name": "join",
             "unambiguous": false,
-            "visits": 5.9515
+            "visits": 5.947
           },
           {
             "id": "mcp_server.py:219:_newest",
@@ -3953,7 +4033,7 @@
             "loc": "mcp_server.py:219",
             "name": "_newest",
             "unambiguous": false,
-            "visits": 2.8994
+            "visits": 2.9015
           },
           {
             "id": "extraction/factory.py:16:make_project",
@@ -3961,15 +4041,15 @@
             "loc": "extraction/factory.py:16",
             "name": "make_project",
             "unambiguous": false,
-            "visits": 2.899
+            "visits": 2.9011
           },
           {
-            "id": "selfcheck/oracle_dump.py:158:add",
+            "id": "selfcheck/oracle_dump.py:166:add",
             "line": "Selfcheck",
-            "loc": "selfcheck/oracle_dump.py:158",
+            "loc": "selfcheck/oracle_dump.py:166",
             "name": "add",
             "unambiguous": false,
-            "visits": 2.5229
+            "visits": 2.5329
           },
           {
             "id": "views/sequence.py:130:_lane",
@@ -3980,20 +4060,12 @@
             "visits": 2.4169
           },
           {
-            "id": "extraction/ts.py:138:TSProject",
-            "line": "Extracción",
-            "loc": "extraction/ts.py:138",
-            "name": "TSProject",
-            "unambiguous": false,
-            "visits": 2.1904
-          },
-          {
             "id": "extraction/core.py:405:Project",
             "line": "Extracción",
             "loc": "extraction/core.py:405",
             "name": "Project",
             "unambiguous": false,
-            "visits": 2.1356
+            "visits": 2.1178
           },
           {
             "id": "views/sequence.py:213:signature",
@@ -4009,7 +4081,7 @@
             "loc": "extraction/config.py:234",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.6023
+            "visits": 1.6035
           },
           {
             "id": "views/sequence.py:209:_id",
@@ -4033,7 +4105,7 @@
             "loc": "graph/index.py:137",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.4578
+            "visits": 1.4589
           },
           {
             "id": "extraction/bootstrap.py:236:add",
@@ -4041,7 +4113,7 @@
             "loc": "extraction/bootstrap.py:236",
             "name": "add",
             "unambiguous": false,
-            "visits": 1.3637
+            "visits": 1.3691
           },
           {
             "id": "views/sequence.py:188:descend",
@@ -4065,7 +4137,7 @@
             "loc": "extraction/config.py:123",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.3246
+            "visits": 1.3233
           },
           {
             "id": "views/sequence.py:296:closure",
@@ -4084,12 +4156,28 @@
             "visits": 1.2537
           },
           {
+            "id": "extraction/rs.py:182:RSProject",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:182",
+            "name": "RSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
+            "id": "extraction/ts.py:138:TSProject",
+            "line": "Extracción",
+            "loc": "extraction/ts.py:138",
+            "name": "TSProject",
+            "unambiguous": false,
+            "visits": 1.1605
+          },
+          {
             "id": "render/walkthrough.py:53:load",
             "line": "Render",
             "loc": "render/walkthrough.py:53",
             "name": "load",
             "unambiguous": false,
-            "visits": 1.1318
+            "visits": 1.1326
           },
           {
             "id": "views/sequence.py:115:_count",
@@ -4121,7 +4209,7 @@
             "loc": "extraction/ts.py:88",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "mcp_server.py:715:_text",
@@ -4129,7 +4217,7 @@
             "loc": "mcp_server.py:715",
             "name": "_text",
             "unambiguous": false,
-            "visits": 1.0722
+            "visits": 1.0765
           },
           {
             "id": "graph/weave.py:65:module_of",
@@ -4137,7 +4225,7 @@
             "loc": "graph/weave.py:65",
             "name": "module_of",
             "unambiguous": false,
-            "visits": 1.0321
+            "visits": 1.0311
           },
           {
             "id": "views/sequence.py:108:_collect_ids",
@@ -4193,7 +4281,7 @@
             "loc": "graph/weave.py:61",
             "name": "_split",
             "unambiguous": false,
-            "visits": 0.5998
+            "visits": 0.6014
           },
           {
             "id": "render/page.py:495:descend",
@@ -4212,30 +4300,6 @@
             "visits": 0.383
           },
           {
-            "id": "extraction/core.py:577:_resolve",
-            "line": "Extracción",
-            "loc": "extraction/core.py:577",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/locks.py:24:_resolve",
-            "line": "Vistas",
-            "loc": "views/locks.py:24",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
-            "id": "views/seams.py:132:_resolve",
-            "line": "Vistas",
-            "loc": "views/seams.py:132",
-            "name": "_resolve",
-            "unambiguous": false,
-            "visits": 0.3652
-          },
-          {
             "id": "extraction/core.py:136:descend",
             "line": "Extracción",
             "loc": "extraction/core.py:136",
@@ -4249,7 +4313,47 @@
             "loc": "extraction/config.py:63",
             "name": "Config",
             "unambiguous": false,
-            "visits": 0.2495
+            "visits": 0.2497
+          },
+          {
+            "id": "extraction/core.py:577:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/core.py:577",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "extraction/rs.py:294:_resolve",
+            "line": "Extracción",
+            "loc": "extraction/rs.py:294",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "selfcheck/check_rust_bridge.py:35:_resolve",
+            "line": "Selfcheck",
+            "loc": "selfcheck/check_rust_bridge.py:35",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/locks.py:24:_resolve",
+            "line": "Vistas",
+            "loc": "views/locks.py:24",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
+          },
+          {
+            "id": "views/seams.py:132:_resolve",
+            "line": "Vistas",
+            "loc": "views/seams.py:132",
+            "name": "_resolve",
+            "unambiguous": false,
+            "visits": 0.2179
           },
           {
             "id": "extraction/core.py:197:loc",
@@ -4257,7 +4361,7 @@
             "loc": "extraction/core.py:197",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
+            "visits": 0.1581
           },
           {
             "id": "extraction/core.py:61:loc",
@@ -4265,15 +4369,7 @@
             "loc": "extraction/core.py:61",
             "name": "loc",
             "unambiguous": false,
-            "visits": 0.1621
-          },
-          {
-            "id": "views/orient.py:221:orient",
-            "line": "Vistas",
-            "loc": "views/orient.py:221",
-            "name": "orient",
-            "unambiguous": false,
-            "visits": 0.1552
+            "visits": 0.1581
           },
           {
             "id": "views/blueprint.py:247:door_candidates",
@@ -4289,7 +4385,15 @@
             "loc": "extraction/core.py:66",
             "name": "FileFacts",
             "unambiguous": false,
-            "visits": 0.1035
+            "visits": 0.1187
+          },
+          {
+            "id": "views/orient.py:221:orient",
+            "line": "Vistas",
+            "loc": "views/orient.py:221",
+            "name": "orient",
+            "unambiguous": false,
+            "visits": 0.0926
           },
           {
             "id": "render/figure.py:32:_e",
@@ -4321,7 +4425,7 @@
             "loc": "graph/weave.py:141",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0705
+            "visits": 0.0562
           },
           {
             "id": "views/orient.py:50:resolve",
@@ -4329,7 +4433,7 @@
             "loc": "views/orient.py:50",
             "name": "resolve",
             "unambiguous": false,
-            "visits": 0.0647
+            "visits": 0.0516
           },
           {
             "id": "views/heatmap.py:110:by_file",
@@ -4337,7 +4441,7 @@
             "loc": "views/heatmap.py:110",
             "name": "by_file",
             "unambiguous": false,
-            "visits": 0.0402
+            "visits": 0.0415
           },
           {
             "id": "graph/markov.py:103:expected_visits",
@@ -4356,52 +4460,12 @@
             "visits": 0.0327
           },
           {
-            "id": "views/orient.py:156:neighbors",
-            "line": "Vistas",
-            "loc": "views/orient.py:156",
-            "name": "neighbors",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:204:cohesion",
-            "line": "Vistas",
-            "loc": "views/orient.py:204",
-            "name": "cohesion",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
-            "id": "views/orient.py:278:_duplicates_of_target",
-            "line": "Vistas",
-            "loc": "views/orient.py:278",
-            "name": "_duplicates_of_target",
-            "unambiguous": false,
-            "visits": 0.0264
-          },
-          {
             "id": "extraction/config.py:156:root_reason",
             "line": "Extracción",
             "loc": "extraction/config.py:156",
             "name": "root_reason",
             "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "extraction/core.py:602:_refer",
-            "line": "Extracción",
-            "loc": "extraction/core.py:602",
-            "name": "_refer",
-            "unambiguous": false,
-            "visits": 0.0259
-          },
-          {
-            "id": "views/orient.py:149:_by_module",
-            "line": "Vistas",
-            "loc": "views/orient.py:149",
-            "name": "_by_module",
-            "unambiguous": false,
-            "visits": 0.0232
+            "visits": 0.0297
           },
           {
             "id": "graph/markov.py:42:seam_pairs",
@@ -4417,7 +4481,7 @@
             "loc": "extraction/config.py:150",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
             "id": "extraction/config.py:153:is_product_dir",
@@ -4425,15 +4489,47 @@
             "loc": "extraction/config.py:153",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0169
+            "visits": 0.0193
           },
           {
-            "id": "views/orient.py:191:_rows",
+            "id": "views/orient.py:149:_by_module",
             "line": "Vistas",
-            "loc": "views/orient.py:191",
-            "name": "_rows",
+            "loc": "views/orient.py:149",
+            "name": "_by_module",
             "unambiguous": false,
-            "visits": 0.015
+            "visits": 0.0184
+          },
+          {
+            "id": "views/orient.py:156:neighbors",
+            "line": "Vistas",
+            "loc": "views/orient.py:156",
+            "name": "neighbors",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:204:cohesion",
+            "line": "Vistas",
+            "loc": "views/orient.py:204",
+            "name": "cohesion",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "views/orient.py:278:_duplicates_of_target",
+            "line": "Vistas",
+            "loc": "views/orient.py:278",
+            "name": "_duplicates_of_target",
+            "unambiguous": false,
+            "visits": 0.0157
+          },
+          {
+            "id": "extraction/core.py:602:_refer",
+            "line": "Extracción",
+            "loc": "extraction/core.py:602",
+            "name": "_refer",
+            "unambiguous": false,
+            "visits": 0.0154
           },
           {
             "id": "graph/weave.py:73:is_product_dir",
@@ -4441,7 +4537,7 @@
             "loc": "graph/weave.py:73",
             "name": "is_product_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
             "id": "graph/weave.py:77:is_root_dir",
@@ -4449,15 +4545,15 @@
             "loc": "graph/weave.py:77",
             "name": "is_root_dir",
             "unambiguous": false,
-            "visits": 0.0132
+            "visits": 0.0151
           },
           {
-            "id": "extraction/config.py:49:split_surface_target",
+            "id": "extraction/rs.py:325:_refer_rust",
             "line": "Extracción",
-            "loc": "extraction/config.py:49",
-            "name": "split_surface_target",
+            "loc": "extraction/rs.py:325",
+            "name": "_refer_rust",
             "unambiguous": false,
-            "visits": 0.0116
+            "visits": 0.0142
           },
           {
             "id": "views/flow.py:182:trace",
@@ -4479,8 +4575,8 @@
         "unambiguous": 21,
         "weighted": true
       },
-      "report": "\n  SEQUENCE — views/sequence.py\n  3 steps (of 3 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 66 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   … 3 more calls from trace, not expanded (it descends through the heaviest)\n",
-      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  149 symbols · 440 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   44.4%\n  mcp_server.py         4       0   21.8%\n  Extracción           43       0   21.6%\n  Grafo                28       3    5.0%\n  Selfcheck             1       0    3.9%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 81 are below it\n  get                                10.2319  mcp_server.py:234  ~only through a shared name\n  join                                5.9515  views/seams.py:309  ~only through a shared name\n  _newest                             2.8994  mcp_server.py:219  ~only through a shared name\n  make_project                        2.8990  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5229  selfcheck/oracle_dump.py:158  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  TSProject                           2.1904  extraction/ts.py:138  ~only through a shared name\n  Project                             2.1356  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6023  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4578  graph/index.py:137  ~only through a shared name\n  add                                 1.3637  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3246  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  load                                1.1318  render/walkthrough.py:53  ~only through a shared name\n  … and 48 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
+      "report": "\n  SEQUENCE — views/sequence.py\n  3 steps (of 3 before collapsing repetition)\n  starts at views/sequence.py:74  (the heaviest of 17 symbols)\n\n  the order is the WRITTEN one, not the executed one: a call inside an `if`\n  shows up anyway, and a dynamically dispatched one does not\n\n  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.\n    Everything below is conditioned on a starting point nobody declared.\n\n\n    There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow.\n\n   _resolver_simple                   views/sequence.py:125   [Vistas]\n   _count_leaves                      views/sequence.py:257   [Vistas]\n   … 3 more calls from trace, not expanded (it descends through the heaviest)\n",
+      "report_reach": "\n  REACHABLE FROM — views/sequence.py   (17 entry symbol(s))\n  155 symbols · 468 edges · 41% of the project\n  21 of them through UNAMBIGUOUS names (14%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n\n  line of work    symbols   unamb  share\n  ---------------------------------------\n  Vistas               67      18   43.8%\n  Extracción           48       0   21.9%\n  mcp_server.py         4       0   21.8%\n  Grafo                28       3    5.0%\n  Selfcheck             2       0    4.2%\n  Render                6       0    3.3%\n\n  symbol                              visits  where — expected visits ≥ 0.01, the other 85 are below it\n  get                                10.2393  mcp_server.py:234  ~only through a shared name\n  join                                5.9470  views/seams.py:309  ~only through a shared name\n  _newest                             2.9015  mcp_server.py:219  ~only through a shared name\n  make_project                        2.9011  extraction/factory.py:16  ~only through a shared name\n  add                                 2.5329  selfcheck/oracle_dump.py:166  ~only through a shared name\n  _lane                               2.4169  views/sequence.py:130\n  Project                             2.1178  extraction/core.py:405  ~only through a shared name\n  signature                           1.6737  views/sequence.py:213\n  load                                1.6035  extraction/config.py:234  ~only through a shared name\n  _id                                 1.6000  views/sequence.py:209\n  _count_leaves                       1.4704  views/sequence.py:257\n  load                                1.4589  graph/index.py:137  ~only through a shared name\n  add                                 1.3691  extraction/bootstrap.py:236  ~only through a shared name\n  descend                             1.3442  views/sequence.py:188\n  descend                             1.3379  views/sequence.py:157\n  module_of                           1.3233  extraction/config.py:123  ~only through a shared name\n  closure                             1.2615  views/sequence.py:296\n  _resolver_simple                    1.2537  views/sequence.py:125\n  RSProject                           1.1605  extraction/rs.py:182  ~only through a shared name\n  TSProject                           1.1605  extraction/ts.py:138  ~only through a shared name\n  … and 50 more above the floor\n\n  This is what the flow CAN traverse, not what it does. The set is reachability\n  over the WRITTEN call graph: a call inside an `if` is in here, and one made by\n  dynamic dispatch is not.\n",
       "trace": {
         "dst": null,
         "entry": "views/sequence.py",

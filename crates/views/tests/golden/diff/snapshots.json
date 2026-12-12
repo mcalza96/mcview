@@ -118606,13 +118606,13 @@
       {
         "area": "core",
         "file": "graph/paths.py",
-        "name": "bypasses",
+        "name": "resolve_sinks",
         "nuevo": false
       },
       {
         "area": "core",
         "file": "graph/paths.py",
-        "name": "resolve_sinks",
+        "name": "bypasses",
         "nuevo": false
       }
     ],
@@ -118632,7 +118632,7 @@
   "provenance": {
     "command": "python3 crates/views/tests/gen_oracle_diff.py",
     "generator": "crates/views/tests/gen_oracle_diff.py",
-    "oracle_commit": "5cbb83c34071b59780085bd357b798a4e8ace49a",
+    "oracle_commit": "62da183dd191f474613794a7af1136475dc590e6",
     "python": "3.14.9"
   }
 }

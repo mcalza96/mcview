@@ -195,7 +195,7 @@ fn statuses_fixture_covers_every_symbol() {
         BTreeMap::from([
             ("ALIVE_BY_NESTING".to_owned(), 27),
             ("ALIVE_NOT_PRODUCT".to_owned(), 2),
-            ("ALIVE_PRODUCT".to_owned(), 183),
+            ("ALIVE_PRODUCT".to_owned(), 184),
             ("ALIVE_PRODUCT_WEAK".to_owned(), 151),
             ("DEAD_CANDIDATE".to_owned(), 1),
         ]),

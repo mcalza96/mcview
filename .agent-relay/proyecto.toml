@@ -33,8 +33,8 @@ zonas = [".agent-relay/**", "selfcheck/**", "pyproject.toml", ".github/workflows
 
 [roles.dev]
 harness = "opencode"
-modelo = "opencode-go/muse-ember-1.1-free"
+modelo = "opencode-go/muse-spark-1.3-contributor"
 
 [roles.pm]
 harness = "opencode"
-modelo = "opencode-go/muse-ember-1.1-free"
+modelo = "opencode-go/muse-spark-1.3-contributor"

@@ -211,6 +211,26 @@ def workspace_configs(root: str) -> dict:
     return out
 
 
+def both_layout_configs(tool_root: str) -> list[str]:
+    """`mcview*.toml` at the tool root and at its parent, deduplicated by basename.
+
+    Both layouts, so the search itself lives in ONE place (it was copied by hand, under
+    different names, into every selfcheck that needed it): the tool IS the project
+    (config at its own root) and the tool copied inside another project (config at the
+    parent). Tool root first, sorted within each base. Filtering (each caller keeps its
+    own workspace exclusion) and selection stay with the caller, on this shared list.
+    """
+    import glob as _glob
+    seen: set[str] = set()
+    out: list[str] = []
+    for base in (tool_root, os.path.dirname(tool_root)):
+        for path in sorted(_glob.glob(os.path.join(base, "mcview*.toml"))):
+            if os.path.basename(path) not in seen:
+                seen.add(os.path.basename(path))
+                out.append(path)
+    return out
+
+
 def load(toml_path: str) -> Config:
     with open(toml_path, "rb") as f:
         d = tomllib.load(f)

@@ -198,15 +198,8 @@ def compare(cfg_path: str) -> dict | None:
 def main() -> int:
     record = "--record" in sys.argv
     root = os.path.dirname(AQUI)
-    # Both layouts: the tool IS the project (config at its own root) and the tool copied
-    # inside another project (config at the parent). Deduplicated by basename, tool root first.
-    _by_name = {}
-    for _base in (root, os.path.dirname(root)):
-        for _name in sorted(os.listdir(_base)):
-            if (_name.startswith("mcview") and _name.endswith(".toml")
-                    and not _name.startswith("mcview.workspace")
-                    and _name not in _by_name):
-                _by_name[_name] = os.path.join(_base, _name)
+    _by_name = {os.path.basename(p): p for p in _config.both_layout_configs(root)
+                if not os.path.basename(p).startswith("mcview.workspace")}
     configs = sorted(_by_name)
     base = {}
     if os.path.exists(BASELINE):

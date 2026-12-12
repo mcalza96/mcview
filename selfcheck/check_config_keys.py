@@ -24,12 +24,13 @@ list lives here and not in a heuristic.
 """
 from __future__ import annotations
 
-import glob
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _layers  # noqa: E402,F401
+
+import config as _config  # noqa: E402
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -40,9 +41,6 @@ else:  # pragma: no cover
 VALUE_SECTIONS = {"modules", "services", "surfaces", "areas"}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Both layouts: the tool IS the project (config at its own root) and the tool copied
-# inside another project (config at the parent). Deduplicated by basename, tool root first.
-_PARENT = os.path.dirname(ROOT)
 
 
 def _keys(d: dict, section: str | None = None) -> set[str]:
@@ -73,14 +71,7 @@ def _source() -> str:
 
 
 def main() -> int:
-    tomls = []
-    seen = set()
-    for base in (ROOT, _PARENT):
-        for p in sorted(glob.glob(os.path.join(base, "mcview*.toml"))):
-            if os.path.basename(p) not in seen:
-                seen.add(os.path.basename(p))
-                tomls.append(p)
-    tomls = sorted(tomls)
+    tomls = sorted(_config.both_layout_configs(ROOT))
     if not tomls:
         print("  ~ SKIPPED: no mcview*.toml at the root — nothing was measured")
         return 2

@@ -33,11 +33,11 @@ def main():
         toml_path = sys.argv[sys.argv.index("--config") + 1]
     else:
         _tool_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        _own = os.path.join(_tool_root, "mcview.toml")
-        _parent = os.path.join(os.path.dirname(_tool_root), "mcview.toml")
+        _candidates = _config.both_layout_configs(_tool_root)
         toml_path = (_config.discover()
-                     or (_own if os.path.exists(_own)
-                         else _parent if os.path.exists(_parent) else _own))
+                     or next((p for p in _candidates
+                                if os.path.basename(p) == "mcview.toml"), None)
+                     or os.path.join(_tool_root, "mcview.toml"))
 
     repo = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                           capture_output=True, text=True, check=True).stdout.strip()

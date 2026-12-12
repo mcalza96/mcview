@@ -42,18 +42,13 @@ import heatmap as _heatmap          # noqa: E402
 import orient as _orient  # noqa: E402
 
 def _find_toml() -> str | None:
-    """Both layouts, deduplicated: discovery from the cwd first (the historical
-    semantic), then the tool root (the tool IS the project) and its parent (the tool
-    copied inside another project)."""
+    """Discovery from the cwd first (the historical semantic), then both layouts."""
     found = _config.discover()
     if found:
         return found
     tool_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for base in (tool_root, os.path.dirname(tool_root)):
-        cand = os.path.join(base, "mcview.toml")
-        if os.path.exists(cand):
-            return cand
-    return None
+    return next((p for p in _config.both_layout_configs(tool_root)
+                 if os.path.basename(p) == "mcview.toml"), None)
 
 
 TOML = _find_toml()          # the config no longer lives inside the tool

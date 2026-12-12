@@ -134,15 +134,9 @@ def main() -> int:
         return 0
 
     raiz = os.path.dirname(AQUI)
-    # Both layouts: the tool IS the project (config at its own root) and the tool copied
-    # inside another project (config at the parent). Deduplicated by basename, tool root first.
-    _candidates = []
-    for _base in (raiz, os.path.dirname(raiz)):
-        for _name in sorted(os.listdir(_base)):
-            if (_name.startswith("mcview") and _name.endswith(".toml")
-                    and "workspace" not in _name
-                    and _name not in {os.path.basename(c) for c in _candidates}):
-                _candidates.append(os.path.join(_base, _name))
+    import config as _config
+    _candidates = [p for p in _config.both_layout_configs(raiz)
+                   if "workspace" not in os.path.basename(p)]
     configs = sorted(os.path.basename(c) for c in _candidates)
     if not configs:
         print("  ~ SKIPPED: no mcview*.toml found — nothing was measured")

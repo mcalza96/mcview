@@ -1,0 +1,673 @@
+{
+  "crossings_expected": {
+    "entra": [
+      {
+        "hacia": [
+          "routes/ops.py:7"
+        ],
+        "kind": "tool",
+        "literal": "retrieval__query",
+        "project": "frontend",
+        "src": [
+          "app/page.ts:3"
+        ]
+      },
+      {
+        "hacia": [
+          "routes/ops.py:22"
+        ],
+        "kind": "path",
+        "literal": "/api/v1/ingestion/internal/{id}/reingest",
+        "project": "frontend",
+        "src": [
+          "app/page.ts:2"
+        ]
+      }
+    ],
+    "sale": [
+      {
+        "hacia": [
+          "app/api/grants/route.ts:1"
+        ],
+        "kind": "path",
+        "literal": "/api/grants",
+        "project": "frontend",
+        "src": [
+          "api.py:10"
+        ]
+      }
+    ]
+  },
+  "join_expected": [
+    {
+      "compartido_por": [
+        "backend",
+        "frontend"
+      ],
+      "exacto": true,
+      "kind": "table",
+      "literal": "platform_access_grants",
+      "recurso": true,
+      "usos": 2
+    },
+    {
+      "compartido_por": [
+        "backend",
+        "frontend"
+      ],
+      "exacto": true,
+      "kind": "rpc",
+      "literal": "resolve_turn",
+      "recurso": true,
+      "usos": 2
+    },
+    {
+      "exacto": true,
+      "from": "backend",
+      "in_product": true,
+      "kind": "path",
+      "literal": "/api/grants",
+      "to": "frontend",
+      "usos": 1
+    },
+    {
+      "exacto": true,
+      "from": "backend",
+      "in_product": false,
+      "kind": "path",
+      "literal": "/api/status",
+      "to": "frontend",
+      "usos": 1
+    },
+    {
+      "exacto": true,
+      "from": "frontend",
+      "in_product": true,
+      "kind": "path",
+      "literal": "/api/v1/ingestion/internal/{id}/reingest",
+      "to": "backend",
+      "usos": 1
+    },
+    {
+      "exacto": true,
+      "from": "frontend",
+      "in_product": true,
+      "kind": "tool",
+      "literal": "retrieval__query",
+      "to": "backend",
+      "usos": 1
+    }
+  ],
+  "mentions_expected": {
+    "ghost__tool": [
+      "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py"
+    ],
+    "retrieval__query": [
+      "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
+      "crates/views/tests/golden/seams/synthetic/frontend/app/page.ts"
+    ],
+    "retrieval__summarize": [
+      "crates/views/tests/golden/seams/synthetic/backend/docs/guide.md",
+      "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py"
+    ]
+  },
+  "projects": {
+    "backend": {
+      "expected": {
+        "consumes": {
+          "path": {
+            "/api/grants": [
+              "api.py:10"
+            ],
+            "/api/status": [
+              "tests/test_api.py:2"
+            ],
+            "/api/v1": [
+              "api.py:5"
+            ],
+            "/api/v1/ingestion/internal/{id}/reingest": [
+              "worker.py:5"
+            ]
+          },
+          "tool": {
+            "frontend__render": [
+              "tests/test_api.py:3"
+            ]
+          }
+        },
+        "declarado": true,
+        "exports": {
+          "path": {
+            "/api/v1/ingestion/internal/status": [
+              "routes/ops.py:27"
+            ],
+            "/api/v1/ingestion/internal/{id}/reingest": [
+              "routes/ops.py:22"
+            ]
+          },
+          "tool": {
+            "ghost__tool": [
+              "routes/ops.py:17"
+            ],
+            "retrieval__query": [
+              "routes/ops.py:7"
+            ],
+            "retrieval__summarize": [
+              "routes/ops.py:12"
+            ]
+          }
+        },
+        "in_product": [
+          [
+            "path",
+            "/api/grants"
+          ],
+          [
+            "path",
+            "/api/v1"
+          ],
+          [
+            "path",
+            "/api/v1/ingestion/internal/{id}/reingest"
+          ]
+        ],
+        "touches": {
+          "rpc": {
+            "resolve_turn": [
+              "worker.py:4"
+            ]
+          },
+          "table": {
+            "only_backend_table": [
+              "worker.py:3"
+            ],
+            "platform_access_grants": [
+              "worker.py:2"
+            ]
+          }
+        }
+      },
+      "input": {
+        "language": "python",
+        "name": "backend",
+        "py": {
+          "calls": [
+            {
+              "arg_literal": null,
+              "attr": "include_router",
+              "file": "api.py",
+              "line": 6
+            },
+            {
+              "arg_literal": null,
+              "attr": "include_router",
+              "file": "api.py",
+              "line": 8
+            },
+            {
+              "arg_literal": "/{id}/reingest",
+              "attr": "post",
+              "file": "routes/ops.py",
+              "line": 21
+            },
+            {
+              "arg_literal": "/status",
+              "attr": "get",
+              "file": "routes/ops.py",
+              "line": 26
+            },
+            {
+              "arg_literal": "platform_access_grants",
+              "attr": "table",
+              "file": "worker.py",
+              "line": 2
+            },
+            {
+              "arg_literal": "only_backend_table",
+              "attr": "table",
+              "file": "worker.py",
+              "line": 3
+            },
+            {
+              "arg_literal": "resolve_turn",
+              "attr": "rpc",
+              "file": "worker.py",
+              "line": 4
+            }
+          ],
+          "decorators": [
+            {
+              "arg_literal": null,
+              "attr_value": null,
+              "file": "routes/ops.py",
+              "func_name": "tool",
+              "kwarg_name": "retrieval__query",
+              "line": 7
+            },
+            {
+              "arg_literal": null,
+              "attr_value": null,
+              "file": "routes/ops.py",
+              "func_name": "tool",
+              "kwarg_name": "retrieval__summarize",
+              "line": 12
+            },
+            {
+              "arg_literal": null,
+              "attr_value": null,
+              "file": "routes/ops.py",
+              "func_name": "tool",
+              "kwarg_name": "ghost__tool",
+              "line": 17
+            },
+            {
+              "arg_literal": "/{id}/reingest",
+              "attr_value": "router",
+              "file": "routes/ops.py",
+              "func_name": null,
+              "kwarg_name": null,
+              "line": 22
+            },
+            {
+              "arg_literal": "/status",
+              "attr_value": "router",
+              "file": "routes/ops.py",
+              "func_name": null,
+              "kwarg_name": null,
+              "line": 27
+            }
+          ],
+          "is_product": {
+            "api.py": true,
+            "routes/__init__.py": true,
+            "routes/ops.py": true,
+            "tests/test_api.py": false,
+            "worker.py": true
+          },
+          "route_prefixes": [
+            {
+              "file": "api.py",
+              "prefix": "",
+              "var": "app"
+            },
+            {
+              "file": "api.py",
+              "prefix": "/api/v1",
+              "var": "v1_router"
+            },
+            {
+              "file": "routes/ops.py",
+              "prefix": "/api/v1/ingestion/internal",
+              "var": "router"
+            }
+          ],
+          "strings": [
+            {
+              "file": "api.py",
+              "line": 10,
+              "value": "/api/grants"
+            },
+            {
+              "file": "api.py",
+              "line": 5,
+              "value": "/api/v1"
+            },
+            {
+              "file": "api.py",
+              "line": 6,
+              "value": "/ingestion"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 21,
+              "value": "/{id}/reingest"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 28,
+              "value": "ok"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 26,
+              "value": "/status"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 3,
+              "value": "/internal"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 6,
+              "value": "retrieval__query"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 11,
+              "value": "retrieval__summarize"
+            },
+            {
+              "file": "routes/ops.py",
+              "line": 16,
+              "value": "ghost__tool"
+            },
+            {
+              "file": "tests/test_api.py",
+              "line": 2,
+              "value": "/api/status"
+            },
+            {
+              "file": "tests/test_api.py",
+              "line": 3,
+              "value": "frontend__render"
+            },
+            {
+              "file": "worker.py",
+              "line": 5,
+              "value": "/api/v1/ingestion/internal/{id}/reingest"
+            },
+            {
+              "file": "worker.py",
+              "line": 2,
+              "value": "platform_access_grants"
+            },
+            {
+              "file": "worker.py",
+              "line": 3,
+              "value": "only_backend_table"
+            },
+            {
+              "file": "worker.py",
+              "line": 4,
+              "value": "resolve_turn"
+            }
+          ]
+        },
+        "seams": {
+          "consumes_route": [
+            "/api/"
+          ],
+          "consumes_tool": [
+            "frontend__[a-z_]+"
+          ],
+          "exports_route": [
+            "router"
+          ],
+          "exports_tool": [
+            "tool"
+          ],
+          "touches_rpc": [
+            "rpc"
+          ],
+          "touches_table": [
+            "table"
+          ]
+        },
+        "ts": {
+          "files": []
+        }
+      }
+    },
+    "frontend": {
+      "expected": {
+        "consumes": {
+          "path": {
+            "/api/v1/ingestion/internal/{id}/reingest": [
+              "app/page.ts:2"
+            ],
+            "/api/v1/unknown/thing": [
+              "app/page.ts:6"
+            ]
+          },
+          "tool": {
+            "retrieval__query": [
+              "app/page.ts:3"
+            ]
+          }
+        },
+        "declarado": true,
+        "exports": {
+          "path": {
+            "/api/grants": [
+              "app/api/grants/route.ts:1"
+            ],
+            "/api/status": [
+              "app/api/status/route.ts:1"
+            ]
+          }
+        },
+        "in_product": [
+          [
+            "path",
+            "/api/v1/ingestion/internal/{id}/reingest"
+          ],
+          [
+            "path",
+            "/api/v1/unknown/thing"
+          ],
+          [
+            "tool",
+            "retrieval__query"
+          ]
+        ],
+        "touches": {
+          "rpc": {
+            "resolve_turn": [
+              "app/page.ts:5"
+            ]
+          },
+          "table": {
+            "platform_access_grants": [
+              "app/page.ts:4"
+            ]
+          }
+        }
+      },
+      "input": {
+        "language": "typescript",
+        "name": "frontend",
+        "py": {
+          "calls": [],
+          "decorators": [],
+          "is_product": {},
+          "route_prefixes": [],
+          "strings": []
+        },
+        "seams": {
+          "consumes_route": [
+            "/api/v1/"
+          ],
+          "consumes_tool": [
+            "retrieval__[a-z_]+"
+          ],
+          "exports_route_base": "app",
+          "exports_route_files": [
+            "route.ts"
+          ],
+          "touches_rpc": [
+            "rpc"
+          ],
+          "touches_table": [
+            "table"
+          ]
+        },
+        "ts": {
+          "files": [
+            {
+              "calls": [],
+              "rel": "app/api/grants/route.ts",
+              "strings": []
+            },
+            {
+              "calls": [],
+              "rel": "app/api/status/route.ts",
+              "strings": []
+            },
+            {
+              "calls": [
+                {
+                  "arg_child_strings": [
+                    [],
+                    [
+                      "platform_access_grants"
+                    ],
+                    []
+                  ],
+                  "line": 4,
+                  "prop": "table"
+                },
+                {
+                  "arg_child_strings": [
+                    [],
+                    [
+                      "resolve_turn"
+                    ],
+                    []
+                  ],
+                  "line": 5,
+                  "prop": "rpc"
+                }
+              ],
+              "rel": "app/page.ts",
+              "strings": [
+                {
+                  "line": 2,
+                  "lits": [
+                    "/api/v1/ingestion/internal/{id}/reingest"
+                  ]
+                },
+                {
+                  "line": 3,
+                  "lits": [
+                    "retrieval__query"
+                  ]
+                },
+                {
+                  "line": 4,
+                  "lits": [
+                    "platform_access_grants"
+                  ]
+                },
+                {
+                  "line": 5,
+                  "lits": [
+                    "resolve_turn"
+                  ]
+                },
+                {
+                  "line": 6,
+                  "lits": [
+                    "/api/v1/unknown/thing"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "undeclared": {
+      "input": {
+        "language": "python",
+        "name": "undeclared",
+        "py": {
+          "calls": [],
+          "decorators": [],
+          "is_product": {},
+          "route_prefixes": [],
+          "strings": []
+        },
+        "seams": null,
+        "ts": {
+          "files": []
+        }
+      }
+    }
+  },
+  "reachability_expected": [
+    {
+      "declared_in": [
+        "routes/ops.py:17"
+      ],
+      "kind": "tool",
+      "literal": "ghost__tool",
+      "mentioned_in": [
+        "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py"
+      ],
+      "n_mentions": 1,
+      "status": "INERT_ONLY"
+    },
+    {
+      "declared_in": [
+        "routes/ops.py:12"
+      ],
+      "kind": "tool",
+      "literal": "retrieval__summarize",
+      "mentioned_in": [
+        "crates/views/tests/golden/seams/synthetic/backend/docs/guide.md",
+        "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py"
+      ],
+      "n_mentions": 2,
+      "status": "INERT_ONLY"
+    },
+    {
+      "declared_in": [
+        "routes/ops.py:7"
+      ],
+      "kind": "tool",
+      "literal": "retrieval__query",
+      "mentioned_in": [
+        "crates/views/tests/golden/seams/synthetic/backend/routes/ops.py",
+        "crates/views/tests/golden/seams/synthetic/frontend/app/page.ts"
+      ],
+      "n_mentions": 2,
+      "status": "REACHABLE"
+    }
+  ],
+  "search_expected": {
+    "backend|platform": [
+      [
+        "touches",
+        "table",
+        [
+          "worker.py:2"
+        ]
+      ]
+    ],
+    "backend|retrieval__query": [
+      [
+        "exports",
+        "tool",
+        [
+          "routes/ops.py:7"
+        ]
+      ]
+    ],
+    "frontend|/api/v1": [
+      [
+        "consumes",
+        "path",
+        [
+          "app/page.ts:2"
+        ]
+      ],
+      [
+        "consumes",
+        "path",
+        [
+          "app/page.ts:6"
+        ]
+      ]
+    ]
+  },
+  "workspace_expected": {
+    "all": [
+      "backend",
+      "frontend"
+    ],
+    "except_backend": [
+      "frontend"
+    ]
+  }
+}

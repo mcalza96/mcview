@@ -14,10 +14,16 @@
 pub mod config;
 pub mod graph;
 pub mod heatmap;
+pub mod seams;
 
 pub use config::ProjectConfig;
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
-    by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, FileMass,
-    ModuleMass, DeletionRisk, Concentration, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+    by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,
+    DeletionRisk, FileMass, ModuleMass, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+};
+pub use seams::{
+    crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
+    Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
+    REACH_STATUSES,
 };

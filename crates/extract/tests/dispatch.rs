@@ -6,10 +6,10 @@ use std::path::Path;
 
 #[test]
 fn registered_python_extension_dispatches() {
-    assert_eq!(LANGUAGES.len(), 1);
+    assert_eq!(LANGUAGES.len(), 2);
     let lang = language_for_path(Path::new("src/module.py")).expect("python registered");
     assert_eq!(lang.id, "python");
-    assert_eq!(lang.extensions, &["py"]);
+    assert_eq!(lang.extensions, &[".py"]);
 
     let facts = extract_file(Path::new("src/module.py"), "def f():\n    pass\n")
         .expect("registered extension dispatches");
@@ -29,7 +29,8 @@ fn registered_python_extension_dispatches() {
 fn unregistered_extension_is_none_without_panic() {
     assert!(extract_file(Path::new("src/main.rs"), "fn main() {}\n").is_none());
     assert!(extract_file(Path::new("README"), "no extension\n").is_none());
-    assert!(extract_by_extension("ts", "export const x = 1\n").is_none());
+    // "ts" is registered too (second row); it dispatches and extracts.
+    assert!(extract_by_extension("ts", "export const x = 1\n").is_some());
     assert!(extract_by_extension("", "def f(): pass\n").is_none());
 }
 

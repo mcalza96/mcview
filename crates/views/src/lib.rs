@@ -11,6 +11,8 @@
 //! weights sorted), so two runs over the same graph produce bit-identical
 //! output — no `HashMap` is iterated into a result.
 
+pub mod atlas;
+pub mod blueprint;
 pub mod config;
 pub mod consumption;
 pub mod graph;
@@ -18,6 +20,15 @@ pub mod heatmap;
 pub mod orient;
 pub mod seams;
 
+pub use atlas::{
+    build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
+    AtlasModel, AtlasNode, LevelData, Seam, SurfaceResult, ARCHIVO, DESPACHO, MODULO, PESO_MINIMO,
+    SIMBOLO, SUELTO,
+};
+pub use blueprint::{
+    build as blueprint_build, door_candidates, report as blueprint_report, Blueprint,
+    BlueprintCut, BlueprintEdge, BlueprintNode, Door, CAVEATS,
+};
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};

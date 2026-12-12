@@ -1,12 +1,12 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
-# Gate estricto (D-5 + D-8, OK del dueño): corre todos los selfcheck/check_*.py excepto
-# check_external_index.py —fuera por decisión del dueño (D-8): es opcional y local, y
-# codegraph nunca es dependencia del gate— más selfcheck/backtest.py con N=2 (~2 s medido
-# en árbol limpio). Cualquier exit ≠ 0, incluido 2, es fallo y se propaga.
-# JUnit (G-4): junit = "reports/junit.xml" relativo al árbol del gate (así lo exige el motor); el gate siempre lo emite (un testcase por corrida, en verde y en rojo) y deja además una copia en /Users/mcalzadilla/mcview-gestion/reports/junit.xml.
-gate = "fail=0; n=0; failures=0; cases=\"\"; for f in selfcheck/check_*.py; do case \"$f\" in selfcheck/check_external_index.py) continue ;; esac; python3 -B \"$f\" > /dev/null 2>&1; c=$?; echo \"$c $f\"; n=$((n+1)); name=$(basename \"$f\"); if [ $c -eq 0 ]; then cases=\"$cases<testcase classname='selfcheck' name='$name'/>\"; else fail=1; failures=$((failures+1)); cases=\"$cases<testcase classname='selfcheck' name='$name'><failure message='exit $c'>$f exit $c</failure></testcase>\"; fi; done; python3 -B selfcheck/backtest.py 2 > /dev/null 2>&1; c=$?; echo \"$c selfcheck/backtest.py\"; n=$((n+1)); if [ $c -eq 0 ]; then cases=\"$cases<testcase classname='selfcheck' name='backtest.py'/>\"; else fail=1; failures=$((failures+1)); cases=\"$cases<testcase classname='selfcheck' name='backtest.py'><failure message='exit $c'>selfcheck/backtest.py exit $c</failure></testcase>\"; fi; mkdir -p reports; printf '%s\\n' '<?xml version=\"1.0\" encoding=\"UTF-8\"?>' > reports/junit.xml; printf '<testsuites tests=\"%s\" failures=\"%s\" errors=\"0\" skipped=\"0\"><testsuite name=\"selfcheck\" tests=\"%s\" failures=\"%s\" errors=\"0\" skipped=\"0\">%s</testsuite></testsuites>\\n' \"$n\" \"$failures\" \"$n\" \"$failures\" \"$cases\" >> reports/junit.xml; mkdir -p /Users/mcalzadilla/mcview-gestion/reports 2>/dev/null; cp reports/junit.xml /Users/mcalzadilla/mcview-gestion/reports/junit.xml 2>/dev/null || true; exit $fail"
-junit = "reports/junit.xml"
+# Gate estricto de 11 (D-5 + D-8, OK del dueño): selfcheck/run_gate.py corre todos los
+# selfcheck/check_*.py excepto check_external_index.py —fuera por decisión del dueño
+# (D-8): es opcional y local, y codegraph nunca es dependencia del gate— más
+# selfcheck/backtest.py con N=2. Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
+# el JUnit se escribe siempre, también en rojo.
+gate = "python3 -B selfcheck/run_gate.py"
+junit = ".gate/junit.xml"
 skill_min = "0.10.0"
 # Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.
 motor = true

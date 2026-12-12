@@ -11,8 +11,9 @@ superclass consumes (inventory, sources and views are reused from
 file first, then the file's `use`s, never a crate outside the caller
 crate's `Cargo.toml` deps, the rest weak-only — kept here in the disposable
 bridge so `core.py` stays untouched), and leaves the project ready for the
-current views. No tree lives here (`tree` never crosses the border): fingerprints
-stay empty, which only silences duplicates, never liveness.
+current views. No tree lives here (`tree` never crosses the border): the
+binary already computed the fingerprints (T-RUST-04S) and the bridge only
+transports them into `skeleton()`/`blocks()` — never any normalization here.
 
 Binary resolution, in one place (nothing else looks for it): the
 `MCVIEW_RUST_EXTRACT` environment variable first; otherwise
@@ -205,6 +206,11 @@ class RSProject(Project):
         facts_by_file: dict[str, FileFacts] = {}
         self._rs_symmod: dict[str, str] = {}
         self._rs_sitepath: dict[str, list[str]] = {}
+        # T-RUST-04S: the binary already computed the fingerprints; the
+        # bridge only transports them (field mapping, never normalization):
+        # skeleton per symbol id, blocks per symbol id.
+        self._rs_skeleton: dict[str, str | None] = {}
+        self._rs_blocks: dict[str, list[tuple[int, str, str]]] = {}
         for abs_p, rel in self._files():
             entry = facts_map.get(rel)
             if not isinstance(entry, dict):
@@ -245,6 +251,26 @@ class RSProject(Project):
             symmods = [str(s.get("module", "")) for s in sym_entries]
             self._rs_sitepath[rel] = [str(e.get("path", ""))
                                       for e in entry.get("ref_sites", [])]
+            # T-RUST-04S: same shape for the fingerprints (never computed
+            # here): `skeleton` per function symbol (`None` without a body),
+            # `(start, label, skeleton)` blocks per symbol id. Both keyed by
+            # the symbol's `(line, name)`, like `decorators` — the binary
+            # emits skeletons for functions only, so position zipping would
+            # misalign on files with types.
+            skel_by_key: dict[tuple[int, str], str | None] = {}
+            for e in entry.get("skeletons", []):
+                if not isinstance(e, dict):
+                    continue
+                raw = e.get("skeleton")
+                skel_by_key[(int(e["line"]), str(e["name"]))] = \
+                    raw if isinstance(raw, str) else None
+            blocks_by_key: dict[tuple[int, str], list[tuple[int, str, str]]] = {}
+            for b in entry.get("blocks", []):
+                if not isinstance(b, dict):
+                    continue
+                blocks_by_key.setdefault(
+                    (int(b["line"]), str(b["name"])), []).append(
+                    (int(b["start"]), str(b["label"]), str(b["skeleton"])))
             # compose — the same cheap dict filling `core._build` does; the ids
             # carry `rel`, which the facts do not know.
             self.sources[rel] = facts.src
@@ -255,6 +281,10 @@ class RSProject(Project):
                 self.by_name[name].append(s.id)
                 if mod:
                     self._rs_symmod[s.id] = mod
+                if (line, name) in skel_by_key:
+                    self._rs_skeleton[s.id] = skel_by_key[(line, name)]
+                if (line, name) in blocks_by_key:
+                    self._rs_blocks[s.id] = blocks_by_key[(line, name)]
             for (line, name), bound in facts.locales.items():
                 self._locales[f"{rel}:{line}:{name}"] = bound
             if facts.alias:
@@ -414,3 +444,24 @@ class RSProject(Project):
                 self.weights[(rel, t)] += cuota
             if unambiguous:
                 self.strong_module_refs[rel].update(chosen)
+
+    # -- huellas estructurales (T-RUST-04S) ---------------------------------
+    @staticmethod
+    def _piezas(esq: str) -> int:
+        """Top-level statements in a transported skeleton: the binary joins
+        one shape per statement with `|`, so pieces = separators + 1."""
+        return esq.count("|") + 1 if esq else 0
+
+    def skeleton(self, s, min_statements: int) -> str | None:
+        """The transported fingerprint, `None` under the minimum — the same
+        rule as the Python/TS rows, with the count read off the transport."""
+        esq = self._rs_skeleton.get(getattr(s, "id", ""))
+        if not esq or self._piezas(esq) < min_statements:
+            return None
+        return esq
+
+    def blocks(self, s, min_statements: int) -> list[tuple[int, str, str]]:
+        """The transported nested blocks under the minimum, in walk order."""
+        return [(line, label, esq)
+                for line, label, esq in self._rs_blocks.get(getattr(s, "id", ""), [])
+                if esq and self._piezas(esq) >= min_statements]

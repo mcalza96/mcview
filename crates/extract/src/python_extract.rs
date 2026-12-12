@@ -414,6 +414,9 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 decorators,
             })
             .collect(),
+        // T-RUST-04S: fingerprints travel only on the Rust row.
+        skeletons: Vec::new(),
+        blocks: Vec::new(),
     }
 }
 

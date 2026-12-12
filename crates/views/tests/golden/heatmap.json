@@ -1,0 +1,432 @@
+{
+  "by_file": [
+    {
+      "file": "mcp_server.py",
+      "frios": 0,
+      "mass": 0.5006890182003501,
+      "pct": 50.068901820035016,
+      "symbols": 12
+    },
+    {
+      "file": "mcview.py",
+      "frios": 0,
+      "mass": 0.09337661266303232,
+      "pct": 9.337661266303234,
+      "symbols": 4
+    },
+    {
+      "file": "views/seams.py",
+      "frios": 0,
+      "mass": 0.08395237623870189,
+      "pct": 8.395237623870191,
+      "symbols": 23
+    },
+    {
+      "file": "gate.py",
+      "frios": 0,
+      "mass": 0.05906876231751358,
+      "pct": 5.906876231751359,
+      "symbols": 2
+    },
+    {
+      "file": "extraction/factory.py",
+      "frios": 0,
+      "mass": 0.04232112033304371,
+      "pct": 4.232112033304372,
+      "symbols": 1
+    },
+    {
+      "file": "extraction/config.py",
+      "frios": 2,
+      "mass": 0.04105615584005403,
+      "pct": 4.105615584005404,
+      "symbols": 13
+    },
+    {
+      "file": "extraction/core.py",
+      "frios": 11,
+      "mass": 0.03608192820585084,
+      "pct": 3.6081928205850846,
+      "symbols": 36
+    },
+    {
+      "file": "extraction/ts.py",
+      "frios": 13,
+      "mass": 0.03434208335190028,
+      "pct": 3.4342083351900285,
+      "symbols": 19
+    },
+    {
+      "file": "graph/index.py",
+      "frios": 0,
+      "mass": 0.032684731068537934,
+      "pct": 3.268473106853794,
+      "symbols": 8
+    },
+    {
+      "file": "render/walkthrough.py",
+      "frios": 0,
+      "mass": 0.021200790500773888,
+      "pct": 2.1200790500773894,
+      "symbols": 6
+    },
+    {
+      "file": "extraction/bootstrap.py",
+      "frios": 0,
+      "mass": 0.008887454090117645,
+      "pct": 0.8887454090117647,
+      "symbols": 10
+    },
+    {
+      "file": "graph/weave.py",
+      "frios": 3,
+      "mass": 0.006993073360392868,
+      "pct": 0.699307336039287,
+      "symbols": 14
+    },
+    {
+      "file": "views/heatmap.py",
+      "frios": 0,
+      "mass": 0.00466576829803885,
+      "pct": 0.4665768298038851,
+      "symbols": 6
+    },
+    {
+      "file": "views/atlas.py",
+      "frios": 0,
+      "mass": 0.0046219703580072284,
+      "pct": 0.4621970358007229,
+      "symbols": 10
+    },
+    {
+      "file": "views/orient.py",
+      "frios": 0,
+      "mass": 0.0036680094211949416,
+      "pct": 0.3668009421194942,
+      "symbols": 8
+    },
+    {
+      "file": "render/tokens.py",
+      "frios": 0,
+      "mass": 0.003242191054109483,
+      "pct": 0.3242191054109484,
+      "symbols": 2
+    },
+    {
+      "file": "views/blueprint.py",
+      "frios": 0,
+      "mass": 0.0028638403606556623,
+      "pct": 0.2863840360655663,
+      "symbols": 3
+    },
+    {
+      "file": "views/decisions.py",
+      "frios": 0,
+      "mass": 0.002620054762920045,
+      "pct": 0.26200547629200455,
+      "symbols": 2
+    },
+    {
+      "file": "views/sequence.py",
+      "frios": 0,
+      "mass": 0.0022649224358426714,
+      "pct": 0.22649224358426717,
+      "symbols": 17
+    },
+    {
+      "file": "views/flow.py",
+      "frios": 2,
+      "mass": 0.0020683669846002593,
+      "pct": 0.20683669846002595,
+      "symbols": 16
+    },
+    {
+      "file": "render/canvas.py",
+      "frios": 0,
+      "mass": 0.0020618067129891436,
+      "pct": 0.2061806712989144,
+      "symbols": 1
+    },
+    {
+      "file": "views/diff.py",
+      "frios": 1,
+      "mass": 0.001529822362318239,
+      "pct": 0.15298223623182391,
+      "symbols": 6
+    },
+    {
+      "file": "graph/markov.py",
+      "frios": 0,
+      "mass": 0.0014661166308109713,
+      "pct": 0.14661166308109716,
+      "symbols": 6
+    },
+    {
+      "file": "views/services.py",
+      "frios": 0,
+      "mass": 0.0013396128346154482,
+      "pct": 0.13396128346154484,
+      "symbols": 5
+    },
+    {
+      "file": "views/locks.py",
+      "frios": 0,
+      "mass": 0.0013119774628021822,
+      "pct": 0.13119774628021824,
+      "symbols": 7
+    },
+    {
+      "file": "views/communities.py",
+      "frios": 0,
+      "mass": 0.001226287134517646,
+      "pct": 0.12262871345176463,
+      "symbols": 15
+    },
+    {
+      "file": "graph/runtime.py",
+      "frios": 0,
+      "mass": 0.0007412920337561968,
+      "pct": 0.07412920337561969,
+      "symbols": 3
+    },
+    {
+      "file": "views/route.py",
+      "frios": 0,
+      "mass": 0.0007088044287579363,
+      "pct": 0.07088044287579365,
+      "symbols": 4
+    },
+    {
+      "file": "views/duplicates.py",
+      "frios": 0,
+      "mass": 0.0006138290095389521,
+      "pct": 0.06138290095389522,
+      "symbols": 2
+    },
+    {
+      "file": "views/views.py",
+      "frios": 0,
+      "mass": 0.0005460687327646262,
+      "pct": 0.05460687327646263,
+      "symbols": 8
+    },
+    {
+      "file": "render/page.py",
+      "frios": 0,
+      "mass": 0.0005243252470524833,
+      "pct": 0.05243252470524833,
+      "symbols": 11
+    },
+    {
+      "file": "graph/contracts.py",
+      "frios": 0,
+      "mass": 0.0004436027211979165,
+      "pct": 0.04436027211979166,
+      "symbols": 4
+    },
+    {
+      "file": "views/consumption.py",
+      "frios": 0,
+      "mass": 0.0003321799703914735,
+      "pct": 0.03321799703914736,
+      "symbols": 4
+    },
+    {
+      "file": "render/journey.py",
+      "frios": 0,
+      "mass": 0.0001696830022652276,
+      "pct": 0.01696830022652276,
+      "symbols": 8
+    },
+    {
+      "file": "graph/blocks.py",
+      "frios": 0,
+      "mass": 0.00010380079248264708,
+      "pct": 0.01038007924826471,
+      "symbols": 2
+    },
+    {
+      "file": "views/workshop.py",
+      "frios": 0,
+      "mass": 0.00010266346054458583,
+      "pct": 0.010266346054458584,
+      "symbols": 3
+    },
+    {
+      "file": "render/figure.py",
+      "frios": 0,
+      "mass": 7.937275814299208e-05,
+      "pct": 0.00793727581429921,
+      "symbols": 3
+    },
+    {
+      "file": "graph/paths.py",
+      "frios": 0,
+      "mass": 2.9524859413035397e-05,
+      "pct": 0.0029524859413035402,
+      "symbols": 3
+    },
+    {
+      "file": "_layers.py",
+      "frios": 2,
+      "mass": 0.0,
+      "pct": 0.0,
+      "symbols": 2
+    },
+    {
+      "file": "docs/liveness_probe.py",
+      "frios": 5,
+      "mass": 0.0,
+      "pct": 0.0,
+      "symbols": 5
+    },
+    {
+      "file": "skills/mcview-repo/scripts/check_dead.py",
+      "frios": 2,
+      "mass": 0.0,
+      "pct": 0.0,
+      "symbols": 2
+    }
+  ],
+  "by_module": [
+    {
+      "area": "core",
+      "files": 1,
+      "frios": 0,
+      "module": "mcp_server.py",
+      "pct": 50.068901820035016,
+      "symbols": 12
+    },
+    {
+      "area": "core",
+      "files": 5,
+      "frios": 26,
+      "module": "Extracción",
+      "pct": 16.268874182096653,
+      "symbols": 79
+    },
+    {
+      "area": "core",
+      "files": 17,
+      "frios": 3,
+      "module": "Vistas",
+      "pct": 11.443655425621264,
+      "symbols": 139
+    },
+    {
+      "area": "core",
+      "files": 1,
+      "frios": 0,
+      "module": "mcview.py",
+      "pct": 9.337661266303234,
+      "symbols": 4
+    },
+    {
+      "area": "core",
+      "files": 1,
+      "frios": 0,
+      "module": "gate.py",
+      "pct": 5.906876231751359,
+      "symbols": 2
+    },
+    {
+      "area": "core",
+      "files": 7,
+      "frios": 3,
+      "module": "Grafo",
+      "pct": 4.246214146659158,
+      "symbols": 40
+    },
+    {
+      "area": "core",
+      "files": 6,
+      "frios": 0,
+      "module": "Render",
+      "pct": 2.7278169275333224,
+      "symbols": 31
+    },
+    {
+      "area": "core",
+      "files": 1,
+      "frios": 2,
+      "module": "_layers.py",
+      "pct": 0.0,
+      "symbols": 2
+    },
+    {
+      "area": "auxiliary",
+      "files": 1,
+      "frios": 5,
+      "module": "docs",
+      "pct": 0.0,
+      "symbols": 5
+    },
+    {
+      "area": "auxiliary",
+      "files": 1,
+      "frios": 2,
+      "module": "skills/mcview-repo",
+      "pct": 0.0,
+      "symbols": 2
+    }
+  ],
+  "concentration": {
+    "archivos_50pct": 1,
+    "archivos_80pct": 6,
+    "total": 41
+  },
+  "config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ]
+  },
+  "deletion_risk": [
+    {
+      "dead_frac": 0.2,
+      "file": "docs/liveness_probe.py",
+      "kind": "function",
+      "loc": "docs/liveness_probe.py:142",
+      "name": "state",
+      "outgoing": 0.0,
+      "outgoing_n": 0.0,
+      "risk": 0.0,
+      "surroundings": 0.0,
+      "surroundings_n": 0.0
+    }
+  ]
+}

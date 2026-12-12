@@ -55,7 +55,6 @@ def resolver(project):
 def main() -> int:
     cfg = _config.load(os.path.join(ROOT, "mcview.toml"))
     project = _factory.make_project(cfg)
-    resolve = resolver(project)
     rank = _heatmap.pagerank(project)
     r = _bp.build(project, rank)
 

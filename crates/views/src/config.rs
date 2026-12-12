@@ -1,10 +1,12 @@
-//! The slice of project configuration the heatmap reads.
+//! The slice of project configuration the views read.
 //!
-//! Python's heatmap goes through `project.cfg` (`_is_product`, `module_of`,
-//! `area_of`); the exported graph carries none of that, so the config
-//! travels separately. Only the four fields the heatmap queries are
-//! mirrored here, with `extraction/config.py`'s exact rules; whoever builds
-//! a graph (a later ticket) fills this from the `mcview.toml` reader.
+//! Python's views go through `project.cfg` (`_is_product`, `module_of`,
+//! `area_of`, and —atlas/blueprint— `name`, `surfaces`, `dispatch`, `seams`);
+//! the exported graph carries none of that, so the config travels
+//! separately. The fields are mirrored here with `extraction/config.py`'s
+//! exact rules; whoever builds a graph (a later ticket) fills this from
+//! the `mcview.toml` reader. The atlas/blueprint fields are additive and
+//! defaulted, so a heatmap-only config still deserializes.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -14,6 +16,9 @@ use std::collections::BTreeMap;
 /// Python's default for every one of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectConfig {
+    /// `[project] name` — the label the atlas/blueprint models carry.
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub root_dirs: Vec<String>,
     #[serde(default)]
@@ -22,6 +27,19 @@ pub struct ProjectConfig {
     pub modules: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub areas: BTreeMap<String, Vec<String>>,
+    /// `[surfaces]`: door name → declared targets (`file:symbol`, file,
+    /// module...). Scalar declarations arrive already normalised to a
+    /// one-element list by whoever builds this config, as Python does.
+    #[serde(default)]
+    pub surfaces: BTreeMap<String, Vec<String>>,
+    /// `[dispatch]`: only `at`/`opens` are read by the views; the map is
+    /// kept whole so "declared but empty of keys" stays distinguishable
+    /// from "not declared", as Python's `if disp:` sees it.
+    #[serde(default)]
+    pub dispatch: BTreeMap<String, String>,
+    /// `[seams]`: seam label → declared literals.
+    #[serde(default)]
+    pub seams: BTreeMap<String, Vec<String>>,
 }
 
 impl ProjectConfig {

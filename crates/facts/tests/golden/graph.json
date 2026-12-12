@@ -17,155 +17,204 @@
     "docs/liveness_probe.py:70": "65#try",
     "docs/liveness_probe.py:94": "93#si",
     "docs/liveness_probe.py:97": "96#si",
-    "extraction/bootstrap.py:109": "108#si",
-    "extraction/bootstrap.py:110": "108#no",
-    "extraction/bootstrap.py:111": "110#si",
-    "extraction/bootstrap.py:130": "129#si",
-    "extraction/bootstrap.py:133": "132#si",
-    "extraction/bootstrap.py:134": "132#si",
-    "extraction/bootstrap.py:135": "132#si",
-    "extraction/bootstrap.py:143": "142#si",
+    "extraction/bootstrap.py:117": "116#si",
+    "extraction/bootstrap.py:118": "116#no",
+    "extraction/bootstrap.py:119": "118#si",
+    "extraction/bootstrap.py:120": "118#no",
+    "extraction/bootstrap.py:121": "120#si",
+    "extraction/bootstrap.py:122": "120#no",
+    "extraction/bootstrap.py:123": "122#si",
+    "extraction/bootstrap.py:142": "141#si",
     "extraction/bootstrap.py:145": "144#si",
-    "extraction/bootstrap.py:146": "144#no",
-    "extraction/bootstrap.py:147": "146#si",
-    "extraction/bootstrap.py:148": "146#no",
-    "extraction/bootstrap.py:149": "148#si",
-    "extraction/bootstrap.py:152": "151#si",
-    "extraction/bootstrap.py:153": "151#si",
-    "extraction/bootstrap.py:172": "171#si",
-    "extraction/bootstrap.py:174": "173#try",
-    "extraction/bootstrap.py:187": "186#si",
-    "extraction/bootstrap.py:191": "190#si",
-    "extraction/bootstrap.py:193": "192#si",
-    "extraction/bootstrap.py:194": "192#si",
-    "extraction/bootstrap.py:195": "194#si",
-    "extraction/bootstrap.py:196": "194#si",
-    "extraction/bootstrap.py:197": "192#si",
-    "extraction/bootstrap.py:198": "192#si",
-    "extraction/bootstrap.py:199": "192#si",
-    "extraction/bootstrap.py:200": "192#si",
-    "extraction/bootstrap.py:201": "194#si",
-    "extraction/bootstrap.py:202": "192#si",
-    "extraction/bootstrap.py:203": "192#si",
-    "extraction/bootstrap.py:204": "192#si",
-    "extraction/bootstrap.py:205": "192#si",
-    "extraction/bootstrap.py:206": "192#si",
-    "extraction/bootstrap.py:207": "192#si",
-    "extraction/bootstrap.py:208": "192#si",
-    "extraction/bootstrap.py:209": "194#no",
-    "extraction/bootstrap.py:210": "192#si",
-    "extraction/bootstrap.py:220": "219#si",
-    "extraction/bootstrap.py:226": "219#no",
-    "extraction/bootstrap.py:238": "237#si",
-    "extraction/bootstrap.py:239": "237#si",
-    "extraction/bootstrap.py:243": "242#si",
-    "extraction/bootstrap.py:244": "242#si",
-    "extraction/bootstrap.py:245": "242#si",
-    "extraction/bootstrap.py:246": "245#si",
-    "extraction/bootstrap.py:247": "245#si",
-    "extraction/bootstrap.py:248": "245#si",
-    "extraction/bootstrap.py:249": "248#si",
-    "extraction/bootstrap.py:254": "253#si",
-    "extraction/bootstrap.py:258": "257#si",
-    "extraction/bootstrap.py:267": "266#si",
-    "extraction/bootstrap.py:270": "269#si",
-    "extraction/bootstrap.py:271": "269#no",
-    "extraction/bootstrap.py:272": "271#si",
-    "extraction/bootstrap.py:285": "284#si",
-    "extraction/bootstrap.py:287": "286#si",
-    "extraction/bootstrap.py:290": "286#si",
-    "extraction/bootstrap.py:291": "286#si",
-    "extraction/bootstrap.py:292": "286#si",
-    "extraction/bootstrap.py:293": "286#si",
-    "extraction/bootstrap.py:294": "286#si",
-    "extraction/bootstrap.py:297": "296#si",
-    "extraction/bootstrap.py:298": "296#si",
-    "extraction/bootstrap.py:347": "346#si",
-    "extraction/bootstrap.py:355": "354#si",
-    "extraction/bootstrap.py:356": "354#si",
-    "extraction/bootstrap.py:357": "354#si",
-    "extraction/bootstrap.py:358": "354#si",
-    "extraction/bootstrap.py:359": "354#si",
-    "extraction/bootstrap.py:360": "354#si",
-    "extraction/bootstrap.py:361": "354#si",
-    "extraction/bootstrap.py:362": "354#si",
-    "extraction/bootstrap.py:365": "364#si",
-    "extraction/bootstrap.py:366": "364#si",
-    "extraction/bootstrap.py:367": "364#si",
-    "extraction/bootstrap.py:368": "364#si",
-    "extraction/bootstrap.py:369": "364#si",
-    "extraction/bootstrap.py:379": "378#si",
-    "extraction/bootstrap.py:380": "378#si",
-    "extraction/bootstrap.py:381": "378#si",
-    "extraction/bootstrap.py:382": "378#si",
-    "extraction/bootstrap.py:383": "378#si",
-    "extraction/bootstrap.py:394": "393#si",
-    "extraction/bootstrap.py:403": "396#si",
-    "extraction/bootstrap.py:404": "396#si",
-    "extraction/bootstrap.py:405": "396#si",
-    "extraction/bootstrap.py:406": "396#si",
-    "extraction/bootstrap.py:407": "396#si",
-    "extraction/bootstrap.py:408": "396#si",
-    "extraction/bootstrap.py:409": "396#si",
-    "extraction/bootstrap.py:410": "396#si",
-    "extraction/bootstrap.py:411": "396#si",
-    "extraction/bootstrap.py:412": "396#si",
-    "extraction/bootstrap.py:413": "396#si",
+    "extraction/bootstrap.py:146": "144#si",
+    "extraction/bootstrap.py:147": "144#si",
+    "extraction/bootstrap.py:155": "154#si",
+    "extraction/bootstrap.py:157": "156#si",
+    "extraction/bootstrap.py:158": "156#no",
+    "extraction/bootstrap.py:159": "158#si",
+    "extraction/bootstrap.py:160": "158#no",
+    "extraction/bootstrap.py:161": "160#si",
+    "extraction/bootstrap.py:168": "167#si",
+    "extraction/bootstrap.py:171": "170#si",
+    "extraction/bootstrap.py:172": "170#si",
+    "extraction/bootstrap.py:174": "173#si",
+    "extraction/bootstrap.py:175": "173#si",
+    "extraction/bootstrap.py:193": "192#try",
+    "extraction/bootstrap.py:194": "192#try",
+    "extraction/bootstrap.py:198": "197#si",
+    "extraction/bootstrap.py:201": "200#si",
+    "extraction/bootstrap.py:204": "203#si",
+    "extraction/bootstrap.py:205": "203#si",
+    "extraction/bootstrap.py:206": "203#si",
+    "extraction/bootstrap.py:207": "203#si",
+    "extraction/bootstrap.py:208": "207#si",
+    "extraction/bootstrap.py:209": "203#si",
+    "extraction/bootstrap.py:210": "203#si",
+    "extraction/bootstrap.py:211": "210#si",
+    "extraction/bootstrap.py:212": "203#si",
+    "extraction/bootstrap.py:213": "203#si",
+    "extraction/bootstrap.py:214": "203#si",
+    "extraction/bootstrap.py:215": "214#si",
+    "extraction/bootstrap.py:216": "214#si",
+    "extraction/bootstrap.py:217": "216#si",
+    "extraction/bootstrap.py:220": "203#si",
+    "extraction/bootstrap.py:226": "225#si",
+    "extraction/bootstrap.py:227": "225#si",
+    "extraction/bootstrap.py:241": "240#si",
+    "extraction/bootstrap.py:242": "240#si",
+    "extraction/bootstrap.py:248": "247#try",
+    "extraction/bootstrap.py:249": "247#try",
+    "extraction/bootstrap.py:258": "257#try",
+    "extraction/bootstrap.py:259": "257#try",
+    "extraction/bootstrap.py:264": "263#si",
+    "extraction/bootstrap.py:268": "267#si",
+    "extraction/bootstrap.py:286": "285#si",
+    "extraction/bootstrap.py:289": "288#si",
+    "extraction/bootstrap.py:290": "288#si",
+    "extraction/bootstrap.py:292": "291#si",
+    "extraction/bootstrap.py:295": "294#si",
+    "extraction/bootstrap.py:316": "315#si",
+    "extraction/bootstrap.py:318": "317#try",
+    "extraction/bootstrap.py:331": "330#si",
+    "extraction/bootstrap.py:335": "334#si",
+    "extraction/bootstrap.py:337": "336#si",
+    "extraction/bootstrap.py:338": "336#si",
+    "extraction/bootstrap.py:339": "338#si",
+    "extraction/bootstrap.py:340": "338#si",
+    "extraction/bootstrap.py:341": "336#si",
+    "extraction/bootstrap.py:342": "336#si",
+    "extraction/bootstrap.py:343": "336#si",
+    "extraction/bootstrap.py:344": "336#si",
+    "extraction/bootstrap.py:345": "338#si",
+    "extraction/bootstrap.py:346": "336#si",
+    "extraction/bootstrap.py:347": "336#si",
+    "extraction/bootstrap.py:348": "336#si",
+    "extraction/bootstrap.py:349": "336#si",
+    "extraction/bootstrap.py:350": "336#si",
+    "extraction/bootstrap.py:351": "336#si",
+    "extraction/bootstrap.py:352": "336#si",
+    "extraction/bootstrap.py:353": "338#no",
+    "extraction/bootstrap.py:354": "336#si",
+    "extraction/bootstrap.py:364": "363#si",
+    "extraction/bootstrap.py:370": "363#no",
+    "extraction/bootstrap.py:382": "381#si",
+    "extraction/bootstrap.py:383": "381#si",
+    "extraction/bootstrap.py:387": "386#si",
+    "extraction/bootstrap.py:388": "386#si",
+    "extraction/bootstrap.py:389": "386#si",
+    "extraction/bootstrap.py:390": "389#si",
+    "extraction/bootstrap.py:391": "389#si",
+    "extraction/bootstrap.py:392": "389#si",
+    "extraction/bootstrap.py:393": "392#si",
+    "extraction/bootstrap.py:398": "397#si",
+    "extraction/bootstrap.py:402": "401#si",
+    "extraction/bootstrap.py:411": "410#si",
+    "extraction/bootstrap.py:414": "413#si",
+    "extraction/bootstrap.py:415": "413#no",
     "extraction/bootstrap.py:416": "415#si",
-    "extraction/bootstrap.py:417": "415#si",
-    "extraction/bootstrap.py:418": "415#si",
-    "extraction/bootstrap.py:419": "415#si",
-    "extraction/bootstrap.py:420": "415#si",
-    "extraction/bootstrap.py:421": "415#si",
-    "extraction/bootstrap.py:422": "415#si",
-    "extraction/bootstrap.py:423": "415#si",
-    "extraction/bootstrap.py:424": "415#si",
-    "extraction/bootstrap.py:425": "415#si",
-    "extraction/bootstrap.py:428": "427#si",
-    "extraction/bootstrap.py:430": "429#si",
-    "extraction/bootstrap.py:431": "429#si",
-    "extraction/bootstrap.py:432": "429#si",
-    "extraction/bootstrap.py:435": "434#si",
-    "extraction/bootstrap.py:436": "434#si",
-    "extraction/bootstrap.py:437": "434#si",
-    "extraction/bootstrap.py:438": "434#si",
+    "extraction/bootstrap.py:429": "428#si",
+    "extraction/bootstrap.py:431": "430#si",
+    "extraction/bootstrap.py:434": "430#si",
+    "extraction/bootstrap.py:435": "430#si",
+    "extraction/bootstrap.py:436": "430#si",
+    "extraction/bootstrap.py:437": "430#si",
+    "extraction/bootstrap.py:438": "430#si",
     "extraction/bootstrap.py:441": "440#si",
     "extraction/bootstrap.py:442": "440#si",
-    "extraction/bootstrap.py:443": "440#si",
-    "extraction/bootstrap.py:444": "443#si",
-    "extraction/bootstrap.py:445": "440#si",
-    "extraction/bootstrap.py:446": "445#si",
-    "extraction/bootstrap.py:449": "448#si",
-    "extraction/bootstrap.py:450": "448#si",
-    "extraction/bootstrap.py:451": "448#si",
-    "extraction/bootstrap.py:452": "448#si",
-    "extraction/bootstrap.py:460": "459#si",
-    "extraction/bootstrap.py:461": "459#si",
-    "extraction/bootstrap.py:462": "459#si",
-    "extraction/bootstrap.py:463": "459#si",
-    "extraction/bootstrap.py:464": "459#si",
-    "extraction/bootstrap.py:465": "459#si",
-    "extraction/bootstrap.py:466": "459#si",
-    "extraction/bootstrap.py:469": "468#si",
-    "extraction/bootstrap.py:470": "468#si",
-    "extraction/bootstrap.py:471": "468#si",
-    "extraction/bootstrap.py:472": "468#si",
-    "extraction/bootstrap.py:473": "468#si",
-    "extraction/bootstrap.py:484": "475#si",
-    "extraction/bootstrap.py:485": "475#si",
-    "extraction/bootstrap.py:486": "475#si",
-    "extraction/bootstrap.py:487": "475#si",
-    "extraction/bootstrap.py:488": "475#si",
-    "extraction/bootstrap.py:489": "475#si",
-    "extraction/bootstrap.py:490": "475#si",
-    "extraction/bootstrap.py:491": "475#si",
-    "extraction/bootstrap.py:492": "475#si",
-    "extraction/bootstrap.py:493": "475#si",
-    "extraction/bootstrap.py:494": "475#si",
-    "extraction/bootstrap.py:495": "475#si",
-    "extraction/bootstrap.py:496": "495#si",
-    "extraction/bootstrap.py:497": "495#si",
-    "extraction/bootstrap.py:91": "90#try",
+    "extraction/bootstrap.py:491": "490#si",
+    "extraction/bootstrap.py:499": "498#si",
+    "extraction/bootstrap.py:50": "49#si",
+    "extraction/bootstrap.py:500": "498#si",
+    "extraction/bootstrap.py:501": "498#si",
+    "extraction/bootstrap.py:502": "498#si",
+    "extraction/bootstrap.py:503": "498#si",
+    "extraction/bootstrap.py:504": "498#si",
+    "extraction/bootstrap.py:505": "498#si",
+    "extraction/bootstrap.py:506": "498#si",
+    "extraction/bootstrap.py:509": "508#si",
+    "extraction/bootstrap.py:510": "508#si",
+    "extraction/bootstrap.py:511": "508#si",
+    "extraction/bootstrap.py:512": "508#si",
+    "extraction/bootstrap.py:513": "508#si",
+    "extraction/bootstrap.py:52": "49#no",
+    "extraction/bootstrap.py:523": "522#si",
+    "extraction/bootstrap.py:524": "522#si",
+    "extraction/bootstrap.py:525": "522#si",
+    "extraction/bootstrap.py:526": "522#si",
+    "extraction/bootstrap.py:527": "522#si",
+    "extraction/bootstrap.py:530": "529#si",
+    "extraction/bootstrap.py:531": "529#si",
+    "extraction/bootstrap.py:532": "529#si",
+    "extraction/bootstrap.py:533": "529#si",
+    "extraction/bootstrap.py:534": "529#si",
+    "extraction/bootstrap.py:545": "542#si",
+    "extraction/bootstrap.py:549": "548#si",
+    "extraction/bootstrap.py:558": "551#si",
+    "extraction/bootstrap.py:559": "551#si",
+    "extraction/bootstrap.py:560": "551#si",
+    "extraction/bootstrap.py:561": "551#si",
+    "extraction/bootstrap.py:562": "551#si",
+    "extraction/bootstrap.py:563": "551#si",
+    "extraction/bootstrap.py:564": "551#si",
+    "extraction/bootstrap.py:565": "551#si",
+    "extraction/bootstrap.py:566": "551#si",
+    "extraction/bootstrap.py:567": "551#si",
+    "extraction/bootstrap.py:568": "551#si",
+    "extraction/bootstrap.py:571": "570#si",
+    "extraction/bootstrap.py:572": "570#si",
+    "extraction/bootstrap.py:573": "570#si",
+    "extraction/bootstrap.py:574": "570#si",
+    "extraction/bootstrap.py:575": "570#si",
+    "extraction/bootstrap.py:576": "570#si",
+    "extraction/bootstrap.py:577": "570#si",
+    "extraction/bootstrap.py:578": "570#si",
+    "extraction/bootstrap.py:579": "570#si",
+    "extraction/bootstrap.py:580": "570#si",
+    "extraction/bootstrap.py:583": "582#si",
+    "extraction/bootstrap.py:585": "584#si",
+    "extraction/bootstrap.py:586": "584#si",
+    "extraction/bootstrap.py:587": "584#si",
+    "extraction/bootstrap.py:590": "589#si",
+    "extraction/bootstrap.py:591": "589#si",
+    "extraction/bootstrap.py:592": "589#si",
+    "extraction/bootstrap.py:593": "589#si",
+    "extraction/bootstrap.py:596": "595#si",
+    "extraction/bootstrap.py:597": "595#si",
+    "extraction/bootstrap.py:598": "595#si",
+    "extraction/bootstrap.py:599": "598#si",
+    "extraction/bootstrap.py:600": "595#si",
+    "extraction/bootstrap.py:601": "600#si",
+    "extraction/bootstrap.py:604": "603#si",
+    "extraction/bootstrap.py:605": "603#si",
+    "extraction/bootstrap.py:606": "603#si",
+    "extraction/bootstrap.py:607": "603#si",
+    "extraction/bootstrap.py:615": "614#si",
+    "extraction/bootstrap.py:616": "614#si",
+    "extraction/bootstrap.py:617": "614#si",
+    "extraction/bootstrap.py:618": "614#si",
+    "extraction/bootstrap.py:619": "614#si",
+    "extraction/bootstrap.py:620": "614#si",
+    "extraction/bootstrap.py:621": "614#si",
+    "extraction/bootstrap.py:624": "623#si",
+    "extraction/bootstrap.py:625": "623#si",
+    "extraction/bootstrap.py:626": "623#si",
+    "extraction/bootstrap.py:627": "623#si",
+    "extraction/bootstrap.py:628": "623#si",
+    "extraction/bootstrap.py:639": "630#si",
+    "extraction/bootstrap.py:640": "630#si",
+    "extraction/bootstrap.py:641": "630#si",
+    "extraction/bootstrap.py:642": "630#si",
+    "extraction/bootstrap.py:643": "630#si",
+    "extraction/bootstrap.py:644": "630#si",
+    "extraction/bootstrap.py:645": "630#si",
+    "extraction/bootstrap.py:646": "630#si",
+    "extraction/bootstrap.py:647": "630#si",
+    "extraction/bootstrap.py:648": "630#si",
+    "extraction/bootstrap.py:649": "630#si",
+    "extraction/bootstrap.py:650": "630#si",
+    "extraction/bootstrap.py:651": "650#si",
+    "extraction/bootstrap.py:652": "650#si",
+    "extraction/bootstrap.py:97": "96#try",
     "extraction/config.py:129": "128#si",
     "extraction/config.py:131": "130#si",
     "extraction/config.py:141": "140#si",
@@ -1908,6 +1957,24 @@
     "selfcheck/check_incremental.py:143": "140#si",
     "selfcheck/check_incremental.py:144": "140#si",
     "selfcheck/check_incremental.py:151": "150#si",
+    "selfcheck/check_init_rust.py:108": "107#si",
+    "selfcheck/check_init_rust.py:109": "107#no",
+    "selfcheck/check_init_rust.py:110": "109#si",
+    "selfcheck/check_init_rust.py:115": "114#si",
+    "selfcheck/check_init_rust.py:116": "114#si",
+    "selfcheck/check_init_rust.py:121": "120#si",
+    "selfcheck/check_init_rust.py:41": "40#si",
+    "selfcheck/check_init_rust.py:53": "52#si",
+    "selfcheck/check_init_rust.py:56": "55#si",
+    "selfcheck/check_init_rust.py:61": "60#si",
+    "selfcheck/check_init_rust.py:63": "62#si",
+    "selfcheck/check_init_rust.py:66": "65#si",
+    "selfcheck/check_init_rust.py:68": "67#si",
+    "selfcheck/check_init_rust.py:76": "75#si",
+    "selfcheck/check_init_rust.py:78": "77#si",
+    "selfcheck/check_init_rust.py:87": "86#si",
+    "selfcheck/check_init_rust.py:98": "97#si",
+    "selfcheck/check_init_rust.py:99": "97#si",
     "selfcheck/check_portability.py:130": "129#try",
     "selfcheck/check_portability.py:131": "129#try",
     "selfcheck/check_portability.py:165": "164#si",
@@ -2904,97 +2971,132 @@
         "docs/liveness_probe.py:75:_loop"
       ]
     ],
-    "extraction/bootstrap.py:158:_detect_py": [
+    "extraction/bootstrap.py:102:detect": [
+      [
+        176,
+        "extraction/bootstrap.py:302:_detect_py"
+      ],
       [
         171,
-        "extraction/bootstrap.py:78:_is_aux"
-      ],
-      [
-        243,
-        "extraction/bootstrap.py:89:_read"
-      ],
-      [
-        244,
-        "views/seams.py:272:search"
-      ],
-      [
-        266,
-        "extraction/bootstrap.py:78:_is_aux"
-      ],
-      [
-        268,
-        "extraction/bootstrap.py:89:_read"
-      ],
-      [
-        255,
-        "extraction/bootstrap.py:89:_read"
-      ],
-      [
-        269,
-        "views/seams.py:272:search"
+        "extraction/bootstrap.py:273:_detect_rs"
       ],
       [
         174,
-        "extraction/bootstrap.py:89:_read"
+        "extraction/bootstrap.py:419:_detect_ts"
+      ]
+    ],
+    "extraction/bootstrap.py:180:_rust_crates": [
+      [
+        229,
+        "extraction/bootstrap.py:232:_outermost"
       ],
       [
-        189,
+        228,
+        "extraction/bootstrap.py:246:_has_package"
+      ]
+    ],
+    "extraction/bootstrap.py:232:_outermost": [],
+    "extraction/bootstrap.py:246:_has_package": [],
+    "extraction/bootstrap.py:255:_bin_targets": [],
+    "extraction/bootstrap.py:273:_detect_rs": [
+      [
+        279,
+        "extraction/bootstrap.py:180:_rust_crates"
+      ],
+      [
+        284,
+        "extraction/bootstrap.py:255:_bin_targets"
+      ]
+    ],
+    "extraction/bootstrap.py:302:_detect_py": [
+      [
+        315,
+        "extraction/bootstrap.py:84:_is_aux"
+      ],
+      [
+        387,
+        "extraction/bootstrap.py:95:_read"
+      ],
+      [
+        388,
+        "views/seams.py:272:search"
+      ],
+      [
+        410,
+        "extraction/bootstrap.py:84:_is_aux"
+      ],
+      [
+        412,
+        "extraction/bootstrap.py:95:_read"
+      ],
+      [
+        399,
+        "extraction/bootstrap.py:95:_read"
+      ],
+      [
+        413,
+        "views/seams.py:272:search"
+      ],
+      [
+        318,
+        "extraction/bootstrap.py:95:_read"
+      ],
+      [
+        333,
         "extraction/core.py:396:_decorator_name"
       ],
       [
-        227,
-        "extraction/bootstrap.py:78:_is_aux"
+        371,
+        "extraction/bootstrap.py:84:_is_aux"
       ]
     ],
-    "extraction/bootstrap.py:236:add": [],
-    "extraction/bootstrap.py:275:_detect_ts": [
+    "extraction/bootstrap.py:380:add": [],
+    "extraction/bootstrap.py:419:_detect_ts": [
       [
-        297,
-        "extraction/bootstrap.py:89:_read"
+        441,
+        "extraction/bootstrap.py:95:_read"
       ]
     ],
-    "extraction/bootstrap.py:302:render": [
+    "extraction/bootstrap.py:446:render": [
       [
-        390,
-        "extraction/bootstrap.py:317:in_config"
+        541,
+        "extraction/bootstrap.py:461:in_config"
       ],
       [
-        493,
-        "extraction/bootstrap.py:320:door_label"
+        545,
+        "extraction/bootstrap.py:461:in_config"
       ],
       [
-        493,
-        "extraction/bootstrap.py:317:in_config"
+        648,
+        "extraction/bootstrap.py:464:door_label"
       ],
       [
-        382,
-        "extraction/bootstrap.py:317:in_config"
+        648,
+        "extraction/bootstrap.py:461:in_config"
       ],
       [
-        466,
-        "extraction/bootstrap.py:317:in_config"
+        526,
+        "extraction/bootstrap.py:461:in_config"
+      ],
+      [
+        533,
+        "extraction/bootstrap.py:461:in_config"
+      ],
+      [
+        621,
+        "extraction/bootstrap.py:461:in_config"
       ]
     ],
-    "extraction/bootstrap.py:317:in_config": [],
-    "extraction/bootstrap.py:320:door_label": [
+    "extraction/bootstrap.py:461:in_config": [],
+    "extraction/bootstrap.py:464:door_label": [
       [
-        327,
-        "extraction/bootstrap.py:317:in_config"
+        471,
+        "extraction/bootstrap.py:461:in_config"
       ]
     ],
-    "extraction/bootstrap.py:71:_walk": [],
-    "extraction/bootstrap.py:78:_is_aux": [],
-    "extraction/bootstrap.py:89:_read": [],
-    "extraction/bootstrap.py:96:detect": [
-      [
-        154,
-        "extraction/bootstrap.py:158:_detect_py"
-      ],
-      [
-        152,
-        "extraction/bootstrap.py:275:_detect_ts"
-      ]
-    ],
+    "extraction/bootstrap.py:77:_walk": [],
+    "extraction/bootstrap.py:84:_is_aux": [],
+    "extraction/bootstrap.py:95:_read": [],
     "extraction/config.py:123:module_of": [],
     "extraction/config.py:135:area_of": [],
     "extraction/config.py:144:excluded_from_duplicates": [],
@@ -4988,6 +5090,22 @@
         "extraction/factory.py:16:make_project"
       ]
     ],
+    "selfcheck/check_init_rust.py:31:_write": [],
+    "selfcheck/check_init_rust.py:38:_dirs_line": [],
+    "selfcheck/check_init_rust.py:45:main": [
+      [
+        57,
+        "selfcheck/check_init_rust.py:38:_dirs_line"
+      ],
+      [
+        77,
+        "selfcheck/check_init_rust.py:38:_dirs_line"
+      ],
+      [
+        109,
+        "selfcheck/check_init_rust.py:38:_dirs_line"
+      ]
+    ],
     "selfcheck/check_portability.py:115:_run": [],
     "selfcheck/check_portability.py:148:_generic_commands": [],
     "selfcheck/check_portability.py:185:main": [
@@ -5259,14 +5377,6 @@
         "extraction/factory.py:16:make_project"
       ],
       [
-        273,
-        "selfcheck/oracle_dump.py:144:_write"
-      ],
-      [
-        274,
-        "selfcheck/oracle_dump.py:144:_write"
-      ],
-      [
         276,
         "selfcheck/oracle_dump.py:193:_ts_exports"
       ],
@@ -5277,14 +5387,6 @@
       [
         274,
         "selfcheck/oracle_dump.py:78:_graph_json"
-      ],
-      [
-        279,
-        "selfcheck/oracle_dump.py:144:_write"
-      ],
-      [
-        280,
-        "selfcheck/oracle_dump.py:144:_write"
       ],
       [
         270,
@@ -6239,7 +6341,7 @@
       "views/seams.py:309:join"
     ],
     "docs/liveness_probe.py:116:on_enter": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "docs/liveness_probe.py:142:state": [],
@@ -6254,46 +6356,79 @@
       "docs/liveness_probe.py:81:start",
       "views/seams.py:309:join"
     ],
-    "extraction/bootstrap.py:158:_detect_py": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:78:_is_aux",
-      "extraction/bootstrap.py:89:_read",
+    "extraction/bootstrap.py:102:detect": [
+      "extraction/bootstrap.py:273:_detect_rs",
+      "extraction/bootstrap.py:302:_detect_py",
+      "extraction/bootstrap.py:419:_detect_ts",
+      "extraction/bootstrap.py:77:_walk",
+      "extraction/ts.py:414:_walk",
+      "views/seams.py:309:join"
+    ],
+    "extraction/bootstrap.py:180:_rust_crates": [
+      "extraction/bootstrap.py:232:_outermost",
+      "extraction/bootstrap.py:246:_has_package",
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:77:_walk",
+      "extraction/config.py:234:load",
+      "extraction/ts.py:414:_walk",
+      "graph/index.py:137:load",
+      "mcp_server.py:234:get",
+      "render/walkthrough.py:53:load",
+      "selfcheck/oracle_dump.py:166:add",
+      "views/seams.py:309:join"
+    ],
+    "extraction/bootstrap.py:232:_outermost": [],
+    "extraction/bootstrap.py:246:_has_package": [
+      "extraction/config.py:234:load",
+      "graph/index.py:137:load",
+      "mcp_server.py:234:get",
+      "render/walkthrough.py:53:load",
+      "views/seams.py:309:join"
+    ],
+    "extraction/bootstrap.py:255:_bin_targets": [
+      "extraction/config.py:234:load",
+      "graph/index.py:137:load",
+      "mcp_server.py:234:get",
+      "render/walkthrough.py:53:load"
+    ],
+    "extraction/bootstrap.py:273:_detect_rs": [
+      "extraction/bootstrap.py:180:_rust_crates",
+      "extraction/bootstrap.py:255:_bin_targets",
+      "views/seams.py:309:join"
+    ],
+    "extraction/bootstrap.py:302:_detect_py": [
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:84:_is_aux",
+      "extraction/bootstrap.py:95:_read",
       "extraction/core.py:396:_decorator_name",
       "selfcheck/oracle_dump.py:166:add",
       "views/seams.py:272:search",
       "views/seams.py:309:join"
     ],
-    "extraction/bootstrap.py:236:add": [
-      "extraction/bootstrap.py:236:add",
+    "extraction/bootstrap.py:380:add": [
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
-    "extraction/bootstrap.py:275:_detect_ts": [
-      "extraction/bootstrap.py:71:_walk",
-      "extraction/bootstrap.py:89:_read",
+    "extraction/bootstrap.py:419:_detect_ts": [
+      "extraction/bootstrap.py:77:_walk",
+      "extraction/bootstrap.py:95:_read",
       "extraction/ts.py:414:_walk",
       "views/seams.py:309:join"
     ],
-    "extraction/bootstrap.py:302:render": [
-      "extraction/bootstrap.py:317:in_config",
-      "extraction/bootstrap.py:320:door_label",
+    "extraction/bootstrap.py:446:render": [
+      "extraction/bootstrap.py:461:in_config",
+      "extraction/bootstrap.py:464:door_label",
       "mcp_server.py:234:get",
       "views/seams.py:309:join"
     ],
-    "extraction/bootstrap.py:317:in_config": [],
-    "extraction/bootstrap.py:320:door_label": [
-      "extraction/bootstrap.py:317:in_config",
+    "extraction/bootstrap.py:461:in_config": [],
+    "extraction/bootstrap.py:464:door_label": [
+      "extraction/bootstrap.py:461:in_config",
       "views/seams.py:309:join"
     ],
-    "extraction/bootstrap.py:71:_walk": [],
-    "extraction/bootstrap.py:78:_is_aux": [],
-    "extraction/bootstrap.py:89:_read": [],
-    "extraction/bootstrap.py:96:detect": [
-      "extraction/bootstrap.py:158:_detect_py",
-      "extraction/bootstrap.py:275:_detect_ts",
-      "extraction/bootstrap.py:71:_walk",
-      "extraction/ts.py:414:_walk",
-      "views/seams.py:309:join"
-    ],
+    "extraction/bootstrap.py:77:_walk": [],
+    "extraction/bootstrap.py:84:_is_aux": [],
+    "extraction/bootstrap.py:95:_read": [],
     "extraction/config.py:123:module_of": [
       "views/seams.py:309:join"
     ],
@@ -6312,7 +6447,7 @@
       "views/seams.py:309:join"
     ],
     "extraction/config.py:214:both_layout_configs": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add",
       "views/seams.py:309:join"
     ],
@@ -6353,7 +6488,7 @@
       "mcp_server.py:234:get"
     ],
     "extraction/core.py:308:_own_bound": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/core.py:263:_bound_only_inside",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -6371,7 +6506,7 @@
       "views/seams.py:309:join"
     ],
     "extraction/core.py:482:_build": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/core.py:470:_files",
       "extraction/core.py:49:Symbol",
       "extraction/core.py:577:_resolve",
@@ -6400,7 +6535,7 @@
       "views/heatmap.py:110:by_file"
     ],
     "extraction/core.py:577:_resolve": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:150:is_root_dir",
       "extraction/config.py:153:is_product_dir",
       "extraction/config.py:156:root_reason",
@@ -6418,12 +6553,12 @@
     ],
     "extraction/core.py:61:loc": [],
     "extraction/core.py:659:_close": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "extraction/core.py:668:_by_containment": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add",
       "views/heatmap.py:110:by_file"
     ],
@@ -6518,7 +6653,7 @@
       "mcp_server.py:234:get"
     ],
     "extraction/rs.py:294:_resolve": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:150:is_root_dir",
       "extraction/config.py:153:is_product_dir",
       "extraction/config.py:156:root_reason",
@@ -6536,12 +6671,12 @@
       "mcp_server.py:234:get"
     ],
     "extraction/rs.py:47:_parse_use_names": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "extraction/rs.py:74:_cargo_section_value": [],
     "extraction/rs.py:89:_cargo_dep_names": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "extraction/ts.py:114:_is_functional": [
@@ -6556,7 +6691,7 @@
       "views/seams.py:309:join"
     ],
     "extraction/ts.py:154:_build": [
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/core.py:470:_files",
       "extraction/core.py:49:Symbol",
       "extraction/rs.py:185:_files",
@@ -6572,7 +6707,7 @@
       "views/heatmap.py:110:by_file"
     ],
     "extraction/ts.py:192:_map_reach_ts": [
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/ts.py:114:_is_functional",
       "extraction/ts.py:358:_ts_bound",
       "extraction/ts.py:399:_reach_of",
@@ -6582,8 +6717,8 @@
       "views/heatmap.py:110:by_file"
     ],
     "extraction/ts.py:222:_analyze_ts": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/config.py:150:is_root_dir",
       "extraction/config.py:153:is_product_dir",
       "extraction/core.py:602:_refer",
@@ -6599,7 +6734,7 @@
       "views/heatmap.py:110:by_file"
     ],
     "extraction/ts.py:292:skeleton": [
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/core.py:49:Symbol",
       "extraction/ts.py:319:_shape",
       "extraction/ts.py:414:_walk",
@@ -6612,8 +6747,8 @@
       "views/seams.py:309:join"
     ],
     "extraction/ts.py:349:_names_of_pattern": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/ts.py:414:_walk",
       "extraction/ts.py:88:_text",
       "mcp_server.py:715:_text",
@@ -6628,7 +6763,7 @@
     "extraction/ts.py:414:_walk": [],
     "extraction/ts.py:422:_is_default": [],
     "extraction/ts.py:426:_exported": [
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/ts.py:414:_walk",
       "extraction/ts.py:88:_text",
       "extraction/ts.py:92:_declared_name",
@@ -6644,7 +6779,7 @@
     ],
     "gate.py:39:_silently": [],
     "gate.py:45:main": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:174:discover",
       "extraction/config.py:234:load",
       "gate.py:39:_silently",
@@ -6661,7 +6796,7 @@
       "views/seams.py:309:join"
     ],
     "graph/blocks.py:31:condense": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "graph/blocks.py:41:cuts",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
@@ -6733,11 +6868,11 @@
       "mcp_server.py:234:get"
     ],
     "graph/paths.py:49:_incoming": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "graph/paths.py:57:paths_to": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "graph/paths.py:49:_incoming",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
@@ -6769,8 +6904,8 @@
     ],
     "graph/weave.py:158:_symbol_at": [],
     "graph/weave.py:173:build": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:234:load",
       "extraction/factory.py:16:make_project",
       "graph/index.py:137:load",
@@ -6852,8 +6987,8 @@
     "mcp_server.py:291:_Missing": [],
     "mcp_server.py:296:_t": [],
     "mcp_server.py:455:call": [
-      "extraction/bootstrap.py:302:render",
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
+      "extraction/bootstrap.py:446:render",
       "extraction/config.py:234:load",
       "extraction/core.py:197:loc",
       "extraction/core.py:61:loc",
@@ -6920,8 +7055,8 @@
       "views/decisions.py:36:build"
     ],
     "mcview.py:87:main": [
-      "extraction/bootstrap.py:302:render",
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
+      "extraction/bootstrap.py:446:render",
       "extraction/config.py:174:discover",
       "extraction/config.py:234:load",
       "extraction/core.py:197:loc",
@@ -7217,7 +7352,7 @@
     ],
     "selfcheck/check_blocks.py:97:_block_pairs": [],
     "selfcheck/check_config_keys.py:46:_keys": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/check_config_keys.py:46:_keys",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7258,7 +7393,7 @@
       "views/seams.py:309:join"
     ],
     "selfcheck/check_determinism.py:51:_render": [
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
       "extraction/config.py:234:load",
       "extraction/core.py:698:levels",
       "extraction/factory.py:16:make_project",
@@ -7292,7 +7427,7 @@
       "extraction/config.py:147:excluded"
     ],
     "selfcheck/check_external_index.py:139:compare": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:234:load",
       "extraction/factory.py:16:make_project",
       "graph/index.py:137:load",
@@ -7317,7 +7452,7 @@
       "views/seams.py:309:join"
     ],
     "selfcheck/check_external_index.py:99:_theirs": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/check_external_index.py:117:mine_too",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7353,6 +7488,19 @@
       "graph/index.py:137:load",
       "render/walkthrough.py:53:load"
     ],
+    "selfcheck/check_init_rust.py:31:_write": [
+      "views/seams.py:309:join"
+    ],
+    "selfcheck/check_init_rust.py:38:_dirs_line": [],
+    "selfcheck/check_init_rust.py:45:main": [
+      "extraction/bootstrap.py:102:detect",
+      "extraction/bootstrap.py:446:render",
+      "render/page.py:200:render",
+      "selfcheck/check_init_rust.py:31:_write",
+      "selfcheck/check_init_rust.py:38:_dirs_line",
+      "selfcheck/oracle_dump.py:144:_write",
+      "views/seams.py:181:detect"
+    ],
     "selfcheck/check_portability.py:115:_run": [
       "views/seams.py:309:join"
     ],
@@ -7372,7 +7520,7 @@
     ],
     "selfcheck/check_portability.py:187:_ignore_copy": [],
     "selfcheck/check_reach.py:127:_edges_by_name": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7424,7 +7572,7 @@
       "mcp_server.py:234:get"
     ],
     "selfcheck/check_rust_bridge.py:55:main": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:234:load",
       "extraction/core.py:577:_resolve",
       "extraction/core.py:698:levels",
@@ -7481,8 +7629,8 @@
       "views/seams.py:309:join"
     ],
     "selfcheck/oracle_dump.py:153:_ts_ref_sites": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/ts.py:414:_walk",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7504,6 +7652,7 @@
       "extraction/factory.py:16:make_project",
       "graph/index.py:137:load",
       "render/walkthrough.py:53:load",
+      "selfcheck/check_init_rust.py:31:_write",
       "selfcheck/oracle_dump.py:144:_write",
       "selfcheck/oracle_dump.py:193:_ts_exports",
       "selfcheck/oracle_dump.py:46:_facts_json",
@@ -7580,7 +7729,7 @@
       "mcp_server.py:234:get"
     ],
     "views/atlas.py:61:layers": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add",
       "views/atlas.py:86:level",
       "views/atlas.py:99:_compact"
@@ -7599,7 +7748,7 @@
       "mcp_server.py:234:get"
     ],
     "views/blueprint.py:48:build": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:123:module_of",
       "extraction/config.py:135:area_of",
       "extraction/core.py:577:_resolve",
@@ -7636,7 +7785,7 @@
     ],
     "views/communities.py:242:modularity": [],
     "views/communities.py:266:sweep_k": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:123:module_of",
       "graph/weave.py:65:module_of",
       "selfcheck/oracle_dump.py:166:add",
@@ -7660,7 +7809,7 @@
       "views/seams.py:176:_is_product"
     ],
     "views/communities.py:354:_mcl_on": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add",
       "views/communities.py:361:norm"
     ],
@@ -7671,7 +7820,7 @@
       "views/communities.py:223:_matrix"
     ],
     "views/communities.py:416:islands": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add",
       "views/communities.py:223:_matrix"
@@ -7680,7 +7829,7 @@
       "mcp_server.py:234:get"
     ],
     "views/communities.py:69:cluster": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:135:area_of",
       "graph/weave.py:69:area_of",
       "mcp_server.py:234:get",
@@ -7695,7 +7844,7 @@
     ],
     "views/consumption.py:66:_classify": [],
     "views/consumption.py:76:_readers_by_symbol": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7780,7 +7929,7 @@
       "mcp_server.py:234:get"
     ],
     "views/flow.py:130:targets": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7814,7 +7963,7 @@
       "views/seams.py:309:join"
     ],
     "views/flow.py:292:mermaid_sequence": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add",
       "views/flow.py:240:_nickname",
@@ -7844,7 +7993,7 @@
     "views/heatmap.py:110:by_file": [],
     "views/heatmap.py:134:concentration": [],
     "views/heatmap.py:147:by_module": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:123:module_of",
       "extraction/config.py:135:area_of",
       "graph/weave.py:65:module_of",
@@ -7869,11 +8018,11 @@
     ],
     "views/locks.py:145:_toml": [],
     "views/locks.py:152:_invert": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "views/locks.py:160:_reachable": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -7954,7 +8103,7 @@
       "views/seams.py:309:join"
     ],
     "views/orient.py:50:resolve": [
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
       "extraction/config.py:49:split_surface_target",
       "graph/weave.py:141:resolve",
       "mcp_server.py:234:get",
@@ -7965,12 +8114,12 @@
       "views/seams.py:272:search"
     ],
     "views/route.py:30:_reachable": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "views/route.py:40:_invert": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "views/route.py:48:trace": [
@@ -7998,7 +8147,7 @@
       "views/seams.py:176:_is_product"
     ],
     "views/seams.py:181:detect": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add",
       "views/heatmap.py:48:_is_product",
@@ -8015,7 +8164,7 @@
       "mcp_server.py:234:get"
     ],
     "views/seams.py:309:join": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -8024,7 +8173,7 @@
       "views/seams.py:309:join"
     ],
     "views/seams.py:410:workspace_catalogs": [
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
       "extraction/config.py:234:load",
       "extraction/factory.py:16:make_project",
       "graph/index.py:137:load",
@@ -8050,8 +8199,8 @@
       "views/seams.py:309:join"
     ],
     "views/seams.py:520:detect_ts": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:71:_walk",
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:77:_walk",
       "extraction/ts.py:414:_walk",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add",
@@ -8064,7 +8213,7 @@
       "views/seams.py:309:join"
     ],
     "views/seams.py:629:scan_mentions": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add",
       "views/seams.py:309:join"
     ],
@@ -8078,7 +8227,7 @@
       "views/seams.py:309:join"
     ],
     "views/seams.py:75:route_prefixes": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/core.py:577:_resolve",
       "extraction/rs.py:294:_resolve",
       "mcp_server.py:234:get",
@@ -8092,7 +8241,7 @@
       "views/seams.py:55:_module_to_file"
     ],
     "views/sequence.py:108:_collect_ids": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "selfcheck/oracle_dump.py:166:add",
       "views/sequence.py:108:_collect_ids"
     ],
@@ -8175,12 +8324,12 @@
       "views/sequence.py:296:closure"
     ],
     "views/sequence.py:296:closure": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
     "views/sequence.py:29:_step": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "extraction/core.py:197:loc",
       "extraction/core.py:61:loc",
       "mcp_server.py:234:get",
@@ -8220,7 +8369,7 @@
       "views/services.py:71:_close"
     ],
     "views/services.py:71:_close": [
-      "extraction/bootstrap.py:236:add",
+      "extraction/bootstrap.py:380:add",
       "mcp_server.py:234:get",
       "selfcheck/oracle_dump.py:166:add"
     ],
@@ -8256,8 +8405,8 @@
       "graph/weave.py:65:module_of"
     ],
     "views/workshop.py:43:combine": [
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
+      "extraction/bootstrap.py:380:add",
       "extraction/config.py:234:load",
       "extraction/core.py:698:levels",
       "extraction/factory.py:16:make_project",
@@ -8422,6 +8571,9 @@
       "selfcheck/check_incremental.py:84:main",
       "selfcheck/check_incremental.py:93:cold",
       "selfcheck/check_incremental.py:96:warm",
+      "selfcheck/check_init_rust.py:31:_write",
+      "selfcheck/check_init_rust.py:38:_dirs_line",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:115:_run",
       "selfcheck/check_portability.py:148:_generic_commands",
       "selfcheck/check_portability.py:185:main",
@@ -8520,16 +8672,21 @@
       "docs/liveness_probe.py:58:_flush",
       "docs/liveness_probe.py:75:_loop",
       "docs/liveness_probe.py:81:start",
-      "extraction/bootstrap.py:158:_detect_py",
-      "extraction/bootstrap.py:236:add",
-      "extraction/bootstrap.py:275:_detect_ts",
-      "extraction/bootstrap.py:302:render",
-      "extraction/bootstrap.py:317:in_config",
-      "extraction/bootstrap.py:320:door_label",
-      "extraction/bootstrap.py:71:_walk",
-      "extraction/bootstrap.py:78:_is_aux",
-      "extraction/bootstrap.py:89:_read",
-      "extraction/bootstrap.py:96:detect",
+      "extraction/bootstrap.py:102:detect",
+      "extraction/bootstrap.py:180:_rust_crates",
+      "extraction/bootstrap.py:232:_outermost",
+      "extraction/bootstrap.py:246:_has_package",
+      "extraction/bootstrap.py:255:_bin_targets",
+      "extraction/bootstrap.py:273:_detect_rs",
+      "extraction/bootstrap.py:302:_detect_py",
+      "extraction/bootstrap.py:380:add",
+      "extraction/bootstrap.py:419:_detect_ts",
+      "extraction/bootstrap.py:446:render",
+      "extraction/bootstrap.py:461:in_config",
+      "extraction/bootstrap.py:464:door_label",
+      "extraction/bootstrap.py:77:_walk",
+      "extraction/bootstrap.py:84:_is_aux",
+      "extraction/bootstrap.py:95:_read",
       "extraction/config.py:123:module_of",
       "extraction/config.py:135:area_of",
       "extraction/config.py:144:excluded_from_duplicates",
@@ -8739,6 +8896,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8770,6 +8928,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8811,6 +8970,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8831,6 +8991,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8851,6 +9012,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8872,6 +9034,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8892,6 +9055,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8912,6 +9076,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8932,6 +9097,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8953,6 +9119,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8973,6 +9140,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -8980,6 +9148,28 @@
       "selfcheck/oracle_dump.py:251:main",
       "selfcheck/run_gate.py:80:main",
       "skills/mcview-repo/scripts/check_dead.py:67:main"
+    ],
+    "selfcheck/check_init_rust.py": [
+      "gate.py:45:main",
+      "mcview.py:87:main",
+      "selfcheck/backtest.py:28:main",
+      "selfcheck/check_blocks.py:109:main",
+      "selfcheck/check_config_keys.py:73:main",
+      "selfcheck/check_contracts.py:90:main",
+      "selfcheck/check_dead_names.py:79:main",
+      "selfcheck/check_determinism.py:126:main",
+      "selfcheck/check_external_index.py:198:main",
+      "selfcheck/check_figures.py:126:main",
+      "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
+      "selfcheck/check_portability.py:185:main",
+      "selfcheck/check_reach.py:244:main",
+      "selfcheck/check_rust_bridge.py:55:main",
+      "selfcheck/check_view.py:93:main",
+      "selfcheck/oracle_dump.py:251:main",
+      "selfcheck/run_gate.py:80:main",
+      "skills/mcview-repo/scripts/check_dead.py:67:main",
+      "views/seams.py:309:join"
     ],
     "selfcheck/check_portability.py": [
       "gate.py:45:main",
@@ -8993,6 +9183,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9013,6 +9204,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9033,6 +9225,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9054,6 +9247,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9076,6 +9270,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9097,6 +9292,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9118,6 +9314,7 @@
       "selfcheck/check_external_index.py:198:main",
       "selfcheck/check_figures.py:126:main",
       "selfcheck/check_incremental.py:84:main",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:185:main",
       "selfcheck/check_reach.py:244:main",
       "selfcheck/check_rust_bridge.py:55:main",
@@ -9139,1123 +9336,1143 @@
   "pagerank": [
     {
       "id": "mcp_server.py:234:get",
-      "mass": 0.14720598615393585
+      "mass": 0.1472357835045038
     },
     {
       "id": "views/seams.py:309:join",
-      "mass": 0.08095894921855747
+      "mass": 0.08098116045943399
     },
     {
       "id": "mcp_server.py:219:_newest",
-      "mass": 0.07335413726248516
+      "mass": 0.07335518040989306
     },
     {
       "id": "extraction/factory.py:16:make_project",
-      "mass": 0.04224694122694686
+      "mass": 0.042255257878449574
     },
     {
       "id": "mcp_server.py:244:weave",
-      "mass": 0.04165460730471834
+      "mass": 0.04164486759823437
     },
     {
       "id": "mcp_server.py:291:_Missing",
-      "mass": 0.04039499655610484
+      "mass": 0.04038555137260308
     },
     {
       "id": "gate.py:39:_silently",
-      "mass": 0.03618926332331168
+      "mass": 0.03618080152699824
     },
     {
       "id": "mcp_server.py:710:_send",
-      "mass": 0.03306306226662868
+      "mass": 0.03305533144061683
     },
     {
       "id": "extraction/core.py:405:Project",
-      "mass": 0.030840267146829296
+      "mass": 0.030846338303531638
     },
     {
       "id": "extraction/config.py:234:load",
-      "mass": 0.029593221060153694
+      "mass": 0.029599876592150607
     },
     {
       "id": "graph/index.py:137:load",
-      "mass": 0.026924509053728642
+      "mass": 0.026930564390899237
     },
     {
       "id": "mcp_server.py:715:_text",
-      "mass": 0.024996268252827723
+      "mass": 0.02499042360967558
     },
     {
       "id": "mcview.py:58:require_algebra",
-      "mass": 0.024264762165302746
+      "mass": 0.024259088563364915
     },
     {
       "id": "mcp_server.py:455:call",
-      "mass": 0.024261155053713773
+      "mass": 0.024255482295193097
     },
     {
       "id": "mcp_server.py:269:_resolve_config",
-      "mass": 0.023726237492460438
+      "mass": 0.023720689808701623
     },
     {
       "id": "mcview.py:603:verdict",
-      "mass": 0.023094502845891363
+      "mass": 0.023089102874725174
     },
     {
       "id": "mcview.py:81:CACHE_WEAVE",
-      "mass": 0.023088288847642913
+      "mass": 0.02308289032943763
     },
     {
       "id": "mcp_server.py:721:serve",
-      "mass": 0.022867700100581694
+      "mass": 0.022862353160576266
     },
     {
       "id": "gate.py:45:main",
-      "mass": 0.022794170518227953
+      "mass": 0.02278884077095581
     },
     {
       "id": "mcp_server.py:198:_Cache",
-      "mass": 0.022794170518227953
+      "mass": 0.02278884077095581
     },
     {
       "id": "mcp_server.py:206:__init__",
-      "mass": 0.022794170518227953
+      "mass": 0.02278884077095581
     },
     {
       "id": "mcp_server.py:296:_t",
-      "mass": 0.022794170518227953
+      "mass": 0.02278884077095581
     },
     {
       "id": "mcview.py:87:main",
-      "mass": 0.022794170518227953
+      "mass": 0.02278884077095581
     },
     {
       "id": "render/walkthrough.py:53:load",
-      "mass": 0.020901921495980358
+      "mass": 0.020906622349902947
     },
     {
       "id": "extraction/rs.py:182:RSProject",
-      "mass": 0.016898776530642368
+      "mass": 0.016902103190906202
     },
     {
       "id": "extraction/ts.py:138:TSProject",
-      "mass": 0.016898776530642368
+      "mass": 0.016902103190906202
     },
     {
-      "id": "extraction/bootstrap.py:236:add",
-      "mass": 0.007557821305887764
+      "id": "extraction/bootstrap.py:380:add",
+      "mass": 0.007556143762006848
     },
     {
       "id": "extraction/config.py:63:Config",
-      "mass": 0.0046084100007850615
+      "mass": 0.004609446434786808
     },
     {
       "id": "extraction/config.py:174:discover",
-      "mass": 0.0045853861295616395
+      "mass": 0.004584313971688751
     },
     {
       "id": "graph/index.py:88:build",
-      "mass": 0.0025427403496504253
+      "mass": 0.002542145804508395
     },
     {
       "id": "graph/weave.py:173:build",
-      "mass": 0.0025427403496504253
+      "mass": 0.002542145804508395
     },
     {
       "id": "views/atlas.py:270:build",
-      "mass": 0.0025427403496504253
+      "mass": 0.002542145804508395
     },
     {
       "id": "views/blueprint.py:48:build",
-      "mass": 0.0025427403496504253
+      "mass": 0.002542145804508395
     },
     {
       "id": "views/decisions.py:36:build",
-      "mass": 0.0025427403496504253
+      "mass": 0.002542145804508395
     },
     {
       "id": "extraction/ts.py:88:_text",
-      "mass": 0.00220209773459977
+      "mass": 0.002201582838719768
     },
     {
       "id": "render/canvas.py:321:page",
-      "mass": 0.0020588283059047095
+      "mass": 0.002058346909372746
     },
     {
       "id": "views/heatmap.py:58:pagerank",
-      "mass": 0.002049250304440602
+      "mass": 0.0020487711474437872
     },
     {
       "id": "views/orient.py:221:orient",
-      "mass": 0.0020244336749318686
+      "mass": 0.0020239603205747594
     },
     {
       "id": "render/tokens.py:80:css_vars",
-      "mass": 0.0017500040593477094
+      "mass": 0.001749594872315416
     },
     {
       "id": "views/heatmap.py:48:_is_product",
-      "mass": 0.0016882872759458282
+      "mass": 0.0016878925195568109
     },
     {
       "id": "render/tokens.py:91:block",
-      "mass": 0.001487503449386585
+      "mass": 0.0014871556403874759
     },
     {
       "id": "graph/markov.py:135:decisions",
-      "mass": 0.0010279288804712935
+      "mass": 0.0010276885294931298
     },
     {
       "id": "graph/index.py:68:_analyze_source",
-      "mass": 0.0009873235477803615
+      "mass": 0.000987092691173849
     },
     {
       "id": "extraction/core.py:197:loc",
-      "mass": 0.000917733954462095
+      "mass": 0.0009175193693322646
     },
     {
       "id": "extraction/core.py:61:loc",
-      "mass": 0.000917733954462095
+      "mass": 0.0009175193693322646
     },
     {
       "id": "views/seams.py:176:_is_product",
-      "mass": 0.0009125877168886414
+      "mass": 0.0009123743350619296
     },
     {
       "id": "extraction/config.py:123:module_of",
-      "mass": 0.0008741412601834239
+      "mass": 0.0008739368679270034
     },
     {
       "id": "graph/weave.py:61:_split",
-      "mass": 0.0008737153917634363
+      "mass": 0.0008735110990828823
     },
     {
       "id": "graph/index.py:148:query",
-      "mass": 0.0007849424975219936
+      "mass": 0.000784758961772709
     },
     {
       "id": "graph/weave.py:158:_symbol_at",
-      "mass": 0.0006916253747777126
+      "mass": 0.0006914636585012365
     },
     {
       "id": "graph/weave.py:86:Weave",
-      "mass": 0.0006916253747777126
+      "mass": 0.0006914636585012365
     },
     {
       "id": "graph/weave.py:65:module_of",
-      "mass": 0.0006811490339062735
+      "mass": 0.0006809897672145008
     },
     {
       "id": "extraction/core.py:751:blocks",
-      "mass": 0.0006167375442186795
+      "mass": 0.000616593338261619
     },
     {
       "id": "views/diff.py:83:snapshot_of",
-      "mass": 0.0006130926518237211
+      "mass": 0.0006129492981138159
     },
     {
       "id": "views/locks.py:94:propose",
-      "mass": 0.0006006646553268191
+      "mass": 0.0006005242075387287
     },
     {
-      "id": "extraction/bootstrap.py:96:detect",
-      "mass": 0.0006000563956444614
+      "id": "extraction/bootstrap.py:102:detect",
+      "mass": 0.000599916090080592
     },
     {
       "id": "views/seams.py:181:detect",
-      "mass": 0.0006000563956444614
+      "mass": 0.000599916090080592
     },
     {
       "id": "graph/runtime.py:62:observed",
-      "mass": 0.0005271350729730794
+      "mass": 0.0005270118179182736
     },
     {
       "id": "views/services.py:54:reach",
-      "mass": 0.0005271350729730794
+      "mass": 0.0005270118179182736
     },
     {
       "id": "extraction/config.py:150:is_root_dir",
-      "mass": 0.0004722234794279105
+      "mass": 0.00047211306383619796
     },
     {
       "id": "extraction/config.py:153:is_product_dir",
-      "mass": 0.0004722234794279105
+      "mass": 0.00047211306383619796
     },
     {
       "id": "views/heatmap.py:110:by_file",
-      "mass": 0.00047078197963057407
+      "mass": 0.0004706719010911369
     },
     {
       "id": "views/flow.py:246:neighbors_by_module",
-      "mass": 0.0004536054906193398
+      "mass": 0.00045349942829781833
     },
     {
       "id": "views/diff.py:35:Snapshot",
-      "mass": 0.00044230255578239905
+      "mass": 0.00044219913632475026
     },
     {
       "id": "views/flow.py:182:trace",
-      "mass": 0.0004371749120211287
+      "mass": 0.00043707269150810235
     },
     {
       "id": "views/route.py:48:trace",
-      "mass": 0.0004371749120211287
+      "mass": 0.00043707269150810235
     },
     {
       "id": "views/sequence.py:74:trace",
-      "mass": 0.00043274320450670684
+      "mass": 0.00043264202021828127
     },
     {
       "id": "extraction/core.py:698:levels",
-      "mass": 0.00041978787070319175
+      "mass": 0.00041968971563937475
     },
     {
       "id": "graph/weave.py:138:levels",
-      "mass": 0.00041978787070319175
+      "mass": 0.00041968971563937475
     },
     {
       "id": "graph/index.py:39:skeleton_of",
-      "mass": 0.00041961250780205126
+      "mass": 0.0004195143937390927
     },
     {
       "id": "graph/index.py:51:signature_of",
-      "mass": 0.00041961250780205126
+      "mass": 0.0004195143937390927
     },
     {
       "id": "views/duplicates.py:30:analyze",
-      "mass": 0.00038007590826560016
+      "mass": 0.0003799870386773631
     },
     {
       "id": "views/atlas.py:43:depths",
-      "mass": 0.00036827027328235543
+      "mass": 0.00036818416409753983
     },
     {
       "id": "graph/weave.py:73:is_product_dir",
-      "mass": 0.000367966347605152
+      "mass": 0.000367880309480538
     },
     {
       "id": "graph/weave.py:77:is_root_dir",
-      "mass": 0.000367966347605152
+      "mass": 0.000367880309480538
     },
     {
       "id": "views/orient.py:156:neighbors",
-      "mass": 0.00034415372460886156
+      "mass": 0.00034407325437177367
     },
     {
       "id": "views/orient.py:204:cohesion",
-      "mass": 0.00034415372460886156
+      "mass": 0.00034407325437177367
     },
     {
       "id": "views/orient.py:278:_duplicates_of_target",
-      "mass": 0.00034415372460886156
+      "mass": 0.00034407325437177367
     },
     {
       "id": "views/atlas.py:126:sort_rows",
-      "mass": 0.0003358352169057217
+      "mass": 0.00033575669170586326
     },
     {
       "id": "extraction/core.py:239:_Anonymizer",
-      "mass": 0.00032292905340043686
+      "mass": 0.00032285354592640717
     },
     {
       "id": "views/heatmap.py:134:concentration",
-      "mass": 0.00030654632591186053
+      "mass": 0.00030647464905690793
     },
     {
       "id": "views/sequence.py:108:_collect_ids",
-      "mass": 0.00030654632591186053
+      "mass": 0.00030647464905690793
     },
     {
       "id": "views/sequence.py:282:reach_all",
-      "mass": 0.00030654632591186053
+      "mass": 0.00030647464905690793
     },
     {
       "id": "views/services.py:101:from_files",
-      "mass": 0.00030654632591186053
+      "mass": 0.00030647464905690793
     },
     {
       "id": "views/diff.py:168:verdict",
-      "mass": 0.00030033232766340953
+      "mass": 0.00030026210376936434
     },
     {
       "id": "extraction/core.py:659:_close",
-      "mass": 0.0002946220490299439
+      "mass": 0.0002945531603191006
     },
     {
       "id": "views/atlas.py:180:_close",
-      "mass": 0.0002946220490299439
+      "mass": 0.0002945531603191006
     },
     {
       "id": "views/services.py:71:_close",
-      "mass": 0.0002946220490299439
+      "mass": 0.0002945531603191006
     },
     {
       "id": "graph/index.py:35:_h",
-      "mass": 0.0002853365056589967
+      "mass": 0.0002852697880980068
     },
     {
       "id": "views/flow.py:240:_nickname",
-      "mass": 0.00026976007591319627
+      "mass": 0.0002696970004452826
     },
     {
       "id": "graph/index.py:57:jaccard",
-      "mass": 0.0002668804490535774
+      "mass": 0.0002668180469017277
     },
     {
       "id": "views/atlas.py:61:layers",
-      "mass": 0.0002637909070330433
+      "mass": 0.0002637292272786511
     },
     {
       "id": "extraction/core.py:49:Symbol",
-      "mass": 0.0002625391374483874
+      "mass": 0.00026247775038088867
     },
     {
       "id": "views/atlas.py:164:_group",
-      "mass": 0.00026197930862792147
+      "mass": 0.0002619180524625896
     },
     {
       "id": "views/atlas.py:193:_edges",
-      "mass": 0.00026197930862792147
+      "mass": 0.0002619180524625896
     },
     {
       "id": "views/blueprint.py:247:door_candidates",
-      "mass": 0.00024343343438757158
+      "mass": 0.00024337651462880638
     },
     {
       "id": "views/duplicates.py:25:_ngrams",
-      "mass": 0.0002328663873637583
+      "mass": 0.00023281193840018967
     },
     {
       "id": "graph/weave.py:141:resolve",
-      "mass": 0.00022978242098626103
+      "mass": 0.00022972869311785674
     },
     {
       "id": "views/flow.py:359:mermaid",
-      "mass": 0.00022058874706121887
+      "mass": 0.00022053716886136562
     },
     {
       "id": "views/sequence.py:180:mermaid",
-      "mass": 0.00022058874706121887
+      "mass": 0.00022053716886136562
     },
     {
       "id": "views/orient.py:50:resolve",
-      "mass": 0.00021091140091544273
+      "mass": 0.00021086208548090038
     },
     {
       "id": "extraction/core.py:216:_nested_bodies",
-      "mass": 0.00020969076507092673
+      "mass": 0.00020964173504305438
     },
     {
       "id": "views/orient.py:191:_rows",
-      "mass": 0.00019502044382052982
+      "mass": 0.00019497484401679373
     },
     {
-      "id": "extraction/bootstrap.py:302:render",
-      "mass": 0.00019003795413280008
+      "id": "extraction/bootstrap.py:446:render",
+      "mass": 0.00018999351933868155
     },
     {
       "id": "render/page.py:200:render",
-      "mass": 0.00019003795413280008
+      "mass": 0.00018999351933868155
     },
     {
       "id": "extraction/config.py:147:excluded",
-      "mass": 0.000180110774681696
+      "mass": 0.00018006866106803034
     },
     {
       "id": "views/sequence.py:130:_lane",
-      "mass": 0.0001778563953014845
+      "mass": 0.00017781480880783984
     },
     {
       "id": "views/seams.py:272:search",
-      "mass": 0.00016645533461011195
+      "mass": 0.00016559875805170516
     },
     {
       "id": "graph/contracts.py:55:reaches",
-      "mass": 0.0001558656606894003
+      "mass": 0.00015582921608297838
     },
     {
       "id": "views/diff.py:108:compare",
-      "mass": 0.00015327316295593027
+      "mass": 0.00015323732452845397
     },
     {
       "id": "views/seams.py:44:_literal",
-      "mass": 0.00014921698964783254
+      "mass": 0.0001491820996379991
     },
     {
       "id": "views/communities.py:156:describe",
-      "mass": 0.00014705916470747924
+      "mass": 0.00014702477924091043
     },
     {
       "id": "views/communities.py:416:islands",
-      "mass": 0.00014705916470747924
+      "mass": 0.00014702477924091043
     },
     {
       "id": "views/consumption.py:98:no_consumer",
-      "mass": 0.00014705916470747924
+      "mass": 0.00014702477924091043
     },
     {
       "id": "views/flow.py:281:_internal_parts",
-      "mass": 0.00014705916470747924
+      "mass": 0.00014702477924091043
     },
     {
       "id": "views/flow.py:292:mermaid_sequence",
-      "mass": 0.00014705916470747924
+      "mass": 0.00014702477924091043
     },
     {
       "id": "extraction/core.py:685:_alive_fixpoint",
-      "mass": 0.00014272787599844126
+      "mass": 0.00014269450327764228
     },
     {
       "id": "graph/runtime.py:33:read_rows",
-      "mass": 0.0001412588669299515
+      "mass": 0.00014122583769419838
     },
     {
       "id": "views/locks.py:47:read_rows",
-      "mass": 0.0001412588669299515
+      "mass": 0.00014122583769419838
     },
     {
       "id": "views/services.py:106:shared",
-      "mass": 0.00013602972733044353
+      "mass": 0.00013599792077457722
     },
     {
       "id": "views/communities.py:223:_matrix",
-      "mass": 0.00013589775112883313
+      "mass": 0.00013586597543255248
     },
     {
       "id": "views/locks.py:160:_reachable",
-      "mass": 0.00013474299505217833
+      "mass": 0.00013471148936154177
     },
     {
       "id": "views/route.py:30:_reachable",
-      "mass": 0.00013474299505217833
+      "mass": 0.00013471148936154177
     },
     {
       "id": "extraction/config.py:135:area_of",
-      "mass": 0.00013420770128932382
-    },
-    {
-      "id": "extraction/bootstrap.py:71:_walk",
-      "mass": 0.00013276322060391655
-    },
-    {
-      "id": "extraction/ts.py:414:_walk",
-      "mass": 0.00013276322060391655
+      "mass": 0.000134176320760517
     },
     {
       "id": "views/sequence.py:209:_id",
-      "mass": 0.00013235324818596124
+      "mass": 0.0001323223012675525
     },
     {
       "id": "graph/contracts.py:104:verify",
-      "mass": 0.0001288986942982193
+      "mass": 0.00012886855512436268
     },
     {
       "id": "render/walkthrough.py:58:verify",
-      "mass": 0.0001288986942982193
+      "mass": 0.00012886855512436268
     },
     {
       "id": "graph/markov.py:42:seam_pairs",
-      "mass": 0.00012784920122056671
+      "mass": 0.00012781930743996546
     },
     {
       "id": "views/locks.py:68:verify",
-      "mass": 0.0001266919694218667
+      "mass": 0.00012666234622578772
     },
     {
       "id": "graph/contracts.py:84:evaluate",
-      "mass": 0.00012635879000544124
+      "mass": 0.0001263292447148618
     },
     {
       "id": "extraction/core.py:577:_resolve",
-      "mass": 0.00011888129700431562
+      "mass": 0.00011885350010508501
     },
     {
       "id": "extraction/rs.py:294:_resolve",
-      "mass": 0.00011888129700431562
+      "mass": 0.00011885350010508501
     },
     {
       "id": "views/locks.py:24:_resolve",
-      "mass": 0.00011888129700431562
+      "mass": 0.00011885350010508501
     },
     {
       "id": "views/seams.py:132:_resolve",
-      "mass": 0.00011888129700431562
+      "mass": 0.00011885350010508501
     },
     {
       "id": "views/sequence.py:257:_count_leaves",
-      "mass": 0.00011699707837548705
+      "mass": 0.00011696972204588985
     },
     {
       "id": "views/atlas.py:86:level",
-      "mass": 0.00010819502051679524
+      "mass": 0.00010816972228837601
+    },
+    {
+      "id": "extraction/bootstrap.py:77:_walk",
+      "mass": 0.00010810711266989113
+    },
+    {
+      "id": "extraction/ts.py:414:_walk",
+      "mass": 0.00010810711266989113
     },
     {
       "id": "extraction/core.py:565:file_of",
-      "mass": 0.00010807275201278201
-    },
-    {
-      "id": "extraction/bootstrap.py:158:_detect_py",
-      "mass": 0.00010737851286804084
-    },
-    {
-      "id": "extraction/bootstrap.py:275:_detect_ts",
-      "mass": 0.00010737851286804084
+      "mass": 0.00010804748237427502
     },
     {
       "id": "views/atlas.py:99:_compact",
-      "mass": 0.000105516362836671
+      "mass": 0.00010549169093368632
     },
     {
       "id": "graph/weave.py:69:area_of",
-      "mass": 0.0001045774295687806
+      "mass": 0.00010455297720893615
     },
     {
       "id": "views/sequence.py:125:_resolver_simple",
-      "mass": 9.326731739172595e-05
+      "mass": 9.324550956973782e-05
     },
     {
       "id": "views/communities.py:354:_mcl_on",
-      "mass": 9.276039619272544e-05
+      "mass": 9.27387068986466e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:461:in_config",
+      "mass": 9.181133636783421e-05
     },
     {
       "id": "views/communities.py:32:nodes_of",
-      "mass": 8.515751630289384e-05
+      "mass": 8.513760471889652e-05
     },
     {
       "id": "views/communities.py:51:adjacency",
-      "mass": 8.515751630289384e-05
+      "mass": 8.513760471889652e-05
     },
     {
       "id": "views/communities.py:69:cluster",
-      "mass": 8.515751630289384e-05
+      "mass": 8.513760471889652e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:273:_detect_rs",
+      "mass": 8.49881127329852e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:302:_detect_py",
+      "mass": 8.49881127329852e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:419:_detect_ts",
+      "mass": 8.49881127329852e-05
     },
     {
       "id": "graph/markov.py:103:expected_visits",
-      "mass": 8.206601667734433e-05
+      "mass": 8.204682795018344e-05
     },
     {
       "id": "graph/markov.py:53:transitions",
-      "mass": 8.206601667734433e-05
-    },
-    {
-      "id": "extraction/bootstrap.py:317:in_config",
-      "mass": 8.1726592559501e-05
+      "mass": 8.204682795018344e-05
     },
     {
       "id": "extraction/core.py:101:visit",
-      "mass": 8.073226335010922e-05
+      "mass": 8.071338648160179e-05
     },
     {
       "id": "views/sequence.py:296:closure",
-      "mass": 8.017365443732747e-05
+      "mass": 8.015490818377043e-05
     },
     {
       "id": "render/figure.py:32:_e",
-      "mass": 7.809658208606658e-05
+      "mass": 7.807832149461139e-05
     },
     {
       "id": "render/journey.py:41:_e",
-      "mass": 7.809658208606658e-05
+      "mass": 7.807832149461139e-05
     },
     {
       "id": "render/page.py:179:_e",
-      "mass": 7.809658208606658e-05
+      "mass": 7.807832149461139e-05
     },
     {
       "id": "views/views.py:138:_prune_rows",
-      "mass": 7.565807023495738e-05
+      "mass": 7.564037981814769e-05
     },
     {
       "id": "views/orient.py:149:_by_module",
-      "mass": 7.548408028327318e-05
+      "mass": 7.546643054782543e-05
     },
     {
       "id": "views/communities.py:361:norm",
-      "mass": 7.420831692066338e-05
+      "mass": 7.419096548584438e-05
     },
     {
       "id": "extraction/core.py:66:FileFacts",
-      "mass": 7.364241010370632e-05
+      "mass": 7.362519098863822e-05
     },
     {
       "id": "graph/runtime.py:99:summary",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "render/page.py:412:render_bridges",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "render/page.py:478:render_sequence",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "render/walkthrough.py:246:to_png",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/atlas.py:217:from_surface",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/blueprint.py:209:report",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/communities.py:179:contrast",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/communities.py:266:sweep_k",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/communities.py:306:submodules",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/communities.py:382:merges",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/consumption.py:128:print_rows",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/decisions.py:163:report",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/flow.py:416:print_rows",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/heatmap.py:147:by_module",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/heatmap.py:169:deletion_risk",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/orient.py:296:print_rows",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/route.py:83:report",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:288:print_rows",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:370:print_bridges",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:410:workspace_catalogs",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:430:crossings",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:470:print_crossings",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:629:scan_mentions",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:659:reachability",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/seams.py:701:print_reach",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/sequence.py:134:report",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/sequence.py:382:report_reach",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/services.py:115:print_rows",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/views.py:156:combine",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/views.py:171:purity",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/views.py:189:nmi",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/views.py:43:lexical_view",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/views.py:86:evolution_view",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "views/workshop.py:43:combine",
-      "mass": 7.352958235373962e-05
+      "mass": 7.351238962045521e-05
     },
     {
       "id": "graph/blocks.py:31:condense",
-      "mass": 7.20443098726784e-05
+      "mass": 7.202746442721214e-05
     },
     {
       "id": "graph/markov.py:158:forks",
-      "mass": 7.20443098726784e-05
+      "mass": 7.202746442721214e-05
     },
     {
       "id": "graph/markov.py:197:annotate_with_runtime",
-      "mass": 7.20443098726784e-05
+      "mass": 7.202746442721214e-05
     },
     {
       "id": "extraction/core.py:308:_own_bound",
-      "mass": 6.862242369516648e-05
-    },
-    {
-      "id": "extraction/bootstrap.py:89:_read",
-      "mass": 6.791402284220729e-05
+      "mass": 6.86063783582777e-05
     },
     {
       "id": "views/locks.py:152:_invert",
-      "mass": 6.737149752608916e-05
+      "mass": 6.735574468077089e-05
     },
     {
       "id": "views/route.py:40:_invert",
-      "mass": 6.737149752608916e-05
+      "mass": 6.735574468077089e-05
     },
     {
       "id": "views/locks.py:145:_toml",
-      "mass": 6.717959958264868e-05
+      "mass": 6.71638916070713e-05
     },
     {
       "id": "views/views.py:151:_normalize",
-      "mass": 6.250014497670392e-05
+      "mass": 6.248553115412201e-05
     },
     {
       "id": "views/seams.py:48:_kwarg",
-      "mass": 5.9875877575744575e-05
+      "mass": 5.986187736072614e-05
     },
     {
       "id": "views/consumption.py:66:_classify",
-      "mass": 5.555568442373681e-05
+      "mass": 5.554269435921956e-05
     },
     {
       "id": "views/consumption.py:76:_readers_by_symbol",
-      "mass": 5.555568442373681e-05
+      "mass": 5.554269435921956e-05
     },
     {
       "id": "extraction/core.py:724:_fingerprint",
-      "mass": 5.5283158386985526e-05
+      "mass": 5.527023204378246e-05
     },
     {
       "id": "extraction/core.py:737:_def_of",
-      "mass": 5.5283158386985526e-05
+      "mass": 5.527023204378246e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:95:_read",
+      "mass": 5.375269665439374e-05
     },
     {
       "id": "views/sequence.py:115:_count",
-      "mass": 5.3180490173062224e-05
+      "mass": 5.31680554778526e-05
     },
     {
       "id": "views/sequence.py:219:collapse",
-      "mass": 5.3180490173062224e-05
+      "mass": 5.31680554778526e-05
     },
     {
       "id": "views/sequence.py:29:_step",
-      "mass": 5.3180490173062224e-05
+      "mass": 5.31680554778526e-05
     },
     {
       "id": "views/seams.py:520:detect_ts",
-      "mass": 4.916124685524762e-05
+      "mass": 4.9149751941967344e-05
     },
     {
       "id": "views/seams.py:75:route_prefixes",
-      "mass": 4.916124685524762e-05
+      "mass": 4.9149751941967344e-05
     },
     {
       "id": "views/flow.py:130:targets",
-      "mass": 4.638159248641521e-05
+      "mass": 4.63707475136585e-05
     },
     {
       "id": "views/flow.py:116:branchings",
-      "mass": 4.504226364635309e-05
+      "mass": 4.503173183631365e-05
     },
     {
       "id": "views/flow.py:161:_for_sequence",
-      "mass": 4.504226364635309e-05
+      "mass": 4.503173183631365e-05
     },
     {
       "id": "views/flow.py:54:_UnambiguousOnly",
-      "mass": 4.504226364635309e-05
+      "mass": 4.503173183631365e-05
     },
     {
       "id": "views/flow.py:77:_raices_de_producto",
-      "mass": 4.504226364635309e-05
+      "mass": 4.503173183631365e-05
     },
     {
       "id": "views/flow.py:83:gates",
-      "mass": 4.504226364635309e-05
+      "mass": 4.503173183631365e-05
     },
     {
       "id": "views/flow.py:98:common_steps",
-      "mass": 4.504226364635309e-05
+      "mass": 4.503173183631365e-05
     },
     {
       "id": "views/communities.py:242:modularity",
-      "mass": 4.2486681737294254e-05
+      "mass": 4.2476747475074e-05
     },
     {
       "id": "views/seams.py:675:_count_of",
-      "mass": 4.1666763317802606e-05
+      "mass": 4.165702076941467e-05
     },
     {
       "id": "extraction/core.py:668:_by_containment",
-      "mass": 4.043956485332296e-05
+      "mass": 4.043010924870386e-05
     },
     {
       "id": "extraction/core.py:187:Fragment",
-      "mass": 4.038306523725228e-05
+      "mass": 4.037362284392199e-05
     },
     {
       "id": "views/views.py:35:_subtokens",
-      "mass": 3.947377577476036e-05
+      "mass": 3.946454599207706e-05
     },
     {
       "id": "extraction/config.py:49:split_surface_target",
-      "mass": 3.774204014163659e-05
+      "mass": 3.7733215273912716e-05
     },
     {
       "id": "render/journey.py:71:draw",
-      "mass": 3.756607508682755e-05
+      "mass": 3.7557291363485584e-05
     },
     {
       "id": "render/walkthrough.py:121:draw",
-      "mass": 3.756607508682755e-05
+      "mass": 3.7557291363485584e-05
     },
     {
       "id": "graph/contracts.py:49:callers_of",
-      "mass": 3.5801657147964366e-05
+      "mass": 3.5793285981794934e-05
     },
     {
       "id": "extraction/core.py:263:_bound_only_inside",
-      "mass": 3.333089152569105e-05
+      "mass": 3.332309807447305e-05
     },
     {
       "id": "views/sequence.py:213:signature",
-      "mass": 3.190829408808782e-05
+      "mass": 3.1900833270553946e-05
     },
     {
       "id": "render/page.py:183:_table",
-      "mass": 3.183676919881777e-05
+      "mass": 3.182932510572897e-05
     },
     {
       "id": "graph/blocks.py:41:cuts",
-      "mass": 3.16065359513723e-05
+      "mass": 3.159914569105868e-05
     },
     {
       "id": "views/seams.py:441:_in_target",
-      "mass": 3.125007248835196e-05
+      "mass": 3.1242765577061005e-05
     },
     {
       "id": "render/page.py:495:descend",
-      "mass": 2.8598368059895946e-05
+      "mass": 2.8591681171636266e-05
     },
     {
       "id": "views/sequence.py:188:descend",
-      "mass": 2.810061474241399e-05
+      "mass": 2.8094044239149943e-05
     },
     {
       "id": "views/sequence.py:157:descend",
-      "mass": 2.7968774357540042e-05
+      "mass": 2.7962234681278216e-05
     },
     {
       "id": "render/journey.py:50:descend",
-      "mass": 2.7106792551906852e-05
+      "mass": 2.7100454424776252e-05
     },
     {
       "id": "extraction/config.py:144:excluded_from_duplicates",
-      "mass": 2.591246685713383e-05
+      "mass": 2.5906407987998724e-05
     },
     {
       "id": "extraction/core.py:136:descend",
-      "mass": 2.553296921438034e-05
+      "mass": 2.5526999079617863e-05
     },
     {
       "id": "views/communities.py:118:normalize",
-      "mass": 2.363555553516691e-05
+      "mass": 2.3630029054895302e-05
     },
     {
-      "id": "extraction/bootstrap.py:78:_is_aux",
-      "mass": 2.355399636145917e-05
+      "id": "extraction/bootstrap.py:180:_rust_crates",
+      "mass": 2.222766024392449e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:255:_bin_targets",
+      "mass": 2.222766024392449e-05
     },
     {
       "id": "extraction/core.py:747:skeleton",
-      "mass": 2.019153261862614e-05
+      "mass": 2.0186811421960994e-05
     },
     {
       "id": "extraction/ts.py:292:skeleton",
-      "mass": 2.019153261862614e-05
+      "mass": 2.0186811421960994e-05
     },
     {
       "id": "graph/weave.py:81:excluded_from_duplicates",
-      "mass": 2.019153261862614e-05
+      "mass": 2.0186811421960994e-05
     },
     {
       "id": "render/page.py:330:_wrap",
-      "mass": 1.8879432830901335e-05
+      "mass": 1.887501843020476e-05
     },
     {
       "id": "render/walkthrough.py:92:_wrap",
-      "mass": 1.8879432830901335e-05
+      "mass": 1.887501843020476e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:84:_is_aux",
+      "mass": 1.8642553752968924e-05
     },
     {
       "id": "views/diff.py:76:by_area",
-      "mass": 1.8611741208665305e-05
+      "mass": 1.8607389399803848e-05
     },
     {
       "id": "extraction/config.py:156:root_reason",
-      "mass": 1.841060252592658e-05
-    },
-    {
-      "id": "extraction/bootstrap.py:320:door_label",
-      "mass": 1.746294712962261e-05
+      "mass": 1.8406297747159555e-05
     },
     {
       "id": "render/page.py:195:_figure",
-      "mass": 1.7359317768104935e-05
+      "mass": 1.7355258801673728e-05
     },
     {
       "id": "views/seams.py:55:_module_to_file",
-      "mass": 1.607194608074543e-05
+      "mass": 1.606818812813819e-05
     },
     {
       "id": "views/workshop.py:34:_is_product_loc",
-      "mass": 1.4492787240974821e-05
+      "mass": 1.448939852849206e-05
     },
     {
       "id": "views/workshop.py:39:_module_of_loc",
-      "mass": 1.4492787240974821e-05
+      "mass": 1.448939852849206e-05
     },
     {
       "id": "views/seams.py:486:_ts_text",
-      "mass": 1.4103132700456467e-05
+      "mass": 1.409983509702739e-05
+    },
+    {
+      "id": "extraction/bootstrap.py:464:door_label",
+      "mass": 1.3744212031973443e-05
     },
     {
       "id": "views/communities.py:123:prune",
-      "mass": 1.1817777767583455e-05
+      "mass": 1.1815014527447651e-05
     },
     {
       "id": "graph/paths.py:57:paths_to",
-      "mass": 1.1260565911588272e-05
+      "mass": 1.1257932959078413e-05
     },
     {
       "id": "graph/paths.py:95:discovered_guards",
-      "mass": 1.1260565911588272e-05
+      "mass": 1.1257932959078413e-05
     },
     {
       "id": "views/seams.py:490:_ts_strings",
-      "mass": 1.0446764952484529e-05
+      "mass": 1.0444322283289821e-05
     },
     {
       "id": "render/journey.py:64:_project",
-      "mass": 1.0111535204968562e-05
+      "mass": 1.0109170919501557e-05
     },
     {
       "id": "extraction/core.py:602:_refer",
-      "mass": 9.62372404764344e-06
+      "mass": 9.621473822378858e-06
     },
     {
       "id": "extraction/rs.py:325:_refer_rust",
-      "mass": 8.78687847828314e-06
+      "mass": 8.784823924780696e-06
     },
     {
       "id": "render/journey.py:93:y",
-      "mass": 8.278449877011782e-06
-    },
-    {
-      "id": "extraction/core.py:396:_decorator_name",
-      "mass": 7.851332120486391e-06
+      "mass": 8.276514204735127e-06
     },
     {
       "id": "graph/paths.py:49:_incoming",
-      "mass": 6.9610771057118384e-06
+      "mass": 6.959449462253772e-06
+    },
+    {
+      "id": "extraction/core.py:396:_decorator_name",
+      "mass": 6.214184584322976e-06
     },
     {
       "id": "views/seams.py:505:_path_by_convention",
-      "mass": 5.223382476242264e-06
+      "mass": 5.222161141644911e-06
     },
     {
       "id": "render/walkthrough.py:115:_box_height",
-      "mass": 4.5615948301901654e-06
+      "mass": 4.5605282352622124e-06
     },
     {
       "id": "render/page.py:325:_journey_css",
-      "mass": 4.011879474841928e-06
+      "mass": 4.010941414639098e-06
     },
     {
       "id": "render/page.py:41:_renderer",
-      "mass": 4.011879474841928e-06
+      "mass": 4.010941414639098e-06
     },
     {
       "id": "extraction/ts.py:319:_shape",
-      "mass": 3.8139561590051255e-06
+      "mass": 3.813064377358488e-06
     },
     {
       "id": "extraction/ts.py:92:_declared_name",
-      "mass": 3.8139561590051255e-06
+      "mass": 3.813064377358488e-06
     },
     {
       "id": "render/page.py:382:_bridge_diagram",
-      "mass": 3.676479116276701e-06
+      "mass": 3.675619479654236e-06
     },
     {
       "id": "render/journey.py:96:x",
-      "mass": 3.547907090147907e-06
+      "mass": 3.5470775163150544e-06
     },
     {
       "id": "render/journey.py:99:tone",
-      "mass": 3.547907090147907e-06
+      "mass": 3.5470775163150544e-06
+    },
+    {
+      "id": "extraction/bootstrap.py:232:_outermost",
+      "mass": 3.0846548960617294e-06
+    },
+    {
+      "id": "extraction/bootstrap.py:246:_has_package",
+      "mass": 3.0846548960617294e-06
     },
     {
       "id": "extraction/core.py:571:_owner",
-      "mass": 2.430339008527286e-06
+      "mass": 2.429770745151868e-06
     },
     {
       "id": "render/journey.py:45:_flatten",
-      "mass": 1.1826356967159688e-06
+      "mass": 1.1823591721050181e-06
     },
     {
       "id": "extraction/rs.py:278:_rs_crate_ok",
-      "mass": 1.0669781013046623e-06
+      "mass": 1.0667286198227714e-06
     },
     {
       "id": "render/figure.py:36:open_svg",
-      "mass": 8.658582779527629e-07
+      "mass": 8.656558224340311e-07
     },
     {
       "id": "extraction/rs.py:268:_rs_crate_dir",
-      "mass": 4.5346569217081556e-07
+      "mass": 4.533596625402116e-07
     },
     {
       "id": "render/figure.py:56:node_title",
-      "mass": 2.956589241789922e-07
+      "mass": 2.9558979302625453e-07
     },
     {
       "id": "_layers.py:28:mount",
@@ -10475,7 +10692,7 @@
     "mcview.py:87:main"
   ],
   "reasons": {
-    "root_module": 71
+    "root_module": 74
   },
   "roots": [
     "gate.py:39:_silently",
@@ -10524,6 +10741,9 @@
     "selfcheck/check_incremental.py:84:main",
     "selfcheck/check_incremental.py:93:cold",
     "selfcheck/check_incremental.py:96:warm",
+    "selfcheck/check_init_rust.py:31:_write",
+    "selfcheck/check_init_rust.py:38:_dirs_line",
+    "selfcheck/check_init_rust.py:45:main",
     "selfcheck/check_portability.py:115:_run",
     "selfcheck/check_portability.py:148:_generic_commands",
     "selfcheck/check_portability.py:185:main",
@@ -10598,6 +10818,9 @@
       "selfcheck/check_incremental.py:84:main",
       "selfcheck/check_incremental.py:93:cold",
       "selfcheck/check_incremental.py:96:warm",
+      "selfcheck/check_init_rust.py:31:_write",
+      "selfcheck/check_init_rust.py:38:_dirs_line",
+      "selfcheck/check_init_rust.py:45:main",
       "selfcheck/check_portability.py:115:_run",
       "selfcheck/check_portability.py:148:_generic_commands",
       "selfcheck/check_portability.py:185:main",
@@ -10640,31 +10863,43 @@
       "docs/liveness_probe.py:75:_loop",
       "docs/liveness_probe.py:81:start"
     ],
-    "extraction/bootstrap.py:158:_detect_py": [
-      "extraction/bootstrap.py:78:_is_aux",
-      "extraction/bootstrap.py:89:_read",
+    "extraction/bootstrap.py:102:detect": [
+      "extraction/bootstrap.py:273:_detect_rs",
+      "extraction/bootstrap.py:302:_detect_py",
+      "extraction/bootstrap.py:419:_detect_ts"
+    ],
+    "extraction/bootstrap.py:180:_rust_crates": [
+      "extraction/bootstrap.py:232:_outermost",
+      "extraction/bootstrap.py:246:_has_package"
+    ],
+    "extraction/bootstrap.py:232:_outermost": [],
+    "extraction/bootstrap.py:246:_has_package": [],
+    "extraction/bootstrap.py:255:_bin_targets": [],
+    "extraction/bootstrap.py:273:_detect_rs": [
+      "extraction/bootstrap.py:180:_rust_crates",
+      "extraction/bootstrap.py:255:_bin_targets"
+    ],
+    "extraction/bootstrap.py:302:_detect_py": [
+      "extraction/bootstrap.py:84:_is_aux",
+      "extraction/bootstrap.py:95:_read",
       "extraction/core.py:396:_decorator_name",
       "views/seams.py:272:search"
     ],
-    "extraction/bootstrap.py:236:add": [],
-    "extraction/bootstrap.py:275:_detect_ts": [
-      "extraction/bootstrap.py:89:_read"
+    "extraction/bootstrap.py:380:add": [],
+    "extraction/bootstrap.py:419:_detect_ts": [
+      "extraction/bootstrap.py:95:_read"
     ],
-    "extraction/bootstrap.py:302:render": [
-      "extraction/bootstrap.py:317:in_config",
-      "extraction/bootstrap.py:320:door_label"
+    "extraction/bootstrap.py:446:render": [
+      "extraction/bootstrap.py:461:in_config",
+      "extraction/bootstrap.py:464:door_label"
     ],
-    "extraction/bootstrap.py:317:in_config": [],
-    "extraction/bootstrap.py:320:door_label": [
-      "extraction/bootstrap.py:317:in_config"
+    "extraction/bootstrap.py:461:in_config": [],
+    "extraction/bootstrap.py:464:door_label": [
+      "extraction/bootstrap.py:461:in_config"
     ],
-    "extraction/bootstrap.py:71:_walk": [],
-    "extraction/bootstrap.py:78:_is_aux": [],
-    "extraction/bootstrap.py:89:_read": [],
-    "extraction/bootstrap.py:96:detect": [
-      "extraction/bootstrap.py:158:_detect_py",
-      "extraction/bootstrap.py:275:_detect_ts"
-    ],
+    "extraction/bootstrap.py:77:_walk": [],
+    "extraction/bootstrap.py:84:_is_aux": [],
+    "extraction/bootstrap.py:95:_read": [],
     "extraction/config.py:123:module_of": [],
     "extraction/config.py:135:area_of": [],
     "extraction/config.py:144:excluded_from_duplicates": [],
@@ -11216,6 +11451,11 @@
     "selfcheck/check_incremental.py:96:warm": [
       "extraction/factory.py:16:make_project"
     ],
+    "selfcheck/check_init_rust.py:31:_write": [],
+    "selfcheck/check_init_rust.py:38:_dirs_line": [],
+    "selfcheck/check_init_rust.py:45:main": [
+      "selfcheck/check_init_rust.py:38:_dirs_line"
+    ],
     "selfcheck/check_portability.py:115:_run": [],
     "selfcheck/check_portability.py:148:_generic_commands": [],
     "selfcheck/check_portability.py:185:main": [
@@ -11287,7 +11527,6 @@
     "selfcheck/oracle_dump.py:251:main": [
       "extraction/core.py:87:_extract",
       "extraction/factory.py:16:make_project",
-      "selfcheck/oracle_dump.py:144:_write",
       "selfcheck/oracle_dump.py:193:_ts_exports",
       "selfcheck/oracle_dump.py:46:_facts_json",
       "selfcheck/oracle_dump.py:78:_graph_json"
@@ -11681,6 +11920,9 @@
     "selfcheck/check_external_index.py": [
       "views/seams.py:309:join"
     ],
+    "selfcheck/check_init_rust.py": [
+      "views/seams.py:309:join"
+    ],
     "selfcheck/check_rust_bridge.py": [
       "views/seams.py:309:join"
     ],
@@ -11762,84 +12004,124 @@
       "name": "start"
     },
     {
-      "end": 272,
+      "end": 177,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:158:_detect_py",
+      "id": "extraction/bootstrap.py:102:detect",
       "kind": "function",
-      "line": 158,
+      "line": 102,
+      "name": "detect"
+    },
+    {
+      "end": 229,
+      "file": "extraction/bootstrap.py",
+      "id": "extraction/bootstrap.py:180:_rust_crates",
+      "kind": "function",
+      "line": 180,
+      "name": "_rust_crates"
+    },
+    {
+      "end": 243,
+      "file": "extraction/bootstrap.py",
+      "id": "extraction/bootstrap.py:232:_outermost",
+      "kind": "function",
+      "line": 232,
+      "name": "_outermost"
+    },
+    {
+      "end": 252,
+      "file": "extraction/bootstrap.py",
+      "id": "extraction/bootstrap.py:246:_has_package",
+      "kind": "function",
+      "line": 246,
+      "name": "_has_package"
+    },
+    {
+      "end": 270,
+      "file": "extraction/bootstrap.py",
+      "id": "extraction/bootstrap.py:255:_bin_targets",
+      "kind": "function",
+      "line": 255,
+      "name": "_bin_targets"
+    },
+    {
+      "end": 299,
+      "file": "extraction/bootstrap.py",
+      "id": "extraction/bootstrap.py:273:_detect_rs",
+      "kind": "function",
+      "line": 273,
+      "name": "_detect_rs"
+    },
+    {
+      "end": 416,
+      "file": "extraction/bootstrap.py",
+      "id": "extraction/bootstrap.py:302:_detect_py",
+      "kind": "function",
+      "line": 302,
       "name": "_detect_py"
     },
     {
-      "end": 239,
+      "end": 383,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:236:add",
+      "id": "extraction/bootstrap.py:380:add",
       "kind": "function",
-      "line": 236,
+      "line": 380,
       "name": "add"
     },
     {
-      "end": 298,
+      "end": 442,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:275:_detect_ts",
+      "id": "extraction/bootstrap.py:419:_detect_ts",
       "kind": "function",
-      "line": 275,
+      "line": 419,
       "name": "_detect_ts"
     },
     {
-      "end": 518,
+      "end": 673,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:302:render",
+      "id": "extraction/bootstrap.py:446:render",
       "kind": "function",
-      "line": 302,
+      "line": 446,
       "name": "render"
     },
     {
-      "end": 318,
+      "end": 462,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:317:in_config",
+      "id": "extraction/bootstrap.py:461:in_config",
       "kind": "function",
-      "line": 317,
+      "line": 461,
       "name": "in_config"
     },
     {
-      "end": 330,
+      "end": 474,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:320:door_label",
+      "id": "extraction/bootstrap.py:464:door_label",
       "kind": "function",
-      "line": 320,
+      "line": 464,
       "name": "door_label"
     },
     {
-      "end": 75,
+      "end": 81,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:71:_walk",
+      "id": "extraction/bootstrap.py:77:_walk",
       "kind": "function",
-      "line": 71,
+      "line": 77,
       "name": "_walk"
     },
     {
-      "end": 86,
+      "end": 92,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:78:_is_aux",
+      "id": "extraction/bootstrap.py:84:_is_aux",
       "kind": "function",
-      "line": 78,
+      "line": 84,
       "name": "_is_aux"
     },
     {
-      "end": 93,
+      "end": 99,
       "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:89:_read",
+      "id": "extraction/bootstrap.py:95:_read",
       "kind": "function",
-      "line": 89,
+      "line": 95,
       "name": "_read"
-    },
-    {
-      "end": 155,
-      "file": "extraction/bootstrap.py",
-      "id": "extraction/bootstrap.py:96:detect",
-      "kind": "function",
-      "line": 96,
-      "name": "detect"
     },
     {
       "end": 133,
@@ -13434,6 +13716,30 @@
       "name": "warm"
     },
     {
+      "end": 35,
+      "file": "selfcheck/check_init_rust.py",
+      "id": "selfcheck/check_init_rust.py:31:_write",
+      "kind": "function",
+      "line": 31,
+      "name": "_write"
+    },
+    {
+      "end": 42,
+      "file": "selfcheck/check_init_rust.py",
+      "id": "selfcheck/check_init_rust.py:38:_dirs_line",
+      "kind": "function",
+      "line": 38,
+      "name": "_dirs_line"
+    },
+    {
+      "end": 117,
+      "file": "selfcheck/check_init_rust.py",
+      "id": "selfcheck/check_init_rust.py:45:main",
+      "kind": "function",
+      "line": 45,
+      "name": "main"
+    },
+    {
       "end": 136,
       "file": "selfcheck/check_portability.py",
       "id": "selfcheck/check_portability.py:115:_run",
@@ -14780,7 +15086,7 @@
     },
     {
       "from": "docs/liveness_probe.py:116:on_enter",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -14824,124 +15130,244 @@
       "weight": 1.0
     },
     {
-      "from": "extraction/bootstrap.py:158:_detect_py",
-      "to": "extraction/bootstrap.py:236:add",
-      "weight": 2.125
-    },
-    {
-      "from": "extraction/bootstrap.py:158:_detect_py",
-      "to": "extraction/bootstrap.py:78:_is_aux",
-      "weight": 3.0
-    },
-    {
-      "from": "extraction/bootstrap.py:158:_detect_py",
-      "to": "extraction/bootstrap.py:89:_read",
-      "weight": 4.0
-    },
-    {
-      "from": "extraction/bootstrap.py:158:_detect_py",
-      "to": "extraction/core.py:396:_decorator_name",
+      "from": "extraction/bootstrap.py:102:detect",
+      "to": "extraction/bootstrap.py:273:_detect_rs",
       "weight": 1.0
     },
     {
-      "from": "extraction/bootstrap.py:158:_detect_py",
-      "to": "selfcheck/oracle_dump.py:166:add",
-      "weight": 2.125
+      "from": "extraction/bootstrap.py:102:detect",
+      "to": "extraction/bootstrap.py:302:_detect_py",
+      "weight": 1.0
     },
     {
-      "from": "extraction/bootstrap.py:158:_detect_py",
-      "to": "views/seams.py:272:search",
-      "weight": 0.5
+      "from": "extraction/bootstrap.py:102:detect",
+      "to": "extraction/bootstrap.py:419:_detect_ts",
+      "weight": 1.0
     },
     {
-      "from": "extraction/bootstrap.py:158:_detect_py",
+      "from": "extraction/bootstrap.py:102:detect",
+      "to": "extraction/bootstrap.py:77:_walk",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:102:detect",
+      "to": "extraction/ts.py:414:_walk",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:102:detect",
       "to": "views/seams.py:309:join",
       "weight": 1.0
     },
     {
-      "from": "extraction/bootstrap.py:236:add",
-      "to": "extraction/bootstrap.py:236:add",
-      "weight": 0.125
-    },
-    {
-      "from": "extraction/bootstrap.py:236:add",
-      "to": "selfcheck/oracle_dump.py:166:add",
-      "weight": 0.125
-    },
-    {
-      "from": "extraction/bootstrap.py:275:_detect_ts",
-      "to": "extraction/bootstrap.py:71:_walk",
-      "weight": 0.5
-    },
-    {
-      "from": "extraction/bootstrap.py:275:_detect_ts",
-      "to": "extraction/bootstrap.py:89:_read",
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "extraction/bootstrap.py:232:_outermost",
       "weight": 1.0
     },
     {
-      "from": "extraction/bootstrap.py:275:_detect_ts",
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "extraction/bootstrap.py:246:_has_package",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "extraction/bootstrap.py:380:add",
+      "weight": 0.125
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "extraction/bootstrap.py:77:_walk",
+      "weight": 0.5
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "extraction/config.py:234:load",
+      "weight": 0.08333333333333333
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
       "to": "extraction/ts.py:414:_walk",
       "weight": 0.5
     },
     {
-      "from": "extraction/bootstrap.py:275:_detect_ts",
-      "to": "views/seams.py:309:join",
-      "weight": 0.5
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "graph/index.py:137:load",
+      "weight": 0.08333333333333333
     },
     {
-      "from": "extraction/bootstrap.py:302:render",
-      "to": "extraction/bootstrap.py:317:in_config",
-      "weight": 4.0
-    },
-    {
-      "from": "extraction/bootstrap.py:302:render",
-      "to": "extraction/bootstrap.py:320:door_label",
-      "weight": 1.0
-    },
-    {
-      "from": "extraction/bootstrap.py:302:render",
+      "from": "extraction/bootstrap.py:180:_rust_crates",
       "to": "mcp_server.py:234:get",
+      "weight": 1.25
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "render/walkthrough.py:53:load",
+      "weight": 0.08333333333333333
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "selfcheck/oracle_dump.py:166:add",
+      "weight": 0.125
+    },
+    {
+      "from": "extraction/bootstrap.py:180:_rust_crates",
+      "to": "views/seams.py:309:join",
       "weight": 1.5
     },
     {
-      "from": "extraction/bootstrap.py:302:render",
-      "to": "views/seams.py:309:join",
-      "weight": 2.75
+      "from": "extraction/bootstrap.py:246:_has_package",
+      "to": "extraction/config.py:234:load",
+      "weight": 0.08333333333333333
     },
     {
-      "from": "extraction/bootstrap.py:320:door_label",
-      "to": "extraction/bootstrap.py:317:in_config",
-      "weight": 1.0
+      "from": "extraction/bootstrap.py:246:_has_package",
+      "to": "graph/index.py:137:load",
+      "weight": 0.08333333333333333
     },
     {
-      "from": "extraction/bootstrap.py:320:door_label",
+      "from": "extraction/bootstrap.py:246:_has_package",
+      "to": "mcp_server.py:234:get",
+      "weight": 0.25
+    },
+    {
+      "from": "extraction/bootstrap.py:246:_has_package",
+      "to": "render/walkthrough.py:53:load",
+      "weight": 0.08333333333333333
+    },
+    {
+      "from": "extraction/bootstrap.py:246:_has_package",
       "to": "views/seams.py:309:join",
       "weight": 0.25
     },
     {
-      "from": "extraction/bootstrap.py:96:detect",
-      "to": "extraction/bootstrap.py:158:_detect_py",
-      "weight": 1.0
+      "from": "extraction/bootstrap.py:255:_bin_targets",
+      "to": "extraction/config.py:234:load",
+      "weight": 0.08333333333333333
     },
     {
-      "from": "extraction/bootstrap.py:96:detect",
-      "to": "extraction/bootstrap.py:275:_detect_ts",
-      "weight": 1.0
+      "from": "extraction/bootstrap.py:255:_bin_targets",
+      "to": "graph/index.py:137:load",
+      "weight": 0.08333333333333333
     },
     {
-      "from": "extraction/bootstrap.py:96:detect",
-      "to": "extraction/bootstrap.py:71:_walk",
-      "weight": 1.0
-    },
-    {
-      "from": "extraction/bootstrap.py:96:detect",
-      "to": "extraction/ts.py:414:_walk",
-      "weight": 1.0
-    },
-    {
-      "from": "extraction/bootstrap.py:96:detect",
-      "to": "views/seams.py:309:join",
+      "from": "extraction/bootstrap.py:255:_bin_targets",
+      "to": "mcp_server.py:234:get",
       "weight": 0.75
+    },
+    {
+      "from": "extraction/bootstrap.py:255:_bin_targets",
+      "to": "render/walkthrough.py:53:load",
+      "weight": 0.08333333333333333
+    },
+    {
+      "from": "extraction/bootstrap.py:273:_detect_rs",
+      "to": "extraction/bootstrap.py:180:_rust_crates",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:273:_detect_rs",
+      "to": "extraction/bootstrap.py:255:_bin_targets",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:273:_detect_rs",
+      "to": "views/seams.py:309:join",
+      "weight": 1.25
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "extraction/bootstrap.py:380:add",
+      "weight": 2.125
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "extraction/bootstrap.py:84:_is_aux",
+      "weight": 3.0
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "extraction/bootstrap.py:95:_read",
+      "weight": 4.0
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "extraction/core.py:396:_decorator_name",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "selfcheck/oracle_dump.py:166:add",
+      "weight": 2.125
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "views/seams.py:272:search",
+      "weight": 0.5
+    },
+    {
+      "from": "extraction/bootstrap.py:302:_detect_py",
+      "to": "views/seams.py:309:join",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:380:add",
+      "to": "extraction/bootstrap.py:380:add",
+      "weight": 0.125
+    },
+    {
+      "from": "extraction/bootstrap.py:380:add",
+      "to": "selfcheck/oracle_dump.py:166:add",
+      "weight": 0.125
+    },
+    {
+      "from": "extraction/bootstrap.py:419:_detect_ts",
+      "to": "extraction/bootstrap.py:77:_walk",
+      "weight": 0.5
+    },
+    {
+      "from": "extraction/bootstrap.py:419:_detect_ts",
+      "to": "extraction/bootstrap.py:95:_read",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:419:_detect_ts",
+      "to": "extraction/ts.py:414:_walk",
+      "weight": 0.5
+    },
+    {
+      "from": "extraction/bootstrap.py:419:_detect_ts",
+      "to": "views/seams.py:309:join",
+      "weight": 0.5
+    },
+    {
+      "from": "extraction/bootstrap.py:446:render",
+      "to": "extraction/bootstrap.py:461:in_config",
+      "weight": 6.0
+    },
+    {
+      "from": "extraction/bootstrap.py:446:render",
+      "to": "extraction/bootstrap.py:464:door_label",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:446:render",
+      "to": "mcp_server.py:234:get",
+      "weight": 2.0
+    },
+    {
+      "from": "extraction/bootstrap.py:446:render",
+      "to": "views/seams.py:309:join",
+      "weight": 2.75
+    },
+    {
+      "from": "extraction/bootstrap.py:464:door_label",
+      "to": "extraction/bootstrap.py:461:in_config",
+      "weight": 1.0
+    },
+    {
+      "from": "extraction/bootstrap.py:464:door_label",
+      "to": "views/seams.py:309:join",
+      "weight": 0.25
     },
     {
       "from": "extraction/config.py:123:module_of",
@@ -14965,7 +15391,7 @@
     },
     {
       "from": "extraction/config.py:214:both_layout_configs",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -15060,7 +15486,7 @@
     },
     {
       "from": "extraction/core.py:308:_own_bound",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.75
     },
     {
@@ -15110,7 +15536,7 @@
     },
     {
       "from": "extraction/core.py:482:_build",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -15210,7 +15636,7 @@
     },
     {
       "from": "extraction/core.py:577:_resolve",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.375
     },
     {
@@ -15270,7 +15696,7 @@
     },
     {
       "from": "extraction/core.py:659:_close",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -15285,7 +15711,7 @@
     },
     {
       "from": "extraction/core.py:668:_by_containment",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -15605,7 +16031,7 @@
     },
     {
       "from": "extraction/rs.py:294:_resolve",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.375
     },
     {
@@ -15675,7 +16101,7 @@
     },
     {
       "from": "extraction/rs.py:47:_parse_use_names",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.375
     },
     {
@@ -15685,7 +16111,7 @@
     },
     {
       "from": "extraction/rs.py:89:_cargo_dep_names",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -15730,7 +16156,7 @@
     },
     {
       "from": "extraction/ts.py:154:_build",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.5
     },
     {
@@ -15800,7 +16226,7 @@
     },
     {
       "from": "extraction/ts.py:192:_map_reach_ts",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.5
     },
     {
@@ -15840,12 +16266,12 @@
     },
     {
       "from": "extraction/ts.py:222:_analyze_ts",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.75
     },
     {
       "from": "extraction/ts.py:222:_analyze_ts",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.5
     },
     {
@@ -15915,7 +16341,7 @@
     },
     {
       "from": "extraction/ts.py:292:skeleton",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.5
     },
     {
@@ -15960,12 +16386,12 @@
     },
     {
       "from": "extraction/ts.py:349:_names_of_pattern",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
       "from": "extraction/ts.py:349:_names_of_pattern",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.5
     },
     {
@@ -16005,7 +16431,7 @@
     },
     {
       "from": "extraction/ts.py:426:_exported",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.5
     },
     {
@@ -16041,96 +16467,101 @@
     {
       "from": "gate.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "gate.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "gate.py:45:main",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -16205,7 +16636,7 @@
     },
     {
       "from": "graph/blocks.py:31:condense",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.375
     },
     {
@@ -16390,7 +16821,7 @@
     },
     {
       "from": "graph/paths.py:49:_incoming",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -16400,7 +16831,7 @@
     },
     {
       "from": "graph/paths.py:57:paths_to",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -16495,13 +16926,13 @@
     },
     {
       "from": "graph/weave.py:173:build",
-      "to": "extraction/bootstrap.py:236:add",
-      "weight": 0.25
+      "to": "extraction/bootstrap.py:102:detect",
+      "weight": 0.125
     },
     {
       "from": "graph/weave.py:173:build",
-      "to": "extraction/bootstrap.py:96:detect",
-      "weight": 0.125
+      "to": "extraction/bootstrap.py:380:add",
+      "weight": 0.25
     },
     {
       "from": "graph/weave.py:173:build",
@@ -16780,13 +17211,13 @@
     },
     {
       "from": "mcp_server.py:455:call",
-      "to": "extraction/bootstrap.py:302:render",
-      "weight": 0.125
+      "to": "extraction/bootstrap.py:102:detect",
+      "weight": 0.375
     },
     {
       "from": "mcp_server.py:455:call",
-      "to": "extraction/bootstrap.py:96:detect",
-      "weight": 0.375
+      "to": "extraction/bootstrap.py:446:render",
+      "weight": 0.125
     },
     {
       "from": "mcp_server.py:455:call",
@@ -17046,92 +17477,97 @@
     {
       "from": "mcview.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "mcview.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "mcview.py",
@@ -17170,13 +17606,13 @@
     },
     {
       "from": "mcview.py:87:main",
-      "to": "extraction/bootstrap.py:302:render",
-      "weight": 0.25
+      "to": "extraction/bootstrap.py:102:detect",
+      "weight": 0.625
     },
     {
       "from": "mcview.py:87:main",
-      "to": "extraction/bootstrap.py:96:detect",
-      "weight": 0.625
+      "to": "extraction/bootstrap.py:446:render",
+      "weight": 0.25
     },
     {
       "from": "mcview.py:87:main",
@@ -18301,92 +18737,97 @@
     {
       "from": "selfcheck/backtest.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/backtest.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/backtest.py:28:main",
@@ -18431,92 +18872,97 @@
     {
       "from": "selfcheck/check_blocks.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_blocks.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_blocks.py:109:main",
@@ -18581,96 +19027,101 @@
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_config_keys.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_config_keys.py:46:_keys",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -18721,27 +19172,27 @@
     {
       "from": "selfcheck/check_contracts.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
@@ -18751,67 +19202,72 @@
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_contracts.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_contracts.py:90:main",
@@ -18846,92 +19302,97 @@
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_dead_names.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_dead_names.py:50:dead_names",
@@ -18956,92 +19417,97 @@
     {
       "from": "selfcheck/check_determinism.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_determinism.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_determinism.py:126:main",
@@ -19065,7 +19531,7 @@
     },
     {
       "from": "selfcheck/check_determinism.py:51:_render",
-      "to": "extraction/bootstrap.py:96:detect",
+      "to": "extraction/bootstrap.py:102:detect",
       "weight": 0.125
     },
     {
@@ -19206,92 +19672,97 @@
     {
       "from": "selfcheck/check_external_index.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_external_index.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_external_index.py",
@@ -19305,7 +19776,7 @@
     },
     {
       "from": "selfcheck/check_external_index.py:139:compare",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -19400,7 +19871,7 @@
     },
     {
       "from": "selfcheck/check_external_index.py:99:_theirs",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -19416,92 +19887,97 @@
     {
       "from": "selfcheck/check_figures.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_figures.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_figures.py:126:main",
@@ -19536,92 +20012,97 @@
     {
       "from": "selfcheck/check_incremental.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_incremental.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_incremental.py:68:_digest",
@@ -19689,94 +20170,239 @@
       "weight": 0.08333333333333333
     },
     {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "gate.py:45:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "mcview.py:87:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/backtest.py:28:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_blocks.py:109:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_config_keys.py:73:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_contracts.py:90:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_dead_names.py:79:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_determinism.py:126:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_external_index.py:198:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_figures.py:126:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_incremental.py:84:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_portability.py:185:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_reach.py:244:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_rust_bridge.py:55:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/check_view.py:93:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/oracle_dump.py:251:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "selfcheck/run_gate.py:80:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_init_rust.py",
+      "to": "views/seams.py:309:join",
+      "weight": 0.25
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:31:_write",
+      "to": "views/seams.py:309:join",
+      "weight": 0.25
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "extraction/bootstrap.py:102:detect",
+      "weight": 0.625
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "extraction/bootstrap.py:446:render",
+      "weight": 0.375
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "render/page.py:200:render",
+      "weight": 0.375
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "selfcheck/check_init_rust.py:31:_write",
+      "weight": 6.5
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "selfcheck/check_init_rust.py:38:_dirs_line",
+      "weight": 3.0
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "selfcheck/oracle_dump.py:144:_write",
+      "weight": 6.5
+    },
+    {
+      "from": "selfcheck/check_init_rust.py:45:main",
+      "to": "views/seams.py:181:detect",
+      "weight": 0.625
+    },
+    {
       "from": "selfcheck/check_portability.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_portability.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_portability.py:115:_run",
@@ -19836,96 +20462,101 @@
     {
       "from": "selfcheck/check_reach.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_reach.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_reach.py:127:_edges_by_name",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -20036,92 +20667,97 @@
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_rust_bridge.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_rust_bridge.py",
@@ -20220,7 +20856,7 @@
     },
     {
       "from": "selfcheck/check_rust_bridge.py:55:main",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -20316,72 +20952,77 @@
     {
       "from": "selfcheck/check_view.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/check_view.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
@@ -20391,22 +21032,22 @@
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/check_view.py",
@@ -20541,92 +21182,97 @@
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/oracle_dump.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/oracle_dump.py",
@@ -20640,12 +21286,12 @@
     },
     {
       "from": "selfcheck/oracle_dump.py:153:_ts_ref_sites",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 2.5
     },
     {
       "from": "selfcheck/oracle_dump.py:153:_ts_ref_sites",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 0.125
     },
     {
@@ -20725,8 +21371,13 @@
     },
     {
       "from": "selfcheck/oracle_dump.py:251:main",
+      "to": "selfcheck/check_init_rust.py:31:_write",
+      "weight": 2.0
+    },
+    {
+      "from": "selfcheck/oracle_dump.py:251:main",
       "to": "selfcheck/oracle_dump.py:144:_write",
-      "weight": 4.0
+      "weight": 2.0
     },
     {
       "from": "selfcheck/oracle_dump.py:251:main",
@@ -20771,92 +21422,97 @@
     {
       "from": "selfcheck/run_gate.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "selfcheck/run_gate.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "selfcheck/run_gate.py",
@@ -20891,92 +21547,97 @@
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "gate.py:45:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "mcview.py:87:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/backtest.py:28:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_blocks.py:109:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_config_keys.py:73:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_contracts.py:90:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_dead_names.py:79:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_determinism.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_external_index.py:198:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_figures.py:126:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_incremental.py:84:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
+    },
+    {
+      "from": "skills/mcview-repo/scripts/check_dead.py",
+      "to": "selfcheck/check_init_rust.py:45:main",
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_portability.py:185:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_reach.py:244:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_rust_bridge.py:55:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/check_view.py:93:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/oracle_dump.py:251:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "selfcheck/run_gate.py:80:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py",
       "to": "skills/mcview-repo/scripts/check_dead.py:67:main",
-      "weight": 0.05555555555555555
+      "weight": 0.05263157894736842
     },
     {
       "from": "skills/mcview-repo/scripts/check_dead.py:47:clasificar",
@@ -21150,7 +21811,7 @@
     },
     {
       "from": "views/atlas.py:61:layers",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -21195,7 +21856,7 @@
     },
     {
       "from": "views/blueprint.py:48:build",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -21325,7 +21986,7 @@
     },
     {
       "from": "views/communities.py:266:sweep_k",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -21415,7 +22076,7 @@
     },
     {
       "from": "views/communities.py:354:_mcl_on",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -21445,7 +22106,7 @@
     },
     {
       "from": "views/communities.py:416:islands",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.625
     },
     {
@@ -21470,7 +22131,7 @@
     },
     {
       "from": "views/communities.py:69:cluster",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -21520,7 +22181,7 @@
     },
     {
       "from": "views/consumption.py:76:_readers_by_symbol",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.25
     },
     {
@@ -21820,7 +22481,7 @@
     },
     {
       "from": "views/flow.py:130:targets",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -21935,7 +22596,7 @@
     },
     {
       "from": "views/flow.py:292:mermaid_sequence",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22005,7 +22666,7 @@
     },
     {
       "from": "views/heatmap.py:147:by_module",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22090,7 +22751,7 @@
     },
     {
       "from": "views/locks.py:152:_invert",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22100,7 +22761,7 @@
     },
     {
       "from": "views/locks.py:160:_reachable",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22395,7 +23056,7 @@
     },
     {
       "from": "views/orient.py:50:resolve",
-      "to": "extraction/bootstrap.py:96:detect",
+      "to": "extraction/bootstrap.py:102:detect",
       "weight": 0.125
     },
     {
@@ -22445,7 +23106,7 @@
     },
     {
       "from": "views/route.py:30:_reachable",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22460,7 +23121,7 @@
     },
     {
       "from": "views/route.py:40:_invert",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22550,7 +23211,7 @@
     },
     {
       "from": "views/seams.py:181:detect",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.375
     },
     {
@@ -22605,7 +23266,7 @@
     },
     {
       "from": "views/seams.py:309:join",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22630,7 +23291,7 @@
     },
     {
       "from": "views/seams.py:410:workspace_catalogs",
-      "to": "extraction/bootstrap.py:96:detect",
+      "to": "extraction/bootstrap.py:102:detect",
       "weight": 0.5
     },
     {
@@ -22690,12 +23351,12 @@
     },
     {
       "from": "views/seams.py:520:detect_ts",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.25
     },
     {
       "from": "views/seams.py:520:detect_ts",
-      "to": "extraction/bootstrap.py:71:_walk",
+      "to": "extraction/bootstrap.py:77:_walk",
       "weight": 1.0
     },
     {
@@ -22740,7 +23401,7 @@
     },
     {
       "from": "views/seams.py:629:scan_mentions",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -22775,7 +23436,7 @@
     },
     {
       "from": "views/seams.py:75:route_prefixes",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.25
     },
     {
@@ -22835,7 +23496,7 @@
     },
     {
       "from": "views/sequence.py:108:_collect_ids",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -23120,7 +23781,7 @@
     },
     {
       "from": "views/sequence.py:296:closure",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.25
     },
     {
@@ -23135,7 +23796,7 @@
     },
     {
       "from": "views/sequence.py:29:_step",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -23270,7 +23931,7 @@
     },
     {
       "from": "views/services.py:71:_close",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {
@@ -23355,12 +24016,12 @@
     },
     {
       "from": "views/workshop.py:43:combine",
-      "to": "extraction/bootstrap.py:236:add",
+      "to": "extraction/bootstrap.py:102:detect",
       "weight": 0.125
     },
     {
       "from": "views/workshop.py:43:combine",
-      "to": "extraction/bootstrap.py:96:detect",
+      "to": "extraction/bootstrap.py:380:add",
       "weight": 0.125
     },
     {

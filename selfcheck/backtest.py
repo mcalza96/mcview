@@ -21,15 +21,23 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import _layers  # noqa: E402,F401  — mounts the layers on sys.path
 
-import diff as _dif   # noqa: E402
+import config as _config  # noqa: E402
+import diff as _dif       # noqa: E402
 
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     n = int(args[0]) if args else 20
-    toml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcview.toml")
     if "--config" in sys.argv:
+        # Explicit stays explicit: a nonexistent --config must keep failing downstream.
         toml_path = sys.argv[sys.argv.index("--config") + 1]
+    else:
+        _tool_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        _own = os.path.join(_tool_root, "mcview.toml")
+        _parent = os.path.join(os.path.dirname(_tool_root), "mcview.toml")
+        toml_path = (_config.discover()
+                     or (_own if os.path.exists(_own)
+                         else _parent if os.path.exists(_parent) else _own))
 
     repo = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                           capture_output=True, text=True, check=True).stdout.strip()
@@ -60,7 +68,7 @@ def main():
         for s in signals:
             count[s.split(":")[0][:28]] += 1
 
-        mark = {"revisar": "!", "limpio": " "}[v]
+        mark = {"review": "!", "clean": " "}[v]
         neto = d["net_total"]
         print(f"  {mark} {sha}  {neto:+5d} sym  {asunto[:52]}")
         for s in signals:

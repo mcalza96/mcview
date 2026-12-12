@@ -41,7 +41,22 @@ import flow as _flow        # noqa: E402
 import heatmap as _heatmap          # noqa: E402
 import orient as _orient  # noqa: E402
 
-TOML = _config.discover()          # the config no longer lives inside the tool
+def _find_toml() -> str | None:
+    """Both layouts, deduplicated: discovery from the cwd first (the historical
+    semantic), then the tool root (the tool IS the project) and its parent (the tool
+    copied inside another project)."""
+    found = _config.discover()
+    if found:
+        return found
+    tool_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for base in (tool_root, os.path.dirname(tool_root)):
+        cand = os.path.join(base, "mcview.toml")
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+TOML = _find_toml()          # the config no longer lives inside the tool
 
 
 def _largest_target(project) -> str | None:

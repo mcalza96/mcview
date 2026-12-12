@@ -198,16 +198,23 @@ def compare(cfg_path: str) -> dict | None:
 def main() -> int:
     record = "--record" in sys.argv
     root = os.path.dirname(AQUI)
-    configs = sorted(f for f in os.listdir(os.path.dirname(root))
-                     if f.startswith("mcview") and f.endswith(".toml")
-                     and not f.startswith("mcview.workspace"))
+    # Both layouts: the tool IS the project (config at its own root) and the tool copied
+    # inside another project (config at the parent). Deduplicated by basename, tool root first.
+    _by_name = {}
+    for _base in (root, os.path.dirname(root)):
+        for _name in sorted(os.listdir(_base)):
+            if (_name.startswith("mcview") and _name.endswith(".toml")
+                    and not _name.startswith("mcview.workspace")
+                    and _name not in _by_name):
+                _by_name[_name] = os.path.join(_base, _name)
+    configs = sorted(_by_name)
     base = {}
     if os.path.exists(BASELINE):
         base = json.load(open(BASELINE, encoding="utf-8"))
 
     failures, results, skipped = [], {}, []
     for name in configs:
-        path = os.path.join(os.path.dirname(root), name)
+        path = _by_name[name]
         try:
             r = compare(path)
         except SystemExit as e:            # optional parser missing: BaseException, not Exception

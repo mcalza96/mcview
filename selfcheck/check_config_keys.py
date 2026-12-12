@@ -39,7 +39,10 @@ else:  # pragma: no cover
 # Sections whose KEYS are user-declared values, not part of the tool's contract.
 VALUE_SECTIONS = {"modules", "services", "surfaces", "areas"}
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Both layouts: the tool IS the project (config at its own root) and the tool copied
+# inside another project (config at the parent). Deduplicated by basename, tool root first.
+_PARENT = os.path.dirname(ROOT)
 
 
 def _keys(d: dict, section: str | None = None) -> set[str]:
@@ -70,7 +73,14 @@ def _source() -> str:
 
 
 def main() -> int:
-    tomls = sorted(glob.glob(os.path.join(ROOT, "mcview*.toml")))
+    tomls = []
+    seen = set()
+    for base in (ROOT, _PARENT):
+        for p in sorted(glob.glob(os.path.join(base, "mcview*.toml"))):
+            if os.path.basename(p) not in seen:
+                seen.add(os.path.basename(p))
+                tomls.append(p)
+    tomls = sorted(tomls)
     if not tomls:
         print("  ~ SKIPPED: no mcview*.toml at the root — nothing was measured")
         return 2

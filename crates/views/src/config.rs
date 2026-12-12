@@ -1,12 +1,14 @@
 //! The slice of project configuration the views read.
 //!
 //! Python's views go through `project.cfg` (`_is_product`, `module_of`,
-//! `area_of`, and —atlas/blueprint— `name`, `surfaces`, `dispatch`, `seams`);
+//! `area_of`, `surfaces`, `crosscutting_modules`, `observability`,
+//! `transport`, and —atlas/blueprint— `name`, `dispatch`, `seams`);
 //! the exported graph carries none of that, so the config travels
 //! separately. The fields are mirrored here with `extraction/config.py`'s
-//! exact rules; whoever builds a graph (a later ticket) fills this from
-//! the `mcview.toml` reader. The atlas/blueprint fields are additive and
-//! defaulted, so a heatmap-only config still deserializes.
+//! exact rules and serde defaults, so a config JSON written before a field
+//! existed still deserializes (empty means "nothing declared", Python's
+//! default for every one of them); whoever builds a graph (a later ticket)
+//! fills this from the `mcview.toml` reader.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,11 +29,21 @@ pub struct ProjectConfig {
     pub modules: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub areas: BTreeMap<String, Vec<String>>,
-    /// `[surfaces]`: door name → declared targets (`file:symbol`, file,
-    /// module...). Scalar declarations arrive already normalised to a
-    /// one-element list by whoever builds this config, as Python does.
+    /// `[surfaces]`: a door a user walks through -> its targets (a handler,
+    /// a `file:symbol`, a module...). Read by `orient::resolve` first;
+    /// scalar declarations arrive already normalised to a one-element list
+    /// by whoever builds this config, as Python does.
     #[serde(default)]
     pub surfaces: BTreeMap<String, Vec<String>>,
+    /// Modules that are plumbing by nature (top-level `crosscutting_modules`).
+    #[serde(default)]
+    pub crosscutting_modules: Vec<String>,
+    /// `[consumption] observability`: files that only WATCH a value.
+    #[serde(default)]
+    pub observability: Vec<String>,
+    /// `[consumption] transport`: files that only RELAY a value.
+    #[serde(default)]
+    pub transport: Vec<String>,
     /// `[dispatch]`: only `at`/`opens` are read by the views; the map is
     /// kept whole so "declared but empty of keys" stays distinguishable
     /// from "not declared", as Python's `if disp:` sees it.

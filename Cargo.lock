@@ -121,6 +121,7 @@ name = "mcview-views"
 version = "0.1.0"
 dependencies = [
  "rayon",
+ "regex",
  "serde",
  "serde_json",
 ]

@@ -83,19 +83,29 @@ def lexical_view(project, nodes, top_k=30):
     return _prune_rows(S, top_k)
 
 
-def evolution_view(project, nodes, repo, commits=400, top_k=30):
-    """Git co-change, at file level, propagated to the symbols."""
+def evolution_view(project, nodes, repo, commits=400, top_k=30, log_text=None):
+    """Git co-change, at file level, propagated to the symbols.
+
+    `log_text` (T-RUST-03C) feeds an already recorded `git log` instead of
+    running git: the frozen oracle corpus versions the history excerpt
+    (`selfcheck/oracle/corpus/git_log.txt`) so regenerating the golden
+    never shells out and never moves with new commits. `None` keeps the
+    live behaviour byte for byte.
+    """
     import numpy as np
     import scipy.sparse as sp
 
     root_rel = project.cfg.root.replace(repo + "/", "")
-    try:
-        output = subprocess.run(
-            ["git", "-C", repo, "log", f"-{commits}", "--name-only",
-             "--pretty=format:%H", "--", root_rel],
-            capture_output=True, text=True, check=True, timeout=120).stdout
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        return sp.csr_matrix((len(nodes), len(nodes)), dtype=np.float32)
+    if log_text is None:
+        try:
+            output = subprocess.run(
+                ["git", "-C", repo, "log", f"-{commits}", "--name-only",
+                 "--pretty=format:%H", "--", root_rel],
+                capture_output=True, text=True, check=True, timeout=120).stdout
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return sp.csr_matrix((len(nodes), len(nodes)), dtype=np.float32)
+    else:
+        output = log_text
 
     files_of = defaultdict(list)
     for i, sid in enumerate(nodes):

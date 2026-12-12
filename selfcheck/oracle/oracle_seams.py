@@ -1,74 +1,44 @@
-#!/usr/bin/env python3
-"""Additive oracle for the Rust `seams` port (T-RUST-05E).
+"""seams/repo.json + seams/synthetic.json sobre el corpus (T-RUST-03C).
 
-Writes the versioned goldens under `crates/views/tests/golden/seams/`:
+Movido desde `crates/views/tests/oracle_seams.py` (borrado) con un solo
+cambio: el caso repo se analiza sobre el proyecto del corpus (con su
+conteo de literales), no sobre el árbol vivo. El caso sintético no cambia:
+los stubs se arman desde los fixtures versionados bajo
+`golden/seams/synthetic/` y las entradas de Rust son los literales crudos
+exportados; la clasificación bajo prueba es la del crate.
 
-* `repo.json` — this repository: the real project (factory) has no `[seams]`
-  in `mcview.toml`, so the Python `detect` output is the documented empty
-  catalog, with the literal counts the scan would have walked.
-* `synthetic.json` — two fixture projects under `golden/seams/synthetic/`
-  (backend: Python sources; frontend: TypeScript sources). For each project
-  the file carries the RAW exported literals (decorators/calls/string
-  constants and the reconstructed route prefixes for Python; call/string
-  observations for TypeScript) as the Rust input, plus the expected catalog
-  computed by the real `views/seams.py` over a stub project built from the
-  fixture files — the same stub pattern as `heatmap_parity.rs`. Also the
-  expected `join`, `crossings`, `search`, `scan_mentions` + `reachability`
-  results, all computed by the real Python functions.
-
-This script changes no behaviour of anything existing and does not modify
-`selfcheck/oracle_dump.py`. Regenerate from the repository root with
-tree-sitter available (the frontend fixture needs it; without it this
-script exits 2 and writes nothing):
-
-    uv run --no-project --with tomli --with tree-sitter \
-        --with tree-sitter-typescript \
-        python crates/views/tests/oracle_seams.py
-
-Output is byte-stable: sorted keys, observations in the exact `ast.walk` /
-tree walk order the Python collectors use, lists sorted where Python
-returns sets. Two runs must produce identical files (diff is the check).
+Salida byte-estable: claves ordenadas, observaciones en el orden exacto
+de `ast.walk` / del walk TS que usan los colectores, listas ordenadas
+donde Python devuelve sets.
 """
 from __future__ import annotations
 
 import ast
-import json
 import os
 import sys
 from types import SimpleNamespace
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.normpath(os.path.join(AQUI, "..", "..", ".."))
-sys.path.insert(0, ROOT)
-import _layers  # noqa: E402,F401  — mounts the layers on sys.path
 
-import seams as _seams  # noqa: E402
+from _ctx import Ctx, dump  # noqa: E402  (lo carga oracle_dump por ruta)
 
-GOLDEN = os.path.join(AQUI, "golden", "seams")
-SYNTH = os.path.join(GOLDEN, "synthetic")
 BACKEND_FILES = ["api.py", "routes/__init__.py", "routes/ops.py",
                  "tests/test_api.py", "worker.py"]
 FRONTEND_FILES = ["app/api/grants/route.ts", "app/api/status/route.ts",
                   "app/page.ts"]
 
 
-def _write(name: str, payload: dict) -> None:
-    path = os.path.join(GOLDEN, name)
-    os.makedirs(GOLDEN, exist_ok=True)
-    text = json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    print(f"crates/views/tests/golden/seams/{name}")
-
-
 def _py_observations(project) -> dict:
-    """Raw literals of a Python project, in `ast.walk` order per file.
+    """Literales crudos de un proyecto Python, en orden `ast.walk` por archivo.
 
-    The partition mirrors `seams.detect`: a FunctionDef node yields its
-    decorator calls; a Call node with an attribute function yields a call
-    observation (decorator calls are visited again as their own nodes, as
-    in Python); a string constant yields a string observation.
+    La partición espeja `seams.detect`: un FunctionDef produce sus llamadas
+    de decorador; un Call con función atributo produce una observación de
+    llamada (las llamadas de decorador se visitan de nuevo como nodos
+    propios, como en Python); una constante string produce una observación
+    de string.
     """
+    import seams as _seams
+
     decs, calls, strings = [], [], []
     for rel, tree in project._arboles.items():
         for n in ast.walk(tree):
@@ -108,9 +78,11 @@ def _py_observations(project) -> dict:
 
 
 def _ts_observations(roots) -> list:
-    """Raw observations of a TS project: member calls and string/template
-    nodes, with the string fragments `seams._ts_strings` extracts."""
+    """Observaciones crudas de un proyecto TS: llamadas miembro y nodos
+    string/template, con los fragmentos que `seams._ts_strings` extrae."""
     import ts as _ts
+
+    import seams as _seams
 
     files = []
     for rel in sorted(roots):
@@ -135,10 +107,10 @@ def _ts_observations(roots) -> list:
     return files
 
 
-def _backend_stub():
+def _backend_stub(synth: str):
     import config as _config
 
-    root = os.path.join(SYNTH, "backend")
+    root = os.path.join(synth, "backend")
     cfg = _config.Config(
         name="backend", root=root, language="python",
         root_dirs=("api.py", "worker.py", "routes/", "tests/"),
@@ -160,11 +132,11 @@ def _backend_stub():
     return SimpleNamespace(cfg=cfg, _arboles=arboles, by_file=dict(arboles))
 
 
-def _frontend_stub():
+def _frontend_stub(synth: str):
     import config as _config
     import ts as _ts
 
-    root = os.path.join(SYNTH, "frontend")
+    root = os.path.join(synth, "frontend")
     cfg = _config.Config(
         name="frontend", root=root, language="typescript",
         root_dirs=("app/page.ts",), product_dirs=("app/page.ts",),
@@ -186,32 +158,35 @@ def _frontend_stub():
     return SimpleNamespace(cfg=cfg, _ts_roots=roots)
 
 
-def main() -> int:
+def generate(ctx: Ctx) -> dict[str, bytes]:
+    import seams as _seams
+
     try:
         import tree_sitter  # noqa: F401
         import tree_sitter_typescript  # noqa: F401
     except ImportError as exc:
-        print(f"  ~ seams oracle not generated (delta): tree_sitter unavailable ({exc}); "
-              "install it (see the module docstring) instead of inventing the export.",
+        print(f"  ~ par de seams omitido (delta): tree_sitter no disponible ({exc})",
               file=sys.stderr)
-        return 2
+        return {}
 
-    backend = _backend_stub()
-    frontend = _frontend_stub()
+    synth = os.path.join(ctx.root, "crates", "views", "tests",
+                         "golden", "seams", "synthetic")
+    backend = _backend_stub(synth)
+    frontend = _frontend_stub(synth)
     cat_backend = _seams.detect(backend)
     cat_frontend = _seams.detect(frontend)
     catalogs = {"backend": cat_backend, "frontend": cat_frontend}
 
-    bases = [os.path.relpath(os.path.join(SYNTH, d), ROOT)
+    bases = [os.path.relpath(os.path.join(synth, d), ctx.root)
              for d in ("backend", "frontend")]
     tool_lits = sorted(cat_backend.get("exports", {}).get("tool", {}))
     mentions = _seams.scan_mentions(tool_lits, bases, ())
 
-    # `workspace_catalogs` selection replicated over the stubs: the real
-    # function loads mcview*.toml files and builds live projects, whose
-    # `_arboles` order is the filesystem walk order (see the heatmap
-    # parity note); over exported inputs the port applies the same filter
-    # (declared seams, name != excepto) to these same catalogs.
+    # `workspace_catalogs` replicado sobre los stubs: la función real carga
+    # archivos mcview*.toml y construye proyectos vivos, cuyo orden de
+    # `_arboles` es el orden del walk (ver la nota de paridad de heatmap);
+    # sobre entradas exportadas el port aplica el mismo filtro (seams
+    # declarado, nombre != excepto) a estos mismos catálogos.
     declared = [name for name, p in (("backend", backend), ("frontend", frontend))
                 if p.cfg.seams]
 
@@ -254,9 +229,10 @@ def main() -> int:
         },
         "mentions_expected": {lit: sorted(paths)
                               for lit, paths in mentions.items()},
-        # Selectors win over inert when present (see seams.reachability):
-        # page.ts is the live artifact that makes retrieval__query
-        # selectable; the other tools are mentioned only in inert places.
+        # Los selectores ganan sobre lo inerte cuando existen (ver
+        # seams.reachability): page.ts es el artefacto vivo que hace a
+        # retrieval__query seleccionable; las demás herramientas solo se
+        # mencionan en lugares inertes.
         "reachability_expected": _seams.reachability(
             cat_backend, mentions, inert=("docs/", "tests/"),
             selectors=("page.ts",)),
@@ -265,13 +241,8 @@ def main() -> int:
             "except_backend": [n for n in declared if n != "backend"],
         },
     }
-    _write("synthetic.json", synthetic)
 
-    import config as _config
-    import factory as _factory
-
-    cfg = _config.load(os.path.join(ROOT, "mcview.toml"))
-    project = _factory.make_project(cfg)
+    project = ctx.corpus_project()
     obs = _py_observations(project)
     repo = {
         "meta": {
@@ -282,24 +253,16 @@ def main() -> int:
             "route_prefixes": len(obs["route_prefixes"]),
         },
         "input": {
-            "name": cfg.name, "language": cfg.language,
-            "seams": cfg.seams or None,
+            "name": project.cfg.name, "language": project.cfg.language,
+            "seams": project.cfg.seams or None,
             "py": {"decorators": [], "calls": [], "strings": [],
                    "route_prefixes": [], "is_product": {}},
             "ts": {"files": []},
         },
         "expected": _seams.detect(project),
     }
-    _write("repo.json", repo)
-    print(f"backend in_product: {cat_backend.get('in_product')}")
-    print(f"frontend in_product: {cat_frontend.get('in_product')}")
-    print(f"bridges: {len(synthetic['join_expected'])}; "
-          f"crossings sale={len(synthetic['crossings_expected']['sale'])} "
-          f"entra={len(synthetic['crossings_expected']['entra'])}; "
-          f"reachability rows: {len(synthetic['reachability_expected'])}")
-    print(f"repo meta: {repo['meta']}; repo expected: {repo['expected']}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    base = "crates/views/tests/golden/seams"
+    return {
+        f"{base}/synthetic.json": dump(synthetic),
+        f"{base}/repo.json": dump(repo),
+    }

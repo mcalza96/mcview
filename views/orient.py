@@ -236,7 +236,11 @@ def orient(project, rank: dict[str, float], levels: dict[str, set[str]],
     for sid, r in rank.items():
         file_mass[project.symbols[sid].file] += r / total_mass
 
-    target_mass = sum(file_mass[a] for a in files)
+    # ORDENADO, por la misma razón aritmética que `markov.expected_visits`:
+    # `files` es un set y la suma de floats no es asociativa; el mismo
+    # target sobre el mismo grafo daba shares que diferían en los últimos
+    # bits entre procesos (T-RUST-03C: el gate regenera con dos semillas).
+    target_mass = sum(file_mass[a] for a in sorted(files))
 
     # temperature: how liveness is distributed inside the target
     temperatura = {status: len(inside & sids) for status, sids in levels.items()}

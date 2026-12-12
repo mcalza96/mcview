@@ -1,7 +1,9 @@
 //! Parity tests for `duplicates` and `diff` against the Python oracle.
 //!
 //! Provenance of the goldens under `tests/golden/diff/`:
-//! `crates/views/tests/gen_oracle_diff.py` (run from the repo root),
+//! the single oracle (`python3 selfcheck/oracle_dump.py`, module
+//! `selfcheck/oracle/oracle_diff.py`, T-RUST-03C; the previous generator
+//! `crates/views/tests/gen_oracle_diff.py` was deleted there), which
 //! which drives the live oracle (`views/duplicates.py:analyze`,
 //! `views/diff.py:Snapshot/compare/verdict`) over this repo and over a
 //! declared synthetic twin case, and records command + commits in each

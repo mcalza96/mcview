@@ -40,6 +40,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcview-graph"
+version = "0.1.0"
+dependencies = [
+ "mcview-facts",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "mcview-views"
 version = "0.1.0"
 dependencies = [

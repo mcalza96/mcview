@@ -13,16 +13,20 @@
 
 pub mod atlas;
 pub mod blueprint;
+pub mod canvas;
 pub mod communities;
 pub mod config;
 pub mod consumption;
 pub mod diff;
 pub mod duplicates;
+pub mod figure;
 pub mod graph;
 pub mod heatmap;
+pub mod journey;
 pub mod orient;
 pub mod seams;
 pub mod sequence;
+pub mod tokens;
 pub mod views;
 
 pub use atlas::{
@@ -31,9 +35,10 @@ pub use atlas::{
     SIMBOLO, SUELTO,
 };
 pub use blueprint::{
-    build as blueprint_build, door_candidates, report as blueprint_report, Blueprint,
-    BlueprintCut, BlueprintEdge, BlueprintNode, Door, CAVEATS,
+    build as blueprint_build, door_candidates, report as blueprint_report, Blueprint, BlueprintCut,
+    BlueprintEdge, BlueprintNode, Door, CAVEATS,
 };
+pub use canvas::{colores_js, nombres_canvas, page as canvas_page, tonos_js};
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
@@ -45,21 +50,26 @@ pub use duplicates::{
     analyze, blake2b, blake2b_hex, ngrams, DuplicatesReport, SkeletonBlock, SkeletonEntry,
     Type12Group, Type3Pair, N_GRAMA,
 };
+pub use figure::{escape as figure_escape, node_title, open_svg, TITLE_MAX};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,
     DeletionRisk, FileMass, ModuleMass, AMORTIGUACION, ITERACIONES, TOLERANCIA,
 };
+pub use journey::{
+    draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,
+    ALTO_CARRIL, ANCHO_PASO, MARGEN_IZQ, MARGEN_SUP, RADIO,
+};
+pub use orient::{
+    cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
+    Caliente, DupSymbol, DupType12, DupType3, DuplicateRow, Duplicates, NeighborRow, Neighbors,
+    OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
+    COHESION_MINIMA, DEFAULT_TOP, FRIO,
+};
 pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
-};
-pub use orient::{
-    cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
-    Caliente, DuplicateRow, Duplicates, DupSymbol, DupType12, DupType3, NeighborRow, Neighbors,
-    OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
-    COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.
 pub use sequence::{
@@ -68,4 +78,5 @@ pub use sequence::{
     ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
     TOPE_POR_NIVEL,
 };
+pub use tokens::{css_vars, DARK, LIGHT, STATUS, TONES};
 pub use views::CsrMatrix;

@@ -10,6 +10,9 @@ serde = { version = "1.0", features = ["derive"] }
 rayon = "1.12"
 # `consumes_tool` patterns are Python `re` patterns anchored at the start.
 regex = "1"
+# `canvas.page` embeds the atlas model as JSON at runtime, and `journey`
+# reads the caller's tree as JSON values.
+serde_json = "1.0"
 
 # Golden tests parse the exported graph and the heatmap oracle as JSON.
 [dev-dependencies]

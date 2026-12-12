@@ -1,0 +1,4 @@
+# Fake workspace: documenta el layout, no compila nada.
+[workspace]
+resolver = "2"
+members = ["crates/*"]

@@ -41,9 +41,15 @@ from __future__ import annotations
 import ast
 import os
 import re
+import sys
 
 from config import DEFAULT_IGNORED
 from core import _decorator_name
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover — mismo amparo que `config.py` bajo el piso 3.11
+    import tomli as tomllib
 
 # Decorators that wrap a function without REGISTERING it anywhere. A registry decorator makes
 # its target reachable by name; these only change how it is called. Treating them as roots
@@ -102,6 +108,8 @@ def detect(root: str) -> dict:
     """
     py: list[str] = []
     ts: list[str] = []
+    rs: list[str] = []
+    has_cargo = os.path.isfile(os.path.join(root, "Cargo.toml"))
     for dirpath, filenames in _walk(root):
         for f in filenames:
             p = os.path.join(dirpath, f)
@@ -109,10 +117,14 @@ def detect(root: str) -> dict:
                 py.append(p)
             elif f.endswith((".ts", ".tsx")):
                 ts.append(p)
+            elif f.endswith(".rs"):
+                rs.append(p)
+            elif f == "Cargo.toml":
+                has_cargo = True
 
     out: dict = {
         "language": "typescript" if len(ts) > len(py) else "python",
-        "n_py": len(py), "n_ts": len(ts),
+        "n_py": len(py), "n_ts": len(ts), "n_rs": len(rs),
         "decorators": [], "maybe_decorators": [], "route_methods": [], "route_objects": [],
         "maybe_route_objects": [],
         "entrypoints": [], "test_dirs": [], "aux_dirs": [], "scratch_dirs": [],
@@ -148,11 +160,143 @@ def detect(root: str) -> dict:
         elif name in AUX_DIRS and rel not in out["aux_dirs"]:
             out["aux_dirs"].append(rel)
 
+    # A Rust workspace declares itself: a `Cargo.toml` in the tree plus more
+    # `.rs` than `.py` and than `.ts`. Either signal alone is not enough — a
+    # Python repo vendoring one Rust tool is still Python, and a stray
+    # `Cargo.toml` with no Rust sources proposes nothing.
+    if has_cargo and rs and len(rs) > len(py) and len(rs) > len(ts):
+        out["language"] = "rust"
+
+    if out["language"] == "rust":
+        _detect_rs(root, out)
+        return out
     if out["language"] == "typescript":
         _detect_ts(root, out)
         return out
     _detect_py(root, py, out)
     return out
+
+
+def _rust_crates(root: str) -> list[str]:
+    """Member crate dirs (repo-relative, `""` = the root crate itself), sorted.
+
+    The root manifest names them: `[workspace] members` (globs) minus
+    `exclude`, plus the root itself when it carries `[package]` (a lone crate,
+    or a workspace root that is also a package). Without a root manifest each
+    `Cargo.toml` found in the tree is its own crate, outermost only, so a
+    vendored crate nested inside another does not count twice. Fail-open: an
+    unreadable manifest means no crates, never an exception.
+    """
+    import glob as _glob
+
+    try:
+        with open(os.path.join(root, "Cargo.toml"), "rb") as fh:
+            top = tomllib.load(fh)
+    except (OSError, ValueError):
+        top = {}
+    if not isinstance(top, dict):
+        top = {}
+    ws = top.get("workspace", {})
+    if not isinstance(ws, dict):
+        ws = {}
+
+    if os.path.isfile(os.path.join(root, "Cargo.toml")):
+        excluded: set[str] = set()
+        for g in ws.get("exclude") or []:
+            for hit in _glob.glob(os.path.join(root, g)):
+                if os.path.isdir(hit):
+                    excluded.add(os.path.relpath(hit, root))
+        crates: list[str] = []
+        if isinstance(top.get("package"), dict):
+            crates.append("")
+        for g in ws.get("members") or ws.get("default-members") or []:
+            for hit in sorted(_glob.glob(os.path.join(root, g))):
+                if os.path.isdir(hit) and os.path.isfile(os.path.join(hit, "Cargo.toml")):
+                    rel = os.path.relpath(hit, root)
+                    if rel not in excluded and rel not in crates:
+                        crates.append(rel)
+        # Members are authoritative: a root that is also a package coexists
+        # with them (path deps), so no nesting filter applies here.
+        return sorted(crates)
+
+    # No root manifest: every `Cargo.toml` in the tree is a crate candidate.
+    found: list[str] = []
+    for dirpath, filenames in _walk(root):
+        if "Cargo.toml" in filenames:
+            rel = os.path.relpath(dirpath, root)
+            found.append("" if rel == "." else rel)
+    crates = [d for d in sorted(found) if _has_package(os.path.join(root, d))]
+    return _outermost(crates)
+
+
+def _outermost(crates: list[str]) -> list[str]:
+    """Drop crate dirs nested inside another crate dir. Sorted, deduplicated.
+
+    Only for the no-root-manifest fallback, where nesting means vendoring.
+    (The workspace path never filters: members are authoritative.)
+    """
+    out: list[str] = []
+    for d in sorted(set(crates)):
+        if not any(d == o or d.startswith(o + os.sep) for o in out):
+            out = [o for o in out if not (o == d or o.startswith(d + os.sep))]
+            out.append(d)
+    return sorted(out)
+
+
+def _has_package(crate_dir: str) -> bool:
+    try:
+        with open(os.path.join(crate_dir, "Cargo.toml"), "rb") as fh:
+            d = tomllib.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and isinstance(d.get("package"), dict)
+
+
+def _bin_targets(manifest: str) -> list[tuple[str, str | None]]:
+    """`[[bin]]` targets of one crate manifest: (name, declared path or None)."""
+    try:
+        with open(manifest, "rb") as fh:
+            d = tomllib.load(fh)
+    except (OSError, ValueError):
+        return []
+    bins = d.get("bin", []) if isinstance(d, dict) else []
+    if isinstance(bins, dict):
+        bins = [bins]
+    out: list[tuple[str, str | None]] = []
+    for b in bins:
+        if not isinstance(b, dict) or not b.get("name"):
+            continue
+        out.append((b["name"], b.get("path")))
+    return out
+
+
+def _detect_rs(root: str, out: dict) -> None:
+    """Bins of a Rust workspace: each member crate's `[[bin]]` (declared path)
+    or `src/main.rs` when it exists. The `tests/` dirs ride along from the
+    generic pass, which already collects them — so the proposal is bins plus
+    tests, and never `['./']` while there is at least one bin.
+    """
+    crates = _rust_crates(root)
+    bins: list[tuple[str, str]] = []
+    for m in crates:
+        manifest = "Cargo.toml" if not m else m + "/Cargo.toml"
+        hit = False
+        for name, path in _bin_targets(os.path.join(root, manifest)):
+            if not path:
+                continue
+            rel = os.path.normpath(os.path.join(m, path))
+            if os.path.isfile(os.path.join(root, rel)):
+                bins.append((rel, f"[[bin]] {name} in {manifest}"))
+                hit = True
+        if hit:
+            continue
+        main_rs = os.path.normpath(os.path.join(m, "src", "main.rs"))
+        if os.path.isfile(os.path.join(root, main_rs)):
+            bins.append((main_rs, f"src/main.rs in {manifest}"))
+    out["rust_bins"] = bins
+    out["notes"].append(
+        f"Cargo workspace: {len(crates)} crate(s), {len(bins)} bin(s), "
+        f"{out['n_rs']} .rs files")
 
 
 def _detect_py(root: str, py: list[str], out: dict) -> None:
@@ -382,12 +526,23 @@ def render(root: str, findings: dict) -> str:
             L.append(f"#   {in_config(rel)} — {why}")
         wrote_real_root = True
 
+    if findings.get("rust_bins"):
+        L.append("# Rust binaries that start a process: each workspace member's [[bin]]")
+        L.append("# (declared path) or src/main.rs. Files, not directories — the same rule.")
+        for rel, why in findings["rust_bins"]:
+            L.append(f"#   {in_config(rel)} — {why}")
+        wrote_real_root = True
+
     # THE ENTRYPOINT FILES, not their parent directory. `dirs` matches by prefix, so a file
     # path works — and that difference is the whole point. Deriving the parent looked tidier
     # and produced `dirs = ["src/"]` on a flat project, which makes EVERY module in the source
     # root a root: measured on a 3-symbol fixture, dead code came out ALIVE_PRODUCT. It is the
     # exact mistake this module's own header warns about, committed by this module.
     dirs = [in_config(rel) for rel, _ in findings["entrypoints"][:10]]
+    if findings.get("rust_bins"):
+        # Bins first, then the generic pass appends the `tests/` dirs below —
+        # so `product_dirs` (snapshotted next) is bins only, tests not product.
+        dirs = [in_config(rel) for rel, _ in findings["rust_bins"]] + dirs
     product = list(dirs)
     for t in findings["test_dirs"]:
         if t + "/" not in dirs:

@@ -1,0 +1,13 @@
+//! `mcview-facts`: the language-agnostic border of the Rust port.
+//!
+//! Two things live here and only two: the per-file facts contract
+//! ([`facts`], mirror of `extraction/core.py:FileFacts` without `src`/tree)
+//! and the `mcview.toml` reader + discovery ([`config`], mirror of
+//! `extraction/config.py`). Extraction, graph resolution and views are later
+//! crates; they consume these types, never the other way round.
+
+pub mod config;
+pub mod facts;
+
+pub use config::{both_layout_configs, discover, split_surface_target, Config, DEFAULT_IGNORED};
+pub use facts::{BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SymbolFact};

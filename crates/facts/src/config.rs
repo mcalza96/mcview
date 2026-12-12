@@ -1,0 +1,379 @@
+//! Mirrored reader for `mcview.toml` — the Rust twin of
+//! `extraction/config.py:load`/`discover`/`both_layout_configs`.
+//!
+//! Every field python's `load` consumes on the extraction/resolution path is
+//! mirrored here with the same defaults and the same normalisations (name
+//! falls back to the config directory's basename, `root` is joined to that
+//! directory and normalised, surface scalars become one-element lists,
+//! `route_object_suffixes` lands in `route_object_prefixes` exactly as
+//! Python names it). Fields python keeps as free-form dicts (`seams`,
+//! `services`, `dispatch`, `locks`) stay `toml::Value`: the reader must not
+//! reject the real toml because of a shape it does not interpret yet.
+//!
+//! Deliberately NOT mirrored: `excluded_patterns` regex evaluation. Python
+//! compiles the patterns; the approved dependency set for this crate is
+//! serde/serde_json/toml, so the patterns are carried as the exact strings
+//! from the toml and matching belongs to the crate that proves it needs a
+//! regex engine.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+/// Python's `DEFAULT_IGNORED`, same names.
+pub const DEFAULT_IGNORED: &[&str] = &[
+    "__pycache__",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "build",
+    "dist",
+    ".mcview",
+    ".codegraph",
+    ".next",
+    ".turbo",
+    ".vercel",
+    "out",
+    "coverage",
+    ".svelte-kit",
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub name: String,
+    /// Absolute, lexically normalised (project root of `project.root`).
+    pub root: PathBuf,
+    /// `"python"` (default) | `"typescript"`.
+    pub language: String,
+    pub root_decorators: BTreeSet<String>,
+    pub route_methods: BTreeSet<String>,
+    pub route_objects: BTreeSet<String>,
+    /// From toml key `route_object_suffixes` (python keeps this name there
+    /// and the `*_prefixes` name in the dataclass; both are mirrored).
+    pub route_object_prefixes: Vec<String>,
+    pub root_dirs: Vec<String>,
+    pub product_dirs: Vec<String>,
+    /// Regex pattern strings, verbatim (see module note).
+    pub excluded_patterns: Vec<String>,
+    pub ignored_dirs: BTreeSet<String>,
+    pub areas: BTreeMap<String, Vec<String>>,
+    pub modules: BTreeMap<String, Vec<String>>,
+    pub crosscutting_modules: Vec<String>,
+    pub exclude_duplicates: Vec<String>,
+    pub seams: toml::Value,
+    pub services: toml::Value,
+    pub observability: Vec<String>,
+    pub transport: Vec<String>,
+    pub locks: Vec<toml::Value>,
+    pub surfaces: BTreeMap<String, Vec<String>>,
+    pub dispatch: toml::Value,
+    pub min_statements: i64,
+    pub min_statements_block: i64,
+    pub jaccard_threshold: f64,
+}
+
+fn strings(value: Option<&toml::Value>) -> Vec<String> {
+    match value {
+        Some(toml::Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect(),
+        // Python's surfaces normalisation accepts a scalar as a one-tuple;
+        // the same tolerance is harmless for the other list fields.
+        Some(toml::Value::String(single)) => vec![single.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn string_set(value: Option<&toml::Value>) -> BTreeSet<String> {
+    strings(value).into_iter().collect()
+}
+
+fn string_map(value: Option<&toml::Value>) -> BTreeMap<String, Vec<String>> {
+    match value {
+        Some(toml::Value::Table(table)) => table
+            .iter()
+            .map(|(key, entry)| (key.clone(), strings(Some(entry))))
+            .collect(),
+        _ => BTreeMap::new(),
+    }
+}
+
+fn table_or_empty(value: Option<&toml::Value>) -> toml::Value {
+    match value {
+        Some(toml::Value::Table(_)) => value.cloned().unwrap(),
+        _ => toml::Value::Table(toml::map::Map::new()),
+    }
+}
+
+fn int_or(value: Option<&toml::Value>, fallback: i64) -> i64 {
+    match value {
+        Some(toml::Value::Integer(i)) => *i,
+        Some(toml::Value::Float(f)) => *f as i64,
+        _ => fallback,
+    }
+}
+
+fn float_or(value: Option<&toml::Value>, fallback: f64) -> f64 {
+    match value {
+        Some(toml::Value::Float(f)) => *f,
+        Some(toml::Value::Integer(i)) => *i as f64,
+        _ => fallback,
+    }
+}
+
+/// Lexical `normpath`/`abspath` twin: resolves `.`/`..` without touching fs.
+fn normalise(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        normalise(path)
+    } else {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        normalise(&cwd.join(path))
+    }
+}
+
+impl Config {
+    /// `config.py:load` twin. Errors only on unreadable/invalid toml.
+    pub fn load(toml_path: &Path) -> Result<Config, String> {
+        let text = std::fs::read_to_string(toml_path)
+            .map_err(|e| format!("{}: {e}", toml_path.display()))?;
+        let doc: toml::Value =
+            toml::from_str(&text).map_err(|e| format!("{}: {e}", toml_path.display()))?;
+
+        let base = absolute(toml_path)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let project = doc.get("project");
+        let roots = doc.get("roots");
+        let exclude = doc.get("exclude");
+        let duplicates = doc.get("duplicates");
+        let consumption = doc.get("consumption");
+
+        let name = project
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                base.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+        let root_raw = project
+            .and_then(|p| p.get("root"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(".");
+        let root = normalise(&base.join(root_raw));
+
+        let mut ignored_dirs: BTreeSet<String> =
+            DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
+        ignored_dirs.extend(strings(exclude.and_then(|e| e.get("dirs"))));
+
+        let locks = match doc.get("locks") {
+            Some(toml::Value::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+
+        Ok(Config {
+            name,
+            root,
+            language: project
+                .and_then(|p| p.get("language"))
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| "python".to_owned()),
+            root_decorators: string_set(roots.and_then(|r| r.get("decorators"))),
+            route_methods: string_set(roots.and_then(|r| r.get("route_methods"))),
+            route_objects: string_set(roots.and_then(|r| r.get("route_objects"))),
+            route_object_prefixes: strings(roots.and_then(|r| r.get("route_object_suffixes"))),
+            root_dirs: strings(roots.and_then(|r| r.get("dirs"))),
+            product_dirs: strings(roots.and_then(|r| r.get("product_dirs"))),
+            excluded_patterns: strings(exclude.and_then(|e| e.get("patterns"))),
+            ignored_dirs,
+            areas: string_map(doc.get("areas")),
+            modules: string_map(doc.get("modules")),
+            crosscutting_modules: strings(doc.get("crosscutting_modules")),
+            exclude_duplicates: strings(duplicates.and_then(|d| d.get("exclude"))),
+            seams: table_or_empty(doc.get("seams")),
+            services: table_or_empty(doc.get("services")),
+            observability: strings(consumption.and_then(|c| c.get("observability"))),
+            transport: strings(consumption.and_then(|c| c.get("transport"))),
+            locks,
+            surfaces: string_map(doc.get("surfaces")),
+            dispatch: table_or_empty(doc.get("dispatch")),
+            min_statements: int_or(duplicates.and_then(|d| d.get("min_statements")), 4),
+            min_statements_block: int_or(duplicates.and_then(|d| d.get("min_statements_block")), 3),
+            jaccard_threshold: float_or(duplicates.and_then(|d| d.get("jaccard_threshold")), 0.80),
+        })
+    }
+
+    /// Line of work. With no declaration, the 2-level directory (python rule).
+    pub fn module_of(&self, rel: &str) -> String {
+        let mut best: Option<&str> = None;
+        let mut longest: i64 = -1;
+        for (name, prefixes) in &self.modules {
+            for prefix in prefixes {
+                if rel.starts_with(prefix.as_str()) && (prefix.len() as i64) > longest {
+                    best = Some(name.as_str());
+                    longest = prefix.len() as i64;
+                }
+            }
+        }
+        if let Some(name) = best {
+            return name.to_owned();
+        }
+        let parts: Vec<&str> = rel.split('/').collect();
+        if parts.len() > 2 {
+            parts[..2].join("/")
+        } else {
+            parts.first().copied().unwrap_or("").to_owned()
+        }
+    }
+
+    /// `core` | declared area — whatever is not declared is core.
+    pub fn area_of(&self, rel: &str) -> &str {
+        let mut best = "core";
+        let mut longest: i64 = -1;
+        for (name, prefixes) in &self.areas {
+            for prefix in prefixes {
+                if rel.starts_with(prefix.as_str()) && (prefix.len() as i64) > longest {
+                    best = name.as_str();
+                    longest = prefix.len() as i64;
+                }
+            }
+        }
+        best
+    }
+
+    pub fn excluded_from_duplicates(&self, rel: &str) -> bool {
+        self.exclude_duplicates
+            .iter()
+            .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    pub fn is_root_dir(&self, rel: &str) -> bool {
+        self.root_dirs
+            .iter()
+            .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    pub fn is_product_dir(&self, rel: &str) -> bool {
+        self.product_dirs
+            .iter()
+            .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    /// Why this decorator marks a root, or `None` (python rule, verbatim).
+    pub fn root_reason(&self, decorator: &str) -> Option<String> {
+        if decorator.is_empty() {
+            return None;
+        }
+        if self.root_decorators.contains(decorator) {
+            return Some(decorator.to_owned());
+        }
+        if let Some((base, method)) = decorator.rsplit_once('.') {
+            if self.route_methods.contains(method)
+                && (self.route_objects.contains(base)
+                    || self
+                        .route_object_prefixes
+                        .iter()
+                        .any(|suffix| base.ends_with(suffix.as_str())))
+            {
+                return Some("http_route".to_owned());
+            }
+            if self.route_objects.contains(base) && !self.route_methods.contains(method) {
+                return Some("protocol_handler".to_owned());
+            }
+        }
+        None
+    }
+}
+
+/// `"cli.py:main"` → `("cli.py", "main")`; `"_handle_text"` → `("", "_handle_text")`.
+/// Python's `rsplit(":", 1)` rule, including the empty-file case.
+pub fn split_surface_target(target: &str) -> (String, String) {
+    match target.rsplit_once(':') {
+        Some((file, symbol)) if !file.is_empty() => (file.to_owned(), symbol.to_owned()),
+        _ => (String::new(), target.to_owned()),
+    }
+}
+
+/// Finds the config by walking up from `src` (or the cwd): `mcview.toml`, or
+/// `mcview.<name>.toml` when a name is given. Python's `discover` twin.
+pub fn discover(name: Option<&str>, src: Option<&Path>) -> Option<PathBuf> {
+    let file = match name {
+        Some(name) => format!("mcview.{name}.toml"),
+        None => "mcview.toml".to_owned(),
+    };
+    let start = match src {
+        Some(src) => absolute(src),
+        None => absolute(Path::new(".")),
+    };
+    let mut current: Option<&Path> = Some(start.as_path());
+    while let Some(dir) = current {
+        let candidate = dir.join(&file);
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        current = dir.parent();
+    }
+    None
+}
+
+/// `mcview*.toml` at the tool root and at its parent, deduplicated by
+/// basename (tool root first, sorted within each base). Python's
+/// `both_layout_configs` twin; filtering stays with the caller.
+pub fn both_layout_configs(tool_root: &Path) -> Vec<PathBuf> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let parent = tool_root
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    for base in [tool_root.to_path_buf(), parent] {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if file_name.starts_with("mcview") && file_name.ends_with(".toml") {
+                    paths.push(path);
+                }
+            }
+        }
+        paths.sort();
+        for path in paths {
+            let basename = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if seen.insert(basename) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}

@@ -1,38 +1,74 @@
-//! `mcview-extract`: per-file extraction behind the `mcview-facts` contract.
+//! `mcview-extract`: source text → [`mcview_facts::FileFacts`], one file at
+//! a time, behind the contract of `crates/facts`.
 //!
-//! Languages enter as data: [`LANGUAGES`] is a table of rows, each row an id,
-//! the extensions it claims and its extractor hook. Dispatch
-//! ([`entry_for_path`], [`extract_for_path`]) knows nothing about any
-//! particular language — adding a language is adding a row (plus its
-//! extractor module), never touching another language's code. The TypeScript
-//! row is the one this crate ships; other rows land with their own tickets
-//! and plug into the same table.
+//! Languages are *data*, not a dispatch tree: [`LANGUAGES`] is a table of
+//! `{id, extensions, extractor}` rows and the dispatch hooks
+//! ([`extract_file`], [`extract_for_path`]) resolve a path's extension
+//! through it. Adding a language is one new entry plus its extractor
+//! function — it touches neither the facts contract nor the dispatch hook
+//! nor any other extractor. This crate ships the Python entry
+//! (tree-sitter-python) and the TypeScript entry
+//! (tree-sitter-typescript); other lanes add theirs as further rows.
+//!
+//! Dispatch contract: an unregistered extension returns `None`; a registered
+//! file that does not parse yields empty facts (the oracle's `None` facts),
+//! except on the TypeScript hook which itself returns `None` for an
+//! unparseable text, mirroring the Python build skipping such files.
+//! Neither case panics.
+//!
+//! One tree-sitter core (0.23) serves every row: cargo allows a single
+//! `links = "tree-sitter"` package, and the published TypeScript grammar
+//! targets 0.23, so the Python grammar pins 0.23 too (see `Cargo.toml`).
 
+use std::path::Path;
+
+pub mod builtins;
+pub mod py_ast;
+pub mod python_extract;
 pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
+pub use python_extract::extract_python;
 pub use typescript::extract_typescript;
 
-use mcview_facts::FileFacts as Facts;
-
-/// One registry row: how a language is recognised and how it extracts.
+/// One language entry in the registry table. Extensions carry their dot
+/// (`".py"`, `".ts"`); the per-language extractors are the hooks.
 pub struct LanguageEntry {
     pub id: &'static str,
     pub extensions: &'static [&'static str],
-    /// `None` means "no facts for this text" (e.g. a file that does not
-    /// parse), mirroring the Python build skipping such files.
-    pub extract: fn(&str) -> Option<Facts>,
+    pub extract: fn(&str) -> Option<FileFacts>,
 }
+
+/// Backward-compatible name for a registry row (the Python-only table this
+/// crate started with called it `LanguageDef`).
+pub type LanguageDef = LanguageEntry;
+
+/// Extensions of the Python row.
+pub const PYTHON_EXTENSIONS: &[&str] = &[".py"];
 
 /// Extensions of the TypeScript row, mirroring `extraction/ts.py:EXTENSIONS`.
 pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
 
-/// The language table. Order is the dispatch priority.
-pub const LANGUAGES: &[LanguageEntry] = &[LanguageEntry {
-    id: "typescript",
-    extensions: TYPESCRIPT_EXTENSIONS,
-    extract: extract_typescript,
-}];
+fn extract_python_entry(src: &str) -> Option<FileFacts> {
+    // The Python extractor already maps an unparseable file to empty
+    // facts; the registry hook only ever sees that `Some`.
+    Some(extract_python(src))
+}
+
+/// The language table. Order is the dispatch priority; the registered
+/// extensions do not overlap, so priority never decides between rows.
+pub const LANGUAGES: &[LanguageEntry] = &[
+    LanguageEntry {
+        id: "python",
+        extensions: PYTHON_EXTENSIONS,
+        extract: extract_python_entry,
+    },
+    LanguageEntry {
+        id: "typescript",
+        extensions: TYPESCRIPT_EXTENSIONS,
+        extract: extract_typescript,
+    },
+];
 
 /// The row claiming `path` by extension suffix, if any.
 pub fn entry_for_path(path: &str) -> Option<&'static LanguageEntry> {
@@ -46,14 +82,43 @@ pub fn entry_for_language(id: &str) -> Option<&'static LanguageEntry> {
     LANGUAGES.iter().find(|e| e.id == id)
 }
 
+/// The registered language for a path's extension, if any.
+pub fn language_for_path(path: &Path) -> Option<&'static LanguageEntry> {
+    let ext = path.extension()?.to_str()?;
+    language_for_extension(ext)
+}
+
+/// The registered language for an extension (`"py"` or `".py"`), if any.
+pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
+    let ext = ext.strip_prefix('.').unwrap_or(ext);
+    LANGUAGES
+        .iter()
+        .find(|lang| lang.extensions.iter().any(|e| e.strip_prefix('.') == Some(ext)))
+}
+
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
 /// path or the extractor produced no facts.
-pub fn extract_for_path(path: &str, src: &str) -> Option<Facts> {
+pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     entry_for_path(path).and_then(|e| (e.extract)(src))
 }
 
-/// Extract `src` by language id; `None` when the id is not in the table or
-/// the extractor produced no facts.
-pub fn extract_for_language(id: &str, src: &str) -> Option<Facts> {
+/// Extract `src` by language id; `None` when no row has that id or the
+/// extractor produced no facts.
+pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
     entry_for_language(id).and_then(|e| (e.extract)(src))
+}
+
+/// The single dispatch hook: path extension → entry → `FileFacts`.
+///
+/// `None` when the extension is not registered; `Some(facts)` otherwise,
+/// with empty facts for a Python file that does not parse.
+pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
+    let lang = language_for_path(path)?;
+    (lang.extract)(src)
+}
+
+/// Dispatch by extension directly (same contract as [`extract_file`]).
+pub fn extract_by_extension(ext: &str, src: &str) -> Option<FileFacts> {
+    let lang = language_for_extension(ext)?;
+    (lang.extract)(src)
 }

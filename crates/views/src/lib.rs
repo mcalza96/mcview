@@ -13,14 +13,23 @@
 
 pub mod communities;
 pub mod config;
+pub mod consumption;
 pub mod graph;
 pub mod heatmap;
+pub mod orient;
 pub mod views;
 
 pub use config::ProjectConfig;
+pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, FileMass,
     ModuleMass, DeletionRisk, Concentration, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+};
+pub use orient::{
+    cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
+    Caliente, DuplicateRow, Duplicates, DupSymbol, DupType12, DupType3, NeighborRow, Neighbors,
+    OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
+    COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };
 pub use views::CsrMatrix;

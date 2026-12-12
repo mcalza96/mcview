@@ -166,7 +166,7 @@ fn golden_graph_counts_match_the_dump() {
     assert_eq!(g.strong_edges.len(), 364, "strong_edges keys");
     assert_eq!(g.weights.len(), 1597, "weights");
     assert_eq!(g.call_order.len(), 364, "call_order keys");
-    assert_eq!(g.branches.len(), 2718, "branches");
+    assert_eq!(g.branches.len(), 2720, "branches");
     assert_eq!(g.module_refs.len(), 30, "module_refs");
     assert_eq!(g.strong_module_refs.len(), 19, "strong_module_refs");
     assert_eq!(g.roots.len(), 66, "roots");

@@ -16068,6 +16068,14 @@
       {
         "line": 20,
         "mark": "17#si"
+      },
+      {
+        "line": 23,
+        "mark": "21#si"
+      },
+      {
+        "line": 25,
+        "mark": "21#si"
       }
     ],
     "decorators": [
@@ -16107,15 +16115,21 @@
         "name": "TSProject"
       },
       {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 23,
+        "name": "RSProject"
+      },
+      {
         "fuerza": 0.25,
         "lexico": false,
-        "line": 21,
+        "line": 26,
         "name": "Project"
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 21,
+        "line": 26,
         "name": "cfg"
       },
       {
@@ -16140,18 +16154,36 @@
         "fuerza": 1.0,
         "lexico": true,
         "line": 21,
+        "name": "cfg"
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 25,
+        "name": "RSProject"
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 25,
+        "name": "cfg"
+      },
+      {
+        "fuerza": 1.0,
+        "lexico": true,
+        "line": 26,
         "name": "_core"
       },
       {
         "fuerza": 1.0,
         "lexico": true,
-        "line": 21,
+        "line": 26,
         "name": "file_cache"
       }
     ],
     "symbols": [
       {
-        "end": 21,
+        "end": 26,
         "kind": "function",
         "line": 16,
         "name": "make_project"

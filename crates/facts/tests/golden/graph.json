@@ -323,6 +323,8 @@
     "extraction/core.py:775": "774#si",
     "extraction/factory.py:18": "17#si",
     "extraction/factory.py:20": "17#si",
+    "extraction/factory.py:23": "21#si",
+    "extraction/factory.py:25": "21#si",
     "extraction/ts.py:121": "120#si",
     "extraction/ts.py:123": "122#si",
     "extraction/ts.py:125": "124#si",
@@ -3086,7 +3088,7 @@
         "extraction/ts.py:138:TSProject"
       ],
       [
-        21,
+        26,
         "extraction/core.py:405:Project"
       ],
       [
@@ -11544,7 +11546,7 @@
       "name": "_extract"
     },
     {
-      "end": 21,
+      "end": 26,
       "file": "extraction/factory.py",
       "id": "extraction/factory.py:16:make_project",
       "kind": "function",

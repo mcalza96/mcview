@@ -18,4 +18,9 @@ def make_project(cfg, file_cache: dict | None = None):
         from ts import TSProject
 
         return TSProject(cfg)
+    if getattr(cfg, "language", "python") == "rust":
+        # puente desechable (D-14); se retira en el corte a Rust
+        from rs import RSProject
+
+        return RSProject(cfg)
     return _core.Project(cfg, file_cache=file_cache)

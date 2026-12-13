@@ -25,6 +25,7 @@ use std::path::Path;
 
 pub mod builtins;
 pub mod py_ast;
+pub mod py_skeleton;
 pub mod python_extract;
 pub mod rust_extract;
 pub mod typescript;

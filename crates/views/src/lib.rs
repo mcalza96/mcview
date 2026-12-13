@@ -23,8 +23,11 @@ pub mod figure;
 pub mod graph;
 pub mod heatmap;
 pub mod journey;
+pub mod locks;
 pub mod orient;
+pub mod route;
 pub mod seams;
+pub mod services;
 pub mod sequence;
 pub mod tokens;
 pub mod views;
@@ -61,11 +64,16 @@ pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,
     ALTO_CARRIL, ANCHO_PASO, MARGEN_IZQ, MARGEN_SUP, RADIO,
 };
+pub use locks::{propose, read_rows, resolve_target, verify as locks_verify, KINDS as LOCK_KINDS};
 pub use orient::{
     cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
     Caliente, DupSymbol, DupType12, DupType3, DuplicateRow, Duplicates, NeighborRow, Neighbors,
     OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
     COHESION_MINIMA, DEFAULT_TOP, FRIO,
+};
+// `route::trace`/`report` llevan alias: `sequence::trace`/`report` ocupan la raíz.
+pub use route::{
+    report as route_report, trace as route_trace, RouteOutcome, RouteSeam, RouteTrace, SEP as ROUTE_SEP,
 };
 pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
@@ -79,6 +87,7 @@ pub use sequence::{
     ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
     TOPE_POR_NIVEL,
 };
+pub use services::{from_files, reach as services_reach, shared as services_shared};
 pub use tokens::{css_vars, DARK, LIGHT, STATUS, TONES};
 pub use views::CsrMatrix;
 pub use walkthrough::{

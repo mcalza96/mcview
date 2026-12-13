@@ -8,10 +8,9 @@
 //! `<root>/.gate/junit.xml` always written (one testcase per run, a
 //! `<failure>` when the run exits nonzero), exit 1 if any run is
 //! nonzero and 0 only if all are. Labels keep their historic
-//! `selfcheck/check_*.py` names so relay reads the same JUnit.
-//!
-//! `selfcheck/run_gate.py` remains as a thin wrapper calling this
-//! binary, because the merge queue reads the gate config from `main`.
+//! `selfcheck/check_*.py` names so relay reads the same JUnit. The
+//! gate entry point is this binary (`cargo run -p xtask`), as declared
+//! in `.agent-relay/proyecto.toml` since T-RUST-14B.
 
 mod dead_names;
 mod portability;

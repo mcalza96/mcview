@@ -1,5 +1,5 @@
-//! Shared plumbing for the gate checks: git index reads, temp dirs and
-//! line counting. Everything resolves the file set from `git ls-files`
+//! Shared plumbing for the gate checks: git index reads and temp dirs.
+//! Everything resolves the file set from `git ls-files`
 //! (the index, not the live tree), as the Python checks did.
 
 use std::path::{Path, PathBuf};
@@ -77,24 +77,6 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-/// Lines in a file the way iterating a binary file handle counts them:
-/// the final unterminated line counts, an empty file is zero, and a
-/// missing file (deleted in the tree but still in the index) is zero.
-pub fn count_lines(path: &Path) -> usize {
-    let Ok(bytes) = std::fs::read(path) else {
-        return 0;
-    };
-    if bytes.is_empty() {
-        return 0;
-    }
-    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
-    if bytes.last() == Some(&b'\n') {
-        newlines
-    } else {
-        newlines + 1
     }
 }
 

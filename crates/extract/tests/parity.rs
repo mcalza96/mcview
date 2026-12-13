@@ -48,7 +48,10 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
     let mut tot_golden = [0usize; 6];
     let mut tot_rust = [0usize; 6];
     for (file, want) in &golden {
-        let src = std::fs::read_to_string(corpus.join(file))
+        // T-RUST-14C (D-18): en disco el corpus va como `.py.txt`; la clave
+        // del golden declara el lenguaje Python (la ruta `.py` que se pasa
+        // al extractor), nunca la extensión del archivo local.
+        let src = std::fs::read_to_string(corpus.join(format!("{file}.txt")))
             .unwrap_or_else(|e| panic!("read corpus file {file}: {e}"));
         let got = extract_file(Path::new(file), &src)
             .unwrap_or_else(|| panic!("{file}: .py must dispatch"));

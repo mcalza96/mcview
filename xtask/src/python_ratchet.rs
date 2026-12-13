@@ -1,85 +1,45 @@
-//! `check_python_ratchet` in Rust (T-RUST-14A): the `.py` line count only
-//! goes down (D-15), against the ceiling in `selfcheck/python_ceiling.txt`.
-//!
-//! T-RUST-14A widened the counted set: ANY `.py` counts, except the test
-//! data under `crates/*/tests/`, `docs/liveness_probe.py` and the relay
-//! shortcuts under `scripts/`. The set still resolves from the git index
-//! (`git ls-files`), never the live tree.
+//! `check_python_ratchet` in Rust (T-RUST-14C, D-18): ZERO versioned
+//! `.py` files in the repo. The set resolves from the git index
+//! (`git ls-files`), never the live tree, and there is no exempt path:
+//! test data lives on disk as `.py.txt`, so every `.py` the index holds
+//! is a violation. The ceiling in `selfcheck/python_ceiling.txt` must
+//! itself be 0 — raising it back is a red gate, not a migration tool.
 
 use crate::util;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 const CEILING_REL: &str = "selfcheck/python_ceiling.txt";
 
-/// Counted or not, under the T-RUST-14A definition.
-fn es_producto(rel: &str) -> bool {
-    let parts: Vec<&str> = rel.split('/').collect();
-    if parts.len() >= 3 && parts[0] == "crates" && parts[2] == "tests" {
-        return false;
-    }
-    if rel == "docs/liveness_probe.py" {
-        return false;
-    }
-    if parts[0] == "scripts" {
-        return false;
-    }
-    true
-}
-
-fn archivos_producto(root: &Path) -> Result<Vec<String>, String> {
-    let mut files: Vec<String> = util::ls_files(root, Some("*.py"))?
-        .into_iter()
-        .filter(|p| es_producto(p))
-        .collect();
+/// Every `.py` in the index, sorted. No exclusions (D-18).
+fn archivos_py(root: &Path) -> Result<Vec<String>, String> {
+    let mut files = util::ls_files(root, Some("*.py"))?;
     files.sort();
     Ok(files)
 }
 
-fn conteo(root: &Path, archivos: &[String]) -> (usize, BTreeMap<String, usize>) {
-    let mut total = 0usize;
-    let mut por_dir: BTreeMap<String, usize> = BTreeMap::new();
-    for rel in archivos {
-        let n = util::count_lines(&root.join(rel));
-        total += n;
-        let key = match rel.split_once('/') {
-            Some((head, _)) => head.to_owned(),
-            None => ".".to_owned(),
-        };
-        *por_dir.entry(key).or_insert(0) += n;
-    }
-    (total, por_dir)
-}
-
-fn veredicto(total: usize, techo: usize) -> (i32, Vec<String>) {
-    if total > techo {
+fn veredicto(n_archivos: usize, techo: usize) -> (i32, Vec<String>) {
+    if techo != 0 {
         return (
             1,
             vec![format!(
-                "✗ Python de producto subió a {total} líneas, sobre el techo de \
-                 {techo} (+{}). D-15: Python está congelado; lo nuevo va en Rust \
-                 y las líneas `.py` de producto solo bajan.",
-                total - techo
+                "✗ el techo en {CEILING_REL} debe ser 0 (D-18: cero \
+                 archivos `.py` versionados); es {techo}."
             )],
         );
     }
-    if total < techo {
+    if n_archivos > 0 {
         return (
-            0,
-            vec![
-                format!("✓ Python de producto: {total} líneas (techo {techo})."),
-                format!(
-                    "  Aviso: bajó desde {techo}; baja el techo en \
-                     selfcheck/python_ceiling.txt a {total} (el número solo baja)."
-                ),
-            ],
+            1,
+            vec![format!(
+                "✗ hay {n_archivos} archivo(s) `.py` versionados, \
+                 techo 0 (D-18). Los datos de prueba van como `.py.txt` \
+                 y se leen declarando el lenguaje; el resto va en Rust."
+            )],
         );
     }
     (
         0,
-        vec![format!(
-            "✓ Python de producto: {total} líneas, igual al techo {techo}."
-        )],
+        vec!["✓ 0 archivos `.py` versionados (techo 0, D-18).".to_owned()],
     )
 }
 
@@ -97,18 +57,17 @@ fn candados_inner() -> Result<Vec<String>, String> {
         std::fs::create_dir_all(d.join(sub))
             .map_err(|e| format!("no se pudo crear {sub}: {e}"))?;
     }
-    let producto = d.join("views/producto.py");
-    std::fs::write(&producto, "a = 1\nb = 2\nc = 3\n")
-        .map_err(|e| format!("no se pudo escribir producto.py: {e}"))?;
-    std::fs::write(d.join("selfcheck/herramienta.py"), "x = 1\ny = 2\n")
-        .map_err(|e| format!("no se pudo escribir herramienta.py: {e}"))?;
-    std::fs::write(d.join("docs/liveness_probe.py"), "l = 1\n")
-        .map_err(|e| format!("no se pudo escribir liveness_probe.py: {e}"))?;
-    std::fs::write(d.join("scripts/atajo.py"), "s = 1\n")
-        .map_err(|e| format!("no se pudo escribir atajo.py: {e}"))?;
-    std::fs::write(d.join("crates/x/tests/fixture.py"), "f = 1\n")
-        .map_err(|e| format!("no se pudo escribir fixture.py: {e}"))?;
-    std::fs::write(d.join("suelto.py"), "s = 1\n".repeat(9))
+    for rel in [
+        "views/producto.py",
+        "selfcheck/herramienta.py",
+        "docs/liveness_probe.py",
+        "scripts/atajo.py",
+        "crates/x/tests/fixture.py",
+    ] {
+        std::fs::write(d.join(rel), "x = 1\n")
+            .map_err(|e| format!("no se pudo escribir {rel}: {e}"))?;
+    }
+    std::fs::write(d.join("suelto.py"), "s = 1\n")
         .map_err(|e| format!("no se pudo escribir suelto.py: {e}"))?;
     util::git_run(
         d,
@@ -122,11 +81,13 @@ fn candados_inner() -> Result<Vec<String>, String> {
         ],
     )?;
 
-    // 1. The set comes from the index under the T-RUST-14A definition:
-    //    selfcheck counts now; docs/liveness_probe.py, scripts/ and
-    //    crates/*/tests/ do not; the untracked file does not.
-    let archivos = archivos_producto(d)?;
+    // 1. The set comes from the index with NO exemptions: test data,
+    //    docs/ and scripts/ count too; the untracked file does not.
+    let archivos = archivos_py(d)?;
     let esperado = vec![
+        "crates/x/tests/fixture.py".to_owned(),
+        "docs/liveness_probe.py".to_owned(),
+        "scripts/atajo.py".to_owned(),
         "selfcheck/herramienta.py".to_owned(),
         "views/producto.py".to_owned(),
     ];
@@ -138,33 +99,21 @@ fn candados_inner() -> Result<Vec<String>, String> {
         ));
     }
 
-    // 2. One extra product line over the ceiling is red.
-    {
-        use std::io::Write as _;
-        let mut fh = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&producto)
-            .map_err(|e| format!("no se pudo abrir producto.py: {e}"))?;
-        fh.write_all(b"d = 4\n")
-            .map_err(|e| format!("no se pudo agregar a producto.py: {e}"))?;
-    }
-    let (total, _) = conteo(d, &archivos_producto(d)?);
-    let (codigo, _) = veredicto(total, 5);
+    // 2. Any versioned `.py` over ceiling 0 is red.
+    let (codigo, _) = veredicto(archivos.len(), 0);
     if codigo != 1 {
         fallos.push(format!(
-            "candado 2: con una línea de más el conteo dio {total} y el veredicto no fue rojo"
+            "candado 2: con {} archivos y techo 0 el veredicto no fue rojo",
+            archivos.len()
         ));
     }
 
-    // 3. One fewer line is green with the lower-the-ceiling warning.
-    std::fs::write(&producto, "a = 1\nb = 2\n")
-        .map_err(|e| format!("no se pudo reescribir producto.py: {e}"))?;
-    let (total, _) = conteo(d, &archivos_producto(d)?);
-    let (codigo, lineas) = veredicto(total, 5);
-    if codigo != 0 || !lineas.iter().any(|l| l.contains("baja el techo")) {
-        fallos.push(format!(
-            "candado 3: con una línea de menos el conteo dio {total} y faltó el aviso de bajar el techo"
-        ));
+    // 3. Zero files is green; a nonzero ceiling is red by itself.
+    if veredicto(0, 0).0 != 0 {
+        fallos.push("candado 3: con 0 archivos y techo 0 el veredicto no fue verde".to_owned());
+    }
+    if veredicto(0, 3).0 == 0 {
+        fallos.push("candado 3b: un techo distinto de 0 no fue rojo".to_owned());
     }
     Ok(fallos)
 }
@@ -204,22 +153,19 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
             return (2, lines);
         }
     };
-    let archivos = match archivos_producto(root) {
+    let archivos = match archivos_py(root) {
         Ok(a) => a,
         Err(e) => {
             lines.push(format!("  ✗ {e}"));
             return (2, lines);
         }
     };
-    let (total, por_dir) = conteo(root, &archivos);
-    let (codigo, verdict_lines) = veredicto(total, techo);
+    let (codigo, verdict_lines) = veredicto(archivos.len(), techo);
     lines.extend(verdict_lines);
-    if codigo == 1 {
-        let detalle: Vec<String> = por_dir
-            .iter()
-            .map(|(d, n)| format!("{d}: {n}"))
-            .collect();
-        lines.push(format!("  Conteo por directorio: {}", detalle.join(", ")));
+    if codigo == 1 && !archivos.is_empty() {
+        for rel in &archivos {
+            lines.push(format!("  ✗ {rel}"));
+        }
     }
     if !fallos_candados.is_empty() {
         return (1, lines);
@@ -235,14 +181,11 @@ mod tests {
     }
 
     #[test]
-    fn conjunto_t14a() {
-        assert!(super::es_producto("selfcheck/run_gate.py"));
-        assert!(super::es_producto("skills/x.py"));
-        assert!(!super::es_producto("crates/cli/tests/mcp_parity.py"));
-        assert!(!super::es_producto("crates/extract/tests/corpus/gate.py"));
-        assert!(!super::es_producto("docs/liveness_probe.py"));
-        assert!(!super::es_producto("scripts/gestion.py"));
-        assert!(super::es_producto("docs/otra.py"));
-        assert!(super::es_producto("crates/cli/src/x.py"));
+    fn veredicto_techo_cero() {
+        assert_eq!(super::veredicto(0, 0).0, 0);
+        assert_eq!(super::veredicto(1, 0).0, 1);
+        assert_eq!(super::veredicto(5, 0).0, 1);
+        assert_ne!(super::veredicto(0, 3).0, 0, "el techo debe ser 0");
+        assert_ne!(super::veredicto(3, 3).0, 0, "subir el techo no es vía");
     }
 }

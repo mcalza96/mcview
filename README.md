@@ -605,36 +605,40 @@ Where code is resolved by name — plugins, platform adapters, dispatch tables, 
 no static analysis reaches, and a low number there means "I cannot see it", not "unused". This is
 the 0.05%-of-mass subsystem from earlier: half of it had run.
 
-**The probe is not part of mcview.** It lives in the project being measured, because it has to run
-inside that project's deployed process; mcview only reads the JSONL it leaves behind. A reference
-implementation is in [`docs/liveness_probe.py`](docs/liveness_probe.py), and it stays Python on
-purpose: it has to run inside the measured Python process, so the Rust binary never imports or
-runs it — it reads only the JSONL census such a probe leaves behind. It uses `sys.monitoring`
-(PEP 669) and returns `DISABLE`, which turns monitoring off for that code object after the first
-hit — each function costs once and nothing thereafter. It is a census, not a profiler, and can be
-left on in a real process: measured overhead over 3M calls was indistinguishable from noise.
+**mcview ships no probe** (T-RUST-14C, D-18: zero `.py` files versioned in this repo). The
+reference Python probe that lived in `docs/liveness_probe.py` was deleted with that decision.
+What remains is the Rust reader — `--runtime` — because the contract was always the **format**,
+never the probe: a producer has to run inside the measured project's deployed process, so if a
+project wants a census it writes or copies its own probe there, and mcview reads only the JSONL
+it leaves behind. Format: one JSON object per line, appended:
+
+```json
+{"f": "/app/api/routers/x.py", "q": "create_user", "l": 42, "t": 1786055053}
+```
+
+- `f` — absolute path inside the running process; mcview trims it to a project-relative path by
+  the longest suffix that is a known file, with no declared prefix to age out.
+- `q` — qualified name of the code object; mcview takes the last dotted segment, so methods
+  match their own name.
+- `l` — first line of the code object; matched against the inventory with ±3 tolerance, because
+  a probe stamps the code object's first line and the inventory stamps the `def` line.
+- `t` — unix seconds of first sighting; used for the observed window and ordering.
 
 It only promotes to alive, never demotes to dead.
 
-### What has to be true for it to record anything
+### What has to be true for anything to be recorded
 
-Every one of these fails **silently and identically**: an empty census, which reads as "nothing
-ran" when it means "nothing was measured".
-
-| condition | if unmet |
-|---|---|
-| `MCVIEW_PROBE=1` | no-op. Off by default on purpose — turning on observability nobody asked for is the kind of change nobody can later explain. |
-| **Python 3.12+** | `sys.monitoring` does not exist; the probe returns `False` and says nothing. |
-| `MCVIEW_PROBE_DIR` writable | returns `False` on `OSError`. |
-| Code under `MCVIEW_PROBE_ROOT` (default `/app`) | every file is filtered out as foreign. Wrong root in a container ⇒ zero rows. |
-| `start()` runs **in the deployed process** | see the two traps below. |
-| No other profiler holds `PROFILER_ID` | the tool id is taken and monitoring never starts. |
+That is the producer's side, and mcview cannot verify it from outside. Its failure modes —
+probe not shipped in the image, switched off by default, running in a process the census never
+sees — all fail **silently and identically**: an empty census, which reads as "nothing ran" when
+it means "nothing was measured". Before believing a census, check that it MEASURED (the file
+exists and has lines), not that a switch was set.
 
 ### What has to be true for mcview to read it
 
 | condition | note |
 |---|---|
-| Files land in `<project root>/.mcview/` or `<project root>/.salud/` | point `MCVIEW_PROBE_DIR` there, or copy them in. (`.salud/` is read too, for probes predating the rename.) |
+| Files land in `<project root>/.mcview/` or `<project root>/.salud/` | the producer writes there, or copy them in. (`.salud/` is read too, for censuses predating the rename.) |
 | Filename contains `liveness` | anything else in that directory is ignored. |
 | The path resolves to a file in the project | the container path (`/app/api/x.py`) is trimmed by the longest suffix that is a known file — no declared prefix to age out. |
 | Symbol matches file **+ name + line** (±3 tolerance) | by name alone, a project's 96 `main`s would all be confirmed by the one that ran. The tolerance exists because the probe stamps the code object's first line and the inventory stamps the `def` — with decorators those differ. |
@@ -646,11 +650,9 @@ ran" when it means "nothing was measured".
 - **The container started the service in-process**, so the `main()` holding the call never ran.
   Wiring it at module import fixed it.
 
-Both looked identical from outside: probe "on", census empty. **Before believing a census, check
-that it MEASURED** — that the file exists and has lines — not that the variable is set. The probe
-is wired inside a `try/except` so it cannot block startup, and that same choice is what makes it
-fail quietly. Expose its `state()` somewhere: it is the cheap way to tell "measured nothing" from
-"never measuring".
+Both looked identical from outside: producer "on", census empty. A probe wired to never block
+startup fails quietly by the same choice, so the cheap countermeasure is on the producer's side:
+expose whether it is actually recording somewhere reachable.
 
 ### Reading it
 
@@ -693,11 +695,18 @@ becomes invisible.
 | **The skills travel inside** | `orient-session`, `mcview-repo`, `mcview-process`, `mcview-install`, `diagram-system`. Shipping the engine without the manual is what lets somebody read a ranking as a conclusion. |
 | **Expensive views are not MCP tools** | `--views` and the community views can cost seconds or more on a larger graph (measured `--views` on this workspace: ~11 s warm, see Limits). A call that blocks is one nobody makes twice mid-task. |
 
-The gate that ships with the workspace is `selfcheck/run_gate.py` — tooling, not product: it
-runs the checks from the tree root and writes `.gate/junit.xml`. One run is `cargo test
---workspace`, the remaining `selfcheck/check_*.py` checks (`check_dead_names`,
-`check_python_ratchet`), and a rule that no generator lives in `crates/`. It exits nonzero if
-any of them does.
+The gate that ships with the workspace is the Rust `xtask` binary — tooling, not product:
+
+```bash
+cargo run --quiet -p xtask -- .
+```
+
+That is the command `.agent-relay/proyecto.toml` declares (T-RUST-14B). It runs the checks from
+the tree root and writes `.gate/junit.xml`. One run is `cargo test --workspace`, the remaining
+three are the Rust selfchecks in `xtask/` (`check_dead_names`, `check_portability`,
+`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; their JUnit
+labels keep the historic `selfcheck/check_*.py` names so relay reads the same payload), and a
+rule that no generator lives in `crates/`. It exits nonzero if any of them does.
 
 Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
 since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
@@ -712,9 +721,9 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
   once ran the whole suite green while four checks had compared nothing. The gate therefore
   treats any nonzero exit, including a check that could not measure at all, as failure.
 - **A value computed and then dropped is this codebase's favourite defect.** Nothing crashes;
-  the only signal is an effect nobody was measuring. `check_dead_names` still guards that shape
-  in the Python that remains, deliberately narrow (plain assignments only) so its few rows are
-  real findings a person will read.
+  the only signal is an effect nobody was measuring. `check_dead_names` (in `xtask/`, Rust since
+  T-RUST-14A) still guards that shape, deliberately narrow (plain assignments only) so its few
+  rows are real findings a person will read.
 - **Determinism is a measurement property.** The same command over the same code must give the
   same answer, byte for byte. In Rust that is bought structurally — ordered (`BTreeMap`) maps
   and canonical accumulation order in `crates/views`/`crates/graph` — because floating-point

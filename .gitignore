@@ -22,3 +22,11 @@ dist/
 # agent-relay: datos de instalación de esta máquina
 .agent-relay/local.toml
 .gate/
+
+# Shims que `relay install` genera en este repo (T-RUST-14C, D-18: cero
+# `.py` versionados). La lógica vive en la skill y el binario `relay`
+# expone archivar/focus/gestion/inbox en nativo; no van versionados.
+/scripts/archivar.py
+/scripts/focus.py
+/scripts/gestion.py
+/scripts/inbox.py

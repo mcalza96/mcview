@@ -50,7 +50,9 @@ fn main() {
     let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
     println!("file\tsymbols\tlocales\talias\tbranches\trefs\tdecorators\tstatus");
     for (file, want) in &golden {
-        let src = std::fs::read_to_string(corpus.join(file))
+        // T-RUST-14C (D-18): el corpus en disco va como `.py.txt`; la
+        // clave del golden declara el lenguaje al extractor (ver el test).
+        let src = std::fs::read_to_string(corpus.join(format!("{file}.txt")))
             .unwrap_or_else(|e| panic!("read {file}: {e}"));
         let got = extract_file(Path::new(file), &src).expect("registered .py");
         let fields_g = [

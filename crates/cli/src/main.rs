@@ -32,6 +32,7 @@
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
 
+mod init;
 mod mcp;
 
 use mcview_facts::{discover, Config as FactsConfig};
@@ -106,6 +107,8 @@ struct Args {
     exists: Option<String>,
     flow: bool,
     html: bool,
+    init: bool,
+    force: bool,
     // T-RUST-07C: los flags restantes de `mcview.py --help`.
     status: Option<String>,
     limit: i64,
@@ -136,7 +139,7 @@ struct Args {
     cross: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--status STATUS [--limit N]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -197,6 +200,8 @@ fn parse_args() -> Args {
             "--exists" => a.exists = Some(next_value("--exists")),
             "--flow" => a.flow = true,
             "--html" => a.html = true,
+            "--init" => a.init = true,
+            "--force" => a.force = true,
             "--status" => a.status = Some(next_value("--status")),
             "--limit" => {
                 let v = next_value("--limit");
@@ -1137,6 +1142,12 @@ fn main() {
     // resolves its own config per call.
     if args.mcp {
         std::process::exit(mcp::serve());
+    }
+
+    // --init runs before config discovery, like `mcview.py --init`: it exists
+    // for the repo that does not have a config yet.
+    if args.init {
+        std::process::exit(init::run(args.json, args.force));
     }
 
     let cfg_path = resolve_config(&args);
@@ -2141,134 +2152,95 @@ fn main() {
             let outcome =
                 mcview_views::locks::propose(vgraph, &pcfg, &rank, from, to, 10);
             if args.json {
-                let out = match &outcome {
-                    mcview_views::locks::ProposeOutcome::Error(e) => {
-                        serde_json::json!({"error": e})
-                    }
-                    mcview_views::locks::ProposeOutcome::NoCandidates {
-                        src,
-                        dst,
-                        no_candidates,
-                        direct_path,
-                    } => serde_json::json!({
-                        "src": src,
-                        "dst": dst,
-                        "candidates": [],
-                        "toml": "",
-                        "no_candidates": no_candidates,
-                        "direct_path": direct_path,
-                    }),
-                    mcview_views::locks::ProposeOutcome::Candidates {
-                        src,
-                        dst,
-                        candidates,
-                        toml,
-                    } => serde_json::json!({
-                        "src": src,
-                        "dst": dst,
-                        "candidates": candidates,
-                        "toml": toml,
-                    }),
-                };
-                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                println!("{}", serde_json::to_string_pretty(&outcome).unwrap());
                 return;
             }
-            match &outcome {
-                mcview_views::locks::ProposeOutcome::Error(e) => {
-                    println!("\n  {e}\n");
-                }
-                mcview_views::locks::ProposeOutcome::NoCandidates {
-                    src,
-                    dst,
-                    no_candidates,
-                    direct_path,
-                } => {
-                    println!("\n  CANDIDATES — {src} → {dst}\n");
-                    println!("    {no_candidates}\n");
-                    for step in direct_path.iter().take(6) {
-                        println!("      ↳ {step}");
-                    }
-                    println!();
-                }
-                mcview_views::locks::ProposeOutcome::Candidates {
-                    src,
-                    dst,
-                    candidates,
-                    toml,
-                } => {
-                    println!("\n  CANDIDATES — {src} → {dst}\n");
-                    for c in candidates {
-                        println!(
-                            "    {:6.2}%  {:12} {:34} {}",
-                            c.mass_pct, c.kind, c.guarantee, c.loc
-                        );
-                    }
-                    println!("\n  To lock it, paste into the .toml:\n\n{toml}");
-                }
+            if let Some(e) = outcome.get("error").and_then(serde_json::Value::as_str) {
+                println!("\n  {e}\n");
+                return;
             }
-            return;
-        }
-        let report =
-            mcview_views::locks::verify(vgraph, &pcfg, &pcfg.name, &facts_cfg.locks);
-        if args.json {
-            let mut lock_objs = Vec::new();
-            for lr in &report.locks {
-                let mut o = serde_json::Map::new();
-                o.insert("name".to_owned(), lr.row.name.clone());
-                o.insert("src".to_owned(), lr.row.src.clone());
-                o.insert("dst".to_owned(), lr.row.dst.clone());
-                if let Some(err) = &lr.row.error {
-                    o.insert("error".to_owned(), serde_json::json!(err));
-                } else {
-                    o.insert(
-                        "kind".to_owned(),
-                        serde_json::json!(lr.row.kind.clone().unwrap_or_default()),
+            let get_str = |k: &str| {
+                outcome
+                    .get(k)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            println!("\n  CANDIDATES — {} → {}\n", get_str("src"), get_str("dst"));
+            let candidates = outcome
+                .get("candidates")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if candidates.is_empty() {
+                println!("    {}\n", get_str("no_candidates"));
+                if let Some(dp) = outcome
+                    .get("direct_path")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for step in dp.iter().take(6) {
+                        println!("      ↳ {}", step.as_str().unwrap_or_default());
+                    }
+                }
+                println!();
+            } else {
+                for c in &candidates {
+                    let field = |k: &str| c.get(k).and_then(serde_json::Value::as_str).unwrap_or_default();
+                    println!(
+                        "    {:6.2}%  {:12} {:34} {}",
+                        c.get("mass_pct").and_then(serde_json::Value::as_f64).unwrap_or(0.0),
+                        field("kind"),
+                        field("guarantee"),
+                        field("loc")
                     );
-                    o.insert("guarantee".to_owned(), lr.row.guarantee.clone());
                 }
-                o.insert("verdict".to_owned(), serde_json::json!(lr.verdict));
-                if let Some(p) = &lr.path {
-                    o.insert("path".to_owned(), serde_json::json!(p));
-                }
-                if let Some(ev) = &lr.evidence {
-                    o.insert("evidence".to_owned(), serde_json::json!(ev));
-                }
-                if let Some(w) = &lr.why {
-                    o.insert("why".to_owned(), serde_json::json!(w));
-                }
-                lock_objs.push(serde_json::Value::Object(o));
+                println!("\n  To lock it, paste into the .toml:\n\n{}", get_str("toml"));
             }
-            let mut count_obj = serde_json::Map::new();
-            for (k, v) in &report.count {
-                count_obj.insert(k.clone(), serde_json::json!(v));
-            }
-            let out = serde_json::json!({
-                "project": report.project,
-                "locks": lock_objs,
-                "count": count_obj,
-            });
-            println!("{}", serde_json::to_string_pretty(&out).unwrap());
             return;
         }
-        println!("\n  LOCKS ON CONNECTIONS — {}\n", report.project);
+        let report = mcview_views::locks::verify(vgraph, &pcfg);
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            return;
+        }
+        let project = report
+            .get("project")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        println!("\n  LOCKS ON CONNECTIONS — {project}\n");
         let display_val = |v: &serde_json::Value| match v {
             serde_json::Value::String(s) => s.clone(),
             other => other.to_string(),
         };
-        for c in &report.locks {
-            println!("    {:9} {}", c.verdict, display_val(&c.row.name));
-            if let Some(w) = &c.why {
-                if !w.is_empty() {
-                    println!("              {w}");
+        if let Some(rows) = report.get("locks").and_then(serde_json::Value::as_array) {
+            for c in rows {
+                println!(
+                    "    {:9} {}",
+                    c.get("verdict").and_then(serde_json::Value::as_str).unwrap_or_default(),
+                    c.get("name").map(display_val).unwrap_or_default()
+                );
+                if let Some(w) = c.get("why").and_then(serde_json::Value::as_str) {
+                    if !w.is_empty() {
+                        println!("              {w}");
+                    }
                 }
-            }
-            if let Some(p) = &c.path {
-                for step in p.iter().take(6) {
-                    println!("              ↳ {step}");
+                if let Some(p) = c.get("path").and_then(serde_json::Value::as_array) {
+                    for step in p.iter().take(6) {
+                        println!("              ↳ {}", step.as_str().unwrap_or_default());
+                    }
                 }
             }
         }
-        println!("\n  {}\n", py_count_repr(&report.count));
+        let count: Vec<(String, i64)> = report
+            .get("count")
+            .and_then(serde_json::Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        println!("\n  {}\n", py_count_repr(&count));
         return;
     }
 
@@ -2397,9 +2369,10 @@ fn main() {
                 None => {
                     resolved_ids = Some(ids);
                     if let Some(dst) = &args.to {
-                        match mcview_views::route::trace(weave, &entry, dst) {
-                            mcview_views::route::RouteOutcome::Traced(r) => {
-                                resolved_inside = Some(r.inside.clone());
+                        match mcview_views::route::trace_weave(weave, &entry, dst) {
+                            mcview_views::route::RouteOutcome::Trace(r) => {
+                                resolved_inside =
+                                    Some(r.inside.iter().cloned().collect());
                             }
                             mcview_views::route::RouteOutcome::Error(e) => {
                                 resolve_error = Some(e);
@@ -2577,22 +2550,19 @@ fn main() {
                 std::process::exit(1);
             }
         };
-        let outcome = mcview_views::route::trace(&weave, &rsrc, &rdst);
+        let outcome = mcview_views::route::trace_weave(&weave, &rsrc, &rdst);
         if args.json {
             let out = match &outcome {
                 mcview_views::route::RouteOutcome::Error(e) => {
                     serde_json::json!({"error": e})
                 }
-                mcview_views::route::RouteOutcome::Traced(r) => {
-                    let sorted = |s: &BTreeSet<String>| -> Vec<String> {
-                        s.iter().cloned().collect()
-                    };
+                mcview_views::route::RouteOutcome::Trace(r) => {
                     serde_json::json!({
                         "src": r.src,
                         "dst": r.dst,
-                        "inside": sorted(&r.inside),
-                        "origin": sorted(&r.origin),
-                        "sink": sorted(&r.sink),
+                        "inside": r.inside,
+                        "origin": r.origin,
+                        "sink": r.sink,
                         "symbols": r.symbols,
                         "projects": r.projects,
                         "chokepoints": r.chokepoints,
@@ -2605,17 +2575,19 @@ fn main() {
             return;
         }
         if args.html {
-            if let mcview_views::route::RouteOutcome::Traced(r) = &outcome {
+            if let mcview_views::route::RouteOutcome::Trace(r) = &outcome {
                 let (wgraph, wpcfg) = Index::weave_views(&weave);
                 let wrank = mcview_views::heatmap::pagerank(&wgraph, &wpcfg);
                 let status_map = status_map_from(weave.levels());
+                let origin_set: BTreeSet<String> = r.origin.iter().cloned().collect();
+                let inside_set: BTreeSet<String> = r.inside.iter().cloned().collect();
                 let mut modelo = mcview_views::atlas::build(
                     &wgraph,
                     &wpcfg,
                     &wrank,
                     &status_map,
-                    &r.origin,
-                    Some(&r.inside),
+                    &origin_set,
+                    Some(&inside_set),
                     None,
                     "depth",
                 );
@@ -2624,7 +2596,7 @@ fn main() {
                 return;
             }
         }
-        println!("{}", mcview_views::route::report(&weave, &outcome));
+        println!("{}", mcview_views::route::report_weave(&weave, &outcome));
         return;
     }
 

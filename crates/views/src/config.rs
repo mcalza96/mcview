@@ -52,6 +52,15 @@ pub struct ProjectConfig {
     /// `[seams]`: seam label → declared literals.
     #[serde(default)]
     pub seams: BTreeMap<String, Vec<String>>,
+    /// `[services]`: process name → its entrypoint file (`config.py:266`).
+    /// Read by `services::reach`; empty means nothing declared.
+    #[serde(default)]
+    pub services: BTreeMap<String, String>,
+    /// `[[locks]]` rows as written (`config.py:259` keeps them as raw
+    /// dicts; `locks::read_rows` normalizes). Raw JSON values so the
+    /// "exactly one kind" check sees the declaration as Python does.
+    #[serde(default)]
+    pub locks: Vec<serde_json::Value>,
 }
 
 impl ProjectConfig {

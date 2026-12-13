@@ -1,0 +1,355 @@
+//! Candados de `mcview --init` en Rust (T-RUST-07D): gemelos de los de
+//! `selfcheck/check_init_rust.py` del 04I, más la paridad Python/TypeScript
+//! contra `bootstrap.py` congelado. Cada test afirma sobre el RESULTADO
+//! (resumen y toml escritos), nunca sobre "corrió": en main el binario ni
+//! conoce `--init`, y estos tests caen por aserción, no por excepción.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
+}
+
+fn fixture(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-init-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write(dir: &Path, rel: &str, content: &str) {
+    let path = dir.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("mcview binary runs");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn toml(dir: &Path) -> String {
+    fs::read_to_string(dir.join("mcview.toml")).unwrap()
+}
+
+fn line_starting(text: &str, prefix: &str) -> String {
+    text.lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no line starting {prefix:?} in:\n{text}"))
+        .to_string()
+}
+
+fn copy_tree(src: &Path, dst: &Path) {
+    for entry in fs::read_dir(src).unwrap().flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            fs::create_dir_all(&to).unwrap();
+            copy_tree(&from, &to);
+        } else {
+            fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rust_fixture_proposes_rust_with_real_roots_no_false_warning() {
+    let dir = fixture("fixture");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfcheck/rust_init_fixture");
+    copy_tree(&src, &dir);
+
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    // M-441: el resumen cuenta Rust y NO advierte fallback habiendo bins.
+    assert!(out.contains("rust · 12 .rs files"), "resumen rust: {out}");
+    assert!(out.contains("4 crate(s)"), "cuenta crates: {out}");
+    assert!(out.contains("3 bin(s)"), "cuenta bins: {out}");
+    assert!(
+        out.contains("declared roots: 6 product · 2 test"),
+        "desglose producto/test: {out}"
+    );
+    assert!(
+        !out.contains("nothing real was found"),
+        "sin advertencia falsa: {out}"
+    );
+
+    let text = toml(&dir);
+    assert!(
+        text.contains("language = \"rust\""),
+        "language rust:\n{text}"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    for root in [
+        "crates/alfa/src/main.rs",
+        "crates/alfa/src/bin/tool.rs",
+        "crates/beta/src/main.rs",
+        "crates/alfa/tests/",
+        "crates/beta/tests/",
+        "crates/alfa/examples/",
+        "crates/beta/benches/",
+        "crates/gamma/src/lib.rs",
+    ] {
+        assert!(dirs.contains(root), "dirs debe contener {root}: {dirs}");
+    }
+    assert!(
+        !dirs.contains("crates/delta/src/lib.rs"),
+        "lib interna sin raíz propia: {dirs}"
+    );
+    assert!(
+        !dirs.contains("\"./\""),
+        "nada de fallback en un workspace: {dirs}"
+    );
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("crates/alfa/src/main.rs"),
+        "producto=bins: {prod}"
+    );
+    assert!(
+        prod.contains("crates/alfa/src/bin/tool.rs"),
+        "producto incluye src/bin: {prod}"
+    );
+    for non_product in ["tests/", "examples/", "benches/", "lib.rs"] {
+        assert!(
+            !prod.contains(non_product),
+            "product_dirs no contiene {non_product}: {prod}"
+        );
+    }
+}
+
+#[test]
+fn rust_without_any_bin_or_lib_warns_and_falls_back() {
+    let dir = fixture("nobin");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"solo\"]\n",
+    );
+    write(
+        &dir,
+        "solo/Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "solo/src/foo.rs", "pub fn f() {}\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(out.contains("0 bin(s)"), "cuenta 0 bins: {out}");
+    assert!(
+        out.contains("nothing real was found"),
+        "la advertencia SÍ sale en fallback real: {out}"
+    );
+    let dirs = line_starting(&toml(&dir), "dirs = ");
+    assert_eq!(dirs, "dirs = [\"./\"]", "fallback a directorios");
+}
+
+#[test]
+fn lone_crate_at_root_proposes_its_main() {
+    let dir = fixture("lone");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "src/main.rs", "fn main() {}\n");
+    write(&dir, "src/lib.rs", "pub fn f() {}\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(out.contains("rust ·"), "lenguaje rust: {out}");
+    assert!(
+        !out.contains("nothing real was found"),
+        "sin advertencia: {out}"
+    );
+    let dirs = line_starting(&toml(&dir), "dirs = ");
+    assert!(dirs.contains("src/main.rs"), "dirs con el main: {dirs}");
+    let prod = line_starting(&toml(&dir), "product_dirs = ");
+    assert_eq!(
+        prod, "product_dirs = [\"src/main.rs\"]",
+        "producto = el main"
+    );
+}
+
+#[test]
+fn init_guard_json_and_force() {
+    let dir = fixture("guard");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "src/main.rs", "fn main() {}\n");
+    write(&dir, "src/lib.rs", "pub fn f() {}\n");
+    write(&dir, "mcview.toml", "sentinel\n");
+
+    let (code, _out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 1, "sin --force no pisa: {err}");
+    assert!(err.contains("already exists"), "mensaje del guard: {err}");
+    assert_eq!(toml(&dir), "sentinel\n", "el archivo quedó intacto");
+
+    // --json inspecciona sin el guard de escritura.
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "--init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    assert_eq!(v["language"], "rust", "json language");
+    assert_eq!(v["n_rs"], 2, "json n_rs");
+    assert_eq!(v["rust_bins"][0][0], "src/main.rs", "json rust_bins");
+
+    let (code, _out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "--force sale 0");
+    assert!(
+        toml(&dir).starts_with("# Generated by `mcview --init`"),
+        "el --force sí escribió la propuesta"
+    );
+}
+
+#[test]
+fn python_tree_proposes_python_unchanged() {
+    let dir = fixture("pyplain");
+    write(&dir, "a.py", "X = 1\n");
+    write(&dir, "b.py", "Y = 2\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        out.contains("python · 2 .py · 0 .ts/.tsx"),
+        "resumen python: {out}"
+    );
+    assert!(
+        out.contains("nothing real was found"),
+        "sin raíces reales, la advertencia sale: {out}"
+    );
+    let text = toml(&dir);
+    assert!(
+        !text.contains("language ="),
+        "python es el default, sin línea:\n{text}"
+    );
+    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+}
+
+#[test]
+fn python_registry_routes_and_entrypoints() {
+    let dir = fixture("pyreg");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"x\"\nversion = \"0.1.0\"\n\n[project.scripts]\nfoo = \"app.main:main\"\n",
+    );
+    write(
+        &dir,
+        "app/main.py",
+        "@register\ndef handler():\n    pass\n\nif __name__ == \"__main__\":\n    handler()\n",
+    );
+    write(
+        &dir,
+        "app/other.py",
+        "@register\ndef other():\n    pass\n\n@router.get(\"/x\")\ndef route():\n    pass\n",
+    );
+    write(
+        &dir,
+        "app/conf.py",
+        "@pytest.fixture\ndef fx():\n    pass\n",
+    );
+    write(&dir, "Dockerfile", "python3 app/main.py\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        !out.contains("nothing real was found"),
+        "sin advertencia: {out}"
+    );
+    let text = toml(&dir);
+    assert!(text.contains("root = \"app\""), "src_root app: {text}");
+    assert!(
+        text.contains("decorators = [\"register\"]"),
+        "registro en 2+ archivos: {text}"
+    );
+    assert!(
+        text.contains("route_methods = [\"get\"]"),
+        "ruta http: {text}"
+    );
+    assert_eq!(
+        line_starting(&text, "dirs = "),
+        "dirs = [\"main.py\"]",
+        "entrypoint como archivo, en el espacio del config"
+    );
+    assert_eq!(
+        line_starting(&text, "product_dirs = "),
+        "product_dirs = [\"main.py\"]"
+    );
+}
+
+#[test]
+fn typescript_convention_roots_count_as_real() {
+    let dir = fixture("tsconv");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"main\": \"index.ts\"}\n",
+    );
+    write(&dir, "a.ts", "export const a = 1;\n");
+    write(&dir, "b.ts", "export const b = 1;\n");
+    write(&dir, "app/page.tsx", "export default 1;\n");
+    write(&dir, "app/route.ts", "export const r = 1;\n");
+    write(&dir, "app/layout.tsx", "export const m = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        out.contains("loaded by framework CONVENTION"),
+        "cuenta las de convención: {out}"
+    );
+    assert!(
+        !out.contains("nothing real was found"),
+        "sin advertencia falsa: {out}"
+    );
+    let text = toml(&dir);
+    assert!(
+        text.contains("language = \"typescript\""),
+        "language typescript: {text}"
+    );
+    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+    assert_eq!(
+        line_starting(&text, "product_dirs = "),
+        "product_dirs = [\"./\"]"
+    );
+    assert!(
+        text.contains("#   index.ts — declared in package.json"),
+        "entrypoint de package.json con procedencia: {text}"
+    );
+}
+
+#[test]
+fn stray_cargo_without_rs_majority_stays_python() {
+    let dir = fixture("stray");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "a.py", "X = 1\n");
+    write(&dir, "b.py", "Y = 2\n");
+    write(&dir, "c.py", "Z = 3\n");
+    write(&dir, "uno.rs", "pub fn f() {}\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        out.contains("python · 3 .py"),
+        "un Cargo.toml suelto no vuelve rust el árbol: {out}"
+    );
+    assert!(
+        !toml(&dir).contains("language = \"rust\""),
+        "sin language rust: {}",
+        toml(&dir)
+    );
+}

@@ -1,0 +1,1124 @@
+{
+  "config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "crosscutting_modules": [],
+    "dispatch": {},
+    "locks": [],
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "name": "mcview",
+    "observability": [],
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ],
+    "seams": {},
+    "services": {
+      "gate": "gate.py",
+      "mcp_server": "mcp_server.py",
+      "mcview": "mcview.py"
+    },
+    "surfaces": {},
+    "transport": []
+  },
+  "locks_real": {
+    "count": {},
+    "locks": [],
+    "project": "mcview"
+  },
+  "propose_real": {
+    "candidates": [],
+    "direct_path": [
+      "views/route.py:48",
+      "graph/contracts.py:55"
+    ],
+    "dst": "graph/contracts.py:reaches",
+    "no_candidates": "no node interposes today: the origin reaches the sink without any mandatory step to lock. It is not that the measurement is missing — there is no chokepoint. To have one, it has to be built.",
+    "src": "views/route.py:trace",
+    "toml": ""
+  },
+  "route_real": {
+    "main": {
+      "dst": "graph/contracts.py:reaches",
+      "report": "\n  ROUTE — graph/contracts.py:verify  →  graph/contracts.py:reaches\n\n  3 symbols on some path · 3 projects (graph/contracts.py:104:verify, graph/contracts.py:55:reaches, graph/contracts.py:84:evaluate) · 0 seams crossed\n\n  ── EVERYTHING GOES THROUGH HERE ── 1 nodes: without them you do not get there ──\n     evaluate                           graph/contracts.py:84\n\n  ── ONE CONCRETE PATH ── to verify by reading ──\n     graph/contracts.py:104\n     graph/contracts.py:84\n     graph/contracts.py:55\n",
+      "src": "graph/contracts.py:verify",
+      "trace": {
+        "chokepoints": [
+          "graph/contracts.py:84:evaluate"
+        ],
+        "dst": "graph/contracts.py:reaches",
+        "inside": [
+          "graph/contracts.py:104:verify",
+          "graph/contracts.py:55:reaches",
+          "graph/contracts.py:84:evaluate"
+        ],
+        "origin": [
+          "graph/contracts.py:104:verify"
+        ],
+        "projects": [
+          "graph/contracts.py:104:verify",
+          "graph/contracts.py:55:reaches",
+          "graph/contracts.py:84:evaluate"
+        ],
+        "seams": [],
+        "shortest_path": [
+          "graph/contracts.py:104:verify",
+          "graph/contracts.py:84:evaluate",
+          "graph/contracts.py:55:reaches"
+        ],
+        "sink": [
+          "graph/contracts.py:55:reaches"
+        ],
+        "src": "graph/contracts.py:verify",
+        "symbols": 3
+      }
+    },
+    "no_choke": {
+      "dst": "graph/contracts.py:reaches",
+      "report": "\n  ROUTE — views/route.py:trace  →  graph/contracts.py:reaches\n\n  2 symbols on some path · 2 projects (graph/contracts.py:55:reaches, views/route.py:48:trace) · 0 seams crossed\n\n  ── no chokepoints: there is no single mandatory step, so today there is nowhere to put an interposition lock ──\n\n  ── ONE CONCRETE PATH ── to verify by reading ──\n     views/route.py:48\n     graph/contracts.py:55\n",
+      "src": "views/route.py:trace",
+      "trace": {
+        "chokepoints": [],
+        "dst": "graph/contracts.py:reaches",
+        "inside": [
+          "graph/contracts.py:55:reaches",
+          "views/route.py:48:trace"
+        ],
+        "origin": [
+          "views/route.py:48:trace"
+        ],
+        "projects": [
+          "graph/contracts.py:55:reaches",
+          "views/route.py:48:trace"
+        ],
+        "seams": [],
+        "shortest_path": [
+          "views/route.py:48:trace",
+          "graph/contracts.py:55:reaches"
+        ],
+        "sink": [
+          "graph/contracts.py:55:reaches"
+        ],
+        "src": "views/route.py:trace",
+        "symbols": 2
+      }
+    },
+    "no_path": {
+      "dst": "views/heatmap.py:_is_product",
+      "report": "\n  there is no unambiguous path from «views/heatmap.py:pagerank» to «views/heatmap.py:_is_product». If there has to be one, the junction is probably a seam that is not declared in the `.toml` of the project that uses it.\n",
+      "src": "views/heatmap.py:pagerank",
+      "trace": {
+        "error": "there is no unambiguous path from «views/heatmap.py:pagerank» to «views/heatmap.py:_is_product». If there has to be one, the junction is probably a seam that is not declared in the `.toml` of the project that uses it."
+      }
+    }
+  },
+  "services_real": {
+    "from_files": {
+      "gate": 1,
+      "mcp_server": 1,
+      "mcview": 1
+    },
+    "shared_strong": [
+      "_layers.py",
+      "docs/liveness_probe.py",
+      "extraction/config.py",
+      "extraction/core.py",
+      "extraction/factory.py",
+      "extraction/rs.py",
+      "extraction/ts.py",
+      "gate.py",
+      "graph/contracts.py",
+      "graph/index.py",
+      "graph/markov.py",
+      "graph/runtime.py",
+      "mcp_server.py",
+      "mcview.py",
+      "render/canvas.py",
+      "render/page.py",
+      "render/tokens.py",
+      "render/walkthrough.py",
+      "selfcheck/backtest.py",
+      "selfcheck/check_blocks.py",
+      "selfcheck/check_config_keys.py",
+      "selfcheck/check_contracts.py",
+      "selfcheck/check_dead_names.py",
+      "selfcheck/check_determinism.py",
+      "selfcheck/check_external_index.py",
+      "selfcheck/check_figures.py",
+      "selfcheck/check_incremental.py",
+      "selfcheck/check_portability.py",
+      "selfcheck/check_reach.py",
+      "selfcheck/check_rust_bridge.py",
+      "selfcheck/check_view.py",
+      "selfcheck/oracle_dump.py",
+      "selfcheck/run_gate.py",
+      "skills/mcview-repo/scripts/check_dead.py",
+      "views/atlas.py",
+      "views/blueprint.py",
+      "views/communities.py",
+      "views/consumption.py",
+      "views/diff.py",
+      "views/duplicates.py",
+      "views/flow.py",
+      "views/heatmap.py",
+      "views/locks.py",
+      "views/orient.py",
+      "views/seams.py",
+      "views/sequence.py",
+      "views/services.py",
+      "views/views.py"
+    ],
+    "shared_weak": [
+      "_layers.py",
+      "docs/liveness_probe.py",
+      "extraction/bootstrap.py",
+      "extraction/config.py",
+      "extraction/core.py",
+      "extraction/factory.py",
+      "extraction/rs.py",
+      "extraction/ts.py",
+      "gate.py",
+      "graph/blocks.py",
+      "graph/contracts.py",
+      "graph/index.py",
+      "graph/markov.py",
+      "graph/paths.py",
+      "graph/runtime.py",
+      "graph/weave.py",
+      "mcp_server.py",
+      "mcview.py",
+      "render/canvas.py",
+      "render/figure.py",
+      "render/journey.py",
+      "render/page.py",
+      "render/tokens.py",
+      "render/walkthrough.py",
+      "selfcheck/backtest.py",
+      "selfcheck/check_blocks.py",
+      "selfcheck/check_config_keys.py",
+      "selfcheck/check_contracts.py",
+      "selfcheck/check_dead_names.py",
+      "selfcheck/check_determinism.py",
+      "selfcheck/check_external_index.py",
+      "selfcheck/check_figures.py",
+      "selfcheck/check_incremental.py",
+      "selfcheck/check_portability.py",
+      "selfcheck/check_reach.py",
+      "selfcheck/check_rust_bridge.py",
+      "selfcheck/check_view.py",
+      "selfcheck/oracle_dump.py",
+      "selfcheck/run_gate.py",
+      "skills/mcview-repo/scripts/check_dead.py",
+      "views/atlas.py",
+      "views/blueprint.py",
+      "views/communities.py",
+      "views/consumption.py",
+      "views/decisions.py",
+      "views/diff.py",
+      "views/duplicates.py",
+      "views/flow.py",
+      "views/heatmap.py",
+      "views/locks.py",
+      "views/orient.py",
+      "views/route.py",
+      "views/seams.py",
+      "views/sequence.py",
+      "views/services.py",
+      "views/views.py",
+      "views/workshop.py"
+    ],
+    "strong": {
+      "gate": [
+        "_layers.py",
+        "docs/liveness_probe.py",
+        "extraction/config.py",
+        "extraction/core.py",
+        "extraction/factory.py",
+        "extraction/rs.py",
+        "extraction/ts.py",
+        "gate.py",
+        "graph/contracts.py",
+        "graph/index.py",
+        "graph/markov.py",
+        "graph/runtime.py",
+        "mcp_server.py",
+        "mcview.py",
+        "render/canvas.py",
+        "render/page.py",
+        "render/tokens.py",
+        "render/walkthrough.py",
+        "selfcheck/backtest.py",
+        "selfcheck/check_blocks.py",
+        "selfcheck/check_config_keys.py",
+        "selfcheck/check_contracts.py",
+        "selfcheck/check_dead_names.py",
+        "selfcheck/check_determinism.py",
+        "selfcheck/check_external_index.py",
+        "selfcheck/check_figures.py",
+        "selfcheck/check_incremental.py",
+        "selfcheck/check_portability.py",
+        "selfcheck/check_reach.py",
+        "selfcheck/check_rust_bridge.py",
+        "selfcheck/check_view.py",
+        "selfcheck/oracle_dump.py",
+        "selfcheck/run_gate.py",
+        "skills/mcview-repo/scripts/check_dead.py",
+        "views/atlas.py",
+        "views/blueprint.py",
+        "views/communities.py",
+        "views/consumption.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/seams.py",
+        "views/sequence.py",
+        "views/services.py",
+        "views/views.py"
+      ],
+      "mcp_server": [
+        "extraction/config.py",
+        "extraction/core.py",
+        "extraction/factory.py",
+        "extraction/rs.py",
+        "extraction/ts.py",
+        "graph/contracts.py",
+        "graph/index.py",
+        "graph/markov.py",
+        "graph/runtime.py",
+        "mcp_server.py",
+        "views/blueprint.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/sequence.py",
+        "views/services.py"
+      ],
+      "mcview": [
+        "_layers.py",
+        "docs/liveness_probe.py",
+        "extraction/config.py",
+        "extraction/core.py",
+        "extraction/factory.py",
+        "extraction/rs.py",
+        "extraction/ts.py",
+        "gate.py",
+        "graph/contracts.py",
+        "graph/index.py",
+        "graph/markov.py",
+        "graph/runtime.py",
+        "mcp_server.py",
+        "mcview.py",
+        "render/canvas.py",
+        "render/page.py",
+        "render/tokens.py",
+        "render/walkthrough.py",
+        "selfcheck/backtest.py",
+        "selfcheck/check_blocks.py",
+        "selfcheck/check_config_keys.py",
+        "selfcheck/check_contracts.py",
+        "selfcheck/check_dead_names.py",
+        "selfcheck/check_determinism.py",
+        "selfcheck/check_external_index.py",
+        "selfcheck/check_figures.py",
+        "selfcheck/check_incremental.py",
+        "selfcheck/check_portability.py",
+        "selfcheck/check_reach.py",
+        "selfcheck/check_rust_bridge.py",
+        "selfcheck/check_view.py",
+        "selfcheck/oracle_dump.py",
+        "selfcheck/run_gate.py",
+        "skills/mcview-repo/scripts/check_dead.py",
+        "views/atlas.py",
+        "views/blueprint.py",
+        "views/communities.py",
+        "views/consumption.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/seams.py",
+        "views/sequence.py",
+        "views/services.py",
+        "views/views.py"
+      ]
+    },
+    "weak": {
+      "gate": [
+        "_layers.py",
+        "docs/liveness_probe.py",
+        "extraction/bootstrap.py",
+        "extraction/config.py",
+        "extraction/core.py",
+        "extraction/factory.py",
+        "extraction/rs.py",
+        "extraction/ts.py",
+        "gate.py",
+        "graph/blocks.py",
+        "graph/contracts.py",
+        "graph/index.py",
+        "graph/markov.py",
+        "graph/paths.py",
+        "graph/runtime.py",
+        "graph/weave.py",
+        "mcp_server.py",
+        "mcview.py",
+        "render/canvas.py",
+        "render/figure.py",
+        "render/journey.py",
+        "render/page.py",
+        "render/tokens.py",
+        "render/walkthrough.py",
+        "selfcheck/backtest.py",
+        "selfcheck/check_blocks.py",
+        "selfcheck/check_config_keys.py",
+        "selfcheck/check_contracts.py",
+        "selfcheck/check_dead_names.py",
+        "selfcheck/check_determinism.py",
+        "selfcheck/check_external_index.py",
+        "selfcheck/check_figures.py",
+        "selfcheck/check_incremental.py",
+        "selfcheck/check_portability.py",
+        "selfcheck/check_reach.py",
+        "selfcheck/check_rust_bridge.py",
+        "selfcheck/check_view.py",
+        "selfcheck/oracle_dump.py",
+        "selfcheck/run_gate.py",
+        "skills/mcview-repo/scripts/check_dead.py",
+        "views/atlas.py",
+        "views/blueprint.py",
+        "views/communities.py",
+        "views/consumption.py",
+        "views/decisions.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/route.py",
+        "views/seams.py",
+        "views/sequence.py",
+        "views/services.py",
+        "views/views.py",
+        "views/workshop.py"
+      ],
+      "mcp_server": [
+        "extraction/bootstrap.py",
+        "extraction/config.py",
+        "extraction/core.py",
+        "extraction/factory.py",
+        "extraction/rs.py",
+        "extraction/ts.py",
+        "graph/blocks.py",
+        "graph/contracts.py",
+        "graph/index.py",
+        "graph/markov.py",
+        "graph/paths.py",
+        "graph/runtime.py",
+        "graph/weave.py",
+        "mcp_server.py",
+        "mcview.py",
+        "render/canvas.py",
+        "render/figure.py",
+        "render/journey.py",
+        "render/page.py",
+        "render/tokens.py",
+        "render/walkthrough.py",
+        "selfcheck/check_external_index.py",
+        "selfcheck/check_rust_bridge.py",
+        "selfcheck/oracle_dump.py",
+        "views/atlas.py",
+        "views/blueprint.py",
+        "views/communities.py",
+        "views/consumption.py",
+        "views/decisions.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/route.py",
+        "views/seams.py",
+        "views/sequence.py",
+        "views/services.py",
+        "views/views.py",
+        "views/workshop.py"
+      ],
+      "mcview": [
+        "_layers.py",
+        "docs/liveness_probe.py",
+        "extraction/bootstrap.py",
+        "extraction/config.py",
+        "extraction/core.py",
+        "extraction/factory.py",
+        "extraction/rs.py",
+        "extraction/ts.py",
+        "gate.py",
+        "graph/blocks.py",
+        "graph/contracts.py",
+        "graph/index.py",
+        "graph/markov.py",
+        "graph/paths.py",
+        "graph/runtime.py",
+        "graph/weave.py",
+        "mcp_server.py",
+        "mcview.py",
+        "render/canvas.py",
+        "render/figure.py",
+        "render/journey.py",
+        "render/page.py",
+        "render/tokens.py",
+        "render/walkthrough.py",
+        "selfcheck/backtest.py",
+        "selfcheck/check_blocks.py",
+        "selfcheck/check_config_keys.py",
+        "selfcheck/check_contracts.py",
+        "selfcheck/check_dead_names.py",
+        "selfcheck/check_determinism.py",
+        "selfcheck/check_external_index.py",
+        "selfcheck/check_figures.py",
+        "selfcheck/check_incremental.py",
+        "selfcheck/check_portability.py",
+        "selfcheck/check_reach.py",
+        "selfcheck/check_rust_bridge.py",
+        "selfcheck/check_view.py",
+        "selfcheck/oracle_dump.py",
+        "selfcheck/run_gate.py",
+        "skills/mcview-repo/scripts/check_dead.py",
+        "views/atlas.py",
+        "views/blueprint.py",
+        "views/communities.py",
+        "views/consumption.py",
+        "views/decisions.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/route.py",
+        "views/seams.py",
+        "views/sequence.py",
+        "views/services.py",
+        "views/views.py",
+        "views/workshop.py"
+      ]
+    }
+  },
+  "synth_locks": {
+    "graph": {
+      "branches": {},
+      "call_order": {},
+      "edges": {
+        "alt.py:5:detour": [
+          "sink.py:7:finish"
+        ],
+        "entry.py:10:start": [
+          "alt.py:5:detour",
+          "guard.py:3:guard",
+          "mid.py:5:choke"
+        ],
+        "entry.py:20:start2": [
+          "mid.py:5:choke"
+        ],
+        "mid.py:5:choke": [
+          "sink.py:7:finish"
+        ]
+      },
+      "levels": {},
+      "module_refs": {},
+      "pagerank": [],
+      "product_roots": [],
+      "reasons": {},
+      "roots": [],
+      "roots_by_reason": {},
+      "strong_edges": {
+        "entry.py:10:start": [
+          "guard.py:3:guard",
+          "mid.py:5:choke"
+        ],
+        "entry.py:20:start2": [
+          "mid.py:5:choke"
+        ],
+        "mid.py:5:choke": [
+          "sink.py:7:finish"
+        ]
+      },
+      "strong_module_refs": {},
+      "symbols": [
+        {
+          "end": 11,
+          "file": "entry.py",
+          "id": "entry.py:10:start",
+          "kind": "function",
+          "line": 10,
+          "name": "start"
+        },
+        {
+          "end": 21,
+          "file": "entry.py",
+          "id": "entry.py:20:start2",
+          "kind": "function",
+          "line": 20,
+          "name": "start2"
+        },
+        {
+          "end": 6,
+          "file": "mid.py",
+          "id": "mid.py:5:choke",
+          "kind": "function",
+          "line": 5,
+          "name": "choke"
+        },
+        {
+          "end": 4,
+          "file": "guard.py",
+          "id": "guard.py:3:guard",
+          "kind": "function",
+          "line": 3,
+          "name": "guard"
+        },
+        {
+          "end": 8,
+          "file": "sink.py",
+          "id": "sink.py:7:finish",
+          "kind": "function",
+          "line": 7,
+          "name": "finish"
+        },
+        {
+          "end": 6,
+          "file": "alt.py",
+          "id": "alt.py:5:detour",
+          "kind": "function",
+          "line": 5,
+          "name": "detour"
+        },
+        {
+          "end": 2,
+          "file": "other.py",
+          "id": "other.py:1:unrelated",
+          "kind": "function",
+          "line": 1,
+          "name": "unrelated"
+        }
+      ],
+      "weights": []
+    },
+    "locks": [
+      {
+        "crosses": "mid.py:choke",
+        "dst": "sink.py:finish",
+        "name": "crosses held",
+        "src": "entry.py:start2"
+      },
+      {
+        "crosses": "mid.py:choke",
+        "dst": "sink.py:finish",
+        "name": "crosses suspect",
+        "src": "entry.py:start"
+      },
+      {
+        "crosses": "guard.py:guard",
+        "dst": "sink.py:finish",
+        "name": "crosses broken",
+        "src": "entry.py:start"
+      },
+      {
+        "dst": "sink.py:finish",
+        "name": "requires held",
+        "requires": "guard.py:guard",
+        "src": "entry.py:start"
+      },
+      {
+        "dst": "sink.py:finish",
+        "name": "requires broken",
+        "requires": "guard.py:guard",
+        "src": "entry.py"
+      },
+      {
+        "cannot_reach": true,
+        "dst": "sink.py:finish",
+        "name": "cannot_reach held",
+        "src": "other.py:unrelated"
+      },
+      {
+        "cannot_reach": true,
+        "dst": "sink.py:finish",
+        "name": "cannot_reach broken",
+        "src": "entry.py:start2"
+      },
+      {
+        "crosses": "sink.py:finish",
+        "dst": "sink.py:finish",
+        "name": "crosses swallows sink",
+        "src": "entry.py:start2"
+      },
+      {
+        "dst": "sink.py:finish",
+        "src": "entry.py:start"
+      },
+      {
+        "crosses": "mid.py:choke",
+        "dst": "sink.py:finish",
+        "name": "two kinds",
+        "requires": "guard.py:guard",
+        "src": "entry.py:start"
+      }
+    ],
+    "propose": {
+      "candidates": [
+        {
+          "guarantee": "choke",
+          "kind": "crosses",
+          "loc": "mid.py:5",
+          "mass_pct": 12.346
+        }
+      ],
+      "dst": "sink.py:finish",
+      "src": "entry.py:start",
+      "toml": "[[locks]]\nname = \"entry.py:start → sink.py:finish crosses choke\"\nsrc  = \"entry.py:start\"\ndst  = \"sink.py:finish\"\ncrosses      = \"choke\"\n"
+    },
+    "propose_error": {
+      "error": "there is no unambiguous path from «entry.py:start» to «alt.py:detour» — there is no connection to lock"
+    },
+    "route": {
+      "dst": "sink.py:finish",
+      "report": "\n  ROUTE — entry.py:start  →  sink.py:finish\n\n  3 symbols on some path · 3 projects (entry.py:10:start, mid.py:5:choke, sink.py:7:finish) · 1 seams crossed\n\n  ── EVERYTHING GOES THROUGH HERE ── 1 nodes: without them you do not get there ──\n     choke                              mid.py:5\n\n  ── CROSSES REPOSITORY ── through a string, not through a call ──\n     rpc   /finish                                  entry.py:10 → sink.py:7\n\n  ── ONE CONCRETE PATH ── to verify by reading ──\n     entry.py:10\n     mid.py:5\n     sink.py:7\n",
+      "src": "entry.py:start",
+      "trace": {
+        "chokepoints": [
+          "mid.py:5:choke"
+        ],
+        "dst": "sink.py:finish",
+        "inside": [
+          "entry.py:10:start",
+          "mid.py:5:choke",
+          "sink.py:7:finish"
+        ],
+        "origin": [
+          "entry.py:10:start"
+        ],
+        "projects": [
+          "entry.py:10:start",
+          "mid.py:5:choke",
+          "sink.py:7:finish"
+        ],
+        "seams": [
+          {
+            "from": "entry.py:10:start",
+            "kind": "rpc",
+            "literal": "/finish",
+            "to": "sink.py:7:finish"
+          }
+        ],
+        "shortest_path": [
+          "entry.py:10:start",
+          "mid.py:5:choke",
+          "sink.py:7:finish"
+        ],
+        "sink": [
+          "sink.py:7:finish"
+        ],
+        "src": "entry.py:start",
+        "symbols": 3
+      }
+    },
+    "verify": {
+      "count": {
+        "BROKEN": 3,
+        "EMPTY": 3,
+        "PASS": 3,
+        "SUSPECT": 1
+      },
+      "locks": [
+        {
+          "dst": "sink.py:finish",
+          "evidence": "unambiguous",
+          "guarantee": "mid.py:choke",
+          "kind": "crosses",
+          "name": "crosses held",
+          "src": "entry.py:start2",
+          "verdict": "PASS"
+        },
+        {
+          "dst": "sink.py:finish",
+          "evidence": "ambiguous",
+          "guarantee": "mid.py:choke",
+          "kind": "crosses",
+          "name": "crosses suspect",
+          "path": [
+            "entry.py:10",
+            "alt.py:5",
+            "sink.py:7"
+          ],
+          "src": "entry.py:start",
+          "verdict": "SUSPECT",
+          "why": "only exists if ambiguous-name edges are admitted — it does not break the contract, but it is where a hole the strong graph cannot see would be"
+        },
+        {
+          "dst": "sink.py:finish",
+          "evidence": "unambiguous",
+          "guarantee": "guard.py:guard",
+          "kind": "crosses",
+          "name": "crosses broken",
+          "path": [
+            "entry.py:10",
+            "mid.py:5",
+            "sink.py:7"
+          ],
+          "src": "entry.py:start",
+          "verdict": "BROKEN"
+        },
+        {
+          "dst": "sink.py:finish",
+          "evidence": "unambiguous",
+          "guarantee": "guard.py:guard",
+          "kind": "requires",
+          "name": "requires held",
+          "src": "entry.py:start",
+          "verdict": "PASS"
+        },
+        {
+          "dst": "sink.py:finish",
+          "evidence": "unambiguous",
+          "guarantee": "guard.py:guard",
+          "kind": "requires",
+          "name": "requires broken",
+          "path": [
+            "entry.py:20",
+            "mid.py:5",
+            "sink.py:7"
+          ],
+          "src": "entry.py",
+          "verdict": "BROKEN"
+        },
+        {
+          "dst": "sink.py:finish",
+          "evidence": "unambiguous",
+          "guarantee": null,
+          "kind": "cannot_reach",
+          "name": "cannot_reach held",
+          "src": "other.py:unrelated",
+          "verdict": "PASS"
+        },
+        {
+          "dst": "sink.py:finish",
+          "evidence": "unambiguous",
+          "guarantee": null,
+          "kind": "cannot_reach",
+          "name": "cannot_reach broken",
+          "path": [
+            "entry.py:20",
+            "mid.py:5",
+            "sink.py:7"
+          ],
+          "src": "entry.py:start2",
+          "verdict": "BROKEN"
+        },
+        {
+          "dst": "sink.py:finish",
+          "guarantee": "sink.py:finish",
+          "kind": "crosses",
+          "name": "crosses swallows sink",
+          "src": "entry.py:start2",
+          "verdict": "EMPTY",
+          "why": "the guarantee contains the sink: the contract would always pass without verifying anything. Declare the step BEFORE the sink."
+        },
+        {
+          "dst": "sink.py:finish",
+          "error": "must declare exactly one of requires, crosses, cannot_reach; it has 0",
+          "name": "lock 9",
+          "src": "entry.py:start",
+          "verdict": "EMPTY",
+          "why": "must declare exactly one of requires, crosses, cannot_reach; it has 0"
+        },
+        {
+          "dst": "sink.py:finish",
+          "error": "must declare exactly one of requires, crosses, cannot_reach; it has 2",
+          "name": "two kinds",
+          "src": "entry.py:start",
+          "verdict": "EMPTY",
+          "why": "must declare exactly one of requires, crosses, cannot_reach; it has 2"
+        }
+      ],
+      "project": "synth"
+    }
+  },
+  "synth_none": {
+    "graph": {
+      "branches": {},
+      "call_order": {},
+      "edges": {
+        "a.py:1:aa": [
+          "m.py:1:mm"
+        ],
+        "a.py:2:aa2": [
+          "b.py:1:bb"
+        ],
+        "m.py:1:mm": [
+          "b.py:1:bb"
+        ]
+      },
+      "levels": {},
+      "module_refs": {},
+      "pagerank": [],
+      "product_roots": [],
+      "reasons": {},
+      "roots": [],
+      "roots_by_reason": {},
+      "strong_edges": {
+        "a.py:1:aa": [
+          "m.py:1:mm"
+        ],
+        "a.py:2:aa2": [
+          "b.py:1:bb"
+        ],
+        "m.py:1:mm": [
+          "b.py:1:bb"
+        ]
+      },
+      "strong_module_refs": {},
+      "symbols": [
+        {
+          "end": 2,
+          "file": "a.py",
+          "id": "a.py:1:aa",
+          "kind": "function",
+          "line": 1,
+          "name": "aa"
+        },
+        {
+          "end": 3,
+          "file": "a.py",
+          "id": "a.py:2:aa2",
+          "kind": "function",
+          "line": 2,
+          "name": "aa2"
+        },
+        {
+          "end": 2,
+          "file": "m.py",
+          "id": "m.py:1:mm",
+          "kind": "function",
+          "line": 1,
+          "name": "mm"
+        },
+        {
+          "end": 2,
+          "file": "b.py",
+          "id": "b.py:1:bb",
+          "kind": "function",
+          "line": 1,
+          "name": "bb"
+        }
+      ],
+      "weights": []
+    },
+    "propose": {
+      "candidates": [],
+      "direct_path": [
+        "a.py:2",
+        "b.py:1"
+      ],
+      "dst": "b.py:bb",
+      "no_candidates": "no node interposes today: the origin reaches the sink without any mandatory step to lock. It is not that the measurement is missing — there is no chokepoint. To have one, it has to be built.",
+      "src": "a.py",
+      "toml": ""
+    }
+  },
+  "synth_services": {
+    "from_files": {
+      "svc_a": 2,
+      "svc_b": 2
+    },
+    "graph": {
+      "branches": {},
+      "call_order": {},
+      "edges": {
+        "a.py:1:main_a": [
+          "shared.py:1:common"
+        ],
+        "b.py:1:main_b": [
+          "b.py:5:util_b",
+          "shared.py:1:common"
+        ],
+        "shared.py:1:common": [
+          "shared.py:9:helper"
+        ],
+        "shared.py:20:framework_hook": [
+          "deep.py:1:deep_fn"
+        ]
+      },
+      "levels": {},
+      "module_refs": {
+        "b.py": [
+          "shared.py:9:helper"
+        ]
+      },
+      "pagerank": [],
+      "product_roots": [],
+      "reasons": {},
+      "roots": [
+        "shared.py:20:framework_hook",
+        "b.py:9:hidden_b"
+      ],
+      "roots_by_reason": {},
+      "strong_edges": {
+        "a.py:1:main_a": [
+          "shared.py:1:common"
+        ],
+        "b.py:1:main_b": [
+          "b.py:5:util_b",
+          "shared.py:1:common"
+        ],
+        "shared.py:1:common": [
+          "shared.py:9:helper"
+        ],
+        "shared.py:20:framework_hook": [
+          "deep.py:1:deep_fn"
+        ]
+      },
+      "strong_module_refs": {},
+      "symbols": [
+        {
+          "end": 2,
+          "file": "a.py",
+          "id": "a.py:1:main_a",
+          "kind": "function",
+          "line": 1,
+          "name": "main_a"
+        },
+        {
+          "end": 2,
+          "file": "b.py",
+          "id": "b.py:1:main_b",
+          "kind": "function",
+          "line": 1,
+          "name": "main_b"
+        },
+        {
+          "end": 6,
+          "file": "b.py",
+          "id": "b.py:5:util_b",
+          "kind": "function",
+          "line": 5,
+          "name": "util_b"
+        },
+        {
+          "end": 10,
+          "file": "b.py",
+          "id": "b.py:9:hidden_b",
+          "kind": "function",
+          "line": 9,
+          "name": "hidden_b"
+        },
+        {
+          "end": 2,
+          "file": "shared.py",
+          "id": "shared.py:1:common",
+          "kind": "function",
+          "line": 1,
+          "name": "common"
+        },
+        {
+          "end": 10,
+          "file": "shared.py",
+          "id": "shared.py:9:helper",
+          "kind": "function",
+          "line": 9,
+          "name": "helper"
+        },
+        {
+          "end": 21,
+          "file": "shared.py",
+          "id": "shared.py:20:framework_hook",
+          "kind": "function",
+          "line": 20,
+          "name": "framework_hook"
+        },
+        {
+          "end": 2,
+          "file": "deep.py",
+          "id": "deep.py:1:deep_fn",
+          "kind": "function",
+          "line": 1,
+          "name": "deep_fn"
+        }
+      ],
+      "weights": []
+    },
+    "services": {
+      "svc_a": "a.py",
+      "svc_b": "b.py"
+    },
+    "shared": [
+      "deep.py",
+      "shared.py"
+    ],
+    "strong": {
+      "svc_a": [
+        "a.py",
+        "deep.py",
+        "shared.py"
+      ],
+      "svc_b": [
+        "b.py",
+        "deep.py",
+        "shared.py"
+      ]
+    },
+    "weak": {
+      "svc_a": [
+        "a.py",
+        "deep.py",
+        "shared.py"
+      ],
+      "svc_b": [
+        "b.py",
+        "deep.py",
+        "shared.py"
+      ]
+    }
+  }
+}

@@ -351,13 +351,15 @@ pub fn build(
     obs: Option<&BTreeMap<String, i64>>,
     collapse: bool,
 ) -> DecisionsOutcome {
-    let r = match route::trace(weave, src, dst) {
+    let r = match route::trace_weave(weave, src, dst) {
         RouteOutcome::Error(e) => return DecisionsOutcome::Error(e),
-        RouteOutcome::Traced(r) => r,
+        RouteOutcome::Trace(r) => r,
     };
-    let inside = &r.inside;
+    let inside_set: BTreeSet<String> = r.inside.iter().cloned().collect();
+    let origin_set: BTreeSet<String> = r.origin.iter().cloned().collect();
+    let inside = &inside_set;
     let p = markov::transitions(&weave.graph, Some(inside), None);
-    let visitas = markov::expected_visits(&p, &r.origin, DAMPING);
+    let visitas = markov::expected_visits(&p, &origin_set, DAMPING);
     let decide_list = markov::decisions(&p, &visitas, DECISIONS_THRESHOLD, 2);
     let decide: BTreeMap<String, markov::Decision> = decide_list
         .iter()
@@ -367,7 +369,7 @@ pub fn build(
     let runtime_notes = annotate_runtime(&bifurca, obs);
     let ids_bifurca: BTreeSet<String> = bifurca.iter().map(|b| b.id.clone()).collect();
 
-    let profundidad = depths(weave, &r.origin);
+    let profundidad = depths(weave, &origin_set);
     let mas_honda = inside
         .iter()
         .map(|s| profundidad.get(s).copied().unwrap_or(0))
@@ -410,7 +412,7 @@ pub fn build(
         if lane.split(SEP).count() < 2 {
             n.project = String::new();
         }
-        if r.origin.contains(sid) {
+        if origin_set.contains(sid) {
             n.entry = Some(true);
         }
         if ids_bifurca.contains(sid) {

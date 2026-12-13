@@ -1,291 +1,233 @@
-//! The declared contracts: running them, and proposing which ones to
-//! declare (`views/locks.py`, T-RUST-07C).
+//! The declared contracts: running them, and proposing which ones to declare.
 //!
-//! The verdict primitive lives in `mcview-graph::contracts` (reached
-//! here through `verify_edges` over the exported graph's two edge
-//! maps); this module is the composition Python keeps in
-//! `views/locks.py`: reading `[[locks]]` rows, resolving `src`/`dst`/
-//! guarantee through the orient resolver (`sequence::resolve`, the
-//! same `_resolve` contract), and proposing candidates by removal —
-//! so what gets proposed is exactly what later gets verified.
+//! Mirror of `views/locks.py`. The verdict itself lives in the graph crate
+//! (`mcview_graph::contracts`, T-RUST-03D): this module reads the `[[locks]]`
+//! rows, resolves their targets with the orient resolver (`crate::orient`),
+//! and proposes candidates by removal, ordered by the heatmap ranking.
 //!
-//! Order note: Python sorts propose's middle set by `-rank` over set
-//! iteration (hash order on ties); here ties break by symbol id, so
-//! the output is process-independent (declared, as in the MCP port).
+//! Results travel as `serde_json::Value` objects, because that is what
+//! Python returns: dicts whose keys appear and disappear by branch (an
+//! error row carries `error` and no `kind`; a `cannot_reach` row carries
+//! `"guarantee": null`; a PASS carries no `path`). A struct with skipped
+//! `None`s would drop keys Python writes.
+//!
+//! One adaptation, forced by types: `contracts::verify` takes the graph
+//! crate's facts-built `Graph`, which this crate — a consumer of the
+//! exported graph — does not have. `verify` only ever reads `edges` and
+//! `strong_edges`, so the view built here carries exactly those two; the
+//! verdict logic itself is the graph crate's, uncopied.
 
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
-use mcview_graph::contracts::{self, Kind};
-use serde_json::Value as JsonValue;
+use crate::orient::{ResolveOutcome, resolve as orient_resolve};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const LOCK_KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
+/// The three contract classes, in Python's declaration order.
+pub const KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
 
-fn toml_to_json(v: &toml::Value) -> JsonValue {
-    match v {
-        toml::Value::String(s) => JsonValue::String(s.clone()),
-        toml::Value::Integer(i) => serde_json::json!(i),
-        toml::Value::Float(f) => serde_json::json!(f),
-        toml::Value::Boolean(b) => JsonValue::Bool(*b),
-        toml::Value::Datetime(d) => JsonValue::String(d.to_string()),
-        toml::Value::Array(items) => {
-            JsonValue::Array(items.iter().map(toml_to_json).collect())
+/// `locks._resolve`: a declared target → its symbol ids, through the
+/// orient resolver. A surface may pin exact symbols; anything else is an
+/// area, widened back to every symbol in its files.
+pub fn resolve_target(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    target: &str,
+) -> Result<BTreeSet<String>, String> {
+    let d = match orient_resolve(graph, cfg, target) {
+        ResolveOutcome::Target(d) => d,
+        ResolveOutcome::Error(e) => return Err(e.error),
+    };
+    if let Some(ids) = &d.symbol_ids {
+        if !ids.is_empty() {
+            return Ok(ids.iter().cloned().collect());
         }
-        toml::Value::Table(t) => JsonValue::Object(
-            t.iter().map(|(k, v)| (k.clone(), toml_to_json(v))).collect(),
-        ),
     }
-}
-
-/// Python truthiness over a raw TOML value (missing = falsy).
-fn toml_truthy(v: Option<&toml::Value>) -> bool {
-    match v {
-        None | Some(toml::Value::Boolean(false)) => false,
-        Some(toml::Value::String(s)) => !s.is_empty(),
-        Some(toml::Value::Integer(i)) => *i != 0,
-        Some(toml::Value::Float(f)) => *f != 0.0,
-        Some(toml::Value::Array(a)) => !a.is_empty(),
-        Some(toml::Value::Table(t)) => !t.is_empty(),
-        Some(_) => true,
+    let wanted: BTreeSet<&str> = d.files.iter().map(String::as_str).collect();
+    let ids: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| wanted.contains(s.file.as_str()))
+        .map(|s| s.id.clone())
+        .collect();
+    if ids.is_empty() {
+        // Python reads `d.get('class', '?')` over orient dicts that carry
+        // "kind", never "class" — the '?' is the literal output. Mirrored.
+        return Err(format!("«{target}» resolved to ? with no symbols"));
     }
+    Ok(ids)
 }
 
-/// One normalized `[[locks]]` row (`locks.py:read_rows`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LockRow {
-    pub name: JsonValue,
-    pub src: JsonValue,
-    pub dst: JsonValue,
-    pub error: Option<String>,
-    pub kind: Option<String>,
-    pub guarantee: JsonValue,
-}
-
-/// `locks.py:read_rows` over the raw `[[locks]]` tables.
-pub fn read_rows(locks: &[toml::Value]) -> Vec<LockRow> {
+/// The `[[locks]]` from `cfg`, normalized. A contract with no kind, or
+/// with two, is a declaration error reported as such.
+pub fn read_rows(cfg: &ProjectConfig) -> Vec<Value> {
     let mut out = Vec::new();
-    for (i, c) in locks.iter().enumerate() {
-        let kinds: Vec<&str> = LOCK_KINDS
-            .iter()
-            .copied()
-            .filter(|k| c.get(k).is_some())
-            .collect();
-        let name = c
-            .get("name")
-            .map(toml_to_json)
-            .unwrap_or_else(|| JsonValue::String(format!("lock {}", i + 1)));
-        let src = c.get("src").map(toml_to_json).unwrap_or(JsonValue::Null);
-        let dst = c.get("dst").map(toml_to_json).unwrap_or(JsonValue::Null);
-        let mut row = LockRow {
-            name,
-            src,
-            dst,
-            error: None,
-            kind: None,
-            guarantee: JsonValue::Null,
+    for (i, c) in cfg.locks.iter().enumerate() {
+        let obj = c.as_object();
+        let get = |k: &str| obj.and_then(|m| m.get(k)).cloned();
+        let has = |k: &str| obj.map(|m| m.contains_key(k)).unwrap_or(false);
+        let mut d = Map::new();
+        let name = match get("name") {
+            Some(v) => v,
+            None => Value::String(format!("lock {}", i + 1)),
         };
+        d.insert("name".to_owned(), name);
+        d.insert("src".to_owned(), get("src").unwrap_or(Value::Null));
+        d.insert("dst".to_owned(), get("dst").unwrap_or(Value::Null));
+        let kinds: Vec<&str> = KINDS.iter().copied().filter(|t| has(t)).collect();
+        let blank = |v: &Value| matches!(v, Value::Null) || v.as_str() == Some("");
         if kinds.len() != 1 {
-            row.error = Some(format!(
-                "must declare exactly one of {}; it has {}",
-                LOCK_KINDS.join(", "),
-                kinds.len()
-            ));
-        } else if !toml_truthy(c.get("src")) || !toml_truthy(c.get("dst")) {
-            row.error = Some("missing `src` and/or `dst`".to_owned());
+            d.insert(
+                "error".to_owned(),
+                Value::String(format!(
+                    "must declare exactly one of {}; it has {}",
+                    KINDS.join(", "),
+                    kinds.len()
+                )),
+            );
+        } else if blank(&d["src"]) || blank(&d["dst"]) {
+            d.insert(
+                "error".to_owned(),
+                Value::String("missing `src` and/or `dst`".to_owned()),
+            );
         } else {
-            row.kind = Some(kinds[0].to_owned());
-            row.guarantee = if kinds[0] == "cannot_reach" {
-                JsonValue::Null
+            let kind = kinds[0];
+            d.insert("kind".to_owned(), Value::String(kind.to_owned()));
+            let guarantee = if kind == "cannot_reach" {
+                Value::Null
             } else {
-                c.get(kinds[0]).map(toml_to_json).unwrap_or(JsonValue::Null)
+                get(kind).unwrap_or(Value::Null)
             };
+            d.insert("guarantee".to_owned(), guarantee);
         }
-        out.push(row);
+        out.push(Value::Object(d));
     }
     out
 }
 
-fn edge_maps(graph: &Graph) -> (BTreeMap<String, BTreeSet<String>>, BTreeMap<String, BTreeSet<String>>) {
-    let conv = |m: &BTreeMap<String, Vec<String>>| -> BTreeMap<String, BTreeSet<String>> {
-        m.iter()
-            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-            .collect()
-    };
-    (conv(&graph.strong_edges), conv(&graph.edges))
+fn edge_sets(edges: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, BTreeSet<String>> {
+    edges
+        .iter()
+        .map(|(o, ds)| (o.clone(), ds.iter().cloned().collect()))
+        .collect()
 }
 
-/// One verified lock (`locks.py:verify` row).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LockResult {
-    pub row: LockRow,
-    pub verdict: String,
-    pub path: Option<Vec<String>>,
-    pub evidence: Option<String>,
-    pub why: Option<String>,
+fn graph_view(graph: &Graph) -> mcview_graph::Graph {
+    let mut g = mcview_graph::Graph::default();
+    g.edges = edge_sets(&graph.edges);
+    g.strong_edges = edge_sets(&graph.strong_edges);
+    g
 }
 
-/// `locks.py:verify` result.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerifyReport {
-    pub project: String,
-    pub locks: Vec<LockResult>,
-    /// Verdict counts in first-seen order (Python dict insertion).
-    pub count: Vec<(String, i64)>,
-}
-
-fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &JsonValue) -> Result<BTreeSet<String>, String> {
-    match target.as_str() {
-        Some(t) => crate::sequence::resolve(graph, cfg, t),
-        None => crate::sequence::resolve(graph, cfg, ""),
-    }
-}
-
-/// `locks.py:verify`: run every declared contract.
-pub fn verify(
-    graph: &Graph,
-    cfg: &ProjectConfig,
-    project_name: &str,
-    declared: &[toml::Value],
-) -> VerifyReport {
-    let (strong, full) = edge_maps(graph);
-    let mut results: Vec<LockResult> = Vec::new();
-    let mut count: Vec<(String, i64)> = Vec::new();
-    let bump = |count: &mut Vec<(String, i64)>, verdict: &str| {
-        if let Some(e) = count.iter_mut().find(|(k, _)| k == verdict) {
-            e.1 += 1;
-        } else {
-            count.push((verdict.to_owned(), 1));
-        }
-    };
-    for row in read_rows(declared) {
-        if let Some(err) = row.error.clone() {
-            bump(&mut count, contracts::EMPTY);
-            results.push(LockResult {
-                row,
-                verdict: contracts::EMPTY.to_owned(),
-                path: None,
-                evidence: None,
-                why: Some(err),
+fn locs(graph: &Graph, ids: &[String]) -> Vec<Value> {
+    ids.iter()
+        .map(|id| {
+            let s = graph.symbol(id).unwrap_or_else(|| {
+                panic!("locks: unknown symbol id {id:?} (Python raises KeyError)")
             });
+            Value::String(s.loc())
+        })
+        .collect()
+}
+
+/// Run every declared lock: `{project, locks, count}`.
+pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
+    let declared = read_rows(cfg);
+    let view = graph_view(graph);
+    let mut results: Vec<Value> = Vec::new();
+    for d in &declared {
+        let obj = d.as_object().expect("read_rows rows are objects");
+        if let Some(err) = obj.get("error") {
+            let mut r = obj.clone();
+            r.insert(
+                "verdict".to_owned(),
+                Value::String(mcview_graph::contracts::EMPTY.to_owned()),
+            );
+            r.insert("why".to_owned(), err.clone());
+            results.push(Value::Object(r));
             continue;
         }
-        let kind = Kind::parse(row.kind.as_deref().expect("kind checked"))
-            .expect("LOCK_KINDS are parseable");
-        let src_r = resolve(graph, cfg, &row.src);
-        let dst_r = resolve(graph, cfg, &row.dst);
-        let guarantee_r = if kind == Kind::CannotReach {
-            Ok(BTreeSet::new())
-        } else {
-            resolve(graph, cfg, &row.guarantee)
-        };
-        let resolved = [src_r, dst_r, guarantee_r]
-            .into_iter()
-            .collect::<Result<Vec<_>, String>>();
-        match resolved {
-            Err(e) => {
-                bump(&mut count, contracts::EMPTY);
-                results.push(LockResult {
-                    row,
-                    verdict: contracts::EMPTY.to_owned(),
-                    path: None,
-                    evidence: None,
-                    why: Some(e),
-                });
-            }
-            Ok(parts) => {
-                let v = contracts::verify_edges(
-                    &strong,
-                    &full,
-                    &parts[0],
-                    &parts[1],
-                    kind,
-                    &parts[2],
+        let src_s = obj["src"].as_str().unwrap_or("");
+        let dst_s = obj["dst"].as_str().unwrap_or("");
+        let kind_s = obj["kind"].as_str().unwrap_or("");
+        let resolved =
+            (|| -> Result<(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>), String> {
+                let src = resolve_target(graph, cfg, src_s)?;
+                let dst = resolve_target(graph, cfg, dst_s)?;
+                let guarantee = if obj["guarantee"].is_null() {
+                    BTreeSet::new()
+                } else {
+                    resolve_target(graph, cfg, obj["guarantee"].as_str().unwrap_or(""))?
+                };
+                Ok((src, dst, guarantee))
+            })();
+        let (src, dst, guarantee) = match resolved {
+            Ok(t) => t,
+            Err(why) => {
+                let mut r = obj.clone();
+                r.insert(
+                    "verdict".to_owned(),
+                    Value::String(mcview_graph::contracts::EMPTY.to_owned()),
                 );
-                bump(&mut count, &v.verdict.clone());
-                let path = v.path.map(|p| {
-                    p.iter()
-                        .map(|id| {
-                            graph
-                                .symbol(id)
-                                .map(|s| s.loc())
-                                .unwrap_or_else(|| id.clone())
-                        })
-                        .collect()
-                });
-                results.push(LockResult {
-                    row,
-                    verdict: v.verdict,
-                    path,
-                    evidence: v.evidence,
-                    why: v.why,
-                });
+                r.insert("why".to_owned(), Value::String(why));
+                results.push(Value::Object(r));
+                continue;
             }
+        };
+        let kind =
+            mcview_graph::contracts::Kind::parse(kind_s).unwrap_or_else(|e| panic!("locks: {e}"));
+        let r = mcview_graph::contracts::verify(&view, &src, &dst, kind, &guarantee);
+        let mut merged = obj.clone();
+        merged.insert("verdict".to_owned(), Value::String(r.verdict));
+        if let Some(path) = &r.path {
+            merged.insert("path".to_owned(), Value::Array(locs(graph, path)));
+        }
+        if let Some(evidence) = &r.evidence {
+            merged.insert("evidence".to_owned(), Value::String(evidence.clone()));
+        }
+        if let Some(why) = &r.why {
+            merged.insert("why".to_owned(), Value::String(why.clone()));
+        }
+        results.push(Value::Object(merged));
+    }
+
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for r in &results {
+        if let Some(v) = r
+            .as_object()
+            .and_then(|m| m.get("verdict"))
+            .and_then(Value::as_str)
+        {
+            *count.entry(v.to_owned()).or_default() += 1;
         }
     }
-    VerifyReport {
-        project: project_name.to_owned(),
-        locks: results,
-        count,
-    }
+    let mut out = Map::new();
+    out.insert("project".to_owned(), Value::String(cfg.name.clone()));
+    out.insert("locks".to_owned(), Value::Array(results));
+    out.insert(
+        "count".to_owned(),
+        Value::Object(
+            count
+                .into_iter()
+                .map(|(k, v)| (k, Value::Number(v.into())))
+                .collect(),
+        ),
+    );
+    Value::Object(out)
 }
 
-/// One propose candidate (`locks.py:propose`).
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub struct Candidate {
-    pub kind: String,
-    pub guarantee: String,
-    pub loc: String,
-    pub mass_pct: f64,
-}
-
-/// `locks.py:propose` result.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ProposeOutcome {
-    Error(String),
-    NoCandidates {
-        src: String,
-        dst: String,
-        no_candidates: String,
-        direct_path: Vec<String>,
-    },
-    Candidates {
-        src: String,
-        dst: String,
-        candidates: Vec<Candidate>,
-        toml: String,
-    },
-}
-
-fn reachable_from(
-    edges: &BTreeMap<String, BTreeSet<String>>,
-    src: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut seen: BTreeSet<String> = src.clone();
-    let mut stack: Vec<String> = src.iter().cloned().collect();
-    while let Some(n) = stack.pop() {
-        if let Some(ds) = edges.get(&n) {
-            for d in ds {
-                if seen.insert(d.clone()) {
-                    stack.push(d.clone());
-                }
-            }
-        }
-    }
-    seen
-}
-
-fn round3(x: f64) -> f64 {
-    (x * 1000.0).round_ties_even() / 1000.0
-}
-
-fn toml_block(src: &str, dst: &str, c: &Candidate) -> String {
+fn toml_block(src: &str, dst: &str, kind: &str, guarantee: &str) -> String {
+    // Python `f'{kind:12s}'`: pad the kind to 12 columns.
+    let padded = format!("{kind:<12}");
     format!(
-        "[[locks]]\nname = \"{src} → {dst} {} {}\"\nsrc  = \"{src}\"\ndst  = \"{dst}\"\n{:<12} = \"{}\"\n",
-        c.kind, c.guarantee, c.kind, c.guarantee
+        "[[locks]]\nname = \"{src} → {dst} {kind} {guarantee}\"\nsrc  = \"{src}\"\ndst  = \"{dst}\"\n{padded} = \"{guarantee}\"\n"
     )
 }
 
-/// `locks.py:propose`: what is worth locking between two parts.
+/// What is worth locking on the `src`→`dst` path, ordered by mass. A
+/// `crosses` candidate interposes today; a `requires` candidate is called
+/// by everyone who arrives today. Both are tested by removal — the same
+/// primitive the verdict uses.
 pub fn propose(
     graph: &Graph,
     cfg: &ProjectConfig,
@@ -293,98 +235,112 @@ pub fn propose(
     src: &str,
     dst: &str,
     top: usize,
-) -> ProposeOutcome {
-    let origin = match crate::sequence::resolve(graph, cfg, src) {
-        Ok(v) => v,
-        Err(e) => return ProposeOutcome::Error(e),
+) -> Value {
+    let origin = match resolve_target(graph, cfg, src) {
+        Ok(ids) => ids,
+        Err(e) => return serde_json::json!({"error": e}),
     };
-    let sink = match crate::sequence::resolve(graph, cfg, dst) {
-        Ok(v) => v,
-        Err(e) => return ProposeOutcome::Error(e),
+    let sink = match resolve_target(graph, cfg, dst) {
+        Ok(ids) => ids,
+        Err(e) => return serde_json::json!({"error": e}),
     };
-    let (strong, _full) = edge_maps(graph);
-    let empty: BTreeSet<String> = BTreeSet::new();
-    if contracts::reaches(&strong, &origin, &sink, &empty).is_none() {
-        return ProposeOutcome::Error(format!(
+    let edges = edge_sets(&graph.strong_edges);
+    let empty = BTreeSet::new();
+    if mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty).is_none() {
+        return serde_json::json!({"error": format!(
             "there is no unambiguous path from «{src}» to «{dst}» — \
              there is no connection to lock"
-        ));
+        )});
     }
-    let forward = reachable_from(&strong, &origin);
-    let mut invert: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (o, ds) in &strong {
-        for d in ds {
-            invert.entry(d.clone()).or_default().insert(o.clone());
-        }
-    }
-    let backward = reachable_from(&invert, &sink);
+
+    // Only nodes that sit on some path are candidates.
+    let forward = crate::route::reachable(&edges, &origin);
+    let backward = crate::route::reachable(&crate::route::invert(&edges), &sink);
     let mut middle: Vec<String> = forward
         .intersection(&backward)
         .filter(|s| !origin.contains(*s) && !sink.contains(*s))
         .cloned()
         .collect();
+    // Python sorts by `-rank` over a set, so a mass tie takes the set's
+    // iteration order; here the tie-break is the symbol id, declared.
     middle.sort_by(|a, b| {
-        rank.get(b)
-            .copied()
-            .unwrap_or(0.0)
-            .partial_cmp(&rank.get(a).copied().unwrap_or(0.0))
+        let ra = rank.get(a.as_str()).copied().unwrap_or(0.0);
+        let rb = rank.get(b.as_str()).copied().unwrap_or(0.0);
+        rb.partial_cmp(&ra)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.cmp(b))
     });
     middle.truncate(top * 12);
 
-    let mut out: Vec<Candidate> = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
     for sid in &middle {
-        for kind_s in ["crosses", "requires"] {
-            let kind = Kind::parse(kind_s).expect("known kind");
-            let guarantee: BTreeSet<String> = [sid.clone()].into_iter().collect();
-            if contracts::evaluate(&strong, &origin, &sink, kind, &guarantee).is_none() {
-                let sym = graph.symbol(sid);
-                out.push(Candidate {
-                    kind: kind_s.to_owned(),
-                    guarantee: sym.map(|s| s.name.clone()).unwrap_or_default(),
-                    loc: sym.map(|s| s.loc()).unwrap_or_default(),
-                    mass_pct: round3(rank.get(sid).copied().unwrap_or(0.0) * 100.0),
+        for (kind_s, kind) in [
+            ("crosses", mcview_graph::contracts::Kind::Crosses),
+            ("requires", mcview_graph::contracts::Kind::Requires),
+        ] {
+            let guarantee: BTreeSet<String> = std::iter::once(sid.clone()).collect();
+            if mcview_graph::contracts::evaluate(&edges, &origin, &sink, kind, &guarantee).is_none()
+            {
+                let sym = graph.symbol(sid).unwrap_or_else(|| {
+                    panic!("locks: unknown symbol id {sid:?} (Python raises KeyError)")
                 });
+                // Python `round(x, 3)`: round-half-even on the decimal value.
+                let mass_pct = (rank.get(sid.as_str()).copied().unwrap_or(0.0) * 100.0 * 1000.0)
+                    .round_ties_even()
+                    / 1000.0;
+                let mut cand = Map::new();
+                cand.insert("kind".to_owned(), Value::String(kind_s.to_owned()));
+                cand.insert("guarantee".to_owned(), Value::String(sym.name.clone()));
+                cand.insert("loc".to_owned(), Value::String(sym.loc()));
+                cand.insert("mass_pct".to_owned(), serde_json::json!(mass_pct));
+                out.push(Value::Object(cand));
                 break;
             }
         }
-        if out.len() >= top {
-            break;
-        }
     }
+    out.truncate(top);
+
     if out.is_empty() {
-        let direct =
-            contracts::reaches(&strong, &origin, &sink, &empty).unwrap_or_default();
-        let locs: Vec<String> = direct
-            .iter()
-            .map(|id| {
-                graph
-                    .symbol(id)
-                    .map(|s| s.loc())
-                    .unwrap_or_else(|| id.clone())
-            })
-            .collect();
-        return ProposeOutcome::NoCandidates {
-            src: src.to_owned(),
-            dst: dst.to_owned(),
-            no_candidates:
+        // An empty list here means the opposite of "found nothing": there
+        // is NOTHING INTERPOSED. It is said out loud.
+        let direct = mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty);
+        let mut r = Map::new();
+        r.insert("src".to_owned(), Value::String(src.to_owned()));
+        r.insert("dst".to_owned(), Value::String(dst.to_owned()));
+        r.insert("candidates".to_owned(), Value::Array(vec![]));
+        r.insert("toml".to_owned(), Value::String(String::new()));
+        r.insert(
+            "no_candidates".to_owned(),
+            Value::String(
                 "no node interposes today: the origin reaches the sink without any \
                  mandatory step to lock. It is not that the measurement is missing — \
                  there is no chokepoint. To have one, it has to be built."
                     .to_owned(),
-            direct_path: locs,
-        };
+            ),
+        );
+        r.insert(
+            "direct_path".to_owned(),
+            Value::Array(direct.map(|p| locs(graph, &p)).unwrap_or_default()),
+        );
+        return Value::Object(r);
     }
-    let toml = out
+
+    let blocks: Vec<String> = out
         .iter()
-        .map(|c| toml_block(src, dst, c))
-        .collect::<Vec<_>>()
-        .join("\n");
-    ProposeOutcome::Candidates {
-        src: src.to_owned(),
-        dst: dst.to_owned(),
-        candidates: out,
-        toml,
-    }
+        .map(|c| {
+            let o = c.as_object().expect("candidate objects");
+            toml_block(
+                src,
+                dst,
+                o["kind"].as_str().unwrap_or(""),
+                o["guarantee"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    let mut r = Map::new();
+    r.insert("src".to_owned(), Value::String(src.to_owned()));
+    r.insert("dst".to_owned(), Value::String(dst.to_owned()));
+    r.insert("candidates".to_owned(), Value::Array(out));
+    r.insert("toml".to_owned(), Value::String(blocks.join("\n")));
+    Value::Object(r)
 }

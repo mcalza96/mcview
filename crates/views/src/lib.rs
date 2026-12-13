@@ -50,7 +50,6 @@ pub use blueprint::{
 };
 pub use canvas::{colores_js, nombres_canvas, page as canvas_page, page_datos as canvas_page_datos, tonos_js};
 pub use decisions::{build as decisions_build, report as decisions_report, DecisionsModel, DecisionsOutcome};
-pub use locks::{propose as locks_propose, read_rows as locks_read_rows, verify as locks_verify, Candidate as LockCandidate, LockResult, LockRow, ProposeOutcome, VerifyReport};
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
@@ -84,18 +83,23 @@ pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,
     ALTO_CARRIL, ANCHO_PASO, MARGEN_IZQ, MARGEN_SUP, RADIO,
 };
+pub use locks::{propose, read_rows, resolve_target, verify as locks_verify, KINDS as LOCK_KINDS};
 pub use orient::{
     cohesion, duplicates_of_target, neighbors, orient, resolve, resolve_with_seams, seam_search,
     Caliente, DupSymbol, DupType12, DupType3, DuplicateRow, Duplicates, NeighborRow, Neighbors,
     OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
     COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };
+// `route::trace`/`report` llevan alias: `sequence::trace`/`report` ocupan la raíz.
+pub use route::{
+    report as route_report, report_weave, trace as route_trace, trace_weave, RouteOutcome,
+    RouteSeam, RouteTrace, SEP as ROUTE_SEP,
+};
 pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
 };
-pub use route::{report as route_report, trace as route_trace, RouteOutcome, RouteResult};
 pub use services::{from_files as services_from_files, reach as services_reach, reach_with as services_reach_with, shared as services_shared};
 pub use workshop::{combine as workshop_combine, WorkshopProject};
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.

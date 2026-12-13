@@ -124,6 +124,22 @@ fn last_segment(path: &str) -> String {
 /// grammar cannot tell `n =>` from `None =>`, the same over-approximation
 /// `names_of_pattern` makes on the TypeScript side.
 fn pattern_names(node: Node, src: &str, out: &mut BTreeSet<String>) {
+    // T-RUST-04Q4: en la gramática 0.23.2 el nodo `match_pattern` incluye
+    // la guarda tras el `if` anónimo (`Some(et) if CLAVES.contains(&et)`):
+    // recorrerla ligaba los identificadores de la guarda como si fueran
+    // variables del patrón, y el grafo recortaba el sitio de la constante.
+    // La guarda no liga nada: se corta en el `if`.
+    if node.kind() == "match_pattern" {
+        for c in children_of(node) {
+            if !c.is_named() && c.kind() == "if" {
+                break;
+            }
+            if c.is_named() {
+                pattern_names(c, src, out);
+            }
+        }
+        return;
+    }
     match node.kind() {
         "identifier" | "shorthand_field_identifier" => {
             let t = text(node, src);
@@ -1000,6 +1016,79 @@ fn next_sig(bytes: &[u8], mut i: usize) -> Option<u8> {
         i += 1;
     }
     None
+}
+
+/// Identificadores interpolados en los literales de un árbol de tokens de
+/// macro (T-RUST-04Q4): `format!("{ETIQUETA}..")` usa la constante
+/// `ETIQUETA` aunque viva dentro del string, que el barrido de macros
+/// normalmente borra. Devuelve `(byte offset, name)` de cada captura
+/// `{ident}` / `{ident:spec}` / `{ident.campo}` / `{ident[i]}`; las llaves
+/// escapadas (`{{`, `}}`) no cuentan y el texto plano tampoco: sin llaves
+/// no hay interpolación. El llamante decide si el nombre resuelve (mismo
+/// archivo o `use`); aquí solo se reconoce la forma.
+fn format_interpolations(token_text: &str) -> Vec<(usize, String)> {
+    let bytes = token_text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        // ¿String cruda? hashes entre la `r`/`br` y la comilla de apertura.
+        let mut hashes = 0;
+        let mut j = i;
+        while j > 0 && bytes[j - 1] == b'#' {
+            hashes += 1;
+            j -= 1;
+        }
+        let raw = hashes > 0 && j > 0 && bytes[j - 1] == b'r';
+        let start = i + 1;
+        let mut end = bytes.len();
+        let mut k = start;
+        while k < bytes.len() {
+            if raw {
+                if bytes[k] == b'"'
+                    && bytes[k + 1..].starts_with(&vec![b'#'; hashes])
+                {
+                    end = k;
+                    break;
+                }
+                k += 1;
+            } else if bytes[k] == b'\\' {
+                k += 2;
+            } else if bytes[k] == b'"' {
+                end = k;
+                break;
+            } else {
+                k += 1;
+            }
+        }
+        // Dentro del literal: capturas `{ident}`.
+        let mut p = start;
+        while p + 1 < end {
+            if bytes[p] == b'{' && bytes[p + 1] == b'{' {
+                p += 2;
+                continue;
+            }
+            if bytes[p] == b'{'
+                && (bytes[p + 1].is_ascii_alphabetic() || bytes[p + 1] == b'_')
+            {
+                let mut q = p + 1;
+                while q < end && (bytes[q].is_ascii_alphanumeric() || bytes[q] == b'_') {
+                    q += 1;
+                }
+                if q < end && matches!(bytes[q], b'}' | b':' | b'.' | b'[') {
+                    out.push((p + 1, token_text[p + 1..q].to_owned()));
+                }
+                p = q;
+                continue;
+            }
+            p += 1;
+        }
+        i = (end + 1 + if raw { hashes } else { 0 }).min(bytes.len());
+    }
+    out
 }
 
 /// Bare identifiers in one macro invocation's token tree: `(byte offset,
@@ -2112,11 +2201,22 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             None
                         };
                         let path = resolve_site(n, segs);
+                        // T-RUST-04Q4: una llamada por receptor (`obj.m()`)
+                        // no es una lectura léxica de un local —como el
+                        // atributo en la fila Python, `lexico=false`—: un
+                        // local homónimo del llamante (`let registrar =
+                        // r.registrar()`) no sombrea el método. Las demás
+                        // formas (identificador pelado, ruta escrita)
+                        // siguen léxicas.
+                        let lexico = !matches!(
+                            func.map(|f| f.kind()),
+                            Some("field_expression")
+                        );
                         ref_sites.push(RefSite {
                             line: line_of(n),
                             name,
                             fuerza: 1.0,
-                            lexico: true,
+                            lexico,
                             path,
                         });
                         if let Some((qname, qsegs)) = qualifier {
@@ -2233,6 +2333,26 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         let line = (token.start_position().row + 1) as u32
                             + nl_prefix[off.min(token_text.len())];
                         let path = resolve_site(n, Some(vec![name.clone()]));
+                        ref_sites.push(RefSite {
+                            line,
+                            name,
+                            fuerza: 0.25,
+                            lexico: true,
+                            path,
+                        });
+                    }
+                    // T-RUST-04Q4: las capturas `{ident}` dentro de un
+                    // literal de formato son usos (de la constante del
+                    // mismo archivo o de un nombre traído por `use`): sitio
+                    // débil del canal de macros, solo si resuelve — el
+                    // texto de un string sin llaves nunca es sitio.
+                    for (off, name) in format_interpolations(&token_text) {
+                        let path = resolve_site(n, Some(vec![name.clone()]));
+                        if path.is_empty() {
+                            continue;
+                        }
+                        let line = (token.start_position().row + 1) as u32
+                            + nl_prefix[off.min(token_text.len())];
                         ref_sites.push(RefSite {
                             line,
                             name,

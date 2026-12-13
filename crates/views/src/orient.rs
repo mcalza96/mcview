@@ -538,8 +538,37 @@ pub struct DuplicateRow {
     pub where_: Vec<String>,
 }
 
+/// Places shown per row (M-360): at most this many inside the target
+/// and this many outside, inside first. Without the cap a single
+/// trivial group listed a thousand places (measured: 1,122 on
+/// agent-relay's `crates/relay-rules` via MCP).
+const MAX_LUGARES_DENTRO: usize = 4;
+const MAX_LUGARES_FUERA: usize = 4;
+
+/// `where_` of one row: inside places first (group order preserved),
+/// then outside places, capped at [`MAX_LUGARES_DENTRO`] +
+/// [`MAX_LUGARES_FUERA`]. Callers only invoke it for rows with at least
+/// one place inside the target.
+fn lugares_acotados(lugares: Vec<String>, dentro: Vec<bool>) -> Vec<String> {
+    let mut adentro: Vec<String> = Vec::new();
+    let mut afuera: Vec<String> = Vec::new();
+    for (lugar, es_dentro) in lugares.into_iter().zip(dentro) {
+        if es_dentro {
+            adentro.push(lugar);
+        } else {
+            afuera.push(lugar);
+        }
+    }
+    adentro.truncate(MAX_LUGARES_DENTRO);
+    afuera.truncate(MAX_LUGARES_FUERA);
+    adentro.extend(afuera);
+    adentro
+}
+
 /// The twins that TOUCH the target — the "this already exists" before
 /// writing. Identical groups first (in `dups` order), then near pairs.
+/// A row appears only when at least one of its places is inside the
+/// target, and its `where_` is capped inside-first (M-360).
 pub fn duplicates_of_target(
     dups: &Duplicates,
     files: &BTreeSet<String>,
@@ -555,7 +584,14 @@ pub fn duplicates_of_target(
                 kind: "identical".to_owned(),
                 jaccard: 1.0,
                 what: names.first().copied().unwrap_or("").to_owned(),
-                where_: grupo.symbols.iter().map(DupSymbol::loc).collect(),
+                where_: lugares_acotados(
+                    grupo.symbols.iter().map(DupSymbol::loc).collect(),
+                    grupo
+                        .symbols
+                        .iter()
+                        .map(|s| files.contains(&s.file))
+                        .collect(),
+                ),
             });
         }
     }
@@ -565,7 +601,13 @@ pub fn duplicates_of_target(
                 kind: "casi".to_owned(),
                 jaccard: py_round(pair.jaccard, 2),
                 what: pair.a.name.clone(),
-                where_: vec![pair.a.loc(), pair.b.loc()],
+                where_: lugares_acotados(
+                    vec![pair.a.loc(), pair.b.loc()],
+                    vec![
+                        files.contains(&pair.a.file),
+                        files.contains(&pair.b.file),
+                    ],
+                ),
             });
         }
     }

@@ -13,6 +13,14 @@
 //! - Type-3: AllPairs prefix filtering over skeleton 5-grams, Jaccard
 //!   threshold `t`, pairs sharing fewer than 3 grams discarded, ranked by
 //!   duplicated volume (`jaccard * tokens`).
+//! - Minimum statements (M-360, single rule): `analyze` itself queues
+//!   only functions with ≥ [`MIN_STATEMENTS_FN`] statements and blocks
+//!   with ≥ [`MIN_STATEMENTS_BLOCK`]. This is the same rule the CLI
+//!   prefilter applies (`duplicate_entries`, cfg defaults 4/3), now
+//!   enforced at the one chokepoint every caller shares — the MCP path
+//!   fed raw skeletons and produced trivial 1-statement groups. A
+//!   higher cfg minimum still filters upstream; a lower one is floored
+//!   here: 4/3 is the rule, not a default.
 //!
 //! Parity notes (what makes this comparable with the oracle):
 //! - The fingerprint is the full 16-byte BLAKE2b hex of the skeleton
@@ -34,6 +42,15 @@ use std::collections::BTreeSet;
 
 /// `N_GRAMA` in the oracle: skeleton n-grams of this size.
 pub const N_GRAMA: usize = 5;
+
+/// Minimum statements for a function skeleton to enter the queue
+/// (M-360): the CLI's rule (`min_statements` default), enforced here so
+/// CLI and MCP see the same groups.
+pub const MIN_STATEMENTS_FN: usize = 4;
+
+/// Minimum statements for a nested block to enter the queue (M-360):
+/// the CLI's `min_statements_block` default, same single rule.
+pub const MIN_STATEMENTS_BLOCK: usize = 3;
 
 /// One exported candidate (`kind == "function"` upstream) with its
 /// skeleton and nested blocks. `skeleton: None` mirrors the oracle's
@@ -175,7 +192,9 @@ pub fn statement_count(skeleton: &str) -> usize {
 /// `analyze(project, with_blocks)` over the exported entries, with the
 /// Jaccard threshold explicit (the oracle reads `cfg.jaccard_threshold`).
 /// Entries are consumed in export order, which is the order the oracle
-/// iterates `project.symbols`.
+/// iterates `project.symbols`. The minimum-statements rule (M-360) is
+/// applied here — see the module note — so pre-filtered (CLI) and raw
+/// (MCP) entries yield the same report.
 pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> DuplicatesReport {
     let mut fingerprints: Vec<(DupSymbol, String, String)> = Vec::new();
     let mut blocks = 0usize;
@@ -184,7 +203,7 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
             continue;
         }
         if let Some(esq) = &e.skeleton {
-            if !esq.is_empty() {
+            if !esq.is_empty() && statement_count(esq) >= MIN_STATEMENTS_FN {
                 let sym = DupSymbol {
                     name: e.name.clone(),
                     file: e.file.clone(),
@@ -198,6 +217,9 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
             continue;
         }
         for b in &e.blocks {
+            if statement_count(&b.skeleton) < MIN_STATEMENTS_BLOCK {
+                continue;
+            }
             let frag = DupSymbol {
                 name: format!("{}/{}", e.name, b.label),
                 file: e.file.clone(),

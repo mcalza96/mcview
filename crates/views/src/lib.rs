@@ -28,6 +28,7 @@ pub mod seams;
 pub mod sequence;
 pub mod tokens;
 pub mod views;
+pub mod walkthrough;
 
 pub use atlas::{
     build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
@@ -80,3 +81,9 @@ pub use sequence::{
 };
 pub use tokens::{css_vars, DARK, LIGHT, STATUS, TONES};
 pub use views::CsrMatrix;
+pub use walkthrough::{
+    draw as walkthrough_draw, find_converter as walkthrough_converter,
+    load as walkthrough_load, to_png as walkthrough_to_png,
+    to_png_with as walkthrough_to_png_with, verify as walkthrough_verify, Lane as WalkthroughLane,
+    SpecCut as WalkthroughCut, Stage as WalkthroughStage, WalkthroughSpec,
+};

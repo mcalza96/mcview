@@ -5,110 +5,19 @@
 //! `views/consumption.py`, `views/duplicates.py:analyze` for the `dups`
 //! parameter) over a stub project built from
 //! `crates/facts/tests/golden/graph.json` — symbols, edges and weights in
-//! golden (sorted) order — with the real cfg loaded from `mcview.toml`,
-//! run with `PYTHONHASHSEED=0` (the brief's `target_mass` sums over a set
-//! in Python; the seed fixes that order for the golden — measured: seeds
-//! 0 and 1 give byte-identical briefs here). Building the stub from the
+//! golden (sorted) order — with the corpus cfg (T-RUST-03C).
+//! `target_mass` sums sorted since T-RUST-03C (one line in `orient.py`,
+//! same pattern as `markov.expected_visits`): two seeds give byte-identical
+//! briefs. Building the stub from the
 //! golden, not from a live walk, is what makes the expected floats
 //! reproducible (same pattern as `heatmap_parity.rs`). `dups` comes from
-//! `duplicates.analyze` over a LIVE project, because skeletons need the
+//! `duplicates.analyze` over the CORPUS project, because skeletons need the
 //! ASTs the stub does not have; it is exported already expanded
-//! (`{name, file, line}` per symbol). The generator (run from the repo
-//! root with `PYTHONHASHSEED=0`; the JSON it writes is the versioned
-//! golden):
+//! (`{name, file, line}` per symbol). The generator is the single oracle
+//! (`python3 selfcheck/oracle_dump.py`, module
+//! `selfcheck/oracle/oracle_orient.py`, T-RUST-03C); see that module for
+//! the exact calls and the synthetic consumption fixture.
 //!
-//! ```python
-//! import json, os, sys
-//! from collections import Counter, defaultdict
-//! sys.path.insert(0, os.getcwd())
-//! import _layers  # noqa: E402,F401
-//! import config as _config, consumption as _consumption
-//! import duplicates as _duplicates, factory as _factory
-//! import heatmap as _heatmap, orient as _orient
-//! ROOT = os.getcwd()
-//! GOLD = os.path.join(ROOT, "crates", "views", "tests", "golden")
-//! os.makedirs(GOLD, exist_ok=True)
-//! class Sym:
-//!     def __init__(self, d):
-//!         self.id, self.name, self.kind = d["id"], d["name"], d["kind"]
-//!         self.file, self.line, self.end = d["file"], d["line"], d["end"]
-//!     @property
-//!     def loc(self): return f"{self.file}:{self.line}"
-//! class Stub: pass
-//! def file_of(self, extremo):
-//!     s = self.symbols.get(extremo)
-//!     return s.file if s else extremo
-//! g = json.load(open(os.path.join(ROOT, "crates", "facts", "tests", "golden", "graph.json")))
-//! p = Stub()
-//! p.symbols = {d["id"]: Sym(d) for d in g["symbols"]}
-//! p.by_file, p.by_name = defaultdict(list), defaultdict(list)
-//! for d in g["symbols"]:
-//!     s = p.symbols[d["id"]]
-//!     p.by_file[s.file].append(s); p.by_name[s.name].append(s.id)
-//! p.weights = {(w["from"], w["to"]): w["weight"] for w in g["weights"]}
-//! p.edges = {k: set(v) for k, v in g["edges"].items()}
-//! p.strong_edges = {k: set(v) for k, v in g["strong_edges"].items()}
-//! p.module_refs = {k: set(v) for k, v in g["module_refs"].items()}
-//! p.strong_module_refs = {k: set(v) for k, v in g["strong_module_refs"].items()}
-//! p.roots, p.product_roots = set(g["roots"]), set(g["product_roots"])
-//! p.levels = lambda: {k: set(v) for k, v in g["levels"].items()}
-//! p.file_of = lambda extremo: file_of(p, extremo)
-//! p.cfg = _config.load(os.path.join(ROOT, "mcview.toml"))
-//! rank, levels, cfg = _heatmap.pagerank(p), p.levels(), p.cfg
-//! c = Counter(cfg.module_of(a) for a in p.by_file)
-//! largest = next(n for n, _ in c.most_common() if n in cfg.modules)
-//! live = _factory.make_project(cfg)
-//! dups_live = _duplicates.analyze(live)
-//! expand = lambda s: {"name": s.name, "file": s.file, "line": s.line}
-//! dups_json = {"type12": [{"symbols": [expand(s) for s in x["symbols"]]} for x in dups_live["type12"]],
-//!              "type3": [{"a": expand(q["a"]), "b": expand(q["b"]), "jaccard": q["jaccard"]} for q in dups_live["type3"]]}
-//! targets = {t: {"none": _orient.orient(p, rank, levels, None, t),
-//!                "with_dups": _orient.orient(p, rank, levels, dups_live, t)}
-//!            for t in (largest, "Grafo")}
-//! out = {"config": {"root_dirs": list(cfg.root_dirs), "product_dirs": list(cfg.product_dirs),
-//!                   "modules": {k: list(v) for k, v in sorted(cfg.modules.items())},
-//!                   "areas": {k: list(v) for k, v in sorted(cfg.areas.items())},
-//!                   "surfaces": {k: list(v) for k, v in sorted(cfg.surfaces.items())},
-//!                   "crosscutting_modules": list(cfg.crosscutting_modules),
-//!                   "observability": list(cfg.observability), "transport": list(cfg.transport)},
-//!        "targets": targets,
-//!        "nonexistent": _orient.orient(p, rank, levels, None, "this-target-does-not-exist-xyz"),
-//!        "dups": dups_json, "no_consumer_real": _consumption.no_consumer(p)}
-//! open(os.path.join(GOLD, "orient.json"), "w").write(
-//!     json.dumps(out, sort_keys=True, indent=2, ensure_ascii=False) + "\n")
-//! fsyms = [("metric.py:10:metric_value", "metric_value", "metric.py", 10),
-//!          ("core.py:5:decision_value", "decision_value", "core.py", 5),
-//!          ("local.py:3:internal_helper", "internal_helper", "local.py", 3),
-//!          ("watched.py:7:watched_value", "watched_value", "watched.py", 7),
-//!          ("carried.py:9:carried_value", "carried_value", "carried.py", 9),
-//!          ("quiet.py:4:unread_value", "unread_value", "quiet.py", 4),
-//!          ("telemetry.py:1:log_metric", "log_metric", "telemetry.py", 1),
-//!          ("relay.py:1:forward_payload", "forward_payload", "relay.py", 1),
-//!          ("main.py:1:run_main", "run_main", "main.py", 1),
-//!          ("local.py:2:local_user", "local_user", "local.py", 2)]
-//! fedges = {"telemetry.py:1:log_metric": ["metric.py:10:metric_value", "core.py:5:decision_value"],
-//!           "relay.py:1:forward_payload": ["metric.py:10:metric_value", "carried.py:9:carried_value"],
-//!           "main.py:1:run_main": ["core.py:5:decision_value"],
-//!           "local.py:2:local_user": ["local.py:3:internal_helper"]}
-//! fmodule_refs = {"audit.py": ["watched.py:7:watched_value"]}
-//! fp = Stub()
-//! fp.symbols = {sid: Sym({"id": sid, "name": n, "kind": "function", "file": f, "line": ln, "end": ln + 1}) for sid, n, f, ln in fsyms}
-//! fp.edges = {k: set(v) for k, v in fedges.items()}
-//! fp.module_refs = {k: set(v) for k, v in fmodule_refs.items()}
-//! class FCfg: observability = ("telemetry.py", "audit.py"); transport = ("relay.py",)
-//! fp.cfg = FCfg()
-//! fgraph = {"symbols": [{"id": sid, "name": n, "kind": "function", "file": f, "line": ln, "end": ln + 1} for sid, n, f, ln in fsyms],
-//!           "edges": {k: sorted(v) for k, v in sorted(fedges.items())}, "strong_edges": {}, "weights": [],
-//!           "call_order": {}, "branches": {}, "module_refs": {k: sorted(v) for k, v in sorted(fmodule_refs.items())},
-//!           "strong_module_refs": {}, "roots": [], "product_roots": [], "reasons": {},
-//!           "roots_by_reason": {}, "levels": {}, "pagerank": []}
-//! fout = {"config": {"observability": list(FCfg.observability), "transport": list(FCfg.transport)},
-//!         "graph": fgraph, "no_consumer": _consumption.no_consumer(fp)}
-//! open(os.path.join(GOLD, "consumption_fixture.json"), "w").write(
-//!     json.dumps(fout, sort_keys=True, indent=2, ensure_ascii=False) + "\n")
-//! print("largest:", largest, "| dups type12/type3:", len(dups_json["type12"]), len(dups_json["type3"]),
-//!       "| fixture findings:", len(fout["no_consumer"]))
-//! ```
 //!
 //! Measured on this repository: `mcview.toml` declares no `[consumption]`
 //! and no `[seams]`, so `no_consumer` over the real graph is the legitimately

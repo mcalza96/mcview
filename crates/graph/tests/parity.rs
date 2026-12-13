@@ -1,6 +1,13 @@
-//! Paridad contra el oráculo Python vivo, exportado por
-//! `crates/graph/tests/gen_oracle.py` a `golden/oracle.json`
-//! (comando y commit del oráculo en el propio JSON, campo `provenance`).
+//! Paridad contra el oráculo único (`selfcheck/oracle_dump.py`, T-RUST-03C).
+//!
+//! Los hechos y el grafo esperado se leen del golden compartido
+//! (`crates/facts/tests/golden/facts.json` + `graph.json`, en el contrato
+//! de `mcview-facts`); la config, del `mcview.toml` vivo (igual que
+//! `golden_parity.rs`); y lo que solo esta paridad necesita, del golden
+//! compartido `crates/facts/tests/golden/ast.json` (AST del corpus de
+//! fingerprints con la forma que consume `astx`, métodos builtin del
+//! intérprete que corre el oráculo, caso fijo de `condense`).
+//! Sin formas legacy: el golden compartido ya habla el contrato.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,144 +19,58 @@ use mcview_graph::astx::{blocks as ast_blocks, skeleton as ast_skeleton, AstMeta
 use mcview_graph::blocks::{condense, Edge as CEdge, Node as CNode};
 use mcview_graph::{build, pagerank, BUILTIN_METHODS};
 
-/// Forma legacy de los hechos en el `oracle.json` de este crate (tuplas,
-/// tal como los exporta `gen_oracle.py` desde el `FileFacts` de Python).
-/// Se convierte al contrato de `mcview-facts` en `contract_facts`.
-#[derive(Deserialize, Default)]
-struct LegacyFileFacts {
-    #[serde(default)]
-    symbols: Vec<(String, String, i64, i64)>,
-    #[serde(default)]
-    locales: Vec<((i64, String), Vec<String>)>,
-    #[serde(default)]
-    alias: BTreeMap<String, String>,
-    #[serde(default)]
-    branches: Vec<(i64, String)>,
-    #[serde(default)]
-    ref_sites: Vec<(i64, String, f64, bool)>,
-    #[serde(default)]
-    decorators: Vec<((i64, String), Vec<String>)>,
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn contract_facts(
-    legacy: &BTreeMap<String, LegacyFileFacts>,
-) -> BTreeMap<String, mcview_facts::FileFacts> {
-    use mcview_facts::{BranchMark, DecoratorEntry, LocaleScope, RefSite, SymbolFact};
-    legacy
-        .iter()
-        .map(|(rel, f)| {
-            (
-                rel.clone(),
-                mcview_facts::FileFacts {
-                    symbols: f
-                        .symbols
-                        .iter()
-                        .map(|(n, k, l, e)| SymbolFact {
-                            name: n.clone(),
-                            kind: k.clone(),
-                            line: *l as u32,
-                            end: *e as u32,
-                        })
-                        .collect(),
-                    locales: f
-                        .locales
-                        .iter()
-                        .map(|((l, n), names)| LocaleScope {
-                            line: *l as u32,
-                            name: n.clone(),
-                            names: names.clone(),
-                        })
-                        .collect(),
-                    alias: f.alias.clone(),
-                    branches: f
-                        .branches
-                        .iter()
-                        .map(|(l, m)| BranchMark {
-                            line: *l as u32,
-                            mark: m.clone(),
-                        })
-                        .collect(),
-                    ref_sites: f
-                        .ref_sites
-                        .iter()
-                        .map(|(l, n, fuerza, lexico)| RefSite {
-                            line: *l as u32,
-                            name: n.clone(),
-                            fuerza: *fuerza,
-                            lexico: *lexico,
-                        })
-                        .collect(),
-                    decorators: f
-                        .decorators
-                        .iter()
-                        .map(|((l, n), decs)| DecoratorEntry {
-                            line: *l as u32,
-                            name: n.clone(),
-                            decorators: decs.clone(),
-                        })
-                        .collect(),
-                },
-            )
+/// Cada literal numérico `"key": <número>` del texto, en orden de documento,
+/// parseado con el parser std (el caveat de 1-ulp de `heatmap_parity.rs`:
+/// `serde_json` difiere en 1 ulp del redondeo correcto en algunos
+/// literales, y Python escribe el redondeo correcto).
+fn exact_floats(text: &str, key: &str) -> Vec<f64> {
+    let pat = format!("\"{key}\": ");
+    text.split(&pat)
+        .skip(1)
+        .map(|part| {
+            let lit: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == 'e' || *c == '+')
+                .collect();
+            lit.parse::<f64>()
+                .unwrap_or_else(|e| panic!("float literal for {key}: {lit:?}: {e}"))
         })
         .collect()
 }
 
-fn base_config() -> Config {
-    Config {
-        name: String::new(),
-        root: PathBuf::from("."),
-        language: "python".to_owned(),
-        root_decorators: BTreeSet::new(),
-        route_methods: BTreeSet::new(),
-        route_objects: BTreeSet::new(),
-        route_object_prefixes: Vec::new(),
-        root_dirs: Vec::new(),
-        product_dirs: Vec::new(),
-        excluded_patterns: Vec::new(),
-        ignored_dirs: mcview_facts::DEFAULT_IGNORED
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        areas: BTreeMap::new(),
-        modules: BTreeMap::new(),
-        crosscutting_modules: Vec::new(),
-        exclude_duplicates: Vec::new(),
-        seams: toml::Value::Table(Default::default()),
-        services: toml::Value::Table(Default::default()),
-        observability: Vec::new(),
-        transport: Vec::new(),
-        locks: Vec::new(),
-        surfaces: BTreeMap::new(),
-        dispatch: toml::Value::Table(Default::default()),
-        min_statements: 4,
-        min_statements_block: 3,
-        jaccard_threshold: 0.80,
-    }
+#[derive(Deserialize)]
+struct GoldenSymbol {
+    id: String,
+    name: String,
+    kind: String,
+    file: String,
+    line: i64,
+    end: i64,
 }
 
 #[derive(Deserialize)]
-struct GoldenConfig {
-    root_dirs: Vec<String>,
-    product_dirs: Vec<String>,
-    root_decorators: Vec<String>,
-    route_methods: Vec<String>,
-    route_objects: Vec<String>,
-    route_object_prefixes: Vec<String>,
-    surfaces: BTreeMap<String, Vec<String>>,
-    modules: BTreeMap<String, Vec<String>>,
-    areas: BTreeMap<String, Vec<String>>,
-    min_statements: usize,
-    min_statements_block: usize,
-    excluded_patterns: Vec<String>,
+struct GoldenWeight {
+    from: String,
+    to: String,
+    weight: f64,
+}
+
+#[derive(Deserialize)]
+struct GoldenPagerank {
+    id: String,
+    mass: f64,
 }
 
 #[derive(Deserialize)]
 struct Expected {
-    symbols: BTreeMap<String, (String, String, String, i64, i64)>,
+    symbols: Vec<GoldenSymbol>,
     edges: BTreeMap<String, Vec<String>>,
     strong_edges: BTreeMap<String, Vec<String>>,
-    // Floats del oráculo como string repr() de Python (ver gen_oracle.py).
-    weights: BTreeMap<String, String>,
+    weights: Vec<GoldenWeight>,
     call_order: BTreeMap<String, Vec<(i64, String)>>,
     branches: BTreeMap<String, String>,
     module_refs: BTreeMap<String, Vec<String>>,
@@ -159,7 +80,7 @@ struct Expected {
     roots_by_reason: BTreeMap<String, Vec<String>>,
     reasons: BTreeMap<String, i64>,
     levels: BTreeMap<String, Vec<String>>,
-    pagerank: BTreeMap<String, String>,
+    pagerank: Vec<GoldenPagerank>,
 }
 
 #[derive(Deserialize)]
@@ -178,6 +99,13 @@ struct AstFile {
 struct AstCorpus {
     meta: AstMeta,
     files: BTreeMap<String, AstFile>,
+}
+
+#[derive(Deserialize)]
+struct AstGolden {
+    builtin_methods: Vec<String>,
+    ast: AstCorpus,
+    condense_case: CondenseCase,
 }
 
 #[derive(Deserialize)]
@@ -233,45 +161,53 @@ struct CondenseCase {
     expected_edges: Vec<CEdgeOut>,
 }
 
-#[derive(Deserialize)]
-struct Golden {
-    builtin_methods: Vec<String>,
-    config: GoldenConfig,
-    facts_by_file: BTreeMap<String, LegacyFileFacts>,
-    expected: Expected,
-    ast_corpus: AstCorpus,
-    condense_case: CondenseCase,
+fn facts() -> BTreeMap<String, mcview_facts::FileFacts> {
+    let path = repo_root().join("crates/facts/tests/golden/facts.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()));
+    serde_json::from_str(&text).expect("facts.json es el contrato")
 }
 
-fn load_golden() -> Golden {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden/oracle.json");
+fn graph_text() -> String {
+    let path = repo_root().join("crates/facts/tests/golden/graph.json");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()))
+}
+
+fn expected() -> Expected {
+    let text = graph_text();
+    let mut e: Expected =
+        serde_json::from_str(&text).expect("graph.json parsea al contrato");
+    // Pesos bit-exactos: el golden guarda los decimales `repr` de Python y
+    // el parseo es el redondeo al f64 más cercano (`float_roundtrip`): se
+    // reparan los literales con el parser std en orden de documento.
+    let weights = exact_floats(&text, "weight");
+    assert_eq!(weights.len(), e.weights.len(), "weight literals vs weights");
+    for (entry, w) in e.weights.iter_mut().zip(weights) {
+        entry.weight = w;
+    }
+    let masses = exact_floats(&text, "mass");
+    assert_eq!(masses.len(), e.pagerank.len(), "mass literals vs pagerank");
+    for (entry, m) in e.pagerank.iter_mut().zip(masses) {
+        entry.mass = m;
+    }
+    e
+}
+
+fn ast_golden() -> AstGolden {
+    let path = repo_root().join("crates/facts/tests/golden/ast.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("golden {}: {e}", path.display()));
-    serde_json::from_str(&text).expect("golden válido")
+    serde_json::from_str(&text).expect("ast.json válido")
 }
 
-fn graph_config(gc: &GoldenConfig) -> Config {
-    // El `Config` es el de `mcview-facts`: sin patrones compilados (ese
-    // crate no compila regex; la resolución no los consume).
-    let mut c = base_config();
-    c.root_dirs = gc.root_dirs.clone();
-    c.product_dirs = gc.product_dirs.clone();
-    c.root_decorators = gc.root_decorators.iter().cloned().collect();
-    c.route_methods = gc.route_methods.iter().cloned().collect();
-    c.route_objects = gc.route_objects.iter().cloned().collect();
-    c.route_object_prefixes = gc.route_object_prefixes.clone();
-    c.surfaces = gc.surfaces.clone();
-    c.modules = gc.modules.clone();
-    c.areas = gc.areas.clone();
-    c.min_statements = gc.min_statements as i64;
-    c.min_statements_block = gc.min_statements_block as i64;
-    c.excluded_patterns = gc.excluded_patterns.clone();
-    c
+fn live_config() -> Config {
+    Config::load(&repo_root().join("mcview.toml")).expect("mcview.toml del repo")
 }
 
 fn to_sets(m: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, BTreeSet<String>> {
     m.iter()
+        .filter(|(_, v)| !v.is_empty())
         .map(|(k, v)| {
             (
                 k.clone(),
@@ -290,7 +226,7 @@ fn nonempty(m: &BTreeMap<String, BTreeSet<String>>) -> BTreeMap<String, BTreeSet
 
 #[test]
 fn builtin_methods_coinciden_con_el_interprete() {
-    let g = load_golden();
+    let g = ast_golden();
     let crate_list: BTreeSet<&str> = BUILTIN_METHODS.iter().copied().collect();
     let golden_list: BTreeSet<&str> = g.builtin_methods.iter().map(|s| s.as_str()).collect();
     assert_eq!(
@@ -304,10 +240,9 @@ fn builtin_methods_coinciden_con_el_interprete() {
 
 #[test]
 fn grafo_repo_completo_contra_oraculo() {
-    let g = load_golden();
-    let cfg = graph_config(&g.config);
-    let graph = build(&contract_facts(&g.facts_by_file), &cfg);
-    let e = &g.expected;
+    let cfg = live_config();
+    let graph = build(&facts(), &cfg);
+    let e = expected();
 
     // symbols (id, name, kind, file, line, end)
     let got_symbols: BTreeMap<String, (String, String, String, i64, i64)> = graph
@@ -320,8 +255,18 @@ fn grafo_repo_completo_contra_oraculo() {
             )
         })
         .collect();
-    assert_eq!(got_symbols.len(), e.symbols.len(), "conteo de símbolos");
-    assert_eq!(got_symbols, e.symbols, "inventario de símbolos");
+    let want_symbols: BTreeMap<String, (String, String, String, i64, i64)> = e
+        .symbols
+        .iter()
+        .map(|s| {
+            (
+                s.id.clone(),
+                (s.name.clone(), s.kind.clone(), s.file.clone(), s.line, s.end),
+            )
+        })
+        .collect();
+    assert_eq!(got_symbols.len(), want_symbols.len(), "conteo de símbolos");
+    assert_eq!(got_symbols, want_symbols, "inventario de símbolos");
 
     assert_eq!(
         nonempty(&graph.edges),
@@ -349,20 +294,19 @@ fn grafo_repo_completo_contra_oraculo() {
     );
 
     // weights: igualdad exacta de float (misma secuencia de sumas por clave).
-    let got_weights: BTreeMap<String, f64> = graph
+    let got_weights: BTreeMap<(String, String), f64> = graph
         .weights
         .iter()
-        .map(|((o, t), w)| (format!("{o}\t{t}"), *w))
+        .map(|(k, w)| (k.clone(), *w))
         .collect();
     assert_eq!(got_weights.len(), e.weights.len(), "conteo de pesos");
     let mut max_dev = 0.0f64;
     let mut diffs: Vec<String> = Vec::new();
-    for (k, ws) in &e.weights {
-        let w: f64 = ws.parse().expect("repr de float del oráculo parsea");
-        let got = got_weights[k];
-        max_dev = max_dev.max((got - w).abs());
-        if got != w {
-            diffs.push(format!("{k}: rust={got} python={w}"));
+    for w in &e.weights {
+        let got = got_weights[&(w.from.clone(), w.to.clone())];
+        max_dev = max_dev.max((got - w.weight).abs());
+        if got != w.weight {
+            diffs.push(format!("{} -> {} rust={got:?} golden={:?}", w.from, w.to, w.weight));
         }
     }
     assert!(
@@ -372,7 +316,14 @@ fn grafo_repo_completo_contra_oraculo() {
         diffs[..diffs.len().min(10)].join("; ")
     );
 
-    assert_eq!(graph.call_order, e.call_order, "call_order");
+    // call_order: el golden trae clave por símbolo (vacías incluidas).
+    let want_call_order: BTreeMap<String, Vec<(i64, String)>> = e
+        .call_order
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    assert_eq!(graph.call_order, want_call_order, "call_order");
     assert_eq!(graph.branches, e.branches, "branches");
 
     let got_roots: Vec<String> = graph.roots.iter().cloned().collect();
@@ -388,13 +339,13 @@ fn grafo_repo_completo_contra_oraculo() {
 
     assert_eq!(graph.levels(), to_sets(&e.levels), "levels");
 
+    let facts_count = facts().len();
     eprintln!(
-        "paridad de grafo: archivos={} simbolos={} edges={} strong_edges={} \
+        "paridad de grafo: archivos={facts_count} simbolos={} edges={} strong_edges={} \
          pesos={} (max|Δ|={max_dev:e}) suma_call_order={} branches={} \
          module_refs={} strong_module_refs={} roots={} product_roots={} \
          niveles={:?}",
-        g.facts_by_file.len(),
-        e.symbols.len(),
+        want_symbols.len(),
         e.edges.values().map(|v| v.len()).sum::<usize>(),
         e.strong_edges.values().map(|v| v.len()).sum::<usize>(),
         e.weights.len(),
@@ -414,15 +365,14 @@ fn grafo_repo_completo_contra_oraculo() {
 
 #[test]
 fn pagerank_mismo_orden_y_valores_1e9() {
-    let g = load_golden();
-    let cfg = graph_config(&g.config);
-    let graph = build(&contract_facts(&g.facts_by_file), &cfg);
+    let cfg = live_config();
+    let graph = build(&facts(), &cfg);
+    let e = expected();
     let got = pagerank(&graph, &cfg, mcview_graph::AMORTIGUACION, true);
-    let exp: BTreeMap<String, f64> = g
-        .expected
+    let exp: BTreeMap<String, f64> = e
         .pagerank
         .iter()
-        .map(|(k, v)| (k.clone(), v.parse().expect("repr pagerank parsea")))
+        .map(|p| (p.id.clone(), p.mass))
         .collect();
     let exp = &exp;
     assert_eq!(got.len(), exp.len(), "nodos en pagerank");
@@ -460,14 +410,14 @@ fn pagerank_mismo_orden_y_valores_1e9() {
 
 #[test]
 fn fingerprints_skeleton_y_blocks_identicos() {
-    let g = load_golden();
-    let cfg = graph_config(&g.config);
-    let graph = build(&contract_facts(&g.facts_by_file), &cfg);
-    let meta = &g.ast_corpus.meta;
+    let g = ast_golden();
+    let cfg = live_config();
+    let graph = build(&facts(), &cfg);
+    let meta = &g.ast.meta;
     let mut total = 0usize;
     let mut with_skeleton = 0usize;
     let mut total_blocks = 0usize;
-    for (rel, file) in &g.ast_corpus.files {
+    for (rel, file) in &g.ast.files {
         for (sid, want) in &file.expected {
             let s = &graph.symbols[sid];
             assert_eq!(s.file, *rel);
@@ -500,7 +450,7 @@ fn fingerprints_skeleton_y_blocks_identicos() {
 
 #[test]
 fn condense_contra_oraculo() {
-    let g = load_golden();
+    let g = ast_golden();
     let case = &g.condense_case;
     let nodes: Vec<CNode> = case
         .nodes

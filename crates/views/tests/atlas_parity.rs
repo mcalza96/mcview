@@ -1,12 +1,13 @@
 //! Parity tests for the atlas against the Python oracle.
 //!
 //! Provenance: `golden/atlas.json` + `golden/statuses.json` are generated
-//! by `crates/views/tests/gen_atlas_blueprint_oracle.py` (run from the
-//! repo root with `python3`) over a stub built from the T-RUST-01 golden
-//! graph in golden order, with the real `mcview.toml` cfg plus one
-//! code-built fixed surface (`web`, dispatch opened by
-//! `decorator:root_module`). The generation script's header carries the
-//! full provenance; this test only consumes the goldens.
+//! by the single oracle (`python3 selfcheck/oracle_dump.py`, module
+//! `selfcheck/oracle/oracle_atlas.py`, T-RUST-03C) over a stub built from
+//! the T-RUST-01 golden graph in golden order, with the corpus cfg plus
+//! one code-built fixed surface (`web`, dispatch opened by
+//! `decorator:root_module`). The previous generator
+//! (`crates/views/tests/gen_atlas_blueprint_oracle.py`) was deleted in
+//! T-RUST-03C; this test only consumes the goldens.
 //!
 //! Float caveat, as in `heatmap_parity`: `serde_json`'s decimal parse
 //! can differ by 1 ulp from Python's, so `pct` literals are re-parsed

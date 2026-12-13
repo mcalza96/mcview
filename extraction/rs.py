@@ -11,8 +11,9 @@ superclass consumes (inventory, sources and views are reused from
 file first, then the file's `use`s, never a crate outside the caller
 crate's `Cargo.toml` deps, the rest weak-only — kept here in the disposable
 bridge so `core.py` stays untouched), and leaves the project ready for the
-current views. No tree lives here (`tree` never crosses the border): fingerprints
-stay empty, which only silences duplicates, never liveness.
+current views. No tree lives here (`tree` never crosses the border): the
+binary already computed the fingerprints (T-RUST-04S) and the bridge only
+transports them into `skeleton()`/`blocks()` — never any normalization here.
 
 Binary resolution, in one place (nothing else looks for it): the
 `MCVIEW_RUST_EXTRACT` environment variable first; otherwise
@@ -203,6 +204,13 @@ class RSProject(Project):
         # `_files` walk the Python side uses, so config exclusions apply here
         # with full regex fidelity.
         facts_by_file: dict[str, FileFacts] = {}
+        self._rs_symmod: dict[str, str] = {}
+        self._rs_sitepath: dict[str, list[str]] = {}
+        # T-RUST-04S: the binary already computed the fingerprints; the
+        # bridge only transports them (field mapping, never normalization):
+        # skeleton per symbol id, blocks per symbol id.
+        self._rs_skeleton: dict[str, str | None] = {}
+        self._rs_blocks: dict[str, list[tuple[int, str, str]]] = {}
         for abs_p, rel in self._files():
             entry = facts_map.get(rel)
             if not isinstance(entry, dict):
@@ -211,12 +219,13 @@ class RSProject(Project):
                 src = open(abs_p, encoding="utf-8").read()
             except (OSError, UnicodeDecodeError):
                 continue
+            sym_entries = entry.get("symbols", [])
             facts = FileFacts(
                 src=src,
                 tree=None,
                 symbols=[(str(s["name"]), str(s["kind"]),
                           int(s["line"]), int(s["end"]))
-                         for s in entry.get("symbols", [])],
+                         for s in sym_entries],
                 locales={(int(e["line"]), str(e["name"])): set(map(str, e.get("names", [])))
                          for e in entry.get("locales", [])},
                 alias={str(k): str(v) for k, v in entry.get("alias", {}).items()},
@@ -236,14 +245,46 @@ class RSProject(Project):
                 facts.decorators.setdefault((line, name), [])
             facts_by_file[rel] = facts
 
+            # T-RUST-04Q: the binary carries the qualified routes; the bridge
+            # only consumes them (parallel to the tuples above, never new
+            # resolution): `module` per symbol, resolved `path` per site.
+            symmods = [str(s.get("module", "")) for s in sym_entries]
+            self._rs_sitepath[rel] = [str(e.get("path", ""))
+                                      for e in entry.get("ref_sites", [])]
+            # T-RUST-04S: same shape for the fingerprints (never computed
+            # here): `skeleton` per function symbol (`None` without a body),
+            # `(start, label, skeleton)` blocks per symbol id. Both keyed by
+            # the symbol's `(line, name)`, like `decorators` — the binary
+            # emits skeletons for functions only, so position zipping would
+            # misalign on files with types.
+            skel_by_key: dict[tuple[int, str], str | None] = {}
+            for e in entry.get("skeletons", []):
+                if not isinstance(e, dict):
+                    continue
+                raw = e.get("skeleton")
+                skel_by_key[(int(e["line"]), str(e["name"]))] = \
+                    raw if isinstance(raw, str) else None
+            blocks_by_key: dict[tuple[int, str], list[tuple[int, str, str]]] = {}
+            for b in entry.get("blocks", []):
+                if not isinstance(b, dict):
+                    continue
+                blocks_by_key.setdefault(
+                    (int(b["line"]), str(b["name"])), []).append(
+                    (int(b["start"]), str(b["label"]), str(b["skeleton"])))
             # compose — the same cheap dict filling `core._build` does; the ids
             # carry `rel`, which the facts do not know.
             self.sources[rel] = facts.src
-            for name, kind, line, end in facts.symbols:
+            for (name, kind, line, end), mod in zip(facts.symbols, symmods):
                 s = Symbol(name, kind, rel, line, end)
                 self.symbols[s.id] = s
                 self.by_file[rel].append(s)
                 self.by_name[name].append(s.id)
+                if mod:
+                    self._rs_symmod[s.id] = mod
+                if (line, name) in skel_by_key:
+                    self._rs_skeleton[s.id] = skel_by_key[(line, name)]
+                if (line, name) in blocks_by_key:
+                    self._rs_blocks[s.id] = blocks_by_key[(line, name)]
             for (line, name), bound in facts.locales.items():
                 self._locales[f"{rel}:{line}:{name}"] = bound
             if facts.alias:
@@ -311,6 +352,11 @@ class RSProject(Project):
                     break
             if reason is None and is_root_module:
                 reason = "root_module"
+            if reason is None and "test" in decs and name in index:
+                # T-RUST-04Q: the binary marks `#[test]`/`#[cfg(test)]` code
+                # (T2); test code is an entrance, product only under product
+                # dirs — the `root_module` rule, not a new reason.
+                reason = "root_module"
             if reason and name in index:
                 self.roots.add(index[name])
                 self.reasons[reason] += 1
@@ -319,14 +365,24 @@ class RSProject(Project):
                     self.product_roots.add(index[name])
 
         uses, glob = self._rs_uses.get(rel, (set(), False))
-        for line, name, fuerza, lexico in facts.ref_sites:
-            self._refer_rust(rel, line, name, fuerza, lexico, uses, glob)
+        paths = self._rs_sitepath.get(rel, [])
+        for i, (line, name, fuerza, lexico) in enumerate(facts.ref_sites):
+            path = paths[i] if i < len(paths) else ""
+            self._refer_rust(rel, line, name, fuerza, lexico, uses, glob, path)
 
     def _refer_rust(self, rel: str, line: int, name: str, fuerza: float = 1.0,
                     lexico: bool = True, uses: set[str] = frozenset(),  # type: ignore[assignment]
-                    has_glob: bool = False):
+                    has_glob: bool = False, path: str = ""):
         """One site, Rust-scoped. Mirrors the superclass `_refer` step by step;
-        only the candidate set changes (same file → `use`s → weak-only)."""
+        only the candidate set changes (same file → `use`s → weak-only).
+
+        T-RUST-04Q: when the binary resolved the site's qualified `path`,
+        the candidates narrow to the symbols that path names (module +
+        name); a single hit is the referent the path pinpoints — a firm
+        edge, still gated by the caller crate's `Cargo.toml` deps (never a
+        crate the caller never declared, not even weakly). An empty or
+        unmatched path keeps the old behaviour untouched (fail-open).
+        """
         targets = self.by_name.get(name)
         if not targets:
             real = self._alias.get(rel, {}).get(name)
@@ -336,15 +392,33 @@ class RSProject(Project):
             key = name
         if not targets:
             return                       # external symbol (stdlib, dependency)
+        qhits: list[str] = []
+        qname = name
+        if path:
+            parts = path.split("::")
+            qmods, qname = parts[:-1], parts[-1]
+            for t in targets:
+                mod = self._rs_symmod.get(t, "")
+                tmods = mod.split("::") if mod else []
+                if tmods == qmods and self.symbols[t].name == qname:
+                    qhits.append(t)
         source = self._owner(rel, line)
-        if lexico and source and name in self._locales.get(source, ()):
+        if qhits and qname == name and "::" in path:
+            # A module-absolute path (the binary already resolved
+            # `super::`/`self::`/`crate::`): no local shadows it. A bare or
+            # `use`-imported name keeps the lexical check below.
+            pass
+        elif lexico and source and name in self._locales.get(source, ()):
             return
-        allowed = [t for t in targets if self._rs_crate_ok(rel, self.symbols[t].file)]
+        allowed = [t for t in (qhits or targets)
+                   if self._rs_crate_ok(rel, self.symbols[t].file)]
         if not allowed:
             return                       # a crate the caller never declared
         same = [t for t in allowed if self.symbols[t].file == rel]
         if same:
             chosen, weak_only = same, False
+        elif qhits and len(qhits) == 1:
+            chosen, weak_only = qhits, False
         elif key in uses or has_glob:
             chosen, weak_only = allowed, False
         else:
@@ -370,3 +444,24 @@ class RSProject(Project):
                 self.weights[(rel, t)] += cuota
             if unambiguous:
                 self.strong_module_refs[rel].update(chosen)
+
+    # -- huellas estructurales (T-RUST-04S) ---------------------------------
+    @staticmethod
+    def _piezas(esq: str) -> int:
+        """Top-level statements in a transported skeleton: the binary joins
+        one shape per statement with `|`, so pieces = separators + 1."""
+        return esq.count("|") + 1 if esq else 0
+
+    def skeleton(self, s, min_statements: int) -> str | None:
+        """The transported fingerprint, `None` under the minimum — the same
+        rule as the Python/TS rows, with the count read off the transport."""
+        esq = self._rs_skeleton.get(getattr(s, "id", ""))
+        if not esq or self._piezas(esq) < min_statements:
+            return None
+        return esq
+
+    def blocks(self, s, min_statements: int) -> list[tuple[int, str, str]]:
+        """The transported nested blocks under the minimum, in walk order."""
+        return [(line, label, esq)
+                for line, label, esq in self._rs_blocks.get(getattr(s, "id", ""), [])
+                if esq and self._piezas(esq) >= min_statements]

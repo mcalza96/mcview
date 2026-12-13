@@ -13,6 +13,8 @@ fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
         kind: kind.to_owned(),
         line,
         end,
+        // T-RUST-04Q: only the Rust row resolves modules.
+        module: String::new(),
     }
 }
 
@@ -22,6 +24,8 @@ fn refsite(line: u32, name: &str, fuerza: f64, lexico: bool) -> RefSite {
         name: name.to_owned(),
         fuerza,
         lexico,
+        // T-RUST-04Q: only the Rust row resolves paths.
+        path: String::new(),
     }
 }
 

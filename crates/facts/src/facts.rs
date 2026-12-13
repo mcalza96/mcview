@@ -14,7 +14,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// One inventory entry: `(name, kind, line, end)` in walk order.
+/// One inventory entry: `(name, kind, line, end)` in walk order, plus the
+/// qualified defining module (`T-RUST-04Q`): the crate-rooted path of the
+/// module that defines the symbol (`relay_engine::lanzador::real` for
+/// `crates/relay-engine/src/lanzador/real.rs`, `relay_avisos` for a
+/// `src/lib.rs`, `util` for a crates-less `src/util.rs`). `""` when the
+/// extractor did not know the file's place (unregistered entry points).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SymbolFact {
     pub name: String,
@@ -22,6 +27,8 @@ pub struct SymbolFact {
     pub kind: String,
     pub line: u32,
     pub end: u32,
+    #[serde(default)]
+    pub module: String,
 }
 
 /// Names bound in one function's scope (its own plus inherited closures).
@@ -40,7 +47,14 @@ pub struct BranchMark {
     pub mark: String,
 }
 
-/// One reference site `(line, name, fuerza, lexico)` in walk order.
+/// One reference site `(line, name, fuerza, lexico)` in walk order, plus
+/// the resolved qualified path (`T-RUST-04Q`): what the written path names
+/// once `super::`/`self::`/`crate::`, the file's `use` map and child
+/// modules are resolved against the caller's own module
+/// (`super::real::cita` in `lanzador::encolar_reglas` →
+/// `relay_engine::lanzador::real::cita`). `""` when the written path names
+/// nothing resolvable per-file (bare unknown, `Self::`, `super::` past the
+/// root): the consumer falls back to the bare name.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RefSite {
     pub line: u32,
@@ -49,6 +63,8 @@ pub struct RefSite {
     /// `ATTRIBUTE_WEIGHT`).
     pub fuerza: f64,
     pub lexico: bool,
+    #[serde(default)]
+    pub path: String,
 }
 
 /// Decorator names for one def/class. Sorted by `(line, name)`; the inner
@@ -58,6 +74,31 @@ pub struct DecoratorEntry {
     pub line: u32,
     pub name: String,
     pub decorators: Vec<String>,
+}
+
+/// One function symbol's skeleton: the shape of its body with names and
+/// literals erased (`T-RUST-04S`), `None` when the symbol has no body (a
+/// trait declaration, an `extern` signature). Sorted by `(line, name)` in
+/// the vector; the consumer applies its own minimum-statements rule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonEntry {
+    pub line: u32,
+    pub name: String,
+    pub skeleton: Option<String>,
+}
+
+/// One nested block inside a function. `line`/`name` key the enclosing
+/// symbol (the decorators precedent); `start` is the block's own line
+/// (the `Fragment` loc); `label` names the unit (`if`, `else`, `caso0`,
+/// `for`, `while`, `loop`, `closure`). The skeleton shares the function
+/// shape language. Sorted by walk order in the vector.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BlockEntry {
+    pub line: u32,
+    pub name: String,
+    pub label: String,
+    pub start: u32,
+    pub skeleton: String,
 }
 
 /// Everything derivable from ONE file's text — and nothing else.
@@ -70,4 +111,12 @@ pub struct FileFacts {
     pub branches: Vec<BranchMark>,
     pub ref_sites: Vec<RefSite>,
     pub decorators: Vec<DecoratorEntry>,
+    /// Skeletons, one per function symbol in walk order (`None` without body).
+    /// Skipped when empty so goldens without fingerprints round-trip
+    /// byte-identical (the oracle emits no such keys).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skeletons: Vec<SkeletonEntry>,
+    /// Nested-block fingerprints in walk order (likewise skipped when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<BlockEntry>,
 }

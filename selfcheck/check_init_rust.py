@@ -3,11 +3,14 @@
 
 Over the fake workspace `selfcheck/rust_init_fixture/` (workspace `Cargo.toml`,
 majority `.rs`), `detect` must answer `language = "rust"` with the crates'
-bins — `alfa`'s declared `[[bin]]` path, `beta`'s `src/main.rs` fallback — and
-every `tests/` dir as roots, never `['./']`. Without the fix the same fixture
-answers python, which is the red this locks: every assertion below names the
-EXPECTED result, so on main it fails on an assertion, never on an exception
-(no `rust_bins` key is ever read directly).
+real entry points as roots — `alfa`'s declared `[[bin]]` path, its
+`src/bin/tool.rs`, `beta`'s `src/main.rs` fallback, every `tests/` dir plus
+`alfa`'s `examples/` and `beta`'s `benches/`, and the `src/lib.rs` of `gamma`
+(a library crate no binary reaches) but never `delta`'s (an internal lib:
+`alfa` path-depends on it) — and never `['./']`. Without the fix the same
+fixture answers python, which is the red this locks: every assertion below
+names the EXPECTED result, so on main it fails on an assertion, never on an
+exception (no `rust_*` key is ever read directly).
 
 Three tmp trees lock the unchanged paths: a Python tree, a TypeScript tree and
 a Python tree with a stray `Cargo.toml` but no Rust majority still propose
@@ -55,17 +58,25 @@ def main() -> int:
     if 'language = "rust"' not in text:
         failures.append("rendered toml does not declare language = \"rust\"")
     dirs = _dirs_line(text)
-    for root in ("crates/alfa/src/main.rs", "crates/beta/src/main.rs",
-                 "crates/alfa/tests/", "crates/beta/tests/"):
+    for root in ("crates/alfa/src/main.rs", "crates/alfa/src/bin/tool.rs",
+                 "crates/beta/src/main.rs",
+                 "crates/alfa/tests/", "crates/beta/tests/",
+                 "crates/alfa/examples/", "crates/beta/benches/",
+                 "crates/gamma/src/lib.rs"):
         if root not in dirs:
             failures.append(f"rendered dirs miss {root}: {dirs}")
+    if "crates/delta/src/lib.rs" in dirs:
+        failures.append(f"rendered dirs root an internal lib: {dirs}")
     if '"./"' in dirs:
         failures.append(f"rendered dirs fall back to ./ on a Rust workspace: {dirs}")
     prod = [ln for ln in text.splitlines() if ln.startswith("product_dirs = ")]
     if not prod or "crates/alfa/src/main.rs" not in prod[0]:
         failures.append(f"product_dirs should be the bins: {prod}")
-    if prod and "tests/" in prod[0]:
-        failures.append(f"product_dirs must not contain tests: {prod}")
+    if prod and "crates/alfa/src/bin/tool.rs" not in prod[0]:
+        failures.append(f"product_dirs should include src/bin mains: {prod}")
+    for non_product in ("tests/", "examples/", "benches/", "lib.rs"):
+        if prod and non_product in prod[0]:
+            failures.append(f"product_dirs must not contain {non_product}: {prod}")
 
     # -- no regression: plain Python still proposes python ------------------
     with tempfile.TemporaryDirectory() as tmp:
@@ -112,7 +123,7 @@ def main() -> int:
     for msg in failures:
         print(f"  ✗ {msg}")
     if not failures:
-        print("  ✓ init proposes rust on the fixture (bins + tests, no ./); "
+        print("  ✓ init proposes rust on the fixture (real entry points, no ./); "
               "py/ts/stray-Cargo trees unchanged")
     return 1 if failures else 0
 

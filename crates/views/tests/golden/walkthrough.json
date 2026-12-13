@@ -1,0 +1,30 @@
+{
+  "caveats": [
+    [
+      "mass",
+      "structural centrality, MEASURED not to predict execution (AUC 0.506). It says where the system passes through, never what is most important."
+    ],
+    [
+      "edges",
+      "the WRITTEN call graph. A call inside an `if` is here; one made by dynamic dispatch is not."
+    ],
+    [
+      "unambiguous",
+      "an edge is `unambiguous` when the name it resolves through belongs to a single symbol. The rest may be homonyms — reach you cannot stand on."
+    ],
+    [
+      "cuts",
+      "where the graph provably stops. A diagram must show the cut, not bridge it: on the other side something chooses by name, and no static edge crosses that."
+    ],
+    [
+      "dead",
+      "DEAD_CANDIDATE is a hypothesis with no static evidence of use, never a deletion order."
+    ]
+  ],
+  "cuts": [],
+  "failures_bad": [
+    "cut after «carril_fantasma»: that lane is not declared"
+  ],
+  "failures_valid": [],
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1360 808\" width=\"1360\" height=\"808\" role=\"img\" aria-labelledby=\"wt-t wt-d\" font-family=\"-apple-system,Segoe UI,Helvetica,Arial,sans-serif\"><title id=\"wt-t\">recorrido mínimo</title><desc id=\"wt-d\">cuatro cajas en dos carriles 4 stages grouped into 2 lanes, with 1 cut(s) where the flow is dispatched by name. 5 caveat(s) stated at the foot.</desc>\n<rect width=\"1360\" height=\"808\" fill=\"#FFFFFF\"/>\n<text x=\"28\" y=\"46\" font-size=\"27\" font-weight=\"700\" fill=\"#151B19\">recorrido mínimo</text>\n<text x=\"28\" y=\"72\" font-size=\"13\" fill=\"#68736E\">cuatro cajas en dos carriles</text>\n<rect x=\"28\" y=\"96\" width=\"1304\" height=\"188\" rx=\"14\" fill=\"#F7F8F7\" stroke=\"#DDE3E0\"/>\n<text x=\"48\" y=\"122\" font-size=\"11.5\" font-weight=\"700\" letter-spacing=\"1.1\" fill=\"#95A09B\">POR DÓNDE SE ENTRA</text>\n<rect x=\"48\" y=\"140\" width=\"300\" height=\"96\" rx=\"10\" fill=\"#FFFFFF\" stroke=\"#DDE3E0\"/>\n<text x=\"64\" y=\"166\" font-size=\"14\" font-weight=\"700\" fill=\"#151B19\">CLI</text>\n<text x=\"64\" y=\"186\" font-size=\"11.5\" fill=\"#3D4744\">cuarenta y ocho banderas y el despacho</text>\n<text x=\"64\" y=\"203\" font-size=\"11.5\" fill=\"#3D4744\">elige la vista</text>\n<path d=\"M 351 188 H 362\" stroke=\"#95A09B\" stroke-width=\"1.6\" marker-end=\"url(#wt-arrow)\"/>\n<rect x=\"366\" y=\"140\" width=\"300\" height=\"126\" rx=\"10\" fill=\"#FFFFFF\" stroke=\"#DDE3E0\"/>\n<text x=\"382\" y=\"166\" font-size=\"14\" font-weight=\"700\" fill=\"#151B19\">servidor MCP</text>\n<text x=\"382\" y=\"186\" font-size=\"11.5\" fill=\"#3D4744\">once herramientas sobre stdio y el</text>\n<text x=\"382\" y=\"203\" font-size=\"11.5\" fill=\"#3D4744\">consumidor real es un agente que pide y</text>\n<text x=\"382\" y=\"220\" font-size=\"11.5\" fill=\"#3D4744\">recibe sin parar</text>\n<text x=\"382\" y=\"245\" font-size=\"11\" font-weight=\"600\" fill=\"#0F6E5C\">0,13 s por turno con el árbol recién editado</text>\n<rect x=\"28\" y=\"296\" width=\"1304\" height=\"52\" rx=\"8\" fill=\"#F6EEDF\" stroke=\"#9A6B1F\" stroke-width=\"2\" stroke-dasharray=\"9 6\"/>\n<text x=\"680\" y=\"327\" font-size=\"13\" font-weight=\"700\" text-anchor=\"middle\" fill=\"#7A5316\">ACÁ TERMINA LA ENTRADA — abajo solo se lee el grafo</text>\n<rect x=\"28\" y=\"378\" width=\"1304\" height=\"159\" rx=\"14\" fill=\"#F0FDF4\" stroke=\"#DDE3E0\"/>\n<text x=\"48\" y=\"404\" font-size=\"11.5\" font-weight=\"700\" letter-spacing=\"1.1\" fill=\"#95A09B\">LAS VISTAS</text>\n<rect x=\"48\" y=\"422\" width=\"300\" height=\"96\" rx=\"10\" fill=\"#FFFFFF\" stroke=\"#DDE3E0\"/>\n<text x=\"64\" y=\"448\" font-size=\"14\" font-weight=\"700\" fill=\"#151B19\">figuras</text>\n<text x=\"64\" y=\"468\" font-size=\"11.5\" fill=\"#3D4744\">SVG y mermaid propios sin CDN el archivo</text>\n<text x=\"64\" y=\"485\" font-size=\"11.5\" fill=\"#3D4744\">abre con doble clic en cinco años</text>\n<rect x=\"366\" y=\"422\" width=\"300\" height=\"97\" rx=\"10\" fill=\"#FFFFFF\" stroke=\"#DDE3E0\"/>\n<text x=\"382\" y=\"448\" font-size=\"14\" font-weight=\"700\" fill=\"#151B19\">liveness</text>\n<text x=\"382\" y=\"468\" font-size=\"11.5\" fill=\"#3D4744\">alcanzabilidad desde raíces declaradas en</text>\n<text x=\"382\" y=\"485\" font-size=\"11.5\" fill=\"#3D4744\">grados de evidencia con cierre y</text>\n<text x=\"382\" y=\"502\" font-size=\"11.5\" fill=\"#3D4744\">contención</text>\n<text x=\"28\" y=\"581\" font-size=\"12.5\" font-weight=\"700\" fill=\"#151B19\">What this figure does NOT claim</text>\n<text x=\"28\" y=\"595\" font-size=\"11\" fill=\"#68736E\">· mass: structural centrality, MEASURED not to predict execution (AUC 0.506). It says where the system passes through, never what is most important.</text>\n<text x=\"28\" y=\"625\" font-size=\"11\" fill=\"#68736E\">· edges: the WRITTEN call graph. A call inside an `if` is here; one made by dynamic dispatch is not.</text>\n<text x=\"28\" y=\"655\" font-size=\"11\" fill=\"#68736E\">· unambiguous: an edge is `unambiguous` when the name it resolves through belongs to a single symbol. The rest may be homonyms — reach you cannot stand on.</text>\n<text x=\"28\" y=\"685\" font-size=\"11\" fill=\"#68736E\">· cuts: where the graph provably stops. A diagram must show the cut, not bridge it: on the other side something chooses by name, and no static edge crosses that.</text>\n<text x=\"28\" y=\"715\" font-size=\"11\" fill=\"#68736E\">· dead: DEAD_CANDIDATE is a hypothesis with no static evidence of use, never a deletion order.</text>\n<defs><marker id=\"wt-arrow\" markerWidth=\"7\" markerHeight=\"7\" refX=\"6\" refY=\"3.5\" orient=\"auto\"><path d=\"M0,0 L7,3.5 L0,7 z\" fill=\"#95A09B\"/></marker></defs>\n</svg>"
+}

@@ -11,20 +11,47 @@
 //!
 //! `impl` blocks and `mod` items are not symbols, nor are struct fields,
 //! enum variants or macro definitions. Reference sites are calls (free,
-//! path-qualified — last segment — and method calls — the field name) and
-//! constructions of named types (`struct_expression`, plus tuple-struct
-//! constructions, which parse as calls); type annotations, `impl` headers
-//! and plain value uses are not sites under this map. Macro invocations are
-//! not sites either: macros are not symbols in this map, so their names
-//! would reference nothing. Branches mark conditional constructs
+//! path-qualified and method calls — the field name), constructions of
+//! named types (`struct_expression`, plus tuple-struct constructions,
+//! which parse as calls), every binding a `use`/`pub use` introduces
+//! (`use a::b::Y as Z` is a site for `Z`, `pub use` re-exports keep their
+//! definition alive through the module-level site), and qualified
+//! `a::b::f(` calls inside macro bodies (e.g. the `super::real::cita`
+//! inside `format!`, whose tokens the grammar does not parse as
+//! expressions). Type annotations, `impl` headers and plain value uses
+//! are not sites under this map. Branches mark conditional constructs
 //! (`if`/`while`, `else if` is its own nested `if`) `cond#i` in walk order.
 //! Attributes (`#[attr]`) on an item become that symbol's `decorators`
 //! (last path segment, without `#![]`); only non-empty entries are emitted.
-//! `alias` collects only renames with `as` (`use a::b::Y as Z` →
-//! `Z → "Y"`, last segment of the path). A file that does not parse yields
-//! empty facts — never a panic, never `None` — like the Python row.
+//! Symbols and sites inside a `#[cfg(test)]` scope additionally carry the
+//! `test` decorator (T-RUST-04Q), so the bridge can treat test code as use
+//! without the extractor knowing any config. `alias` collects only renames
+//! with `as` (`use a::b::Y as Z` → `Z → "Y"`, last segment of the path).
+//!
+//! T-RUST-04S fingerprints (this file, never the bridge): every function
+//! symbol carries its `skeleton` (the body's shape with names and literals
+//! erased, `None` without a body) and its nested `blocks` (control bodies
+//! and closure bodies with their label). Both share one shape language.
+//!
+//! T-RUST-04Q resolution (this file, never the bridge): every symbol
+//! carries its qualified defining `module` (crate-rooted:
+//! `relay_engine::lanzador::real` for
+//! `crates/relay-engine/src/lanzador/real.rs`; the crate name is the
+//! `crates/<dir>` with `-` read as `_`, like `rustc`, which is the
+//! `[package] name` when the dir matches it) and every site carries the
+//! resolved qualified `path` of what the written path names:
+//! `super::` drops one caller module per level, `self::` is the caller
+//! module itself (file stem and inline `mod`s included), `crate::` is
+//! the crate root, a leading segment naming the own crate is the root
+//! too, an imported head is substituted from the file's `use` map, a
+//! head naming a declared child `mod` walks down, and anything else is
+//! kept as written (external crate). Unresolvable per-file shapes
+//! (bare unknown names, `Self::`, `super::` past the root) resolve to
+//! `""`, and the consumer falls back to the bare name — never a panic,
+//! never `None`. A file that does not parse yields empty facts — never a
+//! panic, never `None` — like the Python row.
 
-use mcview_facts::{BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -194,6 +221,655 @@ fn constructed_type(node: Node, src: &str) -> Option<String> {
     }
 }
 
+/// Segments of a path node, outermost first: `super::real::cita` →
+/// `["super", "real", "cita"]`. `None` only for non-paths (generics live
+/// on the parent `generic_function`, never here).
+fn path_segments(node: Node, src: &str) -> Option<Vec<String>> {
+    match node.kind() {
+        "identifier" | "type_identifier" | "self" | "super" | "crate" => {
+            Some(vec![text(node, src).to_owned()])
+        }
+        "scoped_identifier" | "scoped_type_identifier" => {
+            let name = node.child_by_field_name("name")?;
+            let mut segs = node
+                .child_by_field_name("path")
+                .and_then(|p| path_segments(p, src))
+                .unwrap_or_default();
+            segs.push(text(name, src).to_owned());
+            Some(segs)
+        }
+        _ => None,
+    }
+}
+
+/// The full written segments of a call's function: through turbofish
+/// (`generic_function`) and parentheses, down to the path. `obj.f()` and
+/// the rest name no static path (`None`): the caller keeps the bare field
+/// name, exactly like `callee_name` does.
+fn call_path_segments(node: Node, src: &str) -> Option<Vec<String>> {
+    match node.kind() {
+        "generic_function" => node
+            .child_by_field_name("function")
+            .and_then(|f| call_path_segments(f, src)),
+        "parenthesized_expression" => children_of(node)
+            .into_iter()
+            .find(|c| c.is_named())
+            .and_then(|c| call_path_segments(c, src)),
+        "scoped_identifier" | "identifier" => path_segments(node, src),
+        _ => None,
+    }
+}
+
+/// The full written segments of a `struct_expression`'s type.
+fn constructed_segments(node: Node, src: &str) -> Option<Vec<String>> {
+    let name_node = node.child_by_field_name("name")?;
+    match name_node.kind() {
+        "type_identifier" => path_segments(name_node, src),
+        "scoped_type_identifier" => path_segments(name_node, src),
+        _ => None,
+    }
+}
+
+/// Crate dir for a root-relative `rel`, dir-derived: `crates/<dir>/…`, or
+/// `<dir>/…` when the root itself is the `crates/` tree. `None` for
+/// crates-less fixtures (`src/lib.rs`): there is no crate to root at.
+fn crate_dir_of_rel(rel: &str) -> Option<&str> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.len() >= 4
+        && parts[0] == "crates"
+        && matches!(parts[2], "src" | "tests" | "benches" | "examples")
+    {
+        return Some(parts[1]);
+    }
+    if parts.len() >= 3 && matches!(parts[1], "src" | "tests" | "benches" | "examples") {
+        return Some(parts[0]);
+    }
+    None
+}
+
+/// The file's own module segments, without the crate: `src/lib.rs` and
+/// `src/main.rs` are the crate root (`[]`), `src/foo.rs` is `[foo]`,
+/// `src/foo/bar.rs` is `[foo, bar]`, `src/foo/mod.rs` is `[foo]`,
+/// `tests/<x>.rs` is `[tests, <x>]` (integration tests compile as their
+/// own crates; the extra level keeps them off the lib's modules), and
+/// `src/bin/<x>.rs` is a bin root (`[]`). Anything else is `[]`.
+fn file_mods(rel: &str) -> Vec<String> {
+    let mut rest = rel;
+    if let Some(dir) = crate_dir_of_rel(rel) {
+        let under_crates = format!("crates/{dir}/");
+        let bare = format!("{dir}/");
+        if let Some(s) = rest.strip_prefix(under_crates.as_str()) {
+            rest = s;
+        } else if let Some(s) = rest.strip_prefix(bare.as_str()) {
+            rest = s;
+        }
+    }
+    let (top, tail) = match rest.split_once('/') {
+        Some((t, p)) => (t, p),
+        None => (rest, ""),
+    };
+    if !matches!(top, "src" | "tests" | "benches" | "examples") {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = tail
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_owned())
+        .collect();
+    match out.pop() {
+        Some(f) if f == "lib.rs" || f == "main.rs" || f == "mod.rs" => {}
+        Some(f) => out.push(f.strip_suffix(".rs").unwrap_or(&f).to_owned()),
+        None => {}
+    }
+    if top == "src" {
+        if out.first().is_some_and(|s| s == "bin") {
+            return Vec::new();
+        }
+        out
+    } else {
+        let mut rooted = vec![top.to_owned()];
+        rooted.extend(out);
+        rooted
+    }
+}
+
+/// Child modules this file declares (`mod foo;` and `mod foo { … }`,
+/// any visibility): a leading path segment naming one walks down from
+/// the caller module.
+fn declared_child_mods(nodes: &[Node], src: &str) -> BTreeSet<String> {
+    nodes
+        .iter()
+        .filter(|n| n.kind() == "mod_item")
+        .filter_map(|n| n.child_by_field_name("name"))
+        .map(|n| text(n, src).to_owned())
+        .collect()
+}
+
+/// The `use` argument: the tree node after `use` (and the visibility).
+fn use_argument(node: Node) -> Option<Node> {
+    if let Some(arg) = node.child_by_field_name("argument") {
+        return Some(arg);
+    }
+    children_of(node).into_iter().find(|c| {
+        c.is_named()
+            && !matches!(
+                c.kind(),
+                "visibility_modifier" | "use" | "attribute_item" | "comment"
+            )
+    })
+}
+
+/// `(bound name, written segments)` pairs one `use` brings in, `as`-aware
+/// and group-aware (`use a::{b::{c, d}, e};` binds `c`, `d`, `e`). Globs
+/// (`*`) bind nothing listable and are skipped — the bridge stays
+/// fail-open for them through its own glob flag.
+fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, Vec<String>)>) {
+    match arg.kind() {
+        "identifier" => {
+            let t = text(arg, src).to_owned();
+            if !t.is_empty() {
+                let mut full = prefix.to_vec();
+                full.push(t.clone());
+                out.push((t, full));
+            }
+        }
+        "scoped_identifier" | "scoped_type_identifier" => {
+            if let Some(segs) = path_segments(arg, src) {
+                if let Some(last) = segs.last().cloned() {
+                    let mut full = prefix.to_vec();
+                    full.extend(segs);
+                    out.push((last, full));
+                }
+            }
+        }
+        "use_as_clause" => {
+            if let (Some(p), Some(a)) = (
+                arg.child_by_field_name("path"),
+                arg.child_by_field_name("alias"),
+            ) {
+                if let Some(segs) = path_segments(p, src) {
+                    let mut full = prefix.to_vec();
+                    full.extend(segs);
+                    out.push((text(a, src).to_owned(), full));
+                }
+            }
+        }
+        "scoped_use_list" => {
+            let mut pre = prefix.to_vec();
+            let mut list: Option<Node> = None;
+            for c in children_of(arg) {
+                if !c.is_named() {
+                    continue;
+                }
+                if c.kind() == "use_list" {
+                    list = Some(c);
+                } else if let Some(segs) = path_segments(c, src) {
+                    pre.extend(segs);
+                }
+            }
+            if let Some(l) = list {
+                for e in children_of(l) {
+                    if e.is_named() && e.kind() != "use_wildcard" {
+                        use_bindings(e, &pre, src, out);
+                    }
+                }
+            }
+        }
+        "use_list" => {
+            for e in children_of(arg) {
+                if e.is_named() && e.kind() != "use_wildcard" {
+                    use_bindings(e, prefix, src, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Resolve written `segs` against the caller's module: `super::` drops one
+/// caller level per level (repeatable), `self::` is the caller module
+/// itself, `crate::` is the crate root, a head naming the own crate is
+/// the root too, an imported head is substituted from the file's `use`
+/// map, a head naming a declared child `mod` walks down, anything else
+/// is kept as written (external crate). `None` = not resolvable
+/// per-file (bare unknown names, `Self::`, `super::` past the root):
+/// the consumer falls back to the bare name.
+fn resolve_path(
+    caller: &[String],
+    own_crate: Option<&str>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    mod_decls: &BTreeSet<String>,
+    segs: &[String],
+) -> Option<Vec<String>> {
+    resolve_inner(caller, own_crate, use_map, mod_decls, segs, 8)
+}
+
+fn resolve_inner(
+    caller: &[String],
+    own_crate: Option<&str>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    mod_decls: &BTreeSet<String>,
+    segs: &[String],
+    fuel: u8,
+) -> Option<Vec<String>> {
+    if segs.is_empty() || fuel == 0 {
+        return None;
+    }
+    let mut supers = 0;
+    while supers < segs.len() && segs[supers] == "super" {
+        supers += 1;
+    }
+    if supers > 0 {
+        if supers > caller.len() {
+            return None;
+        }
+        let mut out = caller[..caller.len() - supers].to_vec();
+        out.extend_from_slice(&segs[supers..]);
+        return if out.is_empty() { None } else { Some(out) };
+    }
+    let head = &segs[0];
+    if head == "self" {
+        let mut out = caller.to_vec();
+        out.extend_from_slice(&segs[1..]);
+        return if out.is_empty() { None } else { Some(out) };
+    }
+    if head == "crate" {
+        let mut out = own_crate.map(|c| vec![c.to_owned()]).unwrap_or_default();
+        out.extend_from_slice(&segs[1..]);
+        return if out.is_empty() { None } else { Some(out) };
+    }
+    if head == "Self" {
+        return None;
+    }
+    if Some(head.as_str()) == own_crate {
+        let mut out = vec![head.clone()];
+        out.extend_from_slice(&segs[1..]);
+        return Some(out);
+    }
+    if let Some(mapped) = use_map.get(head) {
+        let mut sub = resolve_inner(caller, own_crate, use_map, mod_decls, mapped, fuel - 1)?;
+        sub.extend_from_slice(&segs[1..]);
+        return Some(sub);
+    }
+    if mod_decls.contains(head) {
+        if segs.len() == 1 {
+            // A bare name is never a child-module walk: same-file and
+            // `use` bindings decide above, everything else falls back to
+            // the bare name so a unit struct is not misread as a module.
+            return None;
+        }
+        let mut out = caller.to_vec();
+        out.extend_from_slice(segs);
+        return Some(out);
+    }
+    if segs.len() == 1 {
+        // Bare unknown names resolve to nothing per-file (an external
+        // crate import like `use foo;`, a shadowed local): the consumer
+        // falls back to the bare name.
+        return None;
+    }
+    Some(segs.to_vec())
+}
+
+/// Inline `mod` ancestry of `node`, outermost first (`mod pruebas { … }`
+/// contributes `pruebas`). Only modules with a body can enclose a node.
+fn inline_mods(node: Node, src: &str) -> Vec<String> {
+    let mut rev = Vec::new();
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        cur = p;
+        if cur.kind() == "mod_item" {
+            if let Some(n) = cur.child_by_field_name("name") {
+                rev.push(text(n, src).to_owned());
+            }
+        }
+    }
+    rev.reverse();
+    rev
+}
+
+/// The attribute items among the siblings immediately preceding `node`
+/// (comments between attribute and item don't break it): the shared walk
+/// behind `preceding_attributes` and the `cfg(test)` check.
+fn preceding_attr_items(node: Node) -> Vec<Node> {
+    let Some(parent) = node.parent() else {
+        return Vec::new();
+    };
+    let siblings = children_of(parent);
+    let Some(idx) = siblings.iter().position(|&s| s == node) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for sib in siblings[..idx].iter().rev() {
+        match sib.kind() {
+            "attribute_item" => items.push(*sib),
+            "comment" => continue,
+            _ => break,
+        }
+    }
+    items.reverse();
+    items
+}
+
+/// Whether `attr` is `#[cfg(test)]` (any shape mentioning `test`): the
+/// head must be `cfg`, so `#[cfg(feature = "x")]` never matches, and the
+/// token tree must mention `test`.
+fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
+    let mut inner = None;
+    for c in children_of(attr) {
+        if c.kind() == "attribute" {
+            inner = Some(c);
+            break;
+        }
+    }
+    let Some(inner) = inner else {
+        return false;
+    };
+    let mut head_ok = false;
+    let mut test_mentioned = false;
+    for c in children_of(inner) {
+        if !c.is_named() {
+            continue;
+        }
+        if c.kind() == "identifier" && text(c, src) == "cfg" {
+            head_ok = true;
+        } else if c.kind() == "token_tree" && text(c, src).contains("test") {
+            test_mentioned = true;
+        }
+    }
+    head_ok && test_mentioned
+}
+
+/// Whether `node` itself carries `#[cfg(test)]` on its preceding attrs.
+fn has_cfg_test(node: Node, src: &str) -> bool {
+    preceding_attr_items(node)
+        .iter()
+        .any(|a| is_cfg_test_attr(*a, src))
+}
+
+/// Blank strings and comments out of macro token text, length-preserving
+/// (every dropped char becomes a space, newlines stay): match offsets on
+/// the cleaned text are offsets in the original. Lifetimes (`'a`) have no
+/// closing quote, so the char-literal rule never eats them.
+fn blank_strings_and_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let n = bytes.len();
+    let push_spaces = |out: &mut String, k: usize| {
+        for _ in 0..k {
+            out.push(' ');
+        }
+    };
+    while i < n {
+        let b = bytes[i];
+        // Line comment.
+        if b == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            let mut j = i + 2;
+            while j < n && bytes[j] != b'\n' {
+                j += 1;
+            }
+            push_spaces(&mut out, j - i);
+            i = j;
+            continue;
+        }
+        // Block comment, nestable.
+        if b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+            let mut j = i + 2;
+            let mut depth = 1;
+            while j < n && depth > 0 {
+                if bytes[j] == b'/' && j + 1 < n && bytes[j + 1] == b'*' {
+                    depth += 1;
+                    j += 2;
+                } else if bytes[j] == b'*' && j + 1 < n && bytes[j + 1] == b'/' {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            for k in i..j.min(n) {
+                out.push(if bytes[k] == b'\n' { '\n' } else { ' ' });
+            }
+            i = j;
+            continue;
+        }
+        // Raw string r#"..."#, or plain/byte/char literal.
+        let is_raw = b == b'r' && {
+            let mut j = i + 1;
+            while j < n && bytes[j] == b'#' {
+                j += 1;
+            }
+            j < n && bytes[j] == b'"'
+        };
+        if is_raw {
+            let mut hashes = 0;
+            let mut j = i + 1;
+            while j < n && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            j += 1; // the opening quote
+            let closer: Vec<u8> =
+                std::iter::once(b'"').chain(std::iter::repeat(b'#').take(hashes)).collect();
+            let mut k = j;
+            let mut end = n;
+            while k + closer.len() <= n {
+                if &bytes[k..k + closer.len()] == closer.as_slice() {
+                    end = k + closer.len();
+                    break;
+                }
+                k += 1;
+            }
+            for kk in i..end.min(n) {
+                out.push(if bytes[kk] == b'\n' { '\n' } else { ' ' });
+            }
+            i = end;
+            continue;
+        }
+        if b == b'"'
+            || (b == b'\'' && {
+                // A char literal `'x'`/`'\n'`: quote, body, quote within
+                // three bytes. Anything else (a lifetime) is not a literal.
+                let mut j = i + 1;
+                if j < n && bytes[j] == b'\\' {
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+                j < n && bytes[j] == b'\''
+            })
+        {
+            let quote = b;
+            let mut j = i + 1;
+            while j < n {
+                if bytes[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == quote {
+                    j += 1;
+                    break;
+                }
+                if bytes[j] == b'\n' {
+                    break;
+                }
+                j += 1;
+            }
+            for k in i..j.min(n) {
+                out.push(if bytes[k] == b'\n' { '\n' } else { ' ' });
+            }
+            i = j;
+            continue;
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
+/// Qualified `a::b::f(` calls inside one macro invocation's token tree:
+/// `(byte offset in the token text, name, segments)`, in source order.
+/// Only `::`-qualified shapes (turbofish allowed): a bare `f(` inside a
+/// macro is format-string noise more often than a call, and the caller
+/// keeps the name fallback for everything the grammar parses.
+fn macro_call_sites(token_text: &str) -> Vec<(usize, String, Vec<String>)> {
+    let clean = blank_strings_and_comments(token_text);
+    let bytes = clean.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        // An identifier start outside any path context.
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_')
+            || (i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+            j += 1;
+        }
+        let mut segs = vec![clean[i..j].to_owned()];
+        let mut k = j;
+        loop {
+            let mut t = k;
+            while t < bytes.len() && bytes[t].is_ascii_whitespace() {
+                t += 1;
+            }
+            if t + 1 < bytes.len() && bytes[t] == b':' && bytes[t + 1] == b':' {
+                t += 2;
+                while t < bytes.len() && bytes[t].is_ascii_whitespace() {
+                    t += 1;
+                }
+                // Turbofish between `::` and `(`: `foo::<T>(`.
+                if t < bytes.len() && bytes[t] == b'<' {
+                    let mut depth = 0usize;
+                    let mut u = t;
+                    while u < bytes.len() {
+                        if bytes[u] == b'<' {
+                            depth += 1;
+                        } else if bytes[u] == b'>' {
+                            depth -= 1;
+                            if depth == 0 {
+                                u += 1;
+                                break;
+                            }
+                        } else if bytes[u] == b'(' || bytes[u] == b';' {
+                            break;
+                        }
+                        u += 1;
+                    }
+                    if depth != 0 {
+                        break;
+                    }
+                    t = u;
+                    while t < bytes.len() && bytes[t].is_ascii_whitespace() {
+                        t += 1;
+                    }
+                }
+                if t < bytes.len() && (bytes[t].is_ascii_alphabetic() || bytes[t] == b'_') {
+                    let mut u = t;
+                    while u < bytes.len() && (bytes[u].is_ascii_alphanumeric() || bytes[u] == b'_')
+                    {
+                        u += 1;
+                    }
+                    segs.push(clean[t..u].to_owned());
+                    k = u;
+                    continue;
+                }
+            }
+            break;
+        }
+        if segs.len() > 1 {
+            let mut t = k;
+            while t < bytes.len() && bytes[t].is_ascii_whitespace() {
+                t += 1;
+            }
+            // Optional turbofish after the last segment: `foo::bar::<T>(`.
+            if t < bytes.len() && bytes[t] == b':' {
+                let mut u = t;
+                if u + 1 < bytes.len() && bytes[u + 1] == b':' {
+                    u += 2;
+                    while u < bytes.len() && bytes[u].is_ascii_whitespace() {
+                        u += 1;
+                    }
+                    if u < bytes.len() && bytes[u] == b'<' {
+                        let mut depth = 0usize;
+                        let mut v = u;
+                        while v < bytes.len() {
+                            if bytes[v] == b'<' {
+                                depth += 1;
+                            } else if bytes[v] == b'>' {
+                                depth -= 1;
+                                if depth == 0 {
+                                    v += 1;
+                                    break;
+                                }
+                            } else if bytes[v] == b'(' || bytes[v] == b';' {
+                                break;
+                            }
+                            v += 1;
+                        }
+                        if depth == 0 {
+                            t = v;
+                            while t < bytes.len() && bytes[t].is_ascii_whitespace() {
+                                t += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if t < bytes.len() && bytes[t] == b'(' {
+                if let Some(last) = segs.last().cloned() {
+                    out.push((i, last, segs));
+                }
+                i = t + 1;
+                continue;
+            }
+        }
+        i = j.max(i + 1);
+    }
+    out
+}
+
+/// Whether `node` lives in test scope: itself or any enclosing inline
+/// `mod` carries `#[cfg(test)]`, or the file opens with `#![cfg(test)]`.
+fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
+    if has_cfg_test(node, src) {
+        return true;
+    }
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        cur = p;
+        if cur.kind() == "mod_item" && has_cfg_test(cur, src) {
+            return true;
+        }
+        if cur.kind() == "source_file" {
+            break;
+        }
+    }
+    // Whole-file `#![cfg(test)]`: an inner attribute before the first item.
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for c in root.children(&mut cursor) {
+        if !c.is_named() {
+            continue;
+        }
+        if c.kind() == "attribute_item" {
+            if is_cfg_test_attr(c, src) {
+                return true;
+            }
+            continue;
+        }
+        if c.kind() == "comment" {
+            continue;
+        }
+        break;
+    }
+    false
+}
+
 /// Attribute names carried by the `attribute_item` siblings immediately
 /// preceding `node` (comments between attribute and item don't break it).
 fn preceding_attributes(node: Node, src: &str) -> Vec<String> {
@@ -228,9 +904,181 @@ fn preceding_attributes(node: Node, src: &str) -> Vec<String> {
     names
 }
 
-/// Extract one Rust source text into [`FileFacts`]. A text that does not
-/// parse yields empty facts (the Python row's behaviour), never a panic.
-pub fn extract_rust(src: &str) -> Option<FileFacts> {
+/// Named children that carry shape: comments never do (like Python's AST,
+/// which does not see them at all — two functions differing only in a
+/// comment share their skeleton).
+fn code_children(node: Node) -> Vec<Node> {
+    children_of(node)
+        .into_iter()
+        .filter(|c| {
+            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment" | "comment")
+        })
+        .collect()
+}
+
+/// `ts.py:_shape`: nested node types down to a fixed depth. Only kinds —
+/// never text — so identifiers, literals and types are erased and two
+/// functions with the same shape produce the same string. Without the cap
+/// two long different functions share a prefix and the hash stops
+/// discriminating.
+fn shape(node: Node, depth: u8) -> String {
+    if depth >= 3 {
+        return node.kind().to_owned();
+    }
+    let kids = code_children(node);
+    if kids.is_empty() {
+        node.kind().to_owned()
+    } else {
+        format!(
+            "{}({})",
+            node.kind(),
+            kids.iter().map(|c| shape(*c, depth + 1)).collect::<Vec<_>>().join(",")
+        )
+    }
+}
+
+/// Statements of a body-like node: the named children of a `block`, or the
+/// single node itself when the body is one expression (`|x| x + 1`).
+fn unit_statements(body: Node) -> Vec<Node> {
+    if body.kind() == "block" {
+        code_children(body)
+    } else {
+        vec![body]
+    }
+}
+
+/// The skeleton of one function symbol: `|`-joined shapes of its body's
+/// top-level statements (`ts.py:skeleton`). `None` without a body (a trait
+/// declaration, an `extern` signature); `Some("")` for an empty body
+/// (falsy downstream, like the TS join of no pieces).
+fn fn_skeleton(fn_node: Node) -> Option<String> {
+    let body = fn_node.child_by_field_name("body")?;
+    if body.kind() != "block" {
+        return None;
+    }
+    Some(
+        unit_statements(body)
+            .iter()
+            .map(|s| shape(*s, 0))
+            .collect::<Vec<_>>()
+            .join("|"),
+    )
+}
+
+/// Nested-block fingerprints of one function: `(block line, label,
+/// skeleton)`, walk order. Control bodies (`if`/`else`, `match` arms,
+/// `for`, `while`, `loop`) and closure bodies — the units an author could
+/// extract. It descends through everything — Rust nests control inside
+/// expressions (`let y = if c {..} else {..}`) — and prunes only at nested
+/// function items: each `fn` is its own symbol and its blocks come on its
+/// own turn (the `_nested_bodies` rule). `else if` yields the nested `if`
+/// as the `else` body and the walk descends into it for its own units.
+fn fn_blocks(fn_node: Node) -> Vec<(u32, String, String)> {
+    fn push(out: &mut Vec<(u32, String, String)>, node: Node, label: &str, stmts: &[Node]) {
+        let skeleton = stmts.iter().map(|s| shape(*s, 0)).collect::<Vec<_>>().join("|");
+        out.push((line_of(node), label.to_owned(), skeleton));
+    }
+    let mut out = Vec::new();
+    let Some(body) = fn_node.child_by_field_name("body") else {
+        return out;
+    };
+    let mut stack: Vec<Node> = unit_statements(body);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_item" | "function_signature_item" => continue,
+            "if_expression" => {
+                if let Some(c) = n.child_by_field_name("consequence") {
+                    let stmts = unit_statements(c);
+                    push(&mut out, n, "if", &stmts);
+                    stack.extend(stmts);
+                }
+                if let Some(alt) = n.child_by_field_name("alternative") {
+                    // `else_clause` wrapping a block or the nested `if`.
+                    if let Some(inner) = code_children(alt).into_iter().next() {
+                        let stmts = unit_statements(inner);
+                        push(&mut out, n, "else", &stmts);
+                        stack.extend(stmts);
+                    }
+                }
+                // The condition may hide a closure with its own control.
+                if let Some(cond) = n.child_by_field_name("condition") {
+                    stack.extend(code_children(cond));
+                }
+            }
+            "match_expression" => {
+                let walked_body = n.child_by_field_name("body");
+                if let Some(mb) = walked_body {
+                    let arms: Vec<Node> = code_children(mb)
+                        .into_iter()
+                        .filter(|c| c.kind() == "match_arm")
+                        .collect();
+                    for (k, arm) in arms.iter().enumerate() {
+                        if let Some(v) = arm.child_by_field_name("value") {
+                            let stmts = unit_statements(v);
+                            push(&mut out, n, &format!("caso{k}"), &stmts);
+                            stack.extend(stmts);
+                        }
+                    }
+                }
+                // The scrutinee may hide control (`match foo(if c {..})`):
+                // keep walking everything but the arms already covered.
+                stack.extend(
+                    code_children(n)
+                        .into_iter()
+                        .filter(|c| Some(*c) != walked_body),
+                );
+            }
+            "for_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "for", &stmts);
+                    stack.extend(stmts);
+                }
+                stack.extend(
+                    code_children(n)
+                        .into_iter()
+                        .filter(|c| Some(*c) != n.child_by_field_name("body")),
+                );
+            }
+            "while_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "while", &stmts);
+                    stack.extend(stmts);
+                }
+                stack.extend(
+                    code_children(n)
+                        .into_iter()
+                        .filter(|c| Some(*c) != n.child_by_field_name("body")),
+                );
+            }
+            "loop_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "loop", &stmts);
+                    stack.extend(stmts);
+                }
+            }
+            "closure_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "closure", &stmts);
+                    stack.extend(stmts);
+                }
+            }
+            _ => {
+                stack.extend(code_children(n));
+            }
+        }
+    }
+    out
+}
+
+/// Extract one Rust source text into [`FileFacts`], resolving module
+/// paths against the root-relative `rel` (`crates/mi-caja/src/ayuda.rs` →
+/// crate `mi_caja`, file module `[ayuda]`). A text that does not parse
+/// yields empty facts (the Python row's behaviour), never a panic.
+pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     if parser.set_language(&language).is_err() {
@@ -245,10 +1093,39 @@ pub fn extract_rust(src: &str) -> Option<FileFacts> {
     }
     let nodes = walk(root);
 
-    // Inventory, walk order.
+    // Crate + file module for this path (T-RUST-04Q).
+    let own_crate: Option<String> =
+        crate_dir_of_rel(rel).map(|d| d.replace('-', "_"));
+    let mut file_base: Vec<String> = own_crate.clone().into_iter().collect();
+    file_base.extend(file_mods(rel));
+    let mod_decls = declared_child_mods(&nodes, src);
+
+    // The file's `use` map: bound name → written segments (`as`-aware,
+    // group-aware). The `alias` contract below stays exactly what it was.
+    let mut use_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for &n in &nodes {
+        if n.kind() != "use_declaration" {
+            continue;
+        }
+        if let Some(arg) = use_argument(n) {
+            let mut bindings = Vec::new();
+            use_bindings(arg, &[], src, &mut bindings);
+            for (bound, written) in bindings {
+                if !bound.is_empty() && !written.is_empty() {
+                    use_map.insert(bound, written);
+                }
+            }
+        }
+    }
+
+    // Inventory, walk order, with the qualified defining module and the
+    // test scope of each symbol.
     let mut symbols: Vec<SymbolFact> = Vec::new();
     let mut function_nodes: Vec<Node> = Vec::new();
     let mut symbol_nodes: Vec<Node> = Vec::new();
+    let mut symbol_mods: Vec<Vec<String>> = Vec::new();
+    let mut symbol_test: Vec<bool> = Vec::new();
+    let mut same_file: BTreeSet<String> = BTreeSet::new();
     for &n in &nodes {
         let Some(kind) = symbol_kind(n.kind()) else {
             continue;
@@ -260,16 +1137,25 @@ pub fn extract_rust(src: &str) -> Option<FileFacts> {
         if name.is_empty() {
             continue;
         }
+        same_file.insert(name.clone());
         symbol_nodes.push(n);
         if is_function_node(n.kind()) {
             function_nodes.push(n);
         }
+        let mut mods = file_base.clone();
+        mods.extend(inline_mods(n, src));
+        symbol_mods.push(mods);
+        symbol_test.push(in_test_scope(n, src, &tree));
         symbols.push(SymbolFact {
             name,
             kind: kind.to_owned(),
             line: line_of(n),
             end: end_of(n),
+            module: String::new(), // filled below from `symbol_mods`
         });
+    }
+    for (sym, mods) in symbols.iter_mut().zip(symbol_mods.iter()) {
+        sym.module = mods.join("::");
     }
 
     // Lexical scope: one entry per function symbol, even when the set is
@@ -329,32 +1215,135 @@ pub fn extract_rust(src: &str) -> Option<FileFacts> {
         .map(|(line, mark)| BranchMark { line, mark })
         .collect();
 
-    // Reference sites: calls and named-type constructions, walk order.
+    // One site's resolved qualified path: the caller module is the file
+    // base plus the inline `mod`s enclosing the site; a bare name binds
+    // to the same file first, then to the `use` map, else `""`.
+    let resolve_site = |node: Node, segs: Option<Vec<String>>| -> String {
+        let Some(segs) = segs else {
+            return String::new();
+        };
+        let mut caller = file_base.clone();
+        caller.extend(inline_mods(node, src));
+        if segs.len() == 1 {
+            if same_file.contains(&segs[0]) {
+                caller.push(segs[0].clone());
+                return caller.join("::");
+            }
+            if let Some(mapped) = use_map.get(&segs[0]) {
+                let mapped = mapped.clone();
+                return resolve_path(&caller, own_crate.as_deref(), &use_map, &mod_decls, &mapped)
+                    .map(|p| p.join("::"))
+                    .unwrap_or_default();
+            }
+            return String::new();
+        }
+        resolve_path(&caller, own_crate.as_deref(), &use_map, &mod_decls, &segs)
+            .map(|p| p.join("::"))
+            .unwrap_or_default()
+    };
+
+    // Reference sites: calls and named-type constructions (with their
+    // resolved paths), every `use` binding, and qualified calls inside
+    // macro bodies — all in walk order.
     let mut ref_sites: Vec<RefSite> = Vec::new();
     for &n in &nodes {
-        let name = match n.kind() {
-            "call_expression" => n
-                .child_by_field_name("function")
-                .and_then(|f| callee_name(f, src)),
-            "struct_expression" => constructed_type(n, src),
-            _ => None,
-        };
-        if let Some(name) = name {
-            if !name.is_empty() {
-                ref_sites.push(RefSite {
-                    line: line_of(n),
-                    name,
-                    fuerza: 1.0,
-                    lexico: true,
-                });
+        match n.kind() {
+            "call_expression" => {
+                let func = n.child_by_field_name("function");
+                let name = func.and_then(|f| callee_name(f, src));
+                let segs = func.and_then(|f| call_path_segments(f, src));
+                if let Some(name) = name {
+                    if !name.is_empty() {
+                        let path = resolve_site(n, segs);
+                        ref_sites.push(RefSite {
+                            line: line_of(n),
+                            name,
+                            fuerza: 1.0,
+                            lexico: true,
+                            path,
+                        });
+                    }
+                }
             }
+            "struct_expression" => {
+                let name = constructed_type(n, src);
+                let segs = constructed_segments(n, src);
+                if let Some(name) = name {
+                    if !name.is_empty() {
+                        let path = resolve_site(n, segs);
+                        ref_sites.push(RefSite {
+                            line: line_of(n),
+                            name,
+                            fuerza: 1.0,
+                            lexico: true,
+                            path,
+                        });
+                    }
+                }
+            }
+            "use_declaration" => {
+                if let Some(arg) = use_argument(n) {
+                    let mut bindings = Vec::new();
+                    use_bindings(arg, &[], src, &mut bindings);
+                    for (bound, written) in bindings {
+                        if bound.is_empty() {
+                            continue;
+                        }
+                        let path = resolve_site(n, Some(written));
+                        ref_sites.push(RefSite {
+                            line: line_of(n),
+                            name: bound,
+                            fuerza: 1.0,
+                            lexico: true,
+                            path,
+                        });
+                    }
+                }
+            }
+            "macro_invocation" => {
+                let token = children_of(n)
+                    .into_iter()
+                    .find(|c| c.is_named() && c.kind() == "token_tree");
+                if let Some(token) = token {
+                    let token_text = text(token, src);
+                    for (off, name, segs) in macro_call_sites(token_text) {
+                        let upto = &token_text[..off.min(token_text.len())];
+                        let line =
+                            (token.start_position().row + 1) as u32 + upto.matches('\n').count() as u32;
+                        // Macro interiors resolve only when the qualified
+                        // path lands somewhere: no bare-name fallback in
+                        // format-string noise.
+                        let mut caller = file_base.clone();
+                        caller.extend(inline_mods(n, src));
+                        if let Some(p) =
+                            resolve_path(&caller, own_crate.as_deref(), &use_map, &mod_decls, &segs)
+                        {
+                            if p.len() > 1 || same_file.contains(&name) {
+                                ref_sites.push(RefSite {
+                                    line,
+                                    name,
+                                    fuerza: 1.0,
+                                    lexico: true,
+                                    path: p.join("::"),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
-    // Decorators from preceding attributes; only non-empty entries.
+    // Decorators from preceding attributes; only non-empty entries. Test
+    // scope (`#[test]` or `#[cfg(test)]`, own or enclosing) additionally
+    // marks the symbol, so the bridge can treat it as use.
     let mut decorators: Vec<DecoratorEntry> = Vec::new();
-    for (&n, sym) in symbol_nodes.iter().zip(symbols.iter()) {
-        let attrs = preceding_attributes(n, src);
+    for ((&n, sym), test) in symbol_nodes.iter().zip(symbols.iter()).zip(symbol_test.iter()) {
+        let mut attrs = preceding_attributes(n, src);
+        if *test && !attrs.iter().any(|a| a == "test") {
+            attrs.push("test".to_owned());
+        }
         if !attrs.is_empty() {
             decorators.push(DecoratorEntry {
                 line: sym.line,
@@ -365,6 +1354,40 @@ pub fn extract_rust(src: &str) -> Option<FileFacts> {
     }
     decorators.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
 
+    // T-RUST-04S: one skeleton per function symbol (walk order, `None`
+    // without a body) and the nested-block fingerprints (walk order). The
+    // bridge only transports them; the minimum-statements rule is the
+    // consumer's, like `duplicates` over Python/TS.
+    let mut skeletons: Vec<SkeletonEntry> = Vec::new();
+    for &n in &function_nodes {
+        let name = n
+            .child_by_field_name("name")
+            .map(|m| text(m, src).to_owned())
+            .unwrap_or_default();
+        skeletons.push(SkeletonEntry {
+            line: line_of(n),
+            name,
+            skeleton: fn_skeleton(n),
+        });
+    }
+    let mut blocks: Vec<BlockEntry> = Vec::new();
+    for &n in &function_nodes {
+        let name = n
+            .child_by_field_name("name")
+            .map(|m| text(m, src).to_owned())
+            .unwrap_or_default();
+        let line = line_of(n);
+        for (start, label, skeleton) in fn_blocks(n) {
+            blocks.push(BlockEntry {
+                line,
+                name: name.clone(),
+                label,
+                start,
+                skeleton,
+            });
+        }
+    }
+
     Some(FileFacts {
         symbols,
         locales,
@@ -372,5 +1395,15 @@ pub fn extract_rust(src: &str) -> Option<FileFacts> {
         branches,
         ref_sites,
         decorators,
+        skeletons,
+        blocks,
     })
+}
+
+/// Extract one Rust source text into [`FileFacts`] without a path: the
+/// crate is unknown and every module is file-relative. A text that does
+/// not parse yields empty facts (the Python row's behaviour), never a
+/// panic.
+pub fn extract_rust(src: &str) -> Option<FileFacts> {
+    extract_rust_for_path("", src)
 }

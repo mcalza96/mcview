@@ -30,3 +30,8 @@ mcp_server = "mcp_server.py"
 
 [exclude]
 dirs = ["crates"]
+# El oráculo no se analiza a sí mismo ni duplica el inventario: los
+# generadores (`selfcheck/oracle/*.py`, antes en `crates/`, ya excluido)
+# y el snapshot congelado (`selfcheck/oracle/corpus/`, T-RUST-03C) quedan
+# fuera del árbol vivo.
+patterns = ["^selfcheck/oracle/"]

@@ -98,21 +98,14 @@
       },
       {
         "evidence": [
-          "extraction/bootstrap.py:302 _detect_py → views/seams.py:272 search",
+          "extraction/bootstrap.py:158 _detect_py → views/seams.py:272 search",
           "extraction/config.py:147 excluded → views/seams.py:272 search",
           "extraction/core.py:482 _build → views/heatmap.py:110 by_file"
         ],
         "from": "Extracción",
-        "refs": 44,
+        "refs": 41,
         "to": "Vistas",
         "unambiguous": 11
-      },
-      {
-        "evidence": [],
-        "from": "Extracción",
-        "refs": 29,
-        "to": "mcp_server.py",
-        "unambiguous": 0
       },
       {
         "evidence": [
@@ -124,6 +117,13 @@
         "refs": 28,
         "to": "Vistas",
         "unambiguous": 13
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 26,
+        "to": "mcp_server.py",
+        "unambiguous": 0
       },
       {
         "evidence": [
@@ -201,13 +201,6 @@
       },
       {
         "evidence": [],
-        "from": "Extracción",
-        "refs": 10,
-        "to": "Grafo",
-        "unambiguous": 0
-      },
-      {
-        "evidence": [],
         "from": "Render",
         "refs": 10,
         "to": "mcp_server.py",
@@ -225,13 +218,6 @@
         "unambiguous": 4
       },
       {
-        "evidence": [],
-        "from": "Extracción",
-        "refs": 8,
-        "to": "Render",
-        "unambiguous": 0
-      },
-      {
         "evidence": [
           "mcview.py:87 main → extraction/config.py:174 discover",
           "mcview.py:87 main → extraction/factory.py:16 make_project"
@@ -243,9 +229,23 @@
       },
       {
         "evidence": [],
+        "from": "Extracción",
+        "refs": 7,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
         "from": "Render",
         "refs": 7,
         "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Render",
         "unambiguous": 0
       },
       {
@@ -427,11 +427,11 @@
         "levels": {
           "ALIVE_BY_NESTING": 29,
           "ALIVE_PRODUCT": 26,
-          "ALIVE_PRODUCT_WEAK": 42
+          "ALIVE_PRODUCT_WEAK": 37
         },
-        "mass_pct": 16.42,
+        "mass_pct": 16.41,
         "responsibility": null,
-        "symbols": 97
+        "symbols": 92
       },
       {
         "area": "core",
@@ -553,9 +553,9 @@
   },
   "door_candidates": {
     "candidates": [],
-    "question": "There are no route or handler roots to propose: all 74 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow."
+    "question": "There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow."
   },
-  "report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 0 doors · 0 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  ⚠ NO DOORS: this project declares no `[surfaces]`, so the diagram cannot show where a user enters. That is a declaration, not a measurement — `mcview --init` proposes the candidates commented out; naming and grouping them is the part only a person can do.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  49.99%     0   — to be named  [folder]\n  Extracción             97  16.42%    34   — to be named\n  Vistas                139  11.41%     3   — to be named\n  mcview.py               4   9.32%     0   — to be named  [folder]\n  gate.py                 2   5.90%     0   — to be named  [folder]\n  Grafo                  40   4.24%     3   — to be named\n  Render                 31   2.72%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 122 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      44 · 11\n  Extracción               → mcp_server.py               29 · 0\n  mcp_server.py            → Vistas                      28 · 13\n  Grafo                    → Extracción                  22 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n",
+  "report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 0 doors · 0 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  ⚠ NO DOORS: this project declares no `[surfaces]`, so the diagram cannot show where a user enters. That is a declaration, not a measurement — `mcview --init` proposes the candidates commented out; naming and grouping them is the part only a person can do.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  49.99%     0   — to be named  [folder]\n  Extracción             92  16.41%    34   — to be named\n  Vistas                139  11.41%     3   — to be named\n  mcview.py               4   9.32%     0   — to be named  [folder]\n  gate.py                 2   5.90%     0   — to be named  [folder]\n  Grafo                  40   4.24%     3   — to be named\n  Render                 31   2.72%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 122 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      41 · 11\n  mcp_server.py            → Vistas                      28 · 13\n  Extracción               → mcp_server.py               26 · 0\n  Grafo                    → Extracción                  22 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n",
   "with_obs": {
     "caveats": {
       "cuts": "where the graph provably stops. A diagram must show the cut, not bridge it: on the other side something chooses by name, and no static edge crosses that.",
@@ -611,21 +611,14 @@
       },
       {
         "evidence": [
-          "extraction/bootstrap.py:302 _detect_py → views/seams.py:272 search",
+          "extraction/bootstrap.py:158 _detect_py → views/seams.py:272 search",
           "extraction/config.py:147 excluded → views/seams.py:272 search",
           "extraction/core.py:482 _build → views/heatmap.py:110 by_file"
         ],
         "from": "Extracción",
-        "refs": 44,
+        "refs": 41,
         "to": "Vistas",
         "unambiguous": 11
-      },
-      {
-        "evidence": [],
-        "from": "Extracción",
-        "refs": 29,
-        "to": "mcp_server.py",
-        "unambiguous": 0
       },
       {
         "evidence": [
@@ -637,6 +630,13 @@
         "refs": 28,
         "to": "Vistas",
         "unambiguous": 13
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 26,
+        "to": "mcp_server.py",
+        "unambiguous": 0
       },
       {
         "evidence": [
@@ -714,13 +714,6 @@
       },
       {
         "evidence": [],
-        "from": "Extracción",
-        "refs": 10,
-        "to": "Grafo",
-        "unambiguous": 0
-      },
-      {
-        "evidence": [],
         "from": "Render",
         "refs": 10,
         "to": "mcp_server.py",
@@ -738,13 +731,6 @@
         "unambiguous": 4
       },
       {
-        "evidence": [],
-        "from": "Extracción",
-        "refs": 8,
-        "to": "Render",
-        "unambiguous": 0
-      },
-      {
         "evidence": [
           "mcview.py:87 main → extraction/config.py:174 discover",
           "mcview.py:87 main → extraction/factory.py:16 make_project"
@@ -756,9 +742,23 @@
       },
       {
         "evidence": [],
+        "from": "Extracción",
+        "refs": 7,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
         "from": "Render",
         "refs": 7,
         "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Render",
         "unambiguous": 0
       },
       {
@@ -941,12 +941,12 @@
         "levels": {
           "ALIVE_BY_NESTING": 29,
           "ALIVE_PRODUCT": 26,
-          "ALIVE_PRODUCT_WEAK": 42
+          "ALIVE_PRODUCT_WEAK": 37
         },
-        "mass_pct": 16.42,
+        "mass_pct": 16.41,
         "responsibility": null,
         "seen_running": 0,
-        "symbols": 97
+        "symbols": 92
       },
       {
         "area": "core",
@@ -1180,21 +1180,14 @@
       },
       {
         "evidence": [
-          "extraction/bootstrap.py:302 _detect_py → views/seams.py:272 search",
+          "extraction/bootstrap.py:158 _detect_py → views/seams.py:272 search",
           "extraction/config.py:147 excluded → views/seams.py:272 search",
           "extraction/core.py:482 _build → views/heatmap.py:110 by_file"
         ],
         "from": "Extracción",
-        "refs": 44,
+        "refs": 41,
         "to": "Vistas",
         "unambiguous": 11
-      },
-      {
-        "evidence": [],
-        "from": "Extracción",
-        "refs": 29,
-        "to": "mcp_server.py",
-        "unambiguous": 0
       },
       {
         "evidence": [
@@ -1206,6 +1199,13 @@
         "refs": 28,
         "to": "Vistas",
         "unambiguous": 13
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 26,
+        "to": "mcp_server.py",
+        "unambiguous": 0
       },
       {
         "evidence": [
@@ -1283,13 +1283,6 @@
       },
       {
         "evidence": [],
-        "from": "Extracción",
-        "refs": 10,
-        "to": "Grafo",
-        "unambiguous": 0
-      },
-      {
-        "evidence": [],
         "from": "Render",
         "refs": 10,
         "to": "mcp_server.py",
@@ -1307,13 +1300,6 @@
         "unambiguous": 4
       },
       {
-        "evidence": [],
-        "from": "Extracción",
-        "refs": 8,
-        "to": "Render",
-        "unambiguous": 0
-      },
-      {
         "evidence": [
           "mcview.py:87 main → extraction/config.py:174 discover",
           "mcview.py:87 main → extraction/factory.py:16 make_project"
@@ -1325,9 +1311,23 @@
       },
       {
         "evidence": [],
+        "from": "Extracción",
+        "refs": 7,
+        "to": "Grafo",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
         "from": "Render",
         "refs": 7,
         "to": "Extracción",
+        "unambiguous": 0
+      },
+      {
+        "evidence": [],
+        "from": "Extracción",
+        "refs": 5,
+        "to": "Render",
         "unambiguous": 0
       },
       {
@@ -1509,11 +1509,11 @@
         "levels": {
           "ALIVE_BY_NESTING": 29,
           "ALIVE_PRODUCT": 26,
-          "ALIVE_PRODUCT_WEAK": 42
+          "ALIVE_PRODUCT_WEAK": 37
         },
-        "mass_pct": 16.42,
+        "mass_pct": 16.41,
         "responsibility": null,
-        "symbols": 97
+        "symbols": 92
       },
       {
         "area": "core",
@@ -1708,5 +1708,5 @@
       ]
     }
   },
-  "with_surface_report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 2 doors · 3 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  49.99%     0   — to be named  [folder]\n  Extracción             97  16.42%    34   — to be named\n  Vistas                139  11.41%     3   — to be named\n  mcview.py               4   9.32%     0   — to be named  [folder]\n  gate.py                 2   5.90%     0   — to be named  [folder]\n  Grafo                  40   4.24%     3   — to be named\n  Render                 31   2.72%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 122 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      44 · 11\n  Extracción               → mcp_server.py               29 · 0\n  mcp_server.py            → Vistas                      28 · 13\n  Grafo                    → Extracción                  22 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  DOORS\n  cli                      → gate.py, mcp_server.py\n  web                      → mcview.py\n\n  CUTS — the graph stops here; do not draw an arrow across\n  dispatch: mcview.py:main\n  seam: exports_tool\n  seam: touches_table\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n"
+  "with_surface_report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 2 doors · 3 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  49.99%     0   — to be named  [folder]\n  Extracción             92  16.41%    34   — to be named\n  Vistas                139  11.41%     3   — to be named\n  mcview.py               4   9.32%     0   — to be named  [folder]\n  gate.py                 2   5.90%     0   — to be named  [folder]\n  Grafo                  40   4.24%     3   — to be named\n  Render                 31   2.72%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 122 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      41 · 11\n  mcp_server.py            → Vistas                      28 · 13\n  Extracción               → mcp_server.py               26 · 0\n  Grafo                    → Extracción                  22 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  DOORS\n  cli                      → gate.py, mcp_server.py\n  web                      → mcview.py\n\n  CUTS — the graph stops here; do not draw an arrow across\n  dispatch: mcview.py:main\n  seam: exports_tool\n  seam: touches_table\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n"
 }

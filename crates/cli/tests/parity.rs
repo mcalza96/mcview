@@ -49,6 +49,31 @@ fn run(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
+fn run_stdin(dir: &std::path::Path, args: &[&str], input: &str) -> (i32, String, String) {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("mcview binary runs");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(input.as_bytes())
+        .expect("stdin written");
+    let out = child.wait_with_output().expect("mcview binary finishes");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 #[test]
 fn missing_config_reports_literal_and_code_1() {
     let dir = fixture("nocfg");
@@ -396,4 +421,89 @@ fn seams_undeclared_branch_is_literal() {
         "\n  mini: no `[seams]` in the .toml — nothing declared to detect.\n\
          \u{20} It is optional: without it the rest of the tool works the same.\n\n"
     );
+}
+
+fn write_dead_tree(dir: &std::path::Path) {
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(
+        dir.join("sub/a.py"),
+        "def vivo():\n    return 1\n\ndef muerto():\n    return 2\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b.py"),
+        "from sub.a import vivo\nx = vivo()\n# muerto en comentario\n\
+         s = \"muerto en string\"\nclass C:\n    muerto: int = 3\n",
+    )
+    .unwrap();
+    fs::write(dir.join("nota.md"), "muerto en doc\nvivo tambien\n").unwrap();
+    fs::write(
+        dir.join("dyn.py"),
+        "import importlib\nimportlib.import_module(\"muerto\")\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn check_dead_symbols_json_matches_the_python_contract() {
+    let dir = fixture("checkdead");
+    write_dead_tree(&dir);
+    let root = dir.to_string_lossy().into_owned();
+    let (code, out, err) = run(
+        &dir,
+        &[
+            "--check-dead",
+            "--root",
+            &root,
+            "--symbols",
+            "vivo,muerto",
+            "--json",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+    let rows = v["symbols"].as_array().expect("symbols array");
+    assert_eq!(rows.len(), 2, "{out}");
+    let vivo = &rows[0];
+    assert_eq!(vivo["name"], "vivo", "{out}");
+    assert_eq!(vivo["codigo_externo"], 2, "{out}");
+    assert_eq!(vivo["doc"], 1, "{out}");
+    assert_eq!(vivo["verdict"], "ALIVE — real reference", "{out}");
+    let muerto = &rows[1];
+    assert_eq!(muerto["name"], "muerto", "{out}");
+    assert_eq!(muerto["codigo_externo"], 0, "{out}");
+    assert_eq!(muerto["string"], 2, "{out}");
+    assert_eq!(muerto["doc"], 1, "{out}");
+    assert_eq!(muerto["homonimo"], 1, "{out}");
+    assert_eq!(muerto["comentario"], 1, "{out}");
+    assert_eq!(muerto["verdict"], "REVIEW — only in strings", "{out}");
+    assert_eq!(v["importacion_dinamica"].as_array().unwrap().len(), 1, "{out}");
+}
+
+#[test]
+fn check_dead_json_stdin_excludes_the_own_file() {
+    let dir = fixture("checkdeadstdin");
+    write_dead_tree(&dir);
+    fs::write(dir.join("c.py"), "y = muerto()\n").unwrap();
+    let root = dir.to_string_lossy().into_owned();
+    let input = "[{\"name\":\"muerto\",\"loc\":\"sub/a.py:5\"}]";
+    let (code, out, err) = run_stdin(
+        &dir,
+        &["--check-dead", "--root", &root, "--json-stdin", "--json"],
+        input,
+    );
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+    // b.py has no code use of muerto (comment/string/homonym only); c.py does.
+    assert_eq!(v["symbols"][0]["codigo_externo"], 1, "{out}");
+    assert_eq!(v["symbols"][0]["loc"], "sub/a.py:5", "{out}");
+}
+
+#[test]
+fn check_dead_without_candidates_exits_1() {
+    let dir = fixture("checkdeadempty");
+    let root = dir.to_string_lossy().into_owned();
+    let (code, _out, err) = run(&dir, &["--check-dead", "--root", &root]);
+    assert_eq!(code, 1);
+    assert_eq!(err, "faltan --symbols o --json-stdin\n");
 }

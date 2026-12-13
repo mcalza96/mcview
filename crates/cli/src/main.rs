@@ -20,9 +20,11 @@
 //! `▸`/`--to`/`--html`), atlas (`--atlas`/`--workshop`/`--from`),
 //! servicios (`--services`/`--no-consumer`/`--bridges`/`--reach`) y
 //! `--walkthrough`/`--png`. Solo quedan fuera `--init`/`--force`
-//! (T-RUST-07D).
-//! el servidor MCP por stdio de `src/mcp.rs`, con la misma paridad de
-//! protocolo que `mcp_server.py` medida por `tests/mcp_parity.py`.
+//! (T-RUST-07D). T-RUST-14A suma `--check-dead --root` (verificación de
+//! candidatos a muerte en una pasada, puerto del `check_dead.py` de la
+//! skill `mcview-repo`).
+//! el servidor MCP por stdio de `src/mcp.rs` (paridad de protocolo fijada
+//! por los tests Rust de `crates/cli/tests/mcp.rs`).
 //!
 //! Reglas de la biblioteca (M-171): la lógica vive en los crates; aquí solo
 //! parseo de flags, discovery, E/S y los `print_rows` de presentación que el
@@ -32,6 +34,7 @@
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
 
+mod check_dead;
 mod init;
 mod mcp;
 
@@ -137,9 +140,15 @@ struct Args {
     bridges: bool,
     reach: bool,
     cross: bool,
+    // T-RUST-14A: `--check-dead` (port of the skill's `check_dead.py`).
+    check_dead: bool,
+    check_root: Option<String>,
+    check_symbols: Option<String>,
+    json_stdin: bool,
+    check_git: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -243,6 +252,11 @@ fn parse_args() -> Args {
             "--bridges" => a.bridges = true,
             "--reach" => a.reach = true,
             "--cross" => a.cross = true,
+            "--check-dead" => a.check_dead = true,
+            "--root" => a.check_root = Some(next_value("--root")),
+            "--symbols" => a.check_symbols = Some(next_value("--symbols")),
+            "--json-stdin" => a.json_stdin = true,
+            "--git" => a.check_git = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -1148,6 +1162,22 @@ fn main() {
     // for the repo that does not have a config yet.
     if args.init {
         std::process::exit(init::run(args.json, args.force));
+    }
+
+    // --check-dead runs before config discovery: it verifies candidates
+    // over an explicit --root tree (its stdin may be another repo's
+    // --status JSON), so no config of its own applies.
+    if args.check_dead {
+        let Some(root) = args.check_root else {
+            usage_error("--check-dead needs --root");
+        };
+        std::process::exit(check_dead::run(
+            root,
+            args.check_symbols,
+            args.json_stdin,
+            args.check_git,
+            args.json,
+        ));
     }
 
     let cfg_path = resolve_config(&args);

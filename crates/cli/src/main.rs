@@ -5,7 +5,9 @@
 //! `--to` da el literal y `▸` no resuelve), `--blueprint`, `--seams` y
 //! `--orient` sin twins (paridad contra `python3 mcview.py --orient X
 //! --no-twins`). Más `--json` transversal y los modificadores `--depth`,
-//! `--all`, `--runtime`, `--mermaid` (secuencia).
+//! `--all`, `--runtime`, `--mermaid` (secuencia). Además `--mcp` (T-RUST-08):
+//! el servidor MCP por stdio de `src/mcp.rs`, con la misma paridad de
+//! protocolo que `mcp_server.py` medida por `tests/mcp_parity.py`.
 //!
 //! Reglas de la biblioteca (M-171): la lógica vive en los crates; aquí solo
 //! parseo de flags, discovery, E/S y los `print_rows` de presentación que el
@@ -14,6 +16,8 @@
 //! sin rutas propias del CLI dentro de los crates, sin Python en el camino.
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
+
+mod mcp;
 
 use mcview_extract::extract_for_path;
 use mcview_facts::{discover, Config as FactsConfig, FileFacts};
@@ -85,6 +89,7 @@ struct Args {
     blueprint: bool,
     seams: bool,
     no_duplicates: bool,
+    mcp: bool,
 }
 
 fn usage_error(msg: &str) -> ! {
@@ -138,6 +143,7 @@ fn parse_args() -> Args {
             }
             "--blueprint" => a.blueprint = true,
             "--seams" => a.seams = true,
+            "--mcp" => a.mcp = true,
             "--no-duplicates" => a.no_duplicates = true,
             "-h" | "--help" => {
                 println!(
@@ -752,6 +758,12 @@ fn print_orient_error(error: &str, modules: &[String], coincidencias: &[String])
 fn main() {
     let t0 = Instant::now();
     let args = parse_args();
+
+    // --mcp runs before everything, like `mcview.py --mcp`: the server
+    // resolves its own config per call.
+    if args.mcp {
+        std::process::exit(mcp::serve());
+    }
 
     let cfg_path = resolve_config(&args);
     let which = if let Some(p) = &args.project {

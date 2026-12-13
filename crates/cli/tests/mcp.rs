@@ -1,0 +1,251 @@
+//! Regression locks for the MCP stdio server (`mcview --mcp`, T-RUST-08).
+//!
+//! Each test drives the built binary over stdio with real JSON-RPC lines
+//! and asserts on the parsed RESULT (exact shapes/messages), including the
+//! cache behaviour of a long-lived server: editing `mcview.toml` must be
+//! picked up by the next call (mtime invalidation, as in `mcp_server.py`).
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+
+fn bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
+}
+
+struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<std::process::ChildStdout>,
+}
+
+impl Server {
+    fn start(cwd: &Path) -> Server {
+        let mut child = Command::new(bin())
+            .arg("--mcp")
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("mcview --mcp runs");
+        let stdin = child.stdin.take().expect("stdin piped");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout piped"));
+        Server {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    fn send(&mut self, line: &str) -> serde_json::Value {
+        writeln!(self.stdin, "{line}").expect("write to server");
+        self.stdin.flush().expect("flush to server");
+        let mut buf = String::new();
+        let n = self.stdout.read_line(&mut buf).expect("read from server");
+        assert!(n > 0, "server closed stdout");
+        serde_json::from_str(&buf).expect("server speaks JSON lines")
+    }
+
+    fn call(&mut self, id: u32, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        });
+        let resp = self.send(&req.to_string());
+        payload(&resp)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The parsed payload inside a `tools/call` result text.
+fn payload(resp: &serde_json::Value) -> serde_json::Value {
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("result text");
+    serde_json::from_str(text).expect("payload is JSON")
+}
+
+fn fixture(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-mcp-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("main.py"),
+        "def main():\n    helper()\n\ndef helper():\n    return 1\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn initialize_and_tools_list_match_the_python_contract() {
+    let dir = fixture("init");
+    let mut srv = Server::start(&dir);
+    let init = srv.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(init["result"]["serverInfo"]["name"], "mcview");
+    assert_eq!(init["result"]["serverInfo"]["version"], "1.0.0");
+    assert_eq!(
+        init["result"]["capabilities"]["tools"],
+        serde_json::json!({})
+    );
+    let instructions = init["result"]["instructions"]
+        .as_str()
+        .expect("instructions");
+    assert!(instructions.starts_with("# mcview — structural understanding"));
+
+    let list = srv.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+    let tools = list["result"]["tools"].as_array().expect("tools array");
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "mcview_orient",
+            "mcview_process",
+            "mcview_route",
+            "mcview_exists",
+            "mcview_blueprint",
+            "mcview_map",
+            "mcview_status",
+            "mcview_locks",
+            "mcview_seams",
+            "mcview_diff",
+            "mcview_init",
+        ]
+    );
+    let orient = &tools[0];
+    assert_eq!(
+        orient["inputSchema"]["required"],
+        serde_json::json!(["target"])
+    );
+    assert!(orient["description"]
+        .as_str()
+        .unwrap()
+        .contains("PRIMARY TOOL"));
+}
+
+#[test]
+fn unknown_method_and_unknown_tool_errors() {
+    let dir = fixture("errors");
+    let mut srv = Server::start(&dir);
+    let resp = srv.send(r#"{"jsonrpc":"2.0","id":7,"method":"bogus/method"}"#);
+    assert_eq!(resp["error"]["code"], -32601);
+    assert_eq!(resp["error"]["message"], "method not found: bogus/method");
+
+    let p = srv.call(8, "nope", serde_json::json!({}));
+    assert_eq!(p["error"], "unknown tool: nope");
+    assert!(
+        p.get("_seconds").is_some(),
+        "timing field present like Python"
+    );
+}
+
+#[test]
+fn missing_target_is_an_iserror_keyerror() {
+    let dir = fixture("keyerr");
+    let mut srv = Server::start(&dir);
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "mcview_orient", "arguments": {}},
+    });
+    let resp = srv.send(&req.to_string());
+    assert_eq!(resp["result"]["isError"], true);
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("KeyError: 'target'"),
+        "first line is the Python KeyError, fue: {text:?}"
+    );
+}
+
+#[test]
+fn map_and_status_payloads_on_fixture() {
+    let dir = fixture("payloads");
+    let mut srv = Server::start(&dir);
+    let map = srv.call(1, "mcview_map", serde_json::json!({}));
+    assert_eq!(map["project"], "mini");
+    assert_eq!(
+        map["caveat"]
+            .as_str()
+            .unwrap()
+            .contains("STRUCTURAL CENTRALITY"),
+        true
+    );
+    assert_eq!(map["files"][0]["file"], "app/main.py");
+    assert!(
+        map["files"][0].get("mass").is_none(),
+        "mass stripped like Python"
+    );
+
+    let status = srv.call(2, "mcview_status", serde_json::json!({}));
+    assert_eq!(status["project"], "mini");
+    assert_eq!(status["symbols"], 2);
+    assert_eq!(status["levels"]["ALIVE_PRODUCT"], 2);
+    assert_eq!(status["levels"]["DEAD_CANDIDATE"], 0);
+}
+
+#[test]
+fn toml_edit_invalidates_the_cached_project() {
+    let dir = fixture("cache");
+    let mut srv = Server::start(&dir);
+    let before = srv.call(1, "mcview_status", serde_json::json!({}));
+    assert_eq!(before["project"], "mini");
+
+    let toml = dir.join("mcview.toml");
+    let text = fs::read_to_string(&toml).unwrap().replace("mini", "mini2");
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fs::write(&toml, text).unwrap();
+
+    let after = srv.call(2, "mcview_status", serde_json::json!({}));
+    assert_eq!(
+        after["project"], "mini2",
+        "el servidor vivo ve el toml editado (invalidación por mtime)"
+    );
+}
+
+#[test]
+fn missing_config_payload_carries_next_step() {
+    let dir = std::env::temp_dir().join(format!("mcview-mcp-nocfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut srv = Server::start(&dir);
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "mcview_map", "arguments": {}},
+    });
+    let resp = srv.send(&req.to_string());
+    let p = payload(&resp);
+    let cwd = fs::canonicalize(&dir)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        p["error"],
+        format!(
+            "No mcview.toml found walking up from {cwd}. Declaring the roots is \
+             mandatory — without them reachability declares the whole project \
+             dead. Call `mcview_init` to derive a starter config from what this \
+             project already declares, then read what it wrote before believing \
+             any number."
+        )
+    );
+    assert_eq!(p["next"], "mcview_init");
+    assert!(
+        p.get("_seconds").is_none(),
+        "sin _seconds, como el _Missing de Python"
+    );
+}

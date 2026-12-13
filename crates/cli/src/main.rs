@@ -22,6 +22,7 @@
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
 
+mod init;
 mod mcp;
 
 use mcview_facts::{discover, Config as FactsConfig};
@@ -96,9 +97,11 @@ struct Args {
     exists: Option<String>,
     flow: bool,
     html: bool,
+    init: bool,
+    force: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--map] [--orient TARGET [--flow [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--mermaid [sequence|map]] [--to TARGET]] [--blueprint] [--seams] [--runtime] [--exists FILE]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--map] [--orient TARGET [--flow [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--mermaid [sequence|map]] [--to TARGET]] [--blueprint] [--seams] [--runtime] [--exists FILE] [--init [--force]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -156,6 +159,8 @@ fn parse_args() -> Args {
             "--exists" => a.exists = Some(next_value("--exists")),
             "--flow" => a.flow = true,
             "--html" => a.html = true,
+            "--init" => a.init = true,
+            "--force" => a.force = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -706,6 +711,12 @@ fn main() {
     // resolves its own config per call.
     if args.mcp {
         std::process::exit(mcp::serve());
+    }
+
+    // --init runs before config discovery, like `mcview.py --init`: it exists
+    // for the repo that does not have a config yet.
+    if args.init {
+        std::process::exit(init::run(args.json, args.force));
     }
 
     let cfg_path = resolve_config(&args);

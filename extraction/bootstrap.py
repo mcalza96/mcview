@@ -270,30 +270,126 @@ def _bin_targets(manifest: str) -> list[tuple[str, str | None]]:
     return out
 
 
+def _path_dep_dirs(root: str, manifest: str, crate_dir: str) -> list[str]:
+    """Repo-relative dirs this crate references via `path` dependencies.
+
+    Any TOML table with a `path` key pointing at a directory counts: normal,
+    dev and build deps (and target-specific ones) all make the target an
+    internal crate. `[bin]`/`[lib]` `path`s point at files, never dirs, so
+    the `isdir` filter drops them without special cases. Fail-open, like
+    every other manifest read here.
+    """
+    try:
+        with open(os.path.join(root, manifest), "rb") as fh:
+            d = tomllib.load(fh)
+    except (OSError, ValueError):
+        return []
+    out: list[str] = []
+
+    def visit(node) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == "path" and isinstance(v, str):
+                    rel = os.path.normpath(os.path.join(crate_dir, v))
+                    if os.path.isdir(os.path.join(root, rel)):
+                        out.append(rel)
+                else:
+                    visit(v)
+        elif isinstance(node, list):
+            for v in node:
+                visit(v)
+
+    visit(d)
+    return out
+
+
 def _detect_rs(root: str, out: dict) -> None:
-    """Bins of a Rust workspace: each member crate's `[[bin]]` (declared path)
-    or `src/main.rs` when it exists. The `tests/` dirs ride along from the
-    generic pass, which already collects them — so the proposal is bins plus
-    tests, and never `['./']` while there is at least one bin.
+    """Real entry points of a Rust workspace (T2): each member crate's
+    `[[bin]]` (declared path), `src/main.rs` and `src/bin/*.rs`, plus the
+    `tests/` dirs from the generic pass and each crate's `examples/` and
+    `benches/` dirs. `product_dirs` is binary mains only.
+
+    A `pub` item of an internal lib is not a root: it is reached from the
+    binaries (path-dependency closure from the crates with bins). Only a
+    library crate nothing reaches — a published lib without binaries — falls
+    back to its `src/lib.rs`.
     """
     crates = _rust_crates(root)
+    manifests = {m: ("Cargo.toml" if not m else m + "/Cargo.toml") for m in crates}
+
     bins: list[tuple[str, str]] = []
+    seen_bins: set[str] = set()
+    crate_has_bin: set[str] = set()
+
+    def add_bin(crate: str, rel: str, why: str) -> None:
+        if rel not in seen_bins:
+            seen_bins.add(rel)
+            bins.append((rel, why))
+        crate_has_bin.add(crate)
+
     for m in crates:
-        manifest = "Cargo.toml" if not m else m + "/Cargo.toml"
-        hit = False
+        manifest = manifests[m]
         for name, path in _bin_targets(os.path.join(root, manifest)):
             if not path:
                 continue
             rel = os.path.normpath(os.path.join(m, path))
             if os.path.isfile(os.path.join(root, rel)):
-                bins.append((rel, f"[[bin]] {name} in {manifest}"))
-                hit = True
-        if hit:
-            continue
+                add_bin(m, rel, f"[[bin]] {name} in {manifest}")
         main_rs = os.path.normpath(os.path.join(m, "src", "main.rs"))
         if os.path.isfile(os.path.join(root, main_rs)):
-            bins.append((main_rs, f"src/main.rs in {manifest}"))
+            add_bin(m, main_rs, f"src/main.rs in {manifest}")
+        bin_dir = os.path.join(root, m, "src", "bin")
+        if os.path.isdir(bin_dir):
+            for f in sorted(os.listdir(bin_dir)):
+                if not f.endswith(".rs"):
+                    continue
+                rel = os.path.normpath(os.path.join(m, "src", "bin", f))
+                if os.path.isfile(os.path.join(root, rel)):
+                    add_bin(m, rel, f"src/bin/{f} in {manifest}")
+
+    # Internal vs published lib: path-dependency closure from the bin crates.
+    def owner(rel: str) -> str | None:
+        """Deepest member crate containing `rel` (repo-relative)."""
+        best: str | None = None
+        for m in crates:
+            if rel == m or (m and rel.startswith(m + os.sep)):
+                if best is None or len(m) > len(best):
+                    best = m
+        return best
+
+    edges: dict[str, set[str]] = {m: set() for m in crates}
+    for m in crates:
+        for dep in _path_dep_dirs(root, manifests[m], m):
+            o = owner(dep)
+            if o is not None and o != m:
+                edges[m].add(o)
+    reached: set[str] = set(crate_has_bin)
+    stack = list(crate_has_bin)
+    while stack:
+        a = stack.pop()
+        for b in edges[a]:
+            if b not in reached:
+                reached.add(b)
+                stack.append(b)
+
+    libs: list[tuple[str, str]] = []
+    for m in sorted(crates):
+        if m in reached:
+            continue
+        lib_rs = os.path.normpath(os.path.join(m, "src", "lib.rs"))
+        if os.path.isfile(os.path.join(root, lib_rs)):
+            libs.append((lib_rs, f"src/lib.rs in {manifests[m]} (no bins reach it)"))
+
+    extra: list[tuple[str, str]] = []
+    for m in crates:
+        for d in ("examples", "benches"):
+            rel = os.path.normpath(os.path.join(m, d))
+            if os.path.isdir(os.path.join(root, rel)):
+                extra.append((rel + "/", f"{d}/ in {manifests[m]}"))
+
     out["rust_bins"] = bins
+    out["rust_libs"] = libs
+    out["rust_extra_dirs"] = extra
     out["notes"].append(
         f"Cargo workspace: {len(crates)} crate(s), {len(bins)} bin(s), "
         f"{out['n_rs']} .rs files")
@@ -528,8 +624,16 @@ def render(root: str, findings: dict) -> str:
 
     if findings.get("rust_bins"):
         L.append("# Rust binaries that start a process: each workspace member's [[bin]]")
-        L.append("# (declared path) or src/main.rs. Files, not directories — the same rule.")
+        L.append("# (declared path), src/main.rs or src/bin/*.rs. Files, not directories — the same rule.")
         for rel, why in findings["rust_bins"]:
+            L.append(f"#   {in_config(rel)} — {why}")
+        wrote_real_root = True
+
+    if findings.get("rust_libs"):
+        L.append("# A library crate no binary reaches: its `src/lib.rs` is the entrance")
+        L.append("# (a published lib without binaries — an internal lib is reached from")
+        L.append("# the bins and needs no root).")
+        for rel, why in findings["rust_libs"]:
             L.append(f"#   {in_config(rel)} — {why}")
         wrote_real_root = True
 
@@ -544,9 +648,17 @@ def render(root: str, findings: dict) -> str:
         # so `product_dirs` (snapshotted next) is bins only, tests not product.
         dirs = [in_config(rel) for rel, _ in findings["rust_bins"]] + dirs
     product = list(dirs)
+    if findings.get("rust_libs"):
+        # A published lib without binaries: a root, but not product — only
+        # binary mains are product.
+        dirs = dirs + [in_config(rel) for rel, _ in findings["rust_libs"]]
     for t in findings["test_dirs"]:
         if t + "/" not in dirs:
             dirs.append(t + "/")          # tests are roots, but NOT product
+    for d, _why in findings.get("rust_extra_dirs", []):
+        # `examples/` and `benches/`: entrances like tests — roots, not product.
+        if d not in dirs:
+            dirs.append(d)
 
     if findings.get("convention_roots"):
         # A filesystem-routed framework HAS declared its roots — they are the file names, and

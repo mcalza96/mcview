@@ -6,3 +6,8 @@ edition = "2021"
 [[bin]]
 name = "alfa"
 path = "src/main.rs"
+
+# Interna: alfa la referencia por path, así que su `pub` se alcanza
+# desde un binario y no lleva raíz propia (T2).
+[dependencies]
+delta = { path = "../delta" }

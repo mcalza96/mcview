@@ -22,7 +22,10 @@ BUT THE TARGET IS NOT HARDCODED. This lock protects the TOOL, so it has to trave
 another repository "Ingestion" does not exist, and a lock that always skips is
 indistinguishable from one that does not exist. It picks the largest target available —the
 declared module with the most files, or the most populated directory if there are no
-modules— which is the one most likely to exercise every section.
+modules— which is the one most likely to exercise every section, except that a module
+with mass 0 is never picked while another carries mass: a root-only, non-product area
+gets no mass from the product rank, so its brief comes out legitimately empty and
+would read as a broken view.
 
     mcview/selfcheck/check_view.py        # 0 = pass
 """
@@ -54,21 +57,41 @@ def _find_toml() -> str | None:
 TOML = _find_toml()          # the config no longer lives inside the tool
 
 
-def _largest_target(project) -> str | None:
+def _largest_target(project, rank: dict | None = None) -> str | None:
     """The area with the most files: the one most likely to exercise every section.
 
     Choosing it instead of hardcoding it is what lets this lock travel. It prefers a declared
     module; if the project declares none, it falls back to the most populated directory, which
     `resolve` accepts just as well as a path target.
+
+    A candidate with mass 0 is skipped while any other carries mass: the rank is
+    product-only, so a root that is not product (this repo's `Selfcheck`) sits at
+    mass 0 however many files it holds, and its brief is legitimately empty.
+    `rank` is optional so callers that already computed it (and older callers)
+    share the one selection instead of computing the rank twice.
     """
-    from collections import Counter
+    from collections import Counter, defaultdict
     cfg = project.cfg
+    if rank is None:
+        rank = _heatmap.pagerank(project)
+    module_mass: dict[str, float] = defaultdict(float)
+    dir_mass: dict[str, float] = defaultdict(float)
+    for sid, r in rank.items():
+        sym = project.symbols.get(sid)
+        if sym is None:
+            continue
+        module_mass[cfg.module_of(sym.file)] += r
+        if "/" in sym.file:
+            dir_mass[sym.file.rsplit("/", 1)[0]] += r
     if cfg.modules:
         c = Counter(cfg.module_of(a) for a in project.by_file)
         for name, _ in c.most_common():
-            if name in cfg.modules:
+            if name in cfg.modules and module_mass.get(name, 0.0) > 0:
                 return name
     dirs = Counter(a.rsplit("/", 1)[0] for a in project.by_file if "/" in a)
+    for name, _ in dirs.most_common():
+        if dir_mass.get(name, 0.0) > 0:
+            return name
     return dirs.most_common(1)[0][0] if dirs else None
 
 
@@ -101,11 +124,11 @@ def main() -> int:
 
     failures = []
     project = _factory.make_project(cfg)
-    OBJETIVO = _largest_target(project)
+    rank = _heatmap.pagerank(project)
+    OBJETIVO = _largest_target(project, rank)
     if not OBJETIVO:
         print("  ~ SKIPPED: the project has no analyzable files — nothing was measured")
         return 2
-    rank = _heatmap.pagerank(project)
     levels = project.levels()
 
     # --- a target that does NOT resolve invents nothing -----------------

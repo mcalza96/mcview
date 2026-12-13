@@ -256,7 +256,7 @@ the script reads the tree **once**. Measured in a real case: **0.3 s against ~20
 
 ```bash
 mcview --status DEAD_CANDIDATE --limit 200 --json \
-  | python3 <skill>/scripts/check_dead.py --root <project/dir> --json-stdin
+  | mcview --check-dead --root <project/dir> --json-stdin
 ```
 
 Filter the JSON by `loc` if you care about one module. `--git` dates each symbol (slower).

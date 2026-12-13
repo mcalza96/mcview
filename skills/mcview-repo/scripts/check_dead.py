@@ -17,7 +17,7 @@ comment or a name inside a string.
 
 Uso:
     python3 check_dead.py --root backend --symbols a,b,c
-    python3 mcview/mcview.py --status DEAD_CANDIDATE --limit 200 --json \\
+    mcview --status DEAD_CANDIDATE --limit 200 --json \\
       | python3 check_dead.py --root backend --json-stdin
 """
 from __future__ import annotations
@@ -69,7 +69,7 @@ def main():
     ap.add_argument("--root", required=True)
     ap.add_argument("--symbols", help="comma-separated list")
     ap.add_argument("--json-stdin", action="store_true",
-                    help="read_rows the output of `mcview.py --status ... --json`")
+                    help="read_rows the output of `mcview --status ... --json`")
     ap.add_argument("--git", action="store_true",
                     help="also date each symbol with git log -S (slower)")
     ap.add_argument("--json", action="store_true")

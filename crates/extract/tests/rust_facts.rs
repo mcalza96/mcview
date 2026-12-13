@@ -4,7 +4,7 @@
 //! the `rust_workspace` example over the repo's own `crates/`.
 
 use mcview_extract::{extract_file, extract_rust, FileFacts, LocaleScope};
-use mcview_facts::{BranchMark, DecoratorEntry, RefSite, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -55,6 +55,26 @@ fn locale(line: u32, name: &str, names: &[&str]) -> LocaleScope {
         line,
         name: name.to_owned(),
         names: names.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// T-RUST-04S: one skeleton per function symbol, hand-derived from the
+/// shape rules (`ts.py:_shape`: nested node kinds to depth 3, text erased).
+fn skel(line: u32, name: &str, skeleton: Option<&str>) -> SkeletonEntry {
+    SkeletonEntry {
+        line,
+        name: name.to_owned(),
+        skeleton: skeleton.map(|s| s.to_owned()),
+    }
+}
+
+fn bloque(line: u32, name: &str, label: &str, start: u32, skeleton: &str) -> BlockEntry {
+    BlockEntry {
+        line,
+        name: name.to_owned(),
+        label: label.to_owned(),
+        start,
+        skeleton: skeleton.to_owned(),
     }
 }
 
@@ -110,6 +130,18 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             refsite_to(17, "Contador", "Contador"),
         ],
         decorators: Vec::new(),
+        // T-RUST-04S: one skeleton per function; `helper`'s `if`/`else`
+        // are the only nested blocks (`x` / `-x`).
+        skeletons: vec![
+            skel(3, "entrada", Some("binary_expression(call_expression(scoped_identifier(identifier,identifier),arguments(identifier)),call_expression(identifier,arguments(identifier)))")),
+            skel(7, "helper", Some("expression_statement(if_expression(binary_expression(identifier,integer_literal),block(identifier),else_clause(block)))")),
+            skel(16, "nuevo", Some("struct_expression(type_identifier,field_initializer_list(field_initializer(field_identifier,integer_literal)))")),
+            skel(19, "incrementar", Some("expression_statement(compound_assignment_expr(field_expression(self,field_identifier),integer_literal))")),
+        ],
+        blocks: vec![
+            bloque(7, "helper", "if", 8, "identifier"),
+            bloque(7, "helper", "else", 8, "unary_expression(identifier)"),
+        ],
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -123,6 +155,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             name: "doble".to_owned(),
             decorators: vec!["inline".to_owned()],
         }],
+        skeletons: vec![skel(2, "doble", Some("binary_expression(identifier,identifier)"))],
+        blocks: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

@@ -92,6 +92,9 @@ fn contract_facts(
                             decorators: decs.clone(),
                         })
                         .collect(),
+                    // T-RUST-04S: fingerprints travel only on the Rust row.
+                    skeletons: Vec::new(),
+                    blocks: Vec::new(),
                 },
             )
         })

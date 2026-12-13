@@ -10,4 +10,4 @@ pub mod config;
 pub mod facts;
 
 pub use config::{both_layout_configs, discover, split_surface_target, Config, DEFAULT_IGNORED};
-pub use facts::{BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SymbolFact};
+pub use facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};

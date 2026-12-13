@@ -76,6 +76,31 @@ pub struct DecoratorEntry {
     pub decorators: Vec<String>,
 }
 
+/// One function symbol's skeleton: the shape of its body with names and
+/// literals erased (`T-RUST-04S`), `None` when the symbol has no body (a
+/// trait declaration, an `extern` signature). Sorted by `(line, name)` in
+/// the vector; the consumer applies its own minimum-statements rule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkeletonEntry {
+    pub line: u32,
+    pub name: String,
+    pub skeleton: Option<String>,
+}
+
+/// One nested block inside a function. `line`/`name` key the enclosing
+/// symbol (the decorators precedent); `start` is the block's own line
+/// (the `Fragment` loc); `label` names the unit (`if`, `else`, `caso0`,
+/// `for`, `while`, `loop`, `closure`). The skeleton shares the function
+/// shape language. Sorted by walk order in the vector.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BlockEntry {
+    pub line: u32,
+    pub name: String,
+    pub label: String,
+    pub start: u32,
+    pub skeleton: String,
+}
+
 /// Everything derivable from ONE file's text — and nothing else.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FileFacts {
@@ -86,4 +111,12 @@ pub struct FileFacts {
     pub branches: Vec<BranchMark>,
     pub ref_sites: Vec<RefSite>,
     pub decorators: Vec<DecoratorEntry>,
+    /// Skeletons, one per function symbol in walk order (`None` without body).
+    /// Skipped when empty so goldens without fingerprints round-trip
+    /// byte-identical (the oracle emits no such keys).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skeletons: Vec<SkeletonEntry>,
+    /// Nested-block fingerprints in walk order (likewise skipped when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<BlockEntry>,
 }

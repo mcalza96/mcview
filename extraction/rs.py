@@ -29,6 +29,7 @@ import json
 import os
 import re
 import subprocess
+from functools import lru_cache
 
 from core import BUILTIN_METHODS, FileFacts, Project, Symbol
 
@@ -101,6 +102,42 @@ def _cargo_dep_names(txt: str) -> set[str]:
             if m:
                 out.add(m.group(1))
     return out
+
+
+# T-RUST-10A (a): memo by route. `_resolve` asks `_rs_crate_dir` for every
+# ref-site candidate and each unmemoized call re-stats `crates/` (1.45 s of
+# the 5.4 s profile). Both helpers are pure functions of their key (the
+# root, the relpaths and — for the deps check — the package maps frozen into
+# tuples), so the cache cannot change a result; the parity lock lives in
+# `selfcheck/check_rust_bridge.py`.
+@lru_cache(maxsize=None)
+def _rs_crate_dir_memo(root: str, rel: str) -> str | None:
+    """Which `crates/<dir>` a file belongs to, or None outside the layout."""
+    if rel.startswith("crates/"):
+        if not os.path.isdir(os.path.join(root, "crates")):
+            return None
+        return rel.split("/")[1] if "/" in rel else None
+    if os.path.basename(os.path.normpath(root)) == "crates":
+        return rel.split("/")[0]
+    return None
+
+
+@lru_cache(maxsize=None)
+def _rs_crate_ok_memo(
+    root: str, rel: str, target_rel: str,
+    pkgs: tuple[tuple[str, str], ...],
+    deps: tuple[tuple[str, tuple[str, ...]], ...],
+) -> bool:
+    """True unless the target lives in a crate the caller never declared."""
+    a = _rs_crate_dir_memo(root, rel)
+    b = _rs_crate_dir_memo(root, target_rel)
+    if a is None or b is None:
+        return True
+    if a == b:
+        return True
+    pkg_of = dict(pkgs)
+    deps_of = {k: set(v) for k, v in deps}
+    return pkg_of.get(b, b) in deps_of.get(a, set())
 
 
 def _package_maps(root: str) -> tuple[dict[str, str], dict[str, set[str]]]:
@@ -303,18 +340,18 @@ class RSProject(Project):
             for rel in facts_by_file if rel in self.sources
         }
         self._rs_pkgs, self._rs_deps = _package_maps(self.cfg.root)
+        # Frozen once (T-RUST-10A (a)): the memo key for `_rs_crate_ok`.
+        # Freezing per call would re-sort both maps at every ref site.
+        self._rs_pkgs_key = tuple(sorted(self._rs_pkgs.items()))
+        self._rs_deps_key = tuple(sorted(
+            (k, tuple(sorted(v))) for k, v in self._rs_deps.items()
+        ))
         for rel, facts in facts_by_file.items():
             self._resolve(rel, facts)
 
     def _rs_crate_dir(self, rel: str) -> str | None:
         """Which `crates/<dir>` a file belongs to, or None outside the layout."""
-        if rel.startswith("crates/"):
-            if not os.path.isdir(os.path.join(self.cfg.root, "crates")):
-                return None
-            return rel.split("/")[1] if "/" in rel else None
-        if os.path.basename(os.path.normpath(self.cfg.root)) == "crates":
-            return rel.split("/")[0]
-        return None
+        return _rs_crate_dir_memo(self.cfg.root, rel)
 
     def _rs_crate_ok(self, rel: str, target_rel: str) -> bool:
         """True unless the target lives in a crate the caller never declared.
@@ -324,13 +361,16 @@ class RSProject(Project):
         fails open. A crate the caller's `Cargo.toml` does not list never
         passes — not even as weak evidence.
         """
-        a = self._rs_crate_dir(rel)
-        b = self._rs_crate_dir(target_rel)
-        if a is None or b is None:
-            return True
-        if a == b:
-            return True
-        return self._rs_pkgs.get(b, b) in self._rs_deps.get(a, set())
+        pkgs = getattr(self, "_rs_pkgs_key", None)
+        if pkgs is None:
+            pkgs = tuple(sorted(getattr(self, "_rs_pkgs", {}).items()))
+        deps = getattr(self, "_rs_deps_key", None)
+        if deps is None:
+            deps = tuple(sorted(
+                (k, tuple(sorted(v)))
+                for k, v in getattr(self, "_rs_deps", {}).items()
+            ))
+        return _rs_crate_ok_memo(self.cfg.root, rel, target_rel, pkgs, deps)
 
     def _resolve(self, rel: str, facts: FileFacts):
         """Roots (same block as the superclass) + Rust-scoped references.

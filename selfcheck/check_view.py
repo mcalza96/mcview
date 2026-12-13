@@ -65,9 +65,15 @@ def _largest_target(project) -> str | None:
     cfg = project.cfg
     if cfg.modules:
         c = Counter(cfg.module_of(a) for a in project.by_file)
-        for name, _ in c.most_common():
-            if name in cfg.modules:
-                return name
+        # Tie-break by symbol mass, then name (T-RUST-10A: adding
+        # `selfcheck/bench_rust.py` tied Selfcheck with Vistas at 17
+        # files and the walk order picked the empty-mass module). The
+        # order is total, so the target no longer depends on walk order.
+        syms = Counter(cfg.module_of(s.file) for s in project.symbols.values())
+        declared = [(n, syms.get(name, 0), name)
+                    for name, n in c.items() if name in cfg.modules]
+        if declared:
+            return max(declared)[2]
     dirs = Counter(a.rsplit("/", 1)[0] for a in project.by_file if "/" in a)
     return dirs.most_common(1)[0][0] if dirs else None
 

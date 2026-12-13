@@ -28,7 +28,9 @@ def _runs() -> list[tuple[str, list[str]]]:
     """(label, argv) per run. Python checks keep their historic argv; the Cargo
     workspace exists since T-RUST-01, so its testcase is always present.
     `check_python_ratchet.py` (T-RUST-11A) entra por este mismo glob `check_*.py`;
-    su techo vive en `python_ceiling.txt`."""
+    su techo vive en `python_ceiling.txt`. `check_portability.py` (T-RUST-12E)
+    entra igual: escanea rutas absolutas de usuario en lo versionado y corre
+    `--map` desde una copia desechable del repo en otro directorio."""
     checks = sorted(glob.glob(os.path.join(SELFCHECK, "check_*.py")))
     runs = [("cargo-test", ["cargo", "test", "--workspace"])]
     runs.extend([

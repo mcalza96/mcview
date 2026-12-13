@@ -27,6 +27,7 @@ pub mod heatmap;
 pub mod journey;
 pub mod locks;
 pub mod orient;
+pub mod page;
 pub mod route;
 pub mod seams;
 pub mod services;

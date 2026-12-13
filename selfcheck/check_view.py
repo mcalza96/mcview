@@ -65,12 +65,15 @@ def _largest_target(project) -> str | None:
     cfg = project.cfg
     if cfg.modules:
         c = Counter(cfg.module_of(a) for a in project.by_file)
-        # Tie-break by symbol mass, then name (T-RUST-10A: adding
-        # `selfcheck/bench_rust.py` tied Selfcheck with Vistas at 17
-        # files and the walk order picked the empty-mass module). The
-        # order is total, so the target no longer depends on walk order.
+        # Symbol mass first, then files, then name (T-RUST-10A tied
+        # Selfcheck with Vistas at 17 files and the walk order picked the
+        # empty-mass module; T-RUST-11A: adding `check_python_ratchet.py`
+        # made Selfcheck strictly largest by files, 18 > 17, and the same
+        # empty target won). Mass is the primary key because this lock
+        # wants the target most likely to exercise every section; the
+        # order is total, so it never depends on walk order.
         syms = Counter(cfg.module_of(s.file) for s in project.symbols.values())
-        declared = [(n, syms.get(name, 0), name)
+        declared = [(syms.get(name, 0), n, name)
                     for name, n in c.items() if name in cfg.modules]
         if declared:
             return max(declared)[2]

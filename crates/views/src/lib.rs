@@ -18,6 +18,7 @@ pub mod canvas;
 pub mod communities;
 pub mod config;
 pub mod consumption;
+pub mod decisions;
 pub mod diff;
 pub mod duplicates;
 pub mod exists;
@@ -26,14 +27,17 @@ pub mod flow;
 pub mod graph;
 pub mod heatmap;
 pub mod journey;
+pub mod locks;
 pub mod orient;
 pub mod page;
+pub mod route;
 pub mod seams;
 pub mod services;
 pub mod sequence;
 pub mod tokens;
 pub mod views;
 pub mod walkthrough;
+pub mod workshop;
 
 pub use atlas::{
     build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
@@ -44,7 +48,9 @@ pub use blueprint::{
     build as blueprint_build, door_candidates, report as blueprint_report, Blueprint, BlueprintCut,
     BlueprintEdge, BlueprintNode, Door, CAVEATS,
 };
-pub use canvas::{colores_js, nombres_canvas, page as canvas_page, tonos_js};
+pub use canvas::{colores_js, nombres_canvas, page as canvas_page, page_datos as canvas_page_datos, tonos_js};
+pub use decisions::{build as decisions_build, report as decisions_report, DecisionsModel, DecisionsOutcome};
+pub use locks::{propose as locks_propose, read_rows as locks_read_rows, verify as locks_verify, Candidate as LockCandidate, LockResult, LockRow, ProposeOutcome, VerifyReport};
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
@@ -89,11 +95,14 @@ pub use seams::{
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
 };
-pub use services::{from_files as services_from_files, reach as services_reach, shared as services_shared};
+pub use route::{report as route_report, trace as route_trace, RouteOutcome, RouteResult};
+pub use services::{from_files as services_from_files, reach as services_reach, reach_with as services_reach_with, shared as services_shared};
+pub use workshop::{combine as workshop_combine, WorkshopProject};
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.
 pub use sequence::{
-    collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all, report,
-    report_reach, signature, trace, trace_with, ReachLine, ReachOutcome, ReachResult,
+    collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all,
+    reach_all_resolved, report, report_reach, signature, trace, trace_with,
+    trace_with_resolved, ReachLine, ReachOutcome, ReachResult,
     ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
     TOPE_POR_NIVEL,
 };

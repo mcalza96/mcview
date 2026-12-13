@@ -82,6 +82,15 @@ pub struct Census {
     pub observed: BTreeMap<String, i64>,
 }
 
+/// `--reindex` answer: exists-index entries, `.py` files walked and
+/// files re-extracted this run (see [`Index::reindex`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReindexReport {
+    pub symbols: usize,
+    pub files: usize,
+    pub reparsed: usize,
+}
+
 /// `(per-service file counts, shared files, files in the brief)` — the
 /// services attachment of a flow query, present only when `[services]`
 /// is declared (the CLI's flow presentation formats it).
@@ -564,6 +573,342 @@ impl Index {
             depende,
             services,
         }
+    }
+
+    // ------------------------------------------------- T-RUST-07C queries
+
+    /// `[services]` in declaration order (name, entrypoint file).
+    pub fn services(&self) -> Vec<(String, String)> {
+        derived::services_declared(&self.cfg)
+    }
+
+    /// The project's seam catalog (see `derived::catalog_for` for the
+    /// declared empty-observations delta).
+    pub fn seams_catalog(&self) -> mcview_views::seams::Catalog {
+        derived::catalog_for(&self.cfg)
+    }
+
+    /// Snapshot for `--diff` (`views/diff.py:Snapshot`) over this
+    /// index's current facts.
+    pub fn snapshot(&mut self) -> mcview_views::diff::Snapshot {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        derived::snapshot_from(&self.facts, &self.cfg, &d.views, &d.rank.clone())
+    }
+
+    /// `views/diff.py:snapshot_of`: the snapshot at `ref` (a detached
+    /// git worktree, removed afterwards) or of the working tree when
+    /// `ref` is None. The current toml is copied into the worktree
+    /// when the ref predates it, exactly as Python does.
+    pub fn snapshot_of(
+        repo: &Path,
+        ref_: Option<&str>,
+        toml_path: &Path,
+    ) -> Result<mcview_views::diff::Snapshot, String> {
+        let Some(r) = ref_ else {
+            let mut idx = Index::open(toml_path)?;
+            return Ok(idx.snapshot());
+        };
+        let unique = format!(
+            "mcview-wt-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let tmp = std::env::temp_dir().join(unique);
+        let run = |args: &[&str]| -> Result<std::process::Output, String> {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .output()
+                .map_err(|e| format!("git: {e}"))
+        };
+        let add = run(&["worktree", "add", "--detach", "-q", tmp.to_str().unwrap_or(""), r])?;
+        if !add.status.success() {
+            return Err(format!(
+                "git worktree add failed: {}",
+                String::from_utf8_lossy(&add.stderr).trim()
+            ));
+        }
+        let cleanup = |tmp: &Path| {
+            let _ = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["worktree", "remove", "--force"])
+                .arg(tmp)
+                .output();
+            let _ = std::fs::remove_dir_all(tmp);
+        };
+        let result = (|| -> Result<mcview_views::diff::Snapshot, String> {
+            let toml_abs = if toml_path.is_absolute() {
+                toml_path.to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .map_err(|e| format!("{e}"))?
+                    .join(toml_path)
+            };
+            // Canonicalize both sides: on macOS `/tmp` is a symlink to
+            // `/private/tmp` and git reports the physical toplevel —
+            // a lexical strip would miss the worktree-relative path.
+            let toml_abs = std::fs::canonicalize(&toml_abs).unwrap_or(toml_abs);
+            let repo_canonical = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+            let rel = toml_abs
+                .strip_prefix(&repo_canonical)
+                .map_err(|_| format!("{} is outside {}", toml_abs.display(), repo.display()))?
+                .to_path_buf();
+            let toml_tmp = tmp.join(&rel);
+            if !toml_tmp.exists() {
+                if let Some(parent) = toml_tmp.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
+                }
+                std::fs::copy(&toml_abs, &toml_tmp).map_err(|e| format!("{e}"))?;
+            }
+            let mut idx = Index::open(&toml_tmp)?;
+            Ok(idx.snapshot())
+        })();
+        cleanup(&tmp);
+        result
+    }
+
+    /// Build the workspace weave from the `mcview*.toml` files in
+    /// `config_dir` (T-RUST-07C): each project is indexed on its own
+    /// and woven with its (empty-observations) seam catalog. The
+    /// principal index is not reused — the weave is its own union.
+    pub fn weave_for(config_dir: &Path) -> Result<mcview_graph::weave::Weave, String> {
+        let configs = mcview_graph::weave::workspace_configs(config_dir);
+        let mut projects: BTreeMap<String, mcview_graph::weave::ProjectInput> =
+            BTreeMap::new();
+        for (label, path) in &configs {
+            let idx = Index::open(path)?;
+            let graph = mcview_graph::build(idx.facts(), idx.config());
+            let cat = derived::catalog_for(idx.config());
+            projects.insert(
+                label.clone(),
+                mcview_graph::weave::ProjectInput {
+                    graph,
+                    cfg: idx.config().clone(),
+                    catalog: mcview_graph::weave::SeamCatalog {
+                        exports: cat.exports.clone(),
+                        touches: cat.touches.clone(),
+                        consumes: cat.consumes.clone(),
+                        declarado: cat.declarado,
+                    },
+                },
+            );
+        }
+        Ok(mcview_graph::weave::build(&projects))
+    }
+
+    /// The weave as views inputs: exported graph + composed
+    /// `ProjectConfig` (`derived::weave_project_config`).
+    pub fn weave_views(
+        weave: &mcview_graph::weave::Weave,
+    ) -> (ViewsGraph, ProjectConfig) {
+        (
+            derived::to_views_graph(&weave.graph),
+            derived::weave_project_config(weave),
+        )
+    }
+
+    fn seams_declared(cfg: &Config) -> bool {
+        matches!(&cfg.seams, toml::Value::Table(t) if !t.is_empty())
+    }
+
+    /// Catalogs of every workspace project declaring `[seams]`, by
+    /// project name (`mcview.py --bridges` / `--cross` inputs;
+    /// `views/seams.py:workspace_catalogs`).
+    pub fn bridges_catalogs(
+        config_dir: &Path,
+    ) -> BTreeMap<String, mcview_views::seams::Catalog> {
+        let mut out: BTreeMap<String, mcview_views::seams::Catalog> = BTreeMap::new();
+        let Ok(entries) = std::fs::read_dir(config_dir) else {
+            return out;
+        };
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml"))
+            })
+            .collect();
+        paths.sort();
+        for path in paths {
+            let Ok(cfg) = Config::load(&path) else { continue };
+            if !Self::seams_declared(&cfg) {
+                continue;
+            }
+            let Ok(idx) = Index::open(&path) else { continue };
+            out.insert(cfg.name.clone(), derived::catalog_for(idx.config()));
+        }
+        out
+    }
+
+    /// Where this brief's flow crosses into the workspace's other
+    /// projects (`--orient --flow --cross`).
+    pub fn crossings_for(
+        &mut self,
+        files: &BTreeSet<String>,
+        config_dir: &Path,
+    ) -> mcview_views::seams::Crossings {
+        let own_name = self.cfg.name.clone();
+        let own = derived::catalog_for(&self.cfg);
+        let mut otros = Self::bridges_catalogs(config_dir);
+        otros.remove(&own_name);
+        mcview_views::seams::crossings(&own, files, &otros)
+    }
+
+    /// The workshop model (`--atlas --workshop`): every workspace
+    /// project's module level and their seams, combined by
+    /// `mcview_views::workshop::combine`.
+    pub fn workshop_for(
+        config_dir: &Path,
+    ) -> Result<serde_json::Value, String> {
+        let configs = mcview_graph::weave::workspace_configs(config_dir);
+        let mut inputs: BTreeMap<String, mcview_views::workshop::WorkshopProject> =
+            BTreeMap::new();
+        for (label, path) in &configs {
+            let mut idx = Index::open(path)?;
+            let graph = idx.views_graph().clone();
+            let pcfg = idx.pcfg.clone();
+            let rank = idx.pagerank().clone();
+            // Python dict order (later level wins on overlap: the
+            // level sets are not disjoint) — not `BTreeMap` order.
+            let mut statuses: BTreeMap<String, String> = BTreeMap::new();
+            for level in [
+                "ALIVE_PRODUCT",
+                "ALIVE_PRODUCT_WEAK",
+                "ALIVE_NOT_PRODUCT",
+                "ALIVE_BY_NESTING",
+                "DEAD_CANDIDATE",
+            ] {
+                if let Some(ids) = graph.levels.get(level) {
+                    for id in ids {
+                        statuses.insert(id.clone(), level.to_owned());
+                    }
+                }
+            }
+            let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> = graph
+                .symbols
+                .iter()
+                .map(|s| (s.id.as_str(), s))
+                .collect();
+            let roots: BTreeSet<String> = graph
+                .product_roots
+                .iter()
+                .filter(|r| {
+                    by_id
+                        .get(r.as_str())
+                        .map(|s| pcfg.is_product(&s.file))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect();
+            let seams_len = match &idx.cfg.seams {
+                toml::Value::Table(t) => t.len(),
+                _ => 0,
+            };
+            inputs.insert(
+                label.clone(),
+                mcview_views::workshop::WorkshopProject {
+                    root: idx.cfg.root.to_string_lossy().into_owned(),
+                    seams_len,
+                    catalog: derived::catalog_for(idx.config()),
+                    graph,
+                    cfg: pcfg,
+                    rank,
+                    statuses,
+                    roots,
+                },
+            );
+        }
+        Ok(mcview_views::workshop::combine(&inputs))
+    }
+
+    /// `--reindex`: build/update the caches and report
+    /// `(symbols, files, reparsed)`. `reparsed` counts the `.py`
+    /// files whose extract-cache entry was missing before this run
+    /// (all of them when the cache is disabled) — the Rust cache
+    /// store, not Python's `.mcview/index.json`; the count is
+    /// cache-state in both implementations.
+    pub fn reindex(config_path: &Path) -> Result<ReindexReport, String> {
+        let cfg = Config::load(config_path)?;
+        let excluded: Vec<regex::Regex> = cfg
+            .excluded_patterns
+            .iter()
+            .map(|p| regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut py_files: Vec<String> = Vec::new();
+        fn walk(
+            dir: &Path,
+            root: &Path,
+            cfg: &Config,
+            excluded: &[regex::Regex],
+            out: &mut Vec<String>,
+        ) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                if is_dir {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !cfg.ignored_dirs.contains(&name) {
+                        subdirs.push(path);
+                    }
+                } else if path.to_string_lossy().ends_with(".py") {
+                    let Ok(rel) = path.strip_prefix(root) else { continue };
+                    let rel = rel.to_string_lossy().replace('\\', "/");
+                    if excluded.iter().any(|rx| rx.is_match(&rel)) {
+                        continue;
+                    }
+                    out.push(rel);
+                }
+            }
+            for d in subdirs {
+                walk(&d, root, cfg, excluded, out);
+            }
+        }
+        walk(&cfg.root, &cfg.root, &cfg, &excluded, &mut py_files);
+        let disk = DiskCache::new(&cfg.root);
+        let disabled = cache_disabled();
+        let mut reparsed = 0usize;
+        let mut readable: Vec<String> = Vec::new();
+        for rel in &py_files {
+            match std::fs::read(cfg.root.join(rel)) {
+                Ok(bytes) => {
+                    if disabled
+                        || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
+                    {
+                        reparsed += 1;
+                    }
+                    readable.push(rel.clone());
+                }
+                Err(_) => continue,
+            }
+        }
+        let mut idx = Index::open(config_path)?;
+        idx.views_graph();
+        idx.pagerank();
+        let symbols: usize = readable
+            .iter()
+            .filter_map(|rel| idx.facts().get(rel))
+            .map(|ff| {
+                ff.symbols
+                    .iter()
+                    .filter(|s| s.kind == "function" || s.kind == "class")
+                    .count()
+            })
+            .sum();
+        Ok(ReindexReport {
+            symbols,
+            files: readable.len(),
+            reparsed,
+        })
     }
 
     /// Does this candidate source already exist? (the `--exists`

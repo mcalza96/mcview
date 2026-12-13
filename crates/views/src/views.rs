@@ -22,11 +22,55 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Python's round-half-even at `ndigits`, as `(x * 10^n).round_ties_even()
-/// / 10^n` (the same approximation `heatmap.rs` uses for `round(x, 4)`).
+/// Python's `round(x, ndigits)`: round-half-even on the EXACT binary
+/// value, decimal-correct (CPython rounds via dtoa, not via a scaled
+/// multiply). The scaled-multiply approximation flips exact-half
+/// cases whose binary value sits just off the tie (`0.325` is stored
+/// above the tie: Python rounds to `0.33`, `(x*100).round_ties_even()`
+/// lands on `32.5` and rounds to `0.32` — measured on `--modules`
+/// contrast, T-RUST-07C). Decompose `x = m·2^e` exactly and do the
+/// scaling in `u128` integer arithmetic, so the tie comparison is
+/// exact. Callers pass `digits` in `0..=4` and magnitudes far below
+/// the overflow guards; anything outside falls back to the scaled
+/// approximation.
 pub(crate) fn round_ndigits(x: f64, digits: i32) -> f64 {
-    let scale = 10f64.powi(digits);
-    (x * scale).round_ties_even() / scale
+    if !x.is_finite() || x == 0.0 || !(0..=6).contains(&digits) {
+        let scale = 10f64.powi(digits);
+        return (x * scale).round_ties_even() / scale;
+    }
+    let bits = x.to_bits();
+    let sign = if bits >> 63 == 1 { -1.0 } else { 1.0 };
+    let exp = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (m, e): (u128, i32) = if exp == 0 {
+        (frac as u128, -1074)
+    } else {
+        ((frac | (1u64 << 52)) as u128, exp - 1023 - 52)
+    };
+    let scale10 = 10u128.pow(digits as u32);
+    let num = m * scale10;
+    // scaled = num * 2^e, rounded half-even to an integer.
+    let q: u128 = if e >= 0 {
+        if e > 60 || num > (u128::MAX >> (e as u32)) {
+            let scale = 10f64.powi(digits);
+            return (x * scale).round_ties_even() / scale;
+        }
+        num << (e as u32)
+    } else {
+        let shift = (-e) as u32;
+        if shift >= 128 {
+            0
+        } else {
+            let mut q = num >> shift;
+            let rem = num & ((1u128 << shift) - 1);
+            let half = 1u128 << (shift - 1);
+            if rem > half || (rem == half && q % 2 == 1) {
+                q += 1;
+            }
+            q
+        }
+    };
+    sign * (q as f64) / (scale10 as f64)
 }
 
 /// CPython >= 3.12 `sum()` for floats: Neumaier compensated summation

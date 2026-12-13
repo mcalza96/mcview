@@ -11,6 +11,16 @@
 //! con `--mermaid`/`--html` sobre `--orient`. Más `--json` transversal y
 //! los modificadores `--depth`, `--all`, `--runtime`,
 //! `--mermaid` (secuencia). Además `--mcp` (T-RUST-08):
+//!
+//! T-RUST-07C suma el resto de los flags de `mcview.py --help`:
+//! `--diff`/`--risk`/`--status`/`--limit`/`--reindex`, la familia de
+//! comunidades (`--views`/`--weights`/`--k`/`--islands`/`--hierarchy`/
+//! `--modules`/`--inflation`), contratos y weave (`--locks`/`--propose`/
+//! `--route`/`--cross`/`--no-collapse`/`--decisions`, `--sequence` con
+//! `▸`/`--to`/`--html`), atlas (`--atlas`/`--workshop`/`--from`),
+//! servicios (`--services`/`--no-consumer`/`--bridges`/`--reach`) y
+//! `--walkthrough`/`--png`. Solo quedan fuera `--init`/`--force`
+//! (T-RUST-07D).
 //! el servidor MCP por stdio de `src/mcp.rs`, con la misma paridad de
 //! protocolo que `mcp_server.py` medida por `tests/mcp_parity.py`.
 //!
@@ -96,9 +106,37 @@ struct Args {
     exists: Option<String>,
     flow: bool,
     html: bool,
+    // T-RUST-07C: los flags restantes de `mcview.py --help`.
+    status: Option<String>,
+    limit: i64,
+    diff: Option<String>,
+    risk: bool,
+    reindex: bool,
+    all_views: bool,
+    weights: String,
+    islands: bool,
+    hierarchy: bool,
+    k: bool,
+    modules_flag: bool,
+    inflation: f64,
+    locks: bool,
+    propose: Option<(String, String)>,
+    no_collapse: bool,
+    decisions: bool,
+    walkthrough: Option<String>,
+    png: Option<String>,
+    route: Option<String>,
+    workshop: bool,
+    origin: Option<String>,
+    atlas: bool,
+    services: bool,
+    no_consumer: bool,
+    bridges: bool,
+    reach: bool,
+    cross: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--map] [--orient TARGET [--flow [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--mermaid [sequence|map]] [--to TARGET]] [--blueprint] [--seams] [--runtime] [--exists FILE]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--status STATUS [--limit N]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -109,6 +147,9 @@ fn usage_error(msg: &str) -> ! {
 fn parse_args() -> Args {
     let mut a = Args {
         depth: 4,
+        limit: 25,
+        weights: "1,0.5,0.3".to_owned(),
+        inflation: 1.4,
         ..Args::default()
     };
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -156,6 +197,47 @@ fn parse_args() -> Args {
             "--exists" => a.exists = Some(next_value("--exists")),
             "--flow" => a.flow = true,
             "--html" => a.html = true,
+            "--status" => a.status = Some(next_value("--status")),
+            "--limit" => {
+                let v = next_value("--limit");
+                a.limit = v
+                    .parse::<i64>()
+                    .unwrap_or_else(|_| usage_error("--limit needs an integer"));
+            }
+            "--diff" => a.diff = Some(next_value("--diff")),
+            "--risk" => a.risk = true,
+            "--reindex" => a.reindex = true,
+            "--views" => a.all_views = true,
+            "--weights" => a.weights = next_value("--weights"),
+            "--islands" => a.islands = true,
+            "--hierarchy" => a.hierarchy = true,
+            "--k" => a.k = true,
+            "--modules" => a.modules_flag = true,
+            "--inflation" => {
+                let v = next_value("--inflation");
+                a.inflation = v
+                    .parse::<f64>()
+                    .unwrap_or_else(|_| usage_error("--inflation needs a number"));
+            }
+            "--locks" => a.locks = true,
+            "--propose" => {
+                let from = next_value("--propose");
+                let to = next_value("--propose");
+                a.propose = Some((from, to));
+            }
+            "--no-collapse" => a.no_collapse = true,
+            "--decisions" => a.decisions = true,
+            "--walkthrough" => a.walkthrough = Some(next_value("--walkthrough")),
+            "--png" => a.png = Some(next_value("--png")),
+            "--route" => a.route = Some(next_value("--route")),
+            "--workshop" => a.workshop = true,
+            "--from" => a.origin = Some(next_value("--from")),
+            "--atlas" => a.atlas = true,
+            "--services" => a.services = true,
+            "--no-consumer" => a.no_consumer = true,
+            "--bridges" => a.bridges = true,
+            "--reach" => a.reach = true,
+            "--cross" => a.cross = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -591,6 +673,7 @@ fn flow_json(
     usan: &[mcview_views::flow::NeighborModule],
     depende: &[mcview_views::flow::NeighborModule],
     serv: Option<&FlowServices>,
+    crossings: Option<&mcview_views::seams::Crossings>,
 ) -> serde_json::Value {
     use mcview_views::flow::FlowOutcome;
     let mut obj = serde_json::Map::new();
@@ -620,6 +703,12 @@ fn flow_json(
         obj.insert("services".to_owned(), serde_json::Value::Object(services));
         obj.insert("compartidos".to_owned(), serde_json::json!(compartidos));
         obj.insert("files_total".to_owned(), serde_json::json!(files_total));
+    }
+    if let Some(cr) = crossings {
+        obj.insert(
+            "crossings".to_owned(),
+            serde_json::to_value(cr).unwrap_or(serde_json::Value::Null),
+        );
     }
     serde_json::Value::Object(obj)
 }
@@ -696,6 +785,348 @@ fn run_exists(index: &Index, file_arg: &str, json: bool) {
     }
 }
 
+// ------------------------------------------------------- T-RUST-07C helpers
+
+/// `os.path.dirname(os.path.abspath(cfg))` — the workspace root the
+/// weave/route/workshop branches discover configs from.
+fn config_dir_abs(cfg_path: &str) -> std::path::PathBuf {
+    let p = Path::new(cfg_path);
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    abs.parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| abs.clone())
+}
+
+/// Workspace label of a config path (`mcview.toml` → `principal`,
+/// `mcview.<label>.toml` → label), as `config.workspace_configs`.
+fn config_label(cfg_path: &str) -> String {
+    let base = Path::new(cfg_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = base.trim_end_matches(".toml");
+    match stem.split_once('.') {
+        Some((_, rest)) => rest.to_owned(),
+        None => "principal".to_owned(),
+    }
+}
+
+/// Python slice length for `xs[:limit]` (negative counts from the end).
+fn py_slice_len(n: usize, limit: i64) -> usize {
+    if limit >= 0 {
+        (limit as usize).min(n)
+    } else {
+        (n as i64 + limit).max(0) as usize
+    }
+}
+
+/// Python `repr` of a short string (single-quoted unless it contains one).
+fn py_repr(s: &str) -> String {
+    if !s.contains('\'') {
+        format!("'{s}'")
+    } else if !s.contains('"') {
+        format!("\"{s}\"")
+    } else {
+        let escaped = s.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("'{escaped}'")
+    }
+}
+
+/// Python dict repr for the locks count (`{'PASS': 2}`).
+fn py_count_repr(count: &[(String, i64)]) -> String {
+    let parts: Vec<String> = count
+        .iter()
+        .map(|(k, v)| format!("{}: {}", py_repr(k), v))
+        .collect();
+    format!("{{{}}}", parts.join(", "))
+}
+
+/// Run git and return trimmed stdout; `None` on any failure (Python
+/// surfaces the same failures as exceptions at its dispatch sites).
+fn git_capture(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// `{s: level}` with Python's dict order (`ORDEN`): the level sets
+/// overlap (a symbol can be both WEAK and BY_NESTING) and the later
+/// level wins — BY_NESTING over WEAK. Iterating a `BTreeMap` would
+/// invert that (alphabetical puts WEAK last).
+fn status_map_from(
+    levels: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, String> {
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+    for level in ORDEN {
+        if let Some(ids) = levels.get(level) {
+            for id in ids {
+                map.insert(id.clone(), level.to_owned());
+            }
+        }
+    }
+    map
+}
+
+/// Prefix runtime-proven ids for a weave trace: the main index's ids
+/// are unprefixed; over the weave they carry the config's label.
+fn weave_obs(proven: &BTreeSet<String>, label: &str) -> BTreeSet<String> {
+    proven
+        .iter()
+        .map(|id| format!("{label}▸{id}"))
+        .collect()
+}
+
+/// Espejo de `views/consumption.py:print_rows`.
+fn print_no_consumer(
+    name: &str,
+    findings: &[mcview_views::consumption::NoConsumerFinding],
+    declarado: bool,
+) {
+    if !declarado {
+        println!("\n  {name}: no `[consumption]` in the .toml — nothing to separate.\n");
+        println!("  Declare which modules ONLY WATCH (observability) and which ONLY RELAY");
+        println!("  (transport) reaches; the rest is computed.\n");
+        println!("      [consumption]");
+        println!("      observability = [\"pkg/observability/\", \"telemetry.py\"]");
+        println!("      transport     = [\"routers/mcp_server.py\"]\n");
+        return;
+    }
+    println!("\n  IT IS COMPUTED AND DOES NOT GOVERN — {name}");
+    println!("  symbols whose external readers ONLY watch or relay\n");
+    if findings.is_empty() {
+        println!("    none. Everything computed is read by some decision path.\n");
+        return;
+    }
+    for h in findings {
+        println!("    {:34} {}", h.symbol, h.where_);
+        println!(
+            "      read only by ({}): {}",
+            h.layers.join("+"),
+            h.readers.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
+    println!(
+        "\n  {} symbol(s). NOT a deletion order: it may be a metric that",
+        findings.len()
+    );
+    println!("  exists to be looked at, a capability whose consumer was never wired, or a");
+    println!("  value consumed by ANOTHER repository (see --seams).\n");
+}
+
+/// Espejo de `views/services.py:print_rows`.
+fn print_services_rows(
+    name: &str,
+    mapping: &[(String, BTreeSet<String>)],
+    bound: &[(String, BTreeSet<String>)],
+) {
+    if mapping.is_empty() {
+        println!("\n  {name}: no `[services]` in the .toml — nothing to derive.");
+        println!("  Declaring each process's entrypoint is enough; the rest is computed.\n");
+        return;
+    }
+    let comun = mcview_views::services::shared(mapping);
+    println!("\n  SERVICIOS — {name}");
+    println!("  what code each process can execute, derived from its entrypoint\n");
+    let mut rows: Vec<&(String, BTreeSet<String>)> = mapping.iter().collect();
+    rows.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    for (s, files) in rows {
+        let own = files.difference(&comun).count();
+        println!(
+            "    {s:12} {:4} files   ({own} only theirs, {} compartidos)",
+            files.len(),
+            files.len() - own
+        );
+    }
+    println!("\n  {} files run in MORE THAN ONE process. Touching one forces", comun.len());
+    println!("  restarting every process that reaches it — and a process that is not restarted");
+    println!("  keeps the old code in memory without giving any signal.");
+    if !bound.is_empty() {
+        println!(
+            "  (conservative bound, over the complete graph: {} shared — the conclusion does not change)",
+            mcview_views::services::shared(bound).len()
+        );
+    }
+    println!();
+}
+
+/// Espejo de `views/seams.py:print_bridges`.
+fn print_bridges_rows(
+    bridges: &[mcview_views::seams::Bridge],
+    catalogs_n: usize,
+) {
+    println!("\n  BRIDGES — {catalogs_n} projects joined by their literals\n");
+    if bridges.is_empty() {
+        println!("  none. Either there is no relation, or `[seams]` is undeclared on one side.\n");
+        return;
+    }
+    let recursos: Vec<&mcview_views::seams::Bridge> =
+        bridges.iter().filter(|p| p.recurso.unwrap_or(false)).collect();
+    let rest: Vec<&mcview_views::seams::Bridge> =
+        bridges.iter().filter(|p| !p.recurso.unwrap_or(false)).collect();
+    let exact: Vec<&mcview_views::seams::Bridge> = rest
+        .iter()
+        .copied()
+        .filter(|p| p.exacto && p.in_product.unwrap_or(true))
+        .collect();
+    let solo_test: Vec<&mcview_views::seams::Bridge> = rest
+        .iter()
+        .copied()
+        .filter(|p| p.exacto && !p.in_product.unwrap_or(true))
+        .collect();
+    let indicios: Vec<&mcview_views::seams::Bridge> =
+        rest.iter().copied().filter(|p| !p.exacto).collect();
+    // Counter.most_common: count desc, first-seen on ties.
+    let mut pair_counts: Vec<((String, String), usize)> = Vec::new();
+    for p in &exact {
+        let key = (
+            p.from.clone().unwrap_or_default(),
+            p.to.clone().unwrap_or_default(),
+        );
+        if let Some(e) = pair_counts.iter_mut().find(|(k, _)| *k == key) {
+            e.1 += 1;
+        } else {
+            pair_counts.push((key, 1));
+        }
+    }
+    pair_counts.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("  ── per pair of projects ──");
+    for ((de, a), n) in &pair_counts {
+        println!("    {de}  ──{n} literales──▶  {a}");
+    }
+    println!();
+    let top = 14usize;
+    if !exact.is_empty() {
+        println!("  ── EXACT ── the consumer writes the same identifier");
+        for p in exact.iter().take(top) {
+            let lit: String = p.literal.chars().take(46).collect();
+            println!(
+                "    {:6} {:46} {} → {}  ×{}",
+                p.kind,
+                lit,
+                p.from.clone().unwrap_or_default(),
+                p.to.clone().unwrap_or_default(),
+                p.usos
+            );
+        }
+        if exact.len() > top {
+            println!("    … and {} more", exact.len() - top);
+        }
+    }
+    if !recursos.is_empty() {
+        println!("\n  ── SHARED RESOURCE ── {} tables/RPCs touched by TWO or more", recursos.len());
+        println!("     projects. Not a call: it is shared state, and it appears in");
+        println!("     no call graph.");
+        for p in recursos.iter().take(top) {
+            let lit: String = p.literal.chars().take(40).collect();
+            println!(
+                "    {:6} {:40} {}",
+                p.kind,
+                lit,
+                p.compartido_por.clone().unwrap_or_default().join(" + ")
+            );
+        }
+        if recursos.len() > top {
+            println!("    … and {} more", recursos.len() - top);
+        }
+    }
+    if !solo_test.is_empty() {
+        println!("\n  ── TESTS ONLY ── {} literals this project names", solo_test.len());
+        println!("     only from its own suite. They do not prove a production relation.");
+    }
+    if !indicios.is_empty() {
+        println!("\n  ── HINTS ── {} path matches by SUFFIX.", indicios.len());
+        println!("     What is exported carries no `include_router` prefix, so this is NOT");
+        println!("     a proven edge: it is a candidate to verify.");
+    }
+    println!();
+}
+
+/// Espejo de `views/seams.py:print_reach`.
+fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64) {
+    println!("\n  REACHABILITY BY NAME — {} exported literals\n", rows.len());
+    for e in mcview_views::seams::REACH_STATUSES {
+        let n = rows.iter().filter(|f| f.status == e).count();
+        println!("    {n:4}  {e}");
+    }
+    if rows.is_empty() {
+        println!("\n  (no exported literals of the requested kinds — is [seams] declared?)");
+        return;
+    }
+    let take = py_slice_len(rows.len(), top);
+    for e in ["ORPHAN", "INERT_ONLY"] {
+        let hits: Vec<&mcview_views::seams::ReachRow> =
+            rows.iter().filter(|f| f.status == e).collect();
+        if hits.is_empty() {
+            continue;
+        }
+        println!("\n  ── {e}  ({})", hits.len());
+        for f in hits.iter().take(take) {
+            let where0 = f.declared_in.first().cloned().unwrap_or_else(|| "?".to_owned());
+            let where_base = where0.rsplit('/').next().unwrap_or(&where0);
+            let mut extra = String::new();
+            if e == "INERT_ONLY" {
+                let bases: Vec<&str> = f
+                    .mentioned_in
+                    .iter()
+                    .take(3)
+                    .map(|x| x.rsplit('/').next().unwrap_or(x.as_str()))
+                    .collect();
+                extra = format!("   only in: {}", bases.join(", "));
+            }
+            println!("     {:<44} {:<26}{extra}", f.literal, where_base);
+        }
+        if hits.len() > take {
+            println!("     … and {} more", hits.len() - take);
+        }
+    }
+    println!("\n  ORPHAN = nobody writes that name.  INERT_ONLY = only artifacts that do not");
+    println!("  make it selectable write it (docs, tests): it looks alive and is never offered.");
+}
+
+/// Espejo de `views/seams.py:print_crossings`.
+fn print_crossings_rows(c: &mcview_views::seams::Crossings) {
+    if c.sale.is_empty() && c.entra.is_empty() {
+        return;
+    }
+    let top = 8usize;
+    println!("\n  ── CROSSES INTO ANOTHER PROJECT ── the path does not end at the repo edge ──");
+    for x in c.entra.iter().take(top) {
+        let lit: String = x.literal.chars().take(44).collect();
+        println!("    ◀ ENTRA  {:5} {lit}", x.kind);
+        println!(
+            "             {} {}  →  {}",
+            x.project,
+            x.src.first().cloned().unwrap_or_default(),
+            x.hacia.first().cloned().unwrap_or_default()
+        );
+    }
+    for x in c.sale.iter().take(top) {
+        let lit: String = x.literal.chars().take(44).collect();
+        println!("    ▶ SALE   {:5} {lit}", x.kind);
+        println!(
+            "             {}  →  {} {}",
+            x.src.first().cloned().unwrap_or_default(),
+            x.project,
+            x.hacia.first().cloned().unwrap_or_default()
+        );
+    }
+    let rest = (c.entra.len().saturating_sub(top)) + (c.sale.len().saturating_sub(top));
+    if rest > 0 {
+        println!("    … and {rest} more crossings");
+    }
+}
+
 // ---------------------------------------------------------------------- main
 
 fn main() {
@@ -717,6 +1148,129 @@ fn main() {
     if cfg_path.is_empty() || !Path::new(&cfg_path).exists() {
         config_missing(&which);
     }
+
+    // --diff runs before the index opens, like `mcview.py`: both
+    // snapshots are built from their own trees (the ref in a detached
+    // worktree, removed afterwards).
+    if let Some(reference) = &args.diff {
+        let repo = match git_capture(&["rev-parse", "--show-toplevel"]) {
+            Some(r) => r,
+            None => {
+                eprintln!("git rev-parse failed");
+                std::process::exit(1);
+            }
+        };
+        let repo_path = Path::new(&repo);
+        let before = match Index::snapshot_of(repo_path, Some(reference), Path::new(&cfg_path)) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let after = match Index::snapshot_of(repo_path, None, Path::new(&cfg_path)) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let d = mcview_views::diff::compare(&before, &after);
+        let v = mcview_views::diff::verdict(&d);
+        if args.json {
+            let mut out = serde_json::Map::new();
+            out.insert("verdict".to_owned(), serde_json::json!(v.label));
+            out.insert("signals".to_owned(), serde_json::json!(v.signals));
+            out.insert(
+                "duplicacion_introducida".to_owned(),
+                serde_json::to_value(&d.duplicacion_introducida).unwrap(),
+            );
+            out.insert(
+                "huerfanos_nuevos".to_owned(),
+                serde_json::to_value(&d.huerfanos_nuevos).unwrap(),
+            );
+            out.insert(
+                "net_symbols".to_owned(),
+                serde_json::to_value(&d.net_symbols).unwrap(),
+            );
+            out.insert("net_total".to_owned(), serde_json::json!(d.net_total));
+            out.insert("debiles_delta".to_owned(), serde_json::json!(d.debiles_delta));
+            out.insert(
+                "concentration".to_owned(),
+                serde_json::json!({
+                    "before": d.concentration.before,
+                    "after": d.concentration.after,
+                }),
+            );
+            out.insert(
+                "change_heat_pct".to_owned(),
+                serde_json::json!(d.change_heat_pct),
+            );
+            out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap()
+            );
+            return;
+        }
+        println!("\n  DIFF vs {reference} — {}\n", v.label.to_uppercase());
+        for s in &v.signals {
+            println!("    · {s}");
+        }
+        if v.signals.is_empty() {
+            println!("    no signals");
+        }
+        println!("\n  net symbols per area:");
+        for (k, n) in &d.net_symbols {
+            if *n != 0 {
+                println!("    {k:16} {n:+}");
+            }
+        }
+        println!(
+            "\n  files touched: {}   mass they represent: {}%",
+            d.files_touched,
+            py_float(d.change_heat_pct)
+        );
+        println!(
+            "  concentration (files = 50% of usage): {} → {}",
+            d.concentration
+                .before
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "None".to_owned()),
+            d.concentration
+                .after
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "None".to_owned())
+        );
+        for h in d.duplicacion_introducida.iter().take(8) {
+            println!("\n    ⚠ structural twin: {}  {}  [{}]", h.name, h.file, h.area);
+        }
+        println!();
+        return;
+    }
+
+    // --reindex: build/update the caches before opening (the stale
+    // count is measured against the pre-run cache, like Python's).
+    if args.reindex {
+        let t = Instant::now();
+        match Index::reindex(Path::new(&cfg_path)) {
+            Ok(r) => {
+                println!(
+                    "  index: {} symbols · {} files · {} reparsed · {:.2}s",
+                    r.symbols,
+                    r.files,
+                    r.reparsed,
+                    t.elapsed().as_secs_f64()
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let mut index = match Index::open(Path::new(&cfg_path)) {
         Ok(i) => i,
         Err(e) => {
@@ -738,24 +1292,170 @@ fn main() {
     let census = index.census();
     let proven = census.proven.clone();
     let window = census.window;
-    // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
-    // `mcview.py`; los twins de `--orient` los pide su rama al índice.
-    let dup_report: Option<mcview_views::duplicates::DuplicatesReport> =
-        if !args.no_duplicates
-            && args.orient.is_none()
-            && !args.blueprint
-            && !args.seams
-            && args.sequence.is_none()
-            && !args.map
-        {
-            Some(index.duplicates().clone())
-        } else {
-            None
-        };
+    // REDUNDANCY para el resumen se calcula justo antes de imprimirlo
+    // (como `mcview.py`, tras el despacho de modos): ningún modo
+    // intermedio la paga.
     let elapsed = t0.elapsed().as_secs_f64();
     // `len(project.by_file)`: todo archivo que parsea cuenta, tenga o no
     // símbolos (el `defaultdict` de Python crea la entrada al resolver).
     let nfiles = census.files;
+
+    // --views: structural + lexical + evolutionary (T-RUST-07C).
+    // Python exige numpy/scipy aquí (`require_algebra`); el puerto
+    // Rust no los necesita —la misma matemática corre sin ellos— así
+    // que el modo responde siempre (delta declarado frente al oráculo
+    // sin dependencias, que sale con el mensaje de instalación).
+    if args.all_views {
+        let vgraph = index.views_graph();
+        let repo = match git_capture(&["rev-parse", "--show-toplevel"]) {
+            Some(r) => r,
+            None => {
+                eprintln!("git rev-parse failed");
+                std::process::exit(1);
+            }
+        };
+        let nodes = mcview_views::communities::nodes_of(vgraph, &pcfg);
+        let e_mat = mcview_views::communities::adjacency(vgraph, &nodes);
+        let root_str = facts_cfg.root.to_string_lossy().into_owned();
+        let root_rel = root_str.replace(&format!("{repo}/"), "");
+        let mut sources: BTreeMap<String, String> = BTreeMap::new();
+        {
+            let mut files: Vec<&str> = Vec::new();
+            for sid in &nodes {
+                if let Some(s) = vgraph.symbol(sid) {
+                    if !files.contains(&s.file.as_str()) {
+                        files.push(&s.file);
+                    }
+                }
+            }
+            for f in files {
+                let text = std::fs::read_to_string(facts_cfg.root.join(f))
+                    .unwrap_or_default();
+                sources.insert(f.to_owned(), text);
+            }
+        }
+        let l_mat =
+            mcview_views::views::lexical_view(&vgraph.symbols, &nodes, &sources, 30);
+        let log_text = git_capture(&[
+            "-C",
+            &repo,
+            "log",
+            "-400",
+            "--name-only",
+            "--pretty=format:%H",
+            "--",
+            &root_rel,
+        ])
+        .unwrap_or_default();
+        let v_mat = mcview_views::views::evolution_view(
+            &vgraph.symbols,
+            &nodes,
+            &log_text,
+            &root_rel,
+            30,
+        );
+        let parts: Vec<f64> = args.weights.split(',').map(|s| s.trim().to_owned()).collect::<Vec<_>>().iter().map(|s| s.parse::<f64>().unwrap_or_else(|_| usage_error("--weights needs three numbers"))).collect();
+        if parts.len() != 3 {
+            usage_error("--weights needs three numbers (structural,lexical,evolutionary)");
+        }
+        let (we, wl, wv) = (parts[0], parts[1], parts[2]);
+        let vacia = mcview_views::CsrMatrix::new(e_mat.nrows, e_mat.ncols);
+        let combos: [(&str, (f64, f64, f64)); 4] = [
+            ("structure only", (1.0, 0.0, 0.0)),
+            ("+ lexical", (1.0, wl, 0.0)),
+            ("+ evolution", (1.0, 0.0, wv)),
+            ("all three", (we, wl, wv)),
+        ];
+        #[derive(Clone)]
+        struct ViewRow {
+            view: String,
+            inflation: f64,
+            k: usize,
+            purity: f64,
+            nmi: f64,
+        }
+        let mut rows: Vec<ViewRow> = Vec::new();
+        for (etq, (a, b, c)) in combos {
+            let s_mat = mcview_views::views::combine(
+                &e_mat,
+                if b != 0.0 { &l_mat } else { &vacia },
+                if c != 0.0 { &v_mat } else { &vacia },
+                (a, b, c),
+            );
+            let mut best: Option<ViewRow> = None;
+            for infl in [1.2, 1.3, 1.4, 1.6] {
+                let gs = mcview_views::communities::mcl_on(&s_mat, &nodes, infl);
+                let m = mcview_views::views::nmi(&gs, &vgraph.symbols, &pcfg, 3);
+                let best_nmi = best.as_ref().map(|r| r.nmi);
+                if best.is_none() || m > best_nmi.unwrap_or(f64::NEG_INFINITY) {
+                    best = Some(ViewRow {
+                        view: etq.to_owned(),
+                        inflation: infl,
+                        k: gs.iter().filter(|g| g.len() >= 5).count(),
+                        purity: (mcview_views::views::purity(
+                            &gs,
+                            &vgraph.symbols,
+                            &pcfg,
+                            5,
+                        ) * 1000.0)
+                            .round_ties_even()
+                            / 1000.0,
+                        nmi: (m * 1000.0).round_ties_even() / 1000.0,
+                    });
+                }
+            }
+            rows.push(best.expect("one inflation at least"));
+        }
+        if args.json {
+            let mut resultados = Vec::new();
+            for f in &rows {
+                resultados.push(serde_json::json!({
+                    "view": f.view,
+                    "inflation": f.inflation,
+                    "k": f.k,
+                    "purity": f.purity,
+                    "NMI": f.nmi,
+                }));
+            }
+            let out = serde_json::json!({
+                "project": pcfg.name,
+                "symbols": nodes.len(),
+                "nnz": {
+                    "estructural": e_mat.nnz(),
+                    "lexica": l_mat.nnz(),
+                    "evolutiva": v_mat.nnz(),
+                },
+                "resultados": resultados,
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            return;
+        }
+        println!("\n  MULTIPLE VIEWS — {}   ({} symbols)", pcfg.name, nodes.len());
+        println!("  topology says who calls whom, not what each thing is about\n");
+        println!(
+            "    structural nnz={}   lexical nnz={}   evolutionary nnz={}\n",
+            e_mat.nnz(),
+            l_mat.nnz(),
+            v_mat.nnz()
+        );
+        println!("  {:20} {:>5} {:>4} {:>8} {:>7}", "view", "infl", "k", "purity", "NMI");
+        let base = rows.first().map(|r| r.nmi).unwrap_or(0.0);
+        for f in &rows {
+            let d = f.nmi - base;
+            let mark = if d != 0.0 { format!("   {d:+.3}") } else { String::new() };
+            println!(
+                "  {:20} {:5.1} {:4} {:8.3} {:7.3}{mark}",
+                f.view, f.inflation, f.k, f.purity, f.nmi
+            );
+        }
+        println!("\n  NMI = agreement with YOUR declared partition, penalizing");
+        println!("  fragmentation. Purity is NO good for comparing: it grows with k by");
+        println!("  construction (single-symbol groups give purity 1.0).");
+        println!("\n  The weights {} are a declared choice, not an optimum.", args.weights);
+        println!("  And the declared partition as a yardstick is partly circular: it rewards");
+        println!("  agreeing with whoever wrote it, not with an external truth.\n");
+        return;
+    }
 
     // --orient: con twins salvo `--no-twins`; `--flow` adjunta la ruta y
     // habilita `--html`/`--mermaid` (mapa o secuencia), en ese orden de
@@ -799,6 +1499,19 @@ fn main() {
                 } else {
                     None
                 };
+                // --cross: las costuras del target hacia los otros
+                // proyectos del workspace (solo con --flow).
+                let crossings: Option<mcview_views::seams::Crossings> =
+                    if args.cross && flow_data.is_some() {
+                        let files_set: BTreeSet<String> =
+                            brief.files.iter().cloned().collect();
+                        Some(index.crossings_for(
+                            &files_set,
+                            &config_dir_abs(&cfg_path),
+                        ))
+                    } else {
+                        None
+                    };
                 if args.html {
                     if let Some(fd) = &flow_data {
                         let files_set: BTreeSet<String> =
@@ -820,7 +1533,7 @@ fn main() {
                             flow: &fd.outcome,
                             usan: &fd.usan,
                             depende: &fd.depende,
-                            crossings: None,
+                            crossings: crossings.as_ref(),
                         };
                         println!(
                             "{}",
@@ -869,6 +1582,7 @@ fn main() {
                                     &fd.usan,
                                     &fd.depende,
                                     fd.services.as_ref(),
+                                    crossings.as_ref(),
                                 ),
                             );
                         }
@@ -884,6 +1598,9 @@ fn main() {
                             &fd.depende,
                             fd.services.as_ref(),
                         );
+                        if let Some(cr) = &crossings {
+                            print_crossings_rows(cr);
+                        }
                     }
                 }
                 return;
@@ -893,7 +1610,131 @@ fn main() {
 
     // El grafo se pide prestado tras la rama --orient (que muta el
     // índice vía `index.orient`) y sirve al resto de modos sin clonarlo.
+    let declared_services = index.services();
     let vgraph = index.views_graph();
+
+    if args.no_consumer {
+        let declarado =
+            !pcfg.observability.is_empty() || !pcfg.transport.is_empty();
+        let h = mcview_views::consumption::no_consumer(vgraph, &pcfg);
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&h).unwrap());
+            return;
+        }
+        print_no_consumer(&pcfg.name, &h, declarado);
+        return;
+    }
+
+    if args.services {
+        let declared = &declared_services;
+        let m = mcview_views::services::reach(vgraph, &declared);
+        let bound = mcview_views::services::reach_with(vgraph, &declared, false);
+        if args.json {
+            let mut obj = serde_json::Map::new();
+            for (svc, files) in &m {
+                let mut sorted: Vec<String> = files.iter().cloned().collect();
+                sorted.sort();
+                obj.insert(svc.clone(), serde_json::json!(sorted));
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap()
+            );
+            return;
+        }
+        print_services_rows(&pcfg.name, &m, &bound);
+        return;
+    }
+
+    if args.bridges {
+        let cats = Index::bridges_catalogs(&config_dir_abs(&cfg_path));
+        let bridges = mcview_views::seams::join(&cats);
+        if args.html {
+            let comando = std::env::args().collect::<Vec<_>>().join(" ");
+            println!(
+                "{}",
+                mcview_views::page::render_bridges(&bridges, &cats, &comando)
+            );
+            return;
+        }
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&bridges).unwrap());
+            return;
+        }
+        print_bridges_rows(&bridges, cats.len());
+        return;
+    }
+
+    if let Some(spec_path) = &args.walkthrough {
+        let spec = match mcview_views::walkthrough::load(spec_path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let crosses = spec
+            .stage
+            .iter()
+            .any(|st| st.verify.as_deref().unwrap_or("").contains('▸'));
+        // (base graph, pcfg, rank, resolver) — project or weave.
+        let (bp, failures) = if crosses {
+            let weave = match Index::weave_for(&config_dir_abs(&cfg_path)) {
+                Ok(w) => w,
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            };
+            let (wgraph, wpcfg) = Index::weave_views(&weave);
+            let wrank = mcview_views::heatmap::pagerank(&wgraph, &wpcfg);
+            let bp = mcview_views::blueprint::build(&wgraph, &wpcfg, &wrank, None);
+            let failures = mcview_views::walkthrough::verify(&spec, &|target: &str| {
+                let (ids, err) = weave.resolve(target);
+                (ids.into_iter().collect(), err)
+            });
+            (bp, failures)
+        } else {
+            let bp = mcview_views::blueprint::build(vgraph, &pcfg, &rank, None);
+            let failures = mcview_views::walkthrough::verify(&spec, &|target: &str| {
+                match mcview_views::sequence::resolve(vgraph, &pcfg, target) {
+                    Ok(ids) => (ids.into_iter().collect(), None),
+                    Err(e) => (Vec::new(), Some(e)),
+                }
+            });
+            (bp, failures)
+        };
+        if !failures.is_empty() {
+            eprintln!(
+                "  the walkthrough does not check out:\n    {}",
+                failures.join("\n    ")
+            );
+            std::process::exit(1);
+        }
+        let caveats: Vec<(String, String)> = mcview_views::blueprint::CAVEATS
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let svg = mcview_views::walkthrough::draw(&spec, &bp.cuts, &caveats);
+        if let Some(png_dest) = &args.png {
+            let hecho = mcview_views::walkthrough::to_png(&svg, png_dest);
+            println!(
+                "{}",
+                if hecho.is_some() {
+                    format!("  wrote {}", png_dest)
+                } else {
+                    "  no converter (rsvg-convert / cairosvg): PNG skipped, SVG below"
+                        .to_owned()
+                }
+            );
+            if hecho.is_some() {
+                return;
+            }
+        }
+        println!("{svg}");
+        return;
+    }
+
     if args.blueprint {
         let obsmap: BTreeMap<String, i64> = census.observed.clone();
         let bp = mcview_views::blueprint::build(
@@ -907,6 +1748,53 @@ fn main() {
         } else {
             println!("{}", mcview_views::blueprint::report(&bp));
         }
+        return;
+    }
+
+    if args.reach {
+        let cat = index.seams_catalog();
+        let mut lits: Vec<String> = cat
+            .exports
+            .get("tool")
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        lits.sort();
+        lits.dedup();
+        let root_string = facts_cfg.root.to_string_lossy().into_owned();
+        let ignored: Vec<String> = facts_cfg.ignored_dirs.iter().cloned().collect();
+        let mentions = mcview_views::seams::scan_mentions(
+            &lits,
+            &[root_string],
+            &ignored,
+            mcview_views::seams::DEFAULT_TOPE_BYTES,
+        );
+        let seams_table = match &facts_cfg.seams {
+            toml::Value::Table(t) => Some(t),
+            _ => None,
+        };
+        let str_list = |key: &str| -> Vec<String> {
+            seams_table
+                .and_then(|t| t.get(key))
+                .and_then(toml::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let rows = mcview_views::seams::reachability(
+            &cat,
+            &mentions,
+            &str_list("inert"),
+            &["tool".to_owned()],
+            &str_list("selectors"),
+        );
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+            return;
+        }
+        print_reach_rows(&rows, args.limit);
         return;
     }
 
@@ -945,41 +1833,614 @@ fn main() {
         return;
     }
 
-    if let Some(entry) = args.sequence.clone() {
-        // Sin weave: `--to` da el literal (M-179) y `▸` no resuelve (el
-        // weave vive en `graph/weave.py`, fuera del recorte y sin
-        // contraparte en los crates).
-        if let Some(dst) = &args.to {
-            let _ = dst;
-            let msg = "«--to» needs the workspace weave";
-            if args.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({"error": msg})).unwrap()
-                );
+    if args.risk {
+        let dead_ids: Vec<String> = census
+            .levels
+            .get("DEAD_CANDIDATE")
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
+        let rows = mcview_views::heatmap::deletion_risk(vgraph, &dead_ids, &rank);
+        if args.json {
+            let take = py_slice_len(rows.len(), args.limit);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rows[..take]).unwrap()
+            );
+            return;
+        }
+        let mut grouped: Vec<(String, Vec<&mcview_views::heatmap::DeletionRisk>)> =
+            Vec::new();
+        for f in &rows {
+            if let Some(g) = grouped.iter_mut().find(|(file, _)| *file == f.file) {
+                g.1.push(f);
             } else {
-                println!("\n  {msg}\n");
+                grouped.push((f.file.clone(), vec![f]));
+            }
+        }
+        let mut res: Vec<(String, usize, f64, f64)> = grouped
+            .iter()
+            .map(|(file, v)| {
+                let mean = v.iter().map(|x| x.risk).sum::<f64>() / v.len() as f64;
+                (file.clone(), v.len(), mean, v[0].dead_frac)
+            })
+            .collect();
+        res.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        println!(
+            "\n  DELETION RISK — {} candidates across {} files",
+            rows.len(),
+            grouped.len()
+        );
+        println!("  from SAFEST to RISKIEST. It does not change the verdict, it changes the order.\n");
+        println!("  {:46} {:>7} {:>6} {:>7}", "file", "dead", "%file", "risk");
+        let trunc = |s: &str| -> String { s.chars().take(46).collect() };
+        for r in res.iter().take(12) {
+            println!(
+                "  {:46} {:7} {:5.0}% {:7.3}",
+                trunc(&r.0),
+                r.1,
+                100.0 * r.3,
+                r.2
+            );
+        }
+        println!("  {:46}", "…");
+        for r in res.iter().rev().take(5).rev() {
+            println!(
+                "  {:46} {:7} {:5.0}% {:7.3}",
+                trunc(&r.0),
+                r.1,
+                100.0 * r.3,
+                r.2
+            );
+        }
+        println!("\n  It ranks by IMPACT if the verdict is wrong, NOT by the probability");
+        println!("  that it is: a dead symbol in a hot zone breaks more when deleted.");
+        println!("  (The hypothesis 'hot zone = more false positives' was refuted:");
+        println!("   the 4 worst-ranked turned out to be genuinely dead.)\n");
+        return;
+    }
+
+    if args.islands {
+        let r = mcview_views::communities::islands(vgraph, &pcfg);
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+            return;
+        }
+        println!("\n  ISLANDS — {}", pcfg.name);
+        println!("  size is NOT a splitting criterion; fragmentation is\n");
+        println!(
+            "  {:44} {:>5} {:>5} {:>6} {:>6}",
+            "file", "sym", "coh", "largest", "islands"
+        );
+        println!("  {}", "-".repeat(76));
+        for f in r.iter().take(16) {
+            let file: String = f.file.chars().take(44).collect();
+            println!(
+                "  {:44} {:5} {:5.2} {:4.0}% {:6}   {}",
+                file, f.symbols, f.cohesion, f.mayor_pct * 100.0, f.islands, f.verdict
+            );
+        }
+        let a_div = r.iter().find(|f| f.verdict.starts_with("DIVIDIR"));
+        if let Some(f) = a_div {
+            println!("\n  Where to cut {} — each island is a file:", f.file);
+            for c in f.cortes.iter().take(6) {
+                let names: Vec<&str> = c.iter().take(6).map(String::as_str).collect();
+                println!("    [{:2}] {}", c.len(), names.join(", "));
+            }
+        }
+        println!("\n  largest≥60% = one big thing, do not split even at 2,000 lines.");
+        println!("  largest<30% with ≥3 islands = several things cohabiting.");
+        println!("  cohesion<0.15 = it is not even cohesive; splitting does not fix it.\n");
+        return;
+    }
+
+    if args.hierarchy {
+        let subs = mcview_views::communities::submodules(
+            vgraph,
+            &pcfg,
+            &pcfg.crosscutting_modules,
+        );
+        let merges = mcview_views::communities::merges(vgraph, &pcfg);
+        if args.json {
+            let out = serde_json::json!({
+                "project": pcfg.name,
+                "submodules": subs,
+                "merges": merges,
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            return;
+        }
+        fn verdict(c: f64, k: usize, transversal: bool) -> String {
+            if transversal {
+                "crosscutting — plumbing, not applicable".to_owned()
+            } else if c >= 0.40 {
+                "cohesive — leave it".to_owned()
+            } else if c >= 0.15 {
+                format!("split into {k}")
+            } else {
+                "SCATTERED — not a module".to_owned()
+            }
+        }
+        println!("\n  HIERARCHY — {}", pcfg.name);
+        println!("  the same Markov chain, run INSIDE each module\n");
+        println!("  ── SPLIT ──────────────────────────────────────────────────");
+        println!("  cohesion = fraction of the module's references that stay inside\n");
+        println!(
+            "  {:26} {:>5} {:>6} {:>6}   verdict",
+            "module", "sym", "cohes", "k_sub"
+        );
+        let mut sorted_subs = subs.clone();
+        sorted_subs.sort_by(|a, b| {
+            b.cohesion
+                .partial_cmp(&a.cohesion)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for f in &sorted_subs {
+            let module: String = f.module.chars().take(26).collect();
+            println!(
+                "  {:26} {:5} {:6.2} {:6}   {}",
+                module,
+                f.symbols,
+                f.cohesion,
+                f.k_sub,
+                verdict(f.cohesion, f.k_sub, f.transversal)
+            );
+        }
+        println!("\n  ── MERGE ──────────────────────────────────────────────────");
+        let positives: Vec<&mcview_views::communities::MergeRow> =
+            merges.iter().filter(|x| x.delta_q > 0.0).collect();
+        println!("  ΔQ>0 = there are more edges between those two modules than chance predicts\n");
+        for x in merges.iter().take(8) {
+            let a: String = x.a.chars().take(24).collect();
+            let b: String = x.b.chars().take(24).collect();
+            println!("    {:+8.4}  {:24} + {}", x.delta_q, a, b);
+        }
+        if !positives.is_empty() {
+            let largest = positives[0].delta_q;
+            println!("\n    {} pairs with ΔQ>0 out of {}.", positives.len(), merges.len());
+            println!(
+                "    The largest is {largest:.4} — judge the MAGNITUDE, not the sign:"
+            );
+            println!("    a merge that moves less than 5% of total Q changes nothing.");
+        }
+        println!();
+        return;
+    }
+
+    if args.k {
+        let r = mcview_views::communities::sweep_k(vgraph, &pcfg);
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+            return;
+        }
+        println!("\n  NATURAL K — {}   ({} core symbols)", pcfg.name, r.symbols);
+        println!("  Newman modularity: internal density minus what chance would predict\n");
+        println!("    {:>10} {:>5} {:>8}", "inflation", "k", "Q");
+        for f in &r.barrido {
+            let mark = if f.q == r.optima.q { "  ←" } else { "" };
+            println!("    {:10.2} {:5} {:8.3}{mark}", f.inflation, f.k, f.q);
+        }
+        let (d, o) = (&r.declarada, &r.optima);
+        println!("\n    declared by you:   k={}   Q={:.3}", format_args!("{:3}", d.k), d.q);
+        println!("    graph optimum:     k={}   Q={:.3}", format_args!("{:3}", o.k), o.q);
+        if d.q > 0.0 {
+            println!(
+                "    → your partition captures {:.0}% of the reachable modularity",
+                100.0 * d.q / o.q
+            );
+        }
+        println!("\n    Q>0.3 = clear modular structure · Q<0.3 = high coupling");
+        println!("    Careful: maximizing Q has a resolution limit — k is an order of");
+        println!("    magnitude, not an exact number.\n");
+        return;
+    }
+
+    if args.modules_flag {
+        let grupos = mcview_views::communities::cluster(vgraph, &pcfg, args.inflation);
+        let c = mcview_views::communities::contrast(vgraph, &pcfg, &grupos);
+        let rows = mcview_views::heatmap::by_module(vgraph, &pcfg, &rank);
+        if args.json {
+            let describes: Vec<mcview_views::communities::Describe> = grupos
+                .iter()
+                .filter(|g| g.len() >= 6)
+                .map(|g| mcview_views::communities::describe(vgraph, &pcfg, g, Some(&rank)))
+                .collect();
+            let out = serde_json::json!({
+                "project": pcfg.name,
+                "inflation": args.inflation,
+                "declarados": rows,
+                "contrast": c,
+                "grupos": describes,
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            return;
+        }
+        if pcfg.modules.is_empty() {
+            println!("\n  \u{26a0} no [modules] in the .toml: grouping by DIRECTORY. Every row below");
+            println!("    is a folder, so this measures proximity, not lines of work. Declaring");
+            println!("    them by responsibility is what makes this table mean something.");
+        }
+        println!("\n  LINES OF WORK — {}   (inflation {})", pcfg.name, py_float(args.inflation));
+        println!("  declared by you vs discovered by the walker\n");
+        println!(
+            "  {:26} {:>7} {:>5} {:>6} {:>11}",
+            "declared line", "mass", "sym", "cold", "sym/%mass"
+        );
+        println!("  {}", "-".repeat(62));
+        for f in &rows {
+            if f.symbols < 12 {
+                continue;
+            }
+            let module: String = f.module.chars().take(26).collect();
+            println!(
+                "  {:26} {:6.2}% {:5} {:5.0}% {:11.0}",
+                module,
+                f.pct,
+                f.symbols,
+                100.0 * f.frios as f64 / f.symbols as f64,
+                f.symbols as f64 / f.pct.max(0.01)
+            );
+        }
+        println!("\n  ── DISAGREEMENT ───────────────────────────────────────────");
+        if !c.partidos.is_empty() {
+            println!("\n  SPLIT — the name hides more than one thing:");
+            for x in &c.partidos {
+                let module: String = x.module.chars().take(28).collect();
+                println!(
+                    "    {:28} {:4} sym across {:2} groups · {:.0}% in the largest",
+                    module, x.symbols, x.grupos, x.concentration * 100.0
+                );
+            }
+        } else {
+            println!("\n  SPLIT: none — every declared line is coherent");
+        }
+        if !c.fundidos.is_empty() {
+            println!("\n  MERGED — the code does not tell them apart:");
+            for x in c.fundidos.iter().take(8) {
+                let mods: Vec<String> = x
+                    .modules
+                    .iter()
+                    .take(3)
+                    .map(|m| m.chars().take(22).collect())
+                    .collect();
+                println!("    {}", mods.join(" + "));
+            }
+        } else {
+            println!("\n  MERGED: none");
+        }
+        let large: Vec<&Vec<String>> =
+            grupos.iter().filter(|g| g.len() >= 8).collect();
+        println!("\n  ── DISCOVERED GROUPS ({} with ≥8 symbols) ──", large.len());
+        for g in large.iter().take(10) {
+            let d = mcview_views::communities::describe(vgraph, &pcfg, g, Some(&rank));
+            let dec: Vec<String> = d
+                .declarados
+                .iter()
+                .take(2)
+                .map(|(m, n)| format!("{m}({n})"))
+                .collect();
+            let purity = d
+                .declarados
+                .first()
+                .map(|(_, n)| *n as f64 / d.symbols as f64)
+                .unwrap_or(0.0);
+            println!(
+                "\n    {:4} sym · {:3} files · purity {:.0}%",
+                d.symbols, d.files, purity * 100.0
+            );
+            println!("         {}", dec.join(", "));
+            if let Some((top, _)) = d.top_files.first() {
+                println!("         {top}");
+            }
+        }
+        println!();
+        return;
+    }
+
+    if args.locks || args.propose.is_some() {
+        if let Some((from, to)) = &args.propose {
+            let outcome =
+                mcview_views::locks::propose(vgraph, &pcfg, &rank, from, to, 10);
+            if args.json {
+                let out = match &outcome {
+                    mcview_views::locks::ProposeOutcome::Error(e) => {
+                        serde_json::json!({"error": e})
+                    }
+                    mcview_views::locks::ProposeOutcome::NoCandidates {
+                        src,
+                        dst,
+                        no_candidates,
+                        direct_path,
+                    } => serde_json::json!({
+                        "src": src,
+                        "dst": dst,
+                        "candidates": [],
+                        "toml": "",
+                        "no_candidates": no_candidates,
+                        "direct_path": direct_path,
+                    }),
+                    mcview_views::locks::ProposeOutcome::Candidates {
+                        src,
+                        dst,
+                        candidates,
+                        toml,
+                    } => serde_json::json!({
+                        "src": src,
+                        "dst": dst,
+                        "candidates": candidates,
+                        "toml": toml,
+                    }),
+                };
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                return;
+            }
+            match &outcome {
+                mcview_views::locks::ProposeOutcome::Error(e) => {
+                    println!("\n  {e}\n");
+                }
+                mcview_views::locks::ProposeOutcome::NoCandidates {
+                    src,
+                    dst,
+                    no_candidates,
+                    direct_path,
+                } => {
+                    println!("\n  CANDIDATES — {src} → {dst}\n");
+                    println!("    {no_candidates}\n");
+                    for step in direct_path.iter().take(6) {
+                        println!("      ↳ {step}");
+                    }
+                    println!();
+                }
+                mcview_views::locks::ProposeOutcome::Candidates {
+                    src,
+                    dst,
+                    candidates,
+                    toml,
+                } => {
+                    println!("\n  CANDIDATES — {src} → {dst}\n");
+                    for c in candidates {
+                        println!(
+                            "    {:6.2}%  {:12} {:34} {}",
+                            c.mass_pct, c.kind, c.guarantee, c.loc
+                        );
+                    }
+                    println!("\n  To lock it, paste into the .toml:\n\n{toml}");
+                }
             }
             return;
         }
+        let report =
+            mcview_views::locks::verify(vgraph, &pcfg, &pcfg.name, &facts_cfg.locks);
+        if args.json {
+            let mut lock_objs = Vec::new();
+            for lr in &report.locks {
+                let mut o = serde_json::Map::new();
+                o.insert("name".to_owned(), lr.row.name.clone());
+                o.insert("src".to_owned(), lr.row.src.clone());
+                o.insert("dst".to_owned(), lr.row.dst.clone());
+                if let Some(err) = &lr.row.error {
+                    o.insert("error".to_owned(), serde_json::json!(err));
+                } else {
+                    o.insert(
+                        "kind".to_owned(),
+                        serde_json::json!(lr.row.kind.clone().unwrap_or_default()),
+                    );
+                    o.insert("guarantee".to_owned(), lr.row.guarantee.clone());
+                }
+                o.insert("verdict".to_owned(), serde_json::json!(lr.verdict));
+                if let Some(p) = &lr.path {
+                    o.insert("path".to_owned(), serde_json::json!(p));
+                }
+                if let Some(ev) = &lr.evidence {
+                    o.insert("evidence".to_owned(), serde_json::json!(ev));
+                }
+                if let Some(w) = &lr.why {
+                    o.insert("why".to_owned(), serde_json::json!(w));
+                }
+                lock_objs.push(serde_json::Value::Object(o));
+            }
+            let mut count_obj = serde_json::Map::new();
+            for (k, v) in &report.count {
+                count_obj.insert(k.clone(), serde_json::json!(v));
+            }
+            let out = serde_json::json!({
+                "project": report.project,
+                "locks": lock_objs,
+                "count": count_obj,
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            return;
+        }
+        println!("\n  LOCKS ON CONNECTIONS — {}\n", report.project);
+        let display_val = |v: &serde_json::Value| match v {
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        for c in &report.locks {
+            println!("    {:9} {}", c.verdict, display_val(&c.row.name));
+            if let Some(w) = &c.why {
+                if !w.is_empty() {
+                    println!("              {w}");
+                }
+            }
+            if let Some(p) = &c.path {
+                for step in p.iter().take(6) {
+                    println!("              ↳ {step}");
+                }
+            }
+        }
+        println!("\n  {}\n", py_count_repr(&report.count));
+        return;
+    }
+
+    // --sequence + --decisions: el árbol de decisiones sobre el weave.
+    if args.sequence.is_some() && args.decisions {
+        let entry = args.sequence.clone().expect("checked above");
+        let Some(dst) = &args.to else {
+            eprintln!(
+                "  --decisions needs --to: the tree is built between an entry and a \
+                 destination.\n  e.g. --sequence 'principal▸Ingesta' \
+                 --to 'principal▸services/enrichment_service.py'"
+            );
+            std::process::exit(1);
+        };
+        let weave = match Index::weave_for(&config_dir_abs(&cfg_path)) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let statuses = status_map_from(weave.levels());
+        let obs_map: Option<BTreeMap<String, i64>> = if args.runtime {
+            let label = config_label(&cfg_path);
+            let mut mapped: BTreeMap<String, i64> = BTreeMap::new();
+            for (id, t) in index.runtime().clone() {
+                let key = format!("{label}▸{id}");
+                if weave.graph.symbols.contains_key(&key) {
+                    mapped.insert(key, t);
+                }
+            }
+            Some(mapped)
+        } else {
+            None
+        };
+        let outcome = mcview_views::decisions::build(
+            &weave,
+            &entry,
+            dst,
+            &statuses,
+            obs_map.as_ref(),
+            !args.no_collapse,
+        );
+        if args.json {
+            match &outcome {
+                mcview_views::decisions::DecisionsOutcome::Error(e) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+                    );
+                }
+                mcview_views::decisions::DecisionsOutcome::Built(m) => {
+                    println!("{}", serde_json::to_string_pretty(m).unwrap());
+                }
+            }
+        } else if args.html {
+            match &outcome {
+                mcview_views::decisions::DecisionsOutcome::Built(m) => {
+                    let datos = serde_json::to_string(m).unwrap();
+                    println!(
+                        "{}",
+                        mcview_views::canvas::page_datos(&m.project, &datos)
+                    );
+                }
+                mcview_views::decisions::DecisionsOutcome::Error(_) => {
+                    println!("{}", mcview_views::decisions::report(&outcome));
+                }
+            }
+        } else {
+            println!("{}", mcview_views::decisions::report(&outcome));
+        }
+        return;
+    }
+
+    if let Some(entry) = args.sequence.clone() {
+        let use_weave = entry.contains('▸');
         let obs_set: Option<BTreeSet<String>> = if args.runtime {
             if proven.is_empty() {
                 println!(
                     "  no runtime census in .mcview/ or .salud/ — the steps go unmarked (absence of evidence, not evidence of absence)\n"
                 );
             }
-            Some(proven.clone())
+            if use_weave {
+                Some(weave_obs(&proven, &config_label(&cfg_path)))
+            } else {
+                Some(proven.clone())
+            }
         } else {
             None
         };
+        let weave_owned: Option<mcview_graph::weave::Weave> = if use_weave {
+            match Index::weave_for(&config_dir_abs(&cfg_path)) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            None
+        };
+        let wviews: Option<(
+            mcview_views::graph::Graph,
+            mcview_views::config::ProjectConfig,
+            BTreeMap<String, f64>,
+        )> = weave_owned.as_ref().map(|w| {
+            let (g, c) = Index::weave_views(w);
+            let r = mcview_views::heatmap::pagerank(&g, &c);
+            (g, c, r)
+        });
+        let (graph_ref, cfg_ref, rank_ref): (
+            &mcview_views::graph::Graph,
+            &mcview_views::config::ProjectConfig,
+            &BTreeMap<String, f64>,
+        ) = match &wviews {
+            Some((g, c, r)) => (g, c, r),
+            None => (vgraph, &pcfg, &rank),
+        };
+        let mut resolved_ids: Option<BTreeSet<String>> = None;
+        let mut resolved_inside: Option<BTreeSet<String>> = None;
+        let mut resolve_error: Option<String> = None;
+        if let Some(weave) = &weave_owned {
+            let (ids, err) = weave.resolve(&entry);
+            match err {
+                Some(e) => resolve_error = Some(e),
+                None => {
+                    resolved_ids = Some(ids);
+                    if let Some(dst) = &args.to {
+                        match mcview_views::route::trace(weave, &entry, dst) {
+                            mcview_views::route::RouteOutcome::Traced(r) => {
+                                resolved_inside = Some(r.inside.clone());
+                            }
+                            mcview_views::route::RouteOutcome::Error(e) => {
+                                resolve_error = Some(e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let opts = mcview_views::sequence::TraceOptions {
             depth: args.depth,
             top: mcview_views::sequence::TOPE_POR_NIVEL,
-            dst: None,
+            dst: args.to.as_deref(),
             obs: obs_set.as_ref(),
         };
         if args.todas {
-            let narrated = match mcview_views::sequence::trace_with(&vgraph, &pcfg, &rank, &entry, &opts) {
+            let opts_no_dst = mcview_views::sequence::TraceOptions {
+                dst: None,
+                ..opts
+            };
+            let traced = if let Some(e) = &resolve_error {
+                mcview_views::sequence::TraceOutcome::Error(e.clone())
+            } else if let Some(ids) = &resolved_ids {
+                mcview_views::sequence::trace_with_resolved(
+                    graph_ref,
+                    rank_ref,
+                    &entry,
+                    ids,
+                    None,
+                    &opts_no_dst,
+                )
+            } else {
+                mcview_views::sequence::trace_with(
+                    graph_ref,
+                    cfg_ref,
+                    rank_ref,
+                    &entry,
+                    &opts_no_dst,
+                )
+            };
+            let narrated = match &traced {
                 mcview_views::sequence::TraceOutcome::Traced(r) => {
                     let mut vistos = BTreeSet::new();
                     mcview_views::sequence::collect_ids(&r.tree, &mut vistos);
@@ -987,40 +2448,258 @@ fn main() {
                 }
                 mcview_views::sequence::TraceOutcome::Error(_) => Some(BTreeSet::new()),
             };
-            let outcome = mcview_views::sequence::reach_all(
-                &vgraph,
-                &pcfg,
-                &entry,
-                obs_set.as_ref(),
-                narrated.as_ref(),
-            );
+            let outcome = if let Some(e) = &resolve_error {
+                mcview_views::sequence::ReachOutcome::Error(e.clone())
+            } else if let Some(ids) = &resolved_ids {
+                mcview_views::sequence::reach_all_resolved(
+                    graph_ref,
+                    cfg_ref,
+                    &entry,
+                    ids,
+                    obs_set.as_ref(),
+                    narrated.as_ref(),
+                )
+            } else {
+                mcview_views::sequence::reach_all(
+                    graph_ref,
+                    cfg_ref,
+                    &entry,
+                    obs_set.as_ref(),
+                    narrated.as_ref(),
+                )
+            };
             if args.json {
                 println!("{}", reach_json(&outcome));
             } else {
                 println!(
                     "{}",
-                    mcview_views::sequence::report_reach(&vgraph, &pcfg, &outcome)
+                    mcview_views::sequence::report_reach(graph_ref, cfg_ref, &outcome)
                 );
             }
             return;
         }
-        let outcome = mcview_views::sequence::trace_with(&vgraph, &pcfg, &rank, &entry, &opts);
-        if args.mermaid.is_some() {
-            // `mermaid` de mapa (con --flow) queda fuera; aquí solo el de
-            // secuencia, igual que Python en esta rama.
-            println!(
-                "{}",
-                mcview_views::sequence::mermaid(&vgraph, &pcfg, &outcome)
-            );
-            return;
-        }
+        let outcome = if let Some(e) = &resolve_error {
+            mcview_views::sequence::TraceOutcome::Error(e.clone())
+        } else if !use_weave && args.to.is_some() {
+            // Python: sin weave (entrada sin ▸) `--to` no tiene ruta que
+            // recorrer — el literal es la respuesta (`sequence.trace`).
+            mcview_views::sequence::TraceOutcome::Error(
+                "«--to» needs the workspace weave".to_owned(),
+            )
+        } else if let Some(ids) = &resolved_ids {
+            mcview_views::sequence::trace_with_resolved(
+                graph_ref,
+                rank_ref,
+                &entry,
+                ids,
+                resolved_inside.clone(),
+                &opts,
+            )
+        } else {
+            mcview_views::sequence::trace_with(graph_ref, cfg_ref, rank_ref, &entry, &opts)
+        };
         if args.json {
             println!("{}", trace_json(&outcome));
             return;
         }
+        if args.html {
+            let comando = std::env::args().collect::<Vec<_>>().join(" ");
+            println!(
+                "{}",
+                mcview_views::page::render_sequence(&outcome, &comando, &|sid| {
+                    mcview_views::sequence::lane(graph_ref, cfg_ref, sid)
+                })
+            );
+            return;
+        }
+        if args.mermaid.is_some() {
+            println!(
+                "{}",
+                mcview_views::sequence::mermaid(graph_ref, cfg_ref, &outcome)
+            );
+            return;
+        }
         println!(
             "{}",
-            mcview_views::sequence::report(&vgraph, &pcfg, &outcome)
+            mcview_views::sequence::report(graph_ref, cfg_ref, &outcome)
+        );
+        return;
+    }
+
+    if let Some(route_name) = &args.route.clone() {
+        let ws_root = config_dir_abs(&cfg_path);
+        let ws = ws_root.join("mcview.workspace.toml");
+        if !ws.exists() {
+            eprintln!(
+                "  {} is missing — that is where [[routes]] are declared",
+                ws.display()
+            );
+            std::process::exit(1);
+        }
+        let text = std::fs::read_to_string(&ws).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1);
+        });
+        let doc: toml::Value = toml::from_str(&text).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1);
+        });
+        let decl: Vec<toml::Value> = doc
+            .get("routes")
+            .and_then(toml::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let elegido = decl
+            .iter()
+            .find(|d| d.get("name").and_then(toml::Value::as_str) == Some(route_name.as_str()));
+        let Some(elegido) = elegido else {
+            let names: Vec<String> = decl
+                .iter()
+                .map(|d| py_repr(d.get("name").and_then(toml::Value::as_str).unwrap_or("")))
+                .collect();
+            eprintln!("  declared routes: {}", names.join(", "));
+            std::process::exit(1);
+        };
+        let rsrc = elegido
+            .get("src")
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let rdst = elegido
+            .get("dst")
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let weave = match Index::weave_for(&ws_root) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        let outcome = mcview_views::route::trace(&weave, &rsrc, &rdst);
+        if args.json {
+            let out = match &outcome {
+                mcview_views::route::RouteOutcome::Error(e) => {
+                    serde_json::json!({"error": e})
+                }
+                mcview_views::route::RouteOutcome::Traced(r) => {
+                    let sorted = |s: &BTreeSet<String>| -> Vec<String> {
+                        s.iter().cloned().collect()
+                    };
+                    serde_json::json!({
+                        "src": r.src,
+                        "dst": r.dst,
+                        "inside": sorted(&r.inside),
+                        "origin": sorted(&r.origin),
+                        "sink": sorted(&r.sink),
+                        "symbols": r.symbols,
+                        "projects": r.projects,
+                        "chokepoints": r.chokepoints,
+                        "seams": r.seams,
+                        "shortest_path": r.shortest_path,
+                    })
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            return;
+        }
+        if args.html {
+            if let mcview_views::route::RouteOutcome::Traced(r) = &outcome {
+                let (wgraph, wpcfg) = Index::weave_views(&weave);
+                let wrank = mcview_views::heatmap::pagerank(&wgraph, &wpcfg);
+                let status_map = status_map_from(weave.levels());
+                let mut modelo = mcview_views::atlas::build(
+                    &wgraph,
+                    &wpcfg,
+                    &wrank,
+                    &status_map,
+                    &r.origin,
+                    Some(&r.inside),
+                    None,
+                    "depth",
+                );
+                modelo.project = format!("{route_name}: {rsrc} → {rdst}");
+                println!("{}", mcview_views::canvas::page(&modelo));
+                return;
+            }
+        }
+        println!("{}", mcview_views::route::report(&weave, &outcome));
+        return;
+    }
+
+    if args.atlas && args.workshop {
+        let modelo = match Index::workshop_for(&config_dir_abs(&cfg_path)) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        if args.json {
+            println!("{}", serde_json::to_string(&modelo).unwrap());
+            return;
+        }
+        let title = modelo
+            .get("project")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let datos = serde_json::to_string(&modelo).unwrap();
+        println!("{}", mcview_views::canvas::page_datos(&title, &datos));
+        return;
+    }
+
+    if args.atlas {
+        let status_map = status_map_from(&census.levels);
+        let mut roots: BTreeSet<String> = vgraph
+            .product_roots
+            .iter()
+            .filter(|r| {
+                vgraph
+                    .symbol(r)
+                    .map(|s| pcfg.is_product(&s.file))
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        let mut only: Option<BTreeSet<String>> = None;
+        let mut seam: Option<mcview_views::atlas::Seam> = None;
+        if let Some(surface) = &args.origin {
+            let sr = mcview_views::atlas::from_surface(vgraph, &pcfg, surface);
+            if let Some(err) = sr.error {
+                eprintln!("  {err}");
+                std::process::exit(1);
+            }
+            roots = sr.entries;
+            only = Some(sr.reachable);
+            seam = sr.seam;
+        }
+        let modelo = mcview_views::atlas::build(
+            vgraph,
+            &pcfg,
+            &rank,
+            &status_map,
+            &roots,
+            only.as_ref(),
+            seam.as_ref(),
+            "layer",
+        );
+        let mut v = serde_json::to_value(&modelo).unwrap();
+        if let serde_json::Value::Object(obj) = &mut v {
+            obj.insert(
+                "surface".to_owned(),
+                serde_json::to_value(&args.origin).unwrap(),
+            );
+        }
+        if args.json {
+            println!("{}", serde_json::to_string(&v).unwrap());
+            return;
+        }
+        let datos = serde_json::to_string(&v).unwrap();
+        println!(
+            "{}",
+            mcview_views::canvas::page_datos(&modelo.project, &datos)
         );
         return;
     }
@@ -1032,6 +2711,53 @@ fn main() {
         return;
     }
 
+    if let Some(status) = &args.status {
+        let mut chosen: Vec<String> = census
+            .levels
+            .get(status)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
+        // Python ordena por archivo sobre el conjunto (orden de set
+        // dentro del mismo archivo: hash-dependiente); aquí el
+        // desempate es por id, determinista (delta declarado).
+        chosen.sort_by(|a, b| {
+            let fa = vgraph.symbol(a).map(|s| s.file.as_str()).unwrap_or("");
+            let fb = vgraph.symbol(b).map(|s| s.file.as_str()).unwrap_or("");
+            fa.cmp(fb).then_with(|| a.cmp(b))
+        });
+        let take = py_slice_len(chosen.len(), args.limit);
+        if args.json {
+            let mut rows = Vec::new();
+            for sid in chosen.iter().take(take) {
+                if let Some(s) = vgraph.symbol(sid) {
+                    rows.push(serde_json::json!({
+                        "name": s.name,
+                        "kind": s.kind,
+                        "loc": s.loc(),
+                        "status": if proven.contains(sid) { "ALIVE_PROVEN".to_owned() } else { status.clone() },
+                    }));
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+            return;
+        }
+        println!("{status} — {}", glosa(status));
+        println!("  {} symbols\n", chosen.len());
+        for sid in chosen.iter().take(take) {
+            if let Some(s) = vgraph.symbol(sid) {
+                let mark = if proven.contains(sid) { "  [EXECUTED]" } else { "" };
+                println!("  {:8} {:34} {}{mark}", s.kind, s.name, s.loc());
+            }
+        }
+        return;
+    }
+
+    let dup_report: Option<mcview_views::duplicates::DuplicatesReport> =
+        if args.no_duplicates {
+            None
+        } else {
+            Some(index.duplicates().clone())
+        };
     print_summary(
         &pcfg.name,
         census.symbols,

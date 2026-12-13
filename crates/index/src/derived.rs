@@ -483,6 +483,181 @@ fn build_exists_index(
     out
 }
 
+/// Catálogo de seams de un proyecto desde su config de hechos
+/// (T-RUST-07C). Las observaciones de literales llegan vacías: el
+/// extractor no las produce todavía, el delta declarado de `--seams`
+/// desde T-RUST-07 (un proyecto con `[seams]` declarado detecta en
+/// Python desde las fuentes y aquí devuelve el catálogo vacío). Sin
+/// `[seams]` declarado el resultado es el mismo en ambos.
+pub(crate) fn catalog_for(cfg: &FactsConfig) -> mcview_views::seams::Catalog {
+    let seams: mcview_views::seams::SeamsConfig = cfg
+        .seams
+        .clone()
+        .try_into()
+        .unwrap_or_default();
+    let input = mcview_views::seams::ProjectInput {
+        name: cfg.name.clone(),
+        language: cfg.language.clone(),
+        seams: Some(seams),
+        py: Default::default(),
+        ts: Default::default(),
+    };
+    mcview_views::seams::detect(&input)
+}
+
+/// `ProjectConfig` compuesta para el weave (T-RUST-07C): cada
+/// declaración viaja prefijada por el rótulo (`backend▸svc/`), así
+/// `module_of`/`area_of`/`is_product_dir` despachan por prefijo con
+/// la misma semántica que `WeaveConfig` de Python — módulo
+/// perteneciente gana por prefijo más largo y el fallback de dos
+/// niveles coincide (`<label>▸a/b` en ambos).
+pub(crate) fn weave_project_config(
+    weave: &mcview_graph::weave::Weave,
+) -> ProjectConfig {
+    let pre = mcview_graph::weave::SEP;
+    let mut pcfg = ProjectConfig {
+        name: weave.cfg.name.clone(),
+        surfaces: weave.cfg.surfaces.clone(),
+        ..ProjectConfig::default()
+    };
+    for (label, proj) in weave.projects() {
+        let cfg = &proj.cfg;
+        let pfx = |s: &str| format!("{label}{pre}{s}");
+        for (m, prefixes) in &cfg.modules {
+            pcfg.modules
+                .entry(pfx(m))
+                .or_default()
+                .extend(prefixes.iter().map(|p| pfx(p)));
+        }
+        for (a, prefixes) in &cfg.areas {
+            pcfg.areas
+                .entry(a.clone())
+                .or_default()
+                .extend(prefixes.iter().map(|p| pfx(p)));
+        }
+        pcfg.root_dirs.extend(cfg.root_dirs.iter().map(|p| pfx(p)));
+        pcfg.product_dirs
+            .extend(cfg.product_dirs.iter().map(|p| pfx(p)));
+        pcfg.crosscutting_modules
+            .extend(cfg.crosscutting_modules.iter().map(|m| pfx(m)));
+        pcfg.observability
+            .extend(cfg.observability.iter().map(|p| pfx(p)));
+        pcfg.transport.extend(cfg.transport.iter().map(|p| pfx(p)));
+        // dispatch: Python's WeaveConfig carries none (blueprint over
+        // the weave sees no dispatch cut), so the composite leaves it
+        // empty on purpose.
+    }
+    pcfg
+}
+
+/// Snapshot para `--diff` (`views/diff.py:Snapshot.__init__`) desde
+/// los hechos ya recogidos: símbolos por (file, name) con su área,
+/// niveles dead/weak sin línea, filas de calor y huellas/gramas de
+/// esqueleto de las funciones no excluidas.
+pub(crate) fn snapshot_from(
+    facts: &BTreeMap<String, FileFacts>,
+    cfg: &FactsConfig,
+    views: &ViewsGraph,
+    rank: &BTreeMap<String, f64>,
+) -> mcview_views::diff::Snapshot {
+    use mcview_views::diff::{EsqueletoEntry, GramEntry, Snapshot, SnapshotSymbol, SymKey};
+    let mut symbols: Vec<SnapshotSymbol> = Vec::new();
+    let mut pos: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut id_key: BTreeMap<String, SymKey> = BTreeMap::new();
+    for s in &views.symbols {
+        let key = (s.file.clone(), s.name.clone());
+        id_key.insert(
+            s.id.clone(),
+            SymKey {
+                file: s.file.clone(),
+                name: s.name.clone(),
+            },
+        );
+        let entry = SnapshotSymbol {
+            file: s.file.clone(),
+            name: s.name.clone(),
+            area: cfg.area_of(&s.file).to_owned(),
+        };
+        match pos.get(&key) {
+            Some(&i) => symbols[i] = entry,
+            None => {
+                pos.insert(key, symbols.len());
+                symbols.push(entry);
+            }
+        }
+    }
+    let keys_of = |level: &str| -> Vec<SymKey> {
+        views
+            .levels
+            .get(level)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id_key.get(id).cloned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let rows = mcview_views::heatmap::by_file(views, rank);
+    let conc = mcview_views::heatmap::concentration(&rows);
+
+    let min_fn = cfg.min_statements.max(0) as usize;
+    let python_row = cfg.language == "python";
+    let mut esqueletos: Vec<EsqueletoEntry> = Vec::new();
+    let mut grams: Vec<GramEntry> = Vec::new();
+    let mut epos: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for s in &views.symbols {
+        if s.kind != "function" || cfg.excluded_from_duplicates(&s.file) {
+            continue;
+        }
+        let raw = facts
+            .get(&s.file)
+            .and_then(|ff| {
+                ff.skeletons
+                    .iter()
+                    .find(|e| e.line as u32 == s.line && e.name == s.name)
+                    .and_then(|e| e.skeleton.clone())
+            });
+        let Some(esq) = fingerprinted(raw, min_fn, python_row) else {
+            continue;
+        };
+        let key = (s.file.clone(), s.name.clone());
+        let fp = mcview_views::duplicates::blake2b_hex(esq.as_bytes(), 16);
+        let fp8: String = fp.chars().take(8).collect();
+        let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
+            .into_iter()
+            .collect();
+        match epos.get(&key) {
+            Some(&i) => {
+                esqueletos[i].fingerprint = fp8;
+                grams[i].grams = gr;
+            }
+            None => {
+                epos.insert(key.clone(), esqueletos.len());
+                esqueletos.push(EsqueletoEntry {
+                    file: key.0.clone(),
+                    name: key.1.clone(),
+                    fingerprint: fp8,
+                });
+                grams.push(GramEntry {
+                    file: key.0,
+                    name: key.1,
+                    grams: gr,
+                });
+            }
+        }
+    }
+    Snapshot {
+        symbols,
+        dead: keys_of("DEAD_CANDIDATE"),
+        weak: keys_of("ALIVE_PRODUCT_WEAK"),
+        rows,
+        conc,
+        esqueletos,
+        grams,
+        jaccard_threshold: cfg.jaccard_threshold,
+    }
+}
+
 /// `mcview.py --exists` sobre el índice fresco: extrae el candidato
 /// Python y delega la consulta en `mcview_views::exists::query`.
 pub(crate) fn exists_query(

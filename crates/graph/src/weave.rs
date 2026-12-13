@@ -190,6 +190,13 @@ impl Weave {
         self.projects.keys().collect()
     }
 
+    /// Los proyectos conservados tras la deduplicación (T-RUST-07C: el
+    /// índice convierte el weave a grafo de vistas + `ProjectConfig`
+    /// compuesta; las vistas no reimplementan esa unión).
+    pub fn projects(&self) -> &BTreeMap<String, ProjectInput> {
+        &self.projects
+    }
+
     /// `proyecto▸target`: el target lo resuelve el resolver del propio
     /// proyecto (módulos, rutas, símbolos y literales de seam, igual
     /// que `locks._resolve` delega en `orient.resolve`) y el resultado

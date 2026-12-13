@@ -1,0 +1,508 @@
+{
+  "config": {
+    "areas": {
+      "auxiliary": [
+        "scripts/",
+        "skills/",
+        "docs/"
+      ],
+      "test": [
+        "selfcheck/"
+      ]
+    },
+    "modules": {
+      "Extracción": [
+        "extraction/"
+      ],
+      "Grafo": [
+        "graph/"
+      ],
+      "Render": [
+        "render/"
+      ],
+      "Selfcheck": [
+        "selfcheck/"
+      ],
+      "Vistas": [
+        "views/"
+      ]
+    },
+    "product_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py"
+    ],
+    "root_dirs": [
+      "mcview.py",
+      "mcp_server.py",
+      "gate.py",
+      "selfcheck/"
+    ]
+  },
+  "targets": {
+    "Vistas": {
+      "depende": [
+        {
+          "module": "Extracción",
+          "refs": 6.5
+        },
+        {
+          "module": "Grafo",
+          "refs": 4.2
+        },
+        {
+          "module": "mcp_server.py",
+          "refs": 2.0
+        }
+      ],
+      "files": [
+        "views/atlas.py",
+        "views/blueprint.py",
+        "views/communities.py",
+        "views/consumption.py",
+        "views/decisions.py",
+        "views/diff.py",
+        "views/duplicates.py",
+        "views/flow.py",
+        "views/heatmap.py",
+        "views/locks.py",
+        "views/orient.py",
+        "views/route.py",
+        "views/seams.py",
+        "views/sequence.py",
+        "views/services.py",
+        "views/views.py",
+        "views/workshop.py"
+      ],
+      "kind": "module",
+      "mermaid_map": "flowchart TB\n  subgraph USA[\"who uses it\"]\n    U0[\"mcview.py<br/><i>21 refs</i>\"]\n    U1[\"mcp_server.py<br/><i>6 refs</i>\"]\n    U2[\"Extracción<br/><i>4 refs</i>\"]\n    U3[\"scripts<br/><i>1 refs</i>\"]\n    U4[\"skills/mcview-repo<br/><i>1 refs</i>\"]\n  end\n  subgraph OBJ[\"Vistas\"]\n    P0[\"views/<br/><i>17 arch</i>\"]\n  end\n  subgraph DEP[\"what it depends on\"]\n    D0[\"Extracción<br/><i>6 refs</i>\"]\n    D1[\"Grafo<br/><i>4 refs</i>\"]\n    D2[\"mcp_server.py<br/><i>2 refs</i>\"]\n  end\n  U0 --> OBJ\n  U1 --> OBJ\n  U2 --> OBJ\n  U3 --> OBJ\n  U4 --> OBJ\n  OBJ --> D0\n  OBJ --> D1\n  OBJ --> D2\n  GUARD[\"crosses first:<br/>make_project 75% · query 75% · observed 75%\"]\n  OBJ -.-> GUARD\n  style GUARD stroke-dasharray:4 4\n  style OBJ stroke-width:3px",
+      "mermaid_sequence": "flowchart LR\n  N0([\"serve\"])\n  N1([\"call\"])\n  N2[\"<b>door_candidates</b>\"]\n  N3([\"main\"])\n  N4[\"query\"]\n  N5[\"_analyze_source\"]\n  N6[\"signature_of\"]\n  N7[\"<b>_ngrams</b>\"]\n  N8[\"<b>from_surface</b>\"]\n  N0 --> N1\n  N1 --> N2\n  N3 --> N4\n  N3 --> N8\n  N4 --> N5\n  N5 --> N6\n  N6 --> N7\n  subgraph DENTRO[\"Vistas\"]\n    N7\n    N2\n    N8\n  end\n  GUARD[\"crosses first:<br/>make_project 75% · query 75% · observed 75%\"]\n  DENTRO -.-> GUARD\n  style GUARD stroke-dasharray:4 4",
+      "name": "Vistas",
+      "parts": [
+        {
+          "dir": "views/",
+          "n": 17
+        }
+      ],
+      "trace": {
+        "alcanzados": 32,
+        "camino_ejemplo": [
+          "main",
+          "query",
+          "_analyze_source",
+          "signature_of",
+          "_ngrams"
+        ],
+        "gates": [
+          {
+            "declarada": false,
+            "loc": "views/heatmap.py:58",
+            "mass_pct": 0.20492503044406019,
+            "name": "pagerank",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/orient.py:221",
+            "mass_pct": 0.20244336749318687,
+            "name": "orient",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/diff.py:83",
+            "mass_pct": 0.061309265182372105,
+            "name": "snapshot_of",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/locks.py:94",
+            "mass_pct": 0.060066465532681905,
+            "name": "propose",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/services.py:54",
+            "mass_pct": 0.052713507297307935,
+            "name": "reach",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/heatmap.py:110",
+            "mass_pct": 0.04707819796305741,
+            "name": "by_file",
+            "roots": 0
+          }
+        ],
+        "gates_total": 46,
+        "guards": [
+          {
+            "en": 3,
+            "fraccion": 0.75,
+            "from": 4,
+            "id": "extraction/factory.py:16:make_project",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project"
+          },
+          {
+            "en": 3,
+            "fraccion": 0.75,
+            "from": 4,
+            "id": "graph/index.py:148:query",
+            "loc": "graph/index.py:148",
+            "name": "query"
+          },
+          {
+            "en": 3,
+            "fraccion": 0.75,
+            "from": 4,
+            "id": "graph/runtime.py:62:observed",
+            "loc": "graph/runtime.py:62",
+            "name": "observed"
+          },
+          {
+            "en": 3,
+            "fraccion": 0.75,
+            "from": 4,
+            "id": "mcp_server.py:244:weave",
+            "loc": "mcp_server.py:244",
+            "name": "weave"
+          },
+          {
+            "en": 3,
+            "fraccion": 0.75,
+            "from": 4,
+            "id": "views/diff.py:83:snapshot_of",
+            "loc": "views/diff.py:83",
+            "name": "snapshot_of"
+          },
+          {
+            "en": 3,
+            "fraccion": 0.75,
+            "from": 4,
+            "id": "views/duplicates.py:30:analyze",
+            "loc": "views/duplicates.py:30",
+            "name": "analyze"
+          }
+        ],
+        "paths": [
+          [
+            "serve",
+            "call",
+            "door_candidates"
+          ],
+          [
+            "call",
+            "door_candidates"
+          ],
+          [
+            "main",
+            "query",
+            "_analyze_source",
+            "signature_of",
+            "_ngrams"
+          ],
+          [
+            "main",
+            "from_surface"
+          ]
+        ],
+        "puertas_declaradas": 0,
+        "raices_que_llegan": 4,
+        "ramifica": [
+          {
+            "loc": "mcview.py:87",
+            "name": "main",
+            "outputs": 56
+          },
+          {
+            "loc": "mcp_server.py:455",
+            "name": "call",
+            "outputs": 18
+          },
+          {
+            "loc": "gate.py:45",
+            "name": "main",
+            "outputs": 3
+          },
+          {
+            "loc": "mcp_server.py:721",
+            "name": "serve",
+            "outputs": 3
+          },
+          {
+            "loc": "graph/index.py:148",
+            "name": "query",
+            "outputs": 2
+          },
+          {
+            "loc": "graph/index.py:51",
+            "name": "signature_of",
+            "outputs": 2
+          }
+        ],
+        "steps": [],
+        "targets": [
+          {
+            "file": "mcp_server.py",
+            "mass": 0.1150087445672035,
+            "mass_pct": 11.50087445672035,
+            "n": 2,
+            "terminales": 1
+          },
+          {
+            "file": "extraction/factory.py",
+            "mass": 0.04224694122694686,
+            "mass_pct": 4.224694122694686,
+            "n": 1,
+            "terminales": 0
+          },
+          {
+            "file": "extraction/core.py",
+            "mass": 0.03269387135956269,
+            "mass_pct": 3.269387135956269,
+            "n": 12,
+            "terminales": 7
+          },
+          {
+            "file": "extraction/rs.py",
+            "mass": 0.016898776530642368,
+            "mass_pct": 1.6898776530642368,
+            "n": 1,
+            "terminales": 0
+          },
+          {
+            "file": "extraction/ts.py",
+            "mass": 0.016898776530642368,
+            "mass_pct": 1.6898776530642368,
+            "n": 1,
+            "terminales": 0
+          },
+          {
+            "file": "graph/markov.py",
+            "mass": 0.0014639987347919057,
+            "mass_pct": 0.14639987347919056,
+            "n": 6,
+            "terminales": 5
+          }
+        ]
+      },
+      "usan": [
+        {
+          "module": "mcview.py",
+          "refs": 21.0
+        },
+        {
+          "module": "mcp_server.py",
+          "refs": 6.5
+        },
+        {
+          "module": "Extracción",
+          "refs": 4.2
+        },
+        {
+          "module": "scripts",
+          "refs": 1.0
+        },
+        {
+          "module": "skills/mcview-repo",
+          "refs": 0.8
+        },
+        {
+          "module": "Grafo",
+          "refs": 0.5
+        },
+        {
+          "module": "Render",
+          "refs": 0.2
+        }
+      ]
+    },
+    "views/sequence.py": {
+      "depende": [
+        {
+          "module": "Grafo",
+          "refs": 0.5
+        },
+        {
+          "module": "Vistas",
+          "refs": 0.2
+        }
+      ],
+      "files": [
+        "views/sequence.py"
+      ],
+      "kind": "path",
+      "mermaid_map": "flowchart TB\n  subgraph USA[\"who uses it\"]\n    U0[\"mcview.py<br/><i>1 refs</i>\"]\n    U1[\"mcp_server.py<br/><i>0 refs</i>\"]\n  end\n  subgraph OBJ[\"views/sequence.py\"]\n    P0[\"views/<br/><i>1 arch</i>\"]\n  end\n  subgraph DEP[\"what it depends on\"]\n    D0[\"Grafo<br/><i>0 refs</i>\"]\n    D1[\"Vistas<br/><i>0 refs</i>\"]\n  end\n  U0 --> OBJ\n  U1 --> OBJ\n  OBJ --> D0\n  OBJ --> D1\n  GUARD[\"crosses first:<br/>make_project 100% · query 100% · observed 100%\"]\n  OBJ -.-> GUARD\n  style GUARD stroke-dasharray:4 4\n  style OBJ stroke-width:3px",
+      "mermaid_sequence": "flowchart LR\n  N0([\"serve\"])\n  N1([\"call\"])\n  N2[\"<b>_collect_ids</b>\"]\n  N3([\"main\"])\n  N0 --> N1\n  N1 --> N2\n  N3 --> N2\n  subgraph DENTRO[\"views/sequence.py\"]\n    N2\n  end\n  GUARD[\"crosses first:<br/>make_project 100% · query 100% · observed 100%\"]\n  DENTRO -.-> GUARD\n  style GUARD stroke-dasharray:4 4",
+      "name": "views/sequence.py",
+      "parts": [
+        {
+          "dir": "views/",
+          "n": 1
+        }
+      ],
+      "trace": {
+        "alcanzados": 4,
+        "camino_ejemplo": [
+          "serve",
+          "call",
+          "_collect_ids"
+        ],
+        "gates": [
+          {
+            "declarada": false,
+            "loc": "views/sequence.py:108",
+            "mass_pct": 0.030654632591186053,
+            "name": "_collect_ids",
+            "roots": 3
+          },
+          {
+            "declarada": false,
+            "loc": "views/sequence.py:282",
+            "mass_pct": 0.030654632591186053,
+            "name": "reach_all",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/sequence.py:130",
+            "mass_pct": 0.01778563953014845,
+            "name": "_lane",
+            "roots": 0
+          },
+          {
+            "declarada": false,
+            "loc": "views/sequence.py:382",
+            "mass_pct": 0.007352958235373962,
+            "name": "report_reach",
+            "roots": 0
+          }
+        ],
+        "gates_total": 4,
+        "guards": [
+          {
+            "en": 3,
+            "fraccion": 1.0,
+            "from": 3,
+            "id": "extraction/factory.py:16:make_project",
+            "loc": "extraction/factory.py:16",
+            "name": "make_project"
+          },
+          {
+            "en": 3,
+            "fraccion": 1.0,
+            "from": 3,
+            "id": "graph/index.py:148:query",
+            "loc": "graph/index.py:148",
+            "name": "query"
+          },
+          {
+            "en": 3,
+            "fraccion": 1.0,
+            "from": 3,
+            "id": "graph/runtime.py:62:observed",
+            "loc": "graph/runtime.py:62",
+            "name": "observed"
+          },
+          {
+            "en": 3,
+            "fraccion": 1.0,
+            "from": 3,
+            "id": "mcp_server.py:244:weave",
+            "loc": "mcp_server.py:244",
+            "name": "weave"
+          },
+          {
+            "en": 3,
+            "fraccion": 1.0,
+            "from": 3,
+            "id": "views/diff.py:83:snapshot_of",
+            "loc": "views/diff.py:83",
+            "name": "snapshot_of"
+          },
+          {
+            "en": 3,
+            "fraccion": 1.0,
+            "from": 3,
+            "id": "views/duplicates.py:30:analyze",
+            "loc": "views/duplicates.py:30",
+            "name": "analyze"
+          }
+        ],
+        "paths": [
+          [
+            "serve",
+            "call",
+            "_collect_ids"
+          ],
+          [
+            "call",
+            "_collect_ids"
+          ],
+          [
+            "main",
+            "_collect_ids"
+          ]
+        ],
+        "puertas_declaradas": 0,
+        "raices_que_llegan": 3,
+        "ramifica": [
+          {
+            "loc": "mcview.py:87",
+            "name": "main",
+            "outputs": 56
+          },
+          {
+            "loc": "mcp_server.py:455",
+            "name": "call",
+            "outputs": 18
+          },
+          {
+            "loc": "mcp_server.py:721",
+            "name": "serve",
+            "outputs": 3
+          }
+        ],
+        "steps": [
+          {
+            "en": 1,
+            "fraccion": 0.3333333333333333,
+            "from": 3,
+            "loc": "mcp_server.py:455",
+            "name": "call"
+          }
+        ],
+        "targets": [
+          {
+            "file": "graph/markov.py",
+            "mass": 0.0002919812345752554,
+            "mass_pct": 0.02919812345752554,
+            "n": 3,
+            "terminales": 2
+          },
+          {
+            "file": "views/blueprint.py",
+            "mass": 0.00024343343438757158,
+            "mass_pct": 0.02434334343875716,
+            "n": 1,
+            "terminales": 1
+          }
+        ]
+      },
+      "usan": [
+        {
+          "module": "mcview.py",
+          "refs": 1.0
+        },
+        {
+          "module": "mcp_server.py",
+          "refs": 0.5
+        }
+      ]
+    }
+  }
+}

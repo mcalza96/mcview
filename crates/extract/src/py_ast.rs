@@ -31,10 +31,19 @@ pub enum Kind {
         name: String,
         body: Range<usize>,
         decorators: Range<usize>,
+        /// `async def` (an `async` child): `AsyncFunctionDef` in the dump.
+        is_async: bool,
+        /// A `return_type` child exists: the trailing child before any
+        /// type parameters is the returns annotation.
+        has_returns: bool,
     },
     Class {
         name: String,
         decorators: Range<usize>,
+        /// Child ranges of the `keywords` and `body` fields: bases are
+        /// `0..keywords.start`, type parameters trail the decorators.
+        keywords: Range<usize>,
+        body: Range<usize>,
     },
     Arguments {
         /// Every parameter name (posonly+args+vararg+kwonly+kwarg): the union
@@ -43,6 +52,16 @@ pub enum Kind {
         /// Child indices of the *regular* defaults (not kw-only defaults):
         /// `_own_bound` pushes exactly `args.defaults` for a lambda.
         regular_defaults: Vec<usize>,
+        /// Child ranges per `ast.arguments` field, in dump order:
+        /// posonlyargs, args, [vararg], kwonlyargs, kw_defaults,
+        /// [kwarg], defaults.
+        posonly: Range<usize>,
+        args: Range<usize>,
+        vararg: Option<usize>,
+        kwonly: Range<usize>,
+        kw_defaults: Range<usize>,
+        kwarg: Option<usize>,
+        defaults: Range<usize>,
     },
     Arg {
         name: String,
@@ -55,16 +74,41 @@ pub enum Kind {
         attr: String,
         ctx: Ctx,
     },
+    /// An anonymized literal: the dump is always `Constant('_')`.
+    /// `is_str` marks a real string (docstring filter + bytes check).
+    Constant {
+        is_str: bool,
+    },
+    /// A missing slot (`ast.dump` renders `None`): `**` keys in a `Dict`,
+    /// absent bounds of a `Slice`.
+    NoneLit,
     Import {
         aliases: Vec<(String, Option<String>)>,
     },
     ImportFrom {
         aliases: Vec<(String, Option<String>)>,
+        module: Option<String>,
+        level: u32,
     },
     Alias,
     If {
         body: Range<usize>,
         orelse: Range<usize>,
+    },
+    For {
+        body: Range<usize>,
+        orelse: Range<usize>,
+        /// `async for`: `AsyncFor` in the dump.
+        is_async: bool,
+    },
+    While {
+        body: Range<usize>,
+        orelse: Range<usize>,
+    },
+    With {
+        body: Range<usize>,
+        /// `async with`: `AsyncWith` in the dump.
+        is_async: bool,
     },
     Try {
         body: Range<usize>,
@@ -73,12 +117,40 @@ pub enum Kind {
     },
     /// `except*`: CPython's `TryStar` is not an `ast.Try`, so `_extract`'s
     /// branch pass never marks its lines. Kept distinct on purpose.
-    TryStar,
+    TryStar {
+        body: Range<usize>,
+        handlers: Range<usize>,
+        orelse: Range<usize>,
+    },
     Match {
         cases: Range<usize>,
     },
     MatchCase {
         body: Range<usize>,
+    },
+    /// `MatchAs(pattern?, name?)`: a bare capture (`case y`) carries only
+    /// the name, `_` carries neither.
+    MatchAs {
+        name: Option<String>,
+    },
+    /// `MatchStar(name)`: `case *rest`.
+    MatchStar {
+        name: String,
+    },
+    /// `MatchSingleton(None|True|False)`: the value renders raw, not quoted.
+    MatchSingleton {
+        value: &'static str,
+    },
+    /// `MatchMapping(keys, patterns, rest?)`: `keys` is the key count.
+    MatchMapping {
+        keys: usize,
+        rest: Option<String>,
+    },
+    /// `MatchClass(cls, patterns, kwd_attrs, kwd_patterns)`: `npos` is the
+    /// positional-pattern count, `kwd_attrs` the keyword names (strings).
+    MatchClass {
+        npos: usize,
+        kwd_attrs: Vec<String>,
     },
     ExceptHandler {
         name: Option<String>,
@@ -89,7 +161,10 @@ pub enum Kind {
     SetComp,
     DictComp,
     GeneratorExp,
-    Comprehension,
+    Comprehension {
+        /// `async for` inside a comprehension: `is_async=1` in the dump.
+        is_async: bool,
+    },
     Global {
         names: Vec<String>,
     },
@@ -97,8 +172,14 @@ pub enum Kind {
         names: Vec<String>,
     },
     Call,
-    Keyword,
-    Dict,
+    Keyword {
+        /// `**kwargs`: `keyword(value=...)` (no `arg`) in the dump.
+        starstar: bool,
+    },
+    Dict {
+        /// Key count: children are keys first, then values.
+        keys: usize,
+    },
     Starred {
         ctx: Ctx,
     },
@@ -108,9 +189,54 @@ pub enum Kind {
     List {
         ctx: Ctx,
     },
-    /// Any other CPython node (BinOp, Expr, Assign, Return, …): the fact
-    /// algorithms only traverse these, so one kind is enough.
-    Generic,
+    Subscript {
+        ctx: Ctx,
+    },
+    BinOp {
+        op: &'static str,
+    },
+    UnaryOp {
+        op: &'static str,
+    },
+    BoolOp {
+        op: &'static str,
+    },
+    AugAssign {
+        op: &'static str,
+    },
+    /// `Compare(left, [ops], comparators)`.
+    Compare {
+        ops: Vec<&'static str>,
+    },
+    /// `FormattedValue(value, conversion, format_spec?)`: `conversion` is
+    /// -1 without `!s`/`!r`/`!a`.
+    FormattedValue {
+        conversion: i32,
+    },
+    /// `AnnAssign(target, annotation, value?, simple)`: `simple` is 1 for a
+    /// bare-Name target, 0 for attribute/subscript targets.
+    AnnAssign {
+        simple: bool,
+    },
+    /// `TypeVar(name, bound?)`.
+    TypeVar {
+        name: String,
+    },
+    /// `TypeVarTuple(name)`.
+    TypeVarTuple {
+        name: String,
+    },
+    /// `ParamSpec(name)`.
+    ParamSpec {
+        name: String,
+    },
+    /// Any other CPython node (Return, Assign, Call, BinOp companions,
+    /// Expr, Pass, …): the fact algorithms only traverse these, so the
+    /// CPython class name (`op`) is enough — the dump layer maps each `op`
+    /// to its field layout.
+    Generic {
+        op: &'static str,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -127,6 +253,74 @@ fn pynode(kind: Kind, line: Option<u32>, end: Option<u32>, children: Vec<PyNode>
         line,
         end,
         children,
+    }
+}
+
+/// tree-sitter operator text → the CPython operator class the dump names.
+fn bin_op(text: &str) -> &'static str {
+    match text {
+        "+" => "Add",
+        "-" => "Sub",
+        "*" => "Mult",
+        "@" => "MatMult",
+        "/" => "Div",
+        "//" => "FloorDiv",
+        "%" => "Mod",
+        "**" => "Pow",
+        "<<" => "LShift",
+        ">>" => "RShift",
+        "&" => "BitAnd",
+        "|" => "BitOr",
+        "^" => "BitXor",
+        _ => "Add",
+    }
+}
+
+/// `+=`/`-=`/… → the CPython operator class.
+fn aug_op(text: &str) -> &'static str {
+    match text {
+        "+=" => "Add",
+        "-=" => "Sub",
+        "*=" => "Mult",
+        "@=" => "MatMult",
+        "/=" => "Div",
+        "//=" => "FloorDiv",
+        "%=" => "Mod",
+        "**=" => "Pow",
+        ">>=" => "RShift",
+        "<<=" => "LShift",
+        "&=" => "BitAnd",
+        "|=" => "BitOr",
+        "^=" => "BitXor",
+        _ => "Add",
+    }
+}
+
+/// Unary `-`/`+`/`~`/`not` → the CPython operator class.
+fn unary_op(text: &str) -> &'static str {
+    match text {
+        "-" => "USub",
+        "+" => "UAdd",
+        "~" => "Invert",
+        _ => "Not",
+    }
+}
+
+/// `<`/`==`/`is not`/`not in`/… → the CPython comparison class.
+fn cmp_op(text: &str) -> &'static str {
+    match text {
+        "<" => "Lt",
+        "<=" => "LtE",
+        ">" => "Gt",
+        ">=" => "GtE",
+        "==" => "Eq",
+        "!=" => "NotEq",
+        "<>" => "NotEq",
+        "in" => "In",
+        "not in" => "NotIn",
+        "is" => "Is",
+        "is not" => "IsNot",
+        _ => "Eq",
     }
 }
 
@@ -194,13 +388,43 @@ impl<'a> Translator<'a> {
             .map(|(_, c)| *c)
     }
 
-    fn leaf(&self, node: Node) -> PyNode {
+    fn constant(&self, node: Node, is_str: bool) -> PyNode {
         pynode(
-            Kind::Generic,
+            Kind::Constant { is_str },
             Some(self.line(node)),
             Some(self.end(node)),
             vec![],
         )
+    }
+
+    fn none_lit(&self, node: Node) -> PyNode {
+        pynode(
+            Kind::NoneLit,
+            Some(self.line(node)),
+            Some(self.end(node)),
+            vec![],
+        )
+    }
+
+    /// An anonymized literal in a `match` pattern: `None`/`True`/`False`
+    /// are `MatchSingleton`, every other literal is `MatchValue(Constant)`.
+    fn match_literal(&self, node: Node) -> PyNode {
+        let l = Some(self.line(node));
+        let e = Some(self.end(node));
+        match node.kind() {
+            "none" => pynode(Kind::MatchSingleton { value: "None" }, l, e, vec![]),
+            "true" => pynode(Kind::MatchSingleton { value: "True" }, l, e, vec![]),
+            "false" => pynode(Kind::MatchSingleton { value: "False" }, l, e, vec![]),
+            _ => {
+                let c = self.constant(node, node.kind() == "string");
+                pynode(
+                    Kind::Generic { op: "MatchValue" },
+                    l,
+                    e,
+                    vec![c],
+                )
+            }
+        }
     }
 
     pub fn translate_module(&self, node: Node) -> PyNode {
@@ -248,17 +472,30 @@ impl<'a> Translator<'a> {
                 self.translate_if(node, &alts, self.end(node))
             }
             "for_statement" => {
-                let mut children = vec![
-                    self.translate_pattern(self.field_node(node, "left").unwrap(), Ctx::Store),
-                    self.translate_iter(node),
-                ];
+                let target =
+                    self.translate_pattern(self.field_node(node, "left").unwrap(), Ctx::Store);
+                let iter = self.translate_iter(node);
+                let mut children = vec![target, iter];
                 let body = self.suite(self.field_node(node, "body").unwrap());
+                let body_range = 2..2 + body.len();
                 children.extend(body);
-                if let Some(else_node) = self.field_node(node, "alternative") {
-                    children.extend(self.suite(self.field_node(else_node, "body").unwrap()));
-                }
+                let orelse = if let Some(else_node) = self.field_node(node, "alternative") {
+                    self.suite(self.field_node(else_node, "body").unwrap())
+                } else {
+                    vec![]
+                };
+                let orelse_range = body_range.end..body_range.end + orelse.len();
+                children.extend(orelse);
+                let is_async = self
+                    .all_children(node)
+                    .iter()
+                    .any(|c| c.kind() == "async");
                 pynode(
-                    Kind::Generic,
+                    Kind::For {
+                        body: body_range,
+                        orelse: orelse_range,
+                        is_async,
+                    },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -267,12 +504,21 @@ impl<'a> Translator<'a> {
             "while_statement" => {
                 let mut children =
                     vec![self.translate_expr(self.field_node(node, "condition").unwrap())];
-                children.extend(self.suite(self.field_node(node, "body").unwrap()));
-                if let Some(else_node) = self.field_node(node, "alternative") {
-                    children.extend(self.suite(self.field_node(else_node, "body").unwrap()));
-                }
+                let body = self.suite(self.field_node(node, "body").unwrap());
+                let body_range = 1..1 + body.len();
+                children.extend(body);
+                let orelse = if let Some(else_node) = self.field_node(node, "alternative") {
+                    self.suite(self.field_node(else_node, "body").unwrap())
+                } else {
+                    vec![]
+                };
+                let orelse_range = body_range.end..body_range.end + orelse.len();
+                children.extend(orelse);
                 pynode(
-                    Kind::Generic,
+                    Kind::While {
+                        body: body_range,
+                        orelse: orelse_range,
+                    },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -293,9 +539,15 @@ impl<'a> Translator<'a> {
                         children.push(self.translate_with_item(*item));
                     }
                 }
-                children.extend(self.suite(self.field_node(node, "body").unwrap()));
+                let body = self.suite(self.field_node(node, "body").unwrap());
+                let body_range = children.len()..children.len() + body.len();
+                children.extend(body);
+                let is_async = self
+                    .all_children(node)
+                    .iter()
+                    .any(|c| c.kind() == "async");
                 pynode(
-                    Kind::Generic,
+                    Kind::With { body: body_range, is_async },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -329,7 +581,7 @@ impl<'a> Translator<'a> {
                     .map(|c| self.translate_exprs(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "Return" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -347,20 +599,25 @@ impl<'a> Translator<'a> {
                     }
                 }
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "Delete" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
                 )
             }
             "raise_statement" | "assert_statement" => {
+                let op = if node.kind() == "raise_statement" {
+                    "Raise"
+                } else {
+                    "Assert"
+                };
                 let children: Vec<PyNode> = self
                     .named(node)
                     .iter()
                     .map(|c| self.translate_exprs(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -368,7 +625,7 @@ impl<'a> Translator<'a> {
             }
             "expression_statement" => self.translate_expr_statement(node),
             "type_alias_statement" => {
-                // CPython 3.12 `type X = T`: TypeAlias(name=Name(Store), value).
+                // CPython 3.12 `type X = T`: TypeAlias(name=Name(Store), type_params, value).
                 let mut children = vec![];
                 if let Some(left) = self.field_node(node, "left") {
                     let name_node = if left.kind() == "type" {
@@ -386,11 +643,13 @@ impl<'a> Translator<'a> {
                         vec![],
                     ));
                 }
+                let tps = self.translate_type_params(node);
+                children.extend(tps);
                 if let Some(right) = self.field_node(node, "right") {
                     children.push(self.translate_type(right));
                 }
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "TypeAlias" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -399,13 +658,19 @@ impl<'a> Translator<'a> {
             _ => {
                 // pass/break/continue and anything unhandled: leaf or generic
                 // traversal over expression children.
+                let op: &'static str = match node.kind() {
+                    "pass_statement" => "Pass",
+                    "break_statement" => "Break",
+                    "continue_statement" => "Continue",
+                    _ => "Generic",
+                };
                 let children: Vec<PyNode> = self
                     .named(node)
                     .iter()
                     .map(|c| self.translate_expr(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -430,7 +695,7 @@ impl<'a> Translator<'a> {
             children.push(v);
         }
         // CPython `withitem` has no lineno.
-        pynode(Kind::Generic, None, None, children)
+        pynode(Kind::Generic { op: "withitem" }, None, None, children)
     }
 
     /// The target after `as` in a with-item: an `as_pattern_target` wrapping
@@ -509,7 +774,11 @@ impl<'a> Translator<'a> {
         children.extend(orelse);
         children.extend(finalbody);
         let kind = if star {
-            Kind::TryStar
+            Kind::TryStar {
+                body: body_range,
+                handlers: handlers_range,
+                orelse: orelse_range,
+            }
         } else {
             Kind::Try {
                 body: body_range,
@@ -622,7 +891,7 @@ impl<'a> Translator<'a> {
                 Some(self.line(patterns[0])),
                 Some(self.end(*patterns.last().unwrap())),
             );
-            children.push(pynode(Kind::Generic, l, e, inner));
+            children.push(pynode(Kind::Generic { op: "Generic" }, l, e, inner));
         }
         if let Some(guard) = self.field_node(node, "guard") {
             let expr = self.named(guard).into_iter().next().unwrap_or(guard);
@@ -646,9 +915,6 @@ impl<'a> Translator<'a> {
             }
         }
         for c in self.named(node) {
-            // Only the import list: dotted_name / aliased_import children of
-            // the statement. For `import_from_statement` the module_name
-            // field node (dotted_name / relative_import) must be skipped.
             if from
                 && node.kind() == "import_from_statement"
                 && self
@@ -694,11 +960,48 @@ impl<'a> Translator<'a> {
             ));
         }
         let kind = if from {
-            Kind::ImportFrom { aliases }
+            let (module, level) = self.import_from_module(node);
+            Kind::ImportFrom {
+                aliases,
+                module,
+                level,
+            }
         } else {
             Kind::Import { aliases }
         };
         pynode(kind, Some(self.line(node)), Some(self.end(node)), children)
+    }
+
+    /// `from <dots><module> import …`: the module name without dots and the
+    /// level (dot count). `from . import x` has no module and level 1.
+    fn import_from_module(&self, node: Node) -> (Option<String>, u32) {
+        let raw = self
+            .field_node(node, "module_name")
+            .map(|mn| self.text(mn))
+            .unwrap_or_default();
+        let in_raw = raw.chars().take_while(|c| *c == '.').count() as u32;
+        let level = self.leading_dots(node).max(in_raw);
+        let module = raw.trim_start_matches('.').to_owned();
+        let module = if module.is_empty() {
+            None
+        } else {
+            Some(module)
+        };
+        (module, level)
+    }
+
+    /// Dots between `from` and the module: counted on the source text so a
+    /// multi-dot relative import (`from ... import x`) counts each dot even
+    /// when the grammar folds them into one token.
+    fn leading_dots(&self, node: Node) -> u32 {
+        let text = self.text(node);
+        let Some(rest) = text.strip_prefix("from") else {
+            return 0;
+        };
+        rest.chars()
+            .skip_while(|c| c.is_whitespace())
+            .take_while(|c| *c == '.')
+            .count() as u32
     }
 
     fn translate_expr_statement(&self, node: Node) -> PyNode {
@@ -711,8 +1014,12 @@ impl<'a> Translator<'a> {
                     let target =
                         self.translate_pattern(self.field_node(c, "left").unwrap(), Ctx::Store);
                     let value = self.translate_exprs(self.field_node(c, "right").unwrap());
+                    let op = self
+                        .field_any(c, "operator")
+                        .map(|o| aug_op(self.text(o).as_str()))
+                        .unwrap_or("Add");
                     return pynode(
-                        Kind::Generic,
+                        Kind::AugAssign { op },
                         Some(self.line(c)),
                         Some(self.end(c)),
                         vec![target, value],
@@ -721,7 +1028,7 @@ impl<'a> Translator<'a> {
                 _ => {
                     let inner = self.translate_expr(c);
                     return pynode(
-                        Kind::Generic,
+                        Kind::Generic { op: "Expr" },
                         Some(self.line(c)),
                         Some(self.end(c)),
                         vec![inner],
@@ -738,7 +1045,7 @@ impl<'a> Translator<'a> {
             children,
         );
         pynode(
-            Kind::Generic,
+            Kind::Generic { op: "Expr" },
             Some(self.line(node)),
             Some(self.end(node)),
             vec![tuple],
@@ -754,8 +1061,9 @@ impl<'a> Translator<'a> {
             if let Some(right) = self.field_node(node, "right") {
                 children.push(self.translate_exprs(right));
             }
+            let simple = matches!(children[0].kind, Kind::Name { .. });
             return pynode(
-                Kind::Generic,
+                Kind::AnnAssign { simple },
                 Some(self.line(node)),
                 Some(self.end(node)),
                 children,
@@ -776,7 +1084,7 @@ impl<'a> Translator<'a> {
             break;
         }
         pynode(
-            Kind::Generic,
+            Kind::Generic { op: "Assign" },
             Some(self.line(node)),
             Some(self.end(node)),
             children,
@@ -811,6 +1119,7 @@ impl<'a> Translator<'a> {
         let returns: Option<PyNode> = self
             .field_node(node, "return_type")
             .map(|r| self.translate_type(r));
+        let has_returns = returns.is_some();
         let type_params = self.translate_type_params(node);
         let body_range = 1..1 + body.len();
         let dec_start = 1 + body.len();
@@ -822,11 +1131,17 @@ impl<'a> Translator<'a> {
             children.push(r);
         }
         children.extend(type_params);
+        let is_async = self
+            .all_children(node)
+            .iter()
+            .any(|c| c.kind() == "async");
         pynode(
             Kind::Function {
                 name,
                 body: body_range,
                 decorators: decorators_range,
+                is_async,
+                has_returns,
             },
             Some(self.line(node)),
             Some(self.end(node)),
@@ -852,8 +1167,12 @@ impl<'a> Translator<'a> {
         }
         let body = self.suite(self.field_node(node, "body").unwrap());
         let type_params = self.translate_type_params(node);
-        let dec_start = bases.len() + keywords.len() + body.len();
+        let nbases = bases.len();
+        let kw_start = nbases + keywords.len();
+        let body_range = kw_start..kw_start + body.len();
+        let dec_start = body_range.end;
         let decorators_range = dec_start..dec_start + decorators.len();
+        let keywords_range = nbases..kw_start;
         let mut children = bases;
         children.extend(keywords);
         children.extend(body);
@@ -863,6 +1182,8 @@ impl<'a> Translator<'a> {
             Kind::Class {
                 name,
                 decorators: decorators_range,
+                keywords: keywords_range,
+                body: body_range,
             },
             Some(self.line(node)),
             Some(self.end(node)),
@@ -874,22 +1195,71 @@ impl<'a> Translator<'a> {
         let mut out = vec![];
         if let Some(tp) = self.field_node(node, "type_parameters") {
             for c in self.named(tp) {
-                let child = self.translate_type(c);
-                out.push(pynode(
-                    Kind::Generic,
-                    Some(self.line(c)),
-                    Some(self.end(c)),
-                    vec![child],
-                ));
+                // Each child is a `type` node (possibly wrapping
+                // `constrained_type` or `splat_type`).
+                if let Some(tv) = self.translate_type_var(c) {
+                    out.push(tv);
+                }
             }
         }
         out
     }
 
+    /// One PEP-695 type parameter: `TypeVar(name, bound?)`,
+    /// `TypeVarTuple(name)` for `*Ts`, `ParamSpec(name)` for `**P`.
+    /// `None` for shapes the grammar cannot represent (PEP-696 defaults
+    /// surface as `ERROR`: such a file fails the parse check anyway).
+    fn translate_type_var(&self, node: Node) -> Option<PyNode> {
+        let inner = if node.kind() == "type" {
+            self.named(node).into_iter().next()?
+        } else {
+            node
+        };
+        let (l, e) = (Some(self.line(inner)), Some(self.end(inner)));
+        match inner.kind() {
+            "constrained_type" => {
+                let mut types = self.named(inner).into_iter();
+                let name_node = types.next()?;
+                let name = self.text(self.named(name_node).into_iter().next().unwrap_or(name_node));
+                let mut children = vec![];
+                if let Some(bound) = types.next() {
+                    children.push(self.translate_type(bound));
+                }
+                Some(pynode(Kind::TypeVar { name }, l, e, children))
+            }
+            "splat_type" => {
+                let first = self.all_children(inner).into_iter().next()?;
+                let ids = self.named(inner);
+                let name = ids
+                    .into_iter()
+                    .next()
+                    .map(|id| self.text(id))
+                    .unwrap_or_default();
+                if self.text(first) == "*" {
+                    Some(pynode(Kind::TypeVarTuple { name }, l, e, vec![]))
+                } else {
+                    Some(pynode(Kind::ParamSpec { name }, l, e, vec![]))
+                }
+            }
+            _ => {
+                let id = if inner.kind() == "identifier" {
+                    inner
+                } else {
+                    let mut ids = self.named(inner).into_iter();
+                    match ids.next() {
+                        Some(id) if id.kind() == "identifier" => id,
+                        _ => return None,
+                    }
+                };
+                let name = self.text(id);
+                Some(pynode(Kind::TypeVar { name }, l, e, vec![]))
+            }
+        }
+    }
+
     fn translate_parameters(&self, params: Option<Node>) -> PyNode {
         #[derive(PartialEq, Clone, Copy)]
         enum Cat {
-            Posonly,
             Args,
             Vararg,
             Kwonly,
@@ -903,7 +1273,10 @@ impl<'a> Translator<'a> {
         let mut kwarg: Option<PyNode> = None;
         let mut defaults: Vec<PyNode> = vec![];
         let mut names: Vec<String> = vec![];
-        let mut mode_posonly = true;
+        // Params before a `/` are positional-only; without a `/` every
+        // positional param is a plain `args` entry. Buffer the positionals
+        // until the separator tells us which bucket they belong to.
+        let mut pending: Vec<(PyNode, Option<PyNode>)> = vec![];
         let mut mode_kwonly = false;
 
         let Some(params) = params else {
@@ -911,6 +1284,13 @@ impl<'a> Translator<'a> {
                 Kind::Arguments {
                     params: vec![],
                     regular_defaults: vec![],
+                    posonly: 0..0,
+                    args: 0..0,
+                    vararg: None,
+                    kwonly: 0..0,
+                    kw_defaults: 0..0,
+                    kwarg: None,
+                    defaults: 0..0,
                 },
                 None,
                 None,
@@ -921,7 +1301,13 @@ impl<'a> Translator<'a> {
         for p in self.named(params) {
             match p.kind() {
                 "positional_separator" => {
-                    mode_posonly = false;
+                    // Everything buffered so far was positional-only.
+                    for (a, d) in pending.drain(..) {
+                        if let Some(d) = d {
+                            defaults.push(d);
+                        }
+                        posonly.push(a);
+                    }
                     continue;
                 }
                 "keyword_separator" => {
@@ -988,8 +1374,6 @@ impl<'a> Translator<'a> {
             );
             let cat = forced.unwrap_or(if mode_kwonly {
                 Cat::Kwonly
-            } else if mode_posonly {
-                Cat::Posonly
             } else {
                 Cat::Args
             });
@@ -1005,40 +1389,61 @@ impl<'a> Translator<'a> {
                         kw_defaults.push(d);
                     }
                 }
-                Cat::Posonly => {
-                    posonly.push(arg_node);
-                    if let Some(d) = default {
-                        defaults.push(d);
-                    }
-                }
+                // Positional: buffer until `/` (or the end) says whether
+                // it was positional-only or plain.
                 Cat::Args => {
-                    args.push(arg_node);
-                    if let Some(d) = default {
-                        defaults.push(d);
-                    }
+                    pending.push((arg_node, default));
                 }
+            }
+        }
+        // No `/`: everything pending was plain `args`. With a `/`, the
+        // post-separator positionals land here too.
+        for (a, d) in pending.drain(..) {
+            args.push(a);
+            if let Some(d) = d {
+                defaults.push(d);
             }
         }
 
         let mut children: Vec<PyNode> = vec![];
+        let posonly_range = 0..posonly.len();
         children.extend(posonly);
+        let args_range = children.len()..children.len() + args.len();
         children.extend(args);
-        if let Some(v) = vararg {
+        let vararg = if let Some(v) = vararg {
+            let i = children.len();
             children.push(v);
-        }
+            Some(i)
+        } else {
+            None
+        };
+        let kwonly_range = children.len()..children.len() + kwonly.len();
         children.extend(kwonly);
+        let kw_defaults_range = children.len()..children.len() + kw_defaults.len();
         children.extend(kw_defaults);
-        if let Some(k) = kwarg {
+        let kwarg = if let Some(k) = kwarg {
+            let i = children.len();
             children.push(k);
-        }
+            Some(i)
+        } else {
+            None
+        };
         let defaults_start = children.len();
         let regular_defaults: Vec<usize> =
             (defaults_start..defaults_start + defaults.len()).collect();
         children.extend(defaults);
+        let defaults_range = defaults_start..children.len();
         pynode(
             Kind::Arguments {
                 params: names,
                 regular_defaults,
+                posonly: posonly_range,
+                args: args_range,
+                vararg,
+                kwonly: kwonly_range,
+                kw_defaults: kw_defaults_range,
+                kwarg,
+                defaults: defaults_range,
             },
             None,
             None,
@@ -1055,7 +1460,7 @@ impl<'a> Translator<'a> {
             .map(|n| self.line(n))
             .unwrap_or_else(|| self.line(node));
         pynode(
-            Kind::Keyword,
+            Kind::Keyword { starstar: false },
             Some(line),
             Some(self.end(node)),
             value.into_iter().collect(),
@@ -1066,7 +1471,7 @@ impl<'a> Translator<'a> {
         let inner = self.named(node).into_iter().next().unwrap_or(node);
         let value = self.translate_expr(inner);
         pynode(
-            Kind::Keyword,
+            Kind::Keyword { starstar: true },
             Some(self.line(node)),
             Some(self.end(node)),
             vec![value],
@@ -1159,7 +1564,7 @@ impl<'a> Translator<'a> {
                 let mut children = vec![value];
                 children.push(self.translate_slice_fields(node));
                 pynode(
-                    Kind::Generic,
+                    Kind::Subscript { ctx },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1177,12 +1582,69 @@ impl<'a> Translator<'a> {
         }
     }
 
+    /// One `slice` node's slots: children split on the `:` tokens, each
+    /// part holding zero or one bound expression (`a[::2]` has two empty
+    /// slots). Missing bounds become `NoneLit`, mirroring `ast.dump`'s
+    /// `Slice(lower, upper, step)` with skipped `None`s.
+    fn translate_slice(&self, node: Node) -> PyNode {
+        let mut kids = node.walk();
+        let all: Vec<Node> = node.children(&mut kids).collect();
+        let mut parts: Vec<Vec<Node>> = vec![vec![]];
+        for c in all {
+            if !c.is_named() && c.kind() == ":" {
+                parts.push(vec![]);
+            } else if c.is_named() {
+                let last = parts.len() - 1;
+                parts[last].push(c);
+            }
+        }
+        while parts.len() < 3 {
+            parts.push(vec![]);
+        }
+        let mut children = vec![];
+        for part in parts.into_iter().take(3) {
+            match part.as_slice() {
+                [] => children.push(self.none_lit(node)),
+                [e] => children.push(self.translate_expr(*e)),
+                // Unreachable for valid syntax: keep the traversal total.
+                many => {
+                    let cs: Vec<PyNode> =
+                        many.iter().map(|e| self.translate_expr(*e)).collect();
+                    children.push(pynode(
+                        Kind::Tuple { ctx: Ctx::Load },
+                        Some(self.line(node)),
+                        Some(self.end(node)),
+                        cs,
+                    ));
+                }
+            }
+        }
+        pynode(
+            Kind::Generic { op: "Slice" },
+            Some(self.line(node)),
+            Some(self.end(node)),
+            children,
+        )
+    }
+
     fn translate_slice_fields(&self, node: Node) -> PyNode {
         let subs = self.field_nodes(node, "subscript");
-        if subs.len() == 1 {
-            self.translate_expr(subs[0])
+        let subs = if subs.is_empty() {
+            self.named(node)
         } else {
-            let children: Vec<PyNode> = subs.iter().map(|s| self.translate_expr(*s)).collect();
+            subs
+        };
+        let slot = |s: Node| {
+            if s.kind() == "slice" {
+                self.translate_slice(s)
+            } else {
+                self.translate_expr(s)
+            }
+        };
+        if subs.len() == 1 {
+            slot(subs[0])
+        } else {
+            let children: Vec<PyNode> = subs.iter().map(|s| slot(*s)).collect();
             let (l, e) = (
                 subs.first().map(|s| self.line(*s)),
                 subs.last().map(|s| self.end(*s)),
@@ -1197,7 +1659,34 @@ impl<'a> Translator<'a> {
         match node.kind() {
             "case_pattern" => {
                 let inner = self.named(node);
+                if inner.is_empty() {
+                    // `case _`: the wildcard is an anonymous token with no
+                    // named children — CPython's bare `MatchAs()`.
+                    return pynode(
+                        Kind::MatchAs { name: None },
+                        Some(self.line(node)),
+                        Some(self.end(node)),
+                        vec![],
+                    );
+                }
                 if inner.len() == 1 {
+                    // A leading `-`/`+` with a single literal is
+                    // `MatchValue(UnaryOp(...))`, not the bare literal.
+                    if let Some(sign) = self.case_sign(node) {
+                        let operand = self.match_literal(inner[0]);
+                        let operand = pynode(
+                            Kind::UnaryOp { op: sign },
+                            Some(self.line(node)),
+                            Some(self.end(node)),
+                            vec![operand],
+                        );
+                        return pynode(
+                            Kind::Generic { op: "MatchValue" },
+                            Some(self.line(node)),
+                            Some(self.end(node)),
+                            vec![operand],
+                        );
+                    }
                     self.translate_match_pattern(inner[0])
                 } else {
                     // comma-separated cases (rare): keep a sequence wrapper
@@ -1206,7 +1695,7 @@ impl<'a> Translator<'a> {
                         .map(|c| self.translate_match_pattern(*c))
                         .collect();
                     pynode(
-                        Kind::Generic,
+                        Kind::Generic { op: "MatchSequence" },
                         Some(self.line(node)),
                         Some(self.end(node)),
                         children,
@@ -1214,15 +1703,26 @@ impl<'a> Translator<'a> {
                 }
             }
             "as_pattern" => {
-                // MatchAs(pattern, name): only the pattern has children.
+                // MatchAs(pattern?, name?): only the pattern has children;
+                // the name is a CPython string carried on the kind.
                 let inner = self.named(node);
-                let children: Vec<PyNode> = inner
-                    .iter()
-                    .take(1)
-                    .map(|c| self.translate_match_pattern(*c))
-                    .collect();
+                let mut children: Vec<PyNode> = vec![];
+                let mut name: Option<String> = None;
+                if let Some(first) = inner.first() {
+                    children.push(self.translate_match_pattern(*first));
+                }
+                if let Some(alias) = self.field_node(node, "alias") {
+                    name = self
+                        .named(alias)
+                        .into_iter()
+                        .next()
+                        .map(|id| self.text(id));
+                } else if inner.len() > 1 {
+                    name = Some(self.text(inner[1]));
+                }
+                // `C() as _`… cannot happen; `case _` never builds as_pattern.
                 pynode(
-                    Kind::Generic,
+                    Kind::MatchAs { name },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1235,7 +1735,7 @@ impl<'a> Translator<'a> {
                     .map(|c| self.translate_match_pattern(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "MatchOr" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1252,12 +1752,16 @@ impl<'a> Translator<'a> {
                 if node.kind() == "tuple_pattern" && elems.len() == 1 && !has_comma {
                     return self.translate_match_pattern(elems[0]);
                 }
-                let children: Vec<PyNode> = elems
-                    .iter()
-                    .map(|c| self.translate_match_pattern(*c))
-                    .collect();
+                let mut children: Vec<PyNode> = vec![];
+                for e in &elems {
+                    if e.kind() == "splat_pattern" {
+                        children.push(self.translate_match_star(*e));
+                    } else {
+                        children.push(self.translate_match_pattern(*e));
+                    }
+                }
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "MatchSequence" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1269,12 +1773,19 @@ impl<'a> Translator<'a> {
                 let kids = self.all_children(node);
                 let mut keys: Vec<PyNode> = vec![];
                 let mut pats: Vec<PyNode> = vec![];
+                let mut rest: Option<String> = None;
                 for (i, c) in kids.iter().enumerate() {
                     if !c.is_named() || c.kind() == "comment" {
                         continue;
                     }
                     match c.kind() {
-                        "splat_pattern" => {}
+                        "splat_pattern" => {
+                            rest = self
+                                .named(*c)
+                                .into_iter()
+                                .next()
+                                .map(|id| self.text(id));
+                        }
                         _ => match node.field_name_for_child(i as u32) {
                             Some("key") => keys.push(self.translate_match_key(*c)),
                             Some("value") => pats.push(self.translate_match_pattern(*c)),
@@ -1282,33 +1793,45 @@ impl<'a> Translator<'a> {
                         },
                     }
                 }
+                let nkeys = keys.len();
                 keys.extend(pats);
                 pynode(
-                    Kind::Generic,
+                    Kind::MatchMapping { keys: nkeys, rest },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     keys,
                 )
             }
             "class_pattern" => {
-                // MatchClass(cls, patterns…, kwd_patterns…): keyword
-                // patterns lose their attribute name (a CPython string).
+                // MatchClass(cls, patterns…, kwd_attrs, kwd_patterns…): the
+                // keyword attribute names are CPython strings.
                 let mut children: Vec<PyNode> = vec![];
+                let mut kwd_attrs: Vec<String> = vec![];
                 let mut kwds: Vec<PyNode> = vec![];
                 for c in self.named(node) {
                     match c.kind() {
                         "dotted_name" => children.push(self.translate_dotted_value(c)),
                         "keyword_pattern" => {
                             let inner = self.named(c);
-                            kwds.push(self.translate_match_pattern(inner[1]));
+                            if let Some(attr) = inner.first() {
+                                kwd_attrs.push(self.text(*attr));
+                            }
+                            if inner.len() >= 2 {
+                                kwds.push(self.translate_match_pattern(inner[1]));
+                            }
                         }
                         "case_pattern" => children.push(self.translate_match_pattern(c)),
+                        "splat_pattern" => children.push(self.translate_match_star(c)),
                         _ => {}
                     }
                 }
+                let npos = children.len();
                 children.extend(kwds);
                 pynode(
-                    Kind::Generic,
+                    Kind::MatchClass {
+                        npos,
+                        kwd_attrs,
+                    },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1319,23 +1842,68 @@ impl<'a> Translator<'a> {
                 if inner.len() >= 2 {
                     self.translate_match_pattern(inner[1])
                 } else {
-                    self.leaf(node)
+                    self.match_literal(node)
                 }
             }
-            "splat_pattern" => self.leaf(node),
+            "splat_pattern" => self.translate_match_star(node),
             "dotted_name" => self.translate_dotted_pattern(node),
+            "_" => pynode(
+                Kind::MatchAs { name: None },
+                Some(self.line(node)),
+                Some(self.end(node)),
+                vec![],
+            ),
             _ => {
-                // Literals (string/number/true/false/none/complex) and `_`:
+                // Literals (string/number/true/false/none/complex):
                 // MatchValue/MatchSingleton leaves. A wrapped literal may
                 // still contain an f-string interpolation in theory; plain
                 // strings are leaves.
                 if node.kind() == "string" || node.kind() == "concatenated_string" {
-                    self.translate_string(node)
+                    let value = self.translate_string(node);
+                    pynode(
+                        Kind::Generic { op: "MatchValue" },
+                        Some(self.line(node)),
+                        Some(self.end(node)),
+                        vec![value],
+                    )
                 } else {
-                    self.leaf(node)
+                    self.match_literal(node)
                 }
             }
         }
+    }
+
+    /// `case *rest`: `MatchStar(name)`.
+    fn translate_match_star(&self, node: Node) -> PyNode {
+        let name = self
+            .named(node)
+            .into_iter()
+            .next()
+            .map(|id| self.text(id))
+            .unwrap_or_default();
+        pynode(
+            Kind::MatchStar { name },
+            Some(self.line(node)),
+            Some(self.end(node)),
+            vec![],
+        )
+    }
+
+    /// A leading `-`/`+` on a single-literal `case_pattern`: the CPython
+    /// unary operator, else `None`.
+    fn case_sign(&self, node: Node) -> Option<&'static str> {
+        let mut cur = node.walk();
+        for c in node.children(&mut cur) {
+            if c.is_named() {
+                continue;
+            }
+            match c.kind() {
+                "-" => return Some("USub"),
+                "+" => return Some("UAdd"),
+                _ => {}
+            }
+        }
+        None
     }
 
     fn translate_match_key(&self, node: Node) -> PyNode {
@@ -1380,11 +1948,29 @@ impl<'a> Translator<'a> {
         let ids = self.named(node);
         if ids.len() == 1 {
             // A bare name in a pattern is a capture (MatchAs), not a value.
-            self.leaf(node)
+            // `_` is the wildcard: no name at all.
+            let text = self.text(ids[0]);
+            let name = if text == "_" {
+                None
+            } else {
+                Some(text)
+            };
+            pynode(
+                Kind::MatchAs { name },
+                Some(self.line(node)),
+                Some(self.end(node)),
+                vec![],
+            )
         } else {
             // MatchValue wrapping the attribute chain: the chain itself is
             // what carries refs, so no extra wrapper node beyond it.
-            self.translate_dotted_value(node)
+            let chain = self.translate_dotted_value(node);
+            pynode(
+                Kind::Generic { op: "MatchValue" },
+                Some(self.line(node)),
+                Some(self.end(node)),
+                vec![chain],
+            )
         }
     }
 
@@ -1443,7 +2029,18 @@ impl<'a> Translator<'a> {
                 if inner.len() == 1 {
                     self.translate_expr(inner[0])
                 } else {
-                    self.leaf(node)
+                    // Unreachable for valid syntax (multi-element parens are
+                    // a `tuple` node): keep the traversal total.
+                    let children: Vec<PyNode> = inner
+                        .iter()
+                        .map(|c| self.translate_expr(*c))
+                        .collect();
+                    pynode(
+                        Kind::Tuple { ctx: Ctx::Load },
+                        Some(self.line(node)),
+                        Some(self.end(node)),
+                        children,
+                    )
                 }
             }
             "expression_list" | "pattern_list" => {
@@ -1513,6 +2110,8 @@ impl<'a> Translator<'a> {
                             }
                         }
                         "dictionary_splat" => {
+                            // `**e`: a missing key (`None` in the dump).
+                            keys.push(self.none_lit(c));
                             if let Some(inner) = self.named(c).into_iter().next() {
                                 values.push(self.translate_expr(inner));
                             }
@@ -1520,9 +2119,10 @@ impl<'a> Translator<'a> {
                         _ => {}
                     }
                 }
+                let nkeys = keys.len();
                 keys.extend(values);
                 pynode(
-                    Kind::Dict,
+                    Kind::Dict { keys: nkeys },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     keys,
@@ -1537,7 +2137,7 @@ impl<'a> Translator<'a> {
                     children.push(self.translate_expr(v));
                 }
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "Pair" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1557,7 +2157,7 @@ impl<'a> Translator<'a> {
                 let inner = self.named(node).into_iter().next().unwrap_or(node);
                 let child = self.translate_expr(inner);
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "DictionarySplat" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     vec![child],
@@ -1570,25 +2170,13 @@ impl<'a> Translator<'a> {
                 let mut children = vec![value];
                 children.push(self.translate_slice_fields(node));
                 pynode(
-                    Kind::Generic,
+                    Kind::Subscript { ctx: Ctx::Load },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
                 )
             }
-            "slice" => {
-                let children: Vec<PyNode> = self
-                    .named(node)
-                    .iter()
-                    .map(|c| self.translate_expr(*c))
-                    .collect();
-                pynode(
-                    Kind::Generic,
-                    Some(self.line(node)),
-                    Some(self.end(node)),
-                    children,
-                )
-            }
+            "slice" => self.translate_slice(node),
             "conditional_expression" => {
                 // CPython IfExp fields: test, body, orelse — source order is
                 // body, test, orelse.
@@ -1600,22 +2188,90 @@ impl<'a> Translator<'a> {
                     self.translate_expr(orelse),
                 ];
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "IfExp" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
                 )
             }
             "boolean_operator" => {
-                let op = self
+                let op_text = self
                     .field_any(node, "operator")
                     .map(|o| self.text(o))
                     .unwrap_or_default();
+                let op = if op_text == "or" { "Or" } else { "And" };
                 let mut flat: Vec<Node> = vec![];
-                self.flatten_bool(node, &op, &mut flat);
+                self.flatten_bool(node, &op_text, &mut flat);
                 let children: Vec<PyNode> = flat.iter().map(|c| self.translate_expr(*c)).collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::BoolOp { op },
+                    Some(self.line(node)),
+                    Some(self.end(node)),
+                    children,
+                )
+            }
+            "binary_operator" => {
+                let left = self.translate_expr(self.field_node(node, "left").unwrap());
+                let right = self.translate_expr(self.field_node(node, "right").unwrap());
+                let op = self
+                    .field_any(node, "operator")
+                    .map(|o| bin_op(self.text(o).as_str()))
+                    .unwrap_or("Add");
+                pynode(
+                    Kind::BinOp { op },
+                    Some(self.line(node)),
+                    Some(self.end(node)),
+                    vec![left, right],
+                )
+            }
+            "unary_operator" => {
+                let operand = self.named(node).into_iter().next().unwrap_or(node);
+                let op = self
+                    .all_children(node)
+                    .iter()
+                    .find(|c| !c.is_named())
+                    .map(|c| unary_op(self.text(*c).as_str()))
+                    .unwrap_or("USub");
+                pynode(
+                    Kind::UnaryOp { op },
+                    Some(self.line(node)),
+                    Some(self.end(node)),
+                    vec![self.translate_expr(operand)],
+                )
+            }
+            "not_operator" => {
+                let operand = self.named(node).into_iter().next().unwrap_or(node);
+                pynode(
+                    Kind::UnaryOp { op: "Not" },
+                    Some(self.line(node)),
+                    Some(self.end(node)),
+                    vec![self.translate_expr(operand)],
+                )
+            }
+            "comparison_operator" => {
+                // CPython Compare fields: left, ops, comparators. The
+                // operators are the anonymous children (`>` or a folded
+                // `is not` node); operands are the named ones.
+                let mut children = vec![];
+                let mut ops: Vec<&'static str> = vec![];
+                let mut cur = node.walk();
+                for c in node.children(&mut cur) {
+                    if c.is_named() {
+                        children.push(self.translate_expr(c));
+                    } else if !matches!(c.kind(), "," | "(" | ")" | "[" | "]") {
+                        let t = self.text(c);
+                        if !t.is_empty() {
+                            ops.push(cmp_op(t.as_str()));
+                        }
+                    }
+                }
+                // Unreachable for valid syntax (one operator per pair):
+                // pad so the dump keeps its shape.
+                while ops.len() + 1 < children.len() {
+                    ops.push("Eq");
+                }
+                pynode(
+                    Kind::Compare { ops },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1644,10 +2300,32 @@ impl<'a> Translator<'a> {
                 );
                 let value = self.translate_expr(self.field_node(node, "value").unwrap());
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "NamedExpr" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     vec![target, value],
+                )
+            }
+            "await" => {
+                let value = self.named(node).into_iter().next().unwrap_or(node);
+                pynode(
+                    Kind::Generic { op: "Await" },
+                    Some(self.line(node)),
+                    Some(self.end(node)),
+                    vec![self.translate_expr(value)],
+                )
+            }
+            "set" => {
+                let children: Vec<PyNode> = self
+                    .named(node)
+                    .iter()
+                    .map(|c| self.translate_expr(*c))
+                    .collect();
+                pynode(
+                    Kind::Generic { op: "Set" },
+                    Some(self.line(node)),
+                    Some(self.end(node)),
+                    children,
                 )
             }
             "list_comprehension" => self.translate_comprehension(node, Kind::ListComp),
@@ -1656,34 +2334,58 @@ impl<'a> Translator<'a> {
             "generator_expression" => self.translate_comprehension(node, Kind::GeneratorExp),
             "string" => self.translate_string(node),
             "concatenated_string" => {
-                let mut children: Vec<PyNode> = vec![];
+                // Implicit concatenation merges into one literal: plain
+                // parts vanish (one Constant), f-string parts merge into one
+                // JoinedStr with their segments in order. Adjacent literal
+                // runs across the boundary fuse into one Constant, like
+                // CPython (`"…never " "rules out."` is one Constant). Any
+                // `f` part forces `JoinedStr`, even with zero
+                // interpolations (`f"abc" "def"` stays a `JoinedStr`).
+                let mut segments: Vec<PyNode> = vec![];
+                let mut interps = 0;
+                let mut any_f = false;
                 for c in self.named(node) {
                     if c.kind() == "string" {
-                        children.extend(self.string_formatted_values(c));
+                        any_f |= is_fstring(&self.text(c));
+                        let (segs, n) = self.string_segments(c);
+                        interps += n;
+                        for s in segs {
+                            if matches!(s.kind, Kind::Constant { .. })
+                                && matches!(
+                                    segments.last().map(|p| &p.kind),
+                                    Some(Kind::Constant { .. })
+                                )
+                            {
+                                continue;
+                            }
+                            segments.push(s);
+                        }
                     }
                 }
-                if children.is_empty() {
-                    self.leaf(node)
+                if interps == 0 && !any_f {
+                    self.constant(node, !is_bytes_literal(&self.text(node)))
                 } else {
                     pynode(
-                        Kind::Generic,
+                        Kind::Generic { op: "JoinedStr" },
                         Some(self.line(node)),
                         Some(self.end(node)),
-                        children,
+                        segments,
                     )
                 }
             }
             "yield" => {
-                let children: Vec<PyNode> = self
+                let value = self
                     .named(node)
-                    .iter()
-                    .map(|c| self.translate_exprs(*c))
-                    .collect();
+                    .into_iter()
+                    .next()
+                    .map(|c| self.translate_exprs(c));
+                let from = self.all_children(node).iter().any(|c| c.kind() == "from");
+                let op = if from { "YieldFrom" } else { "Yield" };
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op },
                     Some(self.line(node)),
                     Some(self.end(node)),
-                    children,
+                    value.into_iter().collect(),
                 )
             }
             "as_pattern" => {
@@ -1694,11 +2396,12 @@ impl<'a> Translator<'a> {
                 if let Some(first) = inner.first() {
                     self.translate_expr(*first)
                 } else {
-                    self.leaf(node)
+                    self.constant(node, false)
                 }
             }
             "type" => self.translate_type(node),
             "generic_type" => {
+                // `list[int]`: a Subscript over the type arguments.
                 let named = self.named(node);
                 let base = self.translate_expr(named[0]);
                 let mut slice_children: Vec<PyNode> = vec![];
@@ -1718,34 +2421,76 @@ impl<'a> Translator<'a> {
                     pynode(Kind::Tuple { ctx: Ctx::Load }, l, e, slice_children)
                 };
                 pynode(
-                    Kind::Generic,
+                    Kind::Subscript { ctx: Ctx::Load },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     vec![base, slice],
                 )
             }
-            "union_type" | "constrained_type" => {
+            "union_type" => {
+                // `X | Y`: left-associative BinOp over the operands.
+                let mut operands = self.named(node).into_iter().map(|c| self.translate_type(c));
+                let Some(mut acc) = operands.next() else {
+                    return self.constant(node, false);
+                };
+                for rhs in operands {
+                    acc = pynode(
+                        Kind::BinOp { op: "BitOr" },
+                        Some(self.line(node)),
+                        Some(self.end(node)),
+                        vec![
+                            acc,
+                            rhs,
+                        ],
+                    );
+                }
+                acc
+            }
+            "constrained_type" => {
                 let children: Vec<PyNode> = self
                     .named(node)
                     .iter()
                     .map(|c| self.translate_type(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "ConstrainedType" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
                 )
             }
             "member_type" => {
-                let first = self.named(node)[0];
-                let obj = self.translate_type(first);
-                pynode(
-                    Kind::Generic,
-                    Some(self.line(node)),
-                    Some(self.end(node)),
-                    vec![obj],
-                )
+                // `a.b` inside an annotation: an Attribute chain of Loads.
+                let ids: Vec<Node> = self
+                    .named(node)
+                    .into_iter()
+                    .filter(|c| c.kind() == "identifier")
+                    .collect();
+                if ids.is_empty() {
+                    return self.constant(node, false);
+                }
+                let mut cur = pynode(
+                    Kind::Name {
+                        id: self.text(ids[0]),
+                        ctx: Ctx::Load,
+                    },
+                    Some(self.line(ids[0])),
+                    Some(self.end(ids[0])),
+                    vec![],
+                );
+                for id in &ids[1..] {
+                    let line = cur.line;
+                    cur = pynode(
+                        Kind::Attribute {
+                            attr: self.text(*id),
+                            ctx: Ctx::Load,
+                        },
+                        line,
+                        Some(self.end(*id)),
+                        vec![cur],
+                    );
+                }
+                cur
             }
             "splat_type" => {
                 let first = self.named(node)[0];
@@ -1764,12 +2509,14 @@ impl<'a> Translator<'a> {
                     .map(|c| self.translate_type(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "TypeParameter" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
                 )
             }
+            "integer" | "float" | "ellipsis" => self.constant(node, false),
+            "true" | "false" | "none" => self.constant(node, false),
             _ => {
                 let children: Vec<PyNode> = self
                     .named(node)
@@ -1777,7 +2524,7 @@ impl<'a> Translator<'a> {
                     .map(|c| self.translate_expr(*c))
                     .collect();
                 pynode(
-                    Kind::Generic,
+                    Kind::Generic { op: "Generic" },
                     Some(self.line(node)),
                     Some(self.end(node)),
                     children,
@@ -1859,84 +2606,184 @@ impl<'a> Translator<'a> {
 
     fn translate_generators(&self, clauses: &[Node]) -> Vec<PyNode> {
         let mut out: Vec<PyNode> = vec![];
-        let mut current: Vec<PyNode> = vec![]; // target, iter, ifs…
+        let mut current: Option<(Vec<PyNode>, bool)> = None; // (target, iter, ifs…), is_async
+        let flush = |current: &mut Option<(Vec<PyNode>, bool)>, out: &mut Vec<PyNode>| {
+            if let Some((kids, is_async)) = current.take() {
+                out.push(pynode(
+                    Kind::Comprehension { is_async },
+                    None,
+                    None,
+                    kids,
+                ));
+            }
+        };
         for clause in clauses {
             if clause.kind() == "for_in_clause" {
-                if !current.is_empty() {
-                    out.push(pynode(
-                        Kind::Comprehension,
-                        None,
-                        None,
-                        std::mem::take(&mut current),
-                    ));
-                }
+                flush(&mut current, &mut out);
                 let target =
                     self.translate_pattern(self.field_node(*clause, "left").unwrap(), Ctx::Store);
                 let iter = self.translate_iter(*clause);
-                current = vec![target, iter];
+                let is_async = self
+                    .all_children(*clause)
+                    .iter()
+                    .any(|c| c.kind() == "async");
+                current = Some((vec![target, iter], is_async));
             } else if clause.kind() == "if_clause" {
                 if let Some(expr) = self.named(*clause).into_iter().next() {
-                    current.push(self.translate_expr(expr));
+                    if let Some((kids, _)) = current.as_mut() {
+                        kids.push(self.translate_expr(expr));
+                    }
                 }
             }
         }
-        if !current.is_empty() {
-            out.push(pynode(Kind::Comprehension, None, None, current));
-        }
+        flush(&mut current, &mut out);
         out
     }
 
-    fn string_formatted_values(&self, node: Node) -> Vec<PyNode> {
-        let mut out = vec![];
-        for c in self
-            .named(node)
-            .iter()
-            .filter(|c| c.kind() == "interpolation")
-        {
-            out.push(self.translate_interpolation(*c));
+    /// Segments of one `string` node in source order: a `Constant` marker
+    /// for every non-empty literal run, a `FormattedValue` per
+    /// interpolation. CPython's `JoinedStr` keeps only non-empty literals,
+    /// so the count matches the oracle's exactly.
+    fn string_segments(&self, node: Node) -> (Vec<PyNode>, usize) {
+        let mut segments: Vec<PyNode> = vec![];
+        let mut interps = 0;
+        for c in self.named(node) {
+            match c.kind() {
+                "string_content" => {
+                    // Empty runs (e.g. the ghost between `}{`) leave no
+                    // `Constant` in CPython's `JoinedStr`.
+                    if !self.text(c).is_empty() {
+                        segments.push(self.constant(c, true));
+                    }
+                }
+                "interpolation" => {
+                    interps += 1;
+                    segments.push(self.translate_interpolation(c));
+                }
+                _ => {}
+            }
         }
-        out
+        (segments, interps)
+    }
+
+    /// Push a literal-run marker unless it would sit next to another one:
+    /// implicit concatenation (`"…never " "rules out."`) and adjacent
+    /// format-spec gaps merge into a single `Constant`, like CPython.
+    fn push_literal(&self, segments: &mut Vec<PyNode>, node: Node) {
+        let consecutive = matches!(
+            segments.last().map(|s| &s.kind),
+            Some(Kind::Constant { .. })
+        );
+        if !consecutive {
+            segments.push(self.constant(node, true));
+        }
+    }
+
+    /// `!s`/`!r`/`!a` on an interpolation, else -1.
+    fn conversion_of(&self, node: Node) -> i32 {
+        let mut cur = node.walk();
+        for c in node.children(&mut cur) {
+            if c.kind() == "type_conversion" {
+                let t = self.text(c);
+                return match t.as_str() {
+                    "!s" => 115,
+                    "!r" => 114,
+                    "!a" => 97,
+                    _ => -1,
+                };
+            }
+        }
+        -1
     }
 
     fn translate_interpolation(&self, node: Node) -> PyNode {
+        let conversion = self.conversion_of(node);
         let mut children: Vec<PyNode> = vec![];
         if let Some(expr) = self.field_node(node, "expression") {
             children.push(self.translate_exprs(expr));
-        }
-        if let Some(fmt) = self.field_node(node, "format_specifier") {
+        } else if node.kind() == "format_expression" {
             // Nested interpolations inside a format specifier are aliased
             // `format_expression`, not `interpolation`.
-            let inner: Vec<PyNode> = self
-                .named(fmt)
-                .iter()
-                .filter(|c| c.kind() == "interpolation" || c.kind() == "format_expression")
-                .map(|c| self.translate_interpolation(*c))
-                .collect();
-            children.push(pynode(
-                Kind::Generic,
-                Some(self.line(fmt)),
-                Some(self.end(fmt)),
-                inner,
-            ));
+            if let Some(expr) = self.named(node).into_iter().next() {
+                children.push(self.translate_exprs(expr));
+            }
+        }
+        if let Some(fmt) = self.field_node(node, "format_specifier") {
+            children.push(self.translate_format_spec(fmt));
         }
         pynode(
-            Kind::Generic,
+            Kind::FormattedValue { conversion },
             Some(self.line(node)),
             Some(self.end(node)),
             children,
         )
     }
 
+    /// A `:…` format specifier: a `JoinedStr` over the literal runs and the
+    /// nested interpolations (`format_expression` nodes) in source order.
+    /// The grammar folds short literals (`>10`, `>`) into the punctuation,
+    /// so literal runs are recovered from the source gaps between the
+    /// children — exactly the spans CPython parses as `Constant`s.
+    fn translate_format_spec(&self, node: Node) -> PyNode {
+        let src = self.src.as_bytes();
+        let mut segments: Vec<PyNode> = vec![];
+        let mut cursor = node.start_byte();
+        let mut cur = node.walk();
+        let children: Vec<Node> = node.children(&mut cur).collect();
+        for c in &children {
+            match c.kind() {
+                "format_expression" => {
+                    if cursor < c.start_byte() && !src[cursor..c.start_byte()].is_empty() {
+                        self.push_literal(&mut segments, node);
+                    }
+                    segments.push(self.translate_interpolation(*c));
+                    cursor = c.end_byte();
+                }
+                "string_content" => {
+                    if cursor < c.start_byte() && !src[cursor..c.start_byte()].is_empty() {
+                        self.push_literal(&mut segments, node);
+                    }
+                    if !self.text(*c).is_empty() {
+                        self.push_literal(&mut segments, node);
+                    }
+                    cursor = c.end_byte();
+                }
+                _ if !c.is_named() => {
+                    // The leading `:` (and any other punctuation): advance
+                    // past it; the literal text lives in the gaps.
+                    if cursor < c.end_byte() {
+                        cursor = c.end_byte();
+                    }
+                }
+                _ => {
+                    cursor = cursor.max(c.end_byte());
+                }
+            }
+        }
+        if cursor < node.end_byte() && !src[cursor..node.end_byte()].is_empty() {
+            self.push_literal(&mut segments, node);
+        }
+        pynode(
+            Kind::Generic { op: "JoinedStr" },
+            Some(self.line(node)),
+            Some(self.end(node)),
+            segments,
+        )
+    }
+
     fn translate_string(&self, node: Node) -> PyNode {
-        let values = self.string_formatted_values(node);
-        if values.is_empty() {
-            self.leaf(node)
+        let (segments, interps) = self.string_segments(node);
+        // An `f"…"` prefix forces `JoinedStr` even with zero
+        // interpolations (`f"abc"` → `JoinedStr([Constant])`, `f""` →
+        // `JoinedStr([])`); plain strings collapse to one `Constant`.
+        if interps == 0 && !is_fstring(&self.text(node)) {
+            self.constant(node, !is_bytes_literal(&self.text(node)))
         } else {
             pynode(
-                Kind::Generic,
+                Kind::Generic { op: "JoinedStr" },
                 Some(self.line(node)),
                 Some(self.end(node)),
-                values,
+                segments,
             )
         }
     }
@@ -1949,7 +2796,7 @@ impl<'a> Translator<'a> {
             }
             let children: Vec<PyNode> = named.iter().map(|c| self.translate_expr(*c)).collect();
             return pynode(
-                Kind::Generic,
+                Kind::Generic { op: "Type" },
                 Some(self.line(node)),
                 Some(self.end(node)),
                 children,
@@ -1957,4 +2804,18 @@ impl<'a> Translator<'a> {
         }
         self.translate_expr(node)
     }
+}
+
+/// A `b"…"` literal has a `b` in its prefix; every other string prefix
+/// (`r`, `u`, `f`, combinations) is a real `str`.
+fn is_bytes_literal(text: &str) -> bool {
+    let prefix: String = text.chars().take_while(|c| *c != '"' && *c != '\'').collect();
+    prefix.chars().any(|c| c == 'b' || c == 'B')
+}
+
+/// An `f"…"` (or `F`, `fr`, `rf`…) prefix forces `JoinedStr` semantics,
+/// even with zero interpolations.
+fn is_fstring(text: &str) -> bool {
+    let prefix: String = text.chars().take_while(|c| *c != '"' && *c != '\'').collect();
+    prefix.chars().any(|c| c == 'f' || c == 'F')
 }

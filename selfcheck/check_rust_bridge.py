@@ -153,6 +153,10 @@ def main() -> int:
     # repo's own `crates/` must not list `seams.rs` (crate `mcview-views`,
     # never imported by `mcview-extract`) among its firm dependencies.
     failures += _real_tree_case()
+    # (c) T-RUST-10A (a): the `lru_cache` memo on `_rs_crate_dir` /
+    # `_rs_crate_ok` must be a pure shortcut — same answers with the cache
+    # cold, warm and cleared, against the pre-memo bodies as oracle.
+    failures += _memo_parity_case()
 
     for f in failures:
         print(f"  ✗ {f}")
@@ -258,6 +262,91 @@ def _real_tree_case() -> list[str]:
     return failures
 
 
+def _memo_parity_case() -> list[str]:
+    """T-RUST-10A (a) lock: memo == pre-memo bodies, cold, warm and cleared.
+
+    The oracles below are the original (pre-memo) method bodies, kept here
+    as the definition of truth. A bare `RSProject` shell carries a fake
+    root with a real `crates/` tree so both branches of `_rs_crate_dir`
+    (the `crates/` prefix and the root-named-`crates` layout) run.
+    """
+    import shutil
+    import tempfile
+    import types
+
+    import rs as _rs
+
+    failures: list[str] = []
+
+    def oracle_crate_dir(root: str, rel: str):
+        if rel.startswith("crates/"):
+            if not os.path.isdir(os.path.join(root, "crates")):
+                return None
+            return rel.split("/")[1] if "/" in rel else None
+        if os.path.basename(os.path.normpath(root)) == "crates":
+            return rel.split("/")[0]
+        return None
+
+    def oracle_crate_ok(root, rel, target, pkgs, deps):
+        a = oracle_crate_dir(root, rel)
+        b = oracle_crate_dir(root, target)
+        if a is None or b is None:
+            return True
+        if a == b:
+            return True
+        return pkgs.get(b, b) in deps.get(a, set())
+
+    tmp = tempfile.mkdtemp(prefix="mcview-memo-")
+    try:
+        os.makedirs(os.path.join(tmp, "crates", "alfa"))
+        os.makedirs(os.path.join(tmp, "crates", "beta"))
+        rels = ["crates/alfa/src/lib.rs", "crates/beta/src/m.rs",
+                "crates/suelta.rs", "src/lib.rs", "lib.rs"]
+        roots = [tmp, os.path.join(tmp, "crates"), os.path.join(tmp, "nope")]
+        pkgs = {"alfa": "pkg-alfa", "beta": "pkg-beta"}
+        deps = {"alfa": {"pkg-beta"}, "beta": set()}
+
+        ok_hits_warm = 0
+        for root in roots:
+            shell = object.__new__(_rs.RSProject)
+            shell.cfg = types.SimpleNamespace(root=root)
+            shell._rs_pkgs = pkgs
+            shell._rs_deps = deps
+            for phase in ("cold", "warm", "cleared"):
+                if phase == "cleared":
+                    ok_hits_warm = _rs._rs_crate_ok_memo.cache_info().hits
+                if phase == "cleared":
+                    _rs._rs_crate_dir_memo.cache_clear()
+                    _rs._rs_crate_ok_memo.cache_clear()
+                for rel in rels:
+                    got = shell._rs_crate_dir(rel)
+                    want = oracle_crate_dir(root, rel)
+                    if got != want:
+                        failures.append(
+                            f"memo parity ({phase}): _rs_crate_dir({rel!r}) "
+                            f"root={root!r}: got {got!r}, oracle {want!r}")
+                    for target in rels:
+                        got = shell._rs_crate_ok(rel, target)
+                        want = oracle_crate_ok(root, rel, target, pkgs, deps)
+                        if got != want:
+                            failures.append(
+                                f"memo parity ({phase}): _rs_crate_ok"
+                                f"({rel!r}, {target!r}) root={root!r}: "
+                                f"got {got!r}, oracle {want!r}")
+        info = _rs._rs_crate_dir_memo.cache_info()
+        if info.hits == 0:
+            failures.append("memo parity: the dir memo never hit — "
+                            "the lock did not exercise the cache")
+        if ok_hits_warm == 0:
+            failures.append("memo parity: the ok memo never hit in the warm "
+                            "phase — the lock did not exercise the cache")
+        if not failures:
+            print(f"  ✓ memo parity (T-RUST-10A a): dir memo hits={info.hits}, "
+                  f"ok memo hits (warm)={ok_hits_warm}, "
+                  f"cold == warm == cleared == pre-memo oracle")
+        return failures
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 def _t04l_unknown_language() -> list[str]:
     """`language='go'` must raise listing the valid ones (red in main)."""
     import config as _config  # noqa: E402

@@ -9,7 +9,8 @@
 
 use crate::builtins::is_builtin;
 use crate::py_ast::{Ctx, Kind, PyNode, Translator};
-use mcview_facts::{BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SymbolFact};
+use crate::py_skeleton::{blocks_of, skeleton_of};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 const ATTRIBUTE_WEIGHT: f64 = 0.25;
@@ -215,7 +216,7 @@ fn decorator_name(d: &PyNode) -> String {
 
 fn aliases_of(node: &PyNode) -> &[(String, Option<String>)] {
     match &node.kind {
-        Kind::Import { aliases } | Kind::ImportFrom { aliases } => aliases,
+        Kind::Import { aliases } | Kind::ImportFrom { aliases, .. } => aliases,
         _ => &[],
     }
 }
@@ -346,7 +347,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             Kind::Function {
                 name, decorators, ..
             } => (Some(decorators.clone()), Some(name.clone())),
-            Kind::Class { name, decorators } => (Some(decorators.clone()), Some(name.clone())),
+            Kind::Class { name, decorators, .. } => (Some(decorators.clone()), Some(name.clone())),
             _ => (None, None),
         };
         if let (Some(range), Some(name)) = (dec_range, dec_name) {
@@ -390,6 +391,32 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         }
     }
 
+    // T-RUST-02B: one skeleton per function symbol (walk order) and the
+    // nested-block fingerprints (`_nested_bodies` order). The bridge only
+    // transports them; the minimum-statements rule is the consumer's, like
+    // the Rust row.
+    let mut skeletons: Vec<SkeletonEntry> = Vec::new();
+    let mut blocks: Vec<BlockEntry> = Vec::new();
+    for n in walk(tree) {
+        if let Kind::Function { name, body, .. } = &n.kind {
+            let line = n.line.unwrap_or(0);
+            skeletons.push(SkeletonEntry {
+                line,
+                name: name.clone(),
+                skeleton: skeleton_of(&n.children[body.clone()]),
+            });
+            for (start, label, skeleton) in blocks_of(&n.children[body.clone()]) {
+                blocks.push(BlockEntry {
+                    line,
+                    name: name.clone(),
+                    label: label.to_owned(),
+                    start,
+                    skeleton,
+                });
+            }
+        }
+    }
+
     FileFacts {
         symbols,
         locales: locales_map
@@ -414,9 +441,8 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 decorators,
             })
             .collect(),
-        // T-RUST-04S: fingerprints travel only on the Rust row.
-        skeletons: Vec::new(),
-        blocks: Vec::new(),
+        skeletons,
+        blocks,
     }
 }
 

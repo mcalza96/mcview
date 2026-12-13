@@ -54,6 +54,12 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
         transport: cfg.transport.clone(),
         dispatch: string_values(&cfg.dispatch),
         seams: string_lists(&cfg.seams),
+        services: string_values(&cfg.services),
+        locks: cfg
+            .locks
+            .iter()
+            .map(|v| serde_json::to_value(v).unwrap_or_default())
+            .collect(),
     }
 }
 

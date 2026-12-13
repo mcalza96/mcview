@@ -870,29 +870,44 @@ fn refer_rust(
         }
     }
 
-    let pool: &Vec<String> = if qhits.is_empty() { &targets } else { &qhits };
-    let allowed: Vec<String> = pool
-        .iter()
-        .filter(|t| ctx.crate_ok(rel, &g.symbols[*t].file))
-        .cloned()
-        .collect();
-    if allowed.is_empty() {
-        return; // un crate que el llamante nunca declaró
-    }
-    let same: Vec<String> = allowed
-        .iter()
-        .filter(|t| g.symbols[*t].file == rel)
-        .cloned()
-        .collect();
-    let (chosen, weak_only): (Vec<String>, bool) = if !same.is_empty() {
-        (same, false)
-    } else if qhits.len() == 1 {
-        (qhits.clone(), false)
-    } else if uses.contains(&key) || has_glob {
-        (allowed, false)
-    } else {
-        (allowed, true)
-    };
+    // Despacho por trait sin destino resuelto por módulo (T-RUST-16C): el
+    // sitio `Trait::método` (o `Tipo::método`) llega de un receptor `dyn`,
+    // un genérico acotado o una llamada calificada, y el receptor concreto
+    // no se conoce. Todo candidato con ese nombre es un `impl` posible del
+    // método: ni la declaración del trait en el archivo del llamante (el
+    // homónimo del mismo archivo) ni el filtro de crate (el despacho `dyn`
+    // invierte la dirección de dependencia: el trait vive donde se llama y
+    // el impl en el crate que depende de él) pueden quedarse con el sitio.
+    // Sin destino único la evidencia es débil, nunca firme; un método que
+    // nadie despacha no recibe sitio y sigue como estaba.
+    let (chosen, weak_only): (Vec<String>, bool) =
+        if despacho_calificado(path, name) && qhits.is_empty() {
+            (targets.clone(), targets.len() > 1)
+        } else {
+            let pool: &Vec<String> = if qhits.is_empty() { &targets } else { &qhits };
+            let allowed: Vec<String> = pool
+                .iter()
+                .filter(|t| ctx.crate_ok(rel, &g.symbols[*t].file))
+                .cloned()
+                .collect();
+            if allowed.is_empty() {
+                return; // un crate que el llamante nunca declaró
+            }
+            let same: Vec<String> = allowed
+                .iter()
+                .filter(|t| g.symbols[*t].file == rel)
+                .cloned()
+                .collect();
+            if !same.is_empty() {
+                (same, false)
+            } else if qhits.len() == 1 {
+                (qhits.clone(), false)
+            } else if uses.contains(&key) || has_glob {
+                (allowed, false)
+            } else {
+                (allowed, true)
+            }
+        };
     let unambiguous = chosen.len() == 1 && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
     match &source {

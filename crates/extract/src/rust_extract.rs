@@ -15,11 +15,20 @@
 //! named types (`struct_expression`, plus tuple-struct constructions,
 //! which parse as calls), every binding a `use`/`pub use` introduces
 //! (`use a::b::Y as Z` is a site for `Z`, `pub use` re-exports keep their
-//! definition alive through the module-level site), and qualified
+//! definition alive through the module-level site), qualified
 //! `a::b::f(` calls inside macro bodies (e.g. the `super::real::cita`
 //! inside `format!`, whose tokens the grammar does not parse as
-//! expressions). Type annotations, `impl` headers and plain value uses
-//! are not sites under this map. Branches mark conditional constructs
+//! expressions), every bare identifier the same macro bodies mention
+//! (T-RUST-04Q2 T1: noisier than parsed code, so carried weak at 0.25 and
+//! left to the 04P cascade — same-file resolves firm, the ambiguous rest
+//! never becomes a firm edge), and every name in expression position
+//! (T-RUST-04Q2 T0: `for x in CONST`, `.unwrap_or(CONST)` — definitions,
+//! bindings, type annotations, `use` paths, attributes, macro names and
+//! macro interiors never are). Method calls through the trait the
+//! receiver indicates (T-RUST-04Q2 T2: `self` in `impl Trait` / `trait`,
+//! a generic- or `dyn Trait`-typed parameter) carry the trait-qualified
+//! path, consumed like any path. Type annotations and `impl` headers are
+//! not sites under this map. Branches mark conditional constructs
 //! (`if`/`while`, `else if` is its own nested `if`) `cond#i` in walk order.
 //! Attributes (`#[attr]`) on an item become that symbol's `decorators`
 //! (last path segment, without `#![]`); only non-empty entries are emitted.
@@ -268,6 +277,365 @@ fn constructed_segments(node: Node, src: &str) -> Option<Vec<String>> {
         "scoped_type_identifier" => path_segments(name_node, src),
         _ => None,
     }
+}
+
+/// Whether `node` sits under a construct whose identifiers are never value
+/// uses (T-RUST-04Q2 T0): `use` items (their sites come from `use_bindings`
+/// alone — counting the path identifiers again would double them),
+/// attributes (decorators, never references), macro token trees (T1 owns
+/// them: the grammar leaves them opaque, so the text scanner below counts
+/// each identifier once), and visibility modifiers (`pub(in a::b)` names a
+/// module, never a symbol).
+fn under_non_use(node: Node) -> bool {
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        match p.kind() {
+            "use_declaration" | "attribute_item" | "token_tree" | "visibility_modifier" => {
+                return true;
+            }
+            _ => {}
+        }
+        cur = p;
+    }
+    false
+}
+
+/// Climb from an `identifier` through enclosing path nodes to the outermost
+/// one (`a::b::C` judges once, at the top): inner segments are modules or
+/// prefixes, never their own site.
+fn outermost_path(mut node: Node) -> Node {
+    while let Some(p) = node.parent() {
+        if matches!(p.kind(), "scoped_identifier" | "scoped_type_identifier") {
+            node = p;
+        } else {
+            break;
+        }
+    }
+    node
+}
+
+/// The field role of `child` under `parent`, for the roles that decide
+/// whether an expression-position identifier is a use. `None` = unfielded
+/// (call arguments, array elements, block statements, operands…): a use.
+/// Only the excluding roles are named; everything else falls open.
+fn role_field(parent: Node, child: Node) -> Option<&'static str> {
+    for (i, c) in children_of(parent).into_iter().enumerate() {
+        if c != child {
+            continue;
+        }
+        return match parent.field_name_for_child(i as u32) {
+            Some("name") => Some("name"),
+            Some("function") => Some("function"),
+            Some("macro") => Some("macro"),
+            Some("pattern") => Some("pattern"),
+            Some("parameters") => Some("parameters"),
+            Some("type") => Some("type"),
+            Some("return_type") => Some("return_type"),
+            Some("trait") => Some("trait"),
+            Some("alias") => Some("alias"),
+            Some("path") => Some("path"),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Whether an expression-position identifier is a use of a symbol: every
+/// role but the excluding ones (`name` definitions, call `function`s and
+/// macro names — their sites come from the call/macro arms — `pattern`
+/// bindings and closure `parameters`, `type`/`return_type` annotations,
+/// impl `trait` headers, `use` aliases, and path prefixes). A bare
+/// identifier yields no segments (the consumer falls back to the bare
+/// name); a path yields its written segments for the usual resolution.
+fn expr_use_site(node: Node, src: &str) -> Option<(String, Option<Vec<String>>)> {
+    if under_non_use(node) {
+        return None;
+    }
+    let top = outermost_path(node);
+    let parent = top.parent()?;
+    if matches!(
+        role_field(parent, top),
+        Some(
+            "name" | "function"
+                | "macro"
+                | "pattern"
+                | "parameters"
+                | "type"
+                | "return_type"
+                | "trait"
+                | "alias"
+                | "path"
+        )
+    ) {
+        return None;
+    }
+    if top == node {
+        let name = text(node, src).to_owned();
+        if name.is_empty() {
+            return None;
+        }
+        Some((name, None))
+    } else {
+        let segs = path_segments(top, src)?;
+        let name = segs.last().cloned().unwrap_or_default();
+        if name.is_empty() {
+            return None;
+        }
+        Some((name, Some(segs)))
+    }
+}
+
+/// Nearest enclosing `impl`/`trait` that names a trait (T-RUST-04Q2 T2): the
+/// `impl Trait` header's trait, or the `trait Trait` itself. An inherent
+/// `impl` (no trait) stops the climb with nothing — its methods indicate
+/// no trait.
+fn enclosing_trait(node: Node, src: &str) -> Option<Vec<String>> {
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        match p.kind() {
+            "trait_item" => {
+                return p
+                    .child_by_field_name("name")
+                    .and_then(|t| path_segments(t, src));
+            }
+            "impl_item" => {
+                return p
+                    .child_by_field_name("trait")
+                    .and_then(|t| path_segments(t, src));
+            }
+            _ => {}
+        }
+        cur = p;
+    }
+    None
+}
+
+/// Nearest enclosing function item, if any (method calls inside closures
+/// still see the function's parameters).
+fn enclosing_fn(node: Node) -> Option<Node> {
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        if p.kind() == "function_item" {
+            return Some(p);
+        }
+        cur = p;
+    }
+    None
+}
+
+/// `generic parameter → bound trait segments` for one function (`H →
+/// ["Harness"]` for `<H: Harness>`): the first trait bound that parses as
+/// a path. Lifetimes and `?Sized`-style non-paths are skipped.
+fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    let Some(tp) = fn_node.child_by_field_name("type_parameters") else {
+        return out;
+    };
+    for tpn in walk(tp) {
+        if tpn.kind() != "type_parameter" {
+            continue;
+        }
+        let Some(nm) = tpn.child_by_field_name("name") else {
+            continue;
+        };
+        let pname = text(nm, src).to_owned();
+        if pname.is_empty() {
+            continue;
+        }
+        for b in walk(tpn) {
+            if b.kind() != "trait_bounds" {
+                continue;
+            }
+            for c in children_of(b) {
+                if c.is_named() {
+                    if let Some(segs) = path_segments(c, src) {
+                        out.insert(pname.clone(), segs);
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    out
+}
+
+/// The trait a bare receiver's type indicates (T-RUST-04Q2 T2): `recv` must
+/// be a parameter of `fn_node` whose declared type mentions a generic
+/// parameter bounded by a trait (`harness: &mut H`, `H: Harness`), or a
+/// `dyn Trait` object (`h: &dyn Harness`). Concrete types, locals and
+/// destructured parameters indicate nothing per-file.
+fn param_bound_trait(fn_node: Node, recv: &str, src: &str) -> Option<Vec<String>> {
+    let params = fn_node.child_by_field_name("parameters")?;
+    for p in children_of(params) {
+        if p.kind() != "parameter" {
+            continue;
+        }
+        let pat = p.child_by_field_name("pattern")?;
+        if !(pat.kind() == "identifier" && text(pat, src) == recv) {
+            continue;
+        }
+        let ty = p.child_by_field_name("type")?;
+        for t in walk(ty) {
+            if t.kind() == "dynamic_type" {
+                if let Some(tr) = t
+                    .child_by_field_name("trait")
+                    .and_then(|tr| path_segments(tr, src))
+                {
+                    return Some(tr);
+                }
+            }
+        }
+        let bounds = generic_bounds(fn_node, src);
+        if !bounds.is_empty() {
+            for t in walk(ty) {
+                if t.kind() == "type_identifier" {
+                    if let Some(segs) = bounds.get(text(t, src)) {
+                        return Some(segs.clone());
+                    }
+                }
+            }
+        }
+        return None;
+    }
+    None
+}
+
+/// The trait a method call's receiver indicates (T-RUST-04Q2 T2): `self`
+/// (bare or through field chains: `self.h.m()`) inside `impl Trait` or
+/// `trait Trait` indicates that trait; a bare parameter of generic- or
+/// `dyn Trait`-typed indicates its bound. Anything else (concrete
+/// receivers, temporaries, `None`) indicates nothing.
+fn method_receiver_trait(call: Node, src: &str) -> Option<Vec<String>> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "field_expression" {
+        return None;
+    }
+    let mut v = func.child_by_field_name("value")?;
+    loop {
+        match v.kind() {
+            "self" => return enclosing_trait(call, src),
+            "identifier" => {
+                let name = text(v, src).to_owned();
+                return enclosing_fn(call).and_then(|f| param_bound_trait(f, &name, src));
+            }
+            "field_expression" => {
+                v = v.child_by_field_name("value")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Rust keywords and boolean literals: never value uses inside macro token
+/// trees (T-RUST-04Q2 T1). `self`/`Self`/`super`/`crate` travel with them:
+/// the receiver, not the reference.
+fn is_macro_noise(word: &str) -> bool {
+    matches!(
+        word,
+        "_"
+            | "as" | "break"
+            | "const" | "continue"
+            | "crate" | "else"
+            | "enum" | "extern"
+            | "false" | "fn"
+            | "for" | "if"
+            | "impl" | "in"
+            | "let" | "loop"
+            | "match" | "mod"
+            | "move" | "mut"
+            | "pub" | "ref"
+            | "return" | "self"
+            | "Self" | "static"
+            | "struct" | "super"
+            | "trait" | "true"
+            | "type" | "unsafe"
+            | "use" | "where"
+            | "while" | "async"
+            | "await" | "dyn"
+            | "abstract" | "become"
+            | "box" | "do"
+            | "final" | "macro"
+            | "override" | "priv"
+            | "typeof" | "unsized"
+            | "virtual" | "yield"
+            | "try" | "union"
+    )
+}
+
+/// Whether the bytes just before `i` end in `::` (whitespace skipped):
+/// the right half of a path, owned by the qualified scanner. A single `:`
+/// never excludes on this side — `"clave": valor` in `json!` IS a use.
+fn prev_is_path_sep(bytes: &[u8], i: usize) -> bool {
+    let mut k = i;
+    let mut colons = 0;
+    while k > 0 && colons < 2 {
+        k -= 1;
+        if bytes[k].is_ascii_whitespace() {
+            continue;
+        }
+        if bytes[k] == b':' {
+            colons += 1;
+            continue;
+        }
+        break;
+    }
+    colons == 2
+}
+
+fn next_sig(bytes: &[u8], mut i: usize) -> Option<u8> {
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_whitespace() {
+            return Some(bytes[i]);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Bare identifiers in one macro invocation's token tree: `(byte offset,
+/// name)`, in source order (T-RUST-04Q2 T1 candidates, the 04P rule behind
+/// them: what is ambiguous stays weak, never a firm edge). Skips what the
+/// qualified scanner owns (identifiers touching `::`), macro names
+/// (`foo!`), string prefixes (`b"`, `r"`), lifetimes (`'a`), raw-identifier
+/// marks (`r#x`), metavariables (`$x`), and keywords: everything else is a
+/// candidate the bridge weighs through its usual cascade. String and
+/// comment contents never reach the scanner (the blanking above keeps
+/// offsets while erasing them).
+fn macro_bare_idents(token_text: &str) -> Vec<(usize, String)> {
+    let clean = blank_strings_and_comments(token_text);
+    let bytes = clean.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let is_start = bytes[i].is_ascii_alphabetic() || bytes[i] == b'_';
+        let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if !is_start || !prev_ok {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+            j += 1;
+        }
+        let word = &clean[i..j];
+        let prev_imm = if i == 0 { b'\0' } else { bytes[i - 1] };
+        let next_imm = if j >= bytes.len() { b'\0' } else { bytes[j] };
+        if !is_macro_noise(word)
+            && !prev_is_path_sep(bytes, i)
+            && next_sig(bytes, j) != Some(b':')
+            && next_imm != b'!'
+            && prev_imm != b'\''
+            && prev_imm != b'$'
+            && prev_imm != b'#'
+            && next_imm != b'#'
+            && next_imm != b'"'
+        {
+            out.push((i, word.to_owned()));
+        }
+        i = j.max(i + 1);
+    }
+    out
 }
 
 /// Crate dir for a root-relative `rel`, dir-derived: `crates/<dir>/…`, or
@@ -1251,9 +1619,24 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             "call_expression" => {
                 let func = n.child_by_field_name("function");
                 let name = func.and_then(|f| callee_name(f, src));
-                let segs = func.and_then(|f| call_path_segments(f, src));
+                let mut segs = func.and_then(|f| call_path_segments(f, src));
                 if let Some(name) = name {
                     if !name.is_empty() {
+                        // T-RUST-04Q2 T2: a method call through the trait
+                        // the receiver indicates (`self` in `impl Trait` /
+                        // `trait`, a generic- or `dyn Trait`-typed
+                        // parameter) carries the trait-qualified path. The
+                        // bridge consumes it like any path: a re-export
+                        // hop (`relay_harness::Harness` for the
+                        // `trait_harness` definition) keeps the old weak
+                        // fallback, never a wrong firm edge.
+                        if segs.is_none() {
+                            if let Some(tr) = method_receiver_trait(n, src) {
+                                let mut full = tr;
+                                full.push(name.clone());
+                                segs = Some(full);
+                            }
+                        }
                         let path = resolve_site(n, segs);
                         ref_sites.push(RefSite {
                             line: line_of(n),
@@ -1329,6 +1712,45 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             }
                         }
                     }
+                    // T-RUST-04Q2 T1: the bare identifiers in the same
+                    // token tree are use candidates too (`error_turno`
+                    // inside `json!`), weighed by the 04P rule through
+                    // the usual cascade — same-file resolves firm, the
+                    // ambiguous rest stays weak — and carried at
+                    // `ATTRIBUTE_WEIGHT` (0.25), the weak-channel value:
+                    // macro text is noisier than parsed expressions.
+                    for (off, name) in macro_bare_idents(token_text) {
+                        let upto = &token_text[..off.min(token_text.len())];
+                        let line =
+                            (token.start_position().row + 1) as u32 + upto.matches('\n').count() as u32;
+                        let path = resolve_site(n, Some(vec![name.clone()]));
+                        ref_sites.push(RefSite {
+                            line,
+                            name,
+                            fuerza: 0.25,
+                            lexico: true,
+                            path,
+                        });
+                    }
+                }
+            }
+            "identifier" => {
+                // T-RUST-04Q2 T0: a name in expression position (`for x
+                // in CONST`, `.unwrap_or(CONST)`) is a use of the
+                // same-file/crate symbol. The bridge drops locals
+                // through `locales`, exactly like the Python row. A bare
+                // name resolves like any single-segment path (same file
+                // first, then the `use` map), never to `""` outright.
+                if let Some((name, segs)) = expr_use_site(n, src) {
+                    let segs = segs.or_else(|| Some(vec![name.clone()]));
+                    let path = resolve_site(n, segs);
+                    ref_sites.push(RefSite {
+                        line: line_of(n),
+                        name,
+                        fuerza: 1.0,
+                        lexico: true,
+                        path,
+                    });
                 }
             }
             _ => {}

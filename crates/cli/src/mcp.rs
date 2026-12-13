@@ -1,0 +1,1543 @@
+//! `mcview --mcp` — stdio JSON-RPC 2.0 server (T-RUST-08).
+//!
+//! Hand-written protocol, mirror of `mcp_server.py` (no MCP framework crate):
+//! newline-delimited JSON-RPC with `initialize`, `tools/list` and `tools/call`.
+//! Tool payloads are assembled from the same computations the CLI uses
+//! (`mcview-views`/`mcview-graph` over `mcview-facts`) plus the caveats and
+//! wrapper errors of the Python server, so a client cannot tell the two
+//! servers apart except for the deltas declared in the ticket report
+//! (orient `flow`, Python-file twins, the cross-repo weave, and the tools
+//! listed as not ported there).
+//!
+//! Cache: one project per config path, invalidated by the newest mtime of
+//! `.py`/`.ts`/`.tsx`/`.toml` files under the config root (ignored dirs
+//! skipped), exactly the Python `_Cache` stamp rule. The config is reloaded
+//! on every call; a changed stamp rebuilds the project.
+
+use mcview_facts::{discover, Config as FactsConfig};
+use mcview_graph::contracts::{self, Kind as ContractKind};
+use mcview_views::graph::Graph as ViewsGraph;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Instant, UNIX_EPOCH};
+
+const PROTOCOL: &str = "2024-11-05";
+const VERSION: &str = "1.0.0";
+const INSTRUCTIONS: &str = include_str!("mcp_instructions.txt");
+const TOOLS_JSON: &str = include_str!("mcp_tools.json");
+
+const CAVEAT_MASS: &str = "mass is STRUCTURAL CENTRALITY, not importance and not real frequency. Measured against a runtime probe it does NOT predict execution (AUC 0.506). A file at the top is one that many paths from the roots cross — plumbing, usually.";
+const CAVEAT_DEAD: &str = "DEAD_CANDIDATE is a HYPOTHESIS, not a deletion order: it means no static evidence of use. Names reached only through a string (a registry, mock.patch, config dispatch) are invisible to it. Confirm with runtime or by hand before deleting.";
+const CAVEAT_ORDER: &str = "The order is the WRITTEN one, not the executed one. A call inside an `if` shows up even if it never runs; a dynamically dispatched one does not show up even if it always runs.";
+const CAVEAT_REACH: &str = "A SET, not an order: this is every edge the flow CAN traverse, so nothing here is claimed to happen in this sequence or to happen at all. The weight is the absorbing chain from the door, NOT project centrality — a symbol can be the heart of the repo and take no part in this entry. Seams are out of the weight (a matched literal is not a call with a probability) and in the set.";
+const CAVEAT_LOCKS: &str = "The verdict is exact —proven by removal, not sampled— but it only sees REACHING the sink without crossing the guard. It does NOT see 'crossed the guard and forgot the tenant filter': that is an argument, not an edge.";
+const CAVEAT_SEAMS: &str = "Seams are declared, not inferred: if the literal does not match there is no bridge. A dynamically built literal is invisible. And a route match by suffix is a candidate to verify, not a proven edge.";
+const CAVEAT_TWINS: &str = "Same shape is not the same responsibility. Two functions with one skeleton can be real duplication or two deliberately symmetric faces of an API — the tool proposes, the reader decides. Ask what would happen if ONE copy diverged.";
+const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
+const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
+const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
+
+const ORDEN: [&str; 5] = [
+    "ALIVE_PRODUCT",
+    "ALIVE_PRODUCT_WEAK",
+    "ALIVE_NOT_PRODUCT",
+    "ALIVE_BY_NESTING",
+    "DEAD_CANDIDATE",
+];
+
+// ------------------------------------------------------------ python-flavoured args
+
+/// A `tools/call` failure the Python server would surface as `isError`
+/// (first line of `"{type}: {message}"`) or, for a missing config, as the
+/// `{"error": …, "next": "mcview_init"}` result.
+enum CallErr {
+    Missing(String),
+    Fail(String),
+}
+
+fn fail<T>(msg: String) -> Result<T, CallErr> {
+    Err(CallErr::Fail(msg))
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+fn type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) => {
+            if n.is_f64() && n.as_i64().is_none() && n.as_u64().is_none() {
+                "float"
+            } else {
+                "int"
+            }
+        }
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+/// Python `str(value)` for the scalars that can show up in a name or a
+/// `method not found:` message.
+fn py_display(v: &Value) -> String {
+    match v {
+        Value::Null => "None".to_owned(),
+        Value::Bool(b) => {
+            if *b {
+                "True".to_owned()
+            } else {
+                "False".to_owned()
+            }
+        }
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
+}
+
+fn key_error<T>(key: &str) -> Result<T, CallErr> {
+    fail(format!("KeyError: '{key}'"))
+}
+
+/// `a[key]` where Python then calls `.strip()` on it (`orient.resolve`).
+fn arg_string(args: &Map<String, Value>, key: &str) -> Result<String, CallErr> {
+    match args.get(key) {
+        None => key_error(key),
+        Some(Value::String(s)) => Ok(s.clone()),
+        Some(other) => fail(format!(
+            "AttributeError: '{}' object has no attribute 'strip'",
+            type_name(other)
+        )),
+    }
+}
+
+/// Python `int(a.get(key, default))`.
+fn py_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, CallErr> {
+    let v = match args.get(key) {
+        None => return Ok(default),
+        Some(v) => v,
+    };
+    match v {
+        Value::Bool(b) => Ok(i64::from(*b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(i)
+            } else if let Some(u) = n.as_u64() {
+                Ok(i64::try_from(u).unwrap_or(i64::MAX))
+            } else if let Some(f) = n.as_f64() {
+                Ok(f as i64)
+            } else {
+                Ok(default)
+            }
+        }
+        Value::String(s) => {
+            let cleaned: String = s.trim().chars().filter(|c| *c != '_').collect();
+            match cleaned.parse::<i64>() {
+                Ok(i) => Ok(i),
+                Err(_) => {
+                    let repr = s.replace('\\', "\\\\").replace('\'', "\\'");
+                    fail(format!(
+                        "ValueError: invalid literal for int() with base 10: '{repr}'"
+                    ))
+                }
+            }
+        }
+        other => fail(format!(
+            "TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'",
+            type_name(other)
+        )),
+    }
+}
+
+/// `rows[:lim]` with Python's negative-index semantics.
+fn py_slice<T>(items: &[T], lim: i64) -> &[T] {
+    let n = items.len() as i64;
+    let end = if lim >= 0 {
+        lim.min(n)
+    } else {
+        (n + lim).max(0)
+    };
+    &items[..end as usize]
+}
+
+fn round3(x: f64) -> f64 {
+    (x * 1000.0).round_ties_even() / 1000.0
+}
+
+// --------------------------------------------------------------------- project
+
+struct Project {
+    /// Config reloaded on the latest call (Python loads it fresh per call).
+    fresh_cfg: FactsConfig,
+    /// Config the cached graph was built with (`project.cfg` in Python).
+    built_cfg: FactsConfig,
+    pcfg: mcview_views::config::ProjectConfig,
+    graph: mcview_graph::Graph,
+    vgraph: ViewsGraph,
+    rank: BTreeMap<String, f64>,
+    facts_by_file: BTreeMap<String, mcview_facts::FileFacts>,
+}
+
+fn build_project(cfg: FactsConfig) -> Project {
+    let facts_by_file = crate::collect_facts(&cfg.root, &cfg);
+    let graph = mcview_graph::build(&facts_by_file, &cfg);
+    let pcfg = crate::to_project_config(&cfg);
+    let vgraph = crate::to_views_graph(&graph);
+    let rank = mcview_views::heatmap::pagerank(&vgraph, &pcfg);
+    Project {
+        fresh_cfg: cfg.clone(),
+        built_cfg: cfg,
+        pcfg,
+        graph,
+        vgraph,
+        rank,
+        facts_by_file,
+    }
+}
+
+/// Python `_Cache._newest`: max mtime over `.py`/`.ts`/`.tsx`/`.toml` files
+/// under the root, ignored directory names pruned.
+fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
+    let mut newest = 0.0f64;
+    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if !ignored.contains(&name) {
+                    stack.push(path);
+                }
+                continue;
+            }
+            let fname = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if fname.ends_with(".py")
+                || fname.ends_with(".ts")
+                || fname.ends_with(".tsx")
+                || fname.ends_with(".toml")
+            {
+                if let Ok(meta) = entry.metadata() {
+                    if let Ok(modified) = meta.modified() {
+                        if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
+                            newest = newest.max(d.as_secs_f64());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    newest
+}
+
+struct Server {
+    cache: BTreeMap<String, (f64, Project)>,
+    tools: Value,
+}
+
+impl Server {
+    fn new() -> Server {
+        let tools: Value = serde_json::from_str(TOOLS_JSON).expect("bundled tools list parses");
+        Server {
+            cache: BTreeMap::new(),
+            tools,
+        }
+    }
+
+    /// Python `_Cache.get`: reload the config, stamp-check, reuse or rebuild.
+    fn project(&mut self, cfg_path: &str) -> Result<&Project, CallErr> {
+        let cfg = FactsConfig::load(Path::new(cfg_path)).map_err(|e| CallErr::Fail(e))?;
+        let stamp = newest_mtime(&cfg.root, &cfg.ignored_dirs);
+        let hit = match self.cache.get_mut(cfg_path) {
+            Some((hit_stamp, project)) if *hit_stamp == stamp => {
+                project.fresh_cfg = cfg.clone();
+                true
+            }
+            _ => false,
+        };
+        if !hit {
+            let project = build_project(cfg);
+            self.cache.insert(cfg_path.to_owned(), (stamp, project));
+        }
+        Ok(&self.cache[cfg_path].1)
+    }
+}
+
+fn normalise_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+fn expanduser(s: &str) -> String {
+    if s == "~" || s.starts_with("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return format!("{home}{}", &s[1..]);
+        }
+    }
+    s.to_owned()
+}
+
+/// Python `_resolve_config`: discover walking up from `projectPath` (or the
+/// cwd), else the `_Missing` error with its exact next step.
+fn resolve_config(args: &Map<String, Value>) -> Result<String, CallErr> {
+    let project_v = args.get("project");
+    let project_name: Option<String> = match project_v {
+        Some(v) if truthy(v) => Some(py_display(v)),
+        _ => None,
+    };
+    let which = match &project_name {
+        Some(p) => format!("mcview.{p}.toml"),
+        None => "mcview.toml".to_owned(),
+    };
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut src_display: Option<String> = None;
+    let mut src_path: Option<PathBuf> = None;
+    if let Some(v) = args.get("projectPath") {
+        if truthy(v) {
+            let s = match v {
+                Value::String(s) => s.clone(),
+                other => {
+                    return fail(format!(
+                        "TypeError: expected str, bytes or os.PathLike object, not {}",
+                        type_name(other)
+                    ))
+                }
+            };
+            let expanded = expanduser(&s);
+            let p = Path::new(&expanded);
+            let abs = if p.is_absolute() {
+                normalise_lexical(p)
+            } else {
+                normalise_lexical(&cwd.join(p))
+            };
+            src_display = Some(abs.to_string_lossy().into_owned());
+            src_path = Some(PathBuf::from(expanded));
+        }
+    }
+
+    match discover(project_name.as_deref(), src_path.as_deref()) {
+        Some(p) => Ok(p.to_string_lossy().into_owned()),
+        None => {
+            let from = src_display.unwrap_or_else(|| cwd.to_string_lossy().into_owned());
+            Err(CallErr::Missing(format!(
+                "No {which} found walking up from {from}. Declaring the roots is \
+                 mandatory — without them reachability declares the whole project \
+                 dead. Call `mcview_init` to derive a starter config from what this \
+                 project already declares, then read what it wrote before believing \
+                 any number."
+            )))
+        }
+    }
+}
+
+// ------------------------------------------------------------------------ tools
+
+fn obj(pairs: Vec<(&str, Value)>) -> Value {
+    let mut m = Map::new();
+    for (k, v) in pairs {
+        m.insert(k.to_owned(), v);
+    }
+    Value::Object(m)
+}
+
+fn stub(name: &str) -> Value {
+    obj(vec![(
+        "error",
+        Value::String(format!("{name} is not ported in the Rust MCP server")),
+    )])
+}
+
+fn tool_map(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let rows = mcview_views::heatmap::by_file(&server.vgraph, &server.rank);
+    let conc = mcview_views::heatmap::concentration(&rows);
+    let lim = py_int(args, "limit", 25)?;
+    let files: Vec<Value> = py_slice(&rows, lim)
+        .iter()
+        .map(|f| {
+            obj(vec![
+                ("file", Value::String(f.file.clone())),
+                ("pct", serde_json::json!(f.pct)),
+                ("symbols", serde_json::json!(f.symbols)),
+                ("frios", serde_json::json!(f.frios)),
+            ])
+        })
+        .collect();
+    Ok(obj(vec![
+        ("project", Value::String(server.fresh_cfg.name.clone())),
+        (
+            "concentration",
+            obj(vec![
+                (
+                    "archivos_50pct",
+                    conc.archivos_50pct
+                        .map(|n| serde_json::json!(n))
+                        .unwrap_or(Value::Null),
+                ),
+                (
+                    "archivos_80pct",
+                    conc.archivos_80pct
+                        .map(|n| serde_json::json!(n))
+                        .unwrap_or(Value::Null),
+                ),
+                ("total", serde_json::json!(conc.total)),
+            ]),
+        ),
+        ("files", Value::Array(files)),
+        ("caveat", Value::String(CAVEAT_MASS.to_owned())),
+    ]))
+}
+
+fn tool_status(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let level_v = args.get("level");
+    let has_level = level_v.map(truthy).unwrap_or(false);
+    if !has_level {
+        let mut levels = Map::new();
+        for k in ORDEN {
+            let n = server.vgraph.levels.get(k).map(|v| v.len()).unwrap_or(0);
+            levels.insert(k.to_owned(), serde_json::json!(n));
+        }
+        let roots: Map<String, Value> = server
+            .graph
+            .reasons
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::json!(v)))
+            .collect();
+        return Ok(obj(vec![
+            ("project", Value::String(server.fresh_cfg.name.clone())),
+            ("symbols", serde_json::json!(server.vgraph.symbols.len())),
+            ("roots", Value::Object(roots)),
+            ("levels", Value::Object(levels)),
+            ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
+        ]));
+    }
+    let lim = py_int(args, "limit", 25)?;
+    let mut chosen: Vec<&mcview_views::graph::Symbol> = match level_v.and_then(Value::as_str) {
+        Some(level) => server
+            .vgraph
+            .levels
+            .get(level)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| server.vgraph.symbol(id))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    // Python sorts by file over a set (hash order breaks the ties); the sort
+    // here is (file, name, id) so the answer is reproducible.
+    chosen.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let total = chosen.len();
+    let symbols: Vec<Value> = py_slice(&chosen, lim)
+        .iter()
+        .map(|s| {
+            obj(vec![
+                ("name", Value::String(s.name.clone())),
+                ("kind", Value::String(s.kind.clone())),
+                ("loc", Value::String(s.loc())),
+            ])
+        })
+        .collect();
+    Ok(obj(vec![
+        ("level", level_v.cloned().unwrap_or(Value::Null)),
+        ("total", serde_json::json!(total)),
+        ("symbols", Value::Array(symbols)),
+        ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
+    ]))
+}
+
+/// `mcview_views::duplicates::analyze` over the facts' skeletons, reshaped
+/// to what `orient` consumes. Python-file skeletons are empty in the Rust
+/// extract (the delta the CLI already declares), so this yields no twins
+/// there; Rust-language files carry real skeletons.
+fn duplicates_for(server: &Project) -> mcview_views::orient::Duplicates {
+    let mut entries: Vec<mcview_views::duplicates::SkeletonEntry> = Vec::new();
+    for (rel, facts) in &server.facts_by_file {
+        if server.built_cfg.excluded_from_duplicates(rel) {
+            continue;
+        }
+        for skel in &facts.skeletons {
+            let kind = facts
+                .symbols
+                .iter()
+                .find(|s| s.line == skel.line && s.name == skel.name)
+                .map(|s| s.kind.clone())
+                .unwrap_or_default();
+            let blocks = facts
+                .blocks
+                .iter()
+                .filter(|b| b.name == skel.name)
+                .map(|b| mcview_views::duplicates::SkeletonBlock {
+                    line: b.start,
+                    label: b.label.clone(),
+                    skeleton: b.skeleton.clone(),
+                })
+                .collect();
+            entries.push(mcview_views::duplicates::SkeletonEntry {
+                name: skel.name.clone(),
+                file: rel.clone(),
+                line: skel.line,
+                kind,
+                skeleton: skel.skeleton.clone(),
+                blocks,
+            });
+        }
+    }
+    let report =
+        mcview_views::duplicates::analyze(&entries, server.built_cfg.jaccard_threshold, true);
+    mcview_views::orient::Duplicates {
+        type12: report
+            .type12
+            .into_iter()
+            .map(|g| mcview_views::orient::DupType12 {
+                symbols: g
+                    .symbols
+                    .into_iter()
+                    .map(|s| mcview_views::orient::DupSymbol {
+                        name: s.name,
+                        file: s.file,
+                        line: s.line,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        type3: report
+            .type3
+            .into_iter()
+            .map(|p| mcview_views::orient::DupType3 {
+                a: mcview_views::orient::DupSymbol {
+                    name: p.a.name,
+                    file: p.a.file,
+                    line: p.a.line,
+                },
+                b: mcview_views::orient::DupSymbol {
+                    name: p.b.name,
+                    file: p.b.file,
+                    line: p.b.line,
+                },
+                jaccard: p.jaccard,
+            })
+            .collect(),
+    }
+}
+
+fn tool_orient(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    use mcview_views::orient::OrientError;
+    let target = arg_string(args, "target")?;
+    let want_twins = args.get("twins").map(truthy).unwrap_or(false);
+    let dups = if want_twins {
+        Some(duplicates_for(server))
+    } else {
+        None
+    };
+    let brief = mcview_views::orient::orient(
+        &server.vgraph,
+        &server.pcfg,
+        &server.rank,
+        &server.vgraph.levels,
+        dups.as_ref(),
+        &target,
+        8,
+    );
+    match brief {
+        Err(OrientError::Resolve {
+            error,
+            modules,
+            coincidencias,
+        }) => Ok(obj(vec![
+            ("error", Value::String(error)),
+            ("modules", serde_json::json!(modules)),
+            ("coincidencias", serde_json::json!(coincidencias)),
+            ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+        ])),
+        Err(OrientError::Message { error }) => Ok(obj(vec![
+            ("error", Value::String(error)),
+            ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+        ])),
+        Ok(mut brief) => {
+            // Python's module/path resolution walks `project.by_file` —
+            // every parsed file, including symbol-less ones (app/tool.py);
+            // the views graph only knows files that carry symbols. The
+            // brief's `files` is recomposed from the facts' file set; the
+            // symbol counts inside the brief are unaffected (a symbol-less
+            // file contributes none).
+            if brief.kind == "module" || brief.kind == "path" {
+                let mut files: Vec<String> = server
+                    .facts_by_file
+                    .keys()
+                    .filter(|a| {
+                        if brief.kind == "module" {
+                            server.pcfg.module_of(a) == brief.target
+                        } else {
+                            *a == &brief.target || a.starts_with(&format!("{}/", brief.target))
+                        }
+                    })
+                    .cloned()
+                    .collect();
+                files.sort();
+                brief.files = files;
+            }
+            let mut v = serde_json::to_value(&brief).unwrap_or(Value::Null);
+            if let Value::Object(m) = &mut v {
+                m.insert(
+                    "caveat".to_owned(),
+                    Value::String(format!("{CAVEAT_MASS} {CAVEAT_COHESION}")),
+                );
+                if want_twins {
+                    m.insert(
+                        "twins_caveat".to_owned(),
+                        Value::String(CAVEAT_TWINS.to_owned()),
+                    );
+                }
+            }
+            Ok(v)
+        }
+    }
+}
+
+fn tool_process(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    use mcview_views::sequence::{
+        collect_ids, reach_all, trace_with, TraceOptions, TraceOutcome, TOPE_POR_NIVEL,
+    };
+    use std::collections::BTreeSet;
+
+    // `a["target"]`, then `"▸" in target`: a non-string scalar fails there.
+    let target_v = match args.get("target") {
+        None => return key_error("target"),
+        Some(v) => v.clone(),
+    };
+    let target = match &target_v {
+        Value::String(s) => s.clone(),
+        Value::Array(_) | Value::Object(_) => {
+            return fail(format!(
+                "AttributeError: '{}' object has no attribute 'strip'",
+                type_name(&target_v)
+            ))
+        }
+        other => {
+            return fail(format!(
+                "TypeError: argument of type '{}' is not iterable",
+                type_name(other)
+            ))
+        }
+    };
+
+    let want_runtime = args.get("runtime").map(truthy).unwrap_or(false);
+    let obs_map = if want_runtime {
+        crate::read_runtime(&server.fresh_cfg.root, &server.graph.symbols)
+    } else {
+        BTreeMap::new()
+    };
+    let obs_set: Option<BTreeSet<String>> = if want_runtime {
+        Some(obs_map.keys().cloned().collect())
+    } else {
+        None
+    };
+    let to_v = args.get("to").cloned().unwrap_or(Value::Null);
+    let has_to = truthy(&to_v);
+
+    // `all` branch. `all` and `to` do not compose, and that error is
+    // returned before any depth is read, exactly as Python.
+    if args.get("all").map(truthy).unwrap_or(false) {
+        if has_to {
+            return Ok(obj(vec![(
+                "error",
+                Value::String(
+                    "`all` and `to` do not compose: `to` shapes a WALK toward a \
+                     destination and `all` returns the SET reachable from the \
+                     entry, which has no destination. Ask for one or the other."
+                        .to_owned(),
+                ),
+            )]));
+        }
+        let depth = py_int(args, "depth", 4)?;
+        let narr_opts = TraceOptions {
+            depth,
+            top: TOPE_POR_NIVEL,
+            dst: None,
+            obs: obs_set.as_ref(),
+        };
+        let narrated = match trace_with(
+            &server.vgraph,
+            &server.pcfg,
+            &server.rank,
+            &target,
+            &narr_opts,
+        ) {
+            TraceOutcome::Traced(r) => {
+                let mut vistos = BTreeSet::new();
+                collect_ids(&r.tree, &mut vistos);
+                Some(vistos)
+            }
+            TraceOutcome::Error(_) => Some(BTreeSet::new()),
+        };
+        let outcome = reach_all(
+            &server.vgraph,
+            &server.pcfg,
+            &target,
+            obs_set.as_ref(),
+            narrated.as_ref(),
+        );
+        let mut v: Value =
+            serde_json::from_str(&crate::reach_json(&outcome)).unwrap_or(Value::Null);
+        if let Value::Object(m) = &mut v {
+            if !m.contains_key("error") {
+                m.insert("caveat".to_owned(), Value::String(CAVEAT_REACH.to_owned()));
+                if m.get("weighted") == Some(&Value::Bool(false)) {
+                    m.insert(
+                        "weight_caveat".to_owned(),
+                        Value::String(
+                            "The chain could not be built: the SET is complete, \
+                             the weighting is what is missing. `symbols` is empty \
+                             for that reason, not because nothing is reached."
+                                .to_owned(),
+                        ),
+                    );
+                }
+            }
+        }
+        return Ok(v);
+    }
+
+    // Narrative branch.
+    let depth = py_int(args, "depth", 4)?;
+    if has_to {
+        // Single-project Python reaches this same literal (the weave branch
+        // is unreachable without `hasattr(project, "resolve")`).
+        let mut m = Map::new();
+        m.insert(
+            "error".to_owned(),
+            Value::String("«--to» needs the workspace weave".to_owned()),
+        );
+        m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
+        if want_runtime {
+            m.insert(
+                "runtime_caveat".to_owned(),
+                Value::String(runtime_caveat_from(&obs_map)),
+            );
+        }
+        return Ok(Value::Object(m));
+    }
+
+    let opts = TraceOptions {
+        depth,
+        top: TOPE_POR_NIVEL,
+        dst: None,
+        obs: obs_set.as_ref(),
+    };
+    let outcome = trace_with(&server.vgraph, &server.pcfg, &server.rank, &target, &opts);
+    let mut v: Value = serde_json::from_str(&crate::trace_json(&outcome)).unwrap_or(Value::Null);
+    if let Value::Object(m) = &mut v {
+        m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
+        if let TraceOutcome::Traced(r) = &outcome {
+            if r.of_candidates > 1 && server.pcfg.surfaces.is_empty() {
+                let (cands, pregunta) = mcview_views::blueprint::door_candidates(&server.vgraph, 8);
+                m.insert(
+                    "ask_the_user".to_owned(),
+                    obj(vec![
+                        (
+                            "why",
+                            Value::String(
+                                "This walk began at the heaviest symbol, not at a declared \
+                                 door — an inference, and everything below is conditioned \
+                                 on it."
+                                    .to_owned(),
+                            ),
+                        ),
+                        ("question", Value::String(pregunta)),
+                        ("candidates", serde_json::json!(cands)),
+                        (
+                            "do_not",
+                            Value::String(
+                                "Do not report this flow as an answer before asking. A flow \
+                                 that starts in the wrong place is not a partial answer, it \
+                                 is a wrong one."
+                                    .to_owned(),
+                            ),
+                        ),
+                    ]),
+                );
+            }
+        }
+        if want_runtime {
+            m.insert(
+                "runtime_caveat".to_owned(),
+                Value::String(runtime_caveat_from(&obs_map)),
+            );
+        }
+    }
+    Ok(v)
+}
+
+fn runtime_caveat_from(obs: &BTreeMap<String, i64>) -> String {
+    if obs.is_empty() {
+        "No runtime census found — the steps carry no marks. That is 'not measured', \
+         not 'did not run'."
+            .to_owned()
+    } else {
+        "The probe CONFIRMS, it never rules out. A step with no mark may sit behind an \
+         `if`, fall outside the measured window, or run in a process with no probe. \
+         Absence of evidence is not evidence of absence."
+            .to_owned()
+    }
+}
+
+fn tool_blueprint(server: &Project) -> Result<Value, CallErr> {
+    let bp = mcview_views::blueprint::build(&server.vgraph, &server.pcfg, &server.rank, None);
+    Ok(serde_json::to_value(&bp).unwrap_or(Value::Null))
+}
+
+fn tool_seams(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    if args.get("workspace").map(truthy).unwrap_or(false) {
+        // The Python oracle unpacks the bridges list into the result dict
+        // (`{**bridges}`) and dies with this TypeError on every call; the
+        // measured behaviour is reproduced, traceback aside.
+        return fail("TypeError: 'list' object is not a mapping".to_owned());
+    }
+    let declared = matches!(&server.built_cfg.seams, toml::Value::Table(t) if !t.is_empty());
+    let input = crate::seams_input(&server.built_cfg);
+    let cat = mcview_views::seams::detect(&input);
+    let catalog = if !declared || !cat.declarado {
+        obj(vec![
+            ("exports", Value::Object(Map::new())),
+            ("touches", Value::Object(Map::new())),
+            ("consumes", Value::Object(Map::new())),
+            ("declarado", Value::Bool(false)),
+        ])
+    } else {
+        obj(vec![
+            (
+                "exports",
+                serde_json::to_value(&cat.exports).unwrap_or(Value::Null),
+            ),
+            (
+                "touches",
+                serde_json::to_value(&cat.touches).unwrap_or(Value::Null),
+            ),
+            (
+                "consumes",
+                serde_json::to_value(&cat.consumes).unwrap_or(Value::Null),
+            ),
+            ("declarado", Value::Bool(true)),
+            (
+                "in_product",
+                serde_json::to_value(&cat.in_product).unwrap_or(Value::Null),
+            ),
+        ])
+    };
+    Ok(obj(vec![
+        ("project", Value::String(server.fresh_cfg.name.clone())),
+        ("catalog", catalog),
+        ("caveat", Value::String(CAVEAT_SEAMS.to_owned())),
+    ]))
+}
+
+// ------------------------------------------------------------------------- locks
+
+fn toml_to_json(v: &toml::Value) -> Value {
+    match v {
+        toml::Value::String(s) => Value::String(s.clone()),
+        toml::Value::Integer(i) => serde_json::json!(i),
+        toml::Value::Float(f) => serde_json::json!(f),
+        toml::Value::Boolean(b) => Value::Bool(*b),
+        toml::Value::Datetime(d) => Value::String(d.to_string()),
+        toml::Value::Array(items) => Value::Array(items.iter().map(toml_to_json).collect()),
+        toml::Value::Table(t) => Value::Object(
+            t.iter()
+                .map(|(k, v)| (k.clone(), toml_to_json(v)))
+                .collect(),
+        ),
+    }
+}
+
+fn toml_truthy(v: &toml::Value) -> bool {
+    truthy(&toml_to_json(v))
+}
+
+/// `locks._resolve`: orient-resolve the target to symbol ids.
+fn locks_resolve(server: &Project, target: &str) -> Result<BTreeSet<String>, String> {
+    use mcview_views::orient::ResolveOutcome;
+    match mcview_views::orient::resolve(&server.vgraph, &server.pcfg, target) {
+        ResolveOutcome::Error(e) => Err(e.error),
+        ResolveOutcome::Target(d) => {
+            if let Some(ids) = &d.symbol_ids {
+                if !ids.is_empty() {
+                    return Ok(ids.iter().cloned().collect());
+                }
+            }
+            let wanted: BTreeSet<&str> = d.files.iter().map(String::as_str).collect();
+            let ids: BTreeSet<String> = server
+                .vgraph
+                .symbols
+                .iter()
+                .filter(|s| wanted.contains(s.file.as_str()))
+                .map(|s| s.id.clone())
+                .collect();
+            if ids.is_empty() {
+                // Python reads `d.get('class', '?')` over dicts that carry
+                // `kind`: the '?' is the literal output.
+                return Err(format!("«{target}» resolved to ? with no symbols"));
+            }
+            Ok(ids)
+        }
+    }
+}
+
+const LOCK_KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
+
+fn tool_locks(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let from_v = args.get("from").cloned();
+    let to_v = args.get("to").cloned();
+    let has_from = from_v.as_ref().map(truthy).unwrap_or(false);
+    let has_to = to_v.as_ref().map(truthy).unwrap_or(false);
+
+    if has_from && has_to {
+        return locks_propose(server, &from_v.unwrap(), &to_v.unwrap());
+    }
+
+    // verify: run the contracts declared in the .toml (`cfg.locks`, fresh).
+    let mut rows: Vec<Value> = Vec::new();
+    let mut count = Map::new();
+    for (i, c) in server.fresh_cfg.locks.iter().enumerate() {
+        let get = |k: &str| c.get(k).map(toml_to_json).unwrap_or(Value::Null);
+        let mut d = Map::new();
+        let name = c
+            .get("name")
+            .map(toml_to_json)
+            .unwrap_or_else(|| Value::String(format!("lock {}", i + 1)));
+        d.insert("name".to_owned(), name);
+        d.insert("src".to_owned(), get("src"));
+        d.insert("dst".to_owned(), get("dst"));
+
+        let kinds: Vec<&str> = LOCK_KINDS
+            .iter()
+            .copied()
+            .filter(|k| c.get(k).is_some())
+            .collect();
+        let src_s = c
+            .get("src")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned);
+        let dst_s = c
+            .get("dst")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned);
+
+        let declared_err: Option<String> = if kinds.len() != 1 {
+            Some(format!(
+                "must declare exactly one of {}; it has {}",
+                LOCK_KINDS.join(", "),
+                kinds.len()
+            ))
+        } else if !c.get("src").map(toml_truthy).unwrap_or(false)
+            || !c.get("dst").map(toml_truthy).unwrap_or(false)
+        {
+            Some("missing `src` and/or `dst`".to_owned())
+        } else {
+            None
+        };
+
+        if let Some(err) = declared_err {
+            d.insert("error".to_owned(), Value::String(err.clone()));
+            d.insert(
+                "verdict".to_owned(),
+                Value::String(contracts::EMPTY.to_owned()),
+            );
+            d.insert("why".to_owned(), Value::String(err));
+            bump(&mut count, contracts::EMPTY);
+            rows.push(Value::Object(d));
+            continue;
+        }
+
+        let kind_s = kinds[0];
+        let kind =
+            ContractKind::parse(kind_s).map_err(|e| CallErr::Fail(format!("ValueError: {e}")))?;
+        d.insert("kind".to_owned(), Value::String(kind_s.to_owned()));
+        let guarantee_v: Value = if kind_s == "cannot_reach" {
+            Value::Null
+        } else {
+            get(kind_s)
+        };
+        d.insert("guarantee".to_owned(), guarantee_v);
+
+        let resolve_one = |target: Option<&String>| -> Result<BTreeSet<String>, String> {
+            match target {
+                Some(t) => locks_resolve(server, t),
+                None => Ok(BTreeSet::new()),
+            }
+        };
+        let src_r = resolve_one(src_s.as_ref());
+        let dst_r = resolve_one(dst_s.as_ref());
+        let guarantee_s = c
+            .get(kind_s)
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned);
+        let guarantee_r = if kind_s == "cannot_reach" {
+            Ok(BTreeSet::new())
+        } else {
+            resolve_one(guarantee_s.as_ref())
+        };
+        let first_err = [src_r, dst_r, guarantee_r]
+            .into_iter()
+            .collect::<Result<Vec<_>, String>>();
+        match first_err {
+            Err(e) => {
+                d.insert(
+                    "verdict".to_owned(),
+                    Value::String(contracts::EMPTY.to_owned()),
+                );
+                d.insert("why".to_owned(), Value::String(e));
+                bump(&mut count, contracts::EMPTY);
+                rows.push(Value::Object(d));
+                continue;
+            }
+            Ok(parts) => {
+                let (src_set, dst_set, guarantee_set) = (&parts[0], &parts[1], &parts[2]);
+                let r = contracts::verify(&server.graph, src_set, dst_set, kind, guarantee_set);
+                d.insert("verdict".to_owned(), Value::String(r.verdict.clone()));
+                bump(&mut count, &r.verdict.clone());
+                if let Some(path) = &r.path {
+                    let locs: Vec<Value> = path
+                        .iter()
+                        .map(|id| {
+                            Value::String(
+                                server
+                                    .graph
+                                    .symbols
+                                    .get(id)
+                                    .map(|s| s.loc())
+                                    .unwrap_or_else(|| id.clone()),
+                            )
+                        })
+                        .collect();
+                    d.insert("path".to_owned(), Value::Array(locs));
+                }
+                if let Some(ev) = &r.evidence {
+                    d.insert("evidence".to_owned(), Value::String(ev.clone()));
+                }
+                if let Some(why) = &r.why {
+                    d.insert("why".to_owned(), Value::String(why.clone()));
+                }
+                rows.push(Value::Object(d));
+            }
+        }
+    }
+
+    Ok(obj(vec![
+        ("project", Value::String(server.fresh_cfg.name.clone())),
+        ("locks", Value::Array(rows)),
+        ("count", Value::Object(count)),
+        ("caveat", Value::String(CAVEAT_LOCKS.to_owned())),
+    ]))
+}
+
+fn bump(count: &mut Map<String, Value>, verdict: &str) {
+    let e = count
+        .entry(verdict.to_owned())
+        .or_insert_with(|| serde_json::json!(0));
+    if let Some(n) = e.as_i64() {
+        *e = serde_json::json!(n + 1);
+    }
+}
+
+fn reachable_from(
+    edges: &BTreeMap<String, BTreeSet<String>>,
+    src: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut seen: BTreeSet<String> = src.clone();
+    let mut stack: Vec<String> = src.iter().cloned().collect();
+    while let Some(n) = stack.pop() {
+        if let Some(ds) = edges.get(&n) {
+            for d in ds {
+                if seen.insert(d.clone()) {
+                    stack.push(d.clone());
+                }
+            }
+        }
+    }
+    seen
+}
+
+fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value, CallErr> {
+    let arg = |v: &Value| -> Result<String, CallErr> {
+        match v {
+            Value::String(s) => Ok(s.clone()),
+            other => fail(format!(
+                "AttributeError: '{}' object has no attribute 'strip'",
+                type_name(other)
+            )),
+        }
+    };
+    let src = arg(from_v)?;
+    let dst = arg(to_v)?;
+    let caveat = format!(
+        "{CAVEAT_LOCKS} An empty candidate list is NOT 'found nothing': \
+         it is 'nothing is interposed'. The chokepoint to put a guarantee \
+         on does not exist yet."
+    );
+
+    let origin = match locks_resolve(server, &src) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(obj(vec![
+                ("error", Value::String(e)),
+                ("caveat", Value::String(caveat)),
+            ]))
+        }
+    };
+    let sink = match locks_resolve(server, &dst) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(obj(vec![
+                ("error", Value::String(e)),
+                ("caveat", Value::String(caveat)),
+            ]))
+        }
+    };
+    let strong = &server.graph.strong_edges;
+    if contracts::reaches(strong, &origin, &sink, &BTreeSet::new()).is_none() {
+        return Ok(obj(vec![
+            (
+                "error",
+                Value::String(format!(
+                    "there is no unambiguous path from «{src}» to «{dst}» — \
+                     there is no connection to lock"
+                )),
+            ),
+            ("caveat", Value::String(caveat)),
+        ]));
+    }
+
+    let forward = reachable_from(strong, &origin);
+    let mut invert: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (o, ds) in strong {
+        for d in ds {
+            invert.entry(d.clone()).or_default().insert(o.clone());
+        }
+    }
+    let backward = reachable_from(&invert, &sink);
+    let mut middle: Vec<String> = forward
+        .intersection(&backward)
+        .filter(|s| !origin.contains(*s) && !sink.contains(*s))
+        .cloned()
+        .collect();
+    middle.sort_by(|a, b| {
+        server
+            .rank
+            .get(b)
+            .copied()
+            .unwrap_or(0.0)
+            .partial_cmp(&server.rank.get(a).copied().unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.cmp(b))
+    });
+    middle.truncate(120);
+
+    let mut out: Vec<Value> = Vec::new();
+    for sid in &middle {
+        for kind_s in ["crosses", "requires"] {
+            let kind = ContractKind::parse(kind_s).expect("known kind");
+            let guarantee: BTreeSet<String> = [sid.clone()].into_iter().collect();
+            if contracts::evaluate(strong, &origin, &sink, kind, &guarantee).is_none() {
+                let sym = server.graph.symbols.get(sid);
+                out.push(obj(vec![
+                    ("kind", Value::String(kind_s.to_owned())),
+                    (
+                        "guarantee",
+                        Value::String(sym.map(|s| s.name.clone()).unwrap_or_default()),
+                    ),
+                    (
+                        "loc",
+                        Value::String(sym.map(|s| s.loc()).unwrap_or_default()),
+                    ),
+                    (
+                        "mass_pct",
+                        serde_json::json!(round3(
+                            server.rank.get(sid).copied().unwrap_or(0.0) * 100.0
+                        )),
+                    ),
+                ]));
+                break;
+            }
+        }
+        if out.len() >= 10 {
+            break;
+        }
+    }
+
+    if out.is_empty() {
+        let direct =
+            contracts::reaches(strong, &origin, &sink, &BTreeSet::new()).unwrap_or_default();
+        let locs: Vec<Value> = direct
+            .iter()
+            .map(|id| {
+                Value::String(
+                    server
+                        .graph
+                        .symbols
+                        .get(id)
+                        .map(|s| s.loc())
+                        .unwrap_or_else(|| id.clone()),
+                )
+            })
+            .collect();
+        return Ok(obj(vec![
+            ("src", Value::String(src)),
+            ("dst", Value::String(dst)),
+            ("candidates", Value::Array(Vec::new())),
+            ("toml", Value::String(String::new())),
+            (
+                "no_candidates",
+                Value::String(
+                    "no node interposes today: the origin reaches the sink without any \
+                     mandatory step to lock. It is not that the measurement is missing — \
+                     there is no chokepoint. To have one, it has to be built."
+                        .to_owned(),
+                ),
+            ),
+            ("direct_path", Value::Array(locs)),
+            ("caveat", Value::String(caveat)),
+        ]));
+    }
+
+    let toml_block = out
+        .iter()
+        .map(|c| {
+            let kind = c["kind"].as_str().unwrap_or("");
+            let guarantee = c["guarantee"].as_str().unwrap_or("");
+            format!(
+                "[[locks]]\nname = \"{src} → {dst} {kind} {guarantee}\"\nsrc  = \"{src}\"\ndst  = \"{dst}\"\n{kind:<12} = \"{guarantee}\"\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(obj(vec![
+        ("src", Value::String(src)),
+        ("dst", Value::String(dst)),
+        ("candidates", Value::Array(out)),
+        ("toml", Value::String(toml_block)),
+        ("caveat", Value::String(caveat)),
+    ]))
+}
+
+// ------------------------------------------------------------------------- route
+
+fn tool_route(
+    server: &Project,
+    args: &Map<String, Value>,
+    cfg_path: &str,
+) -> Result<Value, CallErr> {
+    let _ = server;
+    let dir = Path::new(cfg_path)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let ws = dir.join("mcview.workspace.toml");
+    if !ws.exists() {
+        return Ok(obj(vec![(
+            "error",
+            Value::String(format!(
+                "{} is missing — that is where [[routes]] are declared.",
+                ws.display()
+            )),
+        )]));
+    }
+    let text = std::fs::read_to_string(&ws).map_err(|e| CallErr::Fail(format!("OSError: {e}")))?;
+    let doc: toml::Value =
+        toml::from_str(&text).map_err(|e| CallErr::Fail(format!("TOMLDecodeError: {e}")))?;
+    let declared: Vec<Value> = match doc.get("routes") {
+        Some(toml::Value::Array(items)) => items
+            .iter()
+            .map(|d| d.get("name").map(toml_to_json).unwrap_or(Value::Null))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let name_v = args.get("name").cloned().unwrap_or(Value::Null);
+    if !truthy(&name_v) {
+        return Ok(obj(vec![
+            ("declared_routes", Value::Array(declared)),
+            ("caveat", Value::String(ROUTE_LIST_CAVEAT.to_owned())),
+        ]));
+    }
+    let found = match &name_v {
+        Value::String(n) => declared.iter().any(|d| d.as_str() == Some(n.as_str())),
+        _ => false,
+    };
+    if !found {
+        return Ok(obj(vec![
+            ("error", Value::String("unknown route".to_owned())),
+            ("declared_routes", Value::Array(declared)),
+        ]));
+    }
+    Ok(stub("mcview_route"))
+}
+
+// ----------------------------------------------------------------------- dispatch
+
+fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallErr> {
+    let name = name_v.as_str().unwrap_or("");
+    // `mcview_init` runs before config resolution in Python (it exists for
+    // repos without one); it is a write tool and stays unported here.
+    if name == "mcview_init" {
+        return Ok(stub(name));
+    }
+    let args: &Map<String, Value> = match args_v {
+        Value::Object(m) => m,
+        other if truthy(other) => {
+            return fail(format!(
+                "AttributeError: '{}' object has no attribute 'get'",
+                type_name(other)
+            ))
+        }
+        _ => {
+            // `p.get("arguments") or {}` — a falsy value means no arguments.
+            // Leak-free path: use a static empty map via a thread-local is
+            // overkill; the empty map lives for the call in a local below.
+            return call_with_empty_args(srv, name_v);
+        }
+    };
+    call_inner(srv, name_v, args)
+}
+
+fn call_with_empty_args(srv: &mut Server, name_v: &Value) -> Result<Value, CallErr> {
+    let empty = Map::new();
+    call_inner(srv, name_v, &empty)
+}
+
+fn call_inner(
+    srv: &mut Server,
+    name_v: &Value,
+    args: &Map<String, Value>,
+) -> Result<Value, CallErr> {
+    let name = name_v.as_str().unwrap_or("");
+    let cfg_path = resolve_config(args)?;
+    let project = srv.project(&cfg_path)?;
+    match name {
+        "mcview_map" => tool_map(project, args),
+        "mcview_status" => tool_status(project, args),
+        "mcview_orient" => tool_orient(project, args),
+        "mcview_process" => tool_process(project, args),
+        "mcview_blueprint" => tool_blueprint(project),
+        "mcview_seams" => tool_seams(project, args),
+        "mcview_locks" => tool_locks(project, args),
+        "mcview_route" => tool_route(project, args, &cfg_path),
+        "mcview_exists" | "mcview_diff" => Ok(stub(name)),
+        _ => Ok(obj(vec![(
+            "error",
+            Value::String(format!("unknown tool: {}", py_display(name_v))),
+        )])),
+    }
+}
+
+// ------------------------------------------------------------------------- serve
+
+fn text_result(payload: &Value) -> Value {
+    obj(vec![(
+        "content",
+        Value::Array(vec![obj(vec![
+            ("type", Value::String("text".to_owned())),
+            (
+                "text",
+                Value::String(serde_json::to_string_pretty(payload).unwrap_or_default()),
+            ),
+        ])]),
+    )])
+}
+
+fn send(out: &mut impl Write, v: &Value) {
+    let line = serde_json::to_string(v).unwrap_or_default();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+pub fn serve() -> i32 {
+    let mut srv = Server::new();
+    let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let msg: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let msg = match msg.as_object() {
+            Some(m) => m.clone(),
+            None => continue,
+        };
+        let id_v = msg.get("id").cloned().unwrap_or(Value::Null);
+        let has_id = msg.get("id").map(|v| !v.is_null()).unwrap_or(false);
+        let method_s = msg.get("method").and_then(Value::as_str).map(str::to_owned);
+        let method_display: String = match msg.get("method") {
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => py_display(v),
+            None => "None".to_owned(),
+        };
+
+        match method_s.as_deref() {
+            Some("initialize") => {
+                let resp = obj(vec![
+                    ("jsonrpc", Value::String("2.0".to_owned())),
+                    ("id", id_v),
+                    (
+                        "result",
+                        obj(vec![
+                            ("protocolVersion", Value::String(PROTOCOL.to_owned())),
+                            (
+                                "capabilities",
+                                obj(vec![("tools", Value::Object(Map::new()))]),
+                            ),
+                            (
+                                "serverInfo",
+                                obj(vec![
+                                    ("name", Value::String("mcview".to_owned())),
+                                    ("version", Value::String(VERSION.to_owned())),
+                                ]),
+                            ),
+                            ("instructions", Value::String(INSTRUCTIONS.to_owned())),
+                        ]),
+                    ),
+                ]);
+                send(&mut out, &resp);
+            }
+            Some("tools/list") => {
+                let resp = obj(vec![
+                    ("jsonrpc", Value::String("2.0".to_owned())),
+                    ("id", id_v),
+                    ("result", obj(vec![("tools", srv.tools.clone())])),
+                ]);
+                send(&mut out, &resp);
+            }
+            Some("tools/call") => {
+                let params = msg.get("params").cloned().unwrap_or(Value::Null);
+                let params_obj: Map<String, Value> = match &params {
+                    Value::Object(m) => m.clone(),
+                    _ => Map::new(),
+                };
+                let name_v = params_obj
+                    .get("name")
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new()));
+                let args_v = params_obj.get("arguments").cloned().unwrap_or(Value::Null);
+                let t0 = Instant::now();
+                let result = call(&mut srv, &name_v, &args_v);
+                let resp = match result {
+                    Ok(mut payload) => {
+                        let secs = crate::round2(t0.elapsed().as_secs_f64());
+                        if let Value::Object(m) = &mut payload {
+                            m.insert("_seconds".to_owned(), serde_json::json!(secs));
+                        }
+                        obj(vec![
+                            ("jsonrpc", Value::String("2.0".to_owned())),
+                            ("id", id_v),
+                            ("result", text_result(&payload)),
+                        ])
+                    }
+                    Err(CallErr::Missing(e)) => {
+                        let payload = obj(vec![
+                            ("error", Value::String(e)),
+                            ("next", Value::String("mcview_init".to_owned())),
+                        ]);
+                        obj(vec![
+                            ("jsonrpc", Value::String("2.0".to_owned())),
+                            ("id", id_v),
+                            ("result", text_result(&payload)),
+                        ])
+                    }
+                    Err(CallErr::Fail(first_line)) => {
+                        let text = format!("{first_line}\n");
+                        obj(vec![
+                            ("jsonrpc", Value::String("2.0".to_owned())),
+                            ("id", id_v),
+                            (
+                                "result",
+                                obj(vec![
+                                    ("isError", Value::Bool(true)),
+                                    (
+                                        "content",
+                                        Value::Array(vec![obj(vec![
+                                            ("type", Value::String("text".to_owned())),
+                                            ("text", Value::String(text)),
+                                        ])]),
+                                    ),
+                                ]),
+                            ),
+                        ])
+                    }
+                };
+                send(&mut out, &resp);
+            }
+            _ => {
+                if has_id {
+                    let resp = obj(vec![
+                        ("jsonrpc", Value::String("2.0".to_owned())),
+                        ("id", id_v),
+                        (
+                            "error",
+                            obj(vec![
+                                ("code", serde_json::json!(-32601)),
+                                (
+                                    "message",
+                                    Value::String(format!("method not found: {method_display}")),
+                                ),
+                            ]),
+                        ),
+                    ]);
+                    send(&mut out, &resp);
+                }
+            }
+        }
+    }
+    0
+}

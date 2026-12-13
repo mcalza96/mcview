@@ -1,0 +1,92 @@
+# mcview — structural understanding, computed from today's AST
+
+## What this is for, and what it is not
+
+**It exists to orient YOU while you work.** You are about to touch a repository you do not
+hold in your head. mcview tells you what is there, computed from the code as it is right
+now — so you build and audit with more discipline and less flailing, and you do it faster
+than by reading twenty files to find the three that matter.
+
+That is the whole purpose. In particular:
+
+- **It does not run a health check on the repo.** It has no opinion about quality. It
+  reports mass, reachability, duplication and cohesion; whether any of that is a *problem*
+  depends on what the project is for, and it does not know that.
+- **It does not decide anything, and it never authorises a change.** `DEAD_CANDIDATE` is a
+  hypothesis, not a deletion order. A duplicate is a shape, not debt. No output of this tool
+  is grounds for deleting, refactoring or approving on its own.
+- **It does not replace reading the code.** It tells you WHICH code to read. Every view ends
+  by pointing at a concrete path precisely so you go and verify it.
+
+The decisions stay with the user and the reading stays with you. What moves here is the
+COST of being disciplined: what used to require holding the repo in your head, or trusting
+documentation that drifted, is now a measurement you can take in one call and cite.
+
+## Use it ALONGSIDE a code index
+
+This is not a retrieval engine and it is not your only tool. If you need to find a symbol,
+read its source, or follow a call chain across many languages, use a pre-indexed graph —
+codegraph or any equivalent. It is faster at that than anything here, and it is the right
+tool for it.
+
+    ask the index    where is it, what does it say, who calls it
+    ask mcview       what shape is this, what is dead, what is duplicated, what is central
+
+Do NOT cross the two. Measured on the same 6.2k-symbol repository: the inventories agree to
+within 0.3%, but 62% of symbols have no incoming edge in the index against the 1% mcview
+reports as dead. Reading a retrieval index's missing edge as evidence of dead code turns 70
+hypotheses into 3,810. If you have both, cite each for what it measures.
+
+Every answer is computed from today's AST, so it cannot be stale. Use it BEFORE writing
+code, not to explain code you already read.
+
+## Where to start
+
+`mcview_orient` is the primary tool. Given a module, a path or a symbol it returns: mass,
+cohesion, the grades of liveness, who uses it, what it depends on, how you get in, what the
+paths cross first (the guards), and one concrete path to verify by reading three functions.
+
+`mcview_process` answers TWO questions and the argument picks which. Without `all` it is
+the narrative: what happens and in what order, which it gets by descending the heaviest call
+— so it PRUNES, and on a real repo it shows a few percent of what the entry reaches. With
+`all: true` it is the SET: every symbol the entry can reach, by line of work, weighted by the
+chain from the door. **Ask for the set before you WRITE.** The ramifications the narrative
+pruned are exactly where a second implementation of something that already exists gets born,
+and the result tells you what fraction of itself the narrative would have shown.
+
+If the project has no config yet, every tool fails the same way and tells you to call
+`mcview_init` first — that derives a starter config from what the project already declares.
+
+## Reading the results, and this is the part that matters
+
+**Every result carries a `caveat` field. It is not boilerplate — read it and carry it into
+whatever you report.** Each one exists because a measurement once contradicted a reading:
+
+- `mass` is structural centrality. It is *measured* NOT to predict execution (AUC 0.506).
+  Never report it as "the most important code".
+- `DEAD_CANDIDATE` is a hypothesis, never a deletion order.
+- Anything about flow is structure, not execution.
+- "Not observed" at runtime is not "does not happen".
+
+Reporting a number from here without its caveat is the failure this tool was built to
+prevent.
+
+## `ask_the_user`: stop, do not compose around it
+
+Some results carry a top-level **`ask_the_user`**. It is not a caveat and it is not advice: it
+means the measurement rests on something nobody declared, and the tool has put the question and
+the candidate answers right there so you can ask instead of guess.
+
+**When you see it, stop and ask the user before reporting anything built on that result.**
+
+This exists because of a measured failure, not a hypothetical one: an agent was shown a warning
+that a flow's starting point had been inferred from mass, continued anyway, produced an analysis
+whose entry point turned out to be the OUTPUT formatter, and mentioned the caveat at the end.
+The warning was true and changed nothing. A flow that begins in the wrong place is not a partial
+answer — it is a wrong one, and the person reading it cannot tell.
+
+## What is not here
+
+Full duplicate analysis, `--k`, `--hierarchy`, `--islands` and the multi-view comparison run
+in minutes on a large repo and stay on the CLI (`mcview --k`, etc.). Ask the user to run them
+rather than blocking on a tool call.

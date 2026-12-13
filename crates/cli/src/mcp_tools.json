@@ -1,0 +1,300 @@
+[
+  {
+    "name": "mcview_orient",
+    "description": "PRIMARY TOOL — call FIRST when you need to understand an area before touching it. Given a module, a path or a symbol it returns mass, cohesion, grades of liveness, who uses it, what it depends on, how you get in, what the paths cross first (the guards), where it reaches, and one concrete path you can verify by reading three functions. Answers 'how is X built', 'what do I touch if I change X', 'does this already exist'.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "A declared module, a file/directory path, a symbol name, or a seam literal (a table, an RPC, a route, a tool name)."
+        },
+        "flow": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include the route: how you get in, what it crosses, where it reaches. Turn off for a faster census-only brief."
+        },
+        "twins": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include structural twins ('does this already exist'). Costs an order of magnitude more — turn on when about to WRITE."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  {
+    "name": "mcview_process",
+    "description": "What happens and IN WHAT ORDER from an entry point — the narrative of a turn, step by step. Use it for process questions ('what happens when a user sends a message', 'how is the answer assembled') rather than place questions. A graph has no before and after; this reads the call order the AST keeps.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Entry point. Use «project▸target» to cross repositories."
+        },
+        "to": {
+          "type": "string",
+          "description": "Destination. With it, nothing on a path to the destination is pruned by mass — which is usually the step that explains how the result is assembled."
+        },
+        "all": {
+          "type": "boolean",
+          "default": false,
+          "description": "Answer the OTHER question: not what happens in what order, but the whole SET of symbols this entry can reach — every line of work, weighted by the chain, plus the symbols above the floor with their location. Use it before WRITING, to see the ramifications the narrative prunes (it descends the heaviest call). Incompatible with `to`."
+        },
+        "runtime": {
+          "type": "boolean",
+          "default": false,
+          "description": "Mark which steps were SEEN executing, from the probe census. It confirms; it never rules out."
+        },
+        "depth": {
+          "type": "number",
+          "default": 4,
+          "description": "With `all`, it does not prune anything: it only sets how deep the narrative used to MEASURE what fraction of the reach it would have shown."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  {
+    "name": "mcview_route",
+    "description": "Everything a message can traverse between two points of the WORKSPACE, across repositories. Returns the DAG that contains every path (not a sample), the exact chokepoints (proven by removal), and where it crosses from one repo to another.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "A route declared in [[routes]] of mcview.workspace.toml. Omit to list the declared ones."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "mcview_exists",
+    "description": "Does this already exist? Checks a snippet or a file against the index by NAME and by SHAPE. Call it BEFORE writing a new function or module — this is the anti-duplication question, and it is the cheapest one here (milliseconds).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "The code about to be written."
+        },
+        "path": {
+          "type": "string",
+          "description": "Where it would live (for context)."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": [
+        "content"
+      ]
+    }
+  },
+  {
+    "name": "mcview_blueprint",
+    "description": "THE SKELETON OF A CONCEPTUAL DIAGRAM — call this when you have to DRAW how the system works for somebody who is not going to read the code. It returns the nodes (lines of work), the edges between them with TWO counts, the doors a user enters through, and the CUTS where the graph provably stops. It deliberately leaves `responsibility` empty on every node: that is your job, and it is the only part of the drawing no measurement gives.\nTHE CONTRACT, and it is not advice: do NOT add a node or an edge that is not in this output. Whoever reads your diagram is not going to check it against the code — an invented connection is worse for them than no diagram at all. An edge with `unambiguous: 0` resolved only through a shared name (measured on a real repo: 208 references between two modules, all of them the word `get`) — draw it dashed or leave it out. And draw the cuts AS CUTS: past a dispatch the target is chosen by name, and an arrow across it invents a call that does not happen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "mcview_map",
+    "description": "Where the system goes: usage mass per file, computed as a random walk seeded at the declared entry points. Answers 'what is central here'. Read the caveat — this is centrality, not importance, and it is measured NOT to predict execution.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "number",
+          "description": "Max rows to return.",
+          "default": 25
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "mcview_status",
+    "description": "Symbols at one grade of liveness. 'Alive' is not a boolean: ALIVE_PRODUCT_WEAK (alive only through an ambiguous name) and ALIVE_NOT_PRODUCT (reachable, but never from a product root — a test, a script, or a directory declared in `dirs` and left out of `product_dirs`) are where entropy lives. DEAD_CANDIDATE is a hypothesis, never a deletion order.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "ALIVE_PRODUCT",
+            "ALIVE_PRODUCT_WEAK",
+            "ALIVE_NOT_PRODUCT",
+            "ALIVE_BY_NESTING",
+            "DEAD_CANDIDATE"
+          ],
+          "description": "Omit for the census summary of all levels."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max rows to return.",
+          "default": 25
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "mcview_locks",
+    "description": "Connection contracts. A component is protected by a test; a connection is not — 'every request crosses the tenant resolver' is a property of every path. Without arguments it runs the contracts declared in the .toml. With from/to it PROPOSES where a lock is worth putting, and emits the TOML block.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Propose mode: the origin."
+        },
+        "to": {
+          "type": "string",
+          "description": "Propose mode: the sink."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "mcview_seams",
+    "description": "The literals through which this project joins others — routes, tool names, tables, RPCs. The seam between projects is made of STRINGS, so no call graph crosses it and no single-repo tool sees it. With workspace=true it joins every project's catalog and also reports SHARED STATE: two projects touching one table without ever calling each other, which is usually where the authorization surface lives.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "boolean",
+          "default": false
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max rows to return.",
+          "default": 25
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "mcview_diff",
+    "description": "What a change did to the repository, against a git ref. Returns typed signals — never a single score, because a composite number is unfalsifiable and the moment it becomes a gate the number gets optimized instead of the code.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "Git ref to compare against (e.g. HEAD, HEAD~1, a branch)."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": [
+        "ref"
+      ]
+    }
+  },
+  {
+    "name": "mcview_init",
+    "description": "Derive a starter mcview.toml from what the project ALREADY declares: [project.scripts], the Dockerfile CMD, the decorators that register into a dispatch dict, the single uvicorn.run. Call it when another tool says there is no config. It PROPOSES with the provenance of every root written next to it — the human reviews before believing numbers. It never overwrites an existing config unless force=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        },
+        "write": {
+          "type": "boolean",
+          "default": false,
+          "description": "Write mcview.toml. With false it only returns what it would derive, which is the safe default for an agent."
+        },
+        "force": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": []
+    }
+  }
+]

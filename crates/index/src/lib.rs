@@ -1,0 +1,664 @@
+//! `mcview-index`: the live in-memory index over a project's facts
+//! (T-RUST-10B, API shape from M-227).
+//!
+//! This crate owns the union that used to sit in `crates/cli/src/main.rs`
+//! — collect facts from disk, convert the config for the views, resolve
+//! the graph and convert it to the views graph, read the runtime census
+//! — so a consumer embeds the index instead of re-implementing that
+//! plumbing. The CLI is now a thin shell over it; the MCP server
+//! (T-RUST-08) is the next consumer and must take the same path:
+//!
+//! ```text
+//! let mut index = Index::open(Path::new("mcview.toml"))?;
+//! let brief   = index.orient("symbol")?;        // orientation brief
+//! let outcome = index.process_with("entry", &opts);  // sequence trace
+//! let dups    = index.duplicates();             // clone-report (cached)
+//! let census  = index.census();                 // levels + runtime proof
+//! index.update_file("src/x.rs");                // on a file-change event
+//! ```
+//!
+//! Queries take `&mut self` because derivations are cached behind the
+//! index; an embedder that serves concurrent requests wraps the index
+//! in a `Mutex` (the unit of coherence is one project). No transport,
+//! no framework: this crate is plain library code.
+//!
+//! Caching, two layers, both keyed by the *facts hash* (see
+//! [`Index::facts_hash`]) plus the index version and a fingerprint of
+//! the config:
+//!
+//! - **In memory**: the resolved graph, views graph, PageRank and —
+//!   once asked — the duplicates report are rebuilt only when the
+//!   facts hash changes. A repeated query with no change is a hit.
+//! - **On disk**: per-file facts through the T-RUST-10A driver cache
+//!   (`mcview_extract::cache`, shared byte shape), and the derived
+//!   views graph + PageRank (+ duplicates, once computed) under
+//!   `<root>/.mcview/cache/index-v1-<facts-hash>.json`, written
+//!   rename-atomically via the same `DiskCache`. A fresh CLI process
+//!   over an unchanged tree therefore re-uses derivations instead of
+//!   rebuilding them. `MCVIEW_EXTRACT_NO_CACHE=1` disables both disk
+//!   layers (in-memory caching still applies); every disk failure is a
+//!   miss, never an error.
+//!
+//! Per-file updates ([`Index::update_file`],
+//! [`Index::update_file_with_facts`], [`Index::remove_file`]) change
+//! exactly one file's facts and re-hash only that file; the next query
+//! pays for one graph rebuild (or a disk hit, if these facts were seen
+//! before) — never a re-collection.
+
+pub mod collect;
+pub mod derived;
+
+use collect::Collected;
+use mcview_extract::cache::{cache_disabled, DiskCache};
+use mcview_facts::{Config, FileFacts};
+use mcview_views::config::ProjectConfig;
+use mcview_views::duplicates::DuplicatesReport;
+use mcview_views::graph::Graph as ViewsGraph;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Index-cache format version. Bump whenever the derived blob's meaning
+/// changes (graph conversion, PageRank inputs): older entries are
+/// invisible by construction (the version is in the key).
+pub const INDEX_CACHE_VERSION: &str = "1";
+
+const DISK_VERSION: u32 = 1;
+
+/// Census answer: counts, liveness levels and the runtime proof —
+/// everything the summary view prints, computed once here so the CLI
+/// only formats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Census {
+    pub name: String,
+    pub symbols: usize,
+    pub files: usize,
+    pub reasons: BTreeMap<String, i64>,
+    pub levels: BTreeMap<String, BTreeSet<String>>,
+    /// Symbol ids observed in the runtime census.
+    pub proven: BTreeSet<String>,
+    /// `max(t) - min(t)` over the observations, 0 when there are none.
+    pub window: i64,
+    /// Symbol id → earliest observed time (the raw census).
+    pub observed: BTreeMap<String, i64>,
+}
+
+/// Derived state for one facts hash. `resolved` is present only when
+/// the derivation was built in this process (a disk hit restores the
+/// views graph, which is all the queries consume).
+struct Derived {
+    hash: String,
+    views: ViewsGraph,
+    rank: BTreeMap<String, f64>,
+    duplicates: Option<DuplicatesReport>,
+    resolved: Option<mcview_graph::Graph>,
+}
+
+/// On-disk derived blob (owned side for loading; saving serializes
+/// references to the live derived state — see `save_derived`).
+#[derive(serde::Deserialize)]
+struct DiskDerived {
+    version: u32,
+    views: ViewsGraph,
+    rank: BTreeMap<String, f64>,
+    duplicates: Option<DuplicatesReport>,
+}
+
+#[derive(serde::Serialize)]
+struct DiskDerivedRef<'a> {
+    version: u32,
+    views: &'a ViewsGraph,
+    rank: &'a BTreeMap<String, f64>,
+    duplicates: &'a Option<DuplicatesReport>,
+}
+
+/// The index. See the crate docs for the consumption pattern.
+pub struct Index {
+    cfg: Config,
+    pcfg: ProjectConfig,
+    /// Partitions the disk cache: file bytes when opened from a path,
+    /// the config's `Debug` otherwise. Deterministic for the same
+    /// input either way; a mismatch can only miss, never hit wrong.
+    config_fingerprint: String,
+    excluded: Vec<regex::Regex>,
+    facts: BTreeMap<String, FileFacts>,
+    file_hashes: BTreeMap<String, String>,
+    disk: DiskCache,
+    derived: Option<Derived>,
+    /// (facts hash at read time, observations) — runtime files are
+    /// re-read when the facts move under them or on `refresh_runtime`.
+    runtime: Option<(String, BTreeMap<String, i64>)>,
+}
+
+impl Index {
+    /// Open from a `mcview.toml` path: load the config, collect every
+    /// file's facts (disk-cached + parallel). Derivations stay lazy
+    /// until the first query.
+    pub fn open(config_path: &Path) -> Result<Index, String> {
+        let cfg = Config::load(config_path)?;
+        let fingerprint = std::fs::read(config_path)
+            .map(|b| collect::sha256_hex(&b))
+            .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
+        Index::build(cfg, fingerprint, None)
+    }
+
+    /// Open from an already-loaded config (collects from disk).
+    pub fn from_config(cfg: Config) -> Result<Index, String> {
+        let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
+        Index::build(cfg, fingerprint, None)
+    }
+
+    /// Open from a config plus facts the caller already holds (an
+    /// embedder that extracts itself, tests). No disk collection;
+    /// per-file hashes are computed from the given facts.
+    pub fn with_facts(cfg: Config, facts: BTreeMap<String, FileFacts>) -> Result<Index, String> {
+        let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
+        Index::build(cfg, fingerprint, Some(facts))
+    }
+
+    fn build(
+        cfg: Config,
+        config_fingerprint: String,
+        given: Option<BTreeMap<String, FileFacts>>,
+    ) -> Result<Index, String> {
+        let excluded = cfg
+            .excluded_patterns
+            .iter()
+            .map(|p| {
+                regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (facts, file_hashes): (BTreeMap<String, FileFacts>, BTreeMap<String, String>) =
+            match given {
+                Some(f) => f
+                    .into_iter()
+                    .map(|(rel, ff)| {
+                        let h = collect::facts_hash(&ff);
+                        ((rel.clone(), ff), (rel, h))
+                    })
+                    .fold(
+                        (BTreeMap::new(), BTreeMap::new()),
+                        |(mut fs, mut hs), ((r1, ff), (r2, h))| {
+                            fs.insert(r1, ff);
+                            hs.insert(r2, h);
+                            (fs, hs)
+                        },
+                    ),
+                None => {
+                    let collected: Collected = collect::collect(&cfg.root, &cfg, &excluded);
+                    let mut fs = BTreeMap::new();
+                    let mut hs = BTreeMap::new();
+                    for (rel, (ff, h)) in collected {
+                        hs.insert(rel.clone(), h);
+                        fs.insert(rel, ff);
+                    }
+                    (fs, hs)
+                }
+            };
+        let pcfg = derived::to_project_config(&cfg);
+        let disk = DiskCache::new(&cfg.root);
+        Ok(Index {
+            cfg,
+            pcfg,
+            config_fingerprint,
+            excluded,
+            facts,
+            file_hashes,
+            disk,
+            derived: None,
+            runtime: None,
+        })
+    }
+
+    // ------------------------------------------------------------- access
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    pub fn project_config(&self) -> &ProjectConfig {
+        &self.pcfg
+    }
+
+    pub fn facts(&self) -> &BTreeMap<String, FileFacts> {
+        &self.facts
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.facts.len()
+    }
+
+    /// Content key of the whole index: config fingerprint + version +
+    /// every file's facts hash, in relpath order. Equal iff the
+    /// derivations (graph, PageRank, duplicates over the same config)
+    /// are equal — that is what both cache layers key on.
+    pub fn facts_hash(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(self.config_fingerprint.as_bytes());
+        h.update(b"\0");
+        h.update(INDEX_CACHE_VERSION.as_bytes());
+        h.update(b"\0");
+        for (rel, fh) in &self.file_hashes {
+            h.update(rel.as_bytes());
+            h.update(b"\0");
+            h.update(fh.as_bytes());
+            h.update(b"\n");
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn derived_key(&self, hash: &str) -> String {
+        format!("index-v{INDEX_CACHE_VERSION}-{hash}")
+    }
+
+    // ------------------------------------------------------------ updates
+
+    fn gate(&self, rel: &str) -> bool {
+        collect::wanted(rel, &self.cfg.language) && !self.excluded.iter().any(|rx| rx.is_match(rel))
+    }
+
+    fn set_file(&mut self, rel: &str, facts: FileFacts, hash: String) -> bool {
+        let changed = self.file_hashes.get(rel) != Some(&hash);
+        self.facts.insert(rel.to_owned(), facts);
+        self.file_hashes.insert(rel.to_owned(), hash);
+        changed
+    }
+
+    /// Forget one file. Returns true iff it was indexed.
+    pub fn remove_file(&mut self, rel: &str) -> bool {
+        let had = self.facts.remove(rel).is_some();
+        self.file_hashes.remove(rel);
+        had
+    }
+
+    /// Re-read one file from disk and re-index it (through the 10A
+    /// disk cache, so an unchanged file costs a hash). A file that
+    /// vanished, no longer parses, or falls outside the gate leaves
+    /// the index. Returns true iff the indexed facts changed.
+    pub fn update_file(&mut self, rel: &str) -> bool {
+        if !self.gate(rel) {
+            return self.remove_file(rel);
+        }
+        let path = self.cfg.root.join(rel);
+        let use_cache = !cache_disabled();
+        match collect::extract_one(rel, &path, &self.disk, use_cache) {
+            Some((facts, hash)) => self.set_file(rel, facts, hash),
+            None => self.remove_file(rel),
+        }
+    }
+
+    /// Push facts for one file directly (the embedder extracted it
+    /// itself); `None` forgets the file. Same gate as collection.
+    /// Returns true iff the indexed facts changed.
+    pub fn update_file_with_facts(&mut self, rel: &str, facts: Option<FileFacts>) -> bool {
+        if !self.gate(rel) {
+            return self.remove_file(rel);
+        }
+        match facts {
+            Some(ff) => {
+                let hash = collect::facts_hash(&ff);
+                self.set_file(rel, ff, hash)
+            }
+            None => self.remove_file(rel),
+        }
+    }
+
+    // --------------------------------------------------------- derivations
+
+    fn ensure_derived(&mut self) {
+        let hash = self.facts_hash();
+        if self.derived.as_ref().is_some_and(|d| d.hash == hash) {
+            return;
+        }
+        // Disk layer: a previous process may have derived exactly this.
+        if !cache_disabled() {
+            let key = self.derived_key(&hash);
+            if let Some(text) = self.disk.get(&key) {
+                if let Ok(blob) = serde_json::from_str::<DiskDerived>(&text) {
+                    if blob.version == DISK_VERSION {
+                        self.derived = Some(Derived {
+                            hash,
+                            views: blob.views,
+                            rank: blob.rank,
+                            duplicates: blob.duplicates,
+                            resolved: None,
+                        });
+                        return;
+                    }
+                }
+                // Unparseable or wrong version: fall through, rebuild,
+                // and overwrite — a miss, never a wrong hit.
+            }
+        }
+        let resolved = mcview_graph::build(&self.facts, &self.cfg);
+        let views = derived::to_views_graph(&resolved);
+        let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
+        self.derived = Some(Derived {
+            hash,
+            views,
+            rank,
+            duplicates: None,
+            resolved: Some(resolved),
+        });
+        self.save_derived();
+    }
+
+    fn save_derived(&self) {
+        if cache_disabled() {
+            return;
+        }
+        let Some(d) = &self.derived else { return };
+        let blob = DiskDerivedRef {
+            version: DISK_VERSION,
+            views: &d.views,
+            rank: &d.rank,
+            duplicates: &d.duplicates,
+        };
+        if let Ok(text) = serde_json::to_string(&blob) {
+            self.disk.put(&self.derived_key(&d.hash), &text);
+        }
+    }
+
+    /// The views graph (deriving on first use / after any facts change).
+    pub fn views_graph(&mut self) -> &ViewsGraph {
+        self.ensure_derived();
+        &self.derived.as_ref().expect("derived ensured").views
+    }
+
+    /// The resolved graph, when it was built in this process. After a
+    /// disk-cache hit it is absent (the views graph is restored
+    /// instead); it reappears at the next facts change.
+    pub fn resolved_graph(&mut self) -> Option<&mcview_graph::Graph> {
+        self.ensure_derived();
+        self.derived
+            .as_ref()
+            .expect("derived ensured")
+            .resolved
+            .as_ref()
+    }
+
+    /// Personalised PageRank over the views graph (cached like the graph).
+    pub fn pagerank(&mut self) -> &BTreeMap<String, f64> {
+        self.ensure_derived();
+        &self.derived.as_ref().expect("derived ensured").rank
+    }
+
+    /// Structural-duplicates report over the indexed facts (cached;
+    /// persisted to disk with the derived blob once computed).
+    pub fn duplicates(&mut self) -> &DuplicatesReport {
+        self.ensure_derived();
+        if self
+            .derived
+            .as_ref()
+            .expect("derived ensured")
+            .duplicates
+            .is_none()
+        {
+            let entries = derived::duplicate_entries(&self.facts, &self.cfg);
+            let report =
+                mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
+            self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
+            self.save_derived();
+        }
+        self.derived
+            .as_ref()
+            .expect("derived ensured")
+            .duplicates
+            .as_ref()
+            .expect("duplicates just ensured")
+    }
+
+    // -------------------------------------------------------------- queries
+
+    /// Runtime census observations (symbol id → earliest time), read
+    /// from `.mcview/*liveness*.jsonl` / `.salud/*liveness*.jsonl`.
+    /// Cached against the facts hash; call `refresh_runtime` after new
+    /// liveness files land without any source change.
+    pub fn runtime(&mut self) -> &BTreeMap<String, i64> {
+        self.ensure_derived();
+        let hash = self.facts_hash();
+        let fresh = self.runtime.as_ref().is_some_and(|(h, _)| *h == hash);
+        if !fresh {
+            let obs = {
+                let d = self.derived.as_ref().expect("derived ensured");
+                derived::read_runtime(&self.cfg.root.clone(), &d.views.symbols)
+            };
+            self.runtime = Some((hash, obs));
+        }
+        &self.runtime.as_ref().expect("runtime just set").1
+    }
+
+    pub fn refresh_runtime(&mut self) {
+        self.runtime = None;
+    }
+
+    /// Census + levels + runtime proof (the summary view's inputs).
+    pub fn census(&mut self) -> Census {
+        // Clone the small pieces out from under the borrows.
+        let (symbols, reasons, levels) = {
+            let v = self.views_graph();
+            let levels = v
+                .levels
+                .iter()
+                .map(|(k, ids)| (k.clone(), ids.iter().cloned().collect()))
+                .collect::<BTreeMap<String, BTreeSet<String>>>();
+            (v.symbols.len(), v.reasons.clone(), levels)
+        };
+        let observed = self.runtime().clone();
+        let proven: BTreeSet<String> = observed.keys().cloned().collect();
+        let window = if observed.is_empty() {
+            0
+        } else {
+            observed.values().max().unwrap_or(&0) - observed.values().min().unwrap_or(&0)
+        };
+        Census {
+            name: self.pcfg.name.clone(),
+            symbols,
+            files: self.facts.len(),
+            reasons,
+            levels,
+            proven,
+            window,
+            observed,
+        }
+    }
+
+    /// Orientation brief for one target (the `--orient` query, without
+    /// twins: the duplicates section stays empty here — ask
+    /// [`Index::duplicates`] for the report itself, as the CLI's
+    /// `--no-twins` parity target does).
+    pub fn orient(
+        &mut self,
+        target: &str,
+    ) -> Result<mcview_views::orient::OrientBrief, mcview_views::orient::OrientError> {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        mcview_views::orient::orient(
+            &d.views,
+            &self.pcfg,
+            &d.rank,
+            &d.views.levels,
+            None,
+            target,
+            mcview_views::orient::DEFAULT_TOP,
+        )
+    }
+
+    /// Sequence trace from one entry (the `--sequence`/`process`
+    /// query) with default depth and no runtime marking.
+    pub fn process(&mut self, entry: &str) -> mcview_views::sequence::TraceOutcome {
+        let opts = mcview_views::sequence::TraceOptions {
+            depth: 4,
+            top: mcview_views::sequence::TOPE_POR_NIVEL,
+            dst: None,
+            obs: None,
+        };
+        self.process_with(entry, &opts)
+    }
+
+    /// Sequence trace with explicit options (runtime marking included
+    /// when the caller passes `obs` — see [`Index::runtime`]).
+    pub fn process_with(
+        &mut self,
+        entry: &str,
+        opts: &mcview_views::sequence::TraceOptions,
+    ) -> mcview_views::sequence::TraceOutcome {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        mcview_views::sequence::trace_with(&d.views, &self.pcfg, &d.rank, entry, opts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcview_facts::{RefSite, SymbolFact};
+    use std::path::PathBuf;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mcview-index-test-{}-{tag}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(dir.join("src")).expect("temp root");
+        dir
+    }
+
+    /// Two files, twins with 4-statement bodies + one small function.
+    fn write_project(root: &Path) -> PathBuf {
+        let body = "pub fn gemelo() -> i64 {\n\
+                    let a = 1;\n\
+                    let b = a + 1;\n\
+                    let c = b + 1;\n\
+                    c + 1\n\
+                    }\n";
+        std::fs::write(
+            root.join("src/a.rs"),
+            format!("{body}pub fn chico() -> i64 {{ 7 }}\n"),
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("src/b.rs"),
+            format!("{body}pub fn quien_usa() -> i64 {{ gemelo() + chico() }}\n"),
+        )
+        .expect("write b.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-test\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n",
+        )
+        .expect("write toml");
+        toml
+    }
+
+    #[test]
+    fn open_queries_and_incremental_update() {
+        let root = temp_root("open");
+        let toml = write_project(&root);
+        let mut idx = Index::open(&toml).expect("open");
+        assert_eq!(idx.file_count(), 2);
+        let census = idx.census();
+        assert_eq!(census.files, 2);
+        assert!(census.symbols >= 4, "symbols: {}", census.symbols);
+        let brief = idx.orient("gemelo").expect("orient resolves");
+        assert!(brief.symbols > 0 && !brief.files.is_empty());
+        // The 4-statement twins form one Type-1/2 group; `chico` (1
+        // statement) never enters the duplicates queue.
+        {
+            let dups = idx.duplicates();
+            assert!(
+                dups.type12
+                    .iter()
+                    .any(|g| g.symbols.iter().any(|s| s.name == "gemelo")),
+                "twin group expected: {:?}",
+                dups.type12
+                    .iter()
+                    .map(|g| &g.fingerprint)
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                !dups
+                    .type12
+                    .iter()
+                    .flat_map(|g| &g.symbols)
+                    .any(|s| s.name == "chico"),
+                "below-minimum twin must not queue"
+            );
+        }
+        let hash_before = idx.facts_hash();
+
+        // Comment-only edit: facts identical → hash identical → no change.
+        let mut src = std::fs::read_to_string(root.join("src/a.rs")).expect("read a");
+        src.push_str("// solo un comentario\n");
+        std::fs::write(root.join("src/a.rs"), &src).expect("append comment");
+        assert!(
+            !idx.update_file("src/a.rs"),
+            "comment-only edit changes no facts"
+        );
+        assert_eq!(idx.facts_hash(), hash_before);
+
+        // Real edit: a new function appears after updating that file only.
+        src.push_str("pub fn recien_llegado() -> i64 { 42 }\n");
+        std::fs::write(root.join("src/a.rs"), &src).expect("append fn");
+        assert!(idx.update_file("src/a.rs"), "new symbol must change facts");
+        assert_ne!(idx.facts_hash(), hash_before);
+        let census2 = idx.census();
+        assert_eq!(census2.symbols, census.symbols + 1);
+        assert!(idx.orient("recien_llegado").is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disk_derived_cache_hit_is_stable_across_opens() {
+        let root = temp_root("disk");
+        let toml = write_project(&root);
+        let (hash1, rank1, dups1) = {
+            let mut idx = Index::open(&toml).expect("open 1");
+            let rank = idx.pagerank().clone();
+            let dups = idx.duplicates().clone();
+            (idx.facts_hash(), rank, dups)
+        };
+        // Second open in a fresh Index: derivations come from disk and
+        // must be bit-identical (values stood behind the CLI prints).
+        let mut idx2 = Index::open(&toml).expect("open 2");
+        assert_eq!(idx2.facts_hash(), hash1);
+        assert_eq!(idx2.pagerank(), &rank1);
+        assert_eq!(idx2.duplicates(), &dups1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pushed_facts_update_and_remove() {
+        let root = temp_root("push");
+        let toml = write_project(&root);
+        let mut idx = Index::open(&toml).expect("open");
+        let before = idx.census().symbols;
+        let mut ff = FileFacts::default();
+        ff.symbols.push(SymbolFact {
+            name: "empujado".to_owned(),
+            kind: "function".to_owned(),
+            line: 1,
+            end: 2,
+            module: String::new(),
+        });
+        ff.ref_sites.push(RefSite {
+            line: 1,
+            name: "gemelo".to_owned(),
+            fuerza: 1.0,
+            lexico: true,
+            path: String::new(),
+        });
+        assert!(idx.update_file_with_facts("src/c.rs", Some(ff)));
+        assert_eq!(idx.file_count(), 3);
+        assert_eq!(idx.census().symbols, before + 1);
+        assert!(idx.update_file_with_facts("src/c.rs", None));
+        assert_eq!(idx.file_count(), 2);
+        assert_eq!(idx.census().symbols, before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

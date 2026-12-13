@@ -2,7 +2,7 @@
 name = "mcview-cli"
 version = "0.1.0"
 edition.workspace = true
-description = "Thin CLI over mcview-graph + mcview-views (T-RUST-07 recorte M-179)"
+description = "Thin CLI over mcview-index (T-RUST-10B): flags, presentation and mode dispatch only"
 
 [[bin]]
 name = "mcview"
@@ -11,16 +11,12 @@ path = "src/main.rs"
 [dependencies]
 mcview-facts = { path = "../facts" }
 mcview-graph = { path = "../graph" }
+mcview-index = { path = "../index" }
 mcview-views = { path = "../views" }
-mcview-extract = { path = "../extract" }
 serde_json = { version = "1.0", features = ["preserve_order"] }
-regex = "1"
-# Solo para leer el discriminant de `Config.seams` (tabla vacía o no) y
-# convertirla a `SeamsConfig`: el lector TOML es `mcview-facts`, ya en el
-# workspace, sin dependencia nueva. `preserve_order` (T-RUST-07B): Python
-# itera `[services]` en orden de declaración y el desempate por conteo de
-# `--flow` depende de ese orden; sin el feature la tabla sale alfabética.
-toml = { version = "1.1", features = ["preserve_order"] }
+# Solo para leer el discriminant de `Config.seams` (tabla vacía o no) en la
+# rama `--seams`: el lector TOML es `mcview-facts`, ya en el workspace.
+toml = "1.1"
 
 [dev-dependencies]
 serde_json = "1.0"

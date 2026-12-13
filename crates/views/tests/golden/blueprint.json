@@ -496,8 +496,8 @@
         "files": 6,
         "id": "Render",
         "levels": {
-          "ALIVE_PRODUCT": 10,
-          "ALIVE_PRODUCT_WEAK": 21
+          "ALIVE_PRODUCT": 9,
+          "ALIVE_PRODUCT_WEAK": 22
         },
         "mass_pct": 2.72,
         "responsibility": null,
@@ -553,7 +553,7 @@
   },
   "door_candidates": {
     "candidates": [],
-    "question": "There are no route or handler roots to propose: all 73 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow."
+    "question": "There are no route or handler roots to propose: all 71 roots come from declaring DIRECTORIES in `dirs`. When everything is an entrance there is no 'how do you get in', and surfaces will not fix that. ASK THE USER what really starts this project — `mcview --init` finds it — before trusting any flow."
   },
   "report": "\n  BLUEPRINT — mcview\n  10 nodes · 40 edges · 0 doors · 0 cuts    (grouping: declared)\n\n  ⚠ 6 of 10 nodes are DIRECTORIES, not declared lines of work (mcp_server.py, mcview.py, gate.py, _layers.py, docs, skills/mcview-repo). They are folders that no `[modules]` entry covers. Label them as folders or do not draw them.\n\n  ⚠ NO DOORS: this project declares no `[surfaces]`, so the diagram cannot show where a user enters. That is a declaration, not a measurement — `mcview --init` proposes the candidates commented out; naming and grouping them is the part only a person can do.\n\n  node                  sym    mass  cold   responsibility\n  ----------------------------------------------------\n  mcp_server.py          12  49.99%     0   — to be named  [folder]\n  Extracción             92  16.41%    34   — to be named\n  Vistas                139  11.41%     3   — to be named\n  mcview.py               4   9.32%     0   — to be named  [folder]\n  gate.py                 2   5.90%     0   — to be named  [folder]\n  Grafo                  40   4.24%     3   — to be named\n  Render                 31   2.72%     0   — to be named\n  _layers.py              2   0.00%     2   — to be named  [folder]\n  docs                    5   0.00%     5   — to be named  [folder]\n  skills/mcview-repo      2   0.00%     2   — to be named  [folder]\n\n  EDGES (refs · unambiguous)\n  Vistas                   → Extracción                 122 · 9\n  Vistas                   → mcp_server.py               72 · 1\n  mcview.py                → Vistas                      71 · 42\n  Vistas                   → Grafo                       56 · 14\n  Extracción               → Vistas                      41 · 11\n  mcp_server.py            → Vistas                      28 · 13\n  Extracción               → mcp_server.py               26 · 0\n  Grafo                    → Extracción                  22 · 4\n  Render                   → Vistas                      19 · 0\n  Grafo                    → mcp_server.py               16 · 0\n  Grafo                    → Vistas                      13 · 2\n  Vistas                   → Render                      12 · 0\n  mcp_server.py            → Extracción                  12 · 3\n  mcp_server.py            → Grafo                       11 · 2\n  mcview.py                → Grafo                       11 · 4\n  … and 25 more edges\n\n  --json gives the whole thing, with per-edge evidence and the caveats.\n",
   "with_obs": {
@@ -1015,8 +1015,8 @@
         "files": 6,
         "id": "Render",
         "levels": {
-          "ALIVE_PRODUCT": 10,
-          "ALIVE_PRODUCT_WEAK": 21
+          "ALIVE_PRODUCT": 9,
+          "ALIVE_PRODUCT_WEAK": 22
         },
         "mass_pct": 2.72,
         "responsibility": null,
@@ -1578,8 +1578,8 @@
         "files": 6,
         "id": "Render",
         "levels": {
-          "ALIVE_PRODUCT": 10,
-          "ALIVE_PRODUCT_WEAK": 21
+          "ALIVE_PRODUCT": 9,
+          "ALIVE_PRODUCT_WEAK": 22
         },
         "mass_pct": 2.72,
         "responsibility": null,

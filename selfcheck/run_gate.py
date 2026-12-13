@@ -57,9 +57,13 @@ def _oracle_dump_code() -> int:
         os.path.join(ROOT, "crates", "views", "tests", "golden"),
     ]
     # Inputs versionados que el oráculo no genera (fuentes del caso
-    # sintético de seams bajo `synthetic/`, no goldens; la barra final
-    # importa: `synthetic.json` SÍ es un golden y se compara).
-    INPUTS = ("crates/views/tests/golden/seams/synthetic/",)
+    # sintético de seams bajo `synthetic/`, no goldens —la barra final
+    # importa: `synthetic.json` SÍ es un golden y se compara— y las
+    # fixtures TOML del walkthrough: el SPEC de entrada escrito a mano que
+    # el oráculo lee para producir `walkthrough.json`, no una salida).
+    INPUTS = ("crates/views/tests/golden/seams/synthetic/",
+              "crates/views/tests/golden/walkthrough_valid.toml",
+              "crates/views/tests/golden/walkthrough_bad_cut.toml")
     # Deltas declarados: pares que el dump omite sin su dependencia
     # opcional; donde el parser corre se generan y comparan como el resto.
     DELTA_OK = {
@@ -118,6 +122,21 @@ def _oracle_dump_code() -> int:
     return 0
 
 
+def _no_crate_generators_code() -> int:
+    """Regla anti-repetición (M-124): ningún generador vive en `crates/`.
+
+    Todo golden de `crates/*/tests/golden/` sale del punto de entrada único
+    (`selfcheck/oracle_dump.py`); un `crates/*/tests/gen_*.py` es una
+    segunda fuente de verdad y el gate lo rechaza.
+    """
+    hallados = sorted(
+        p for p in glob.glob(os.path.join(ROOT, "crates", "*", "tests", "gen_*.py"))
+    )
+    for p in hallados:
+        print(f"generador en crates: {os.path.relpath(p, ROOT)}")
+    return 1 if hallados else 0
+
+
 def main() -> int:
     results: list[tuple[str, int]] = []
     for rel, argv in _runs():
@@ -131,6 +150,10 @@ def main() -> int:
     oracle_code = _oracle_dump_code()
     print(f"{oracle_code} oracle-dump")
     results.append(("oracle-dump", oracle_code))
+
+    no_gen_code = _no_crate_generators_code()
+    print(f"{no_gen_code} no-crate-generators")
+    results.append(("no-crate-generators", no_gen_code))
 
     failures = sum(1 for _, code in results if code != 0)
     suite = ET.Element("testsuite", {

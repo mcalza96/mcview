@@ -138,12 +138,40 @@
         "symbols": [
           {
             "file": "extraction/core.py",
+            "line": 517,
+            "name": "_build/for"
+          },
+          {
+            "file": "extraction/rs.py",
+            "line": 242,
+            "name": "_build/for"
+          }
+        ]
+      },
+      {
+        "symbols": [
+          {
+            "file": "extraction/core.py",
+            "line": 584,
+            "name": "_resolve/for"
+          },
+          {
+            "file": "extraction/rs.py",
+            "line": 306,
+            "name": "_resolve/for"
+          }
+        ]
+      },
+      {
+        "symbols": [
+          {
+            "file": "extraction/core.py",
             "line": 592,
             "name": "_resolve/if"
           },
           {
             "file": "extraction/rs.py",
-            "line": 330,
+            "line": 314,
             "name": "_resolve/if"
           }
         ]
@@ -157,7 +185,7 @@
           },
           {
             "file": "extraction/rs.py",
-            "line": 400,
+            "line": 356,
             "name": "_refer_rust/if"
           }
         ]
@@ -171,7 +199,7 @@
           },
           {
             "file": "extraction/rs.py",
-            "line": 400,
+            "line": 356,
             "name": "_refer_rust/else"
           }
         ]
@@ -298,6 +326,19 @@
       },
       {
         "a": {
+          "file": "extraction/core.py",
+          "line": 577,
+          "name": "_resolve"
+        },
+        "b": {
+          "file": "extraction/rs.py",
+          "line": 294,
+          "name": "_resolve"
+        },
+        "jaccard": 0.9090909090909091
+      },
+      {
+        "a": {
           "file": "views/seams.py",
           "line": 701,
           "name": "print_reach"
@@ -373,19 +414,6 @@
           "name": "_parse_use_names/for"
         },
         "jaccard": 0.8506787330316742
-      },
-      {
-        "a": {
-          "file": "extraction/core.py",
-          "line": 584,
-          "name": "_resolve/for"
-        },
-        "b": {
-          "file": "extraction/rs.py",
-          "line": 317,
-          "name": "_resolve/for"
-        },
-        "jaccard": 0.9351351351351351
       },
       {
         "a": {
@@ -584,19 +612,6 @@
       },
       {
         "a": {
-          "file": "extraction/core.py",
-          "line": 517,
-          "name": "_build/for"
-        },
-        "b": {
-          "file": "extraction/rs.py",
-          "line": 251,
-          "name": "_build/for"
-        },
-        "jaccard": 0.8279569892473119
-      },
-      {
-        "a": {
           "file": "selfcheck/check_external_index.py",
           "line": 89,
           "name": "_find_db/while"
@@ -680,42 +695,42 @@
         "calientes": [
           {
             "loc": "graph/index.py:137",
-            "mass_pct": 2.692546577853026,
+            "mass_pct": 2.6924509053728642,
             "symbol": "load"
           },
           {
             "loc": "graph/index.py:88",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "graph/weave.py:173",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "graph/markov.py:135",
-            "mass_pct": 0.10279079663648774,
+            "mass_pct": 0.10279288804712935,
             "symbol": "decisions"
           },
           {
             "loc": "graph/index.py:68",
-            "mass_pct": 0.09873034598255569,
+            "mass_pct": 0.09873235477803614,
             "symbol": "_analyze_source"
           },
           {
             "loc": "graph/weave.py:61",
-            "mass_pct": 0.08732992848781064,
+            "mass_pct": 0.08737153917634363,
             "symbol": "_split"
           },
           {
             "loc": "graph/index.py:148",
-            "mass_pct": 0.07849265271846677,
+            "mass_pct": 0.07849424975219936,
             "symbol": "query"
           },
           {
             "loc": "graph/weave.py:158",
-            "mass_pct": 0.0691611303059016,
+            "mass_pct": 0.06916253747777126,
             "symbol": "_symbol_at"
           }
         ],
@@ -734,73 +749,73 @@
         "incoming": [
           {
             "file": "mcp_server.py",
-            "mass_pct": 49.99100439024106,
+            "mass_pct": 49.99066619981404,
             "refs": 1.6
           },
           {
             "file": "mcview.py",
-            "mass_pct": 9.323982729321326,
+            "mass_pct": 9.324172437706498,
             "refs": 7.0
           },
           {
             "file": "gate.py",
-            "mass_pct": 5.89822337723487,
+            "mass_pct": 5.898343384153963,
             "refs": 0.6
           },
           {
             "file": "views/decisions.py",
-            "mass_pct": 0.2616216701719094,
+            "mass_pct": 0.2616269932004165,
             "refs": 1.9
           },
           {
             "file": "views/sequence.py",
-            "mass_pct": 0.22616046002515364,
+            "mass_pct": 0.22616506154983407,
             "refs": 0.9
           },
           {
             "file": "views/flow.py",
-            "mass_pct": 0.20653702891399858,
+            "mass_pct": 0.20654123117481152,
             "refs": 0.6
           },
           {
             "file": "views/locks.py",
-            "mass_pct": 0.12567653103415077,
+            "mass_pct": 0.1256790880843869,
             "refs": 1.5
           },
           {
             "file": "views/route.py",
-            "mass_pct": 0.07128044840314983,
+            "mass_pct": 0.07128189869531358,
             "refs": 1.0
           }
         ],
-        "incoming_ambiguous": 27,
+        "incoming_ambiguous": 26,
         "incoming_total": 9,
         "kind": "module",
-        "mass_pct": 4.240760543894533,
+        "mass_pct": 4.240806500690346,
         "outgoing": [
           {
             "file": "extraction/factory.py",
-            "mass_pct": 4.224907388371117,
+            "mass_pct": 4.224694122694686,
             "refs": 0.2
           },
           {
             "file": "extraction/config.py",
-            "mass_pct": 4.100146090585004,
+            "mass_pct": 4.1001988995035346,
             "refs": 1.1
           },
           {
             "file": "extraction/core.py",
-            "mass_pct": 3.5683508700437216,
+            "mass_pct": 3.5685070233189466,
             "refs": 2.7
           },
           {
             "file": "views/heatmap.py",
-            "mass_pct": 0.4661038839733929,
+            "mass_pct": 0.4661925050636344,
             "refs": 0.2
           },
           {
             "file": "views/duplicates.py",
-            "mass_pct": 0.061292982478567674,
+            "mass_pct": 0.06129422956293584,
             "refs": 0.2
           }
         ],
@@ -822,42 +837,42 @@
         "calientes": [
           {
             "loc": "graph/index.py:137",
-            "mass_pct": 2.692546577853026,
+            "mass_pct": 2.6924509053728642,
             "symbol": "load"
           },
           {
             "loc": "graph/index.py:88",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "graph/weave.py:173",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "graph/markov.py:135",
-            "mass_pct": 0.10279079663648774,
+            "mass_pct": 0.10279288804712935,
             "symbol": "decisions"
           },
           {
             "loc": "graph/index.py:68",
-            "mass_pct": 0.09873034598255569,
+            "mass_pct": 0.09873235477803614,
             "symbol": "_analyze_source"
           },
           {
             "loc": "graph/weave.py:61",
-            "mass_pct": 0.08732992848781064,
+            "mass_pct": 0.08737153917634363,
             "symbol": "_split"
           },
           {
             "loc": "graph/index.py:148",
-            "mass_pct": 0.07849265271846677,
+            "mass_pct": 0.07849424975219936,
             "symbol": "query"
           },
           {
             "loc": "graph/weave.py:158",
-            "mass_pct": 0.0691611303059016,
+            "mass_pct": 0.06916253747777126,
             "symbol": "_symbol_at"
           }
         ],
@@ -913,73 +928,73 @@
         "incoming": [
           {
             "file": "mcp_server.py",
-            "mass_pct": 49.99100439024106,
+            "mass_pct": 49.99066619981404,
             "refs": 1.6
           },
           {
             "file": "mcview.py",
-            "mass_pct": 9.323982729321326,
+            "mass_pct": 9.324172437706498,
             "refs": 7.0
           },
           {
             "file": "gate.py",
-            "mass_pct": 5.89822337723487,
+            "mass_pct": 5.898343384153963,
             "refs": 0.6
           },
           {
             "file": "views/decisions.py",
-            "mass_pct": 0.2616216701719094,
+            "mass_pct": 0.2616269932004165,
             "refs": 1.9
           },
           {
             "file": "views/sequence.py",
-            "mass_pct": 0.22616046002515364,
+            "mass_pct": 0.22616506154983407,
             "refs": 0.9
           },
           {
             "file": "views/flow.py",
-            "mass_pct": 0.20653702891399858,
+            "mass_pct": 0.20654123117481152,
             "refs": 0.6
           },
           {
             "file": "views/locks.py",
-            "mass_pct": 0.12567653103415077,
+            "mass_pct": 0.1256790880843869,
             "refs": 1.5
           },
           {
             "file": "views/route.py",
-            "mass_pct": 0.07128044840314983,
+            "mass_pct": 0.07128189869531358,
             "refs": 1.0
           }
         ],
-        "incoming_ambiguous": 27,
+        "incoming_ambiguous": 26,
         "incoming_total": 9,
         "kind": "module",
-        "mass_pct": 4.240760543894533,
+        "mass_pct": 4.240806500690346,
         "outgoing": [
           {
             "file": "extraction/factory.py",
-            "mass_pct": 4.224907388371117,
+            "mass_pct": 4.224694122694686,
             "refs": 0.2
           },
           {
             "file": "extraction/config.py",
-            "mass_pct": 4.100146090585004,
+            "mass_pct": 4.1001988995035346,
             "refs": 1.1
           },
           {
             "file": "extraction/core.py",
-            "mass_pct": 3.5683508700437216,
+            "mass_pct": 3.5685070233189466,
             "refs": 2.7
           },
           {
             "file": "views/heatmap.py",
-            "mass_pct": 0.4661038839733929,
+            "mass_pct": 0.4661925050636344,
             "refs": 0.2
           },
           {
             "file": "views/duplicates.py",
-            "mass_pct": 0.061292982478567674,
+            "mass_pct": 0.06129422956293584,
             "refs": 0.2
           }
         ],
@@ -1003,42 +1018,42 @@
         "calientes": [
           {
             "loc": "views/seams.py:309",
-            "mass_pct": 8.09602820117223,
+            "mass_pct": 8.095894921855747,
             "symbol": "join"
           },
           {
             "loc": "views/atlas.py:270",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "views/blueprint.py:48",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "views/decisions.py:36",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "views/heatmap.py:58",
-            "mass_pct": 0.20492086106621274,
+            "mass_pct": 0.20492503044406019,
             "symbol": "pagerank"
           },
           {
             "loc": "views/orient.py:221",
-            "mass_pct": 0.2024392486069296,
+            "mass_pct": 0.20244336749318687,
             "symbol": "orient"
           },
           {
             "loc": "views/heatmap.py:48",
-            "mass_pct": 0.16882529262754403,
+            "mass_pct": 0.1688287275945828,
             "symbol": "_is_product"
           },
           {
             "loc": "views/seams.py:176",
-            "mass_pct": 0.09125691494990794,
+            "mass_pct": 0.09125877168886413,
             "symbol": "_is_product"
           }
         ],
@@ -1067,88 +1082,88 @@
         "incoming": [
           {
             "file": "mcp_server.py",
-            "mass_pct": 49.99100439024106,
+            "mass_pct": 49.99066619981404,
             "refs": 9.9
           },
           {
             "file": "mcview.py",
-            "mass_pct": 9.323982729321326,
+            "mass_pct": 9.324172437706498,
             "refs": 32.9
           },
           {
             "file": "extraction/config.py",
-            "mass_pct": 4.100146090585004,
+            "mass_pct": 4.1001988995035346,
             "refs": 1.5
           },
           {
             "file": "extraction/core.py",
-            "mass_pct": 3.5683508700437216,
+            "mass_pct": 3.5685070233189466,
             "refs": 3.1
           },
           {
             "file": "graph/index.py",
-            "mass_pct": 3.2631798041150044,
+            "mass_pct": 3.2630957418998094,
             "refs": 1.0
           },
           {
             "file": "extraction/ts.py",
-            "mass_pct": 1.9262261922634374,
+            "mass_pct": 1.926145693078269,
             "refs": 2.2
           },
           {
             "file": "extraction/rs.py",
-            "mass_pct": 1.7027816167618024,
+            "mass_pct": 1.702796514991844,
             "refs": 2.4
           },
           {
             "file": "extraction/bootstrap.py",
-            "mass_pct": 0.8885088532316873,
+            "mass_pct": 0.8886093460897813,
             "refs": 5.8
           }
         ],
         "incoming_ambiguous": 14,
-        "incoming_total": 25,
+        "incoming_total": 24,
         "kind": "module",
-        "mass_pct": 11.411650908984436,
+        "mass_pct": 11.411664227873967,
         "outgoing": [
           {
             "file": "mcp_server.py",
-            "mass_pct": 49.99100439024106,
+            "mass_pct": 49.99066619981404,
             "refs": 48.5
           },
           {
             "file": "extraction/factory.py",
-            "mass_pct": 4.224907388371117,
+            "mass_pct": 4.224694122694686,
             "refs": 1.0
           },
           {
             "file": "extraction/config.py",
-            "mass_pct": 4.100146090585004,
+            "mass_pct": 4.1001988995035346,
             "refs": 6.2
           },
           {
             "file": "extraction/core.py",
-            "mass_pct": 3.5683508700437216,
+            "mass_pct": 3.5685070233189466,
             "refs": 12.8
           },
           {
             "file": "graph/markov.py",
-            "mass_pct": 0.14639689484656954,
+            "mass_pct": 0.14639987347919056,
             "refs": 2.0
           },
           {
             "file": "graph/contracts.py",
-            "mass_pct": 0.0446915709067799,
+            "mass_pct": 0.04469248021410252,
             "refs": 1.6
           },
           {
             "file": "graph/blocks.py",
-            "mass_pct": 0.010364873695758982,
+            "mass_pct": 0.010365084582405069,
             "refs": 0.2
           },
           {
             "file": "graph/paths.py",
-            "mass_pct": 0.0029481609087749134,
+            "mass_pct": 0.0029482208928888385,
             "refs": 0.5
           }
         ],
@@ -1170,42 +1185,42 @@
         "calientes": [
           {
             "loc": "views/seams.py:309",
-            "mass_pct": 8.09602820117223,
+            "mass_pct": 8.095894921855747,
             "symbol": "join"
           },
           {
             "loc": "views/atlas.py:270",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "views/blueprint.py:48",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "views/decisions.py:36",
-            "mass_pct": 0.2542688615388615,
+            "mass_pct": 0.25427403496504253,
             "symbol": "build"
           },
           {
             "loc": "views/heatmap.py:58",
-            "mass_pct": 0.20492086106621274,
+            "mass_pct": 0.20492503044406019,
             "symbol": "pagerank"
           },
           {
             "loc": "views/orient.py:221",
-            "mass_pct": 0.2024392486069296,
+            "mass_pct": 0.20244336749318687,
             "symbol": "orient"
           },
           {
             "loc": "views/heatmap.py:48",
-            "mass_pct": 0.16882529262754403,
+            "mass_pct": 0.1688287275945828,
             "symbol": "_is_product"
           },
           {
             "loc": "views/seams.py:176",
-            "mass_pct": 0.09125691494990794,
+            "mass_pct": 0.09125877168886413,
             "symbol": "_is_product"
           }
         ],
@@ -1307,88 +1322,88 @@
         "incoming": [
           {
             "file": "mcp_server.py",
-            "mass_pct": 49.99100439024106,
+            "mass_pct": 49.99066619981404,
             "refs": 9.9
           },
           {
             "file": "mcview.py",
-            "mass_pct": 9.323982729321326,
+            "mass_pct": 9.324172437706498,
             "refs": 32.9
           },
           {
             "file": "extraction/config.py",
-            "mass_pct": 4.100146090585004,
+            "mass_pct": 4.1001988995035346,
             "refs": 1.5
           },
           {
             "file": "extraction/core.py",
-            "mass_pct": 3.5683508700437216,
+            "mass_pct": 3.5685070233189466,
             "refs": 3.1
           },
           {
             "file": "graph/index.py",
-            "mass_pct": 3.2631798041150044,
+            "mass_pct": 3.2630957418998094,
             "refs": 1.0
           },
           {
             "file": "extraction/ts.py",
-            "mass_pct": 1.9262261922634374,
+            "mass_pct": 1.926145693078269,
             "refs": 2.2
           },
           {
             "file": "extraction/rs.py",
-            "mass_pct": 1.7027816167618024,
+            "mass_pct": 1.702796514991844,
             "refs": 2.4
           },
           {
             "file": "extraction/bootstrap.py",
-            "mass_pct": 0.8885088532316873,
+            "mass_pct": 0.8886093460897813,
             "refs": 5.8
           }
         ],
         "incoming_ambiguous": 14,
-        "incoming_total": 25,
+        "incoming_total": 24,
         "kind": "module",
-        "mass_pct": 11.411650908984436,
+        "mass_pct": 11.411664227873967,
         "outgoing": [
           {
             "file": "mcp_server.py",
-            "mass_pct": 49.99100439024106,
+            "mass_pct": 49.99066619981404,
             "refs": 48.5
           },
           {
             "file": "extraction/factory.py",
-            "mass_pct": 4.224907388371117,
+            "mass_pct": 4.224694122694686,
             "refs": 1.0
           },
           {
             "file": "extraction/config.py",
-            "mass_pct": 4.100146090585004,
+            "mass_pct": 4.1001988995035346,
             "refs": 6.2
           },
           {
             "file": "extraction/core.py",
-            "mass_pct": 3.5683508700437216,
+            "mass_pct": 3.5685070233189466,
             "refs": 12.8
           },
           {
             "file": "graph/markov.py",
-            "mass_pct": 0.14639689484656954,
+            "mass_pct": 0.14639987347919056,
             "refs": 2.0
           },
           {
             "file": "graph/contracts.py",
-            "mass_pct": 0.0446915709067799,
+            "mass_pct": 0.04469248021410252,
             "refs": 1.6
           },
           {
             "file": "graph/blocks.py",
-            "mass_pct": 0.010364873695758982,
+            "mass_pct": 0.010365084582405069,
             "refs": 0.2
           },
           {
             "file": "graph/paths.py",
-            "mass_pct": 0.0029481609087749134,
+            "mass_pct": 0.0029482208928888385,
             "refs": 0.5
           }
         ],

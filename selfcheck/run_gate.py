@@ -24,7 +24,9 @@ EXCLUDED = "check_external_index.py"
 
 def _runs() -> list[tuple[str, list[str]]]:
     """(label, argv) per run. Python checks keep their historic argv; the Cargo
-    workspace exists since T-RUST-01, so its testcase is always present."""
+    workspace exists since T-RUST-01, so its testcase is always present.
+    `check_python_ratchet.py` (T-RUST-11A) entra por este mismo glob `check_*.py`;
+    su techo vive en `python_ceiling.txt`."""
     checks = sorted(
         p for p in glob.glob(os.path.join(SELFCHECK, "check_*.py"))
         if os.path.basename(p) != EXCLUDED

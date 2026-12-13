@@ -39,6 +39,47 @@ pub(crate) fn wanted(rel: &str, language: &str) -> bool {
     }
 }
 
+/// Orden de archivos de `os.walk` (orden del directorio, sin ordenar):
+/// el orden en que Python inserta los símbolos y, por tanto, el orden de
+/// primera aparición que desempata grupos y pares en `analyze` y las
+/// coincidencias de `--exists`. Es el `walk_order` que el viejo CLI de
+/// T-RUST-07B calculaba inline, ahora junto a la caminata de colección.
+pub(crate) fn walk_order(root: &Path, cfg: &Config) -> BTreeMap<String, usize> {
+    fn rec(dir: &Path, root: &Path, cfg: &Config, out: &mut Vec<String>) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !cfg.ignored_dirs.contains(&name) {
+                    dirs.push(path);
+                }
+            } else {
+                files.push(path);
+            }
+        }
+        for path in files {
+            if let Ok(r) = path.strip_prefix(root) {
+                out.push(r.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        for d in dirs {
+            rec(&d, root, cfg, out);
+        }
+    }
+    let mut seq = Vec::new();
+    rec(root, root, cfg, &mut seq);
+    seq.into_iter()
+        .enumerate()
+        .map(|(i, rel)| (rel, i))
+        .collect()
+}
+
 /// One collected file: its facts plus the hash of their canonical JSON
 /// text (feeds the index-level facts hash; see `Index::facts_hash`).
 pub(crate) type Collected = BTreeMap<String, (FileFacts, String)>;

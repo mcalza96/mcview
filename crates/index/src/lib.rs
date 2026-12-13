@@ -177,14 +177,6 @@ impl Index {
         Index::build(cfg, fingerprint, None)
     }
 
-    /// Open from a config plus facts the caller already holds (an
-    /// embedder that extracts itself, tests). No disk collection;
-    /// per-file hashes are computed from the given facts.
-    pub fn with_facts(cfg: Config, facts: BTreeMap<String, FileFacts>) -> Result<Index, String> {
-        let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, Some(facts))
-    }
-
     fn build(
         cfg: Config,
         config_fingerprint: String,

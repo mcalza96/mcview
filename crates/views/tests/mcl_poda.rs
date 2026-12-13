@@ -1,7 +1,7 @@
 //! T-RUST-05G2: the optional MCL prune (`PodaMcl`, off by default).
 //!
 //! The measured configuration (`UMBRAL_PODA`, `TOP_K_PODA`, mirrored in
-//! `examples/mcl_poda.rs` and the ticket report): same threshold as the
+//! the T-RUST-05G2 report): same threshold as the
 //! unpruned baseline, so the only delta is the top-k cap per column.
 //! Scan that fixed it (fusion graph with main cf084b7, 319 repo nodes,
 //! `_mcl_on` 1.4 / 20 iters, same method both sides): top_k ≤102 differ,

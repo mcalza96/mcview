@@ -46,10 +46,6 @@ pub struct LanguageEntry {
     pub extract: fn(&str) -> Option<FileFacts>,
 }
 
-/// Backward-compatible name for a registry row (the Python-only table this
-/// crate started with called it `LanguageDef`).
-pub type LanguageDef = LanguageEntry;
-
 /// Extensions of the Python row.
 pub const PYTHON_EXTENSIONS: &[&str] = &[".py"];
 

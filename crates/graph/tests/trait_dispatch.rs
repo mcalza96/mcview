@@ -90,12 +90,16 @@ fn nivel(g: &mcview_graph::Graph, id: &str) -> Vec<&'static str> {
 fn despacho_por_trait_no_lo_recorta_el_local_homonimo() {
     // `pasar` (producto, raíz por superficie) llama por el trait y además
     // liga un local `titular`: el sitio `Ejecutor::titular` no es la lectura
-    // de ese local. `titular` existe dos veces (decl en motor.rs, impl en
+    // de ese local. `titular` existe dos veces (decl en decl.rs, impl en
     // efectos.rs): el nombre es ambiguo, así que la arista es débil.
+    // La declaración del trait vive en otro archivo (T-RUST-07F): con la
+    // preferencia por el mismo archivo de `_refer_rust`, un homónimo en el
+    // archivo del llamante se queda con el sitio —espejo exacto del puente
+    // Python— y el despacho solo rescata `impl`s cuando no hay homónimo
+    // local. El candado de este test es el recorte por local, no ese caso.
     let motor = FileFacts {
         symbols: vec![
             sym("pasar", "function", 1, 20),
-            sym("titular", "function", 30, 32),
             sym("secreto", "function", 40, 45),
         ],
         locales: vec![LocaleScope {
@@ -122,10 +126,15 @@ fn despacho_por_trait_no_lo_recorta_el_local_homonimo() {
         symbols: vec![sym("fabrica", "function", 1, 5)],
         ..Default::default()
     };
+    let decl = FileFacts {
+        symbols: vec![sym("titular", "function", 1, 3)],
+        ..Default::default()
+    };
     let mut map = BTreeMap::new();
     map.insert("motor.rs".to_owned(), motor);
     map.insert("efectos.rs".to_owned(), efectos);
     map.insert("fabrica.rs".to_owned(), fabrica);
+    map.insert("decl.rs".to_owned(), decl);
     let g = build(&map, &config());
 
     let impl_titular = "efectos.rs:1:titular";

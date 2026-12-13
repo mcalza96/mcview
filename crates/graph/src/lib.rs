@@ -50,8 +50,9 @@ impl Symbol {
 /// una sola vez; de ahí en adelante el interior trabaja como siempre.
 #[derive(Debug, Clone, Default)]
 struct Facts {
-    /// `(name, kind, line, end)` en orden de walk.
-    symbols: Vec<(String, String, i64, i64)>,
+    /// `(name, kind, line, end, module)` en orden de walk (`module`: la ruta
+    /// calificada del módulo definidor, T-RUST-04Q; `""` si no se conoce).
+    symbols: Vec<(String, String, i64, i64, String)>,
     /// `((line, name), bound)` — nombres ligados en ese scope (propios + heredados).
     locales: Vec<((i64, String), Vec<String>)>,
     /// alias → nombre real.
@@ -70,7 +71,15 @@ impl From<&mcview_facts::FileFacts> for Facts {
             symbols: f
                 .symbols
                 .iter()
-                .map(|s| (s.name.clone(), s.kind.clone(), s.line as i64, s.end as i64))
+                .map(|s| {
+                    (
+                        s.name.clone(),
+                        s.kind.clone(),
+                        s.line as i64,
+                        s.end as i64,
+                        s.module.clone(),
+                    )
+                })
                 .collect(),
             locales: f
                 .locales
@@ -138,6 +147,9 @@ pub struct Graph {
     pub seams: BTreeSet<(String, String)>,
     /// symbol id → nombres ligados en su scope (propios + heredados).
     pub locales: BTreeMap<String, BTreeSet<String>>,
+    /// symbol id → ruta calificada del módulo definidor (solo entradas no
+    /// vacías; espejo de `_rs_symmod` en `extraction/rs.py`, T-RUST-04Q/07F).
+    pub symmod: BTreeMap<String, String>,
 }
 
 impl Graph {
@@ -274,6 +286,304 @@ impl Graph {
     }
 }
 
+/// Contexto de resolución Rust (T-RUST-07F): espejo de `_package_maps` +
+/// `_rs_crate_ok_memo` en `extraction/rs.py`. Los mapas salen de los
+/// `Cargo.toml` declarados bajo `<root>/crates/` (o de `<root>` mismo si la
+/// raíz ES el directorio `crates`); sin árbol `crates/` no limits nada
+/// (fixture) y todo pasa (fail-open), igual que en Python.
+#[derive(Debug, Clone, Default)]
+struct RsCtx {
+    /// crate_dir → nombre de paquete (`[package] name` o el directorio).
+    pkgs: BTreeMap<String, String>,
+    /// crate_dir → nombres de paquete declarados en `[dependencies]`.
+    deps: BTreeMap<String, BTreeSet<String>>,
+    has_crates_dir: bool,
+    root_is_crates: bool,
+}
+
+impl RsCtx {
+    fn load(root: &std::path::Path) -> Self {
+        let crates_dir = root.join("crates");
+        let root_is_crates = root
+            .file_name()
+            .map(|n| n == "crates")
+            .unwrap_or(false);
+        let has_crates_dir = crates_dir.is_dir();
+        let base = if has_crates_dir {
+            Some(crates_dir)
+        } else if root_is_crates {
+            Some(root.to_path_buf())
+        } else {
+            None
+        };
+        let mut ctx = RsCtx {
+            has_crates_dir,
+            root_is_crates,
+            ..Default::default()
+        };
+        let Some(base) = base else { return ctx };
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&base) {
+            for e in rd.flatten() {
+                dirs.push(e.path());
+            }
+        }
+        dirs.sort();
+        for d in dirs {
+            let Some(dir_name) = d.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let toml = d.join("Cargo.toml");
+            if !toml.is_file() {
+                continue;
+            }
+            let Ok(txt) = std::fs::read_to_string(&toml) else {
+                continue;
+            };
+            ctx.pkgs.insert(
+                dir_name.to_string(),
+                cargo_section_value(&txt, "package", "name")
+                    .unwrap_or_else(|| dir_name.to_string()),
+            );
+            ctx.deps
+                .insert(dir_name.to_string(), cargo_dep_names(&txt));
+        }
+        ctx
+    }
+
+    /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
+    /// fuera del layout.
+    fn crate_dir(&self, rel: &str) -> Option<String> {
+        if let Some(rest) = rel.strip_prefix("crates/") {
+            if !self.has_crates_dir {
+                return None;
+            }
+            return Some(rest.split('/').next().unwrap_or("").to_string());
+        }
+        if self.root_is_crates {
+            return Some(rel.split('/').next().unwrap_or("").to_string());
+        }
+        None
+    }
+
+    /// Espejo de `_rs_crate_ok_memo`: verdadero salvo que el destino viva en
+    /// un crate que el llamante nunca declaró. Mismo crate siempre pasa; sin
+    /// info de crates (fixture) pasa todo.
+    fn crate_ok(&self, rel: &str, target_rel: &str) -> bool {
+        let (Some(a), Some(b)) = (self.crate_dir(rel), self.crate_dir(target_rel)) else {
+            return true;
+        };
+        if a == b {
+            return true;
+        }
+        let pkg_b = self.pkgs.get(&b).unwrap_or(&b);
+        self.deps
+            .get(&a)
+            .map(|d| d.contains(pkg_b.as_str()))
+            .unwrap_or(false)
+    }
+}
+
+/// `name = "..."` bajo una cabecera exacta `[section]` (línea a línea, sin
+/// parser TOML). Espejo de `_cargo_section_value`.
+fn cargo_section_value(txt: &str, section: &str, key: &str) -> Option<String> {
+    let header = format!("[{section}]");
+    let mut in_sec = false;
+    for ln in txt.lines() {
+        let s = ln.trim();
+        if s.starts_with('[') {
+            in_sec = s == header;
+            continue;
+        }
+        if !in_sec {
+            continue;
+        }
+        let Some(rest) = s.strip_prefix(key) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim();
+        let Some(q) = rest.strip_prefix('"') else { continue };
+        let Some(end) = q.find('"') else { continue };
+        if !q[end + 1..].trim().is_empty() || end == 0 {
+            continue;
+        }
+        return Some(q[..end].to_string());
+    }
+    None
+}
+
+/// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
+/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Nombres que un archivo Rust trae a scope con `use` + si tiene glob.
+/// Espejo sin regex de `_parse_use_names` (`extraction/rs.py`): sentencias
+/// `use` al inicio de línea (`pub use` incluido, cuerpo hasta `;`, puede
+/// abarcar líneas); por sentencia cuentan el alias y el nombre original de
+/// cada `as`, y el último segmento de cada parte separada por comas fuera
+/// de las cláusulas `as` (salvo `self`/`super`/`crate`); un `*` solo levanta
+/// el flag de glob.
+fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut glob = false;
+    for stmt in use_statements(src) {
+        if stmt.contains('*') {
+            glob = true;
+        }
+        // Palabras con rango: para hallar cláusulas `orig as alias`.
+        let bytes = stmt.as_bytes();
+        let mut words: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if is_word_byte(bytes[i]) {
+                let start = i;
+                while i < bytes.len() && is_word_byte(bytes[i]) {
+                    i += 1;
+                }
+                words.push((start, i));
+            } else {
+                i += 1;
+            }
+        }
+        let mut cleaned: Vec<u8> = stmt.bytes().collect();
+        for w in words.windows(3) {
+            let (mid_s, mid_e) = w[1];
+            if &stmt[mid_s..mid_e] == "as" {
+                names.insert(stmt[w[0].0..w[0].1].to_string());
+                names.insert(stmt[w[2].0..w[2].1].to_string());
+                for b in &mut cleaned[w[0].0..w[2].1] {
+                    *b = b' ';
+                }
+            }
+        }
+        let cleaned = String::from_utf8_lossy(&cleaned).replace(['{', '}'], " ");
+        for part in cleaned.split(',') {
+            let segs: Vec<&str> = part.split("::").map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            if let Some(last) = segs.last() {
+                if is_ident(last) && !matches!(*last, "self" | "super" | "crate") {
+                    names.insert(last.to_string());
+                }
+            }
+        }
+    }
+    (names, glob)
+}
+
+/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
+/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
+fn use_statements(src: &str) -> Vec<String> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // inicio de línea
+        let mut j = i;
+        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+            j += 1;
+        }
+        let rest = &src[j..];
+        let after_pub = if let Some(r) = rest.strip_prefix("pub") {
+            // `pub` solo si sigue '(' o espacio (no `publish::`)
+            let first = r.as_bytes().first().copied();
+            if first == Some(b'(') {
+                match r.find(')') {
+                    Some(close) => {
+                        let after = &r[close + 1..];
+                        if after.starts_with(|c: char| c.is_whitespace()) {
+                            Some(after.trim_start())
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                }
+            } else if first.map(|b| b.is_ascii_whitespace()).unwrap_or(false) {
+                Some(r.trim_start())
+            } else {
+                None
+            }
+        } else {
+            Some(rest)
+        };
+        if let Some(r) = after_pub {
+            if let Some(after_use) = r.strip_prefix("use") {
+                if after_use
+                    .as_bytes()
+                    .first()
+                    .map(|b| b.is_ascii_whitespace())
+                    .unwrap_or(false)
+                {
+                    let body_start = src.len() - after_use.len();
+                    if let Some(semi) = src[body_start..].find(';') {
+                        out.push(src[body_start..body_start + semi].to_string());
+                        i = body_start + semi + 1;
+                        // saltar hasta el inicio de la próxima línea
+                        while i < bytes.len() && bytes[i] != b'\n' {
+                            i += 1;
+                        }
+                        if i < bytes.len() {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        // avanzar a la próxima línea
+        while i < bytes.len() && bytes[i] != b'\n' {
+            i += 1;
+        }
+        if i < bytes.len() {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut in_dep = false;
+    for ln in txt.lines() {
+        let s = ln.trim();
+        if s.starts_with('[') {
+            in_dep = s == "[dependencies]";
+            continue;
+        }
+        if !in_dep {
+            continue;
+        }
+        let name_len = s
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .map(|c| c.len_utf8())
+            .sum::<usize>();
+        if name_len == 0 {
+            continue;
+        }
+        if s[name_len..].trim_start().starts_with('=') {
+            out.insert(s[..name_len].to_string());
+        }
+    }
+    out
+}
+
 /// Construye el grafo desde hechos por archivo + config. Espejo de
 /// `Project._build` (sin la parte de lectura de archivos: eso es extracción)
 /// seguido de `_seed_from_surfaces`, igual que `__init__` en Python.
@@ -292,7 +602,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
-        for (name, kind, line, end) in &facts.symbols {
+        for (name, kind, line, end, module) in &facts.symbols {
             let s = Symbol {
                 name: name.clone(),
                 kind: kind.clone(),
@@ -301,6 +611,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 end: *end,
             };
             let id = s.id();
+            if !module.is_empty() {
+                g.symmod.insert(id.clone(), module.clone());
+            }
             g.symbols.insert(id.clone(), s);
             g.by_file.entry(rel.clone()).or_default().push(id.clone());
             g.by_name.entry(name.clone()).or_default().push(id);
@@ -328,9 +641,16 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         lst.sort_by_key(|sid| spans[sid]);
     }
 
-    // Paso 2 — resolución cross-file y razones de raíz.
+    // Paso 2 — resolución cross-file y razones de raíz. En proyectos Rust
+    // la resolución lleva el contexto de crates (T-RUST-07F, espejo de
+    // `rs.py`); en los demás, `None` y la resolución genérica de siempre.
+    let rs_ctx = if cfg.language == "rust" {
+        Some(RsCtx::load(&cfg.root))
+    } else {
+        None
+    };
     for (rel, facts) in facts_by_file {
-        resolve(&mut g, rel, facts, cfg, &alias_by_file);
+        resolve(&mut g, rel, facts, cfg, &alias_by_file, rs_ctx.as_ref());
     }
     seed_from_surfaces(&mut g, cfg);
     g
@@ -342,6 +662,7 @@ fn resolve(
     facts: &Facts,
     cfg: &Config,
     alias_by_file: &BTreeMap<String, BTreeMap<String, String>>,
+    rs_ctx: Option<&RsCtx>,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -364,7 +685,7 @@ fn resolve(
         .map(|((line, name), _)| (*line, name.clone()))
         .collect();
     let mut efectivas: Vec<((i64, String), Vec<String>)> = facts.decorators.clone();
-    for (name, _kind, line, _end) in &facts.symbols {
+    for (name, _kind, line, _end, _module) in &facts.symbols {
         if conocidas.insert((*line, name.clone())) {
             efectivas.push(((*line, name.clone()), Vec::new()));
         }
@@ -405,8 +726,54 @@ fn resolve(
     }
 
     let alias = alias_by_file.get(rel);
+    // Nombres que el archivo trae a scope (T-RUST-07F): espejo de
+    // `_parse_use_names` en `rs.py`. La fuente primaria es el archivo en
+    // disco bajo `cfg.root` (el mismo que lee el puente Python), porque el
+    // contrato no trae ni los `use` ni el flag de glob; sin archivo legible
+    // (fixtures en memoria) se degrada a lo derivable de los hechos: alias
+    // del archivo más, de cada sitio con ruta resuelta, su nombre y el
+    // último segmento de la ruta (fail-open, sin glob).
+    let (rs_uses, rs_glob): (BTreeSet<String>, bool) = if rs_ctx.is_some() {
+        match std::fs::read_to_string(cfg.root.join(rel)) {
+            Ok(src) => parse_use_names(&src),
+            Err(_) => {
+                let mut uses: BTreeSet<String> = BTreeSet::new();
+                if let Some(a) = alias {
+                    for (k, v) in a {
+                        uses.insert(k.clone());
+                        uses.insert(v.clone());
+                    }
+                }
+                for (_line, name, _fuerza, _lexico, path) in &facts.ref_sites {
+                    if !path.is_empty() {
+                        uses.insert(name.clone());
+                        if let Some(last) = path.rsplit("::").next() {
+                            if !last.is_empty() {
+                                uses.insert(last.to_string());
+                            }
+                        }
+                    }
+                }
+                (uses, false)
+            }
+        }
+    } else {
+        (BTreeSet::new(), false)
+    };
     for (line, name, fuerza, lexico, path) in &facts.ref_sites {
-        refer(g, rel, *line, name, *fuerza, *lexico, path, alias);
+        refer(
+            g,
+            rel,
+            *line,
+            name,
+            *fuerza,
+            *lexico,
+            path,
+            alias,
+            rs_ctx,
+            &rs_uses,
+            rs_glob,
+        );
     }
 }
 
@@ -435,6 +802,138 @@ fn despacho_calificado(path: &str, name: &str) -> bool {
     }
 }
 
+/// Resolución Rust acotada por crate (T-RUST-07F): espejo de
+/// `extraction/rs.py:_refer_rust`. Un nombre sin calificar resuelve primero
+/// al mismo archivo, luego a lo que la ruta calificada o los `use`s del
+/// archivo nombran; nunca a un crate que el `Cargo.toml` del llamante no
+/// declara (ni como evidencia débil); lo que queda ambiguo cuenta como
+/// evidencia débil, nunca arista firme. La única divergencia deliberada,
+/// heredada del 04Q4, es el recorte por local: el despacho por trait/tipo
+/// (`despacho_calificado`) tampoco lo sufre.
+#[allow(clippy::too_many_arguments)]
+fn refer_rust(
+    g: &mut Graph,
+    rel: &str,
+    line: i64,
+    name: &str,
+    fuerza: f64,
+    lexico: bool,
+    path: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    ctx: &RsCtx,
+    uses: &BTreeSet<String>,
+    has_glob: bool,
+) {
+    let mut targets: Option<&Vec<String>> = g.by_name.get(name);
+    let mut key = name.to_string();
+    if targets.is_none() {
+        if let Some(real) = alias.and_then(|a| a.get(name)) {
+            key = real.clone();
+            targets = g.by_name.get(real);
+        }
+    }
+    let targets = match targets {
+        Some(t) if !t.is_empty() => t.clone(),
+        _ => return,
+    };
+
+    // Ruta calificada: los candidatos se angostan a los símbolos que la
+    // ruta nombra (módulo + nombre); un solo acierto es el referente.
+    let mut qhits: Vec<String> = Vec::new();
+    let mut qname = name.to_string();
+    if !path.is_empty() {
+        let parts: Vec<&str> = path.split("::").collect();
+        qname = parts[parts.len() - 1].to_string();
+        let qmods = parts[..parts.len() - 1].join("::");
+        for t in &targets {
+            let mod_of = g.symmod.get(t).map(|s| s.as_str()).unwrap_or("");
+            if mod_of == qmods.as_str() && g.symbols[t].name == qname {
+                qhits.push(t.clone());
+            }
+        }
+    }
+
+    let source = g.owner(rel, line);
+    // Una ruta por módulo absoluta (`super::`/`self::`/`crate::`, ya
+    // resuelta) no la sombrea ningún local; el despacho por trait/tipo
+    // tampoco (04Q4). El nombre pelado o vía `use` sí paga el chequeo.
+    let module_absolute = !qhits.is_empty() && qname == name && path.contains("::");
+    if !module_absolute && !despacho_calificado(path, name) {
+        if lexico {
+            if let Some(src) = &source {
+                if let Some(bound) = g.locales.get(src) {
+                    if bound.contains(name) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    let pool: &Vec<String> = if qhits.is_empty() { &targets } else { &qhits };
+    let allowed: Vec<String> = pool
+        .iter()
+        .filter(|t| ctx.crate_ok(rel, &g.symbols[*t].file))
+        .cloned()
+        .collect();
+    if allowed.is_empty() {
+        return; // un crate que el llamante nunca declaró
+    }
+    let same: Vec<String> = allowed
+        .iter()
+        .filter(|t| g.symbols[*t].file == rel)
+        .cloned()
+        .collect();
+    let (chosen, weak_only): (Vec<String>, bool) = if !same.is_empty() {
+        (same, false)
+    } else if qhits.len() == 1 {
+        (qhits.clone(), false)
+    } else if uses.contains(&key) || has_glob {
+        (allowed, false)
+    } else {
+        (allowed, true)
+    };
+    let unambiguous = chosen.len() == 1 && !weak_only;
+    let cuota = fuerza / chosen.len() as f64;
+    match &source {
+        Some(src) => {
+            g.edges
+                .entry(src.clone())
+                .or_default()
+                .extend(chosen.iter().cloned());
+            for t in &chosen {
+                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
+            }
+            let metodo_nativo = !lexico && is_builtin_method(name);
+            if unambiguous && !metodo_nativo {
+                g.strong_edges
+                    .entry(src.clone())
+                    .or_default()
+                    .extend(chosen.iter().cloned());
+                g.call_order
+                    .entry(src.clone())
+                    .or_default()
+                    .push((line, chosen[0].clone()));
+            }
+        }
+        None => {
+            g.module_refs
+                .entry(rel.to_string())
+                .or_default()
+                .extend(chosen.iter().cloned());
+            for t in &chosen {
+                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if unambiguous {
+                g.strong_module_refs
+                    .entry(rel.to_string())
+                    .or_default()
+                    .extend(chosen.iter().cloned());
+            }
+        }
+    }
+}
+
 fn refer(
     g: &mut Graph,
     rel: &str,
@@ -444,7 +943,14 @@ fn refer(
     lexico: bool,
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
+    rs_ctx: Option<&RsCtx>,
+    rs_uses: &BTreeSet<String>,
+    rs_glob: bool,
 ) {
+    if let Some(ctx) = rs_ctx {
+        refer_rust(g, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob);
+        return;
+    }
     let mut targets: Option<&Vec<String>> = g.by_name.get(name);
     if targets.is_none() {
         // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
@@ -886,5 +1392,69 @@ mod tests {
         cfg.language = "python".to_string();
         let g = build(&map, &cfg);
         assert!(g.roots.is_empty(), "en Python la regla test no existe");
+    }
+
+    #[test]
+    fn crate_no_declarado_no_crea_arista_rust() {
+        // Candado T-RUST-07F: una referencia a un símbolo de un crate NO
+        // declarado en el `[dependencies]` del llamante no crea arista —
+        // ni débil (`_rs_crate_ok` en `rs.py`). Al declararlo, la arista
+        // aparece y es débil (nombre pelado sin `use` ni ruta: ambiguo).
+        let root = std::env::temp_dir().join(format!(
+            "mcview-graph-07f-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        for (dir, name) in [("aa", "aa"), ("bb", "bb")] {
+            let d = root.join("crates").join(dir);
+            std::fs::create_dir_all(&d).expect("tempdir crates");
+            std::fs::write(
+                d.join("Cargo.toml"),
+                format!("[package]\nname = \"{name}\"\n"),
+            )
+            .expect("Cargo.toml fixture");
+        }
+        let fa = facts(
+            &[("caller", "function", 1, 10)],
+            &[(2, "target_bb", 1.0, true)],
+        );
+        let fb = facts(&[("target_bb", "function", 1, 5)], &[]);
+        let mut map = BTreeMap::new();
+        map.insert("crates/aa/src/lib.rs".to_string(), fa);
+        map.insert("crates/bb/src/lib.rs".to_string(), fb);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root = root.clone();
+        let caller = "crates/aa/src/lib.rs:1:caller";
+        let target = "crates/bb/src/lib.rs:1:target_bb";
+
+        let g = build(&map, &cfg);
+        assert!(
+            !g.edges
+                .get(caller)
+                .map(|e| e.contains(target))
+                .unwrap_or(false),
+            "crate no declarado: sin arista ni débil"
+        );
+        assert!(!g.weights.contains_key(&(caller.to_string(), target.to_string())));
+
+        std::fs::write(
+            root.join("crates/aa/Cargo.toml"),
+            "[package]\nname = \"aa\"\n\n[dependencies]\nbb = \"1\"\n",
+        )
+        .expect("re-declarar dependencia");
+        let g = build(&map, &cfg);
+        assert!(
+            g.edges.get(caller).map(|e| e.contains(target)).unwrap_or(false),
+            "crate declarado: la arista existe"
+        );
+        assert!(
+            !g.strong_edges
+                .get(caller)
+                .map(|e| e.contains(target))
+                .unwrap_or(false),
+            "pero débil: nombre pelado sin ruta ni use que lo desambigüe"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

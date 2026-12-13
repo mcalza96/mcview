@@ -198,6 +198,13 @@ fn parse_args() -> Args {
             "--mcp" => a.mcp = true,
             "--no-duplicates" => a.no_duplicates = true,
             "--exists" => a.exists = Some(next_value("--exists")),
+            "--status" => a.status = Some(next_value("--status")),
+            "--limit" => {
+                let v = next_value("--limit");
+                a.limit = v
+                    .parse::<i64>()
+                    .unwrap_or_else(|_| usage_error("--limit needs an integer"));
+            }
             "--flow" => a.flow = true,
             "--html" => a.html = true,
             "--init" => a.init = true,
@@ -2684,53 +2691,58 @@ fn main() {
         return;
     }
 
+    // `--status`: espejo de la rama homónima de `mcview.py` — lista un
+    // nivel (`--status DEAD_CANDIDATE [--limit N] [--json]`), ordenada por
+    // archivo; quien está probado en runtime sale `ALIVE_PROVEN`.
     if let Some(status) = &args.status {
-        let mut chosen: Vec<String> = census
+        let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+            vgraph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+        let mut chosen: Vec<&String> = census
             .levels
             .get(status)
-            .map(|s| s.iter().cloned().collect())
+            .map(|ids| ids.iter().collect())
             .unwrap_or_default();
-        // Python ordena por archivo sobre el conjunto (orden de set
-        // dentro del mismo archivo: hash-dependiente); aquí el
-        // desempate es por id, determinista (delta declarado).
         chosen.sort_by(|a, b| {
-            let fa = vgraph.symbol(a).map(|s| s.file.as_str()).unwrap_or("");
-            let fb = vgraph.symbol(b).map(|s| s.file.as_str()).unwrap_or("");
+            let (fa, fb) = (
+                by_id.get(a.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
+                by_id.get(b.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
+            );
             fa.cmp(fb).then_with(|| a.cmp(b))
         });
-        let take = py_slice_len(chosen.len(), args.limit);
+        let limit = usize::try_from(args.limit.max(0)).unwrap_or(usize::MAX);
         if args.json {
-            let mut rows = Vec::new();
-            for sid in chosen.iter().take(take) {
-                if let Some(s) = vgraph.symbol(sid) {
-                    rows.push(serde_json::json!({
-                        "name": s.name,
-                        "kind": s.kind,
-                        "loc": s.loc(),
-                        "status": if proven.contains(sid) { "ALIVE_PROVEN".to_owned() } else { status.clone() },
-                    }));
-                }
-            }
+            let rows: Vec<serde_json::Value> = chosen
+                .iter()
+                .take(limit)
+                .filter_map(|sid| {
+                    by_id.get(sid.as_str()).map(|s| {
+                        serde_json::json!({
+                            "name": s.name,
+                            "kind": s.kind,
+                            "loc": s.loc(),
+                            "status": if proven.contains(*sid) {
+                                "ALIVE_PROVEN"
+                            } else {
+                                status.as_str()
+                            },
+                        })
+                    })
+                })
+                .collect();
             println!("{}", serde_json::to_string_pretty(&rows).unwrap());
-            return;
-        }
-        println!("{status} — {}", glosa(status));
-        println!("  {} symbols\n", chosen.len());
-        for sid in chosen.iter().take(take) {
-            if let Some(s) = vgraph.symbol(sid) {
-                let mark = if proven.contains(sid) { "  [EXECUTED]" } else { "" };
-                println!("  {:8} {:34} {}{mark}", s.kind, s.name, s.loc());
+        } else {
+            println!("{status} — {}", glosa(status));
+            println!("  {} symbols\n", chosen.len());
+            for sid in chosen.iter().take(limit) {
+                if let Some(s) = by_id.get(sid.as_str()) {
+                    let mark = if proven.contains(*sid) { "  [EXECUTED]" } else { "" };
+                    println!("  {:8} {:34} {}{}", s.kind, s.name, s.loc(), mark);
+                }
             }
         }
         return;
     }
 
-    let dup_report: Option<mcview_views::duplicates::DuplicatesReport> =
-        if args.no_duplicates {
-            None
-        } else {
-            Some(index.duplicates().clone())
-        };
     print_summary(
         &pcfg.name,
         census.symbols,

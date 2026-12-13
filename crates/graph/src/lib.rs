@@ -12,6 +12,8 @@ pub mod blocks;
 pub mod contracts;
 pub mod markov;
 pub mod paths;
+pub mod runtime;
+pub mod weave;
 mod builtin_methods;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};

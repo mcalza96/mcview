@@ -114,7 +114,11 @@ fn summary_json_shape_on_fixture() {
     let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
     assert_eq!(v["project"], "mini");
     assert_eq!(v["symbols"], 2, "main, helper");
-    assert_eq!(v["duplicates"], serde_json::Value::Null, "sin REDUNDANCY: null");
+    assert_eq!(
+        v["duplicates"],
+        serde_json::json!({"type12_grupos": 0, "type3_pares": 0}),
+        "REDUNDANCY calculada: sin gemelos en este fixture"
+    );
     for k in [
         "ALIVE_PRODUCT",
         "ALIVE_PRODUCT_WEAK",
@@ -124,6 +128,193 @@ fn summary_json_shape_on_fixture() {
     ] {
         assert!(v["levels"][k].is_object(), "nivel {k} presente");
     }
+}
+
+fn write_file(dir: &std::path::Path, rel: &str, text: &str) {
+    let path = dir.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+const TWIN_A: &str = "def first():\n    x = compute(1)\n    y = compute(2)\n    total = x + y\n    return total\n";
+const TWIN_B: &str = "def second():\n    a = compute(9)\n    b = compute(8)\n    s = a + b\n    return s\n";
+
+#[test]
+fn summary_counts_identical_twins_and_no_duplicates_nulls() {
+    let dir = fixture("twins");
+    write_toml(&dir);
+    write_file(&dir, "app/a.py", TWIN_A);
+    write_file(&dir, "app/b.py", TWIN_B);
+    let (code, out, _err) = run(&dir, &["--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["duplicates"]["type12_grupos"], 1, "un grupo idéntico: {out}");
+    assert_eq!(v["duplicates"]["type3_pares"], 0, "sin pares type3: {out}");
+    let (code, out, _err) = run(&dir, &[]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("REDUNDANCY (2 fingerprints: functions with ≥4 statements"),
+        "encabezado REDUNDANCY con el mínimo del config, fue: {out}"
+    );
+    assert!(out.contains("Type-1/2 (identical skeleton): 1 groups"), "fue: {out}");
+    let (code, out, _err) = run(&dir, &["--json", "--no-duplicates"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["duplicates"], serde_json::Value::Null, "--no-duplicates anula");
+    let (code, out, _err) = run(&dir, &["--no-duplicates"]);
+    assert_eq!(code, 0);
+    assert!(!out.contains("REDUNDANCY"), "sin sección con --no-duplicates, fue: {out}");
+}
+
+#[test]
+fn summary_counts_nested_blocks() {
+    let dir = fixture("blocks");
+    write_toml(&dir);
+    let blk = |name: &str| {
+        format!(
+            "def {name}(flag):\n    if flag:\n        x = compute(1)\n        y = compute(2)\n        return x + y\n    return 0\n"
+        )
+    };
+    write_file(&dir, "app/a.py", &blk("alpha"));
+    write_file(&dir, "app/b.py", &blk("beta"));
+    let (code, out, _err) = run(&dir, &[]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("2 nested blocks with ≥3"),
+        "los bloques if gemelos cuentan, fue: {out}"
+    );
+    assert!(out.contains("alpha/if"), "nombra el bloque, fue: {out}");
+}
+
+#[test]
+fn orient_twins_by_default_and_not_with_no_twins() {
+    let dir = fixture("orienttwins");
+    write_toml(&dir);
+    write_file(&dir, "app/a.py", TWIN_A);
+    write_file(&dir, "app/b.py", TWIN_B);
+    let (code, out, _err) = run(&dir, &["--orient", "App"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("── ALREADY EXISTS ──"), "default trae gemelos, fue: {out}");
+    assert!(out.contains("first"), "nombra el gemelo, fue: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--no-twins"]);
+    assert_eq!(code, 0);
+    assert!(!out.contains("ALREADY EXISTS"), "--no-twins los omite, fue: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["duplicates"].as_array().map(|a| a.len()), Some(1), "json: {out}");
+    assert_eq!(v["duplicates"][0]["kind"], "identical");
+}
+
+const EXISTS_CANDIDATE: &str =
+    "def helper():\n    a = compute(1)\n    b = compute(2)\n    c = a + b\n    return c\n";
+const EXISTS_DUP: &str =
+    "def helper():\n    x = compute(9)\n    y = compute(8)\n    z = x + y\n    return z\n";
+
+#[test]
+fn exists_reports_shape_and_name_matches() {
+    let dir = fixture("exists");
+    write_toml(&dir);
+    write_file(&dir, "app/dup.py", EXISTS_DUP);
+    write_file(&dir, "app/candidate.py", EXISTS_CANDIDATE);
+    let (code, out, _err) = run(&dir, &["--exists", "app/candidate.py"]);
+    assert_eq!(code, 0);
+    // El orden entre archivos sigue el del directorio (os.walk): se
+    // afirman las tres líneas literales, no su orden entre archivos.
+    assert!(
+        out.contains("  ⚠ helper: identical shape (jaccard 1.0) to app/dup.py:1\n"),
+        "forma idéntica literal, fue: {out:?}"
+    );
+    assert!(
+        out.contains("  · helper: there is already a function with that name in app/dup.py:1\n"),
+        "nombre en dup.py, fue: {out:?}"
+    );
+    assert!(
+        out.contains("  · helper: there is already a function with that name in app/main.py:4\n"),
+        "nombre en main.py, fue: {out:?}"
+    );
+    let (code, out, _err) = run(&dir, &["--exists", "app/candidate.py", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["new"], 1);
+    assert_eq!(v["by_shape"][0]["jaccard"], 1.0);
+    assert_eq!(v["by_shape"][0]["kind"], "identical");
+    let wheres: Vec<&str> = v["by_name"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["already_in"].as_str().unwrap())
+        .collect();
+    assert!(wheres.contains(&"app/dup.py:1"), "nombres: {wheres:?}");
+}
+
+#[test]
+fn exists_missing_file_exits_1_with_errno_2() {
+    let dir = fixture("existsmissing");
+    write_toml(&dir);
+    let (code, _out, err) = run(&dir, &["--exists", "no-existe.py"]);
+    assert_eq!(code, 1, "mismo código que el traceback de CPython");
+    assert!(err.contains("(os error 2)"), "errno 2 visible, fue: {err:?}");
+}
+
+#[test]
+fn exists_stdin_novel_function_says_nothing_similar() {
+    let dir = fixture("existsstdin");
+    write_toml(&dir);
+    let mut child = Command::new(bin())
+        .args(["--exists", "-"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("mcview binary runs");
+    use std::io::Write;
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"def brand_new_function_xyz():\n    return 42\n")
+        .unwrap();
+    let out = child.wait_with_output().expect("mcview binary runs");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "  nothing similar among the 1 symbols analyzed\n"
+    );
+}
+
+#[test]
+fn flow_mermaid_and_html_over_fixture() {
+    let dir = fixture("flowfix");
+    write_toml(&dir);
+    write_file(
+        &dir,
+        "app/work.py",
+        "def work():\n    helper()\n\ndef helper():\n    return 1\n",
+    );
+    write_file(&dir, "start.py", "def start():\n    work()\n");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--flow"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("── HOW YOU GET IN ──"), "flow de texto, fue: {out}");
+    assert!(out.contains("work"), "la puerta es work, fue: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--flow", "--mermaid", "map"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("flowchart TB"), "mermaid de mapa, fue: {out}");
+    assert!(out.contains("subgraph OBJ[\"App\"]"), "el target es App, fue: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--flow", "--mermaid"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("flowchart LR"), "mermaid de secuencia, fue: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--flow", "--html"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("<!doctype html>"), "página completa, fue: {out:.80}");
+    assert!(out.contains("<h2>Temperatura</h2>"), "sección de temperatura");
+    assert!(out.contains("<h2>El route</h2>"), "sección de ruta");
+    let (code, out, _err) = run(&dir, &["--orient", "App", "--flow", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["flow"]["target"], "App");
+    assert_eq!(v["flow"]["gates_total"], 1, "una puerta: {out}");
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub mod config;
 pub mod consumption;
 pub mod diff;
 pub mod duplicates;
+pub mod exists;
 pub mod figure;
 pub mod flow;
 pub mod graph;
@@ -54,8 +55,12 @@ pub use diff::{
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
-    analyze, blake2b, blake2b_hex, ngrams, DuplicatesReport, SkeletonBlock, SkeletonEntry,
-    Type12Group, Type3Pair, N_GRAMA,
+    analyze, blake2b, blake2b_hex, ngrams, statement_count, DuplicatesReport, SkeletonBlock,
+    SkeletonEntry, Type12Group, Type3Pair, N_GRAMA,
+};
+pub use exists::{
+    jaccard as exists_jaccard, query as exists_query, signature_of, ExistsResult, IndexEntry,
+    NameMatch, ShapeMatch, DEFAULT_THRESHOLD, SIGNATURE_K,
 };
 pub use figure::{escape as figure_escape, node_title, open_svg, TITLE_MAX};
 // `flow::trace`/`flow::mermaid` quedan accesibles por módulo:
@@ -91,6 +96,7 @@ pub use seams::{
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
 };
+pub use services::{from_files as services_from_files, reach as services_reach, shared as services_shared};
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.
 pub use sequence::{
     collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all, report,
@@ -98,7 +104,6 @@ pub use sequence::{
     ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
     TOPE_POR_NIVEL,
 };
-pub use services::{from_files, reach as services_reach, shared as services_shared};
 pub use tokens::{css_vars, DARK, LIGHT, STATUS, TONES};
 pub use views::CsrMatrix;
 pub use walkthrough::{

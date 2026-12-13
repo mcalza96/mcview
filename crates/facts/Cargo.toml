@@ -6,7 +6,7 @@ description = "Contract types (per-file facts) and mcview.toml reader for the Ru
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
-toml = "1.1"
+toml = { version = "1.1", features = ["preserve_order"] }
 
 # Golden tests parse/serialize JSON; the contract itself only derives serde.
 [dev-dependencies]

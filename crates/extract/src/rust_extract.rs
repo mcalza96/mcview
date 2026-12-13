@@ -61,7 +61,7 @@
 //! panic, never `None` — like the Python row.
 
 use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
@@ -279,32 +279,31 @@ fn constructed_segments(node: Node, src: &str) -> Option<Vec<String>> {
     }
 }
 
+/// Parent from the precomputed map (T-RUST-04Q2R): `Node::parent`'s binding
+/// rescans sibling lists from the root on every call, so answering the
+/// per-identifier questions below by climbing with it cost one root-to-node
+/// scan per ancestor per identifier — quadratic in the enclosing block.
+fn parent_in<'a>(node: Node<'a>, parents: &HashMap<usize, Node<'a>>) -> Option<Node<'a>> {
+    parents.get(&node.id()).copied()
+}
+
 /// Whether `node` sits under a construct whose identifiers are never value
 /// uses (T-RUST-04Q2 T0): `use` items (their sites come from `use_bindings`
 /// alone — counting the path identifiers again would double them),
 /// attributes (decorators, never references), macro token trees (T1 owns
 /// them: the grammar leaves them opaque, so the text scanner below counts
 /// each identifier once), and visibility modifiers (`pub(in a::b)` names a
-/// module, never a symbol).
-fn under_non_use(node: Node) -> bool {
-    let mut cur = node;
-    while let Some(p) = cur.parent() {
-        match p.kind() {
-            "use_declaration" | "attribute_item" | "token_tree" | "visibility_modifier" => {
-                return true;
-            }
-            _ => {}
-        }
-        cur = p;
-    }
-    false
+/// module, never a symbol). Answered from the precomputed `non_use` set
+/// (T-RUST-04Q2R): node ids with a strict ancestor of one of those kinds.
+fn under_non_use(node: Node, non_use: &HashSet<usize>) -> bool {
+    non_use.contains(&node.id())
 }
 
 /// Climb from an `identifier` through enclosing path nodes to the outermost
 /// one (`a::b::C` judges once, at the top): inner segments are modules or
 /// prefixes, never their own site.
-fn outermost_path(mut node: Node) -> Node {
-    while let Some(p) = node.parent() {
+fn outermost_path<'a>(mut node: Node<'a>, parents: &HashMap<usize, Node<'a>>) -> Node<'a> {
+    while let Some(p) = parent_in(node, parents) {
         if matches!(p.kind(), "scoped_identifier" | "scoped_type_identifier") {
             node = p;
         } else {
@@ -319,7 +318,10 @@ fn outermost_path(mut node: Node) -> Node {
 /// (call arguments, array elements, block statements, operands…): a use.
 /// Only the excluding roles are named; everything else falls open.
 fn role_field(parent: Node, child: Node) -> Option<&'static str> {
-    for (i, c) in children_of(parent).into_iter().enumerate() {
+    for i in 0..parent.child_count() {
+        let Some(c) = parent.child(i) else {
+            continue;
+        };
         if c != child {
             continue;
         }
@@ -347,12 +349,17 @@ fn role_field(parent: Node, child: Node) -> Option<&'static str> {
 /// impl `trait` headers, `use` aliases, and path prefixes). A bare
 /// identifier yields no segments (the consumer falls back to the bare
 /// name); a path yields its written segments for the usual resolution.
-fn expr_use_site(node: Node, src: &str) -> Option<(String, Option<Vec<String>>)> {
-    if under_non_use(node) {
+fn expr_use_site<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    non_use: &HashSet<usize>,
+) -> Option<(String, Option<Vec<String>>)> {
+    if under_non_use(node, non_use) {
         return None;
     }
-    let top = outermost_path(node);
-    let parent = top.parent()?;
+    let top = outermost_path(node, parents);
+    let parent = parent_in(top, parents)?;
     if matches!(
         role_field(parent, top),
         Some(
@@ -389,9 +396,13 @@ fn expr_use_site(node: Node, src: &str) -> Option<(String, Option<Vec<String>>)>
 /// `impl Trait` header's trait, or the `trait Trait` itself. An inherent
 /// `impl` (no trait) stops the climb with nothing — its methods indicate
 /// no trait.
-fn enclosing_trait(node: Node, src: &str) -> Option<Vec<String>> {
+fn enclosing_trait<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Option<Vec<String>> {
     let mut cur = node;
-    while let Some(p) = cur.parent() {
+    while let Some(p) = parent_in(cur, parents) {
         match p.kind() {
             "trait_item" => {
                 return p
@@ -412,9 +423,9 @@ fn enclosing_trait(node: Node, src: &str) -> Option<Vec<String>> {
 
 /// Nearest enclosing function item, if any (method calls inside closures
 /// still see the function's parameters).
-fn enclosing_fn(node: Node) -> Option<Node> {
+fn enclosing_fn<'a>(node: Node<'a>, parents: &HashMap<usize, Node<'a>>) -> Option<Node<'a>> {
     let mut cur = node;
-    while let Some(p) = cur.parent() {
+    while let Some(p) = parent_in(cur, parents) {
         if p.kind() == "function_item" {
             return Some(p);
         }
@@ -506,7 +517,11 @@ fn param_bound_trait(fn_node: Node, recv: &str, src: &str) -> Option<Vec<String>
 /// `trait Trait` indicates that trait; a bare parameter of generic- or
 /// `dyn Trait`-typed indicates its bound. Anything else (concrete
 /// receivers, temporaries, `None`) indicates nothing.
-fn method_receiver_trait(call: Node, src: &str) -> Option<Vec<String>> {
+fn method_receiver_trait<'a>(
+    call: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Option<Vec<String>> {
     let func = call.child_by_field_name("function")?;
     if func.kind() != "field_expression" {
         return None;
@@ -514,10 +529,10 @@ fn method_receiver_trait(call: Node, src: &str) -> Option<Vec<String>> {
     let mut v = func.child_by_field_name("value")?;
     loop {
         match v.kind() {
-            "self" => return enclosing_trait(call, src),
+            "self" => return enclosing_trait(call, src, parents),
             "identifier" => {
                 let name = text(v, src).to_owned();
-                return enclosing_fn(call).and_then(|f| param_bound_trait(f, &name, src));
+                return enclosing_fn(call, parents).and_then(|f| param_bound_trait(f, &name, src));
             }
             "field_expression" => {
                 v = v.child_by_field_name("value")?;
@@ -881,10 +896,14 @@ fn resolve_inner(
 
 /// Inline `mod` ancestry of `node`, outermost first (`mod pruebas { … }`
 /// contributes `pruebas`). Only modules with a body can enclose a node.
-fn inline_mods(node: Node, src: &str) -> Vec<String> {
+fn inline_mods<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Vec<String> {
     let mut rev = Vec::new();
     let mut cur = node;
-    while let Some(p) = cur.parent() {
+    while let Some(p) = parent_in(cur, parents) {
         cur = p;
         if cur.kind() == "mod_item" {
             if let Some(n) = cur.child_by_field_name("name") {
@@ -1459,7 +1478,40 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     if root.has_error() {
         return Some(FileFacts::default());
     }
-    let nodes = walk(root);
+    // Single preorder pass (T-RUST-04Q2R): `nodes` (parents before
+    // children, exactly as `walk` produced), the parent map, and the
+    // non-use ancestry flag. Answering those questions with
+    // `Node::parent` rescanned sibling lists from the root per call,
+    // which made per-identifier extraction quadratic in the enclosing
+    // block's size. `non_use` holds node ids with a strict ancestor in
+    // `use_declaration | attribute_item | token_tree | visibility_modifier`.
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut parents: HashMap<usize, Node> = HashMap::new();
+    let mut non_use: HashSet<usize> = HashSet::new();
+    {
+        let mut stack: Vec<(Node, bool)> = vec![(root, false)];
+        while let Some((n, under)) = stack.pop() {
+            nodes.push(n);
+            if under {
+                non_use.insert(n.id());
+            }
+            let child_under = under
+                || matches!(
+                    n.kind(),
+                    "use_declaration"
+                        | "attribute_item"
+                        | "token_tree"
+                        | "visibility_modifier"
+                );
+            for i in (0..n.child_count()).rev() {
+                let Some(c) = n.child(i) else {
+                    continue;
+                };
+                parents.insert(c.id(), n);
+                stack.push((c, child_under));
+            }
+        }
+    }
 
     // Crate + file module for this path (T-RUST-04Q).
     let own_crate: Option<String> =
@@ -1511,7 +1563,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             function_nodes.push(n);
         }
         let mut mods = file_base.clone();
-        mods.extend(inline_mods(n, src));
+        mods.extend(inline_mods(n, src, &parents));
         symbol_mods.push(mods);
         symbol_test.push(in_test_scope(n, src, &tree));
         symbols.push(SymbolFact {
@@ -1591,7 +1643,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             return String::new();
         };
         let mut caller = file_base.clone();
-        caller.extend(inline_mods(node, src));
+        caller.extend(inline_mods(node, src, &parents));
         if segs.len() == 1 {
             if same_file.contains(&segs[0]) {
                 caller.push(segs[0].clone());
@@ -1631,7 +1683,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // `trait_harness` definition) keeps the old weak
                         // fallback, never a wrong firm edge.
                         if segs.is_none() {
-                            if let Some(tr) = method_receiver_trait(n, src) {
+                            if let Some(tr) = method_receiver_trait(n, src, &parents) {
                                 let mut full = tr;
                                 full.push(name.clone());
                                 segs = Some(full);
@@ -1689,15 +1741,28 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     .find(|c| c.is_named() && c.kind() == "token_tree");
                 if let Some(token) = token {
                     let token_text = text(token, src);
+                    // Newline prefix counts (T-RUST-04Q2R): rescanning
+                    // `token_text[..off]` per site made macro sites
+                    // quadratic in the token tree; one pass serves both
+                    // scanners below (`nl_prefix[i]` = newlines before
+                    // byte `i`).
+                    let mut nl_prefix: Vec<u32> = Vec::with_capacity(token_text.len() + 1);
+                    let mut nl = 0u32;
+                    nl_prefix.push(0);
+                    for b in token_text.bytes() {
+                        if b == b'\n' {
+                            nl += 1;
+                        }
+                        nl_prefix.push(nl);
+                    }
                     for (off, name, segs) in macro_call_sites(token_text) {
-                        let upto = &token_text[..off.min(token_text.len())];
-                        let line =
-                            (token.start_position().row + 1) as u32 + upto.matches('\n').count() as u32;
+                        let line = (token.start_position().row + 1) as u32
+                            + nl_prefix[off.min(token_text.len())];
                         // Macro interiors resolve only when the qualified
                         // path lands somewhere: no bare-name fallback in
                         // format-string noise.
                         let mut caller = file_base.clone();
-                        caller.extend(inline_mods(n, src));
+                        caller.extend(inline_mods(n, src, &parents));
                         if let Some(p) =
                             resolve_path(&caller, own_crate.as_deref(), &use_map, &mod_decls, &segs)
                         {
@@ -1720,9 +1785,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     // `ATTRIBUTE_WEIGHT` (0.25), the weak-channel value:
                     // macro text is noisier than parsed expressions.
                     for (off, name) in macro_bare_idents(token_text) {
-                        let upto = &token_text[..off.min(token_text.len())];
-                        let line =
-                            (token.start_position().row + 1) as u32 + upto.matches('\n').count() as u32;
+                        let line = (token.start_position().row + 1) as u32
+                            + nl_prefix[off.min(token_text.len())];
                         let path = resolve_site(n, Some(vec![name.clone()]));
                         ref_sites.push(RefSite {
                             line,
@@ -1741,7 +1805,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 // through `locales`, exactly like the Python row. A bare
                 // name resolves like any single-segment path (same file
                 // first, then the `use` map), never to `""` outright.
-                if let Some((name, segs)) = expr_use_site(n, src) {
+                if let Some((name, segs)) = expr_use_site(n, src, &parents, &non_use) {
                     let segs = segs.or_else(|| Some(vec![name.clone()]));
                     let path = resolve_site(n, segs);
                     ref_sites.push(RefSite {

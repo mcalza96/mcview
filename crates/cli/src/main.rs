@@ -1,4 +1,7 @@
-//! `mcview` — thin CLI over `mcview-graph` + `mcview-views`.
+//! `mcview` — thin CLI over `mcview-index` (T-RUST-10B): la unión
+//! hechos→grafo→vistas→censo vive en la biblioteca `mcview-index`
+//! (la misma que consumirá el MCP de T-RUST-08); aquí solo parseo de
+//! flags, resolución de la config, presentación y despacho de modos.
 //!
 //! T-RUST-07, recorte del PO (M-179, opción B): solo el subconjunto calculable.
 //! Modos: resumen/censo (sin REDUNDANCY), `--map`, `--sequence` (sin weave:
@@ -19,12 +22,10 @@
 
 mod mcp;
 
-use mcview_extract::extract_for_path;
-use mcview_facts::{discover, Config as FactsConfig, FileFacts};
-use mcview_graph::{build as build_graph, Graph as ResolvedGraph};
-use mcview_views::config::ProjectConfig;
+use mcview_facts::{discover, Config as FactsConfig};
+use mcview_index::Index;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 const ORDEN: [&str; 5] = [
@@ -774,40 +775,31 @@ fn main() {
     if cfg_path.is_empty() || !Path::new(&cfg_path).exists() {
         config_missing(&which);
     }
-    let facts_cfg = match FactsConfig::load(Path::new(&cfg_path)) {
-        Ok(c) => c,
+    let mut index = match Index::open(Path::new(&cfg_path)) {
+        Ok(i) => i,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
         }
     };
-
-    let facts_by_file = collect_facts(&facts_cfg.root, &facts_cfg);
-    let graph = build_graph(&facts_by_file, &facts_cfg);
-    let pcfg = to_project_config(&facts_cfg);
-    let vgraph = to_views_graph(&graph);
-    let rank = mcview_views::heatmap::pagerank(&vgraph, &pcfg);
-    let levels: BTreeMap<String, BTreeSet<String>> = vgraph
-        .levels
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    let obs = read_runtime(&facts_cfg.root, &graph.symbols);
-    let proven: BTreeSet<String> = obs.keys().cloned().collect();
-    let window: i64 = if obs.is_empty() {
-        0
-    } else {
-        obs.values().max().unwrap_or(&0) - obs.values().min().unwrap_or(&0)
-    };
+    // La unión hechos→grafo→vistas→censo y sus cachés viven en
+    // `mcview-index` (T-RUST-10B); el CLI consume el índice y presenta.
+    // `facts_cfg` queda para la rama `--seams`, que lee su `seams` crudo.
+    let facts_cfg = index.config().clone();
+    let pcfg = index.project_config().clone();
+    let rank = index.pagerank().clone();
+    let census = index.census();
+    let proven = census.proven.clone();
+    let window = census.window;
     let elapsed = t0.elapsed().as_secs_f64();
     // `len(project.by_file)`: todo archivo que parsea cuenta, tenga o no
     // símbolos (el `defaultdict` de Python crea la entrada al resolver).
-    let nfiles = facts_by_file.len();
+    let nfiles = census.files;
 
     // --orient (antes que --flow/--html/--mermaid: sin flow no hay mermaid;
     // esos flags están fuera del recorte y se rechazan en el parseo).
     if let Some(target) = &args.orient {
-        match mcview_views::orient::orient(&vgraph, &pcfg, &rank, &vgraph.levels, None, target, 8) {
+        match index.orient(target) {
             Err(mcview_views::orient::OrientError::Resolve {
                 error,
                 modules,
@@ -850,8 +842,11 @@ fn main() {
         }
     }
 
+    // El grafo se pide prestado tras la rama --orient (que muta el
+    // índice vía `index.orient`) y sirve al resto de modos sin clonarlo.
+    let vgraph = index.views_graph();
     if args.blueprint {
-        let obsmap: BTreeMap<String, i64> = obs.clone();
+        let obsmap: BTreeMap<String, i64> = census.observed.clone();
         let bp = mcview_views::blueprint::build(
             &vgraph,
             &pcfg,
@@ -990,11 +985,11 @@ fn main() {
 
     print_summary(
         &pcfg.name,
-        graph.symbols.len(),
+        census.symbols,
         nfiles,
         elapsed,
-        &graph.reasons,
-        &levels,
+        &census.reasons,
+        &census.levels,
         &proven,
         window,
         args.json,

@@ -1,0 +1,27 @@
+# Mapa de los crates Rust de mcview (el mcview.toml del repo mide el Python).
+# Uso: mcview --project rust --orient <crate o símbolo>; en MCP, project = "rust".
+[project]
+name = "mcview-rust"
+root = "."
+language = "rust"
+
+[roots]
+dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs", "crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
+product_dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs"]
+
+[modules]
+CLI = ["crates/cli/"]
+Extraccion = ["crates/extract/"]
+Hechos = ["crates/facts/"]
+Grafo = ["crates/graph/"]
+Vistas = ["crates/views/"]
+
+[areas]
+test = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
+auxiliary = ["crates/extract/examples/", "crates/views/examples/"]
+
+[duplicates]
+exclude = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
+
+[exclude]
+dirs = ["target/", "selfcheck/", "views/", "graph/", "render/", "extraction/", "scripts/", "skills/", "docs/", "crates/views/tests/golden/"]

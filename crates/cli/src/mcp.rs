@@ -16,6 +16,7 @@
 
 use mcview_facts::{discover, Config as FactsConfig};
 use mcview_graph::contracts::{self, Kind as ContractKind};
+use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -181,29 +182,59 @@ fn round3(x: f64) -> f64 {
 struct Project {
     /// Config reloaded on the latest call (Python loads it fresh per call).
     fresh_cfg: FactsConfig,
-    /// Config the cached graph was built with (`project.cfg` in Python).
-    built_cfg: FactsConfig,
-    pcfg: mcview_views::config::ProjectConfig,
-    graph: mcview_graph::Graph,
-    vgraph: ViewsGraph,
-    rank: BTreeMap<String, f64>,
-    facts_by_file: BTreeMap<String, mcview_facts::FileFacts>,
+    /// Live index from `mcview-index` (T-RUST-10B): owns the fact
+    /// collection, the resolved/views graphs, PageRank and the runtime
+    /// census — exactly what the thin CLI consumes. The config the
+    /// index was built with is `index.config()` (`project.cfg` in
+    /// Python); `fresh_cfg` above is the per-call reload.
+    index: Index,
+    /// Resolved graph rebuilt from the indexed facts ONLY when the
+    /// index served its derivations from the disk cache (there
+    /// `resolved_graph()` is `None`: the views graph was restored
+    /// without it) and a locks path needs resolved ids/edges. One
+    /// `mcview_graph::build` over `index.facts()` — the old inline
+    /// union (collect + convert + rank) is not resurrected.
+    resolved_fallback: Option<mcview_graph::Graph>,
 }
 
-fn build_project(cfg: FactsConfig) -> Project {
-    let facts_by_file = crate::collect_facts(&cfg.root, &cfg);
-    let graph = mcview_graph::build(&facts_by_file, &cfg);
-    let pcfg = crate::to_project_config(&cfg);
-    let vgraph = crate::to_views_graph(&graph);
-    let rank = mcview_views::heatmap::pagerank(&vgraph, &pcfg);
-    Project {
-        fresh_cfg: cfg.clone(),
-        built_cfg: cfg,
-        pcfg,
-        graph,
-        vgraph,
-        rank,
-        facts_by_file,
+fn build_project(cfg: FactsConfig) -> Result<Project, String> {
+    let index = Index::from_config(cfg.clone())?;
+    Ok(Project {
+        fresh_cfg: cfg,
+        index,
+        resolved_fallback: None,
+    })
+}
+
+impl Project {
+    /// Owned snapshot of the derived views graph, PageRank and
+    /// project config. The index derives lazily under `&mut self`;
+    /// tools then work on the snapshot without holding a borrow of
+    /// the index across several queries.
+    fn snapshot(
+        &mut self,
+    ) -> (ViewsGraph, BTreeMap<String, f64>, mcview_views::config::ProjectConfig) {
+        let vgraph = self.index.views_graph().clone();
+        let rank = self.index.pagerank().clone();
+        let pcfg = self.index.project_config().clone();
+        (vgraph, rank, pcfg)
+    }
+
+    /// The resolved graph for the locks paths (strong edges, symbol
+    /// locs by id): the index's own when it built it in this process,
+    /// else the one-off rebuild from its facts (see the field doc).
+    fn resolved(&mut self) -> mcview_graph::Graph {
+        if let Some(g) = self.index.resolved_graph() {
+            return g.clone();
+        }
+        if let Some(g) = &self.resolved_fallback {
+            return g.clone();
+        }
+        let cfg = self.index.config().clone();
+        let facts = self.index.facts().clone();
+        let g = mcview_graph::build(&facts, &cfg);
+        self.resolved_fallback = Some(g.clone());
+        g
     }
 }
 
@@ -267,7 +298,7 @@ impl Server {
     }
 
     /// Python `_Cache.get`: reload the config, stamp-check, reuse or rebuild.
-    fn project(&mut self, cfg_path: &str) -> Result<&Project, CallErr> {
+    fn project(&mut self, cfg_path: &str) -> Result<&mut Project, CallErr> {
         let cfg = FactsConfig::load(Path::new(cfg_path)).map_err(|e| CallErr::Fail(e))?;
         let stamp = newest_mtime(&cfg.root, &cfg.ignored_dirs);
         let hit = match self.cache.get_mut(cfg_path) {
@@ -278,10 +309,10 @@ impl Server {
             _ => false,
         };
         if !hit {
-            let project = build_project(cfg);
+            let project = build_project(cfg).map_err(CallErr::Fail)?;
             self.cache.insert(cfg_path.to_owned(), (stamp, project));
         }
-        Ok(&self.cache[cfg_path].1)
+        Ok(&mut self.cache.get_mut(cfg_path).expect("just inserted").1)
     }
 }
 
@@ -382,8 +413,9 @@ fn stub(name: &str) -> Value {
     )])
 }
 
-fn tool_map(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
-    let rows = mcview_views::heatmap::by_file(&server.vgraph, &server.rank);
+fn tool_map(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let (vgraph, rank, _pcfg) = server.snapshot();
+    let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
     let conc = mcview_views::heatmap::concentration(&rows);
     let lim = py_int(args, "limit", 25)?;
     let files: Vec<Value> = py_slice(&rows, lim)
@@ -422,24 +454,26 @@ fn tool_map(server: &Project, args: &Map<String, Value>) -> Result<Value, CallEr
     ]))
 }
 
-fn tool_status(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let level_v = args.get("level");
     let has_level = level_v.map(truthy).unwrap_or(false);
+    let (vgraph, _rank, _pcfg) = server.snapshot();
     if !has_level {
         let mut levels = Map::new();
         for k in ORDEN {
-            let n = server.vgraph.levels.get(k).map(|v| v.len()).unwrap_or(0);
+            let n = vgraph.levels.get(k).map(|v| v.len()).unwrap_or(0);
             levels.insert(k.to_owned(), serde_json::json!(n));
         }
-        let roots: Map<String, Value> = server
-            .graph
+        // `vgraph.reasons` is the resolved graph's reasons, carried
+        // verbatim by the conversion inside the index.
+        let roots: Map<String, Value> = vgraph
             .reasons
             .iter()
             .map(|(k, v)| (k.clone(), serde_json::json!(v)))
             .collect();
         return Ok(obj(vec![
             ("project", Value::String(server.fresh_cfg.name.clone())),
-            ("symbols", serde_json::json!(server.vgraph.symbols.len())),
+            ("symbols", serde_json::json!(vgraph.symbols.len())),
             ("roots", Value::Object(roots)),
             ("levels", Value::Object(levels)),
             ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
@@ -447,13 +481,12 @@ fn tool_status(server: &Project, args: &Map<String, Value>) -> Result<Value, Cal
     }
     let lim = py_int(args, "limit", 25)?;
     let mut chosen: Vec<&mcview_views::graph::Symbol> = match level_v.and_then(Value::as_str) {
-        Some(level) => server
-            .vgraph
+        Some(level) => vgraph
             .levels
             .get(level)
             .map(|ids| {
                 ids.iter()
-                    .filter_map(|id| server.vgraph.symbol(id))
+                    .filter_map(|id| vgraph.symbol(id))
                     .collect()
             })
             .unwrap_or_default(),
@@ -490,10 +523,10 @@ fn tool_status(server: &Project, args: &Map<String, Value>) -> Result<Value, Cal
 /// to what `orient` consumes. Python-file skeletons are empty in the Rust
 /// extract (the delta the CLI already declares), so this yields no twins
 /// there; Rust-language files carry real skeletons.
-fn duplicates_for(server: &Project) -> mcview_views::orient::Duplicates {
+fn duplicates_for(server: &mut Project) -> mcview_views::orient::Duplicates {
     let mut entries: Vec<mcview_views::duplicates::SkeletonEntry> = Vec::new();
-    for (rel, facts) in &server.facts_by_file {
-        if server.built_cfg.excluded_from_duplicates(rel) {
+    for (rel, facts) in server.index.facts() {
+        if server.index.config().excluded_from_duplicates(rel) {
             continue;
         }
         for skel in &facts.skeletons {
@@ -523,8 +556,11 @@ fn duplicates_for(server: &Project) -> mcview_views::orient::Duplicates {
             });
         }
     }
-    let report =
-        mcview_views::duplicates::analyze(&entries, server.built_cfg.jaccard_threshold, true);
+    let report = mcview_views::duplicates::analyze(
+        &entries,
+        server.index.config().jaccard_threshold,
+        true,
+    );
     mcview_views::orient::Duplicates {
         type12: report
             .type12
@@ -561,7 +597,7 @@ fn duplicates_for(server: &Project) -> mcview_views::orient::Duplicates {
     }
 }
 
-fn tool_orient(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     use mcview_views::orient::OrientError;
     let target = arg_string(args, "target")?;
     let want_twins = args.get("twins").map(truthy).unwrap_or(false);
@@ -570,11 +606,12 @@ fn tool_orient(server: &Project, args: &Map<String, Value>) -> Result<Value, Cal
     } else {
         None
     };
+    let (vgraph, rank, pcfg) = server.snapshot();
     let brief = mcview_views::orient::orient(
-        &server.vgraph,
-        &server.pcfg,
-        &server.rank,
-        &server.vgraph.levels,
+        &vgraph,
+        &pcfg,
+        &rank,
+        &vgraph.levels,
         dups.as_ref(),
         &target,
         8,
@@ -603,11 +640,12 @@ fn tool_orient(server: &Project, args: &Map<String, Value>) -> Result<Value, Cal
             // file contributes none).
             if brief.kind == "module" || brief.kind == "path" {
                 let mut files: Vec<String> = server
-                    .facts_by_file
+                    .index
+                    .facts()
                     .keys()
                     .filter(|a| {
                         if brief.kind == "module" {
-                            server.pcfg.module_of(a) == brief.target
+                            pcfg.module_of(a) == brief.target
                         } else {
                             *a == &brief.target || a.starts_with(&format!("{}/", brief.target))
                         }
@@ -635,7 +673,7 @@ fn tool_orient(server: &Project, args: &Map<String, Value>) -> Result<Value, Cal
     }
 }
 
-fn tool_process(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     use mcview_views::sequence::{
         collect_ids, reach_all, trace_with, TraceOptions, TraceOutcome, TOPE_POR_NIVEL,
     };
@@ -664,10 +702,16 @@ fn tool_process(server: &Project, args: &Map<String, Value>) -> Result<Value, Ca
 
     let want_runtime = args.get("runtime").map(truthy).unwrap_or(false);
     let obs_map = if want_runtime {
-        crate::read_runtime(&server.fresh_cfg.root, &server.graph.symbols)
+        // The index caches the census against its facts hash; the
+        // Python server re-reads the liveness files on every call, so
+        // refresh first. New files landing without a source change
+        // are then seen, exactly as before.
+        server.index.refresh_runtime();
+        server.index.runtime().clone()
     } else {
         BTreeMap::new()
     };
+    let (vgraph, rank, pcfg) = server.snapshot();
     let obs_set: Option<BTreeSet<String>> = if want_runtime {
         Some(obs_map.keys().cloned().collect())
     } else {
@@ -697,13 +741,7 @@ fn tool_process(server: &Project, args: &Map<String, Value>) -> Result<Value, Ca
             dst: None,
             obs: obs_set.as_ref(),
         };
-        let narrated = match trace_with(
-            &server.vgraph,
-            &server.pcfg,
-            &server.rank,
-            &target,
-            &narr_opts,
-        ) {
+        let narrated = match trace_with(&vgraph, &pcfg, &rank, &target, &narr_opts) {
             TraceOutcome::Traced(r) => {
                 let mut vistos = BTreeSet::new();
                 collect_ids(&r.tree, &mut vistos);
@@ -711,13 +749,7 @@ fn tool_process(server: &Project, args: &Map<String, Value>) -> Result<Value, Ca
             }
             TraceOutcome::Error(_) => Some(BTreeSet::new()),
         };
-        let outcome = reach_all(
-            &server.vgraph,
-            &server.pcfg,
-            &target,
-            obs_set.as_ref(),
-            narrated.as_ref(),
-        );
+        let outcome = reach_all(&vgraph, &pcfg, &target, obs_set.as_ref(), narrated.as_ref());
         let mut v: Value =
             serde_json::from_str(&crate::reach_json(&outcome)).unwrap_or(Value::Null);
         if let Value::Object(m) = &mut v {
@@ -765,13 +797,13 @@ fn tool_process(server: &Project, args: &Map<String, Value>) -> Result<Value, Ca
         dst: None,
         obs: obs_set.as_ref(),
     };
-    let outcome = trace_with(&server.vgraph, &server.pcfg, &server.rank, &target, &opts);
+    let outcome = trace_with(&vgraph, &pcfg, &rank, &target, &opts);
     let mut v: Value = serde_json::from_str(&crate::trace_json(&outcome)).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
         if let TraceOutcome::Traced(r) = &outcome {
-            if r.of_candidates > 1 && server.pcfg.surfaces.is_empty() {
-                let (cands, pregunta) = mcview_views::blueprint::door_candidates(&server.vgraph, 8);
+            if r.of_candidates > 1 && pcfg.surfaces.is_empty() {
+                let (cands, pregunta) = mcview_views::blueprint::door_candidates(&vgraph, 8);
                 m.insert(
                     "ask_the_user".to_owned(),
                     obj(vec![
@@ -822,20 +854,22 @@ fn runtime_caveat_from(obs: &BTreeMap<String, i64>) -> String {
     }
 }
 
-fn tool_blueprint(server: &Project) -> Result<Value, CallErr> {
-    let bp = mcview_views::blueprint::build(&server.vgraph, &server.pcfg, &server.rank, None);
+fn tool_blueprint(server: &mut Project) -> Result<Value, CallErr> {
+    let (vgraph, rank, pcfg) = server.snapshot();
+    let bp = mcview_views::blueprint::build(&vgraph, &pcfg, &rank, None);
     Ok(serde_json::to_value(&bp).unwrap_or(Value::Null))
 }
 
-fn tool_seams(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+fn tool_seams(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     if args.get("workspace").map(truthy).unwrap_or(false) {
         // The Python oracle unpacks the bridges list into the result dict
         // (`{**bridges}`) and dies with this TypeError on every call; the
         // measured behaviour is reproduced, traceback aside.
         return fail("TypeError: 'list' object is not a mapping".to_owned());
     }
-    let declared = matches!(&server.built_cfg.seams, toml::Value::Table(t) if !t.is_empty());
-    let input = crate::seams_input(&server.built_cfg);
+    let built_cfg = server.index.config().clone();
+    let declared = matches!(&built_cfg.seams, toml::Value::Table(t) if !t.is_empty());
+    let input = crate::seams_input(&built_cfg);
     let cat = mcview_views::seams::detect(&input);
     let catalog = if !declared || !cat.declarado {
         obj(vec![
@@ -895,9 +929,10 @@ fn toml_truthy(v: &toml::Value) -> bool {
 }
 
 /// `locks._resolve`: orient-resolve the target to symbol ids.
-fn locks_resolve(server: &Project, target: &str) -> Result<BTreeSet<String>, String> {
+fn locks_resolve(server: &mut Project, target: &str) -> Result<BTreeSet<String>, String> {
     use mcview_views::orient::ResolveOutcome;
-    match mcview_views::orient::resolve(&server.vgraph, &server.pcfg, target) {
+    let (vgraph, _rank, pcfg) = server.snapshot();
+    match mcview_views::orient::resolve(&vgraph, &pcfg, target) {
         ResolveOutcome::Error(e) => Err(e.error),
         ResolveOutcome::Target(d) => {
             if let Some(ids) = &d.symbol_ids {
@@ -906,8 +941,7 @@ fn locks_resolve(server: &Project, target: &str) -> Result<BTreeSet<String>, Str
                 }
             }
             let wanted: BTreeSet<&str> = d.files.iter().map(String::as_str).collect();
-            let ids: BTreeSet<String> = server
-                .vgraph
+            let ids: BTreeSet<String> = vgraph
                 .symbols
                 .iter()
                 .filter(|s| wanted.contains(s.file.as_str()))
@@ -925,7 +959,7 @@ fn locks_resolve(server: &Project, target: &str) -> Result<BTreeSet<String>, Str
 
 const LOCK_KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
 
-fn tool_locks(server: &Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let from_v = args.get("from").cloned();
     let to_v = args.get("to").cloned();
     let has_from = from_v.as_ref().map(truthy).unwrap_or(false);
@@ -936,9 +970,14 @@ fn tool_locks(server: &Project, args: &Map<String, Value>) -> Result<Value, Call
     }
 
     // verify: run the contracts declared in the .toml (`cfg.locks`, fresh).
+    // The locks list is cloned first: resolving each target takes
+    // `&mut Project` (the index derives lazily), which cannot borrow
+    // `server` while the loop holds a reference into `fresh_cfg`.
+    let locks = server.fresh_cfg.locks.clone();
+    let graph = server.resolved();
     let mut rows: Vec<Value> = Vec::new();
     let mut count = Map::new();
-    for (i, c) in server.fresh_cfg.locks.iter().enumerate() {
+    for (i, c) in locks.iter().enumerate() {
         let get = |k: &str| c.get(k).map(toml_to_json).unwrap_or(Value::Null);
         let mut d = Map::new();
         let name = c
@@ -1000,7 +1039,7 @@ fn tool_locks(server: &Project, args: &Map<String, Value>) -> Result<Value, Call
         };
         d.insert("guarantee".to_owned(), guarantee_v);
 
-        let resolve_one = |target: Option<&String>| -> Result<BTreeSet<String>, String> {
+        let mut resolve_one = |target: Option<&String>| -> Result<BTreeSet<String>, String> {
             match target {
                 Some(t) => locks_resolve(server, t),
                 None => Ok(BTreeSet::new()),
@@ -1033,7 +1072,7 @@ fn tool_locks(server: &Project, args: &Map<String, Value>) -> Result<Value, Call
             }
             Ok(parts) => {
                 let (src_set, dst_set, guarantee_set) = (&parts[0], &parts[1], &parts[2]);
-                let r = contracts::verify(&server.graph, src_set, dst_set, kind, guarantee_set);
+                let r = contracts::verify(&graph, src_set, dst_set, kind, guarantee_set);
                 d.insert("verdict".to_owned(), Value::String(r.verdict.clone()));
                 bump(&mut count, &r.verdict.clone());
                 if let Some(path) = &r.path {
@@ -1041,8 +1080,7 @@ fn tool_locks(server: &Project, args: &Map<String, Value>) -> Result<Value, Call
                         .iter()
                         .map(|id| {
                             Value::String(
-                                server
-                                    .graph
+                                graph
                                     .symbols
                                     .get(id)
                                     .map(|s| s.loc())
@@ -1098,7 +1136,7 @@ fn reachable_from(
     seen
 }
 
-fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value, CallErr> {
+fn locks_propose(server: &mut Project, from_v: &Value, to_v: &Value) -> Result<Value, CallErr> {
     let arg = |v: &Value| -> Result<String, CallErr> {
         match v {
             Value::String(s) => Ok(s.clone()),
@@ -1134,7 +1172,9 @@ fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value
             ]))
         }
     };
-    let strong = &server.graph.strong_edges;
+    let graph = server.resolved();
+    let rank = server.index.pagerank().clone();
+    let strong = &graph.strong_edges;
     if contracts::reaches(strong, &origin, &sink, &BTreeSet::new()).is_none() {
         return Ok(obj(vec![
             (
@@ -1162,12 +1202,10 @@ fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value
         .cloned()
         .collect();
     middle.sort_by(|a, b| {
-        server
-            .rank
-            .get(b)
+        rank.get(b)
             .copied()
             .unwrap_or(0.0)
-            .partial_cmp(&server.rank.get(a).copied().unwrap_or(0.0))
+            .partial_cmp(&rank.get(a).copied().unwrap_or(0.0))
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.cmp(b))
     });
@@ -1179,7 +1217,7 @@ fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value
             let kind = ContractKind::parse(kind_s).expect("known kind");
             let guarantee: BTreeSet<String> = [sid.clone()].into_iter().collect();
             if contracts::evaluate(strong, &origin, &sink, kind, &guarantee).is_none() {
-                let sym = server.graph.symbols.get(sid);
+                let sym = graph.symbols.get(sid);
                 out.push(obj(vec![
                     ("kind", Value::String(kind_s.to_owned())),
                     (
@@ -1192,9 +1230,7 @@ fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value
                     ),
                     (
                         "mass_pct",
-                        serde_json::json!(round3(
-                            server.rank.get(sid).copied().unwrap_or(0.0) * 100.0
-                        )),
+                        serde_json::json!(round3(rank.get(sid).copied().unwrap_or(0.0) * 100.0)),
                     ),
                 ]));
                 break;
@@ -1212,8 +1248,7 @@ fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value
             .iter()
             .map(|id| {
                 Value::String(
-                    server
-                        .graph
+                    graph
                         .symbols
                         .get(id)
                         .map(|s| s.loc())
@@ -1263,7 +1298,7 @@ fn locks_propose(server: &Project, from_v: &Value, to_v: &Value) -> Result<Value
 // ------------------------------------------------------------------------- route
 
 fn tool_route(
-    server: &Project,
+    server: &mut Project,
     args: &Map<String, Value>,
     cfg_path: &str,
 ) -> Result<Value, CallErr> {

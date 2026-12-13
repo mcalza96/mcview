@@ -209,13 +209,6 @@ fn parse_args() -> Args {
             "--html" => a.html = true,
             "--init" => a.init = true,
             "--force" => a.force = true,
-            "--status" => a.status = Some(next_value("--status")),
-            "--limit" => {
-                let v = next_value("--limit");
-                a.limit = v
-                    .parse::<i64>()
-                    .unwrap_or_else(|_| usage_error("--limit needs an integer"));
-            }
             "--diff" => a.diff = Some(next_value("--diff")),
             "--risk" => a.risk = true,
             "--reindex" => a.reindex = true,
@@ -1310,6 +1303,20 @@ fn main() {
     let census = index.census();
     let proven = census.proven.clone();
     let window = census.window;
+    // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
+    // `mcview.py`; los twins de `--orient` los pide su rama al índice.
+    let dup_report: Option<mcview_views::duplicates::DuplicatesReport> =
+        if !args.no_duplicates
+            && args.orient.is_none()
+            && !args.blueprint
+            && !args.seams
+            && args.sequence.is_none()
+            && !args.map
+        {
+            Some(index.duplicates().clone())
+        } else {
+            None
+        };
     // REDUNDANCY para el resumen se calcula justo antes de imprimirlo
     // (como `mcview.py`, tras el despacho de modos): ningún modo
     // intermedio la paga.

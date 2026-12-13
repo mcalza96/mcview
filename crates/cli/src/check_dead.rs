@@ -14,16 +14,17 @@ use std::path::{Path, PathBuf};
 
 const EXT: &[&str] = &[
     ".py", ".pyi", ".md", ".yml", ".yaml", ".json", ".toml", ".sql", ".sh",
-    ".ts", ".tsx", ".js", ".env", ".cfg", ".ini", ".txt",
+    ".ts", ".tsx", ".js", ".env", ".cfg", ".ini", ".txt", ".rs",
 ];
 const IGNORED: &[&str] = &[
     "__pycache__", ".venv", "venv", "node_modules", ".git", ".mcview",
     ".codegraph", "build", "dist", ".mypy_cache", ".pytest_cache",
     // JS/TS build output holds the compiled code: every symbol appears
-    // there and the verdict would be ALIVE for everything.
-    ".next", ".turbo", ".vercel", "out", "coverage", ".svelte-kit",
+    // there and the verdict would be ALIVE for everything. `target` is
+    // the Rust twin of that (build scripts and generated .rs included).
+    ".next", ".turbo", ".vercel", "out", "coverage", ".svelte-kit", "target",
 ];
-const CODE_EXT: &[&str] = &[".py", ".pyi", ".ts", ".tsx", ".js", ".sql", ".sh"];
+const CODE_EXT: &[&str] = &[".py", ".pyi", ".ts", ".tsx", ".js", ".sql", ".sh", ".rs"];
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -36,10 +37,167 @@ fn splitext(filename: &str) -> &str {
     }
 }
 
+/// Length in bytes of the UTF-8 char starting with lead byte `b`.
+fn utf8_len(b: u8) -> usize {
+    if b < 0x80 {
+        1
+    } else if b >= 0xF0 {
+        4
+    } else if b >= 0xE0 {
+        3
+    } else if b >= 0xC0 {
+        2
+    } else {
+        1
+    }
+}
+
+/// `(hashes, bytes consumed incl. the opening quote, is_raw)` if a Rust
+/// string prefix (`"`, `b"`, `r"`, `r#".."`, `br#".."`) starts at `i`.
+fn rust_string_prefix(b: &[u8], i: usize) -> Option<(usize, usize, bool)> {
+    let boundary = i == 0 || !(b[i - 1] == b'_' || b[i - 1].is_ascii_alphanumeric() || b[i - 1] >= 0x80);
+    if !boundary {
+        return None;
+    }
+    let hashes_from = |j: usize| {
+        let mut h = 0;
+        while j + h < b.len() && b[j + h] == b'#' {
+            h += 1;
+        }
+        (h, j + h)
+    };
+    match b[i] {
+        b'r' => {
+            let (h, j) = hashes_from(i + 1);
+            (j < b.len() && b[j] == b'"').then_some((h, j - i + 1, true))
+        }
+        b'b' if i + 1 < b.len() && b[i + 1] == b'r' => {
+            let (h, j) = hashes_from(i + 2);
+            (j < b.len() && b[j] == b'"').then_some((h, j - i + 1, true))
+        }
+        b'b' if i + 1 < b.len() && b[i + 1] == b'"' => Some((0, 2, false)),
+        _ => None,
+    }
+}
+
+/// True if the `'` at `i` opens a char literal (`'x'`, `'\n'`, `'\u{..}'`)
+/// rather than a lifetime (`'a`, `'static`).
+fn is_char_literal(b: &[u8], i: usize) -> bool {
+    if i + 1 >= b.len() {
+        return false;
+    }
+    if b[i + 1] == b'\\' {
+        return true;
+    }
+    let end = i + 1 + utf8_len(b[i + 1]);
+    end < b.len() && b[end] == b'\''
+}
+
+/// Rust classification of a match at `col`: scan the text before it the
+/// way Rust reads it — `//`/`///` and `/* */` are comments, "..." / raw
+/// strings / char literals are strings, lifetimes are neither. A use in
+/// `fn` position, a field init (`name: value`) or a definition line all
+/// land in `code`; the definition site itself is dropped later by line.
+fn clasificar_rs(line: &str, col: usize) -> &'static str {
+    #[derive(Clone, Copy, PartialEq)]
+    enum St {
+        Normal,
+        Str,
+        Raw(usize),
+        CharLit,
+        BlockComment(usize),
+    }
+    let b = line[..col].as_bytes();
+    let mut st = St::Normal;
+    let mut i = 0;
+    while i < b.len() {
+        match st {
+            St::Normal => {
+                if b[i] == b'/' && i + 1 < b.len() && (b[i + 1] == b'/' || b[i + 1] == b'*') {
+                    if b[i + 1] == b'/' {
+                        return "comentario";
+                    }
+                    st = St::BlockComment(1);
+                    i += 2;
+                    continue;
+                }
+                if let Some((h, n, raw)) = rust_string_prefix(b, i) {
+                    st = if raw { St::Raw(h) } else { St::Str };
+                    i += n;
+                    continue;
+                }
+                if b[i] == b'"' {
+                    st = St::Str;
+                } else if b[i] == b'\'' && is_char_literal(b, i) {
+                    st = St::CharLit;
+                }
+                i += 1;
+            }
+            St::Str => {
+                if b[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'"' {
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+            St::Raw(n) => {
+                if b[i] == b'"' {
+                    let mut k = 0;
+                    while k < n && i + 1 + k < b.len() && b[i + 1 + k] == b'#' {
+                        k += 1;
+                    }
+                    if k == n {
+                        st = St::Normal;
+                        i += 1 + n;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            St::CharLit => {
+                if b[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'\'' {
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+            St::BlockComment(depth) => {
+                if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+                    st = St::BlockComment(depth + 1);
+                    i += 2;
+                } else if b[i] == b'*' && i + 1 < b.len() && b[i + 1] == b'/' {
+                    st = if depth <= 1 {
+                        St::Normal
+                    } else {
+                        St::BlockComment(depth - 1)
+                    };
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+    match st {
+        St::BlockComment(_) => "comentario",
+        St::Str | St::Raw(_) | St::CharLit => "string",
+        St::Normal => "code",
+    }
+}
+
 /// What this match IS — the distinction decides the verdict.
 fn clasificar(line: &str, col: usize, name: &str, ext: &str) -> &'static str {
     if !CODE_EXT.contains(&ext) {
         return "doc";
+    }
+    if ext == ".rs" {
+        return clasificar_rs(line, col);
     }
     let before = &line[..col];
     // `\s+name\s*:\s*\S` at line start: a homonymous class-level declaration.
@@ -382,11 +540,31 @@ pub fn run(
                 Some(head.to_owned())
             }
         };
+        // Drop only the definition occurrence (same file AND line as
+        // `loc`): a real use elsewhere in that same file still counts —
+        // e.g. a private helper in a `.rs` called from its own `main`.
+        // Without a line in `loc`, fall back to the whole own file.
+        let def_line: Option<String> = loc
+            .rsplit(':')
+            .next()
+            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+            .map(str::to_owned);
         let code_elsewhere: Vec<String> = get("code")
             .into_iter()
             .filter(|x| match &propio {
                 None => true,
-                Some(p) => !x.contains(p.as_str()),
+                Some(p) => match &def_line {
+                    Some(n) => {
+                        let suf = format!(":{n}");
+                        let same_line = x.ends_with(&suf)
+                            && x[..x.len() - suf.len()]
+                                .chars()
+                                .next_back()
+                                .is_none_or(|c| !c.is_ascii_digit());
+                        !(x.contains(p.as_str()) && same_line)
+                    }
+                    None => !x.contains(p.as_str()),
+                },
             })
             .collect();
         let string_hits = get("string");
@@ -511,5 +689,48 @@ mod tests {
         assert_eq!(clasificar("s = \"muerto\"", 5, "muerto", ".py"), "string");
         assert_eq!(clasificar("muerto en prosa", 0, "muerto", ".md"), "doc");
         assert_eq!(clasificar("x = 1 # muerto", 8, "muerto", ".py"), "comentario");
+    }
+
+    fn col_rs(line: &str, name: &str) -> &'static str {
+        let col = line.find(name).expect("el nombre está en la línea");
+        clasificar(line, col, name, ".rs")
+    }
+
+    #[test]
+    fn clasifica_rust_codigo_comentario_y_string() {
+        // Código: llamada, campo iniciado y definición son uso real de
+        // código (la línea de definición se excluye por línea, no aquí).
+        assert_eq!(col_rs("    run_check(label, &root);", "run_check"), "code");
+        assert_eq!(col_rs("    S { run_check: 1 }", "run_check"), "code");
+        assert_eq!(col_rs("fn run_check() {}", "run_check"), "code");
+        // Comentarios: de línea (incl. doc `///`) y de bloque a mitad de línea.
+        assert_eq!(col_rs("    // run_check aquí", "run_check"), "comentario");
+        assert_eq!(col_rs("/// run_check documenta", "run_check"), "comentario");
+        assert_eq!(col_rs("//! run_check módulo", "run_check"), "comentario");
+        assert_eq!(col_rs("    let x = 1; // run_check", "run_check"), "comentario");
+        assert_eq!(col_rs("    /* run_check */ let x = 1;", "run_check"), "comentario");
+        // Strings: normal, con escape, cruda y tras un string cerrado no.
+        assert_eq!(col_rs("    let s = \"run_check\";", "run_check"), "string");
+        assert_eq!(col_rs("    let s = r#\"run_check\"#;", "run_check"), "string");
+        assert_eq!(col_rs("    let s = r\"run_check\";", "run_check"), "string");
+        assert_eq!(
+            col_rs("    let s = \"a \\\"run_check\\\" b\"; run_check();", "run_check"),
+            "string"
+        );
+        // Lifetimes y char literals previos NO vuelven string al código.
+        assert_eq!(col_rs("    fn f(x: &'a run_check)", "run_check"), "code");
+        assert_eq!(col_rs("    let c = 'x'; run_check();", "run_check"), "code");
+        assert_eq!(col_rs("    let s = \"x\"; run_check();", "run_check"), "code");
+        assert_eq!(col_rs("    /* run_check */ run_check();", "run_check"), "comentario");
+        let tras_bloque = "    /* x */ run_check();";
+        assert_eq!(
+            clasificar(
+                tras_bloque,
+                tras_bloque.rfind("run_check").unwrap(),
+                "run_check",
+                ".rs"
+            ),
+            "code"
+        );
     }
 }

@@ -512,16 +512,22 @@ fn config_del_repo_es_el_mapa_rust() {
     let cfg = Config::load(&root.join("mcview.toml")).expect("mcview.toml del repo");
     assert_eq!(cfg.name, "mcview-rust");
     assert_eq!(cfg.language, "rust");
+    // T-RUST-16A: `xtask/src/main.rs` y los examples son raíces (prefijos
+    // literales, sin glob).
     assert_eq!(
         cfg.root_dirs,
         vec![
             "crates/cli/src/main.rs",
             "crates/extract/src/main.rs",
+            "xtask/src/main.rs",
             "crates/cli/tests/",
             "crates/extract/tests/",
             "crates/facts/tests/",
             "crates/graph/tests/",
-            "crates/views/tests/"
+            "crates/views/tests/",
+            "crates/extract/examples/",
+            "crates/index/examples/",
+            "crates/views/examples/"
         ]
     );
     assert_eq!(

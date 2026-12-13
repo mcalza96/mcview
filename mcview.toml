@@ -7,7 +7,9 @@ root = "."
 language = "rust"
 
 [roots]
-dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs", "crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
+# Raíces literales por prefijo (sin glob): los examples se enumeran uno a
+# uno; `crates/*/examples/` no matchearía ningún archivo (T-RUST-16A).
+dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs", "xtask/src/main.rs", "crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/", "crates/extract/examples/", "crates/index/examples/", "crates/views/examples/"]
 product_dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs"]
 
 [modules]
@@ -27,3 +29,6 @@ exclude = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", 
 
 [exclude]
 dirs = ["target/", "selfcheck/", "views/", "graph/", "render/", "extraction/", "scripts/", "skills/", "docs/", "crates/views/tests/golden/"]
+# Fixtures con código muerto a propósito para los tests: fuera del
+# análisis del repo (sus tests corren sobre otra raíz, sin este patrón).
+patterns = ["^selfcheck/(rust_fixture|rust_homonym|rust_init_fixture)/"]

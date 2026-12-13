@@ -6,6 +6,10 @@
 //! cargo test -p mcview-extract --test parity -- --nocapture
 //! ```
 //!
+//! T-RUST-03C: el golden vive sobre el corpus congelado
+//! (`selfcheck/oracle/corpus/`), así que los textos se leen de ahí, no del
+//! árbol vivo: un cambio en un `.py` fuera del corpus no mueve este test.
+//!
 //! The same comparison as a standalone counter lives in
 //! `examples/parity.rs` (`cargo run -p mcview-extract --example parity`).
 
@@ -37,11 +41,14 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
     let golden: BTreeMap<String, FileFacts> =
         serde_json::from_str(&text).expect("golden parses as FileFacts");
 
+    // T-RUST-03C: el golden vive sobre el corpus congelado, no sobre el
+    // árbol vivo; el extractor se mide contra esos mismos textos.
+    let corpus = root.join("selfcheck/oracle/corpus");
     let mut tot_golden = [0usize; 6];
     let mut tot_rust = [0usize; 6];
     for (file, want) in &golden {
-        let src = std::fs::read_to_string(root.join(file))
-            .unwrap_or_else(|e| panic!("read golden file {file}: {e}"));
+        let src = std::fs::read_to_string(corpus.join(file))
+            .unwrap_or_else(|e| panic!("read corpus file {file}: {e}"));
         let got = extract_file(Path::new(file), &src)
             .unwrap_or_else(|| panic!("{file}: .py must dispatch"));
         // Determinism: a second run over the same text is identical.

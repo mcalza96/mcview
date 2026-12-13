@@ -61,7 +61,11 @@ fn repo_mcview_toml_matches_python_load() {
         cfg.product_dirs,
         vec!["mcview.py", "mcp_server.py", "gate.py"]
     );
-    assert!(cfg.excluded_patterns.is_empty());
+    assert_eq!(
+        cfg.excluded_patterns,
+        vec!["^selfcheck/oracle/"],
+        "el oráculo (generadores + snapshot, T-RUST-03C) no se analiza a sí mismo"
+    );
 
     let mut expected_ignored: BTreeSet<String> =
         DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();

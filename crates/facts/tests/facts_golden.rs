@@ -1,13 +1,14 @@
 //! Golden tests for the facts contract.
 //!
 //! Provenance: `facts.json`, `graph.json`, `ts_fixture_facts.json` and
-//! `ts_fixture_graph.json` were generated from the Python oracle at commit
-//! `6d74a16d988b7e3688a11a31c61198831c39033d` (the tree this ticket branched
-//! from) with:
+//! `ts_fixture_graph.json` are generated from the Python oracle over the
+//! frozen corpus (`selfcheck/oracle/corpus/`) with:
 //!
 //! ```text
 //! python3 selfcheck/oracle_dump.py
 //! ```
+//! (module `selfcheck/oracle/oracle_facts.py`, T-RUST-03C).
+//!
 //!
 //! using Python 3.14.9 with `tree_sitter` 0.27.0 /
 //! `tree_sitter_typescript` 0.23.2 installed (the TS pair needs them; without

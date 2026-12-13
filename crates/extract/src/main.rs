@@ -49,6 +49,29 @@ fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
         ),
     );
     o.insert(
+        "blocks".to_owned(),
+        serde_json::Value::Array(
+            f.blocks
+                .iter()
+                .map(|b| {
+                    let mut e = serde_json::Map::new();
+                    e.insert("label".to_owned(), serde_json::Value::String(b.label.clone()));
+                    e.insert("line".to_owned(), serde_json::json!(b.line));
+                    e.insert(
+                        "name".to_owned(),
+                        serde_json::Value::String(b.name.clone()),
+                    );
+                    e.insert(
+                        "skeleton".to_owned(),
+                        serde_json::Value::String(b.skeleton.clone()),
+                    );
+                    e.insert("start".to_owned(), serde_json::json!(b.start));
+                    serde_json::Value::Object(e)
+                })
+                .collect(),
+        ),
+    );
+    o.insert(
         "branches".to_owned(),
         serde_json::Value::Array(
             f.branches
@@ -134,6 +157,30 @@ fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                     e.insert(
                         "path".to_owned(),
                         serde_json::Value::String(r.path.clone()),
+                    );
+                    serde_json::Value::Object(e)
+                })
+                .collect(),
+        ),
+    );
+    o.insert(
+        "skeletons".to_owned(),
+        serde_json::Value::Array(
+            f.skeletons
+                .iter()
+                .map(|s| {
+                    let mut e = serde_json::Map::new();
+                    e.insert("line".to_owned(), serde_json::json!(s.line));
+                    e.insert(
+                        "name".to_owned(),
+                        serde_json::Value::String(s.name.clone()),
+                    );
+                    e.insert(
+                        "skeleton".to_owned(),
+                        match &s.skeleton {
+                            Some(x) => serde_json::Value::String(x.clone()),
+                            None => serde_json::Value::Null,
+                        },
                     );
                     serde_json::Value::Object(e)
                 })

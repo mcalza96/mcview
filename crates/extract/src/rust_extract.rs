@@ -28,6 +28,11 @@
 //! without the extractor knowing any config. `alias` collects only renames
 //! with `as` (`use a::b::Y as Z` → `Z → "Y"`, last segment of the path).
 //!
+//! T-RUST-04S fingerprints (this file, never the bridge): every function
+//! symbol carries its `skeleton` (the body's shape with names and literals
+//! erased, `None` without a body) and its nested `blocks` (control bodies
+//! and closure bodies with their label). Both share one shape language.
+//!
 //! T-RUST-04Q resolution (this file, never the bridge): every symbol
 //! carries its qualified defining `module` (crate-rooted:
 //! `relay_engine::lanzador::real` for
@@ -46,7 +51,7 @@
 //! never `None`. A file that does not parse yields empty facts — never a
 //! panic, never `None` — like the Python row.
 
-use mcview_facts::{BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -899,6 +904,176 @@ fn preceding_attributes(node: Node, src: &str) -> Vec<String> {
     names
 }
 
+/// Named children that carry shape: comments never do (like Python's AST,
+/// which does not see them at all — two functions differing only in a
+/// comment share their skeleton).
+fn code_children(node: Node) -> Vec<Node> {
+    children_of(node)
+        .into_iter()
+        .filter(|c| {
+            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment" | "comment")
+        })
+        .collect()
+}
+
+/// `ts.py:_shape`: nested node types down to a fixed depth. Only kinds —
+/// never text — so identifiers, literals and types are erased and two
+/// functions with the same shape produce the same string. Without the cap
+/// two long different functions share a prefix and the hash stops
+/// discriminating.
+fn shape(node: Node, depth: u8) -> String {
+    if depth >= 3 {
+        return node.kind().to_owned();
+    }
+    let kids = code_children(node);
+    if kids.is_empty() {
+        node.kind().to_owned()
+    } else {
+        format!(
+            "{}({})",
+            node.kind(),
+            kids.iter().map(|c| shape(*c, depth + 1)).collect::<Vec<_>>().join(",")
+        )
+    }
+}
+
+/// Statements of a body-like node: the named children of a `block`, or the
+/// single node itself when the body is one expression (`|x| x + 1`).
+fn unit_statements(body: Node) -> Vec<Node> {
+    if body.kind() == "block" {
+        code_children(body)
+    } else {
+        vec![body]
+    }
+}
+
+/// The skeleton of one function symbol: `|`-joined shapes of its body's
+/// top-level statements (`ts.py:skeleton`). `None` without a body (a trait
+/// declaration, an `extern` signature); `Some("")` for an empty body
+/// (falsy downstream, like the TS join of no pieces).
+fn fn_skeleton(fn_node: Node) -> Option<String> {
+    let body = fn_node.child_by_field_name("body")?;
+    if body.kind() != "block" {
+        return None;
+    }
+    Some(
+        unit_statements(body)
+            .iter()
+            .map(|s| shape(*s, 0))
+            .collect::<Vec<_>>()
+            .join("|"),
+    )
+}
+
+/// Nested-block fingerprints of one function: `(block line, label,
+/// skeleton)`, walk order. Control bodies (`if`/`else`, `match` arms,
+/// `for`, `while`, `loop`) and closure bodies — the units an author could
+/// extract. It descends through everything — Rust nests control inside
+/// expressions (`let y = if c {..} else {..}`) — and prunes only at nested
+/// function items: each `fn` is its own symbol and its blocks come on its
+/// own turn (the `_nested_bodies` rule). `else if` yields the nested `if`
+/// as the `else` body and the walk descends into it for its own units.
+fn fn_blocks(fn_node: Node) -> Vec<(u32, String, String)> {
+    fn push(out: &mut Vec<(u32, String, String)>, node: Node, label: &str, stmts: &[Node]) {
+        let skeleton = stmts.iter().map(|s| shape(*s, 0)).collect::<Vec<_>>().join("|");
+        out.push((line_of(node), label.to_owned(), skeleton));
+    }
+    let mut out = Vec::new();
+    let Some(body) = fn_node.child_by_field_name("body") else {
+        return out;
+    };
+    let mut stack: Vec<Node> = unit_statements(body);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_item" | "function_signature_item" => continue,
+            "if_expression" => {
+                if let Some(c) = n.child_by_field_name("consequence") {
+                    let stmts = unit_statements(c);
+                    push(&mut out, n, "if", &stmts);
+                    stack.extend(stmts);
+                }
+                if let Some(alt) = n.child_by_field_name("alternative") {
+                    // `else_clause` wrapping a block or the nested `if`.
+                    if let Some(inner) = code_children(alt).into_iter().next() {
+                        let stmts = unit_statements(inner);
+                        push(&mut out, n, "else", &stmts);
+                        stack.extend(stmts);
+                    }
+                }
+                // The condition may hide a closure with its own control.
+                if let Some(cond) = n.child_by_field_name("condition") {
+                    stack.extend(code_children(cond));
+                }
+            }
+            "match_expression" => {
+                let walked_body = n.child_by_field_name("body");
+                if let Some(mb) = walked_body {
+                    let arms: Vec<Node> = code_children(mb)
+                        .into_iter()
+                        .filter(|c| c.kind() == "match_arm")
+                        .collect();
+                    for (k, arm) in arms.iter().enumerate() {
+                        if let Some(v) = arm.child_by_field_name("value") {
+                            let stmts = unit_statements(v);
+                            push(&mut out, n, &format!("caso{k}"), &stmts);
+                            stack.extend(stmts);
+                        }
+                    }
+                }
+                // The scrutinee may hide control (`match foo(if c {..})`):
+                // keep walking everything but the arms already covered.
+                stack.extend(
+                    code_children(n)
+                        .into_iter()
+                        .filter(|c| Some(*c) != walked_body),
+                );
+            }
+            "for_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "for", &stmts);
+                    stack.extend(stmts);
+                }
+                stack.extend(
+                    code_children(n)
+                        .into_iter()
+                        .filter(|c| Some(*c) != n.child_by_field_name("body")),
+                );
+            }
+            "while_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "while", &stmts);
+                    stack.extend(stmts);
+                }
+                stack.extend(
+                    code_children(n)
+                        .into_iter()
+                        .filter(|c| Some(*c) != n.child_by_field_name("body")),
+                );
+            }
+            "loop_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "loop", &stmts);
+                    stack.extend(stmts);
+                }
+            }
+            "closure_expression" => {
+                if let Some(b) = n.child_by_field_name("body") {
+                    let stmts = unit_statements(b);
+                    push(&mut out, n, "closure", &stmts);
+                    stack.extend(stmts);
+                }
+            }
+            _ => {
+                stack.extend(code_children(n));
+            }
+        }
+    }
+    out
+}
+
 /// Extract one Rust source text into [`FileFacts`], resolving module
 /// paths against the root-relative `rel` (`crates/mi-caja/src/ayuda.rs` →
 /// crate `mi_caja`, file module `[ayuda]`). A text that does not parse
@@ -1179,6 +1354,40 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     }
     decorators.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
 
+    // T-RUST-04S: one skeleton per function symbol (walk order, `None`
+    // without a body) and the nested-block fingerprints (walk order). The
+    // bridge only transports them; the minimum-statements rule is the
+    // consumer's, like `duplicates` over Python/TS.
+    let mut skeletons: Vec<SkeletonEntry> = Vec::new();
+    for &n in &function_nodes {
+        let name = n
+            .child_by_field_name("name")
+            .map(|m| text(m, src).to_owned())
+            .unwrap_or_default();
+        skeletons.push(SkeletonEntry {
+            line: line_of(n),
+            name,
+            skeleton: fn_skeleton(n),
+        });
+    }
+    let mut blocks: Vec<BlockEntry> = Vec::new();
+    for &n in &function_nodes {
+        let name = n
+            .child_by_field_name("name")
+            .map(|m| text(m, src).to_owned())
+            .unwrap_or_default();
+        let line = line_of(n);
+        for (start, label, skeleton) in fn_blocks(n) {
+            blocks.push(BlockEntry {
+                line,
+                name: name.clone(),
+                label,
+                start,
+                skeleton,
+            });
+        }
+    }
+
     Some(FileFacts {
         symbols,
         locales,
@@ -1186,6 +1395,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         branches,
         ref_sites,
         decorators,
+        skeletons,
+        blocks,
     })
 }
 

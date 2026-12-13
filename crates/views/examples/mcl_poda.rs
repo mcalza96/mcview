@@ -18,7 +18,7 @@ use std::time::Instant;
 
 /// Measured configuration (mirrored in `tests/mcl_poda.rs` and the report).
 pub const UMBRAL_PODA: f64 = 1e-5;
-pub const TOP_K_PODA: usize = 103;
+pub const TOP_K_PODA: usize = 104;
 
 const INFLATION: f64 = 1.4;
 const ITERACIONES: usize = 20;

@@ -1,37 +1,29 @@
-# Config propia de este repositorio, derivada con `mcview.py --init` y editada a mano.
-# Raíz del proyecto = este repo. Solo claves que `extraction/config.py:load` lee de verdad.
-# Raíces: procesos que realmente parten, declarados en el código (`if __name__ == "__main__"`)
-# y en `pyproject.toml` [project.scripts]. `selfcheck/` son raíces (lo que solo ellos tocan
-# no es código muerto) pero no producto.
-
+# Mapa de los crates Rust de mcview (único mapa del repo desde T-RUST-13A;
+# antes, mcview.rust.toml medía los crates y este archivo el Python retirado).
+# Uso: mcview --orient <crate o símbolo>; en MCP, projectPath al repo.
 [project]
-name = "mcview"
+name = "mcview-rust"
 root = "."
+language = "rust"
 
 [roots]
-dirs         = ["mcview.py", "mcp_server.py", "gate.py", "selfcheck/"]
-product_dirs = ["mcview.py", "mcp_server.py", "gate.py"]
+dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs", "crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
+product_dirs = ["crates/cli/src/main.rs", "crates/extract/src/main.rs"]
 
 [modules]
-"Extracción" = ["extraction/"]
-"Grafo"      = ["graph/"]
-"Vistas"     = ["views/"]
-"Render"     = ["render/"]
-"Selfcheck"  = ["selfcheck/"]
+CLI = ["crates/cli/"]
+Extraccion = ["crates/extract/"]
+Hechos = ["crates/facts/"]
+Grafo = ["crates/graph/"]
+Indice = ["crates/index/"]
+Vistas = ["crates/views/"]
 
 [areas]
-auxiliary = ["scripts/", "skills/", "docs/"]
-test      = ["selfcheck/"]
+test = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
+auxiliary = ["crates/extract/examples/", "crates/views/examples/"]
 
-[services]
-mcview     = "mcview.py"
-gate       = "gate.py"
-mcp_server = "mcp_server.py"
+[duplicates]
+exclude = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
 
 [exclude]
-dirs = ["crates"]
-# El oráculo no se analiza a sí mismo ni duplica el inventario: los
-# generadores (`selfcheck/oracle/*.py`, antes en `crates/`, ya excluido)
-# y el snapshot congelado (`selfcheck/oracle/corpus/`, T-RUST-03C) quedan
-# fuera del árbol vivo.
-patterns = ["^selfcheck/oracle/"]
+dirs = ["target/", "selfcheck/", "views/", "graph/", "render/", "extraction/", "scripts/", "skills/", "docs/", "crates/views/tests/golden/"]

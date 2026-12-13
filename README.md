@@ -6,8 +6,8 @@ question, and the answer is only as good as which five you happened to open.
 
 mcview computes the answer instead. From today's AST, in seconds, so it cannot be stale.
 
-One directory, one `.toml`, no dependencies on the main path. Python and TypeScript. Usable as a
-CLI or as an MCP server.
+One binary, one `.toml` in the project you measure. Python, TypeScript and Rust. Usable as a
+CLI or as an MCP server (`mcview --mcp`).
 
 ### What it is for, and what it is not
 
@@ -65,17 +65,25 @@ Three steps produce a graph — inventory, scope, references — and **every vie
 without looking at the code again**. A defect in one step therefore shows up in every view at
 once, which is why fixes go to the step and never to the view.
 
-![how mcview is put together](docs/ARQUITECTURA.png)
+The implementation is a Rust workspace of six crates, in dependency order:
 
-That figure is drawn BY the tool from [`docs/ARQUITECTURA.toml`](docs/ARQUITECTURA.toml), and
-every box names a target that has to resolve — a stage pointing at something that does not
-exist fails the render instead of shipping. Every measurement on it was taken on the commit
-that ships it, and the footer states what the figure does NOT claim, which is usually worth as
-much as the drawing.
+- **`crates/facts`** — the per-file facts contract and the `mcview.toml` reader/discovery.
+  Nothing else lives here, and nothing in it knows about extraction or graphs.
+- **`crates/extract`** — source text to facts, one file at a time (the `mcview-extract`
+  binary): Python, TypeScript and Rust extractors behind one facts contract.
+- **`crates/graph`** — cross-file resolution over those facts: lexical scope, reference
+  resolution with grades of evidence, the graph itself, and the PageRank/Markov machinery
+  the views share.
+- **`crates/views`** — every view over that graph (heat map, orient, sequence, atlas,
+  locks, seams, figures…). A view never looks at the code again.
+- **`crates/index`** — the live index that ties them together: collect files, hold the
+  per-file facts cache, build/resolve the graph, answer queries.
+- **`crates/cli`** — the thin `mcview` binary over `crates/index`: flag parsing,
+  presentation, mode dispatch — and the MCP server behind `mcview --mcp`.
 
-```bash
-mcview --walkthrough docs/ARQUITECTURA.toml --png docs/ARQUITECTURA.png
-```
+That layering is the "three steps" above with names: inventory is `extract`, scope and
+references are `graph`, and everything a person or an agent reads comes out of `views`
+through `cli`/`index`.
 
 A random walker starts at the **declared entry points** and follows references. Where it spends
 its time is the usage mass (personalized PageRank); where it gets trapped are the modules (Markov
@@ -90,8 +98,8 @@ the system runs".
 That also explains the one thing you have to configure. Without declared roots there is nowhere
 to seed, and reachability declares the whole project dead.
 
-[`docs/THEORY.md`](docs/THEORY.md) has the formulas, the parameters that were measured rather
-than chosen, and where each one runs.
+[`docs/THEORY.md`](docs/THEORY.md) has the formulas and the parameters that were measured rather
+than chosen.
 
 ### Two decisions that shape everything downstream
 
@@ -142,16 +150,15 @@ table below](#what-each-number-does-not-claim).
 
 Everything accepts `--json`.
 
-**The two surfaces are not two products, and one launches the other.** The MCP server is
-started as `mcview --mcp` — the CLI is its entry point, `mcp_server.py` imports nothing from
-it, and the dependency only runs that way. So the question is never "CLI or MCP": it is which
-shape the answer has to take.
+**The two surfaces are not two products.** The MCP server is started as `mcview --mcp` — the
+same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.
+So the question is never "CLI or MCP": it is which shape the answer has to take.
 
-|  | MCP (11 tools) | CLI (17 views with no MCP twin) |
+|  | MCP (11 tools) | CLI (views with no MCP twin) |
 |---|---|---|
 | who asks | an agent, mid-task | a person, or a hook, or a script |
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
-| the cost that matters | the warm rebuild — ~0.1 s, because the server caches per file | the cold build — ~3 s, and it pays it every invocation |
+| the cost that matters | the warm query — ~0.03 s for `--orient` on this workspace, facts cached per file (measured, see below) | the cold build — ~0.45 s for `--orient` here, paid per invocation unless the cache is used |
 
 `--walkthrough`, `--atlas --html`, `--workshop` and `--cross` are CLI-only because an SVG or
 an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`
@@ -201,16 +208,18 @@ work goes.
 **What would change the calculus.** If the extraction layer has to grow — more languages, or a
 persistent graph so a large repository does not pay the parse on every call — that is a core of
 its own and it will be written. It is not written yet because the measurement does not ask for
-it: building the graph costs ~3 s cold on a 6k-symbol repository and every view over it runs
-in milliseconds — and the one place that cost was actually paid per call, the MCP server's
-edit-ask loop, is covered by an in-process per-file facts cache. Measured end to end against
-the running server: 3.11 s on the first call, 0.03 s when nothing moved, **0.13 s on the call
-right after editing a file** — which is the one that used to cost the full rebuild. The floor
-is not re-parsing the edited file (3 ms) but the work that is global by definition: resolving
-names and refilling the project's dictionaries. That cache dies with the process and keeps zero
-state on disk, which is the line this project does not cross. And the blocker for more languages is not the
-parser: it is that each framework declares its entry points differently, and a parser without
-those conventions produces a config that runs, reports numbers, and measures nothing.
+it. Measured on this workspace with the release binary built from this tree
+(`mcview --orient crates/cli --no-twins`; census: 2,224 symbols in 208 files): **~0.45 s cold**
+(empty `.mcview` cache; two runs 0.45 s and 0.48 s) and **~0.03 s warm** (per-file facts
+cached on disk under `.mcview/cache/`, keyed by content hash + extractor version, so a changed
+file simply misses and re-extracts). The floor of a warm query is not re-parsing — it is the
+work that is global by definition: resolving names against the whole project and refilling the
+dictionaries. That is also why the cache holds *per-file facts*, never the resolved graph: add
+a homonym in another file and the cached file's facts stay valid, yet its strong edge must
+degrade, which only happens if resolution truly re-runs globally. And the blocker for more
+languages is not the parser: it is that each framework declares its entry points differently,
+and a parser without those conventions produces a config that runs, reports numbers, and
+measures nothing.
 
 So: paired today, on evidence. Not paired on principle, and not paired forever.
 
@@ -240,8 +249,9 @@ The deeper reason mcview cannot borrow the index: **its views need what an index
 store.** A `nodes` row holds name, line, docstring, signature, decorators — metadata *about* a
 symbol, never its body. Without the body there is no lexical scope (the fix that removed 502
 fabricated strong edges), no anonymised skeleton (no duplicate detection at all) and no branch
-marks (no proven forks). So the ~3 s of construction is not a tax an index could refund: it is
-the price of holding the tree those three things come out of.
+marks (no proven forks). So the cold construction (~0.45 s for `--orient` on this workspace,
+measured above) is not a tax an index could refund: it is the price of holding the tree those
+three things come out of.
 
 So: use both, and do not cross the wires.
 
@@ -249,22 +259,31 @@ So: use both, and do not cross the wires.
 
 ## Install
 
-```bash
-# as a command
-pipx install git+https://github.com/mcalza96/mcview
-pipx inject mcview tree_sitter tree_sitter_typescript   # only for TypeScript projects
+The tool is the Rust binary pair `mcview` / `mcview-extract`. Building them needs a Rust
+toolchain (`cargo`); running them needs no interpreter and no package-manager modules — the
+Python, TypeScript and Rust parsers are compiled into `mcview-extract`, including for
+TypeScript projects.
 
-# or copy the directory — no install, works offline
-git clone https://github.com/mcalza96/mcview && cp -r mcview/ /path/to/your-project/
+```bash
+git clone https://github.com/mcalza96/mcview
+cd mcview
+
+# recommended: build the release workspace and install both binaries
+# into ~/.local/bin (override with MCVIEW_INSTALL_PREFIX). The script
+# verifies the install: `mcview --mcp` answers tools/list and
+# `mcview-extract` emits {} over an empty directory.
+scripts/install.sh
+
+# or install just the CLI binary from the workspace path
+cargo install --path crates/cli
+
+# remove the installed Rust binaries (restores a backup install.sh made, if any)
+scripts/uninstall.sh
 ```
 
-Requires Python **3.11+**. The main path has zero dependencies; `numpy`/`scipy` are needed only
-by `--modules`, `--k`, `--hierarchy`, `--islands` and `--views`, and `tree_sitter` only by
-TypeScript projects. Each says what to install and exits.
-
-Copying the directory is the model the five bundled skills and the portability check document
-and verify; the packaged command exists so you do not have to clone. Both work — the entrypoint
-puts its own directory on `sys.path` either way.
+`cargo install --path crates/cli` installs the same `mcview` binary; `scripts/install.sh`
+additionally installs `mcview-extract` and verifies the MCP tool list against the versioned
+`crates/cli/src/mcp_tools.json`.
 
 ### As an MCP server
 
@@ -272,10 +291,9 @@ puts its own directory on `sys.path` either way.
 claude mcp add --scope user mcview -- mcview --mcp
 ```
 
-Eleven tools, listed above. When the server is global, pass `projectPath`: one process serves many
-repositories, and without it the answer depends on the directory the client launched it from.
-
-Not on PyPI — the name is taken there by an unrelated project.
+Eleven tools, listed above, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
+server is global, pass `projectPath`: one process serves many repositories, and without it the
+answer depends on the directory the client launched it from.
 
 ---
 
@@ -290,9 +308,11 @@ mcview --map       # where the system goes
 
 **Declaring the roots is half the work, and it is the only mandatory part.** `--init` will not
 decide which entry points matter — that is a statement about the project, not about the file
-system — but it stops you writing them from memory. It reads `[project.scripts]`, the Dockerfile
-`CMD`, the decorators that register into a dispatch dict and the process entrypoints, and writes
-each root with its provenance:
+system — but it stops you writing them from memory. It reads a Rust workspace's `[[bin]]` targets
+and `main.rs` files, `[project.scripts]`, the Dockerfile `CMD`, the decorators that register
+into a dispatch dict and the process entrypoints, and writes each root with its provenance
+(the example below is the Python-project shape; a Rust workspace derives its binary `main.rs`
+files instead):
 
 ```toml
 [roots]
@@ -342,7 +362,7 @@ doors were exact.
 ```toml
 [surfaces]
 telegram = ["_handle_text_message", "_handle_command"]
-cli      = ["cli.py:main"]              # `file:symbol` when the name is not unique
+cli      = ["crates/cli/src/main.rs:main"]   # `file:symbol` when the name is not unique
 ```
 
 A surface seeds roots, resolves as a target (`--orient telegram`), and anchors a flow. Without
@@ -358,30 +378,56 @@ you the candidate list so you can ask instead of guess.
 
 ### Two shapes, both of them text
 
-Everything below is mcview measuring **itself**, which is also how the layer inversion three
-paragraphs down got found.
+Everything below is mcview measuring **itself**, over this very workspace.
 
 `--map` gives the usage mass, which answers *where does the system actually go*:
 
 ```
-  HEAT MAP — mcview
+  HEAT MAP — mcview-rust
   expected usage mass, derived from structure (without executing anything)
 
-  2 files concentrate 50% of usage · 6 hold 80%   (of 39)
+  2 files concentrate 50% of usage · 9 hold 80%   (of 78)
 
-  47.67% ██████████████████████████████████████████ mcp_server.py
-  12.21% ██████████                                 views/seams.py
-  10.75% █████████                                  mcview.py
-   4.94% ████                                       gate.py
-   4.32% ███                                        extraction/factory.py
-   3.60% ███                                        extraction/config.py
-   3.51% ███                                        extraction/core.py
-   3.47% ███                                        extraction/ts.py
+  44.19% ██████████████████████████████████████████ crates/cli/src/main.rs
+   7.99% ███████                                    crates/views/src/sequence.rs
+   6.01% █████                                      crates/views/src/seams.rs
+   5.00% ████                                       crates/graph/src/weave.rs
+   4.34% ████                                       crates/views/src/views.rs
+   4.16% ███                                        crates/extract/src/main.rs
+   3.89% ███                                        crates/index/src/collect.rs
+   3.03% ██                                         crates/cli/src/init.rs
+   2.68% ██                                         crates/extract/src/cache.rs
+   2.48% ██                                         crates/extract/src/rust_extract.rs
+   2.11% ██                                         crates/facts/src/config.rs
+   1.87% █                                          crates/views/src/exists.rs
+   1.51% █                                          crates/views/src/flow.rs
+   1.45% █                                          crates/cli/src/mcp.rs
+   1.14% █                                          crates/graph/src/lib.rs
+   0.80% █                                          crates/views/src/communities.rs
+   0.74% █                                          crates/facts/src/facts.rs
+   0.67% █                                          crates/extract/src/lib.rs
+   0.66% █                                          crates/index/src/lib.rs
+   0.58% █                                          crates/extract/src/py_ast.rs
+   0.50% █                                          crates/extract/examples/rust_workspace.rs
+   0.47% █                                          crates/views/src/page.rs
+   0.44% █                                          crates/views/src/services.rs
+   0.44% █                                          crates/views/src/consumption.rs
+   0.38% █                                          crates/views/src/orient.rs
+   0.38% █                                          crates/views/src/journey.rs
+   0.37% █                                          crates/views/src/graph.rs
+   0.35% █                                          crates/graph/src/contracts.rs
+   0.28% █                                          crates/views/src/heatmap.rs
+   0.23% █                                          crates/index/src/derived.rs
+
+  37 product files with mass < 0.01% — cold periphery.
+  They are not DEAD_CANDIDATE: they are referenced, but the system
+  barely goes through them. It is where entropy piles up unsignalled.
 ```
 
 Read it against the caveat, not around it: this is structural centrality, and it is *measured*
-not to predict execution (AUC 0.506). `mcp_server.py` holding half the mass says every tool
-call goes through one dispatch, not that it is the most important file.
+not to predict execution (AUC 0.506). `crates/cli/src/main.rs` holding 44% of the mass says
+every command and MCP call goes through one dispatch in the CLI crate, not that it is the most
+important file.
 
 `--orient <target> --flow --mermaid map` gives the neighbourhood — who reaches a target, what
 it reaches, and what every path crosses first:
@@ -389,36 +435,27 @@ it reaches, and what every path crosses first:
 ```mermaid
 flowchart TB
   subgraph USA["who uses it"]
-    U0["extraction<br/><i>8 refs</i>"]
-    U1["views<br/><i>2 refs</i>"]
-    U2["graph<br/><i>2 refs</i>"]
+    U0["Grafo<br/><i>28 refs</i>"]
+    U1["CLI<br/><i>12 refs</i>"]
+    U2["Hechos<br/><i>5 refs</i>"]
   end
-  subgraph OBJ["extraction/core.py"]
-    P0["extraction/<br/><i>1 file</i>"]
-  end
-  subgraph DEP["what it depends on"]
-    D0["views<br/><i>2 refs</i>"]
-    D1["extraction<br/><i>0 refs</i>"]
+  subgraph OBJ["crates/facts/src/config.rs"]
+    P0["crates/facts/src/<br/><i>1 arch</i>"]
   end
   U0 --> OBJ
   U1 --> OBJ
   U2 --> OBJ
-  OBJ --> D0
-  OBJ --> D1
-  GUARD["crosses first:<br/>query 60% · compare 60% · make_project 60%"]
+  GUARD["crosses first:<br/>Args 67% · run 33% · print_reach_rows 33%"]
   OBJ -.-> GUARD
   style GUARD stroke-dasharray:4 4
   style OBJ stroke-width:3px
 ```
 
-**That diagram is the reason it is worth drawing.** An earlier run of it put `render` in the
-"depends on" box — the analysis core depending on the presentation layer, which cannot be
-true. It was a fabricated edge: `_mark_branches` has five dict comprehensions over `x`, the
-scope rule asked "is `x` read outside THIS comprehension?" once per comprehension, and the
-reads inside comprehension #2 count as outside comprehension #1. So none of them bound it,
-and every `x` resolved to a one-letter function in `render/journey.py` carrying the strongest
-evidence the tool can give. The rule now asks the question about ALL the binders of a name at
-once. A diagram is worth having when it makes a wrong answer look wrong.
+**That diagram is the reason it is worth drawing.** It shows the `mcview.toml` reader
+(`crates/facts/src/config.rs`, module `Hechos`) reached from `Grafo` and `CLI` — plumbing
+every mode depends on, not product logic. Read it as a claim to go and verify, not a picture
+to believe: when a box or an edge cannot be true, that impossibility names a concrete path to
+read three functions in. A diagram is worth having when it makes a wrong answer look wrong.
 
 And when the question is a JOURNEY rather than a map, `--walkthrough <spec.toml>` draws it: lanes
 per process, stages in order, and the cuts as **bands** rather than arrows. It does not infer the
@@ -470,29 +507,35 @@ call at each level, so it is a **narrative with a cut**. `--all` answers the oth
 *which edges can this flow take at all* — and it is a **set**, not an order:
 
 ```
-  REACHABLE FROM — Ingesta   (256 entry symbols)
-  2003 symbols · 51516 edges · 32% of the project
-  447 of them through UNAMBIGUOUS names (22%)
+  REACHABLE FROM — crates/cli/src/main.rs   (39 entry symbol(s))
+  1259 symbols · 5390 edges · 57% of the project
+  393 of them through UNAMBIGUOUS names (31%) — the rest arrive only through a name
+  several symbols share, which is reach you cannot stand on
 
-  the narrative (`--sequence` without `--all`) shows 11 of them — 0.5%
+  the narrative (`--sequence` without `--all`) shows 1 of them — 0.1%
 
-  line of work            symbols   unamb   share
-  Ingesta                     256     256   61.0%
-  tests/unit                  553       1   22.2%
-  Recuperación                110      80    1.7%
+  line of work   symbols   unamb  share
+  ------------------------------------
+  CLI              159     158   53.0%
+  Vistas           483      73   28.2%
+  Grafo            133       3    7.1%
+  Indice            68       7    5.1%
+  Extraccion       383     138    3.8%
+  Hechos            29      14    2.8%
+  docs               4       0    0.0%
 ```
 
-Two things there are the point. **The cut is now a number**: the readable narrative covers 0.5%
-of the reach, and a cut whose size is unknown reads as if it were everything. And the reach is
-reported at **two grades of evidence**, the same contract the liveness census uses — the wide
-closure follows any resolved name, the narrow one only names belonging to a single symbol. Look
-at `tests/unit`: 553 symbols reachable, **1** of them unambiguously. That is not the suite being
-called by the ingestion path, it is `get`, `run` and `main` landing on the nearest namesake.
+Two things there are the point. **The cut is now a number**: the readable narrative shows 1 of
+the 1,259 reachable symbols — 0.1% — and a cut whose size is unknown reads as if it were
+everything. And the reach is reported at **two grades of evidence**, the same contract the
+liveness census uses — the wide closure follows any resolved name, the narrow one only names
+belonging to a single symbol. Look at `Grafo` in that table: 133 symbols reachable, **3** of
+them unambiguously. That wide closure is shared names landing on namesakes, not 133 graph
+functions on the CLI entry's path.
 
 This is not a ranking problem, which is why mass does not solve it: PageRank is what *does* the
 pruning, and it is measured not to predict execution. The set comes from reachability and the
-share from the absorbing chain — both already in the tool, neither needing numpy. What was
-missing was an output.
+share from the absorbing chain — both already in the tool. What was missing was an output.
 
 ---
 
@@ -530,7 +573,8 @@ block; an empty result means nothing is interposed, so there is no chokepoint to
 on — building one is design, not cleanup.
 
 **Status, plainly: this is a capability, not yet a practice.** The primitive is verified against
-13 graphs with known answers (`selfcheck/check_contracts.py`), and no project has declared a
+the frozen golden graphs in `crates/graph/tests/` (contracts parity against the oracle dump,
+kept as specification since the Python retirement), and this repo's `mcview.toml` declares no
 contract yet — the half that gets used is `--propose`, and its finding so far has been *there is
 no chokepoint here*. Read the section as "what this makes possible", not as "what teams do with
 it".
@@ -563,7 +607,9 @@ the 0.05%-of-mass subsystem from earlier: half of it had run.
 
 **The probe is not part of mcview.** It lives in the project being measured, because it has to run
 inside that project's deployed process; mcview only reads the JSONL it leaves behind. A reference
-implementation is in [`docs/liveness_probe.py`](docs/liveness_probe.py). It uses `sys.monitoring`
+implementation is in [`docs/liveness_probe.py`](docs/liveness_probe.py), and it stays Python on
+purpose: it has to run inside the measured Python process, so the Rust binary never imports or
+runs it — it reads only the JSONL census such a probe leaves behind. It uses `sys.monitoring`
 (PEP 669) and returns `DISABLE`, which turns monitoring off for that code object after the first
 hit — each function costs once and nothing thereafter. It is a census, not a profiler, and can be
 left on in a real process: measured overhead over 3M calls was indistinguishable from noise.
@@ -619,19 +665,21 @@ a root is undeclared. Fix the `.toml` before reading anything else in that run.
 
 ## The pre-write gate
 
-Detecting duplication means cleaning it up later; the gate is about it not happening. A
-`PreToolUse` hook on `Write|Edit` queries the index before code reaches disk and warns if it
-already exists. ~60 ms. It never blocks and fails open — any error or missing index lets the write
-through, because a hygiene tool cannot stop the work.
+Detecting duplication means cleaning it up later; the gate is about it not happening. The query
+behind it is the CLI's `--exists`: it checks a candidate file against the index by name and by
+shape before the code reaches disk. A `PreToolUse` hook on `Write|Edit` can run that query (and
+a hook script is yours to wire — the shipped entry point is the Rust `mcview` binary, not a
+separate gate program). Wire it fail-open: any error or missing index lets the write through,
+because a hygiene tool cannot stop the work.
 
 ```bash
 mcview --reindex          # build the cache
-mcview --exists file.py
+mcview --exists crates/cli/src/main.rs
 ```
 
-The default threshold (0.75, `MCVIEW_GATE_THRESHOLD`) loses recall deliberately: at 0.55 it would
-catch more real duplication but fire on 58% of writes, and a gate that always shouts becomes
-invisible.
+The default shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately:
+lower would catch more real duplication but fire far more often, and a gate that always shouts
+becomes invisible.
 
 ---
 
@@ -639,90 +687,45 @@ invisible.
 
 | decision | why |
 |---|---|
-| **No dependencies on the main path** | Verified by blocking the optional modules, not by reading imports. It is what makes installing a matter of copying a directory. |
-| **Config lives outside the tool** | While `mcview.toml` sat inside `mcview/`, extracting the module carried the previous project's roots with it. It is now discovered by walking up from the current directory. |
-| **Layers are directories, not packages** | Mounted on `sys.path`, so imports stay flat. A real package forces `python -m mcview` and breaks the copy model. The price: two layers cannot share a file name — `_layers.collisions()` checks that rather than trusting it. |
+| **One Rust binary, no interpreter on the main path** | `scripts/install.sh` / `cargo install --path crates/cli` build `mcview` (+ `mcview-extract`) from the workspace; a measured Python or TypeScript project needs no package installed for the tool to read it. Locked by `cargo test --workspace` against the frozen goldens, not by reading imports. |
+| **Config lives outside the tool** | While `mcview.toml` sat inside the tool directory, extracting it carried the previous project's roots along. It now lives at the measured project's root (this repo's maps its Rust crates) and is discovered by walking up from the current directory. |
+| **Crates are the layers, one dependency direction** | `facts` is the leaf contract; `extract` and `graph` build on it, `views` on `graph`, `index` on all of them, `cli` on top. No layer reaches back up, so a defect is fixed in the step that owns it (facts, extraction or resolution), never patched into the view that showed it. |
 | **The skills travel inside** | `orient-session`, `mcview-repo`, `mcview-process`, `mcview-install`, `diagram-system`. Shipping the engine without the manual is what lets somebody read a ranking as a conclusion. |
-| **Expensive views are not MCP tools** | `--k`, `--hierarchy`, `--islands` and `--views` run in minutes on a large repo. A call that blocks for minutes is one nobody makes twice. (Duplicate analysis left this list: prefix filtering took it from 25 s to 2.3 s on the reference backend.) |
+| **Expensive views are not MCP tools** | `--views` and the community views can cost seconds or more on a larger graph (measured `--views` on this workspace: ~11 s warm, see Limits). A call that blocks is one nobody makes twice mid-task. |
 
-Eleven self-checks travel with it, in `selfcheck/`. Three cover failure modes that do not
-crash: a config key drifting from its reader — the view returns empty, which reads as a
-finding — encapsulation eroding until the directory no longer copies cleanly, and a figure
-losing the metadata that makes it readable without eyes. The second runs the CLI as a
-subprocess from a temporary directory, because importing the modules proves nothing when
-`sys.path` and `cwd` are already contaminated.
+The gate that ships with the workspace is `selfcheck/run_gate.py` — tooling, not product: it
+runs the checks from the tree root and writes `.gate/junit.xml`. One run is `cargo test
+--workspace`, the remaining `selfcheck/check_*.py` checks (`check_dead_names`,
+`check_python_ratchet`), and a rule that no generator lives in `crates/`. It exits nonzero if
+any of them does.
 
-They answer in three states, not two: **`0` it measured and passed, `2` it measured NOTHING,
-`1` it failed.** A lock that skips is not a lock that passes, and while both exited `0` they
-were indistinguishable — a fresh clone with no `mcview.toml` ran the eleven, saw eleven greens,
-and four of them had compared zero cases. `check_reach` still exits `0` with TypeScript
-skipped, and that is the rule working: it measured Python. `2` is for a run that measured
-nothing at all. Run them in CI with `2` treated as failure.
+Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
+since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
+produced, exercised by `cargo test` — every view, figures included, is parity-locked against
+its golden. A `crates/*/tests/gen_*.py` generator is rejected by the gate, because a second
+source of truth is how a frozen spec quietly becomes a live one.
 
-The eleventh is the newest and it was written because the tool was failing it. Its figures
-shipped with no `<title>`, no `<desc>` and no `role` — to a screen reader, an empty box —
-and the journey's per-step tooltips were emitted flat at the SVG root, siblings of the
-circles they claimed to annotate, which makes them tooltips for nothing while reading, in
-the code, exactly like an annotated figure. `check_figures.py` now measures the real
-output: name first and short, a description of what the figure SHOWS rather than of its
-geometry, live `aria-labelledby`, and prefixed ids so two figures inlined in one page
-cannot capture each other's markers.
+Four lessons from the locks that shaped this suite still govern the Rust ones:
 
-The seventh asks somebody else. Every other lock checks mcview against a fixture mcview wrote,
-and a parser bug consistent with itself passes all of them; `check_external_index.py` compares
-the census against an independent extractor — a code index's SQLite, when one is present — and
-skips loudly when it is not. It is never a runtime dependency.
-
-The agreement is the interesting part. Across four Python projects, up to 38,769 symbols, the
-two inventories are **0.0–0.2% apart**: two implementations, two languages, the same census.
-On TypeScript they sit 33.8% apart, and that decomposes into vocabulary (a React component
-written `const Panel = memo(...)` is a symbol here and a constant there) and nesting — mcview
-indexes a function-valued `const` declared *inside* another function, which an index built for
-retrieval does not. Both explained before being pinned, because a baseline nobody explained
-just freezes a bug.
-
-What it catches was seeded, not assumed: breaking attribute resolution takes "resolved calls
-mcview lacks" from 117 to 2,997. What it does not catch is equally measured — a fabricated
-edge. That check was built and discarded when reintroducing a real precision bug moved it by
-zero, twice. An index that resolves ~38% of references cannot be the precision oracle of one
-that resolves all of them; it is missing the case, not the criterion.
-
-The eighth asks whether the same command over the same code gives the same answer. It should be
-too obvious to test and it was not: twelve views depended on `PYTHONHASHSEED`, and not only in
-the order of equal rows — the fraction of paths crossing one symbol came out at 67% under one
-seed and 72% under another. A percentage that moves with string hashing is not a measurement.
-
-Five causes, one shape: something walked a `set`, and either broke a tie by insertion order or
-ACCUMULATED FLOATS. Floating-point addition is not associative, so the same set summed in a
-different order returned `0.023309784847592552` against `...555` — invisible on screen, enough
-to change a hash, enough to flip a rounded percentage on a boundary. All five are fixed at their
-source, never at the view that showed them.
-
-It runs in 9.5 s, and it replaced a 21-minute harness that verified nothing: that one ran the
-CLI as a subprocess once per case, so every case re-parsed the whole repository. Its baseline
-had never been recorded, its seed mode died on an import, and its scoping flag was parsed and
-never used — three modes, none working. Its own docstring said an hour-long lock does not get
-run, and one that does not get run is not a lock.
-
-Two of these locks carry a fingerprint of the source tree, because both of them once mistook a
-repository somebody was editing for a regression. A lock that fabricates a catastrophe trains
-you to ignore it, which is worse than not having one.
-
-The ninth covers the defect this codebase produces most: a value COMPUTED AND THEN DROPPED.
-Nothing crashes, so the only signal is the absence of an effect nobody was measuring — a flag
-parsed and never passed to what it was scoping, a mode that never ran, a declaration the other
-side never read. It is deliberately narrow: plain assignments only, because counting loop
-unpacking turned one real finding into seven rows, and a check with six harmless rows is one
-people learn to skip. Verified against the commit that still carried the bug, where it names the
-line exactly — and it found three more in the tree it was written for.
-
-The tenth guards the cache. A per-file facts cache makes the MCP server's warm rebuild 37×
-faster, and buys exactly one new class of bug: an entry surviving a change it should not
-survive. The lock compares a warm rebuild against a cold one — the cold build is the
-definition of truth — under four edits, and the decisive one is a HOMONYM added in another
-file: the cached file's facts stay valid, yet its strong edge must degrade, which only
-happens if resolution truly re-runs globally. It was verified to fail before trusted to
-pass: sabotage the mtime check and it names the four symptoms.
+- **Measured nothing is not passed.** A check that compared zero cases and exited green is
+  indistinguishable, from the exit code alone, from one that compared them all — a fresh clone
+  once ran the whole suite green while four checks had compared nothing. The gate therefore
+  treats any nonzero exit, including a check that could not measure at all, as failure.
+- **A value computed and then dropped is this codebase's favourite defect.** Nothing crashes;
+  the only signal is an effect nobody was measuring. `check_dead_names` still guards that shape
+  in the Python that remains, deliberately narrow (plain assignments only) so its few rows are
+  real findings a person will read.
+- **Determinism is a measurement property.** The same command over the same code must give the
+  same answer, byte for byte. In Rust that is bought structurally — ordered (`BTreeMap`) maps
+  and canonical accumulation order in `crates/views`/`crates/graph` — because floating-point
+  addition is not associative: the same set summed in a different order can return a different
+  last bit, enough to flip a rounded percentage on a boundary. A percentage that moves with
+  iteration order is not a measurement.
+- **The cache must survive a homonym.** The per-file facts cache makes a warm query cheap and
+  buys exactly one new class of bug: an entry surviving a change it should not survive. It is
+  sound only because resolution still re-runs globally — add a homonym in another file and the
+  cached file's facts stay valid, yet its strong edge must degrade. The extract cache parity
+  tests lock that behaviour; a cache that held the resolved graph instead could not.
 
 ---
 
@@ -734,11 +737,14 @@ pass: sabotage the mtime check and it names the four symptoms.
   Q. Q as a scalar compares well; "these are the N modules" does not hold.
 - **It does not see argument filtering.** It finds "reaches the sink without crossing the guard",
   not "crossed the guard but forgot the tenant filter".
-- **Nested blocks are Python only.** In TypeScript the report says `0 blocks` — not "no duplication
-  inside functions", but "not looked for there".
+- **Nested blocks follow each extractor's skeleton.** Where an extractor emits no block
+  skeleton, the report says `0 blocks` — not "no duplication inside functions", but "not looked
+  for there".
 - **No external validation** against bugs or maintainability.
-- **Cost:** ~7 s over 5,500 symbols, ~2 min over 42,000. A real-time gate would need incremental
-  analysis.
+- **Cost:** measured on this workspace (2,224 symbols, release binary): `--orient` ~0.45 s cold
+  and ~0.03 s warm over the per-file cache; `--views` ~11 s warm. Cold cost grows with the
+  graph — extraction plus global resolution — which is why the warm path is the one an agent's
+  edit-ask loop lives on.
 
 Dated measurements in this file are quoted because they happened and do not change. Anything
 describing the current state of a repository is not quoted from memory — it is recomputed.

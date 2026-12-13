@@ -1,5 +1,7 @@
 //! Paridad contra el golden de T-RUST-01 (`crates/facts/tests/golden/`):
-//! los hechos exportados (`facts.json`) más la config del repo construyen
+//! los hechos exportados (`facts.json`) más la config congelada del corpus
+//! (`crates/extract/tests/corpus/corpus.toml`, la Python que el oráculo leyó;
+//! desde T-RUST-13A el `mcview.toml` vivo es el mapa Rust) construyen
 //! el grafo esperado (`graph.json`) campo a campo. Los fingerprints de
 //! skeleton/blocks no van en ese golden; los cubre `tests/parity.rs`
 //! contra su oráculo.
@@ -79,7 +81,10 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
     let graph_text = std::fs::read_to_string(golden_dir.join("graph.json")).expect("graph.json");
     let expected: GoldenGraph = serde_json::from_str(&graph_text).expect("graph.json parsea");
 
-    let cfg = Config::load(&repo_root().join("mcview.toml")).expect("config del repo");
+    let cfg = Config::load(
+        &repo_root().join("crates/extract/tests/corpus/corpus.toml"),
+    )
+    .expect("config congelada del corpus");
     let graph = build(&facts, &cfg);
 
     // symbols (id, name, kind, file, line, end)

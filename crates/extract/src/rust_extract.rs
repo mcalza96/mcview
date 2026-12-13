@@ -55,10 +55,14 @@
 //! too, an imported head is substituted from the file's `use` map, a
 //! head naming a declared child `mod` walks down, and anything else is
 //! kept as written (external crate). Unresolvable per-file shapes
-//! (bare unknown names, `Self::`, `super::` past the root) resolve to
-//! `""`, and the consumer falls back to the bare name — never a panic,
-//! never `None`. A file that does not parse yields empty facts — never a
-//! panic, never `None` — like the Python row.
+//! (bare unknown names, `super::` past the root) resolve to `""`, and
+//! the consumer falls back to the bare name — never a panic, never
+//! `None`. A grammar `ERROR` node somewhere in the file (T-RUST-04Q3:
+//! the pinned grammar chokes on a local named `raw`, among others) no
+//! longer discards the whole file: extraction proceeds over the
+//! recovered tree and the `ERROR` subtree simply matches no arm —
+//! discarding was turning one bad binding into a file with no facts at
+//! all, absolute cross-crate calls included.
 
 use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -471,74 +475,464 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// The trait a bare receiver's type indicates (T-RUST-04Q2 T2): `recv` must
-/// be a parameter of `fn_node` whose declared type mentions a generic
-/// parameter bounded by a trait (`harness: &mut H`, `H: Harness`), or a
-/// `dyn Trait` object (`h: &dyn Harness`). Concrete types, locals and
-/// destructured parameters indicate nothing per-file.
-fn param_bound_trait(fn_node: Node, recv: &str, src: &str) -> Option<Vec<String>> {
-    let params = fn_node.child_by_field_name("parameters")?;
-    for p in children_of(params) {
-        if p.kind() != "parameter" {
-            continue;
-        }
-        let pat = p.child_by_field_name("pattern")?;
-        if !(pat.kind() == "identifier" && text(pat, src) == recv) {
-            continue;
-        }
-        let ty = p.child_by_field_name("type")?;
-        for t in walk(ty) {
-            if t.kind() == "dynamic_type" {
-                if let Some(tr) = t
-                    .child_by_field_name("trait")
-                    .and_then(|tr| path_segments(tr, src))
-                {
-                    return Some(tr);
-                }
+/// The trait a type node indicates (T-RUST-04Q2 T2, extended in
+/// T-RUST-04Q3 (c)): a `dyn Trait` object or an `impl Trait` argument
+/// (grammar `abstract_type`) names its trait directly; a generic
+/// parameter type (`H`, `&mut H`, `Vec<H>`) names its first bound from
+/// `bounds`. Concrete types indicate nothing per-file.
+fn type_trait_of(
+    ty: Node,
+    src: &str,
+    bounds: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    for t in walk(ty) {
+        if t.kind() == "dynamic_type" {
+            if let Some(tr) = t
+                .child_by_field_name("trait")
+                .and_then(|tr| path_segments(tr, src))
+            {
+                return Some(tr);
             }
         }
-        let bounds = generic_bounds(fn_node, src);
-        if !bounds.is_empty() {
-            for t in walk(ty) {
-                if t.kind() == "type_identifier" {
-                    if let Some(segs) = bounds.get(text(t, src)) {
-                        return Some(segs.clone());
+        if t.kind() == "abstract_type" {
+            for c in children_of(t) {
+                if c.is_named() {
+                    if let Some(segs) = path_segments(c, src) {
+                        return Some(segs);
                     }
                 }
             }
         }
-        return None;
+    }
+    if !bounds.is_empty() {
+        for t in walk(ty) {
+            if t.kind() == "type_identifier" {
+                if let Some(segs) = bounds.get(text(t, src)) {
+                    return Some(segs.clone());
+                }
+            }
+        }
+    }
+    None
+}
+/// Whether a segment plausibly names a type (PascalCase head): enum and
+/// struct qualifiers do, modules and functions do not.
+fn starts_upper(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+}
+
+/// `(qualifier name, qualifier segments)` for a written path whose
+/// penultimate segment names a type (`Sesion::Marcada`, `a::Evento::X`):
+/// the variant/associated item is no symbol, but its qualifier is.
+fn qualifier_of(segs: &[String]) -> Option<(String, Vec<String>)> {
+    if segs.len() >= 2 {
+        let q = &segs[segs.len() - 2];
+        if starts_upper(q) && q != "Self" {
+            return Some((q.clone(), segs[..segs.len() - 1].to_vec()));
+        }
     }
     None
 }
 
-/// The trait a method call's receiver indicates (T-RUST-04Q2 T2): `self`
-/// (bare or through field chains: `self.h.m()`) inside `impl Trait` or
-/// `trait Trait` indicates that trait; a bare parameter of generic- or
-/// `dyn Trait`-typed indicates its bound. Anything else (concrete
-/// receivers, temporaries, `None`) indicates nothing.
+/// Prelude type names that never name a same-file symbol unless the file
+/// defines them itself: a bare `Option`/`Result` type use must not
+/// weak-match a user type of the same name in a sibling file.
+const PRELUDE_TYPES: &[&str] = &["String", "Vec", "Box", "Option", "Result"];
+
+/// Whether a type-position identifier is a use of a named type
+/// (T-RUST-04Q3 (a)): field types, parameter/return/let annotations,
+/// alias right-hand sides, generic arguments and pattern type heads
+/// are uses. Definitions (`name` role), trait positions (bounds,
+/// `dyn`, `impl Trait`, an `impl` header's own type/trait fields),
+/// generic-parameter usages, primitives (lowercase heads) and `Self`
+/// are not — the 04Q2 lock (`u32`, trait headers/bounds never sites)
+/// stands.
+fn type_use_site<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    non_use: &HashSet<usize>,
+    same_file: &BTreeSet<String>,
+) -> Option<(String, Option<Vec<String>>)> {
+    if under_non_use(node, non_use) {
+        return None;
+    }
+    // Only the outermost scoped type path judges (`a::b::C` once).
+    let mut top = node;
+    loop {
+        match parent_in(top, parents) {
+            Some(p) if p.kind() == "scoped_type_identifier" => top = p,
+            _ => break,
+        }
+    }
+    if top != node {
+        return None;
+    }
+    let mut generic_params: BTreeSet<String> = BTreeSet::new();
+    let mut cur = top;
+    while let Some(p) = parent_in(cur, parents) {
+        if matches!(
+            p.kind(),
+            "trait_bounds" | "dynamic_type" | "abstract_type" | "type_parameter"
+        ) {
+            return None;
+        }
+        if let Some(tp) = p.child_by_field_name("type_parameters") {
+            for t in walk(tp) {
+                if t.kind() == "type_parameter" {
+                    if let Some(nm) = t.child_by_field_name("name") {
+                        generic_params.insert(text(nm, src).to_owned());
+                    }
+                }
+            }
+        }
+        cur = p;
+    }
+    let parent = parent_in(top, parents)?;
+    if parent.kind() == "impl_item" {
+        return None;
+    }
+    if matches!(
+        role_field(parent, top),
+        Some("name" | "trait" | "path" | "alias")
+    ) {
+        return None;
+    }
+    let segs = path_segments(top, src)?;
+    let name = segs.last().cloned()?;
+    if !starts_upper(&name) || name == "Self" || generic_params.contains(&name) {
+        return None;
+    }
+    if segs.len() == 1 && PRELUDE_TYPES.contains(&name.as_str()) && !same_file.contains(&name) {
+        return None;
+    }
+    Some((name, Some(segs)))
+}
+
+/// Same-file struct field facts for receiver resolution (T-RUST-04Q3
+/// (c)): `(struct, field) -> indicated trait` of the field's declared
+/// type, the declared type node itself (for chained fields), and the
+/// set of struct names defined in this file.
+struct StructFields<'a> {
+    traits: BTreeMap<(String, String), Vec<String>>,
+    types: BTreeMap<(String, String), Node<'a>>,
+    names: BTreeSet<String>,
+}
+
+fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
+    let mut out = StructFields {
+        traits: BTreeMap::new(),
+        types: BTreeMap::new(),
+        names: BTreeSet::new(),
+    };
+    for &n in nodes {
+        if n.kind() != "struct_item" {
+            continue;
+        }
+        let Some(name_node) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let sname = text(name_node, src).to_owned();
+        out.names.insert(sname.clone());
+        let bounds = generic_bounds(n, src);
+        for d in walk(n) {
+            if d.kind() != "field_declaration" {
+                continue;
+            }
+            let (Some(fname), Some(ty)) = (
+                d.child_by_field_name("name"),
+                d.child_by_field_name("type"),
+            ) else {
+                continue;
+            };
+            let fname = text(fname, src).to_owned();
+            out.types.insert((sname.clone(), fname.clone()), ty);
+            if let Some(tr) = type_trait_of(ty, src, &bounds) {
+                out.traits.insert((sname.clone(), fname), tr);
+            }
+        }
+    }
+    out
+}
+
+/// The same-file struct a type node names: first type segment (in walk
+/// order) that a `struct_item` in this file defines.
+fn struct_name_of_type(ty: Node, src: &str, names: &BTreeSet<String>) -> Option<String> {
+    for t in walk(ty) {
+        if matches!(t.kind(), "type_identifier" | "scoped_type_identifier") {
+            if let Some(segs) = path_segments(t, src) {
+                if let Some(last) = segs.last() {
+                    if names.contains(last) {
+                        return Some(last.clone());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The trait a base-outward field chain indicates, starting from a
+/// struct defined in this file: the first field whose declared type
+/// names a trait wins; a concrete struct field continues the walk.
+fn field_chain_trait(
+    start: Option<String>,
+    fields_from_base: &[String],
+    src: &str,
+    fields: &StructFields,
+) -> Option<Vec<String>> {
+    let mut cur = start?;
+    for f in fields_from_base {
+        if let Some(tr) = fields.traits.get(&(cur.clone(), f.clone())) {
+            return Some(tr.clone());
+        }
+        let ty = fields.types.get(&(cur, f.clone()))?;
+        cur = struct_name_of_type(*ty, src, &fields.names)?;
+    }
+    None
+}
+
+/// The enclosing `impl`'s self type name, if any: the first type
+/// identifier of the `type` field (`Integrar<'_>` is a `generic_type`
+/// whose head names the struct).
+fn enclosing_impl_type<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Option<String> {
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        if p.kind() == "impl_item" {
+            let ty = p.child_by_field_name("type")?;
+            for t in walk(ty) {
+                if t.kind() == "type_identifier" {
+                    return Some(text(t, src).to_owned());
+                }
+            }
+            return path_segments(ty, src).and_then(|s| s.last().cloned());
+        }
+        if matches!(p.kind(), "trait_item" | "mod_item" | "source_file") {
+            return None;
+        }
+        cur = p;
+    }
+    None
+}
+
+/// Unwrap a method-call receiver to its base node plus the field names
+/// between base and call, base-outward (`self.mundo.borrow().m()` →
+/// (`self`, [`mundo`])). `borrow()`/`borrow_mut()` calls and
+/// references/parentheses are transparent; anything else (a computed
+/// receiver) names no static base.
+fn unwrap_receiver<'a>(mut v: Node<'a>, src: &str) -> Option<(Node<'a>, Vec<String>)> {
+    let mut fields: Vec<String> = Vec::new();
+    loop {
+        match v.kind() {
+            "field_expression" => {
+                let fname = v.child_by_field_name("field")?;
+                fields.push(text(fname, src).to_owned());
+                v = v.child_by_field_name("value")?;
+            }
+            "call_expression" => {
+                let func = v.child_by_field_name("function")?;
+                if func.kind() != "field_expression" {
+                    return None;
+                }
+                let m = func.child_by_field_name("field")?;
+                if !matches!(text(m, src), "borrow" | "borrow_mut") {
+                    return None;
+                }
+                v = func.child_by_field_name("value")?;
+            }
+            "parenthesized_expression"
+            | "reference_expression"
+            | "dereference_expression" => {
+                v = children_of(v).into_iter().find(|c| c.is_named())?;
+            }
+            _ => break,
+        }
+    }
+    fields.reverse();
+    Some((v, fields))
+}
+
+/// Declared-type facts of `fn_node`'s own scope (T-RUST-04Q3 (c)):
+/// `(name -> indicated trait, name -> declared type node)` for
+/// parameters, `let` bindings with a trait-indicating annotation, and
+/// `for` elements over a collection whose declared type mentions a
+/// `dyn`/`impl`/generic-bound trait (`for regla in reglas.iter_mut()`
+/// over `reglas: &mut [&mut dyn Regla]`). Nested items are not
+/// descended into, mirroring `own_bound`.
+fn local_bindings<'a>(
+    fn_node: Node<'a>,
+    src: &str,
+) -> (BTreeMap<String, Vec<String>>, BTreeMap<String, Node<'a>>) {
+    let bounds = generic_bounds(fn_node, src);
+    let mut traits: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut types: BTreeMap<String, Node<'a>> = BTreeMap::new();
+    if let Some(params) = fn_node.child_by_field_name("parameters") {
+        for p in children_of(params) {
+            if p.kind() != "parameter" {
+                continue;
+            }
+            let (Some(pat), Some(ty)) = (
+                p.child_by_field_name("pattern"),
+                p.child_by_field_name("type"),
+            ) else {
+                continue;
+            };
+            if pat.kind() != "identifier" {
+                continue;
+            }
+            let name = text(pat, src).to_owned();
+            types.insert(name.clone(), ty);
+            if let Some(tr) = type_trait_of(ty, src, &bounds) {
+                traits.insert(name, tr);
+            }
+        }
+    }
+    let mut stack: Vec<Node<'a>> = children_of(fn_node);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_item"
+            | "function_signature_item"
+            | "mod_item"
+            | "impl_item"
+            | "trait_item"
+            | "struct_item"
+            | "enum_item" => continue,
+            "let_declaration" => {
+                if let (Some(pat), Some(ty)) = (
+                    n.child_by_field_name("pattern"),
+                    n.child_by_field_name("type"),
+                ) {
+                    if pat.kind() == "identifier" {
+                        let name = text(pat, src).to_owned();
+                        types.entry(name.clone()).or_insert(ty);
+                        if let Some(tr) = type_trait_of(ty, src, &bounds) {
+                            traits.entry(name).or_insert(tr);
+                        }
+                    }
+                }
+            }
+            "for_expression" => {
+                if let (Some(pat), Some(val)) = (
+                    n.child_by_field_name("pattern"),
+                    n.child_by_field_name("value"),
+                ) {
+                    if pat.kind() == "identifier" {
+                        if let Some(tr) = iterable_trait(val, src, &types, &bounds) {
+                            traits
+                                .entry(text(pat, src).to_owned())
+                                .or_insert(tr);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        stack.extend(children_of(n));
+    }
+    (traits, types)
+}
+
+/// The trait a `for` iterable's elements indicate: unwrap `&`, parens
+/// and `iter()`/`iter_mut()`/`into_iter()` calls to the base, read the
+/// base's declared type (parameter, let-bound, or a same-file struct
+/// field chain), and let `type_trait_of` find the `dyn`/bound trait
+/// anywhere inside it (slice/vec of `dyn Trait` included).
+fn iterable_trait<'a>(
+    mut v: Node<'a>,
+    src: &str,
+    types: &BTreeMap<String, Node<'a>>,
+    bounds: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    loop {
+        match v.kind() {
+            "parenthesized_expression" | "reference_expression" => {
+                v = children_of(v).into_iter().find(|c| c.is_named())?;
+            }
+            "call_expression" => {
+                let func = v.child_by_field_name("function")?;
+                if func.kind() != "field_expression" {
+                    return None;
+                }
+                let m = func.child_by_field_name("field")?;
+                if !matches!(
+                    text(m, src),
+                    "iter" | "iter_mut" | "into_iter" | "as_slice" | "as_mut_slice"
+                ) {
+                    return None;
+                }
+                v = func.child_by_field_name("value")?;
+            }
+            _ => break,
+        }
+    }
+    let ty = declared_type_of(v, src, types)?;
+    type_trait_of(ty, src, bounds)
+}
+
+/// The declared type node of a simple receiver base: a local or
+/// parameter name. `None` when the base names nothing declared here
+/// (a field chain over `self` carries no type node to read).
+fn declared_type_of<'a>(
+    v: Node<'a>,
+    src: &str,
+    types: &BTreeMap<String, Node<'a>>,
+) -> Option<Node<'a>> {
+    if v.kind() == "identifier" {
+        return types.get(text(v, src)).copied();
+    }
+    None
+}
+
+/// The trait a method call's receiver indicates (T-RUST-04Q2 T2,
+/// extended in T-RUST-04Q3 (c)): `self` (bare or through field chains:
+/// `self.h.m()`, `self.mundo.borrow().m()`) inside `impl Trait` or
+/// `trait Trait` indicates that trait, and through a same-file struct
+/// field declared `RefCell<dyn Trait>`/`Box<dyn Trait>` indicates the
+/// field's trait; a bare parameter/local/`for` element of generic-,
+/// `dyn Trait`- or `impl Trait`-typed indicates its bound; a field
+/// chain over a concrete same-file struct (`ctx.efectos.m()`)
+/// indicates the field's trait. Anything else (concrete receivers,
+/// temporaries, `None`) indicates nothing.
 fn method_receiver_trait<'a>(
     call: Node<'a>,
     src: &str,
     parents: &HashMap<usize, Node<'a>>,
+    fields: &StructFields<'a>,
 ) -> Option<Vec<String>> {
     let func = call.child_by_field_name("function")?;
     if func.kind() != "field_expression" {
         return None;
     }
-    let mut v = func.child_by_field_name("value")?;
-    loop {
-        match v.kind() {
-            "self" => return enclosing_trait(call, src, parents),
-            "identifier" => {
-                let name = text(v, src).to_owned();
-                return enclosing_fn(call, parents).and_then(|f| param_bound_trait(f, &name, src));
+    let v0 = func.child_by_field_name("value")?;
+    let (base, chain) = unwrap_receiver(v0, src)?;
+    match base.kind() {
+        "self" => {
+            if chain.is_empty() {
+                enclosing_trait(call, src, parents)
+            } else {
+                let start = enclosing_impl_type(call, src, parents);
+                field_chain_trait(start, &chain, src, fields)
             }
-            "field_expression" => {
-                v = v.child_by_field_name("value")?;
-            }
-            _ => return None,
         }
+        "identifier" => {
+            let name = text(base, src).to_owned();
+            let fnode = enclosing_fn(call, parents)?;
+            let (traits, types) = local_bindings(fnode, src);
+            if chain.is_empty() {
+                return traits.get(&name).cloned();
+            }
+            if traits.contains_key(&name) {
+                return None;
+            }
+            let ty = types.get(&name)?;
+            let start = struct_name_of_type(*ty, src, &fields.names);
+            field_chain_trait(start, &chain, src, fields)
+        }
+        _ => None,
     }
 }
 
@@ -1463,8 +1857,9 @@ fn fn_blocks(fn_node: Node) -> Vec<(u32, String, String)> {
 
 /// Extract one Rust source text into [`FileFacts`], resolving module
 /// paths against the root-relative `rel` (`crates/mi-caja/src/ayuda.rs` →
-/// crate `mi_caja`, file module `[ayuda]`). A text that does not parse
-/// yields empty facts (the Python row's behaviour), never a panic.
+/// crate `mi_caja`, file module `[ayuda]`). A text the grammar only
+/// partly parses still yields the facts of its intact items
+/// (T-RUST-04Q3), never a panic.
 pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
@@ -1475,16 +1870,19 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         return Some(FileFacts::default());
     };
     let root = tree.root_node();
-    if root.has_error() {
-        return Some(FileFacts::default());
-    }
+    // T-RUST-04Q3 (d): no early return on `has_error`. The recovered
+    // tree still carries every intact item; only the `ERROR` subtree
+    // is garbage, and no arm below matches it.
     // Single preorder pass (T-RUST-04Q2R): `nodes` (parents before
     // children, exactly as `walk` produced), the parent map, and the
     // non-use ancestry flag. Answering those questions with
     // `Node::parent` rescanned sibling lists from the root per call,
     // which made per-identifier extraction quadratic in the enclosing
     // block's size. `non_use` holds node ids with a strict ancestor in
-    // `use_declaration | attribute_item | token_tree | visibility_modifier`.
+    // `use_declaration | attribute_item | token_tree | visibility_modifier`
+    // — plus `ERROR`, so a grammar-error subtree of a partly-parsed
+    // file (T-RUST-04Q3 (d)) contributes no sites while the intact
+    // items around it still do.
     let mut nodes: Vec<Node> = Vec::new();
     let mut parents: HashMap<usize, Node> = HashMap::new();
     let mut non_use: HashSet<usize> = HashSet::new();
@@ -1502,6 +1900,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         | "attribute_item"
                         | "token_tree"
                         | "visibility_modifier"
+                        | "ERROR"
                 );
             for i in (0..n.child_count()).rev() {
                 let Some(c) = n.child(i) else {
@@ -1644,6 +2043,13 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         };
         let mut caller = file_base.clone();
         caller.extend(inline_mods(node, src, &parents));
+        // `Self::ASOC` names the associated item the same file defines
+        // (T-RUST-04Q3 (b)): an associated const used as a method
+        // receiver resolves to its bare same-file path.
+        if segs.len() == 2 && segs[0] == "Self" && same_file.contains(&segs[1]) {
+            caller.push(segs[1].clone());
+            return caller.join("::");
+        }
         if segs.len() == 1 {
             if same_file.contains(&segs[0]) {
                 caller.push(segs[0].clone());
@@ -1662,6 +2068,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             .unwrap_or_default()
     };
 
+    // Same-file struct fields, for trait-indicated receivers through
+    // `self.f.m()` / `ctx.f.m()` chains (T-RUST-04Q3 (c)).
+    let sfields = struct_fields(&nodes, src);
+
     // Reference sites: calls and named-type constructions (with their
     // resolved paths), every `use` binding, and qualified calls inside
     // macro bodies — all in walk order.
@@ -1672,8 +2082,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let func = n.child_by_field_name("function");
                 let name = func.and_then(|f| callee_name(f, src));
                 let mut segs = func.and_then(|f| call_path_segments(f, src));
+                let written_path = segs.is_some();
                 if let Some(name) = name {
-                    if !name.is_empty() {
+                    if !name.is_empty() && !under_non_use(n, &non_use) {
                         // T-RUST-04Q2 T2: a method call through the trait
                         // the receiver indicates (`self` in `impl Trait` /
                         // `trait`, a generic- or `dyn Trait`-typed
@@ -1683,12 +2094,23 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // `trait_harness` definition) keeps the old weak
                         // fallback, never a wrong firm edge.
                         if segs.is_none() {
-                            if let Some(tr) = method_receiver_trait(n, src, &parents) {
+                            if let Some(tr) = method_receiver_trait(n, src, &parents, &sfields) {
                                 let mut full = tr;
                                 full.push(name.clone());
                                 segs = Some(full);
                             }
                         }
+                        // T-RUST-04Q3 (a): an associated call
+                        // (`Sesion::de(...)`) also uses its type qualifier.
+                        // Only for a written path: a trait-augmented path
+                        // already names the trait in the main site, and
+                        // the 04Q2 lock keeps trait headers/bounds — and
+                        // their dispatch shadows — out of the sites.
+                        let qualifier = if written_path {
+                            segs.as_ref().and_then(|s| qualifier_of(s))
+                        } else {
+                            None
+                        };
                         let path = resolve_site(n, segs);
                         ref_sites.push(RefSite {
                             line: line_of(n),
@@ -1697,6 +2119,16 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             lexico: true,
                             path,
                         });
+                        if let Some((qname, qsegs)) = qualifier {
+                            let qpath = resolve_site(n, Some(qsegs));
+                            ref_sites.push(RefSite {
+                                line: line_of(n),
+                                name: qname,
+                                fuerza: 1.0,
+                                lexico: true,
+                                path: qpath,
+                            });
+                        }
                     }
                 }
             }
@@ -1704,7 +2136,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let name = constructed_type(n, src);
                 let segs = constructed_segments(n, src);
                 if let Some(name) = name {
-                    if !name.is_empty() {
+                    if !name.is_empty() && !under_non_use(n, &non_use) {
+                        // T-RUST-04Q3 (a): `Sesion::Marcada { .. }` also
+                        // uses the enum qualifier `Sesion`.
+                        let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
                         let path = resolve_site(n, segs);
                         ref_sites.push(RefSite {
                             line: line_of(n),
@@ -1713,6 +2148,16 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             lexico: true,
                             path,
                         });
+                        if let Some((qname, qsegs)) = qualifier {
+                            let qpath = resolve_site(n, Some(qsegs));
+                            ref_sites.push(RefSite {
+                                line: line_of(n),
+                                name: qname,
+                                fuerza: 1.0,
+                                lexico: true,
+                                path: qpath,
+                            });
+                        }
                     }
                 }
             }
@@ -1798,15 +2243,13 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     }
                 }
             }
-            "identifier" => {
-                // T-RUST-04Q2 T0: a name in expression position (`for x
-                // in CONST`, `.unwrap_or(CONST)`) is a use of the
-                // same-file/crate symbol. The bridge drops locals
-                // through `locales`, exactly like the Python row. A bare
-                // name resolves like any single-segment path (same file
-                // first, then the `use` map), never to `""` outright.
-                if let Some((name, segs)) = expr_use_site(n, src, &parents, &non_use) {
-                    let segs = segs.or_else(|| Some(vec![name.clone()]));
+            "type_identifier" | "scoped_type_identifier" => {
+                // T-RUST-04Q3 (a): a type in type position (`-> Sesion`,
+                // `sabor: Sabor`, generic arguments, pattern heads) is a
+                // use of the named type; a qualified type also uses its
+                // penultimate type qualifier.
+                if let Some((name, segs)) = type_use_site(n, src, &parents, &non_use, &same_file) {
+                    let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
                     let path = resolve_site(n, segs);
                     ref_sites.push(RefSite {
                         line: line_of(n),
@@ -1815,6 +2258,74 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         lexico: true,
                         path,
                     });
+                    if let Some((qname, qsegs)) = qualifier {
+                        let qpath = resolve_site(n, Some(qsegs));
+                        ref_sites.push(RefSite {
+                            line: line_of(n),
+                            name: qname,
+                            fuerza: 1.0,
+                            lexico: true,
+                            path: qpath,
+                        });
+                    }
+                }
+            }
+            "identifier" => {
+                // T-RUST-04Q2 T0: a name in expression position (`for x
+                // in CONST`, `.unwrap_or(CONST)`) is a use of the
+                // same-file/crate symbol. The bridge drops locals
+                // through `locales`, exactly like the Python row. A bare
+                // name resolves like any single-segment path (same file
+                // first, then the `use` map), never to `""` outright.
+                // T-RUST-04Q3 (a): an enum variant path in expression or
+                // pattern position (`Sesion::Marcada`, a match arm
+                // `Sesion::Marcada => ..`) also uses its type qualifier;
+                // pattern bindings themselves stay excluded. One site
+                // per outermost path, judged at its name segment (or at
+                // the bare identifier itself): inner segments (`Self`
+                // in `Self::CLAVES_R`) must not re-emit the same site.
+                let top = outermost_path(n, &parents);
+                let is_head = top == n
+                    || (parent_in(n, &parents) == Some(top)
+                        && role_field(top, n) == Some("name"));
+                let in_pattern = parent_in(top, &parents)
+                    .is_some_and(|p| role_field(p, top) == Some("pattern"));
+                if is_head {
+                    if let Some((name, segs)) = expr_use_site(n, src, &parents, &non_use) {
+                        let segs = segs.or_else(|| Some(vec![name.clone()]));
+                        let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
+                        let path = resolve_site(n, segs);
+                        ref_sites.push(RefSite {
+                            line: line_of(n),
+                            name,
+                            fuerza: 1.0,
+                            lexico: true,
+                            path,
+                        });
+                        if let Some((qname, qsegs)) = qualifier {
+                            let qpath = resolve_site(n, Some(qsegs));
+                            ref_sites.push(RefSite {
+                                line: line_of(n),
+                                name: qname,
+                                fuerza: 1.0,
+                                lexico: true,
+                                path: qpath,
+                            });
+                        }
+                    } else if in_pattern && !under_non_use(n, &non_use) {
+                        if let Some(segs) = path_segments(top, src) {
+                            if let Some((qname, qsegs)) = qualifier_of(&segs) {
+                                let qpath = resolve_site(n, Some(qsegs));
+                                ref_sites.push(RefSite {
+                                    line: line_of(n),
+                                    name: qname,
+                                    fuerza: 1.0,
+                                    lexico: true,
+                                    path: qpath,
+                                });
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -1887,8 +2398,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
 }
 
 /// Extract one Rust source text into [`FileFacts`] without a path: the
-/// crate is unknown and every module is file-relative. A text that does
-/// not parse yields empty facts (the Python row's behaviour), never a
+/// crate is unknown and every module is file-relative. A text the
+/// grammar only partly parses still yields its intact facts, never a
 /// panic.
 pub fn extract_rust(src: &str) -> Option<FileFacts> {
     extract_rust_for_path("", src)

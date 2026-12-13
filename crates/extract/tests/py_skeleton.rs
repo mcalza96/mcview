@@ -21,8 +21,10 @@ fn root() -> PathBuf {
 }
 
 fn facts_json(rel: &str) -> serde_json::Value {
-    let src =
-        std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("missing {rel}: {e}"));
+    // T-RUST-14C (D-18): el fixture en disco va como `.py.txt`; `rel`
+    // (`.py`) sigue declarando el lenguaje al extractor.
+    let src = std::fs::read_to_string(root().join(format!("{rel}.txt")))
+        .unwrap_or_else(|e| panic!("missing {rel}: {e}"));
     let facts =
         extract_file(Path::new(rel), &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"));
     serde_json::to_value(&facts).expect("facts serialize to JSON")
@@ -179,7 +181,7 @@ fn cuerpo_solo_docstring_da_skeleton_nulo() {
 #[test]
 fn salida_determinista_doble_corrida() {
     // Aceptación 4: dos corridas sobre el mismo fixture, salida idéntica.
-    let src = std::fs::read_to_string(root().join("bloques.py"))
+    let src = std::fs::read_to_string(root().join("bloques.py.txt"))
         .unwrap_or_else(|e| panic!("missing bloques.py: {e}"));
     let a = serde_json::to_value(
         &extract_file(Path::new("bloques.py"), &src).expect("bloques.py: no facts"),

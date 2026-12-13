@@ -336,9 +336,15 @@ fn synthetic_mentions_and_reachability_match_oracle() {
         let normalized: BTreeSet<String> = paths
             .iter()
             .map(|p| {
-                p.strip_prefix(&prefix)
-                    .unwrap_or_else(|| panic!("mention path {p} lacks the repo prefix"))
-                    .to_string()
+                let rel = p
+                    .strip_prefix(&prefix)
+                    .unwrap_or_else(|| panic!("mention path {p} lacks the repo prefix"));
+                // T-RUST-14C (D-18): el fixture sintético va en disco como
+                // `.py.txt`; el golden nombra la ruta `.py` declarada.
+                match rel.strip_suffix(".py.txt") {
+                    Some(stem) => format!("{stem}.py"),
+                    None => rel.to_string(),
+                }
             })
             .collect();
         mine.insert(lit.clone(), normalized);

@@ -21,8 +21,10 @@ directorio no mueve ningún golden.
   registrada queda intacta y ninguna ruta absoluta se versiona en el
   golden; el fixture de Rust usa el centinela `<repo>`).
 - El espejo de los `.py` analizados, con sus rutas relativas intactas
-  (p. ej. `extraction/core.py`): así los goldens nombran los mismos
-  archivos que el árbol vivo.
+  (p. ej. `extraction/core.py` en el golden): en disco van desde
+  T-RUST-14C como `.py.txt` (D-18: cero `.py` versionados) y los tests
+  leen cada texto declarando el lenguaje Python, nunca por la extensión
+  local (ver `crates/extract/tests/parity.rs`).
 
 ## Refrescar (solo a propósito, en el mismo commit que los goldens)
 

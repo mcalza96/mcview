@@ -18,7 +18,7 @@
 
 use mcview_views::{
     Graph, ProjectConfig, RouteOutcome, RouteSeam, locks_verify, pagerank, propose, read_rows,
-    route_report, route_trace, services_reach, services_shared,
+    route_report, route_trace, services_from_files, services_reach, services_shared,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,7 +54,7 @@ fn as_value_route(outcome: &RouteOutcome) -> Value {
     }
 }
 
-fn sets_value(m: &BTreeMap<String, BTreeSet<String>>) -> Value {
+fn sets_value(m: &[(String, BTreeSet<String>)]) -> Value {
     Value::Object(
         m.iter()
             .map(|(k, v)| {
@@ -67,22 +67,49 @@ fn sets_value(m: &BTreeMap<String, BTreeSet<String>>) -> Value {
     )
 }
 
+// Era-index signatures (main): `reach` takes the declared `[services]`
+// pairs in declaration order instead of the config, and there is no
+// `strong` flag — it closes over `strong_edges`. Python's `strong=False`
+// closes over the complete graph, so the weak bound feeds that graph
+// through the same field, reusing the same production `reach`.
+fn declared(cfg: &ProjectConfig) -> Vec<(String, String)> {
+    cfg.services
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+fn reach_weak(g: &Graph, declared: &[(String, String)]) -> Vec<(String, BTreeSet<String>)> {
+    let mut complete = g.clone();
+    complete.strong_edges = complete.edges.clone();
+    services_reach(&complete, declared)
+}
+
+fn counts_value(v: Vec<(String, usize)>) -> Value {
+    Value::Object(
+        v.into_iter()
+            .map(|(k, n)| (k, Value::from(n)))
+            .collect(),
+    )
+}
+
 #[test]
 fn services_real_matches_oracle() {
     let (g, gold) = (graph(), golden());
     let cfg = config(&gold);
+    let declared = declared(&cfg);
     assert_eq!(
-        sets_value(&services_reach(&g, &cfg, true)),
+        sets_value(&services_reach(&g, &declared)),
         gold["services_real"]["strong"],
         "strong reach"
     );
     assert_eq!(
-        sets_value(&services_reach(&g, &cfg, false)),
+        sets_value(&reach_weak(&g, &declared)),
         gold["services_real"]["weak"],
         "weak reach (conservative bound)"
     );
-    let strong = services_reach(&g, &cfg, true);
-    let weak = services_reach(&g, &cfg, false);
+    let strong = services_reach(&g, &declared);
+    let weak = reach_weak(&g, &declared);
     let sorted =
         |s: &BTreeSet<String>| Value::Array(s.iter().cloned().map(Value::String).collect());
     assert_eq!(
@@ -98,11 +125,11 @@ fn services_real_matches_oracle() {
         .map(|s| s.to_string())
         .collect();
     assert_eq!(
-        serde_json::to_value(mcview_views::from_files(&strong, &probe)).unwrap(),
+        counts_value(services_from_files(&strong, &probe)),
         gold["services_real"]["from_files"]
     );
     // Determinism: a second run over the same export is identical.
-    assert_eq!(services_reach(&g, &cfg, true), strong);
+    assert_eq!(services_reach(&g, &declared), strong);
 }
 
 #[test]
@@ -114,15 +141,16 @@ fn services_synthetic_two_entrypoints_sharing_code() {
         services: serde_json::from_value(section["services"].clone()).expect("synth services"),
         ..Default::default()
     };
+    let declared = declared(&cfg);
     assert_eq!(
-        sets_value(&services_reach(&g, &cfg, true)),
+        sets_value(&services_reach(&g, &declared)),
         section["strong"]
     );
     assert_eq!(
-        sets_value(&services_reach(&g, &cfg, false)),
+        sets_value(&reach_weak(&g, &declared)),
         section["weak"]
     );
-    let m = services_reach(&g, &cfg, true);
+    let m = services_reach(&g, &declared);
     assert_eq!(
         Value::Array(
             services_shared(&m)
@@ -138,7 +166,7 @@ fn services_synthetic_two_entrypoints_sharing_code() {
         .map(|s| s.to_string())
         .collect();
     assert_eq!(
-        serde_json::to_value(mcview_views::from_files(&m, &probe)).unwrap(),
+        counts_value(services_from_files(&m, &probe)),
         section["from_files"]
     );
 }

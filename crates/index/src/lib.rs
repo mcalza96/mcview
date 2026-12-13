@@ -82,6 +82,22 @@ pub struct Census {
     pub observed: BTreeMap<String, i64>,
 }
 
+/// `(per-service file counts, shared files, files in the brief)` — the
+/// services attachment of a flow query, present only when `[services]`
+/// is declared (the CLI's flow presentation formats it).
+pub type FlowServices = (Vec<(String, usize)>, usize, usize);
+
+/// A flow query answer (`--orient --flow`): the trace outcome, the
+/// neighbour modules by line of work, and the services attachment —
+/// everything derived, nothing presented (formatting stays in the CLI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlowData {
+    pub outcome: mcview_views::flow::FlowOutcome,
+    pub usan: Vec<mcview_views::flow::NeighborModule>,
+    pub depende: Vec<mcview_views::flow::NeighborModule>,
+    pub services: Option<FlowServices>,
+}
+
 /// Derived state for one facts hash. `resolved` is present only when
 /// the derivation was built in this process (a disk hit restores the
 /// views graph, which is all the queries consume).
@@ -120,6 +136,11 @@ pub struct Index {
     /// input either way; a mismatch can only miss, never hit wrong.
     config_fingerprint: String,
     excluded: Vec<regex::Regex>,
+    /// `os.walk` position per relpath at open time (see
+    /// `collect::walk_order`): the first-appearance order the
+    /// duplicates derivation breaks ties with, like Python's insertion
+    /// order. Files pushed later simply have no position.
+    walk_pos: BTreeMap<String, usize>,
     facts: BTreeMap<String, FileFacts>,
     file_hashes: BTreeMap<String, String>,
     disk: DiskCache,
@@ -195,12 +216,14 @@ impl Index {
                 }
             };
         let pcfg = derived::to_project_config(&cfg);
+        let walk_pos = collect::walk_order(&cfg.root, &cfg);
         let disk = DiskCache::new(&cfg.root);
         Ok(Index {
             cfg,
             pcfg,
             config_fingerprint,
             excluded,
+            walk_pos,
             facts,
             file_hashes,
             disk,
@@ -394,7 +417,7 @@ impl Index {
             .duplicates
             .is_none()
         {
-            let entries = derived::duplicate_entries(&self.facts, &self.cfg);
+            let entries = derived::duplicate_entries(&self.facts, &self.cfg, &self.walk_pos);
             let report =
                 mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
             self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
@@ -471,6 +494,25 @@ impl Index {
         &mut self,
         target: &str,
     ) -> Result<mcview_views::orient::OrientBrief, mcview_views::orient::OrientError> {
+        self.orient_with(target, false)
+    }
+
+    /// Orientation brief for one target, with twins when `with_twins`
+    /// (the CLI's default `--orient`; `--no-twins` passes false). The
+    /// duplicates report comes from [`Index::duplicates`] — cached, so
+    /// asking twice costs one derivation — reshaped to the form
+    /// `orient` consumes.
+    pub fn orient_with(
+        &mut self,
+        target: &str,
+        with_twins: bool,
+    ) -> Result<mcview_views::orient::OrientBrief, mcview_views::orient::OrientError> {
+        let dups = if with_twins {
+            let report = self.duplicates().clone();
+            Some(derived::orient_duplicates(&report))
+        } else {
+            None
+        };
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         mcview_views::orient::orient(
@@ -478,10 +520,63 @@ impl Index {
             &self.pcfg,
             &d.rank,
             &d.views.levels,
-            None,
+            dups.as_ref(),
             target,
             mcview_views::orient::DEFAULT_TOP,
         )
+    }
+
+    /// Flow query over an already-resolved brief (`--orient --flow`):
+    /// the route trace for the brief's files, neighbour modules by line
+    /// of work and the `[services]` attachment, exactly as the
+    /// T-RUST-07B CLI wired it inline. Presentation (text rows, JSON,
+    /// Mermaid, HTML) stays in the caller.
+    pub fn flow_for(&mut self, brief: &mcview_views::orient::OrientBrief) -> FlowData {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        let files_set: BTreeSet<String> = brief.files.iter().cloned().collect();
+        let inside: BTreeSet<String> = d
+            .views
+            .symbols
+            .iter()
+            .filter(|s| files_set.contains(&s.file))
+            .map(|s| s.id.clone())
+            .collect();
+        let outcome = mcview_views::flow::trace(&d.views, &self.pcfg, &inside, &d.rank);
+        let (usan, depende) =
+            mcview_views::flow::neighbors_by_module(&d.views, &self.pcfg, &inside, &files_set);
+        let declared = derived::services_declared(&self.cfg);
+        let reach = mcview_views::services::reach(&d.views, &declared);
+        let services = if reach.is_empty() {
+            None
+        } else {
+            let shared = mcview_views::services::shared(&reach);
+            let compartidos = files_set.intersection(&shared).count();
+            Some((
+                mcview_views::services::from_files(&reach, &files_set),
+                compartidos,
+                brief.files.len(),
+            ))
+        };
+        FlowData {
+            outcome,
+            usan,
+            depende,
+            services,
+        }
+    }
+
+    /// Does this candidate source already exist? (the `--exists`
+    /// query, `graph/index.py:query` over a fresh `os.walk` build of
+    /// the `.py` index — no disk cache, so a stale cache can never
+    /// change the answer). The candidate is extracted as Python,
+    /// whatever the project language, like the oracle.
+    pub fn exists_query(
+        &self,
+        src: &str,
+        rel: &str,
+    ) -> mcview_views::exists::ExistsResult {
+        derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel)
     }
 
     /// Sequence trace from one entry (the `--sequence`/`process`

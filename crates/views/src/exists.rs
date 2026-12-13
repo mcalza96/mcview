@@ -1,6 +1,7 @@
 //! The "does this already exist?" query — the query half of
-//! `graph/index.py`, over exported entries (the index BUILD — walking and
-//! caching files — is I/O and stays in the CLI, like discovery).
+//! `graph/index.py`, over exported entries (the index BUILD — walking
+//! files in `os.walk` order — lives in `mcview-index`, which owns the
+//! project walk; this crate only answers the query).
 //!
 //! An index entry is one function/class of one indexed file with its
 //! skeleton already filtered by the index's own minimum (`SIGNATURE_K` /

@@ -8,7 +8,7 @@ use mcview_facts::{Config as FactsConfig, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::graph::Graph as ViewsGraph;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `ProjectConfig` (lo que leen las vistas) desde el `Config` de hechos.
 /// Solo cableado: las reglas (`module_of`, `is_product_dir`, ...) viven en
@@ -264,69 +264,244 @@ pub(crate) fn statement_count(skeleton: &str) -> usize {
     pipes + 1
 }
 
-fn passes(count: usize, minimum: i64) -> bool {
-    minimum <= 0 || (count as i64) >= minimum
+/// Aplica el mínimo de statements de Python (`_fingerprint(body, min)`):
+/// el extract transporta la huella sin filtrar y el conteo se lee de la
+/// propia huella (`statement_count`). Con mínimo ≤ 0 una función python
+/// sin cuerpo rinde `"Module([])"`, como el oráculo. Es el `fingerprinted`
+/// que el CLI de T-RUST-07B tenía inline, movido con el resto de la
+/// unión (T-RUST-07B retorno 1).
+fn fingerprinted(skeleton: Option<String>, min: usize, python_row: bool) -> Option<String> {
+    match skeleton {
+        Some(s) if !s.is_empty() && statement_count(&s) >= min => Some(s),
+        _ if min == 0 && python_row => Some("Module([])".to_owned()),
+        _ => None,
+    }
 }
 
 /// Build the `duplicates::SkeletonEntry` list from per-file facts — the
 /// facts-world twin of `views/duplicates.py:analyze`'s input walk
 /// (`project.symbols` filtered by kind + `excluded_from_duplicates`,
-/// skeleton/blocks under the minimum-statements rule). Iteration is
-/// file-sorted (the facts map), symbols in walk order; `analyze`'s
-/// groups/pairs are order-independent as sets, and its first-seen
-/// emission order follows this walk deterministically.
+/// skeleton/blocks under the minimum-statements rule), over the wiring
+/// the T-RUST-07B CLI had inline (`duplicates_report`): entries in
+/// `os.walk` order (`order`, from `collect::walk_order`) because
+/// `analyze`'s stable sorts break ties by first appearance — file-sorted
+/// order would re-order same-size groups and equal-volume pairs against
+/// Python. Files without a walk position (embedder-pushed facts) fall
+/// last, tie-broken by path, deterministically.
 pub(crate) fn duplicate_entries(
     facts: &BTreeMap<String, FileFacts>,
     cfg: &FactsConfig,
+    order: &BTreeMap<String, usize>,
 ) -> Vec<mcview_views::duplicates::SkeletonEntry> {
     use mcview_views::duplicates::{SkeletonBlock, SkeletonEntry};
+    let min_fn = cfg.min_statements.max(0) as usize;
+    let min_blk = cfg.min_statements_block.max(0) as usize;
+    let python_row = cfg.language == "python";
+    let mut ordered: Vec<(&String, &FileFacts)> = facts.iter().collect();
+    ordered.sort_by(|a, b| {
+        let pa = order.get(a.0).copied().unwrap_or(usize::MAX);
+        let pb = order.get(b.0).copied().unwrap_or(usize::MAX);
+        pa.cmp(&pb).then_with(|| a.0.cmp(b.0))
+    });
     let mut out: Vec<SkeletonEntry> = Vec::new();
-    for (rel, ff) in facts {
+    for (rel, ff) in ordered {
         if cfg.excluded_from_duplicates(rel) {
             continue;
-        }
-        let mut skel: BTreeMap<(u32, &str), Option<&str>> = BTreeMap::new();
-        for s in &ff.skeletons {
-            skel.insert((s.line, s.name.as_str()), s.skeleton.as_deref());
-        }
-        let mut blocks: BTreeMap<(u32, &str), Vec<&mcview_facts::BlockEntry>> = BTreeMap::new();
-        for b in &ff.blocks {
-            blocks.entry((b.line, b.name.as_str())).or_default().push(b);
         }
         for sym in &ff.symbols {
             if sym.kind != "function" {
                 continue;
             }
-            let skeleton = skel
-                .get(&(sym.line, sym.name.as_str()))
-                .copied()
-                .flatten()
-                .filter(|s| passes(statement_count(s), cfg.min_statements))
-                .map(str::to_owned);
-            let blks: Vec<SkeletonBlock> = blocks
-                .get(&(sym.line, sym.name.as_str()))
-                .map(|list| {
-                    list.iter()
-                        .filter(|b| passes(statement_count(&b.skeleton), cfg.min_statements_block))
-                        .map(|b| SkeletonBlock {
-                            line: b.start,
-                            label: b.label.clone(),
-                            skeleton: b.skeleton.clone(),
-                        })
-                        .collect()
+            let raw = ff
+                .skeletons
+                .iter()
+                .find(|e| e.line == sym.line && e.name == sym.name)
+                .and_then(|e| e.skeleton.clone());
+            let blocks: Vec<SkeletonBlock> = ff
+                .blocks
+                .iter()
+                .filter(|b| b.line == sym.line && b.name == sym.name)
+                .filter(|b| !b.skeleton.is_empty() && statement_count(&b.skeleton) >= min_blk)
+                .map(|b| SkeletonBlock {
+                    line: b.start,
+                    label: b.label.clone(),
+                    skeleton: b.skeleton.clone(),
                 })
-                .unwrap_or_default();
+                .collect();
             out.push(SkeletonEntry {
                 name: sym.name.clone(),
                 file: rel.clone(),
                 line: sym.line,
                 kind: sym.kind.clone(),
-                skeleton,
-                blocks: blks,
+                skeleton: fingerprinted(raw, min_fn, python_row),
+                blocks,
             });
         }
     }
     out
+}
+
+/// `DuplicatesReport` a la forma que `orient` consume (sin fingerprint ni
+/// tokens: `_duplicates_of_target` no los lee). El `orient_duplicates`
+/// que el CLI de T-RUST-07B tenía inline, junto a los demás derivados.
+pub(crate) fn orient_duplicates(
+    r: &mcview_views::duplicates::DuplicatesReport,
+) -> mcview_views::orient::Duplicates {
+    use mcview_views::orient::{DupSymbol, DupType12, DupType3, Duplicates};
+    let conv = |s: &mcview_views::duplicates::DupSymbol| DupSymbol {
+        name: s.name.clone(),
+        file: s.file.clone(),
+        line: s.line,
+    };
+    Duplicates {
+        type12: r
+            .type12
+            .iter()
+            .map(|g| DupType12 {
+                symbols: g.symbols.iter().map(conv).collect(),
+            })
+            .collect(),
+        type3: r
+            .type3
+            .iter()
+            .map(|p| DupType3 {
+                a: conv(&p.a),
+                b: conv(&p.b),
+                jaccard: p.jaccard,
+            })
+            .collect(),
+    }
+}
+
+/// `[services]` en orden de declaración (el orden del `.toml`, como el
+/// dict de Python; `services::reach` lo preserva). El `services_declared`
+/// que el CLI de T-RUST-07B tenía inline.
+pub(crate) fn services_declared(cfg: &FactsConfig) -> Vec<(String, String)> {
+    match &cfg.services {
+        toml::Value::Table(t) => t
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Entradas del índice para un archivo (`graph/index.py:_analyze_source`):
+/// funciones y clases en orden de hechos (walk BFS, como `ast.walk`), con
+/// la huella solo si alcanza el mínimo duro del índice (4 statements).
+fn index_entries(
+    facts: &FileFacts,
+    rel: &str,
+) -> Vec<mcview_views::exists::IndexEntry> {
+    use mcview_views::exists::IndexEntry;
+    let mut out = Vec::new();
+    for sym in &facts.symbols {
+        if sym.kind != "function" && sym.kind != "class" {
+            continue;
+        }
+        let skeleton = if sym.kind == "function" {
+            let raw = facts
+                .skeletons
+                .iter()
+                .find(|e| e.line == sym.line && e.name == sym.name)
+                .and_then(|e| e.skeleton.clone());
+            fingerprinted(raw, 4, true)
+        } else {
+            None
+        };
+        out.push(IndexEntry {
+            name: sym.name.clone(),
+            file: rel.to_owned(),
+            line: sym.line,
+            kind: sym.kind.clone(),
+            skeleton,
+        });
+    }
+    out
+}
+
+/// El índice de `--exists`, construido fresco en el orden de `os.walk`
+/// (`graph/index.py:build`): archivos en el orden del directorio, luego
+/// subdirectorios en el mismo orden, solo `.py`, fuera los excluidos por
+/// patrón. Python cachea en `.mcview/index.json`; aquí se recalcula
+/// siempre (sin caché: una caché rancia daría otra respuesta). Es el
+/// `build_index` que el CLI de T-RUST-07B tenía inline.
+fn build_exists_index(
+    root: &Path,
+    cfg: &FactsConfig,
+    excluded: &[regex::Regex],
+) -> Vec<(String, Vec<mcview_views::exists::IndexEntry>)> {
+    fn walk(
+        dir: &Path,
+        root: &Path,
+        cfg: &FactsConfig,
+        excluded: &[regex::Regex],
+        out: &mut Vec<(String, Vec<mcview_views::exists::IndexEntry>)>,
+    ) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !cfg.ignored_dirs.contains(&name) {
+                    dirs.push(path);
+                }
+            } else {
+                files.push(path);
+            }
+        }
+        for path in files {
+            if !path.to_string_lossy().ends_with(".py") {
+                continue;
+            }
+            let rel = match path.strip_prefix(root) {
+                Ok(r) => r.to_string_lossy().replace('\\', "/"),
+                Err(_) => continue,
+            };
+            if excluded.iter().any(|rx| rx.is_match(&rel)) {
+                continue;
+            }
+            let entries_for_file = match std::fs::read_to_string(&path) {
+                Ok(src) => mcview_extract::extract_for_language("python", &src)
+                    .map(|f| index_entries(&f, &rel))
+                    .unwrap_or_default(),
+                Err(_) => continue,
+            };
+            out.push((rel, entries_for_file));
+        }
+        for d in dirs {
+            walk(&d, root, cfg, excluded, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, cfg, excluded, &mut out);
+    out
+}
+
+/// `mcview.py --exists` sobre el índice fresco: extrae el candidato
+/// Python y delega la consulta en `mcview_views::exists::query`.
+pub(crate) fn exists_query(
+    root: &Path,
+    cfg: &FactsConfig,
+    excluded: &[regex::Regex],
+    src: &str,
+    rel: &str,
+) -> mcview_views::exists::ExistsResult {
+    let index = build_exists_index(root, cfg, excluded);
+    let new_entries = mcview_extract::extract_for_language("python", src)
+        .map(|f| index_entries(&f, rel))
+        .unwrap_or_default();
+    mcview_views::exists::query(
+        &index,
+        &new_entries,
+        rel,
+        mcview_views::exists::DEFAULT_THRESHOLD,
+    )
 }
 
 #[cfg(test)]

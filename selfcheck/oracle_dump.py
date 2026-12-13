@@ -16,7 +16,8 @@ Módulos (`selfcheck/oracle/`, uno por vista/golden): facts (facts.json +
 graph.json + par TS), graph (ast.json), heatmap, sequence, flow, orient
 (orient.json + consumption_fixture.json), atlas (statuses + atlas +
 blueprint), diff (duplicates + snapshots), render, seams (repo +
-synthetic), numeric (numeric.json + git_log.txt), walkthrough
+synthetic), numeric (numeric.json + git_log.txt), weave (weave.json:
+`graph/weave.py` + `graph/runtime.py` sobre workspace sintético), walkthrough
 (walkthrough.json; las fixtures TOML son entradas, no goldens).
 
 Determinismo: orden canónico en cada módulo, byte-estable entre corridas
@@ -53,13 +54,14 @@ import oracle_page  # noqa: E402
 import oracle_render  # noqa: E402
 import oracle_seams  # noqa: E402
 import oracle_sequence  # noqa: E402
+import oracle_weave  # noqa: E402
 import oracle_walkthrough  # noqa: E402
 
 # Orden de generación: facts/graph primero (los demás leen el graph.json
 # recién generado del mismo dest, nunca el versionado viejo).
 MODULES = (oracle_facts, oracle_graph_helpers, oracle_graph, oracle_heatmap, oracle_sequence,
            oracle_flow, oracle_orient, oracle_atlas, oracle_diff, oracle_render,
-           oracle_seams, oracle_numeric, oracle_page, oracle_walkthrough)
+           oracle_seams, oracle_numeric, oracle_page, oracle_walkthrough, oracle_weave)
 
 
 def generate_all(dest: str | None = None) -> dict[str, bytes]:

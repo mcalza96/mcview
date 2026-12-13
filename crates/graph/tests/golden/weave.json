@@ -1,0 +1,1302 @@
+{
+  "expected": {
+    "applied_seams": [
+      {
+        "from": "frontend▸web.py:1:fetch_items",
+        "kind": "path",
+        "literal": "/api/items",
+        "to": "backend▸api.py:9:list_items"
+      },
+      {
+        "from": "backend▸api.py:9:list_items",
+        "kind": "path",
+        "literal": "/billing/charge",
+        "to": "frontend▸api.py:7:charge"
+      },
+      {
+        "from": "backend▸tests/test_api.py:1:test_charge_path",
+        "kind": "path",
+        "literal": "/billing/charge",
+        "to": "frontend▸api.py:7:charge"
+      },
+      {
+        "from": "backend▸svc/handlers.py:2:handle",
+        "kind": "tool",
+        "literal": "billing__charge",
+        "to": "frontend▸tools.py:8:charge_tool"
+      },
+      {
+        "from": "backend▸tools.py:12:call_billing",
+        "kind": "tool",
+        "literal": "billing__charge",
+        "to": "frontend▸tools.py:8:charge_tool"
+      },
+      {
+        "from": "frontend▸web.py:5:ask_retrieval",
+        "kind": "tool",
+        "literal": "retrieval__query",
+        "to": "backend▸tools.py:8:query"
+      }
+    ],
+    "branches": {},
+    "by_file": {
+      "backend▸api.py": [
+        "backend▸api.py:13:ping",
+        "backend▸api.py:9:list_items"
+      ],
+      "backend▸svc/handlers.py": [
+        "backend▸svc/handlers.py:1:Handler",
+        "backend▸svc/handlers.py:2:handle",
+        "backend▸svc/handlers.py:5:_inner"
+      ],
+      "backend▸tests/test_api.py": [
+        "backend▸tests/test_api.py:1:test_charge_path"
+      ],
+      "backend▸tools.py": [
+        "backend▸tools.py:12:call_billing",
+        "backend▸tools.py:1:tool",
+        "backend▸tools.py:2:deco",
+        "backend▸tools.py:8:query"
+      ],
+      "frontend▸api.py": [
+        "frontend▸api.py:12:status",
+        "frontend▸api.py:7:charge"
+      ],
+      "frontend▸tools.py": [
+        "frontend▸tools.py:1:tool",
+        "frontend▸tools.py:2:deco",
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      "frontend▸web.py": [
+        "frontend▸web.py:1:fetch_items",
+        "frontend▸web.py:5:ask_retrieval",
+        "frontend▸web.py:9:ask_other"
+      ]
+    },
+    "by_name": {
+      "Handler": [
+        "backend▸svc/handlers.py:1:Handler"
+      ],
+      "_inner": [
+        "backend▸svc/handlers.py:5:_inner"
+      ],
+      "ask_other": [
+        "frontend▸web.py:9:ask_other"
+      ],
+      "ask_retrieval": [
+        "frontend▸web.py:5:ask_retrieval"
+      ],
+      "call_billing": [
+        "backend▸tools.py:12:call_billing"
+      ],
+      "charge": [
+        "frontend▸api.py:7:charge"
+      ],
+      "charge_tool": [
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      "deco": [
+        "backend▸tools.py:2:deco",
+        "frontend▸tools.py:2:deco"
+      ],
+      "fetch_items": [
+        "frontend▸web.py:1:fetch_items"
+      ],
+      "handle": [
+        "backend▸svc/handlers.py:2:handle"
+      ],
+      "list_items": [
+        "backend▸api.py:9:list_items"
+      ],
+      "ping": [
+        "backend▸api.py:13:ping"
+      ],
+      "query": [
+        "backend▸tools.py:8:query"
+      ],
+      "status": [
+        "frontend▸api.py:12:status"
+      ],
+      "test_charge_path": [
+        "backend▸tests/test_api.py:1:test_charge_path"
+      ],
+      "tool": [
+        "backend▸tools.py:1:tool",
+        "frontend▸tools.py:1:tool"
+      ]
+    },
+    "call_order": {
+      "backend▸api.py:9:list_items": [
+        [
+          10,
+          "backend▸tools.py:8:query"
+        ],
+        [
+          10,
+          "frontend▸api.py:7:charge"
+        ]
+      ],
+      "backend▸svc/handlers.py:2:handle": [
+        [
+          3,
+          "backend▸svc/handlers.py:5:_inner"
+        ],
+        [
+          3,
+          "frontend▸tools.py:8:charge_tool"
+        ]
+      ],
+      "backend▸tests/test_api.py:1:test_charge_path": [
+        [
+          2,
+          "frontend▸api.py:7:charge"
+        ]
+      ],
+      "backend▸tools.py:12:call_billing": [
+        [
+          13,
+          "frontend▸tools.py:8:charge_tool"
+        ]
+      ],
+      "backend▸tools.py:1:tool": [
+        [
+          4,
+          "backend▸tools.py:2:deco"
+        ]
+      ],
+      "frontend▸tools.py:1:tool": [
+        [
+          4,
+          "frontend▸tools.py:2:deco"
+        ]
+      ],
+      "frontend▸web.py:1:fetch_items": [
+        [
+          2,
+          "backend▸api.py:9:list_items"
+        ]
+      ],
+      "frontend▸web.py:5:ask_retrieval": [
+        [
+          6,
+          "backend▸tools.py:8:query"
+        ]
+      ]
+    },
+    "cfg": {
+      "modules": {
+        "backend▸Backend": [
+          "api.py",
+          "tools.py"
+        ],
+        "backend▸Svc": [
+          "svc/"
+        ],
+        "frontend▸ApiE": [
+          "api.py"
+        ],
+        "frontend▸Web": [
+          "web.py"
+        ]
+      },
+      "name": "backend + frontend",
+      "root": "",
+      "surfaces": {
+        "backend▸door": [
+          "backend▸svc/handlers.py:handle"
+        ]
+      }
+    },
+    "cfg_probes": {
+      "area_of_backend_tests": {
+        "arg": "backend▸tests/test_api.py",
+        "method": "area_of",
+        "result": "auxiliary"
+      },
+      "area_of_unknown_label": {
+        "arg": "zz▸x.py",
+        "method": "area_of",
+        "result": "core"
+      },
+      "excluded_backend_tests": {
+        "arg": "backend▸tests/test_api.py",
+        "method": "excluded_from_duplicates",
+        "result": true
+      },
+      "excluded_unknown_label": {
+        "arg": "zz▸tests/test_api.py",
+        "method": "excluded_from_duplicates",
+        "result": false
+      },
+      "is_product_backend_api": {
+        "arg": "backend▸api.py",
+        "method": "is_product_dir",
+        "result": true
+      },
+      "is_product_backend_tests": {
+        "arg": "backend▸tests/test_api.py",
+        "method": "is_product_dir",
+        "result": false
+      },
+      "is_product_unknown_label": {
+        "arg": "zz▸x.py",
+        "method": "is_product_dir",
+        "result": true
+      },
+      "is_root_backend_tests": {
+        "arg": "backend▸tests/test_api.py",
+        "method": "is_root_dir",
+        "result": true
+      },
+      "is_root_unknown_label": {
+        "arg": "zz▸x.py",
+        "method": "is_root_dir",
+        "result": false
+      },
+      "module_of_backend_svc": {
+        "arg": "backend▸svc/handlers.py",
+        "method": "module_of",
+        "result": "backend▸Svc"
+      },
+      "module_of_frontend_web": {
+        "arg": "frontend▸web.py",
+        "method": "module_of",
+        "result": "frontend▸Web"
+      },
+      "module_of_unknown_label": {
+        "arg": "zz▸web.py",
+        "method": "module_of",
+        "result": "zz▸web.py"
+      }
+    },
+    "edges": {
+      "backend▸api.py:9:list_items": [
+        "backend▸tools.py:8:query",
+        "frontend▸api.py:7:charge"
+      ],
+      "backend▸svc/handlers.py:2:handle": [
+        "backend▸svc/handlers.py:5:_inner",
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      "backend▸tests/test_api.py:1:test_charge_path": [
+        "frontend▸api.py:7:charge"
+      ],
+      "backend▸tools.py:12:call_billing": [
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      "backend▸tools.py:1:tool": [
+        "backend▸tools.py:2:deco"
+      ],
+      "frontend▸tools.py:1:tool": [
+        "frontend▸tools.py:2:deco"
+      ],
+      "frontend▸web.py:1:fetch_items": [
+        "backend▸api.py:9:list_items"
+      ],
+      "frontend▸web.py:5:ask_retrieval": [
+        "backend▸tools.py:8:query"
+      ]
+    },
+    "levels": {
+      "ALIVE_BY_NESTING": [],
+      "ALIVE_NOT_PRODUCT": [
+        "backend▸tests/test_api.py:1:test_charge_path"
+      ],
+      "ALIVE_PRODUCT": [
+        "backend▸api.py:13:ping",
+        "backend▸api.py:9:list_items",
+        "backend▸svc/handlers.py:1:Handler",
+        "backend▸svc/handlers.py:2:handle",
+        "backend▸svc/handlers.py:5:_inner",
+        "backend▸tools.py:12:call_billing",
+        "backend▸tools.py:1:tool",
+        "backend▸tools.py:2:deco",
+        "backend▸tools.py:8:query",
+        "frontend▸api.py:12:status",
+        "frontend▸api.py:7:charge",
+        "frontend▸tools.py:1:tool",
+        "frontend▸tools.py:2:deco",
+        "frontend▸tools.py:8:charge_tool",
+        "frontend▸web.py:1:fetch_items",
+        "frontend▸web.py:5:ask_retrieval",
+        "frontend▸web.py:9:ask_other"
+      ],
+      "ALIVE_PRODUCT_WEAK": [],
+      "DEAD_CANDIDATE": []
+    },
+    "product_roots": [
+      "backend▸api.py:13:ping",
+      "backend▸api.py:9:list_items",
+      "backend▸svc/handlers.py:1:Handler",
+      "backend▸svc/handlers.py:2:handle",
+      "backend▸svc/handlers.py:5:_inner",
+      "backend▸tools.py:12:call_billing",
+      "backend▸tools.py:1:tool",
+      "backend▸tools.py:2:deco",
+      "backend▸tools.py:8:query",
+      "frontend▸api.py:12:status",
+      "frontend▸api.py:7:charge",
+      "frontend▸tools.py:1:tool",
+      "frontend▸tools.py:2:deco",
+      "frontend▸tools.py:8:charge_tool",
+      "frontend▸web.py:1:fetch_items",
+      "frontend▸web.py:5:ask_retrieval",
+      "frontend▸web.py:9:ask_other"
+    ],
+    "resolve": [
+      {
+        "error": null,
+        "ids": [
+          "backend▸svc/handlers.py:1:Handler",
+          "backend▸svc/handlers.py:2:handle",
+          "backend▸svc/handlers.py:5:_inner"
+        ],
+        "target": "backend▸Svc"
+      },
+      {
+        "error": null,
+        "ids": [
+          "backend▸svc/handlers.py:2:handle"
+        ],
+        "target": "backend▸door"
+      },
+      {
+        "error": null,
+        "ids": [
+          "backend▸svc/handlers.py:2:handle"
+        ],
+        "target": "backend▸svc/handlers.py:handle"
+      },
+      {
+        "error": null,
+        "ids": [
+          "backend▸tools.py:12:call_billing",
+          "backend▸tools.py:1:tool",
+          "backend▸tools.py:2:deco",
+          "backend▸tools.py:8:query"
+        ],
+        "target": "backend▸tools.py"
+      },
+      {
+        "error": null,
+        "ids": [
+          "frontend▸web.py:1:fetch_items",
+          "frontend▸web.py:5:ask_retrieval",
+          "frontend▸web.py:9:ask_other"
+        ],
+        "target": "frontend▸fetch_items"
+      },
+      {
+        "error": null,
+        "ids": [
+          "frontend▸web.py:1:fetch_items",
+          "frontend▸web.py:5:ask_retrieval",
+          "frontend▸web.py:9:ask_other"
+        ],
+        "target": "frontend▸retrieval__query"
+      },
+      {
+        "error": "«backend» must be «project▸target». Projects: backend, frontend",
+        "ids": [],
+        "target": "backend"
+      },
+      {
+        "error": "«nosuch▸x» must be «project▸target». Projects: backend, frontend",
+        "ids": [],
+        "target": "nosuch▸x"
+      },
+      {
+        "error": "did not resolve: nonexistent_thing_xyz",
+        "ids": [],
+        "target": "backend▸nonexistent_thing_xyz"
+      }
+    ],
+    "roots_by_reason": {
+      "root_module": [
+        "backend▸api.py:13:ping",
+        "backend▸api.py:9:list_items",
+        "backend▸svc/handlers.py:1:Handler",
+        "backend▸svc/handlers.py:2:handle",
+        "backend▸svc/handlers.py:5:_inner",
+        "backend▸tests/test_api.py:1:test_charge_path",
+        "backend▸tools.py:12:call_billing",
+        "backend▸tools.py:1:tool",
+        "backend▸tools.py:2:deco",
+        "frontend▸api.py:12:status",
+        "frontend▸api.py:7:charge",
+        "frontend▸tools.py:1:tool",
+        "frontend▸tools.py:2:deco",
+        "frontend▸web.py:1:fetch_items",
+        "frontend▸web.py:5:ask_retrieval",
+        "frontend▸web.py:9:ask_other"
+      ],
+      "surface": [
+        "backend▸svc/handlers.py:2:handle"
+      ],
+      "tool": [
+        "backend▸tools.py:8:query",
+        "frontend▸tools.py:8:charge_tool"
+      ]
+    },
+    "seams": [
+      [
+        "backend▸api.py:9:list_items",
+        "frontend▸api.py:7:charge"
+      ],
+      [
+        "backend▸svc/handlers.py:2:handle",
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      [
+        "backend▸tests/test_api.py:1:test_charge_path",
+        "frontend▸api.py:7:charge"
+      ],
+      [
+        "backend▸tools.py:12:call_billing",
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      [
+        "frontend▸web.py:1:fetch_items",
+        "backend▸api.py:9:list_items"
+      ],
+      [
+        "frontend▸web.py:5:ask_retrieval",
+        "backend▸tools.py:8:query"
+      ]
+    ],
+    "strong_edges": {
+      "backend▸api.py:9:list_items": [
+        "backend▸tools.py:8:query",
+        "frontend▸api.py:7:charge"
+      ],
+      "backend▸svc/handlers.py:2:handle": [
+        "backend▸svc/handlers.py:5:_inner",
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      "backend▸tests/test_api.py:1:test_charge_path": [
+        "frontend▸api.py:7:charge"
+      ],
+      "backend▸tools.py:12:call_billing": [
+        "frontend▸tools.py:8:charge_tool"
+      ],
+      "backend▸tools.py:1:tool": [
+        "backend▸tools.py:2:deco"
+      ],
+      "frontend▸tools.py:1:tool": [
+        "frontend▸tools.py:2:deco"
+      ],
+      "frontend▸web.py:1:fetch_items": [
+        "backend▸api.py:9:list_items"
+      ],
+      "frontend▸web.py:5:ask_retrieval": [
+        "backend▸tools.py:8:query"
+      ]
+    },
+    "symbols": [
+      {
+        "end": 14,
+        "file": "backend▸api.py",
+        "id": "backend▸api.py:13:ping",
+        "kind": "function",
+        "line": 13,
+        "name": "ping"
+      },
+      {
+        "end": 10,
+        "file": "backend▸api.py",
+        "id": "backend▸api.py:9:list_items",
+        "kind": "function",
+        "line": 9,
+        "name": "list_items"
+      },
+      {
+        "end": 6,
+        "file": "backend▸svc/handlers.py",
+        "id": "backend▸svc/handlers.py:1:Handler",
+        "kind": "class",
+        "line": 1,
+        "name": "Handler"
+      },
+      {
+        "end": 3,
+        "file": "backend▸svc/handlers.py",
+        "id": "backend▸svc/handlers.py:2:handle",
+        "kind": "function",
+        "line": 2,
+        "name": "handle"
+      },
+      {
+        "end": 6,
+        "file": "backend▸svc/handlers.py",
+        "id": "backend▸svc/handlers.py:5:_inner",
+        "kind": "function",
+        "line": 5,
+        "name": "_inner"
+      },
+      {
+        "end": 2,
+        "file": "backend▸tests/test_api.py",
+        "id": "backend▸tests/test_api.py:1:test_charge_path",
+        "kind": "function",
+        "line": 1,
+        "name": "test_charge_path"
+      },
+      {
+        "end": 13,
+        "file": "backend▸tools.py",
+        "id": "backend▸tools.py:12:call_billing",
+        "kind": "function",
+        "line": 12,
+        "name": "call_billing"
+      },
+      {
+        "end": 4,
+        "file": "backend▸tools.py",
+        "id": "backend▸tools.py:1:tool",
+        "kind": "function",
+        "line": 1,
+        "name": "tool"
+      },
+      {
+        "end": 3,
+        "file": "backend▸tools.py",
+        "id": "backend▸tools.py:2:deco",
+        "kind": "function",
+        "line": 2,
+        "name": "deco"
+      },
+      {
+        "end": 9,
+        "file": "backend▸tools.py",
+        "id": "backend▸tools.py:8:query",
+        "kind": "function",
+        "line": 8,
+        "name": "query"
+      },
+      {
+        "end": 13,
+        "file": "frontend▸api.py",
+        "id": "frontend▸api.py:12:status",
+        "kind": "function",
+        "line": 12,
+        "name": "status"
+      },
+      {
+        "end": 8,
+        "file": "frontend▸api.py",
+        "id": "frontend▸api.py:7:charge",
+        "kind": "function",
+        "line": 7,
+        "name": "charge"
+      },
+      {
+        "end": 4,
+        "file": "frontend▸tools.py",
+        "id": "frontend▸tools.py:1:tool",
+        "kind": "function",
+        "line": 1,
+        "name": "tool"
+      },
+      {
+        "end": 3,
+        "file": "frontend▸tools.py",
+        "id": "frontend▸tools.py:2:deco",
+        "kind": "function",
+        "line": 2,
+        "name": "deco"
+      },
+      {
+        "end": 9,
+        "file": "frontend▸tools.py",
+        "id": "frontend▸tools.py:8:charge_tool",
+        "kind": "function",
+        "line": 8,
+        "name": "charge_tool"
+      },
+      {
+        "end": 2,
+        "file": "frontend▸web.py",
+        "id": "frontend▸web.py:1:fetch_items",
+        "kind": "function",
+        "line": 1,
+        "name": "fetch_items"
+      },
+      {
+        "end": 6,
+        "file": "frontend▸web.py",
+        "id": "frontend▸web.py:5:ask_retrieval",
+        "kind": "function",
+        "line": 5,
+        "name": "ask_retrieval"
+      },
+      {
+        "end": 10,
+        "file": "frontend▸web.py",
+        "id": "frontend▸web.py:9:ask_other",
+        "kind": "function",
+        "line": 9,
+        "name": "ask_other"
+      }
+    ],
+    "weights": [
+      {
+        "from": "backend▸api.py",
+        "to": "backend▸tools.py:8:query",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸api.py:9:list_items",
+        "to": "backend▸tools.py:8:query",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸api.py:9:list_items",
+        "to": "frontend▸api.py:7:charge",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸svc/handlers.py:2:handle",
+        "to": "backend▸svc/handlers.py:5:_inner",
+        "weight": 0.25
+      },
+      {
+        "from": "backend▸svc/handlers.py:2:handle",
+        "to": "frontend▸tools.py:8:charge_tool",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸tests/test_api.py:1:test_charge_path",
+        "to": "frontend▸api.py:7:charge",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸tools.py",
+        "to": "backend▸tools.py:1:tool",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸tools.py:12:call_billing",
+        "to": "frontend▸tools.py:8:charge_tool",
+        "weight": 1.0
+      },
+      {
+        "from": "backend▸tools.py:1:tool",
+        "to": "backend▸tools.py:2:deco",
+        "weight": 1.0
+      },
+      {
+        "from": "frontend▸tools.py",
+        "to": "frontend▸tools.py:1:tool",
+        "weight": 1.0
+      },
+      {
+        "from": "frontend▸tools.py:1:tool",
+        "to": "frontend▸tools.py:2:deco",
+        "weight": 1.0
+      },
+      {
+        "from": "frontend▸web.py:1:fetch_items",
+        "to": "backend▸api.py:9:list_items",
+        "weight": 1.0
+      },
+      {
+        "from": "frontend▸web.py:5:ask_retrieval",
+        "to": "backend▸tools.py:8:query",
+        "weight": 1.0
+      }
+    ]
+  },
+  "inputs": {
+    "backend": {
+      "catalog": {
+        "consumes": {
+          "path": {
+            "/billing/charge": [
+              "api.py:10",
+              "tests/test_api.py:2"
+            ]
+          },
+          "tool": {
+            "billing__charge": [
+              "svc/handlers.py:3",
+              "tools.py:13"
+            ]
+          }
+        },
+        "declarado": true,
+        "exports": {
+          "path": {
+            "/api/items": [
+              "api.py:9"
+            ]
+          },
+          "tool": {
+            "retrieval__query": [
+              "tools.py:8"
+            ]
+          }
+        },
+        "touches": {}
+      },
+      "cfg": {
+        "areas": {
+          "auxiliary": [
+            "tests/"
+          ]
+        },
+        "exclude_duplicates": [
+          "tests/"
+        ],
+        "language": "python",
+        "modules": {
+          "Backend": [
+            "api.py",
+            "tools.py"
+          ],
+          "Svc": [
+            "svc/"
+          ]
+        },
+        "name": "backend",
+        "product_dirs": [
+          "api.py",
+          "svc/",
+          "tools.py"
+        ],
+        "root_dirs": [
+          "api.py",
+          "svc/",
+          "tools.py",
+          "tests/"
+        ],
+        "root_token": "backend",
+        "seams_len": 4,
+        "surfaces": {
+          "door": [
+            "svc/handlers.py:handle"
+          ]
+        }
+      },
+      "graph": {
+        "branches": {},
+        "call_order": {
+          "api.py:9:list_items": [
+            [
+              10,
+              "tools.py:8:query"
+            ]
+          ],
+          "svc/handlers.py:2:handle": [
+            [
+              3,
+              "svc/handlers.py:5:_inner"
+            ]
+          ],
+          "tools.py:1:tool": [
+            [
+              4,
+              "tools.py:2:deco"
+            ]
+          ]
+        },
+        "edges": {
+          "api.py:9:list_items": [
+            "tools.py:8:query"
+          ],
+          "svc/handlers.py:2:handle": [
+            "svc/handlers.py:5:_inner"
+          ],
+          "tools.py:1:tool": [
+            "tools.py:2:deco"
+          ]
+        },
+        "module_refs": {
+          "api.py": [
+            "tools.py:8:query"
+          ],
+          "tools.py": [
+            "tools.py:1:tool"
+          ]
+        },
+        "product_roots": [
+          "api.py:13:ping",
+          "api.py:9:list_items",
+          "svc/handlers.py:1:Handler",
+          "svc/handlers.py:2:handle",
+          "svc/handlers.py:5:_inner",
+          "tools.py:12:call_billing",
+          "tools.py:1:tool",
+          "tools.py:2:deco",
+          "tools.py:8:query"
+        ],
+        "reasons": {
+          "root_module": 9,
+          "surface": 1,
+          "tool": 1
+        },
+        "roots": [
+          "api.py:13:ping",
+          "api.py:9:list_items",
+          "svc/handlers.py:1:Handler",
+          "svc/handlers.py:2:handle",
+          "svc/handlers.py:5:_inner",
+          "tests/test_api.py:1:test_charge_path",
+          "tools.py:12:call_billing",
+          "tools.py:1:tool",
+          "tools.py:2:deco",
+          "tools.py:8:query"
+        ],
+        "roots_by_reason": {
+          "root_module": [
+            "api.py:13:ping",
+            "api.py:9:list_items",
+            "svc/handlers.py:1:Handler",
+            "svc/handlers.py:2:handle",
+            "svc/handlers.py:5:_inner",
+            "tests/test_api.py:1:test_charge_path",
+            "tools.py:12:call_billing",
+            "tools.py:1:tool",
+            "tools.py:2:deco"
+          ],
+          "surface": [
+            "svc/handlers.py:2:handle"
+          ],
+          "tool": [
+            "tools.py:8:query"
+          ]
+        },
+        "strong_edges": {
+          "api.py:9:list_items": [
+            "tools.py:8:query"
+          ],
+          "svc/handlers.py:2:handle": [
+            "svc/handlers.py:5:_inner"
+          ],
+          "tools.py:1:tool": [
+            "tools.py:2:deco"
+          ]
+        },
+        "strong_module_refs": {
+          "api.py": [
+            "tools.py:8:query"
+          ],
+          "tools.py": [
+            "tools.py:1:tool"
+          ]
+        },
+        "symbols": [
+          {
+            "end": 14,
+            "file": "api.py",
+            "id": "api.py:13:ping",
+            "kind": "function",
+            "line": 13,
+            "name": "ping"
+          },
+          {
+            "end": 10,
+            "file": "api.py",
+            "id": "api.py:9:list_items",
+            "kind": "function",
+            "line": 9,
+            "name": "list_items"
+          },
+          {
+            "end": 6,
+            "file": "svc/handlers.py",
+            "id": "svc/handlers.py:1:Handler",
+            "kind": "class",
+            "line": 1,
+            "name": "Handler"
+          },
+          {
+            "end": 3,
+            "file": "svc/handlers.py",
+            "id": "svc/handlers.py:2:handle",
+            "kind": "function",
+            "line": 2,
+            "name": "handle"
+          },
+          {
+            "end": 6,
+            "file": "svc/handlers.py",
+            "id": "svc/handlers.py:5:_inner",
+            "kind": "function",
+            "line": 5,
+            "name": "_inner"
+          },
+          {
+            "end": 2,
+            "file": "tests/test_api.py",
+            "id": "tests/test_api.py:1:test_charge_path",
+            "kind": "function",
+            "line": 1,
+            "name": "test_charge_path"
+          },
+          {
+            "end": 13,
+            "file": "tools.py",
+            "id": "tools.py:12:call_billing",
+            "kind": "function",
+            "line": 12,
+            "name": "call_billing"
+          },
+          {
+            "end": 4,
+            "file": "tools.py",
+            "id": "tools.py:1:tool",
+            "kind": "function",
+            "line": 1,
+            "name": "tool"
+          },
+          {
+            "end": 3,
+            "file": "tools.py",
+            "id": "tools.py:2:deco",
+            "kind": "function",
+            "line": 2,
+            "name": "deco"
+          },
+          {
+            "end": 9,
+            "file": "tools.py",
+            "id": "tools.py:8:query",
+            "kind": "function",
+            "line": 8,
+            "name": "query"
+          }
+        ],
+        "weights": [
+          {
+            "from": "api.py",
+            "to": "tools.py:8:query",
+            "weight": 1.0
+          },
+          {
+            "from": "api.py:9:list_items",
+            "to": "tools.py:8:query",
+            "weight": 1.0
+          },
+          {
+            "from": "svc/handlers.py:2:handle",
+            "to": "svc/handlers.py:5:_inner",
+            "weight": 0.25
+          },
+          {
+            "from": "tools.py",
+            "to": "tools.py:1:tool",
+            "weight": 1.0
+          },
+          {
+            "from": "tools.py:1:tool",
+            "to": "tools.py:2:deco",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    "frontend": {
+      "catalog": {
+        "consumes": {
+          "path": {
+            "/api/items": [
+              "web.py:2"
+            ],
+            "/api/status": [
+              "api.py:11"
+            ]
+          },
+          "tool": {
+            "retrieval__other": [
+              "web.py:10"
+            ],
+            "retrieval__query": [
+              "web.py:6"
+            ]
+          }
+        },
+        "declarado": true,
+        "exports": {
+          "path": {
+            "/api/status": [
+              "api.py:12"
+            ],
+            "/billing/charge": [
+              "api.py:7"
+            ]
+          },
+          "tool": {
+            "billing__charge": [
+              "tools.py:8"
+            ]
+          }
+        },
+        "touches": {}
+      },
+      "cfg": {
+        "areas": {},
+        "exclude_duplicates": [],
+        "language": "python",
+        "modules": {
+          "ApiE": [
+            "api.py"
+          ],
+          "Web": [
+            "web.py"
+          ]
+        },
+        "name": "frontend",
+        "product_dirs": [
+          "api.py",
+          "web.py",
+          "tools.py"
+        ],
+        "root_dirs": [
+          "api.py",
+          "web.py",
+          "tools.py"
+        ],
+        "root_token": "frontend",
+        "seams_len": 4,
+        "surfaces": {}
+      },
+      "graph": {
+        "branches": {},
+        "call_order": {
+          "tools.py:1:tool": [
+            [
+              4,
+              "tools.py:2:deco"
+            ]
+          ]
+        },
+        "edges": {
+          "tools.py:1:tool": [
+            "tools.py:2:deco"
+          ]
+        },
+        "module_refs": {
+          "tools.py": [
+            "tools.py:1:tool"
+          ]
+        },
+        "product_roots": [
+          "api.py:12:status",
+          "api.py:7:charge",
+          "tools.py:1:tool",
+          "tools.py:2:deco",
+          "tools.py:8:charge_tool",
+          "web.py:1:fetch_items",
+          "web.py:5:ask_retrieval",
+          "web.py:9:ask_other"
+        ],
+        "reasons": {
+          "root_module": 7,
+          "tool": 1
+        },
+        "roots": [
+          "api.py:12:status",
+          "api.py:7:charge",
+          "tools.py:1:tool",
+          "tools.py:2:deco",
+          "tools.py:8:charge_tool",
+          "web.py:1:fetch_items",
+          "web.py:5:ask_retrieval",
+          "web.py:9:ask_other"
+        ],
+        "roots_by_reason": {
+          "root_module": [
+            "api.py:12:status",
+            "api.py:7:charge",
+            "tools.py:1:tool",
+            "tools.py:2:deco",
+            "web.py:1:fetch_items",
+            "web.py:5:ask_retrieval",
+            "web.py:9:ask_other"
+          ],
+          "tool": [
+            "tools.py:8:charge_tool"
+          ]
+        },
+        "strong_edges": {
+          "tools.py:1:tool": [
+            "tools.py:2:deco"
+          ]
+        },
+        "strong_module_refs": {
+          "tools.py": [
+            "tools.py:1:tool"
+          ]
+        },
+        "symbols": [
+          {
+            "end": 13,
+            "file": "api.py",
+            "id": "api.py:12:status",
+            "kind": "function",
+            "line": 12,
+            "name": "status"
+          },
+          {
+            "end": 8,
+            "file": "api.py",
+            "id": "api.py:7:charge",
+            "kind": "function",
+            "line": 7,
+            "name": "charge"
+          },
+          {
+            "end": 4,
+            "file": "tools.py",
+            "id": "tools.py:1:tool",
+            "kind": "function",
+            "line": 1,
+            "name": "tool"
+          },
+          {
+            "end": 3,
+            "file": "tools.py",
+            "id": "tools.py:2:deco",
+            "kind": "function",
+            "line": 2,
+            "name": "deco"
+          },
+          {
+            "end": 9,
+            "file": "tools.py",
+            "id": "tools.py:8:charge_tool",
+            "kind": "function",
+            "line": 8,
+            "name": "charge_tool"
+          },
+          {
+            "end": 2,
+            "file": "web.py",
+            "id": "web.py:1:fetch_items",
+            "kind": "function",
+            "line": 1,
+            "name": "fetch_items"
+          },
+          {
+            "end": 6,
+            "file": "web.py",
+            "id": "web.py:5:ask_retrieval",
+            "kind": "function",
+            "line": 5,
+            "name": "ask_retrieval"
+          },
+          {
+            "end": 10,
+            "file": "web.py",
+            "id": "web.py:9:ask_other",
+            "kind": "function",
+            "line": 9,
+            "name": "ask_other"
+          }
+        ],
+        "weights": [
+          {
+            "from": "tools.py",
+            "to": "tools.py:1:tool",
+            "weight": 1.0
+          },
+          {
+            "from": "tools.py:1:tool",
+            "to": "tools.py:2:deco",
+            "weight": 1.0
+          }
+        ]
+      }
+    }
+  },
+  "labels": {
+    "all": [
+      "backend",
+      "backendcopy",
+      "frontend"
+    ],
+    "kept": [
+      "backend",
+      "frontend"
+    ],
+    "meta": {
+      "backend": {
+        "root_token": "backend",
+        "seams_len": 4
+      },
+      "backendcopy": {
+        "root_token": "backend",
+        "seams_len": 0
+      },
+      "frontend": {
+        "root_token": "frontend",
+        "seams_len": 4
+      }
+    }
+  },
+  "runtime": {
+    "census_files": {
+      ".mcview/liveness-2026.jsonl": "{\"f\": \"/app/svc/handlers.py\", \"q\": \"svc.handlers.Handler.handle\", \"l\": 2, \"t\": 100}\n{\"f\": \"/app/svc/handlers.py\", \"q\": \"svc.handlers.Handler._inner\", \"l\": 5, \"t\": 90}\n{\"f\": \"/app/api.py\", \"q\": \"api.list_items\", \"l\": 16, \"t\": 50}\n{\"f\": \"/app/api.py\", \"q\": \"api.ping\", \"l\": 13, \"t\": 120}\n{\"f\": \"/app/api.py\", \"q\": \"ping\", \"l\": 13, \"t\": 115}\n{\"f\": \"/app/tools.py\", \"q\": \"tools.query\", \"l\": 7, \"t\": 110}\n{\"f\": \"/app/tools.py\", \"q\": \"tools.call_billing\", \"l\": 12, \"t\": 130}\n{\"f\": \"/app/tools.py\", \"q\": \"tools.call_billing\", \"l\": 12, \"t\": 140}\n{\"f\": \"/app/nowhere.py\", \"q\": \"nowhere.fn\", \"l\": 1, \"t\": 10}\n{\"f\": \"\", \"q\": \"x.y\", \"l\": 1, \"t\": 1}\n{\"f\": \"/app/api.py\", \"l\": 1, \"t\": 1}\n{\"f\": \"/app/api.py\", \"q\": \"api.ping\", \"l\":",
+      ".mcview/notes.jsonl": "{\"f\": \"/app/api.py\", \"q\": \"api.ping\", \"l\": 13, \"t\": 1}\n",
+      ".salud/liveness-2.jsonl": "{\"f\": \"/app/svc/handlers.py\", \"q\": \"svc.handlers.Handler.handle\", \"l\": 2, \"t\": 80}\n"
+    },
+    "observed_backend": {
+      "api.py:13:ping": 115,
+      "svc/handlers.py:2:handle": 80,
+      "svc/handlers.py:5:_inner": 90,
+      "tools.py:12:call_billing": 130,
+      "tools.py:8:query": 110
+    },
+    "observed_weave": {},
+    "read_rows": {
+      "/app/api.py": {
+        "list_items": {
+          "line": 16,
+          "t": 50
+        },
+        "ping": {
+          "line": 13,
+          "t": 115
+        }
+      },
+      "/app/nowhere.py": {
+        "fn": {
+          "line": 1,
+          "t": 10
+        }
+      },
+      "/app/svc/handlers.py": {
+        "_inner": {
+          "line": 5,
+          "t": 90
+        },
+        "handle": {
+          "line": 2,
+          "t": 80
+        }
+      },
+      "/app/tools.py": {
+        "call_billing": {
+          "line": 12,
+          "t": 130
+        },
+        "query": {
+          "line": 7,
+          "t": 110
+        }
+      }
+    },
+    "summary_backend": {
+      "observed": 5,
+      "of": 10,
+      "pct": 50.0,
+      "window_s": 50
+    },
+    "summary_weave": {
+      "observed": 0,
+      "of": 18,
+      "pct": 0.0,
+      "window_s": 0
+    }
+  }
+}

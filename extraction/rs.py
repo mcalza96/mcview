@@ -15,11 +15,14 @@ current views. No tree lives here (`tree` never crosses the border): the
 binary already computed the fingerprints (T-RUST-04S) and the bridge only
 transports them into `skeleton()`/`blocks()` — never any normalization here.
 
-Binary resolution, in one place (nothing else looks for it): the
-`MCVIEW_RUST_EXTRACT` environment variable first; otherwise
-`target/release/mcview-extract` walking up from the current directory (the
+Binary resolution, in one place (nothing else looks for it):
+`MCVIEW_RUST_EXTRACT` first; otherwise `target/release/mcview-extract`
+under this mcview installation (the repo root above this file, so it works
+from any cwd); otherwise `mcview-extract` on the `PATH`; otherwise the
+`target/release/mcview-extract` walk up from the current directory (the
 executing repo's tree). `RSProject` never invokes cargo and nothing compiles
-on the hot path: without a binary the error names the exact build command.
+on the hot path: without a binary the error names the exact build command
+and every path it tried.
 
 puente desechable (D-14); se retira en el corte a Rust.
 """
@@ -28,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from functools import lru_cache
 
@@ -167,13 +171,28 @@ def _package_maps(root: str) -> tuple[dict[str, str], dict[str, set[str]]]:
     return pkgs, deps
 
 
+def _install_binary() -> str:
+    """`target/release/mcview-extract` under this mcview installation.
+
+    The repo root above this file — not the cwd — so resolving works from a
+    foreign directory (T-RUST-04L, PO M-258). `rs.py` lives in
+    `<instalación>/extraction/`, hence two `dirname`s.
+    """
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "target", "release", "mcview-extract",
+    )
+
+
 def resolve_binary() -> str:
     """Where the extractor lives, or a `RuntimeError` telling how to get it.
 
-    `MCVIEW_RUST_EXTRACT` wins when set (it must point at an existing file);
-    otherwise the first `target/release/mcview-extract` found walking up from
-    the current directory. The miss message carries the literal build command
-    and the env override — it is the whole diagnosis.
+    Order: `MCVIEW_RUST_EXTRACT` when set (it must point at an existing
+    file); otherwise the installation binary (vía (2)); otherwise
+    `mcview-extract` on the `PATH`; otherwise the first
+    `target/release/mcview-extract` found walking up from the current
+    directory. The miss error carries the literal build command, the env
+    override, and every path it tried — it is the whole diagnosis.
     """
     env = os.environ.get(BIN_ENV)
     if env:
@@ -183,9 +202,20 @@ def resolve_binary() -> str:
             f"mcview: {BIN_ENV} apunta a {env}, que no existe. "
             f"Compila con `{BUILD_CMD}` o corrige la ruta."
         )
+    tried: list[str] = []
+    instal = _install_binary()
+    tried.append(instal)
+    if os.path.isfile(instal):
+        return instal
+    en_path = shutil.which("mcview-extract")
+    if en_path is not None:
+        tried.append(f"mcview-extract en PATH ({en_path})")
+        return en_path
+    tried.append("mcview-extract en PATH (no encontrado)")
     d = os.path.abspath(os.getcwd())
     while True:
         cand = os.path.join(d, "target", "release", "mcview-extract")
+        tried.append(cand)
         if os.path.isfile(cand):
             return cand
         parent = os.path.dirname(d)
@@ -194,7 +224,8 @@ def resolve_binary() -> str:
         d = parent
     raise RuntimeError(
         "mcview: no hay binario de extracción Rust. "
-        f"Compila con `{BUILD_CMD}` o apunta con {BIN_ENV}=<ruta-a-mcview-extract>."
+        f"Compila con `{BUILD_CMD}` o apunta con {BIN_ENV}=<ruta-a-mcview-extract>. "
+        f"Rutas probadas: {'; '.join(tried)}."
     )
 
 

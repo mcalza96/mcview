@@ -9,6 +9,9 @@
 
 pub mod astx;
 pub mod blocks;
+pub mod contracts;
+pub mod markov;
+pub mod paths;
 mod builtin_methods;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};
@@ -119,6 +122,10 @@ pub struct Graph {
     pub roots_by_reason: BTreeMap<String, BTreeSet<String>>,
     pub module_refs: BTreeMap<String, BTreeSet<String>>,
     pub strong_module_refs: BTreeMap<String, BTreeSet<String>>,
+    /// Pares `(i, j)` que un literal emparejó entre repos (los seams del
+    /// weave): `markov::transitions` los deja fuera por defecto. En un
+    /// proyecto simple está vacío, igual que `applied_seams` en Python.
+    pub seams: BTreeSet<(String, String)>,
     /// symbol id → nombres ligados en su scope (propios + heredados).
     pub locales: BTreeMap<String, BTreeSet<String>>,
 }

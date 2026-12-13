@@ -8,6 +8,13 @@ name the fixture's real symbols (`mod`, `use` with alias, `impl`, `trait`).
 An empty check ("it did not blow up") would pass with an empty project, so
 every assertion below names names: if the bridge breaks, this falls.
 
+T-RUST-04L extends the same file (no new `check_*.py`: `check_view` measures
+the largest module and `selfcheck/` ties `views/`, so one more file flips its
+target): the language chokepoint (`language='go'` fails loud), the rust
+route with no binary (the `RuntimeError`, never Python), the install slot of
+`resolve_binary` from a foreign cwd, the error listing its tried paths, and
+the python/typescript no-regressions. Those need no binary and run first.
+
 The binary it measures is the one the gate tree already compiled: the
 `MCVIEW_RUST_EXTRACT` env var when set, else `target/debug/mcview-extract`
 under the repo root (`cargo test --workspace` builds it there). With neither,
@@ -18,7 +25,9 @@ it FAILS naming the exact build command — it never passes green unmeasured.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = HERE
@@ -54,7 +63,16 @@ def _resolve() -> str | None:
 
 def main() -> int:
     failures: list[str] = []
+    # T-RUST-04L: no binary needed (resolution is stubbed), so these run
+    # before `_resolve()` gates the rest.
+    failures += _t04l_unknown_language()
+    failures += _t04l_rust_without_binary()
+    failures += _t04l_install_order()
+    failures += _t04l_error_lists_paths()
+    failures += _t04l_py_ts_untouched()
     if _resolve() is None:
+        for f in failures:
+            print(f"  ✗ {f}")
         return 1
 
     import config as _config  # noqa: E402
@@ -329,6 +347,163 @@ def _memo_parity_case() -> list[str]:
         return failures
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+def _t04l_unknown_language() -> list[str]:
+    """`language='go'` must raise listing the valid ones (red in main)."""
+    import config as _config  # noqa: E402
+    import factory as _factory  # noqa: E402
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "a.py"), "w", encoding="utf-8") as fh:
+            fh.write("def hola():\n    return 1\n")
+        try:
+            p = _factory.make_project(
+                _config.Config(name="x-go", root=tmp, language="go"))
+        except ValueError as e:
+            out = [f"go error hides {v}: {e}" for v in
+                   ("python", "typescript", "rust", "go") if v not in str(e)]
+            if not out:
+                print("  ✓ unknown language fails loud, listing the three valid ones")
+            return out
+        return [f"language='go' built {type(p).__name__} in silence: "
+                "expected the ValueError listing python, typescript, rust"]
+
+
+def _t04l_rust_without_binary() -> list[str]:
+    """Rust with no binary anywhere: the `RuntimeError`, never Python."""
+    import config as _config  # noqa: E402
+    import factory as _factory  # noqa: E402
+    import rs as _rs  # noqa: E402
+
+    back, out = os.getcwd(), []
+    old_env = os.environ.pop(_rs.BIN_ENV, None)
+    old_install, old_which = _rs._install_binary, shutil.which
+    with tempfile.TemporaryDirectory() as tmp:
+        _rs._install_binary = lambda: os.path.join(  # type: ignore[attr-defined]
+            tmp, "no-instalado", "mcview-extract")
+        shutil.which = lambda *a, **k: None  # type: ignore[assignment]
+        os.chdir(tmp)
+        try:
+            try:
+                p = _factory.make_project(
+                    _config.Config(name="x-rs-nobin", root=tmp, language="rust"))
+            except RuntimeError as e:
+                if "no hay binario de extracci" not in str(e):
+                    out.append(f"rust-no-binary error lost its diagnosis: {e}")
+            else:
+                out.append(
+                    f"rust without binary built {type(p).__name__}: "
+                    "it must fall into resolve_binary's RuntimeError, never Python")
+        finally:
+            os.chdir(back)
+            _rs._install_binary, shutil.which = old_install, old_which
+            if old_env is not None:
+                os.environ[_rs.BIN_ENV] = old_env
+    if not out:
+        print("  ✓ rust without binary raises resolve_binary's RuntimeError")
+    return out
+
+
+def _t04l_install_order() -> list[str]:
+    """From a foreign cwd, the install slot (2) wins over the cwd walk (4)."""
+    import rs as _rs  # noqa: E402
+
+    back, out = os.getcwd(), []
+    old_env = os.environ.pop(_rs.BIN_ENV, None)
+    old_install, old_which = _rs._install_binary, shutil.which
+    with tempfile.TemporaryDirectory() as box:
+        stub = os.path.join(box, "instal", "target", "release", "mcview-extract")
+        os.makedirs(os.path.dirname(stub))
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write("stub")
+        ajeno = os.path.join(box, "ajeno")
+        os.makedirs(ajeno)
+        _rs._install_binary = lambda: stub  # type: ignore[attr-defined]
+        shutil.which = lambda *a, **k: None  # type: ignore[assignment]
+        os.chdir(ajeno)
+        try:
+            try:
+                got = _rs.resolve_binary()
+            except RuntimeError as e:
+                out.append(f"via (2) from a foreign cwd raised {e}: expected {stub}")
+            else:
+                if got != stub:
+                    out.append(f"via (2) from a foreign cwd resolved {got}: "
+                               f"expected the install slot {stub}")
+        finally:
+            os.chdir(back)
+            _rs._install_binary, shutil.which = old_install, old_which
+            if old_env is not None:
+                os.environ[_rs.BIN_ENV] = old_env
+    if not out:
+        print("  ✓ install slot (2) resolves from a foreign cwd")
+    return out
+
+
+def _t04l_error_lists_paths() -> list[str]:
+    """With nothing anywhere, the error lists every path it tried (red in main)."""
+    import rs as _rs  # noqa: E402
+
+    back, out = os.getcwd(), []
+    old_env = os.environ.pop(_rs.BIN_ENV, None)
+    old_install, old_which = _rs._install_binary, shutil.which
+    with tempfile.TemporaryDirectory() as tmp:
+        faltante = os.path.join(tmp, "nada", "mcview-extract")
+        _rs._install_binary = lambda: faltante  # type: ignore[attr-defined]
+        shutil.which = lambda *a, **k: None  # type: ignore[assignment]
+        os.chdir(tmp)
+        try:
+            try:
+                got = _rs.resolve_binary()
+            except RuntimeError as e:
+                for vivo in (faltante, "PATH", "target/release/mcview-extract",
+                             _rs.BUILD_CMD, _rs.BIN_ENV):
+                    if vivo not in str(e):
+                        out.append(f"binary error hides {vivo!r}: {e}")
+            else:
+                out.append(f"binary error never raised (resolved {got}): "
+                           "expected the RuntimeError listing the tried paths")
+        finally:
+            os.chdir(back)
+            _rs._install_binary, shutil.which = old_install, old_which
+            if old_env is not None:
+                os.environ[_rs.BIN_ENV] = old_env
+    if not out:
+        print("  ✓ binary error lists the tried paths")
+    return out
+
+
+def _t04l_py_ts_untouched() -> list[str]:
+    """`python` and `typescript` build exactly as in main (no binary needed)."""
+    import config as _config  # noqa: E402
+    import factory as _factory  # noqa: E402
+
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "a.py"), "w", encoding="utf-8") as fh:
+            fh.write("def hola():\n    return 1\n")
+        p = _factory.make_project(_config.Config(name="x-py", root=tmp))
+        if type(p).__name__ != "Project":
+            out.append(f"python no longer builds core.Project (got {type(p).__name__})")
+        elif {s.name for s in p.symbols.values()} != {"hola"}:
+            out.append("python inventory moved")
+        else:
+            print("  ✓ python still builds core.Project")
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "hola.ts"), "w", encoding="utf-8") as fh:
+            fh.write("export function hola() { return 1; }\n")
+        try:
+            p = _factory.make_project(
+                _config.Config(name="x-ts", root=tmp, language="typescript"))
+        except Exception as e:  # noqa: BLE001
+            out.append(f"typescript did not build: {type(e).__name__}: {e}")
+        else:
+            if type(p).__name__ != "TSProject":
+                out.append(f"typescript built {type(p).__name__}, not TSProject")
+            elif "hola" not in {s.name for s in p.symbols.values()}:
+                out.append("typescript lost the hola symbol")
+            else:
+                print("  ✓ typescript still builds TSProject")
+    return out
 
 
 if __name__ == "__main__":

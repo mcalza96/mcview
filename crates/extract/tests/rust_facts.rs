@@ -124,9 +124,17 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         // T-RUST-04Q: `util::doble` resolves through the `pub mod util`
         // child walk; bare same-file names resolve to the caller module
         // (the crates-less fixture root, `""`).
+        // T-RUST-04Q2 T0: argument and condition reads (`x`) are sites
+        // too, pathless — the bridge drops them through `locales`, the
+        // same split as the Python row.
         ref_sites: vec![
             refsite_to(4, "doble", "util::doble"),
+            refsite(4, "x"),
             refsite_to(4, "helper", "helper"),
+            refsite(4, "x"),
+            refsite(8, "x"),
+            refsite(8, "x"),
+            refsite(8, "x"),
             refsite_to(17, "Contador", "Contador"),
         ],
         decorators: Vec::new(),
@@ -149,7 +157,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         locales: vec![locale(2, "doble", &["x"])],
         alias: BTreeMap::new(),
         branches: Vec::new(),
-        ref_sites: Vec::new(),
+        // T-RUST-04Q2 T0: the two `x` reads are pathless sites for the
+        // bridge to drop through `locales`.
+        ref_sites: vec![refsite(3, "x"), refsite(3, "x")],
         decorators: vec![DecoratorEntry {
             line: 2,
             name: "doble".to_owned(),
@@ -181,7 +191,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         assert_eq!(got, *expected, "{rel}: whole facts");
     }
     assert_eq!(total_symbols, 5 + 1, "5 in lib.rs + 1 in util.rs");
-    assert_eq!(total_ref_sites, 3, "3 in lib.rs + 0 in util.rs");
+    assert_eq!(total_ref_sites, 8 + 2, "8 in lib.rs + 2 in util.rs");
     assert_eq!(
         roots,
         ["Contador", "doble", "entrada", "incrementar", "nuevo"]

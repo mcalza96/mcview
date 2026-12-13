@@ -38,3 +38,15 @@ modelo = "opencode-go/muse-spark-1.3-contributor"
 [roles.pm]
 harness = "opencode"
 modelo = "opencode-go/muse-spark-1.3-contributor"
+
+[mapa]
+comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]
+consulta = "mcview --orient {q} --no-twins"
+alta = "mcview --orient {file}"
+duplicados = "mcview --diff {base}"
+preparar = [{ listo = "mcview.toml", comando = "mcview --init" }, { listo = ".codegraph", comando = "codegraph init -i" }]
+compactacion = ["codegraph context {files} -p {proyecto} --no-code -n 30", "mcview --orient {principal} --no-twins"]
+herramientas = ["mcview", "codegraph"]
+alerta_ciegas = 0.5
+max_chars = 4000
+timeout_s = 15

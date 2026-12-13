@@ -713,6 +713,35 @@ impl Index {
         )
     }
 
+    /// The weave as `decisions::WeaveInput` (T-RUST-05I API): exported
+    /// prefixed graph, one `ProjectConfig` per label, and the weave's
+    /// applied seams as `RouteSeam`s. The per-label configs are the
+    /// same conversion `weave_views` composes; prefixing them is
+    /// `WeaveInput`'s own (`combined_cfg`).
+    pub fn weave_input(
+        weave: &mcview_graph::weave::Weave,
+    ) -> mcview_views::decisions::WeaveInput {
+        let cfgs = weave
+            .projects()
+            .iter()
+            .map(|(label, p)| (label.clone(), derived::to_project_config(&p.cfg)))
+            .collect();
+        mcview_views::decisions::WeaveInput {
+            graph: derived::to_views_graph(&weave.graph),
+            cfgs,
+            applied_seams: weave
+                .applied_seams
+                .iter()
+                .map(|c| mcview_views::route::RouteSeam {
+                    kind: c.kind.clone(),
+                    literal: c.literal.clone(),
+                    from: c.from.clone(),
+                    to: c.to.clone(),
+                })
+                .collect(),
+        }
+    }
+
     fn seams_declared(cfg: &Config) -> bool {
         matches!(&cfg.seams, toml::Value::Table(t) if !t.is_empty())
     }
@@ -808,25 +837,65 @@ impl Index {
                 })
                 .cloned()
                 .collect();
-            let seams_len = match &idx.cfg.seams {
-                toml::Value::Table(t) => t.len(),
-                _ => 0,
-            };
+            // `views/workshop.py:combine` per project: the atlas at its
+            // default axis ("layer"), module level only — the combine
+            // (T-RUST-05I API) takes that level as exported input.
+            let modelo = mcview_views::atlas::build(
+                &graph,
+                &pcfg,
+                &rank,
+                &statuses,
+                &roots,
+                None,
+                None,
+                "layer",
+            );
             inputs.insert(
                 label.clone(),
                 mcview_views::workshop::WorkshopProject {
                     root: idx.cfg.root.to_string_lossy().into_owned(),
-                    seams_len,
-                    catalog: derived::catalog_for(idx.config()),
-                    graph,
                     cfg: pcfg,
-                    rank,
-                    statuses,
-                    roots,
+                    module: modelo.levels.module_,
+                    catalog: derived::catalog_for(idx.config()),
                 },
             );
         }
-        Ok(mcview_views::workshop::combine(&inputs))
+        let mut modelo =
+            serde_json::to_value(mcview_views::workshop::combine(&inputs))
+                .map_err(|e| e.to_string())?;
+        // Python's node dicts carry `project` LAST (workshop.py appends
+        // it after the atlas built the node); the Rust struct serializes
+        // it after `level`. The canvas page embeds this JSON verbatim,
+        // so restore the insertion order here, at the presentation seam.
+        const NODE_ORDER: [&str; 16] = [
+            "id", "symbols", "statuses", "depth", "sueltos", "parent", "level", "name",
+            "status", "via_despacho", "dispatch", "hidden", "pct", "layer", "col", "project",
+        ];
+        if let Some(nodes) = modelo
+            .get_mut("levels")
+            .and_then(|l| l.get_mut("module"))
+            .and_then(|m| m.get_mut("nodes"))
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for node in nodes.iter_mut() {
+                if let serde_json::Value::Object(map) = node {
+                    let mut reordered = serde_json::Map::new();
+                    for key in NODE_ORDER {
+                        if let Some(v) = map.shift_remove(key) {
+                            reordered.insert(key.to_owned(), v);
+                        }
+                    }
+                    let rest: Vec<String> = map.keys().cloned().collect();
+                    for key in rest {
+                        if let Some(v) = map.shift_remove(&key) {
+                            reordered.insert(key, v);
+                        }
+                    }
+                    *map = reordered;
+                }
+            }
+        }
+        Ok(modelo)
     }
 
     /// `--reindex`: build/update the caches and report

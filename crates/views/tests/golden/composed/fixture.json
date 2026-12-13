@@ -1,0 +1,3222 @@
+{
+  "decisions": {
+    "error": {
+      "model": {
+        "error": "there is no unambiguous path from «alpha▸api.py:handle» to «alpha▸tools.py:query». If there has to be one, the junction is probably a seam that is not declared in the `.toml` of the project that uses it."
+      },
+      "report": "\n  there is no unambiguous path from «alpha▸api.py:handle» to «alpha▸tools.py:query». If there has to be one, the junction is probably a seam that is not declared in the `.toml` of the project that uses it.\n"
+    },
+    "main": {
+      "model": {
+        "blocks": 8,
+        "decisions": [
+          {
+            "branches": [
+              {
+                "p": 25,
+                "to": "choose"
+              },
+              {
+                "p": 25,
+                "to": "finish"
+              },
+              {
+                "p": 25,
+                "to": "extra"
+              },
+              {
+                "p": 25,
+                "to": "pick"
+              }
+            ],
+            "largest": 25,
+            "loc": "alpha▸api.py:6",
+            "name": "handle"
+          },
+          {
+            "branches": [
+              {
+                "p": 50,
+                "to": "left"
+              },
+              {
+                "p": 50,
+                "to": "right"
+              }
+            ],
+            "largest": 50,
+            "loc": "alpha▸svc.py:1",
+            "name": "choose"
+          },
+          {
+            "branches": [
+              {
+                "p": 67,
+                "to": "left"
+              },
+              {
+                "p": 33,
+                "to": "right"
+              }
+            ],
+            "largest": 67,
+            "loc": "alpha▸svc.py:9",
+            "name": "pick"
+          }
+        ],
+        "forks": [
+          {
+            "conditional": "alpha▸svc.py:2",
+            "name": "choose",
+            "options": [
+              {
+                "branch": "no",
+                "targets": [
+                  "right"
+                ]
+              },
+              {
+                "branch": "si",
+                "targets": [
+                  "left"
+                ]
+              }
+            ],
+            "runtime": null
+          }
+        ],
+        "levels": {
+          "module": {
+            "edges": [
+              {
+                "from": "block4",
+                "seam": true,
+                "to": "block7",
+                "weight": 3
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block2",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block4",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block5",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block6",
+                "weight": 2
+              },
+              {
+                "from": "block1",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block1",
+                "weight": 5
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block3",
+                "weight": 5
+              },
+              {
+                "from": "block3",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block5",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block6",
+                "p": 67,
+                "seam": false,
+                "to": "block1",
+                "weight": 7
+              },
+              {
+                "from": "block6",
+                "p": 33,
+                "seam": false,
+                "to": "block3",
+                "weight": 3
+              }
+            ],
+            "layers": 3,
+            "nodes": [
+              {
+                "col": 0,
+                "collapsed": false,
+                "decide": 0.75,
+                "depth": 0,
+                "entry": true,
+                "id": "block0",
+                "lane": "alpha▸Alpha",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "alpha▸api.py:6",
+                "members": [
+                  "alpha▸api.py:6:handle"
+                ],
+                "name": "handle",
+                "parent": null,
+                "pct": 37.052,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 1.0
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 2,
+                "id": "block1",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:16",
+                "members": [
+                  "alpha▸svc.py:16:left"
+                ],
+                "name": "left",
+                "parent": null,
+                "pct": 7.808,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2107
+              },
+              {
+                "bifurca": true,
+                "col": 2,
+                "collapsed": false,
+                "depth": 1,
+                "id": "block2",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:1",
+                "members": [
+                  "alpha▸svc.py:1:choose"
+                ],
+                "name": "choose",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 2,
+                "collapsed": false,
+                "depth": 2,
+                "id": "block3",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:20",
+                "members": [
+                  "alpha▸svc.py:20:right"
+                ],
+                "name": "right",
+                "parent": null,
+                "pct": 5.577,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.1505
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 1,
+                "id": "block4",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:24",
+                "members": [
+                  "alpha▸svc.py:24:finish"
+                ],
+                "name": "finish",
+                "parent": null,
+                "pct": 25.943,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.7002
+              },
+              {
+                "col": 0,
+                "collapsed": false,
+                "depth": 1,
+                "id": "block5",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:28",
+                "members": [
+                  "alpha▸svc.py:28:extra"
+                ],
+                "name": "extra",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 3,
+                "collapsed": false,
+                "decide": 0.333,
+                "depth": 1,
+                "id": "block6",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:9",
+                "members": [
+                  "alpha▸svc.py:9:pick"
+                ],
+                "name": "pick",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 0,
+                "collapsed": true,
+                "depth": 2,
+                "id": "block7",
+                "lane": "beta▸Beta",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "beta▸api.py:7",
+                "members": [
+                  "beta▸api.py:7:beta_finish",
+                  "beta▸api.py:11:beta_tail",
+                  "beta▸api.py:17:beta_sink"
+                ],
+                "name": "beta_finish → beta_sink",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 3,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              }
+            ]
+          }
+        },
+        "project": "decisions: alpha▸api.py:handle → beta▸api.py:beta_sink",
+        "symbols": 10
+      },
+      "report": "\n  DECISIONS: ALPHA▸API.PY:HANDLE → BETA▸API.PY:BETA_SINK\n  10 symbols → 8 blocks (cadenas lineales colapsadas) · 3 nodes where the flow splits\n\n  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot\n  tell a call inside an `if` from the one on the next line. Two consecutive\n  calls give 50/50 and there is no choice at all. It ranks candidates; it does\n  not rule. SEAMS are left out of the computation — they are mentions of a\n  name, and with equal weight they manufactured a 50/50 that did not exist.\n\n  ── PROVEN FORKS ── calls in different branches of the SAME condicional: 1 ──\n     choose  —  alpha▸svc.py:2\n        no     → right\n        si     → left\n\n  ── candidates by reference split (NOT proven) ──\n    handle                           alpha▸api.py:6\n        25%  → choose\n        25%  → finish\n        25%  → extra\n        25%  → pick\n    choose                           alpha▸svc.py:1\n        50%  → left\n        50%  → right\n    pick                             alpha▸svc.py:9\n        67%  → left\n        33%  → right\n"
+    },
+    "no_collapse": {
+      "model": {
+        "blocks": 10,
+        "decisions": [
+          {
+            "branches": [
+              {
+                "p": 25,
+                "to": "choose"
+              },
+              {
+                "p": 25,
+                "to": "finish"
+              },
+              {
+                "p": 25,
+                "to": "extra"
+              },
+              {
+                "p": 25,
+                "to": "pick"
+              }
+            ],
+            "largest": 25,
+            "loc": "alpha▸api.py:6",
+            "name": "handle"
+          },
+          {
+            "branches": [
+              {
+                "p": 50,
+                "to": "left"
+              },
+              {
+                "p": 50,
+                "to": "right"
+              }
+            ],
+            "largest": 50,
+            "loc": "alpha▸svc.py:1",
+            "name": "choose"
+          },
+          {
+            "branches": [
+              {
+                "p": 67,
+                "to": "left"
+              },
+              {
+                "p": 33,
+                "to": "right"
+              }
+            ],
+            "largest": 67,
+            "loc": "alpha▸svc.py:9",
+            "name": "pick"
+          }
+        ],
+        "forks": [
+          {
+            "conditional": "alpha▸svc.py:2",
+            "name": "choose",
+            "options": [
+              {
+                "branch": "no",
+                "targets": [
+                  "right"
+                ]
+              },
+              {
+                "branch": "si",
+                "targets": [
+                  "left"
+                ]
+              }
+            ],
+            "runtime": null
+          }
+        ],
+        "levels": {
+          "module": {
+            "edges": [
+              {
+                "from": "alpha▸svc.py:24:finish",
+                "seam": true,
+                "to": "beta▸api.py:7:beta_finish",
+                "weight": 3
+              },
+              {
+                "from": "alpha▸api.py:6:handle",
+                "p": 25,
+                "to": "alpha▸svc.py:1:choose",
+                "weight": 2
+              },
+              {
+                "from": "alpha▸api.py:6:handle",
+                "p": 25,
+                "to": "alpha▸svc.py:24:finish",
+                "weight": 2
+              },
+              {
+                "from": "alpha▸api.py:6:handle",
+                "p": 25,
+                "to": "alpha▸svc.py:28:extra",
+                "weight": 2
+              },
+              {
+                "from": "alpha▸api.py:6:handle",
+                "p": 25,
+                "to": "alpha▸svc.py:9:pick",
+                "weight": 2
+              },
+              {
+                "from": "alpha▸svc.py:16:left",
+                "to": "alpha▸svc.py:24:finish",
+                "weight": 10
+              },
+              {
+                "from": "alpha▸svc.py:1:choose",
+                "p": 50,
+                "to": "alpha▸svc.py:16:left",
+                "weight": 5
+              },
+              {
+                "from": "alpha▸svc.py:1:choose",
+                "p": 50,
+                "to": "alpha▸svc.py:20:right",
+                "weight": 5
+              },
+              {
+                "from": "alpha▸svc.py:20:right",
+                "to": "alpha▸svc.py:24:finish",
+                "weight": 10
+              },
+              {
+                "from": "alpha▸svc.py:28:extra",
+                "to": "alpha▸svc.py:24:finish",
+                "weight": 10
+              },
+              {
+                "from": "alpha▸svc.py:9:pick",
+                "p": 67,
+                "to": "alpha▸svc.py:16:left",
+                "weight": 7
+              },
+              {
+                "from": "alpha▸svc.py:9:pick",
+                "p": 33,
+                "to": "alpha▸svc.py:20:right",
+                "weight": 3
+              },
+              {
+                "from": "beta▸api.py:11:beta_tail",
+                "to": "beta▸api.py:17:beta_sink",
+                "weight": 10
+              },
+              {
+                "from": "beta▸api.py:7:beta_finish",
+                "to": "beta▸api.py:11:beta_tail",
+                "weight": 10
+              }
+            ],
+            "layers": 5,
+            "nodes": [
+              {
+                "col": 0,
+                "decide": 0.75,
+                "depth": 0,
+                "entry": true,
+                "id": "alpha▸api.py:6:handle",
+                "lane": "alpha▸Alpha",
+                "layer": 4,
+                "level": "symbol",
+                "loc": "alpha▸api.py:6",
+                "name": "handle",
+                "parent": null,
+                "pct": 37.052,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 1.0
+              },
+              {
+                "col": 1,
+                "depth": 2,
+                "id": "alpha▸svc.py:16:left",
+                "lane": "alpha▸Svc",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:16",
+                "name": "left",
+                "parent": null,
+                "pct": 7.808,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2107
+              },
+              {
+                "bifurca": true,
+                "col": 2,
+                "depth": 1,
+                "id": "alpha▸svc.py:1:choose",
+                "lane": "alpha▸Svc",
+                "layer": 3,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:1",
+                "name": "choose",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 2,
+                "depth": 2,
+                "id": "alpha▸svc.py:20:right",
+                "lane": "alpha▸Svc",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:20",
+                "name": "right",
+                "parent": null,
+                "pct": 5.577,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.1505
+              },
+              {
+                "col": 1,
+                "depth": 1,
+                "id": "alpha▸svc.py:24:finish",
+                "lane": "alpha▸Svc",
+                "layer": 3,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:24",
+                "name": "finish",
+                "parent": null,
+                "pct": 25.943,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.7002
+              },
+              {
+                "col": 0,
+                "depth": 1,
+                "id": "alpha▸svc.py:28:extra",
+                "lane": "alpha▸Svc",
+                "layer": 3,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:28",
+                "name": "extra",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 3,
+                "decide": 0.333,
+                "depth": 1,
+                "id": "alpha▸svc.py:9:pick",
+                "lane": "alpha▸Svc",
+                "layer": 3,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:9",
+                "name": "pick",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 0,
+                "depth": 3,
+                "id": "beta▸api.py:11:beta_tail",
+                "lane": "beta▸Beta",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "beta▸api.py:11",
+                "name": "beta_tail",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              },
+              {
+                "col": 0,
+                "depth": 4,
+                "id": "beta▸api.py:17:beta_sink",
+                "lane": "beta▸Beta",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "beta▸api.py:17",
+                "name": "beta_sink",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              },
+              {
+                "col": 0,
+                "depth": 2,
+                "id": "beta▸api.py:7:beta_finish",
+                "lane": "beta▸Beta",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "beta▸api.py:7",
+                "name": "beta_finish",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              }
+            ]
+          }
+        },
+        "project": "decisions: alpha▸api.py:handle → beta▸api.py:beta_sink",
+        "symbols": 10
+      },
+      "report": "\n  DECISIONS: ALPHA▸API.PY:HANDLE → BETA▸API.PY:BETA_SINK\n  10 symbols → 10 blocks (cadenas lineales colapsadas) · 3 nodes where the flow splits\n\n  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot\n  tell a call inside an `if` from the one on the next line. Two consecutive\n  calls give 50/50 and there is no choice at all. It ranks candidates; it does\n  not rule. SEAMS are left out of the computation — they are mentions of a\n  name, and with equal weight they manufactured a 50/50 that did not exist.\n\n  ── PROVEN FORKS ── calls in different branches of the SAME condicional: 1 ──\n     choose  —  alpha▸svc.py:2\n        no     → right\n        si     → left\n\n  ── candidates by reference split (NOT proven) ──\n    handle                           alpha▸api.py:6\n        25%  → choose\n        25%  → finish\n        25%  → extra\n        25%  → pick\n    choose                           alpha▸svc.py:1\n        50%  → left\n        50%  → right\n    pick                             alpha▸svc.py:9\n        67%  → left\n        33%  → right\n"
+    },
+    "obs_both": {
+      "model": {
+        "blocks": 8,
+        "decisions": [
+          {
+            "branches": [
+              {
+                "p": 25,
+                "to": "choose"
+              },
+              {
+                "p": 25,
+                "to": "finish"
+              },
+              {
+                "p": 25,
+                "to": "extra"
+              },
+              {
+                "p": 25,
+                "to": "pick"
+              }
+            ],
+            "largest": 25,
+            "loc": "alpha▸api.py:6",
+            "name": "handle"
+          },
+          {
+            "branches": [
+              {
+                "p": 50,
+                "to": "left"
+              },
+              {
+                "p": 50,
+                "to": "right"
+              }
+            ],
+            "largest": 50,
+            "loc": "alpha▸svc.py:1",
+            "name": "choose"
+          },
+          {
+            "branches": [
+              {
+                "p": 67,
+                "to": "left"
+              },
+              {
+                "p": 33,
+                "to": "right"
+              }
+            ],
+            "largest": 67,
+            "loc": "alpha▸svc.py:9",
+            "name": "pick"
+          }
+        ],
+        "forks": [
+          {
+            "conditional": "alpha▸svc.py:2",
+            "name": "choose",
+            "options": [
+              {
+                "branch": "no",
+                "targets": [
+                  "right"
+                ]
+              },
+              {
+                "branch": "si",
+                "targets": [
+                  "left"
+                ]
+              }
+            ],
+            "runtime": "every branch happens (no, si)"
+          }
+        ],
+        "levels": {
+          "module": {
+            "edges": [
+              {
+                "from": "block4",
+                "seam": true,
+                "to": "block7",
+                "weight": 3
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block2",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block4",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block5",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block6",
+                "weight": 2
+              },
+              {
+                "from": "block1",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block1",
+                "weight": 5
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block3",
+                "weight": 5
+              },
+              {
+                "from": "block3",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block5",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block6",
+                "p": 67,
+                "seam": false,
+                "to": "block1",
+                "weight": 7
+              },
+              {
+                "from": "block6",
+                "p": 33,
+                "seam": false,
+                "to": "block3",
+                "weight": 3
+              }
+            ],
+            "layers": 3,
+            "nodes": [
+              {
+                "col": 0,
+                "collapsed": false,
+                "decide": 0.75,
+                "depth": 0,
+                "ejecutado": false,
+                "entry": true,
+                "id": "block0",
+                "lane": "alpha▸Alpha",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "alpha▸api.py:6",
+                "members": [
+                  "alpha▸api.py:6:handle"
+                ],
+                "name": "handle",
+                "parent": null,
+                "pct": 37.052,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 1.0
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 2,
+                "ejecutado": true,
+                "id": "block1",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:16",
+                "members": [
+                  "alpha▸svc.py:16:left"
+                ],
+                "name": "left",
+                "parent": null,
+                "pct": 7.808,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2107
+              },
+              {
+                "bifurca": true,
+                "col": 2,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block2",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:1",
+                "members": [
+                  "alpha▸svc.py:1:choose"
+                ],
+                "name": "choose",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 2,
+                "collapsed": false,
+                "depth": 2,
+                "ejecutado": true,
+                "id": "block3",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:20",
+                "members": [
+                  "alpha▸svc.py:20:right"
+                ],
+                "name": "right",
+                "parent": null,
+                "pct": 5.577,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.1505
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block4",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:24",
+                "members": [
+                  "alpha▸svc.py:24:finish"
+                ],
+                "name": "finish",
+                "parent": null,
+                "pct": 25.943,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.7002
+              },
+              {
+                "col": 0,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block5",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:28",
+                "members": [
+                  "alpha▸svc.py:28:extra"
+                ],
+                "name": "extra",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 3,
+                "collapsed": false,
+                "decide": 0.333,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block6",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:9",
+                "members": [
+                  "alpha▸svc.py:9:pick"
+                ],
+                "name": "pick",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 0,
+                "collapsed": true,
+                "depth": 2,
+                "ejecutado": false,
+                "id": "block7",
+                "lane": "beta▸Beta",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "beta▸api.py:7",
+                "members": [
+                  "beta▸api.py:7:beta_finish",
+                  "beta▸api.py:11:beta_tail",
+                  "beta▸api.py:17:beta_sink"
+                ],
+                "name": "beta_finish → beta_sink",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 3,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              }
+            ]
+          }
+        },
+        "project": "decisions: alpha▸api.py:handle → beta▸api.py:beta_sink",
+        "symbols": 10
+      },
+      "report": "\n  DECISIONS: ALPHA▸API.PY:HANDLE → BETA▸API.PY:BETA_SINK\n  10 symbols → 8 blocks (cadenas lineales colapsadas) · 3 nodes where the flow splits\n\n  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot\n  tell a call inside an `if` from the one on the next line. Two consecutive\n  calls give 50/50 and there is no choice at all. It ranks candidates; it does\n  not rule. SEAMS are left out of the computation — they are mentions of a\n  name, and with equal weight they manufactured a 50/50 that did not exist.\n\n  ── PROVEN FORKS ── calls in different branches of the SAME condicional: 1 ──\n     choose  —  alpha▸svc.py:2\n        runtime: every branch happens (no, si)\n        no     → right\n        si     → left\n\n  ── candidates by reference split (NOT proven) ──\n    handle                           alpha▸api.py:6\n        25%  → choose\n        25%  → finish\n        25%  → extra\n        25%  → pick\n    choose                           alpha▸svc.py:1\n        50%  → left\n        50%  → right\n    pick                             alpha▸svc.py:9\n        67%  → left\n        33%  → right\n"
+    },
+    "obs_empty": {
+      "model": {
+        "blocks": 8,
+        "decisions": [
+          {
+            "branches": [
+              {
+                "p": 25,
+                "to": "choose"
+              },
+              {
+                "p": 25,
+                "to": "finish"
+              },
+              {
+                "p": 25,
+                "to": "extra"
+              },
+              {
+                "p": 25,
+                "to": "pick"
+              }
+            ],
+            "largest": 25,
+            "loc": "alpha▸api.py:6",
+            "name": "handle"
+          },
+          {
+            "branches": [
+              {
+                "p": 50,
+                "to": "left"
+              },
+              {
+                "p": 50,
+                "to": "right"
+              }
+            ],
+            "largest": 50,
+            "loc": "alpha▸svc.py:1",
+            "name": "choose"
+          },
+          {
+            "branches": [
+              {
+                "p": 67,
+                "to": "left"
+              },
+              {
+                "p": 33,
+                "to": "right"
+              }
+            ],
+            "largest": 67,
+            "loc": "alpha▸svc.py:9",
+            "name": "pick"
+          }
+        ],
+        "forks": [
+          {
+            "conditional": "alpha▸svc.py:2",
+            "name": "choose",
+            "options": [
+              {
+                "branch": "no",
+                "targets": [
+                  "right"
+                ]
+              },
+              {
+                "branch": "si",
+                "targets": [
+                  "left"
+                ]
+              }
+            ],
+            "runtime": "no branch observed — outside the measured window"
+          }
+        ],
+        "levels": {
+          "module": {
+            "edges": [
+              {
+                "from": "block4",
+                "seam": true,
+                "to": "block7",
+                "weight": 3
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block2",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block4",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block5",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block6",
+                "weight": 2
+              },
+              {
+                "from": "block1",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block1",
+                "weight": 5
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block3",
+                "weight": 5
+              },
+              {
+                "from": "block3",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block5",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block6",
+                "p": 67,
+                "seam": false,
+                "to": "block1",
+                "weight": 7
+              },
+              {
+                "from": "block6",
+                "p": 33,
+                "seam": false,
+                "to": "block3",
+                "weight": 3
+              }
+            ],
+            "layers": 3,
+            "nodes": [
+              {
+                "col": 0,
+                "collapsed": false,
+                "decide": 0.75,
+                "depth": 0,
+                "ejecutado": false,
+                "entry": true,
+                "id": "block0",
+                "lane": "alpha▸Alpha",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "alpha▸api.py:6",
+                "members": [
+                  "alpha▸api.py:6:handle"
+                ],
+                "name": "handle",
+                "parent": null,
+                "pct": 37.052,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 1.0
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 2,
+                "ejecutado": false,
+                "id": "block1",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:16",
+                "members": [
+                  "alpha▸svc.py:16:left"
+                ],
+                "name": "left",
+                "parent": null,
+                "pct": 7.808,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2107
+              },
+              {
+                "bifurca": true,
+                "col": 2,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block2",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:1",
+                "members": [
+                  "alpha▸svc.py:1:choose"
+                ],
+                "name": "choose",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 2,
+                "collapsed": false,
+                "depth": 2,
+                "ejecutado": false,
+                "id": "block3",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:20",
+                "members": [
+                  "alpha▸svc.py:20:right"
+                ],
+                "name": "right",
+                "parent": null,
+                "pct": 5.577,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.1505
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block4",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:24",
+                "members": [
+                  "alpha▸svc.py:24:finish"
+                ],
+                "name": "finish",
+                "parent": null,
+                "pct": 25.943,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.7002
+              },
+              {
+                "col": 0,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block5",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:28",
+                "members": [
+                  "alpha▸svc.py:28:extra"
+                ],
+                "name": "extra",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 3,
+                "collapsed": false,
+                "decide": 0.333,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block6",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:9",
+                "members": [
+                  "alpha▸svc.py:9:pick"
+                ],
+                "name": "pick",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 0,
+                "collapsed": true,
+                "depth": 2,
+                "ejecutado": false,
+                "id": "block7",
+                "lane": "beta▸Beta",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "beta▸api.py:7",
+                "members": [
+                  "beta▸api.py:7:beta_finish",
+                  "beta▸api.py:11:beta_tail",
+                  "beta▸api.py:17:beta_sink"
+                ],
+                "name": "beta_finish → beta_sink",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 3,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              }
+            ]
+          }
+        },
+        "project": "decisions: alpha▸api.py:handle → beta▸api.py:beta_sink",
+        "symbols": 10
+      },
+      "report": "\n  DECISIONS: ALPHA▸API.PY:HANDLE → BETA▸API.PY:BETA_SINK\n  10 symbols → 8 blocks (cadenas lineales colapsadas) · 3 nodes where the flow splits\n\n  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot\n  tell a call inside an `if` from the one on the next line. Two consecutive\n  calls give 50/50 and there is no choice at all. It ranks candidates; it does\n  not rule. SEAMS are left out of the computation — they are mentions of a\n  name, and with equal weight they manufactured a 50/50 that did not exist.\n\n  ── PROVEN FORKS ── calls in different branches of the SAME condicional: 1 ──\n     choose  —  alpha▸svc.py:2\n        runtime: no branch observed — outside the measured window\n        no     → right\n        si     → left\n\n  ── candidates by reference split (NOT proven) ──\n    handle                           alpha▸api.py:6\n        25%  → choose\n        25%  → finish\n        25%  → extra\n        25%  → pick\n    choose                           alpha▸svc.py:1\n        50%  → left\n        50%  → right\n    pick                             alpha▸svc.py:9\n        67%  → left\n        33%  → right\n"
+    },
+    "obs_fixture": {
+      "model": {
+        "blocks": 8,
+        "decisions": [
+          {
+            "branches": [
+              {
+                "p": 25,
+                "to": "choose"
+              },
+              {
+                "p": 25,
+                "to": "finish"
+              },
+              {
+                "p": 25,
+                "to": "extra"
+              },
+              {
+                "p": 25,
+                "to": "pick"
+              }
+            ],
+            "largest": 25,
+            "loc": "alpha▸api.py:6",
+            "name": "handle"
+          },
+          {
+            "branches": [
+              {
+                "p": 50,
+                "to": "left"
+              },
+              {
+                "p": 50,
+                "to": "right"
+              }
+            ],
+            "largest": 50,
+            "loc": "alpha▸svc.py:1",
+            "name": "choose"
+          },
+          {
+            "branches": [
+              {
+                "p": 67,
+                "to": "left"
+              },
+              {
+                "p": 33,
+                "to": "right"
+              }
+            ],
+            "largest": 67,
+            "loc": "alpha▸svc.py:9",
+            "name": "pick"
+          }
+        ],
+        "forks": [
+          {
+            "conditional": "alpha▸svc.py:2",
+            "name": "choose",
+            "options": [
+              {
+                "branch": "no",
+                "targets": [
+                  "right"
+                ]
+              },
+              {
+                "branch": "si",
+                "targets": [
+                  "left"
+                ]
+              }
+            ],
+            "runtime": "compatible with «si»: its targets were seen running and those of no were not"
+          }
+        ],
+        "levels": {
+          "module": {
+            "edges": [
+              {
+                "from": "block4",
+                "seam": true,
+                "to": "block7",
+                "weight": 3
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block2",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block4",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block5",
+                "weight": 2
+              },
+              {
+                "from": "block0",
+                "p": 25,
+                "seam": false,
+                "to": "block6",
+                "weight": 2
+              },
+              {
+                "from": "block1",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block1",
+                "weight": 5
+              },
+              {
+                "from": "block2",
+                "p": 50,
+                "seam": false,
+                "to": "block3",
+                "weight": 5
+              },
+              {
+                "from": "block3",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block5",
+                "seam": false,
+                "to": "block4",
+                "weight": 10
+              },
+              {
+                "from": "block6",
+                "p": 67,
+                "seam": false,
+                "to": "block1",
+                "weight": 7
+              },
+              {
+                "from": "block6",
+                "p": 33,
+                "seam": false,
+                "to": "block3",
+                "weight": 3
+              }
+            ],
+            "layers": 3,
+            "nodes": [
+              {
+                "col": 0,
+                "collapsed": false,
+                "decide": 0.75,
+                "depth": 0,
+                "ejecutado": false,
+                "entry": true,
+                "id": "block0",
+                "lane": "alpha▸Alpha",
+                "layer": 2,
+                "level": "symbol",
+                "loc": "alpha▸api.py:6",
+                "members": [
+                  "alpha▸api.py:6:handle"
+                ],
+                "name": "handle",
+                "parent": null,
+                "pct": 37.052,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 1.0
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 2,
+                "ejecutado": true,
+                "id": "block1",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:16",
+                "members": [
+                  "alpha▸svc.py:16:left"
+                ],
+                "name": "left",
+                "parent": null,
+                "pct": 7.808,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2107
+              },
+              {
+                "bifurca": true,
+                "col": 2,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block2",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:1",
+                "members": [
+                  "alpha▸svc.py:1:choose"
+                ],
+                "name": "choose",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 2,
+                "collapsed": false,
+                "depth": 2,
+                "ejecutado": false,
+                "id": "block3",
+                "lane": "alpha▸Svc",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:20",
+                "members": [
+                  "alpha▸svc.py:20:right"
+                ],
+                "name": "right",
+                "parent": null,
+                "pct": 5.577,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.1505
+              },
+              {
+                "col": 1,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block4",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:24",
+                "members": [
+                  "alpha▸svc.py:24:finish"
+                ],
+                "name": "finish",
+                "parent": null,
+                "pct": 25.943,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.7002
+              },
+              {
+                "col": 0,
+                "collapsed": false,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block5",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:28",
+                "members": [
+                  "alpha▸svc.py:28:extra"
+                ],
+                "name": "extra",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 3,
+                "collapsed": false,
+                "decide": 0.333,
+                "depth": 1,
+                "ejecutado": false,
+                "id": "block6",
+                "lane": "alpha▸Svc",
+                "layer": 1,
+                "level": "symbol",
+                "loc": "alpha▸svc.py:9",
+                "members": [
+                  "alpha▸svc.py:9:pick"
+                ],
+                "name": "pick",
+                "parent": null,
+                "pct": 7.873,
+                "project": "alpha",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 1,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.2125
+              },
+              {
+                "col": 0,
+                "collapsed": true,
+                "depth": 2,
+                "ejecutado": false,
+                "id": "block7",
+                "lane": "beta▸Beta",
+                "layer": 0,
+                "level": "symbol",
+                "loc": "beta▸api.py:7",
+                "members": [
+                  "beta▸api.py:7:beta_finish",
+                  "beta▸api.py:11:beta_tail",
+                  "beta▸api.py:17:beta_sink"
+                ],
+                "name": "beta_finish → beta_sink",
+                "parent": null,
+                "pct": 0.0,
+                "project": "beta",
+                "status": "ALIVE_PRODUCT",
+                "statuses": {},
+                "steps": 3,
+                "sueltos": 0,
+                "symbols": 1,
+                "visitas": 0.0
+              }
+            ]
+          }
+        },
+        "project": "decisions: alpha▸api.py:handle → beta▸api.py:beta_sink",
+        "symbols": 10
+      },
+      "report": "\n  DECISIONS: ALPHA▸API.PY:HANDLE → BETA▸API.PY:BETA_SINK\n  10 symbols → 8 blocks (cadenas lineales colapsadas) · 3 nodes where the flow splits\n\n  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot\n  tell a call inside an `if` from the one on the next line. Two consecutive\n  calls give 50/50 and there is no choice at all. It ranks candidates; it does\n  not rule. SEAMS are left out of the computation — they are mentions of a\n  name, and with equal weight they manufactured a 50/50 that did not exist.\n\n  ── PROVEN FORKS ── calls in different branches of the SAME condicional: 1 ──\n     choose  —  alpha▸svc.py:2\n        runtime: compatible with «si»: its targets were seen running and those of no were not\n        no     → right\n        si     → left\n\n  ── candidates by reference split (NOT proven) ──\n    handle                           alpha▸api.py:6\n        25%  → choose\n        25%  → finish\n        25%  → extra\n        25%  → pick\n    choose                           alpha▸svc.py:1\n        50%  → left\n        50%  → right\n    pick                             alpha▸svc.py:9\n        67%  → left\n        33%  → right\n"
+    }
+  },
+  "provenance": {
+    "oracle": "selfcheck/oracle/oracle_composed.py (python3 selfcheck/oracle_dump.py)",
+    "sources": [
+      "alpha/api.py",
+      "alpha/svc.py",
+      "alpha/tools.py",
+      "alpha/tests/test_api.py",
+      "beta/api.py",
+      "beta/web.py",
+      "beta/tools.py"
+    ],
+    "weave": "exported sorted; decisions expected computed on a stub rebuilt from the export in golden order with the real weave cfg",
+    "workshop": "expected from views/workshop.combine over the tempdir configs; atlas/seam inputs and the expected level exported with nodes, edges and locs sorted (Python order there follows the tempdir walk)",
+    "workspace": "synthetic alpha/beta plus alphacopy (same root as alpha, no [seams]) in a tempdir, woven with graph/weave.py; roots exported as basename tokens"
+  },
+  "weave": {
+    "applied_seams": [
+      {
+        "from": "beta▸web.py:1:fetch_items",
+        "kind": "path",
+        "literal": "/alpha/items",
+        "to": "alpha▸api.py:14:items"
+      },
+      {
+        "from": "alpha▸svc.py:24:finish",
+        "kind": "path",
+        "literal": "/beta/finish",
+        "to": "beta▸api.py:7:beta_finish"
+      },
+      {
+        "from": "alpha▸tests/test_api.py:1:test_finish_path",
+        "kind": "path",
+        "literal": "/beta/finish",
+        "to": "beta▸api.py:7:beta_finish"
+      },
+      {
+        "from": "beta▸web.py:5:ask_query",
+        "kind": "tool",
+        "literal": "alpha__query",
+        "to": "alpha▸tools.py:8:query"
+      },
+      {
+        "from": "alpha▸api.py:18:bill",
+        "kind": "tool",
+        "literal": "beta__charge",
+        "to": "beta▸tools.py:8:charge_tool"
+      }
+    ],
+    "cfgs": {
+      "alpha": {
+        "areas": {
+          "auxiliary": [
+            "tests/"
+          ]
+        },
+        "crosscutting_modules": [],
+        "dispatch": {},
+        "locks": [],
+        "modules": {
+          "Alpha": [
+            "api.py",
+            "tools.py"
+          ],
+          "Svc": [
+            "svc.py"
+          ]
+        },
+        "name": "alpha",
+        "observability": [],
+        "product_dirs": [
+          "api.py",
+          "svc.py",
+          "tools.py"
+        ],
+        "root_dirs": [
+          "api.py",
+          "svc.py",
+          "tools.py",
+          "tests/"
+        ],
+        "seams": {
+          "consumes_route": [
+            "/beta/"
+          ],
+          "consumes_tool": [
+            "beta__[a-z_]+"
+          ],
+          "exports_route": [
+            "router"
+          ],
+          "exports_tool": [
+            "tool"
+          ],
+          "touches_rpc": [
+            "rpc"
+          ],
+          "touches_table": [
+            "table"
+          ]
+        },
+        "services": {},
+        "surfaces": {
+          "door": [
+            "svc.py:choose"
+          ]
+        },
+        "transport": []
+      },
+      "beta": {
+        "areas": {},
+        "crosscutting_modules": [],
+        "dispatch": {},
+        "locks": [],
+        "modules": {
+          "Beta": [
+            "api.py",
+            "tools.py"
+          ],
+          "Web": [
+            "web.py"
+          ]
+        },
+        "name": "beta",
+        "observability": [],
+        "product_dirs": [
+          "api.py",
+          "web.py",
+          "tools.py"
+        ],
+        "root_dirs": [
+          "api.py",
+          "web.py",
+          "tools.py"
+        ],
+        "seams": {
+          "consumes_route": [
+            "/alpha/"
+          ],
+          "consumes_tool": [
+            "alpha__[a-z_]+"
+          ],
+          "exports_route": [
+            "router"
+          ],
+          "exports_tool": [
+            "tool"
+          ],
+          "touches_rpc": [
+            "rpc"
+          ],
+          "touches_table": [
+            "table"
+          ]
+        },
+        "services": {},
+        "surfaces": {},
+        "transport": []
+      }
+    },
+    "dst": "beta▸api.py:beta_sink",
+    "dst_no_path": "alpha▸tools.py:query",
+    "graph": {
+      "branches": {
+        "alpha▸svc.py:3": "2#si",
+        "alpha▸svc.py:5": "2#no"
+      },
+      "call_order": {
+        "alpha▸api.py:14:items": [
+          [
+            15,
+            "alpha▸api.py:6:handle"
+          ]
+        ],
+        "alpha▸api.py:18:bill": [
+          [
+            19,
+            "beta▸tools.py:8:charge_tool"
+          ]
+        ],
+        "alpha▸api.py:6:handle": [
+          [
+            7,
+            "alpha▸svc.py:9:pick"
+          ],
+          [
+            8,
+            "alpha▸svc.py:1:choose"
+          ],
+          [
+            9,
+            "alpha▸svc.py:28:extra"
+          ],
+          [
+            10,
+            "alpha▸svc.py:24:finish"
+          ]
+        ],
+        "alpha▸svc.py:16:left": [
+          [
+            17,
+            "alpha▸svc.py:24:finish"
+          ]
+        ],
+        "alpha▸svc.py:1:choose": [
+          [
+            3,
+            "alpha▸svc.py:16:left"
+          ],
+          [
+            5,
+            "alpha▸svc.py:20:right"
+          ]
+        ],
+        "alpha▸svc.py:20:right": [
+          [
+            21,
+            "alpha▸svc.py:24:finish"
+          ]
+        ],
+        "alpha▸svc.py:24:finish": [
+          [
+            25,
+            "beta▸api.py:7:beta_finish"
+          ]
+        ],
+        "alpha▸svc.py:28:extra": [
+          [
+            29,
+            "alpha▸svc.py:24:finish"
+          ]
+        ],
+        "alpha▸svc.py:9:pick": [
+          [
+            10,
+            "alpha▸svc.py:16:left"
+          ],
+          [
+            11,
+            "alpha▸svc.py:16:left"
+          ],
+          [
+            12,
+            "alpha▸svc.py:20:right"
+          ]
+        ],
+        "alpha▸tests/test_api.py:1:test_finish_path": [
+          [
+            2,
+            "beta▸api.py:7:beta_finish"
+          ]
+        ],
+        "alpha▸tools.py:1:tool": [
+          [
+            4,
+            "alpha▸tools.py:2:deco"
+          ]
+        ],
+        "beta▸api.py:11:beta_tail": [
+          [
+            14,
+            "beta▸api.py:17:beta_sink"
+          ]
+        ],
+        "beta▸api.py:7:beta_finish": [
+          [
+            8,
+            "beta▸api.py:11:beta_tail"
+          ]
+        ],
+        "beta▸tools.py:1:tool": [
+          [
+            4,
+            "beta▸tools.py:2:deco"
+          ]
+        ],
+        "beta▸web.py:1:fetch_items": [
+          [
+            2,
+            "alpha▸api.py:14:items"
+          ]
+        ],
+        "beta▸web.py:5:ask_query": [
+          [
+            6,
+            "alpha▸tools.py:8:query"
+          ]
+        ]
+      },
+      "edges": {
+        "alpha▸api.py:14:items": [
+          "alpha▸api.py:6:handle"
+        ],
+        "alpha▸api.py:18:bill": [
+          "beta▸tools.py:8:charge_tool"
+        ],
+        "alpha▸api.py:6:handle": [
+          "alpha▸svc.py:1:choose",
+          "alpha▸svc.py:24:finish",
+          "alpha▸svc.py:28:extra",
+          "alpha▸svc.py:9:pick"
+        ],
+        "alpha▸svc.py:16:left": [
+          "alpha▸svc.py:24:finish"
+        ],
+        "alpha▸svc.py:1:choose": [
+          "alpha▸svc.py:16:left",
+          "alpha▸svc.py:20:right"
+        ],
+        "alpha▸svc.py:20:right": [
+          "alpha▸svc.py:24:finish"
+        ],
+        "alpha▸svc.py:24:finish": [
+          "beta▸api.py:7:beta_finish"
+        ],
+        "alpha▸svc.py:28:extra": [
+          "alpha▸svc.py:24:finish"
+        ],
+        "alpha▸svc.py:9:pick": [
+          "alpha▸svc.py:16:left",
+          "alpha▸svc.py:20:right"
+        ],
+        "alpha▸tests/test_api.py:1:test_finish_path": [
+          "beta▸api.py:7:beta_finish"
+        ],
+        "alpha▸tools.py:1:tool": [
+          "alpha▸tools.py:2:deco"
+        ],
+        "beta▸api.py:11:beta_tail": [
+          "beta▸api.py:17:beta_sink"
+        ],
+        "beta▸api.py:7:beta_finish": [
+          "beta▸api.py:11:beta_tail"
+        ],
+        "beta▸tools.py:1:tool": [
+          "beta▸tools.py:2:deco"
+        ],
+        "beta▸web.py:1:fetch_items": [
+          "alpha▸api.py:14:items"
+        ],
+        "beta▸web.py:5:ask_query": [
+          "alpha▸tools.py:8:query"
+        ]
+      },
+      "levels": {
+        "ALIVE_BY_NESTING": [],
+        "ALIVE_NOT_PRODUCT": [
+          "alpha▸tests/test_api.py:1:test_finish_path"
+        ],
+        "ALIVE_PRODUCT": [
+          "alpha▸api.py:14:items",
+          "alpha▸api.py:18:bill",
+          "alpha▸api.py:22:poke_tables",
+          "alpha▸api.py:6:handle",
+          "alpha▸svc.py:16:left",
+          "alpha▸svc.py:1:choose",
+          "alpha▸svc.py:20:right",
+          "alpha▸svc.py:24:finish",
+          "alpha▸svc.py:28:extra",
+          "alpha▸svc.py:9:pick",
+          "alpha▸tools.py:12:local_touch",
+          "alpha▸tools.py:1:tool",
+          "alpha▸tools.py:2:deco",
+          "alpha▸tools.py:8:query",
+          "beta▸api.py:11:beta_tail",
+          "beta▸api.py:17:beta_sink",
+          "beta▸api.py:7:beta_finish",
+          "beta▸tools.py:1:tool",
+          "beta▸tools.py:2:deco",
+          "beta▸tools.py:8:charge_tool",
+          "beta▸web.py:1:fetch_items",
+          "beta▸web.py:5:ask_query"
+        ],
+        "ALIVE_PRODUCT_WEAK": [],
+        "DEAD_CANDIDATE": []
+      },
+      "module_refs": {},
+      "pagerank": [],
+      "product_roots": [
+        "alpha▸api.py:14:items",
+        "alpha▸api.py:18:bill",
+        "alpha▸api.py:22:poke_tables",
+        "alpha▸api.py:6:handle",
+        "alpha▸svc.py:16:left",
+        "alpha▸svc.py:1:choose",
+        "alpha▸svc.py:20:right",
+        "alpha▸svc.py:24:finish",
+        "alpha▸svc.py:28:extra",
+        "alpha▸svc.py:9:pick",
+        "alpha▸tools.py:12:local_touch",
+        "alpha▸tools.py:1:tool",
+        "alpha▸tools.py:2:deco",
+        "alpha▸tools.py:8:query",
+        "beta▸api.py:11:beta_tail",
+        "beta▸api.py:17:beta_sink",
+        "beta▸api.py:7:beta_finish",
+        "beta▸tools.py:1:tool",
+        "beta▸tools.py:2:deco",
+        "beta▸tools.py:8:charge_tool",
+        "beta▸web.py:1:fetch_items",
+        "beta▸web.py:5:ask_query"
+      ],
+      "reasons": {},
+      "roots": [],
+      "roots_by_reason": {
+        "root_module": [
+          "alpha▸api.py:14:items",
+          "alpha▸api.py:18:bill",
+          "alpha▸api.py:22:poke_tables",
+          "alpha▸api.py:6:handle",
+          "alpha▸svc.py:16:left",
+          "alpha▸svc.py:1:choose",
+          "alpha▸svc.py:20:right",
+          "alpha▸svc.py:24:finish",
+          "alpha▸svc.py:28:extra",
+          "alpha▸svc.py:9:pick",
+          "alpha▸tests/test_api.py:1:test_finish_path",
+          "alpha▸tools.py:12:local_touch",
+          "alpha▸tools.py:1:tool",
+          "alpha▸tools.py:2:deco",
+          "beta▸api.py:11:beta_tail",
+          "beta▸api.py:17:beta_sink",
+          "beta▸api.py:7:beta_finish",
+          "beta▸tools.py:1:tool",
+          "beta▸tools.py:2:deco",
+          "beta▸web.py:1:fetch_items",
+          "beta▸web.py:5:ask_query"
+        ],
+        "surface": [
+          "alpha▸svc.py:1:choose"
+        ],
+        "tool": [
+          "alpha▸tools.py:8:query",
+          "beta▸tools.py:8:charge_tool"
+        ]
+      },
+      "strong_edges": {
+        "alpha▸api.py:14:items": [
+          "alpha▸api.py:6:handle"
+        ],
+        "alpha▸api.py:18:bill": [
+          "beta▸tools.py:8:charge_tool"
+        ],
+        "alpha▸api.py:6:handle": [
+          "alpha▸svc.py:1:choose",
+          "alpha▸svc.py:24:finish",
+          "alpha▸svc.py:28:extra",
+          "alpha▸svc.py:9:pick"
+        ],
+        "alpha▸svc.py:16:left": [
+          "alpha▸svc.py:24:finish"
+        ],
+        "alpha▸svc.py:1:choose": [
+          "alpha▸svc.py:16:left",
+          "alpha▸svc.py:20:right"
+        ],
+        "alpha▸svc.py:20:right": [
+          "alpha▸svc.py:24:finish"
+        ],
+        "alpha▸svc.py:24:finish": [
+          "beta▸api.py:7:beta_finish"
+        ],
+        "alpha▸svc.py:28:extra": [
+          "alpha▸svc.py:24:finish"
+        ],
+        "alpha▸svc.py:9:pick": [
+          "alpha▸svc.py:16:left",
+          "alpha▸svc.py:20:right"
+        ],
+        "alpha▸tests/test_api.py:1:test_finish_path": [
+          "beta▸api.py:7:beta_finish"
+        ],
+        "alpha▸tools.py:1:tool": [
+          "alpha▸tools.py:2:deco"
+        ],
+        "beta▸api.py:11:beta_tail": [
+          "beta▸api.py:17:beta_sink"
+        ],
+        "beta▸api.py:7:beta_finish": [
+          "beta▸api.py:11:beta_tail"
+        ],
+        "beta▸tools.py:1:tool": [
+          "beta▸tools.py:2:deco"
+        ],
+        "beta▸web.py:1:fetch_items": [
+          "alpha▸api.py:14:items"
+        ],
+        "beta▸web.py:5:ask_query": [
+          "alpha▸tools.py:8:query"
+        ]
+      },
+      "strong_module_refs": {},
+      "symbols": [
+        {
+          "end": 15,
+          "file": "alpha▸api.py",
+          "id": "alpha▸api.py:14:items",
+          "kind": "function",
+          "line": 14,
+          "name": "items"
+        },
+        {
+          "end": 19,
+          "file": "alpha▸api.py",
+          "id": "alpha▸api.py:18:bill",
+          "kind": "function",
+          "line": 18,
+          "name": "bill"
+        },
+        {
+          "end": 24,
+          "file": "alpha▸api.py",
+          "id": "alpha▸api.py:22:poke_tables",
+          "kind": "function",
+          "line": 22,
+          "name": "poke_tables"
+        },
+        {
+          "end": 10,
+          "file": "alpha▸api.py",
+          "id": "alpha▸api.py:6:handle",
+          "kind": "function",
+          "line": 6,
+          "name": "handle"
+        },
+        {
+          "end": 17,
+          "file": "alpha▸svc.py",
+          "id": "alpha▸svc.py:16:left",
+          "kind": "function",
+          "line": 16,
+          "name": "left"
+        },
+        {
+          "end": 6,
+          "file": "alpha▸svc.py",
+          "id": "alpha▸svc.py:1:choose",
+          "kind": "function",
+          "line": 1,
+          "name": "choose"
+        },
+        {
+          "end": 21,
+          "file": "alpha▸svc.py",
+          "id": "alpha▸svc.py:20:right",
+          "kind": "function",
+          "line": 20,
+          "name": "right"
+        },
+        {
+          "end": 25,
+          "file": "alpha▸svc.py",
+          "id": "alpha▸svc.py:24:finish",
+          "kind": "function",
+          "line": 24,
+          "name": "finish"
+        },
+        {
+          "end": 29,
+          "file": "alpha▸svc.py",
+          "id": "alpha▸svc.py:28:extra",
+          "kind": "function",
+          "line": 28,
+          "name": "extra"
+        },
+        {
+          "end": 13,
+          "file": "alpha▸svc.py",
+          "id": "alpha▸svc.py:9:pick",
+          "kind": "function",
+          "line": 9,
+          "name": "pick"
+        },
+        {
+          "end": 2,
+          "file": "alpha▸tests/test_api.py",
+          "id": "alpha▸tests/test_api.py:1:test_finish_path",
+          "kind": "function",
+          "line": 1,
+          "name": "test_finish_path"
+        },
+        {
+          "end": 13,
+          "file": "alpha▸tools.py",
+          "id": "alpha▸tools.py:12:local_touch",
+          "kind": "function",
+          "line": 12,
+          "name": "local_touch"
+        },
+        {
+          "end": 4,
+          "file": "alpha▸tools.py",
+          "id": "alpha▸tools.py:1:tool",
+          "kind": "function",
+          "line": 1,
+          "name": "tool"
+        },
+        {
+          "end": 3,
+          "file": "alpha▸tools.py",
+          "id": "alpha▸tools.py:2:deco",
+          "kind": "function",
+          "line": 2,
+          "name": "deco"
+        },
+        {
+          "end": 9,
+          "file": "alpha▸tools.py",
+          "id": "alpha▸tools.py:8:query",
+          "kind": "function",
+          "line": 8,
+          "name": "query"
+        },
+        {
+          "end": 14,
+          "file": "beta▸api.py",
+          "id": "beta▸api.py:11:beta_tail",
+          "kind": "function",
+          "line": 11,
+          "name": "beta_tail"
+        },
+        {
+          "end": 18,
+          "file": "beta▸api.py",
+          "id": "beta▸api.py:17:beta_sink",
+          "kind": "function",
+          "line": 17,
+          "name": "beta_sink"
+        },
+        {
+          "end": 8,
+          "file": "beta▸api.py",
+          "id": "beta▸api.py:7:beta_finish",
+          "kind": "function",
+          "line": 7,
+          "name": "beta_finish"
+        },
+        {
+          "end": 4,
+          "file": "beta▸tools.py",
+          "id": "beta▸tools.py:1:tool",
+          "kind": "function",
+          "line": 1,
+          "name": "tool"
+        },
+        {
+          "end": 3,
+          "file": "beta▸tools.py",
+          "id": "beta▸tools.py:2:deco",
+          "kind": "function",
+          "line": 2,
+          "name": "deco"
+        },
+        {
+          "end": 9,
+          "file": "beta▸tools.py",
+          "id": "beta▸tools.py:8:charge_tool",
+          "kind": "function",
+          "line": 8,
+          "name": "charge_tool"
+        },
+        {
+          "end": 2,
+          "file": "beta▸web.py",
+          "id": "beta▸web.py:1:fetch_items",
+          "kind": "function",
+          "line": 1,
+          "name": "fetch_items"
+        },
+        {
+          "end": 6,
+          "file": "beta▸web.py",
+          "id": "beta▸web.py:5:ask_query",
+          "kind": "function",
+          "line": 5,
+          "name": "ask_query"
+        }
+      ],
+      "weights": [
+        {
+          "from": "alpha▸api.py:14:items",
+          "to": "alpha▸api.py:6:handle",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸api.py:18:bill",
+          "to": "beta▸tools.py:8:charge_tool",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸api.py:6:handle",
+          "to": "alpha▸svc.py:1:choose",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸api.py:6:handle",
+          "to": "alpha▸svc.py:24:finish",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸api.py:6:handle",
+          "to": "alpha▸svc.py:28:extra",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸api.py:6:handle",
+          "to": "alpha▸svc.py:9:pick",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:16:left",
+          "to": "alpha▸svc.py:24:finish",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:1:choose",
+          "to": "alpha▸svc.py:16:left",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:1:choose",
+          "to": "alpha▸svc.py:20:right",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:20:right",
+          "to": "alpha▸svc.py:24:finish",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:24:finish",
+          "to": "beta▸api.py:7:beta_finish",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:28:extra",
+          "to": "alpha▸svc.py:24:finish",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸svc.py:9:pick",
+          "to": "alpha▸svc.py:16:left",
+          "weight": 2.0
+        },
+        {
+          "from": "alpha▸svc.py:9:pick",
+          "to": "alpha▸svc.py:20:right",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸tests/test_api.py:1:test_finish_path",
+          "to": "beta▸api.py:7:beta_finish",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸tools.py",
+          "to": "alpha▸tools.py:1:tool",
+          "weight": 1.0
+        },
+        {
+          "from": "alpha▸tools.py:1:tool",
+          "to": "alpha▸tools.py:2:deco",
+          "weight": 1.0
+        },
+        {
+          "from": "beta▸api.py:11:beta_tail",
+          "to": "beta▸api.py:17:beta_sink",
+          "weight": 1.0
+        },
+        {
+          "from": "beta▸api.py:7:beta_finish",
+          "to": "beta▸api.py:11:beta_tail",
+          "weight": 1.0
+        },
+        {
+          "from": "beta▸tools.py",
+          "to": "beta▸tools.py:1:tool",
+          "weight": 1.0
+        },
+        {
+          "from": "beta▸tools.py:1:tool",
+          "to": "beta▸tools.py:2:deco",
+          "weight": 1.0
+        },
+        {
+          "from": "beta▸web.py:1:fetch_items",
+          "to": "alpha▸api.py:14:items",
+          "weight": 1.0
+        },
+        {
+          "from": "beta▸web.py:5:ask_query",
+          "to": "alpha▸tools.py:8:query",
+          "weight": 1.0
+        }
+      ]
+    },
+    "obs_both": {
+      "alpha▸svc.py:16:left": 100,
+      "alpha▸svc.py:20:right": 200
+    },
+    "obs_fixture": {
+      "alpha▸svc.py:16:left": 100,
+      "beta▸api.py:11:beta_tail": 200
+    },
+    "src": "alpha▸api.py:handle",
+    "statuses": {
+      "alpha▸api.py:14:items": "ALIVE_PRODUCT",
+      "alpha▸api.py:18:bill": "ALIVE_PRODUCT",
+      "alpha▸api.py:22:poke_tables": "ALIVE_PRODUCT",
+      "alpha▸api.py:6:handle": "ALIVE_PRODUCT",
+      "alpha▸svc.py:16:left": "ALIVE_PRODUCT",
+      "alpha▸svc.py:1:choose": "ALIVE_PRODUCT",
+      "alpha▸svc.py:20:right": "ALIVE_PRODUCT",
+      "alpha▸svc.py:24:finish": "ALIVE_PRODUCT",
+      "alpha▸svc.py:28:extra": "ALIVE_PRODUCT",
+      "alpha▸svc.py:9:pick": "ALIVE_PRODUCT",
+      "alpha▸tests/test_api.py:1:test_finish_path": "ALIVE_NOT_PRODUCT",
+      "alpha▸tools.py:12:local_touch": "ALIVE_PRODUCT",
+      "alpha▸tools.py:1:tool": "ALIVE_PRODUCT",
+      "alpha▸tools.py:2:deco": "ALIVE_PRODUCT",
+      "alpha▸tools.py:8:query": "ALIVE_PRODUCT",
+      "beta▸api.py:11:beta_tail": "ALIVE_PRODUCT",
+      "beta▸api.py:17:beta_sink": "ALIVE_PRODUCT",
+      "beta▸api.py:7:beta_finish": "ALIVE_PRODUCT",
+      "beta▸tools.py:1:tool": "ALIVE_PRODUCT",
+      "beta▸tools.py:2:deco": "ALIVE_PRODUCT",
+      "beta▸tools.py:8:charge_tool": "ALIVE_PRODUCT",
+      "beta▸web.py:1:fetch_items": "ALIVE_PRODUCT",
+      "beta▸web.py:5:ask_query": "ALIVE_PRODUCT"
+    }
+  },
+  "workshop": {
+    "expected": {
+      "levels": {
+        "module": {
+          "edges": [
+            {
+              "from": "alpha▸Alpha",
+              "to": "alpha▸Svc",
+              "weight": 4
+            },
+            {
+              "from": "alpha▸Alpha",
+              "seam": true,
+              "to": "beta▸Beta",
+              "weight": 1
+            },
+            {
+              "from": "alpha▸Svc",
+              "seam": true,
+              "to": "beta▸Beta",
+              "weight": 1
+            },
+            {
+              "from": "beta▸Web",
+              "seam": true,
+              "to": "alpha▸Alpha",
+              "weight": 2
+            }
+          ],
+          "layers": 2,
+          "nodes": [
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "alpha▸Alpha",
+              "layer": 1,
+              "level": "module",
+              "name": "Alpha",
+              "parent": null,
+              "pct": 39.53,
+              "project": "alpha",
+              "statuses": {
+                "ALIVE_PRODUCT": 8
+              },
+              "sueltos": 0,
+              "symbols": 8
+            },
+            {
+              "col": 1,
+              "depth": 0,
+              "id": "alpha▸Svc",
+              "layer": 0,
+              "level": "module",
+              "name": "Svc",
+              "parent": null,
+              "pct": 60.47,
+              "project": "alpha",
+              "statuses": {
+                "ALIVE_PRODUCT": 6
+              },
+              "sueltos": 0,
+              "symbols": 6
+            },
+            {
+              "col": 2,
+              "depth": -1,
+              "id": "alpha▸tests",
+              "layer": 0,
+              "level": "module",
+              "name": "tests",
+              "parent": null,
+              "pct": 0.0,
+              "project": "alpha",
+              "statuses": {
+                "ALIVE_NOT_PRODUCT": 1
+              },
+              "sueltos": 1,
+              "symbols": 1
+            },
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "beta▸Beta",
+              "layer": 0,
+              "level": "module",
+              "name": "Beta",
+              "parent": null,
+              "pct": 82.258,
+              "project": "beta",
+              "statuses": {
+                "ALIVE_PRODUCT": 6
+              },
+              "sueltos": 0,
+              "symbols": 6
+            },
+            {
+              "col": 1,
+              "depth": 0,
+              "id": "beta▸Web",
+              "layer": 1,
+              "level": "module",
+              "name": "Web",
+              "parent": null,
+              "pct": 17.742,
+              "project": "beta",
+              "statuses": {
+                "ALIVE_PRODUCT": 2
+              },
+              "sueltos": 0,
+              "symbols": 2
+            }
+          ]
+        }
+      },
+      "project": "alpha + beta",
+      "seams": 3,
+      "shared_resources": [
+        {
+          "kind": "table",
+          "literal": "shared_t",
+          "projects": [
+            "alpha",
+            "beta"
+          ]
+        },
+        {
+          "kind": "rpc",
+          "literal": "shared_r",
+          "projects": [
+            "alpha",
+            "beta"
+          ]
+        }
+      ],
+      "symbols": 23,
+      "workspace": [
+        "alpha",
+        "beta"
+      ]
+    },
+    "projects": {
+      "alpha": {
+        "catalog": {
+          "consumes": {
+            "path": {
+              "/beta/finish": [
+                "svc.py:25",
+                "tests/test_api.py:2"
+              ]
+            },
+            "tool": {
+              "beta__charge": [
+                "api.py:19"
+              ]
+            }
+          },
+          "declarado": true,
+          "exports": {
+            "path": {
+              "/alpha/items": [
+                "api.py:14"
+              ]
+            },
+            "tool": {
+              "alpha__query": [
+                "tools.py:8"
+              ]
+            }
+          },
+          "in_product": [
+            [
+              "path",
+              "/beta/finish"
+            ],
+            [
+              "tool",
+              "beta__charge"
+            ]
+          ],
+          "touches": {
+            "rpc": {
+              "shared_r": [
+                "api.py:24"
+              ]
+            },
+            "table": {
+              "shared_t": [
+                "api.py:23",
+                "tools.py:13"
+              ]
+            }
+          }
+        },
+        "cfg": {
+          "areas": {
+            "auxiliary": [
+              "tests/"
+            ]
+          },
+          "crosscutting_modules": [],
+          "dispatch": {},
+          "locks": [],
+          "modules": {
+            "Alpha": [
+              "api.py",
+              "tools.py"
+            ],
+            "Svc": [
+              "svc.py"
+            ]
+          },
+          "name": "alpha",
+          "observability": [],
+          "product_dirs": [
+            "api.py",
+            "svc.py",
+            "tools.py"
+          ],
+          "root_dirs": [
+            "api.py",
+            "svc.py",
+            "tools.py",
+            "tests/"
+          ],
+          "seams": {
+            "consumes_route": [
+              "/beta/"
+            ],
+            "consumes_tool": [
+              "beta__[a-z_]+"
+            ],
+            "exports_route": [
+              "router"
+            ],
+            "exports_tool": [
+              "tool"
+            ],
+            "touches_rpc": [
+              "rpc"
+            ],
+            "touches_table": [
+              "table"
+            ]
+          },
+          "services": {},
+          "surfaces": {
+            "door": [
+              "svc.py:choose"
+            ]
+          },
+          "transport": []
+        },
+        "module": {
+          "edges": [
+            {
+              "from": "Alpha",
+              "to": "Svc",
+              "weight": 4
+            }
+          ],
+          "layers": 2,
+          "nodes": [
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "Alpha",
+              "layer": 1,
+              "level": "module",
+              "name": "Alpha",
+              "parent": null,
+              "pct": 39.53,
+              "statuses": {
+                "ALIVE_PRODUCT": 8
+              },
+              "sueltos": 0,
+              "symbols": 8
+            },
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "Svc",
+              "layer": 0,
+              "level": "module",
+              "name": "Svc",
+              "parent": null,
+              "pct": 60.47,
+              "statuses": {
+                "ALIVE_PRODUCT": 6
+              },
+              "sueltos": 0,
+              "symbols": 6
+            },
+            {
+              "col": 1,
+              "depth": -1,
+              "id": "tests",
+              "layer": 0,
+              "level": "module",
+              "name": "tests",
+              "parent": null,
+              "pct": 0.0,
+              "statuses": {
+                "ALIVE_NOT_PRODUCT": 1
+              },
+              "sueltos": 1,
+              "symbols": 1
+            }
+          ]
+        },
+        "root": "alpha"
+      },
+      "alphacopy": {
+        "catalog": {
+          "consumes": {},
+          "declarado": false,
+          "exports": {},
+          "in_product": [],
+          "touches": {}
+        },
+        "cfg": {
+          "areas": {},
+          "crosscutting_modules": [],
+          "dispatch": {},
+          "locks": [],
+          "modules": {
+            "Alpha": [
+              "api.py",
+              "tools.py"
+            ],
+            "Svc": [
+              "svc.py"
+            ]
+          },
+          "name": "alphacopy",
+          "observability": [],
+          "product_dirs": [
+            "api.py",
+            "svc.py",
+            "tools.py"
+          ],
+          "root_dirs": [
+            "api.py",
+            "svc.py",
+            "tools.py",
+            "tests/"
+          ],
+          "seams": {},
+          "services": {},
+          "surfaces": {},
+          "transport": []
+        },
+        "module": {
+          "edges": [
+            {
+              "from": "Alpha",
+              "to": "Svc",
+              "weight": 4
+            }
+          ],
+          "layers": 2,
+          "nodes": [
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "Alpha",
+              "layer": 1,
+              "level": "module",
+              "name": "Alpha",
+              "parent": null,
+              "pct": 39.53,
+              "statuses": {
+                "ALIVE_PRODUCT": 8
+              },
+              "sueltos": 0,
+              "symbols": 8
+            },
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "Svc",
+              "layer": 0,
+              "level": "module",
+              "name": "Svc",
+              "parent": null,
+              "pct": 60.47,
+              "statuses": {
+                "ALIVE_PRODUCT": 6
+              },
+              "sueltos": 0,
+              "symbols": 6
+            },
+            {
+              "col": 1,
+              "depth": -1,
+              "id": "tests",
+              "layer": 0,
+              "level": "module",
+              "name": "tests",
+              "parent": null,
+              "pct": 0.0,
+              "statuses": {
+                "ALIVE_NOT_PRODUCT": 1
+              },
+              "sueltos": 1,
+              "symbols": 1
+            }
+          ]
+        },
+        "root": "alpha"
+      },
+      "beta": {
+        "catalog": {
+          "consumes": {
+            "path": {
+              "/alpha/items": [
+                "web.py:2"
+              ]
+            },
+            "tool": {
+              "alpha__query": [
+                "web.py:6"
+              ]
+            }
+          },
+          "declarado": true,
+          "exports": {
+            "path": {
+              "/beta/finish": [
+                "api.py:7"
+              ]
+            },
+            "tool": {
+              "beta__charge": [
+                "tools.py:8"
+              ]
+            }
+          },
+          "in_product": [
+            [
+              "path",
+              "/alpha/items"
+            ],
+            [
+              "tool",
+              "alpha__query"
+            ]
+          ],
+          "touches": {
+            "rpc": {
+              "shared_r": [
+                "api.py:13"
+              ]
+            },
+            "table": {
+              "shared_t": [
+                "api.py:12"
+              ]
+            }
+          }
+        },
+        "cfg": {
+          "areas": {},
+          "crosscutting_modules": [],
+          "dispatch": {},
+          "locks": [],
+          "modules": {
+            "Beta": [
+              "api.py",
+              "tools.py"
+            ],
+            "Web": [
+              "web.py"
+            ]
+          },
+          "name": "beta",
+          "observability": [],
+          "product_dirs": [
+            "api.py",
+            "web.py",
+            "tools.py"
+          ],
+          "root_dirs": [
+            "api.py",
+            "web.py",
+            "tools.py"
+          ],
+          "seams": {
+            "consumes_route": [
+              "/alpha/"
+            ],
+            "consumes_tool": [
+              "alpha__[a-z_]+"
+            ],
+            "exports_route": [
+              "router"
+            ],
+            "exports_tool": [
+              "tool"
+            ],
+            "touches_rpc": [
+              "rpc"
+            ],
+            "touches_table": [
+              "table"
+            ]
+          },
+          "services": {},
+          "surfaces": {},
+          "transport": []
+        },
+        "module": {
+          "edges": [],
+          "layers": 1,
+          "nodes": [
+            {
+              "col": 0,
+              "depth": 0,
+              "id": "Beta",
+              "layer": 0,
+              "level": "module",
+              "name": "Beta",
+              "parent": null,
+              "pct": 82.258,
+              "statuses": {
+                "ALIVE_PRODUCT": 6
+              },
+              "sueltos": 0,
+              "symbols": 6
+            },
+            {
+              "col": 1,
+              "depth": 0,
+              "id": "Web",
+              "layer": 0,
+              "level": "module",
+              "name": "Web",
+              "parent": null,
+              "pct": 17.742,
+              "statuses": {
+                "ALIVE_PRODUCT": 2
+              },
+              "sueltos": 0,
+              "symbols": 2
+            }
+          ]
+        },
+        "root": "beta"
+      }
+    }
+  }
+}

@@ -2276,8 +2276,9 @@ fn main() {
         } else {
             None
         };
+        let weave_input = Index::weave_input(&weave);
         let outcome = mcview_views::decisions::build(
-            &weave,
+            &weave_input,
             &entry,
             dst,
             &statuses,
@@ -2292,13 +2293,13 @@ fn main() {
                         serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
                     );
                 }
-                mcview_views::decisions::DecisionsOutcome::Built(m) => {
+                mcview_views::decisions::DecisionsOutcome::Model(m) => {
                     println!("{}", serde_json::to_string_pretty(m).unwrap());
                 }
             }
         } else if args.html {
             match &outcome {
-                mcview_views::decisions::DecisionsOutcome::Built(m) => {
+                mcview_views::decisions::DecisionsOutcome::Model(m) => {
                     let datos = serde_json::to_string(m).unwrap();
                     println!(
                         "{}",

@@ -16,9 +16,9 @@
 //!   (`BTreeMap`): sumar en orden de dict ya dio una clase de bug en
 //!   `check_determinism`, no se reintroduce.
 //!
-//! `annotate_with_runtime` queda fuera declarado: ningún consumidor actual
-//! del crate lo necesita (lo usa `views/decisions.py`, que este ticket no
-//! toca).
+//! `annotate_with_runtime` se expone desde T-RUST-05I: es el consumidor
+//! `views/decisions.py` el que lo necesita y su semántica vive en este
+//! crate (M-2), no duplicada en vistas.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -166,6 +166,9 @@ pub fn decisions(
 pub struct ForkOption {
     pub branch: String,
     pub targets: Vec<String>,
+    /// Cuántos targets se vieron ejecutando (`annotate_with_runtime`
+    /// lo llena; 0 antes de anotar, igual que la clave ausente).
+    pub seen: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +176,9 @@ pub struct Fork {
     pub id: String,
     pub conditional: String,
     pub options: Vec<ForkOption>,
+    /// Veredicto de compatibilidad con lo observado; `None` hasta
+    /// anotar (la clave `runtime` que Python lee con `.get`).
+    pub runtime: Option<String>,
 }
 
 pub fn forks(graph: &Graph, inside: Option<&BTreeSet<String>>) -> Vec<Fork> {
@@ -220,10 +226,122 @@ pub fn forks(graph: &Graph, inside: Option<&BTreeSet<String>>) -> Vec<Fork> {
                     .map(|(r, ds)| ForkOption {
                         branch: r.clone(),
                         targets: ds.iter().cloned().collect(),
+                        seen: 0,
                     })
                     .collect(),
+                runtime: None,
             });
         }
     }
     out
+}
+
+/// Marca qué rama es COMPATIBLE con lo visto ejecutando (`observed`:
+/// símbolo → conteo/timestamp; solo importa la presencia).
+///
+/// No dice «esta rama corrió»: la sonda registra funciones, no ramas,
+/// y un target pudo correr llamado desde otro lado. Por eso el
+/// veredicto es «compatible», y solo afirma algo cuando una rama vio
+/// targets y las otras no. Espejo de `markov.py:annotate_with_runtime`,
+/// incluida la redacción exacta de los cuatro casos.
+pub fn annotate_with_runtime(
+    forks: &mut [Fork],
+    observed: &BTreeMap<String, i64>,
+) {
+    for b in forks.iter_mut() {
+        let mut with_: Vec<String> = Vec::new();
+        let mut without: Vec<String> = Vec::new();
+        for o in b.options.iter_mut() {
+            o.seen = o.targets.iter().filter(|d| observed.contains_key(*d)).count();
+            if o.seen > 0 {
+                with_.push(o.branch.clone());
+            } else {
+                without.push(o.branch.clone());
+            }
+        }
+        b.runtime = Some(if !with_.is_empty() && without.is_empty() {
+            format!("every branch happens ({})", with_.join(", "))
+        } else if with_.len() == 1 && !without.is_empty() {
+            format!(
+                "compatible with «{}»: its targets were seen running and those of {} were not",
+                with_[0],
+                without.join(", ")
+            )
+        } else if with_.is_empty() {
+            "no branch observed — outside the measured window".to_string()
+        } else {
+            format!(
+                "{} happen; no evidence for {}",
+                with_.join(", "),
+                without.join(", ")
+            )
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fork() -> Fork {
+        Fork {
+            id: "f.py:1:f".to_string(),
+            conditional: "f.py:2".to_string(),
+            options: vec![
+                ForkOption {
+                    branch: "no".to_string(),
+                    targets: vec!["r".to_string()],
+                    seen: 0,
+                },
+                ForkOption {
+                    branch: "si".to_string(),
+                    targets: vec!["l".to_string()],
+                    seen: 0,
+                },
+            ],
+            runtime: None,
+        }
+    }
+
+    #[test]
+    fn annotate_los_cuatro_casos() {
+        let obs = |ids: &[&str]| -> BTreeMap<String, i64> {
+            ids.iter().map(|i| (i.to_string(), 1)).collect()
+        };
+        let mut f = vec![fork()];
+        annotate_with_runtime(&mut f, &obs(&[]));
+        assert_eq!(
+            f[0].runtime.as_deref(),
+            Some("no branch observed — outside the measured window")
+        );
+        assert_eq!(f[0].options[0].seen, 0);
+
+        let mut f = vec![fork()];
+        annotate_with_runtime(&mut f, &obs(&["l"]));
+        assert_eq!(
+            f[0].runtime.as_deref(),
+            Some("compatible with «si»: its targets were seen running and those of no were not")
+        );
+        assert_eq!(f[0].options[1].seen, 1);
+
+        let mut f = vec![fork()];
+        annotate_with_runtime(&mut f, &obs(&["l", "r"]));
+        assert_eq!(
+            f[0].runtime.as_deref(),
+            Some("every branch happens (no, si)")
+        );
+
+        // Tres ramas, dos vistas y una no: el cuarto caso.
+        let mut f = vec![fork()];
+        f[0].options.push(ForkOption {
+            branch: "otra".to_string(),
+            targets: vec!["x".to_string()],
+            seen: 0,
+        });
+        annotate_with_runtime(&mut f, &obs(&["l", "r"]));
+        assert_eq!(
+            f[0].runtime.as_deref(),
+            Some("no, si happen; no evidence for otra")
+        );
+    }
 }

@@ -1,33 +1,69 @@
-//! The whole workspace (`views/workshop.py`, T-RUST-07C): every
-//! project's module level and the seams joining them, as one model.
+//! The whole workspace: every project's modules and the seams joining
+//! them.
 //!
-//! Pure over per-project inputs (the same pattern as
-//! `seams::workspace_catalogs`): building a project from disk stays
-//! with the caller (the index), this module only combines.
-//! Deduplication by root — the label declaring the most seams wins —
-//! so two configs over the same tree never draw the same code twice.
+//! Rust mirror of `views/workshop.py:combine`, over exported inputs:
+//! per label, the atlas module level (`crate::atlas` model) and the
+//! seam catalog (`crate::seams::detect` output) arrive as data, with
+//! the project's config and its root token. Loading configs,
+//! building projects (`factory.make_project`), ranking, building the
+//! atlas and detecting seams are the caller's half (the extraction /
+//! factory line); what stays here is `combine` itself — deduplicate
+//! configs over one root, prefix ids, cross the catalogs into seam
+//! edges, collect shared resources, and lay the rows out.
+//!
+//! Order notes, mirroring Python where the exported inputs carry an
+//! order: labels iterate in sorted order (`BTreeMap`), seam literals
+//! in sorted order, and seam edges order by `-weight` with the
+//! crossings' insertion order as the tiebreak (Rust's sort is stable,
+//! Python's `sorted` is too) — the insertion order being consumer →
+//! kind (`CALL_KINDS`) → literal → producer → locs as exported.
 
-use crate::atlas::{self, AtlasEdge};
+use crate::atlas::{layers, sort_rows, AtlasEdge, AtlasNode, LevelData, PESO_MINIMO};
 use crate::config::ProjectConfig;
-use crate::graph::Graph;
 use crate::seams::Catalog;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Kinds that join as a call edge (`workshop.CALL_KINDS`).
 pub const CALL_KINDS: [&str; 2] = ["path", "tool"];
 
-/// One project ready to combine.
+/// One project's contribution, as exported: its config, the root it
+/// was built from (the dedup key), its atlas module level and its
+/// seam catalog.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkshopProject {
-    /// Physical root (dedup key; two labels over one tree are one code).
     pub root: String,
-    /// Declared `[seams]` table size (dedup criterion).
-    pub seams_len: usize,
-    pub graph: Graph,
     pub cfg: ProjectConfig,
-    pub rank: BTreeMap<String, f64>,
-    pub statuses: BTreeMap<String, String>,
-    pub roots: BTreeSet<String>,
+    pub module: LevelData,
     pub catalog: Catalog,
+}
+
+/// State two projects write at once: not an edge, a fact about both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedResource {
+    pub kind: String,
+    pub literal: String,
+    pub projects: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkshopLevels {
+    #[serde(rename = "module")]
+    pub module_: LevelData,
+}
+
+/// The composed workspace model (`workshop.combine`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkshopModel {
+    pub project: String,
+    pub workspace: Vec<String>,
+    pub levels: WorkshopLevels,
+    pub seams: usize,
+    pub shared_resources: Vec<SharedResource>,
+    pub symbols: usize,
 }
 
 fn is_product_loc(cfg: &ProjectConfig, loc: &str) -> bool {
@@ -42,58 +78,44 @@ fn module_of_loc(cfg: &ProjectConfig, loc: &str) -> String {
     cfg.module_of(loc.split(':').next().unwrap_or(loc))
 }
 
-/// `workshop.combine` over `{label: project}` inputs; returns the
-/// model as a JSON value in Python's key order (project, workspace,
-/// levels, seams, shared_resources, symbols).
-pub fn combine(projects: &BTreeMap<String, WorkshopProject>) -> Value {
-    // Dedup by root: most seams declared wins, label breaks the tie.
-    let mut by_winner: Vec<&String> = projects.keys().collect();
-    by_winner.sort_by(|a, b| {
+/// `workshop.combine` over the exported per-project inputs.
+pub fn combine(projects: &BTreeMap<String, WorkshopProject>) -> WorkshopModel {
+    // Two configs over the SAME root are the same code: the one that
+    // declares the most seams wins (len of its [seams] table), ties
+    // by label — Python's `sorted(loaded, key=(-len(seams), label))`.
+    let mut by_preference: Vec<&String> = projects.keys().collect();
+    by_preference.sort_by(|a, b| {
         projects[*b]
-            .seams_len
-            .cmp(&projects[*a].seams_len)
+            .cfg
+            .seams
+            .len()
+            .cmp(&projects[*a].cfg.seams.len())
             .then_with(|| a.cmp(b))
     });
-    let mut seen_roots: BTreeSet<&str> = BTreeSet::new();
-    let mut kept: Vec<String> = Vec::new();
-    for label in by_winner {
-        if seen_roots.insert(projects[label].root.as_str()) {
-            kept.push(label.clone());
+    let mut chosen_roots: BTreeSet<&str> = BTreeSet::new();
+    let mut kept: BTreeSet<String> = BTreeSet::new();
+    for label in by_preference {
+        if chosen_roots.insert(projects[label].root.as_str()) {
+            kept.insert(label.clone());
         }
     }
-    kept.sort();
-    let kept_set: BTreeSet<&str> = kept.iter().map(String::as_str).collect();
 
-    let mut nodes: Vec<Value> = Vec::new();
+    let mut nodes: Vec<AtlasNode> = Vec::new();
     let mut edges: Vec<AtlasEdge> = Vec::new();
     let mut catalogs: BTreeMap<String, Catalog> = BTreeMap::new();
-    for (label, p) in projects {
-        if !kept_set.contains(label.as_str()) {
+    let mut cfgs: BTreeMap<String, ProjectConfig> = BTreeMap::new();
+
+    for (label, input) in projects {
+        if !kept.contains(label) {
             continue;
         }
-        let model = atlas::build(
-            &p.graph,
-            &p.cfg,
-            &p.rank,
-            &p.statuses,
-            &p.roots,
-            None,
-            None,
-            "layer",
-        );
-        let level = &model.levels.module_;
-        for n in &level.nodes {
-            let mut v = serde_json::to_value(n).expect("atlas node serializes");
-            if let Value::Object(obj) = &mut v {
-                obj.insert(
-                    "id".to_owned(),
-                    Value::String(format!("{label}▸{}", n.id)),
-                );
-                obj.insert("project".to_owned(), Value::String(label.clone()));
-            }
-            nodes.push(v);
+        for n in &input.module.nodes {
+            let mut n = n.clone();
+            n.id = format!("{label}▸{}", n.id);
+            n.project = Some(label.clone());
+            nodes.push(n);
         }
-        for a in &level.edges {
+        for a in &input.module.edges {
             edges.push(AtlasEdge {
                 origin: format!("{label}▸{}", a.origin),
                 target: format!("{label}▸{}", a.target),
@@ -101,39 +123,41 @@ pub fn combine(projects: &BTreeMap<String, WorkshopProject>) -> Value {
                 seam: None,
             });
         }
-        catalogs.insert(label.clone(), p.catalog.clone());
+        catalogs.insert(label.clone(), input.catalog.clone());
+        cfgs.insert(label.clone(), input.cfg.clone());
     }
 
-    // Seams: a consumer literal another project exports.
-    let mut crossings: BTreeMap<(String, String), usize> = BTreeMap::new();
+    // The seams: who consumes a literal another one exports. Test
+    // locs are not a production seam (filtered per project config).
+    let mut crossings: Vec<((String, String), usize)> = Vec::new();
     for (consumer, cat) in &catalogs {
-        let Some(cfg_c) = projects.get(consumer).map(|p| &p.cfg) else {
-            continue;
-        };
         for kind in CALL_KINDS {
-            let Some(consumes) = cat.consumes.get(kind) else {
+            let Some(consumed) = cat.consumes.get(kind) else {
                 continue;
             };
-            for (literal, locs) in consumes {
+            for (literal, locs) in consumed {
                 for (producer, other) in &catalogs {
                     if producer == consumer {
                         continue;
                     }
-                    let Some(target_node) = other
-                        .exports
-                        .get(kind)
-                        .and_then(|m| m.get(literal))
+                    let Some(target_node) = other.exports.get(kind).and_then(|m| m.get(literal))
                     else {
                         continue;
                     };
-                    let Some(cfg_p) = projects.get(producer).map(|p| &p.cfg) else {
-                        continue;
-                    };
-                    for lc in locs.iter().filter(|x| is_product_loc(cfg_c, x)) {
-                        for ld in target_node.iter().filter(|y| is_product_loc(cfg_p, y)) {
-                            let a = format!("{consumer}▸{}", module_of_loc(cfg_c, lc));
-                            let b = format!("{producer}▸{}", module_of_loc(cfg_p, ld));
-                            *crossings.entry((a, b)).or_insert(0) += 1;
+                    for lc in locs.iter().filter(|x| is_product_loc(&cfgs[consumer], x)) {
+                        for ld in target_node
+                            .iter()
+                            .filter(|y| is_product_loc(&cfgs[producer], y))
+                        {
+                            let a = format!("{consumer}▸{}", module_of_loc(&cfgs[consumer], lc));
+                            let b = format!("{producer}▸{}", module_of_loc(&cfgs[producer], ld));
+                            match crossings
+                                .iter_mut()
+                                .find(|(k, _)| *k == (a.clone(), b.clone()))
+                            {
+                                Some((_, w)) => *w += 1,
+                                None => crossings.push(((a, b), 1)),
+                            }
                         }
                     }
                 }
@@ -141,35 +165,11 @@ pub fn combine(projects: &BTreeMap<String, WorkshopProject>) -> Value {
         }
     }
 
-    let ids: BTreeSet<String> = nodes
-        .iter()
-        .filter_map(|n| n.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    let mut edge_values: Vec<Value> = Vec::new();
-    let mut seam_edges: Vec<AtlasEdge> = Vec::new();
-    for e in &edges {
-        let mut obj = Map::new();
-        obj.insert("from".to_owned(), Value::String(e.origin.clone()));
-        obj.insert("to".to_owned(), Value::String(e.target.clone()));
-        obj.insert("weight".to_owned(), serde_json::json!(e.weight));
-        edge_values.push(Value::Object(obj));
-    }
-    let mut ordered_crossings: Vec<((String, String), usize)> =
-        crossings.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    // Python: sorted by -weight (stable over dict insertion = the
-    // loop order consumer→kind→literal→producer→locs). The BTreeMap
-    // above already lost that order; ties here break by (from,to),
-    // declared. Seams are rare and the weights usually separate.
-    ordered_crossings.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    for ((a, b), weight) in &ordered_crossings {
+    let ids: BTreeSet<String> = nodes.iter().map(|n| n.id.clone()).collect();
+    crossings.sort_by(|a, b| b.1.cmp(&a.1));
+    for ((a, b), weight) in &crossings {
         if ids.contains(a) && ids.contains(b) {
-            let mut obj = Map::new();
-            obj.insert("from".to_owned(), Value::String(a.clone()));
-            obj.insert("to".to_owned(), Value::String(b.clone()));
-            obj.insert("weight".to_owned(), serde_json::json!(weight));
-            obj.insert("seam".to_owned(), Value::Bool(true));
-            edge_values.push(Value::Object(obj));
-            seam_edges.push(AtlasEdge {
+            edges.push(AtlasEdge {
                 origin: a.clone(),
                 target: b.clone(),
                 weight: *weight,
@@ -177,87 +177,56 @@ pub fn combine(projects: &BTreeMap<String, WorkshopProject>) -> Value {
             });
         }
     }
-    let seams_count = seam_edges.len();
 
-    // Shared state: not an edge, a fact about two projects at once.
-    let mut recursos: Vec<Value> = Vec::new();
+    // Shared state: counted separately, never an edge.
+    let mut shared_resources: Vec<SharedResource> = Vec::new();
     for kind in ["table", "rpc"] {
         let mut por_literal: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (label, cat) in &catalogs {
             if let Some(mapping) = cat.touches.get(kind) {
                 for literal in mapping.keys() {
-                    por_literal.entry(literal.clone()).or_default().insert(label.clone());
+                    por_literal
+                        .entry(literal.clone())
+                        .or_default()
+                        .insert(label.clone());
                 }
             }
         }
-        for (literal, quienes) in &por_literal {
+        for (literal, quienes) in por_literal {
             if quienes.len() > 1 {
-                let mut obj = Map::new();
-                obj.insert("kind".to_owned(), Value::String(kind.to_owned()));
-                obj.insert("literal".to_owned(), Value::String(literal.clone()));
-                obj.insert(
-                    "projects".to_owned(),
-                    Value::Array(
-                        quienes.iter().cloned().map(Value::String).collect(),
-                    ),
-                );
-                recursos.push(Value::Object(obj));
+                shared_resources.push(SharedResource {
+                    kind: kind.to_string(),
+                    literal,
+                    projects: quienes.into_iter().collect(),
+                });
             }
         }
     }
 
-    let pct: BTreeMap<String, f64> = nodes
-        .iter()
-        .filter_map(|n| {
-            let id = n.get("id")?.as_str()?.to_owned();
-            let p = n.get("pct")?.as_f64().unwrap_or(0.0);
-            Some((id, p))
-        })
-        .collect();
-    let node_ids: Vec<String> = nodes
-        .iter()
-        .filter_map(|n| n.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    let mut all_edges: Vec<AtlasEdge> = edges.clone();
-    all_edges.extend(seam_edges);
-    let layer_map = atlas::layers(&node_ids, &all_edges, atlas::PESO_MINIMO);
-    let col = atlas::sort_rows(&layer_map, &all_edges, &pct, 4);
+    let pct: BTreeMap<String, f64> = nodes.iter().map(|n| (n.id.clone(), n.pct)).collect();
+    let node_ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+    let layer = layers(&node_ids, &edges, PESO_MINIMO);
+    let col = sort_rows(&layer, &edges, &pct, 4);
     for n in &mut nodes {
-        if let Value::Object(obj) = n {
-            if let Some(id) = obj.get("id").and_then(Value::as_str).map(str::to_owned) {
-                obj.insert(
-                    "layer".to_owned(),
-                    serde_json::json!(layer_map.get(&id).copied().unwrap_or(0)),
-                );
-                obj.insert(
-                    "col".to_owned(),
-                    serde_json::json!(col.get(&id).copied().unwrap_or(0)),
-                );
-            }
-        }
+        n.layer = layer[&n.id];
+        n.col = col[&n.id];
     }
-    let layers_n = layer_map.values().max().copied().unwrap_or(0) as usize + 1;
-    let symbols_total: usize = nodes
-        .iter()
-        .filter_map(|n| n.get("symbols").and_then(Value::as_u64))
-        .sum::<u64>() as usize;
 
-    let mut level_obj = Map::new();
-    level_obj.insert("nodes".to_owned(), Value::Array(nodes));
-    level_obj.insert("edges".to_owned(), Value::Array(edge_values));
-    level_obj.insert("layers".to_owned(), serde_json::json!(layers_n));
-    let mut levels_obj = Map::new();
-    levels_obj.insert("module".to_owned(), Value::Object(level_obj));
-
-    let mut out = Map::new();
-    out.insert("project".to_owned(), Value::String(kept.join(" + ")));
-    out.insert(
-        "workspace".to_owned(),
-        Value::Array(kept.iter().map(|k| Value::String(k.clone())).collect()),
-    );
-    out.insert("levels".to_owned(), Value::Object(levels_obj));
-    out.insert("seams".to_owned(), serde_json::json!(seams_count));
-    out.insert("shared_resources".to_owned(), Value::Array(recursos));
-    out.insert("symbols".to_owned(), serde_json::json!(symbols_total));
-    Value::Object(out)
+    let layers_count = layer.values().max().copied().unwrap_or(0) + 1;
+    let seams_count = edges.iter().filter(|a| a.seam == Some(true)).count();
+    let symbols_count: usize = nodes.iter().map(|n| n.symbols.unwrap_or(0)).sum();
+    WorkshopModel {
+        project: kept.iter().cloned().collect::<Vec<_>>().join(" + "),
+        workspace: kept.iter().cloned().collect(),
+        levels: WorkshopLevels {
+            module_: LevelData {
+                nodes,
+                edges,
+                layers: layers_count as usize,
+            },
+        },
+        seams: seams_count,
+        shared_resources,
+        symbols: symbols_count,
+    }
 }

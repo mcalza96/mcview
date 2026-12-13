@@ -1,32 +1,147 @@
-//! The turn as a DECISION TREE (`views/decisions.py`, T-RUST-07C).
+//! The turn as a DECISION TREE: where the system chooses, with the split
+//! on each branch.
 //!
-//! Restricted to the route's subgraph before normalizing, over the
-//! weave: node size is expected visits from the entry, the branch
-//! label is the reference split at nodes that decide (never claimed
-//! as a branch probability), proven forks come from
-//! `markov::forks`, and linear chains collapse through the same
-//! four cuts as `graph/blocks.py` (implemented here over the full
-//! node dicts, because the block node keeps its head's fields).
+//! Rust mirror of `views/decisions.py`. It composes, it does not
+//! recompute: the route comes from `crate::route`, the depths and the
+//! row layout from `crate::atlas`, and the Markov chain (`transitions`,
+//! `expected_visits`, `decisions`, `forks`, `annotate_with_runtime`,
+//! `seam_pairs`) and the block condensation (`condense`) come from the
+//! graph crate by their API (T-RUST-05I, M-2) — none of that logic is
+//! copied here.
+//!
+//! Scope notes vs the Python module, forced by the export shape:
+//! - The Python input is a live weave (`weave.build` over loaded
+//!   configs/factories). Here the weave arrives EXPORTED
+//!   (`WeaveInput`: the prefixed exported graph, one `ProjectConfig`
+//!   per label, and the applied seams), exactly as the fixture under
+//!   `tests/golden/composed/` carries it. Building projects or weaving
+//!   is not this module's job.
+//! - `module_of` dispatches on the `label▸` prefix to that label's
+//!   config, mirroring `weave._WeaveConfig.module_of`; an unknown label
+//!   leaves the path untouched, as Python does.
+//! - `route.trace` takes a single-project config, so the composed
+//!   config handed to it prefixes every module name, module prefix,
+//!   surface name and surface target with its label — the same
+//!   composition `_WeaveConfig` applies to `modules`/`surfaces`.
+//! - The graph crate's helpers take its own `Graph`; the view built
+//!   here carries exactly the fields they read (`symbols`, `weights`,
+//!   `call_order`, `branches`, `seams` from the applied seams), the
+//!   same adaptation `locks` already uses for `contracts::verify`.
+//!   Seams stay OUT of the transition matrix (the graph crate reads
+//!   them off the graph) and are drawn as edges with no probability.
+//! - `blocks::condense` returns the reduced node/edge shape; the full
+//!   node dict Python inherits from the block head is rebuilt here
+//!   from the head's own node plus the block fields, and the block
+//!   edges regain their integer `weight`/`p` (every input weight is
+//!   an integer-valued float, exactly representable).
 
-use crate::atlas::{AtlasEdge, sort_rows};
-use crate::route::{self, RouteOutcome};
-use mcview_graph::markov;
-use mcview_graph::weave::{Weave, SEP};
+use crate::atlas::{depths, py_round, sort_rows, AtlasEdge};
+use crate::config::ProjectConfig;
+use crate::graph::Graph;
+use crate::route::{trace as route_trace, RouteOutcome, RouteSeam, SEP};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
+/// Below this the branch is an exception, not a decision.
 pub const MINIMO_ROTULO: f64 = 0.08;
-const DECISIONS_THRESHOLD: f64 = 0.98;
-const DAMPING: f64 = 0.85;
 
-use crate::views::round_ndigits;
-
-fn round_int(x: f64) -> i64 {
-    x.round_ties_even() as i64
+/// The exported weave: prefixed graph + per-label configs + seams.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WeaveInput {
+    pub graph: Graph,
+    #[serde(default)]
+    pub cfgs: BTreeMap<String, ProjectConfig>,
+    #[serde(default)]
+    pub applied_seams: Vec<RouteSeam>,
 }
 
-/// One node of the decision model (the Python dict, field for field).
+impl WeaveInput {
+    /// `weave.cfg.module_of`: dispatch on the prefix before `▸`.
+    pub fn module_of(&self, file: &str) -> String {
+        let (label, rest) = match file.split_once(SEP) {
+            Some((label, rest)) => (label, rest),
+            None => (file, ""),
+        };
+        match self.cfgs.get(label) {
+            Some(cfg) => format!("{label}{SEP}{}", cfg.module_of(rest)),
+            None => file.to_string(),
+        }
+    }
+
+    fn combined_cfg(&self) -> ProjectConfig {
+        let mut modules: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut surfaces: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (label, cfg) in &self.cfgs {
+            for (m, prefixes) in &cfg.modules {
+                modules.insert(
+                    format!("{label}{SEP}{m}"),
+                    prefixes
+                        .iter()
+                        .map(|p| format!("{label}{SEP}{p}"))
+                        .collect(),
+                );
+            }
+            for (s, targets) in &cfg.surfaces {
+                surfaces.insert(
+                    format!("{label}{SEP}{s}"),
+                    targets.iter().map(|t| format!("{label}{SEP}{t}")).collect(),
+                );
+            }
+        }
+        ProjectConfig {
+            name: self.cfgs.keys().cloned().collect::<Vec<_>>().join(" + "),
+            modules,
+            surfaces,
+            ..Default::default()
+        }
+    }
+
+    /// The graph-crate view carrying only what markov reads.
+    fn markov_graph(&self) -> mcview_graph::Graph {
+        let mut g = mcview_graph::Graph::default();
+        for s in &self.graph.symbols {
+            g.symbols.insert(
+                s.id.clone(),
+                mcview_graph::Symbol {
+                    name: s.name.clone(),
+                    kind: s.kind.clone(),
+                    file: s.file.clone(),
+                    line: s.line as i64,
+                    end: s.end as i64,
+                },
+            );
+        }
+        for w in &self.graph.weights {
+            *g.weights
+                .entry((w.origin.clone(), w.target.clone()))
+                .or_insert(0.0) += w.weight;
+        }
+        for (o, calls) in &self.graph.call_order {
+            g.call_order.insert(
+                o.clone(),
+                calls
+                    .iter()
+                    .map(|(ln, d)| (*ln as i64, d.clone()))
+                    .collect(),
+            );
+        }
+        g.branches = self.graph.branches.clone();
+        g.seams = self
+            .applied_seams
+            .iter()
+            .map(|c| (c.from.clone(), c.to.clone()))
+            .collect();
+        g
+    }
+}
+
+/// One node of the decision model. Optional keys appear exactly where
+/// Python sets them: `entry`/`bifurca`/`decide`/`ejecutado` on the
+/// pre-collapse node (inherited by the block head after condensing),
+/// `members`/`steps`/`collapsed` (and `cycle` on pure cycles) only on
+/// condensed blocks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionNode {
     pub id: String,
     pub name: String,
@@ -58,11 +173,16 @@ pub struct DecisionNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapsed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub col: Option<usize>,
+    pub cycle: Option<bool>,
+    pub col: usize,
 }
 
-/// One edge of the decision model.
+/// One edge: `seam` is present on drawn seams, absent on plain calls
+/// before condensing, and always present after it (Python's condense
+/// writes it unconditionally). `p` is the reference-split percentage,
+/// labelled only at deciding nodes at or above `MINIMO_ROTULO`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionEdge {
     #[serde(rename = "from")]
     pub origin: String,
@@ -75,326 +195,152 @@ pub struct DecisionEdge {
     pub p: Option<i64>,
 }
 
+/// The module level of the decision model.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ForkOptionOut {
+#[serde(deny_unknown_fields)]
+pub struct DecisionLevel {
+    pub nodes: Vec<DecisionNode>,
+    pub edges: Vec<DecisionEdge>,
+    pub layers: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionLevels {
+    #[serde(rename = "module")]
+    pub module_: DecisionLevel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionForkOption {
     pub branch: String,
     pub targets: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ForkOut {
+#[serde(deny_unknown_fields)]
+pub struct DecisionFork {
     pub name: String,
     pub conditional: String,
+    /// Always present, as Python's `b.get("runtime")`: null when the
+    /// forks were never annotated with runtime observations.
     pub runtime: Option<String>,
-    pub options: Vec<ForkOptionOut>,
+    pub options: Vec<DecisionForkOption>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BranchOut {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionBranch {
     pub to: String,
     pub p: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionOut {
+#[serde(deny_unknown_fields)]
+pub struct DecisionEntry {
     pub name: String,
     pub loc: String,
     pub largest: i64,
-    pub branches: Vec<BranchOut>,
+    pub branches: Vec<DecisionBranch>,
 }
 
+/// The complete decision model (`decisions.build` on success).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LevelModel {
-    pub nodes: Vec<DecisionNode>,
-    pub edges: Vec<DecisionEdge>,
-    pub layers: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct LevelsModel {
-    pub module_: LevelModel,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionsModel {
     pub project: String,
-    #[serde(rename = "levels")]
-    pub levels_: LevelsModel,
+    pub levels: DecisionLevels,
     pub symbols: usize,
     pub blocks: usize,
-    pub forks: Vec<ForkOut>,
-    pub decisions: Vec<DecisionOut>,
+    pub forks: Vec<DecisionFork>,
+    pub decisions: Vec<DecisionEntry>,
 }
 
-/// `decisions.build` outcome.
+/// `build`'s result: what Python returns as one dict, split by outcome.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DecisionsOutcome {
     Error(String),
-    Built(Box<DecisionsModel>),
+    Model(DecisionsModel),
 }
 
-// The `levels` wrapper serializes as {"module": {...}}: a struct with a
-// renamed single field would put the key at the top level; Python's
-// shape is {"module": {"nodes":…}}. Serialize manually via a helper
-// type used only for output.
-impl Serialize for LevelsModel {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("module", &self.module_)?;
-        map.end()
-    }
+/// Python `round(x)` without ndigits: round-half-even to an integer.
+fn round_int(x: f64) -> i64 {
+    x.round_ties_even() as i64
 }
 
-impl<'de> Deserialize<'de> for LevelsModel {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let v = serde_json::Value::deserialize(deserializer)?;
-        let m = v.get("module").ok_or_else(|| {
-            serde::de::Error::custom("levels.module missing")
-        })?;
-        Ok(LevelsModel {
-            module_: serde_json::from_value(m.clone()).map_err(serde::de::Error::custom)?,
-        })
-    }
+fn symbol_of<'a>(graph: &'a Graph, sid: &str) -> &'a crate::graph::Symbol {
+    graph
+        .symbol(sid)
+        .unwrap_or_else(|| panic!("decisions: unknown symbol id {sid:?} (Python raises KeyError)"))
 }
 
-fn depths(weave: &Weave, roots: &BTreeSet<String>) -> BTreeMap<String, i64> {
-    let mut depth: BTreeMap<String, i64> =
-        roots.iter().map(|r| (r.clone(), 0)).collect();
-    let mut queue: VecDeque<String> = roots.iter().cloned().collect();
-    while let Some(n) = queue.pop_front() {
-        let d = depth[&n];
-        if let Some(nexts) = weave.graph.strong_edges.get(&n) {
-            for nxt in nexts {
-                if !depth.contains_key(nxt) {
-                    depth.insert(nxt.clone(), d + 1);
-                    queue.push_back(nxt.clone());
-                }
-            }
-        }
-    }
-    depth
-}
-
-/// `markov.annotate_with_runtime` over the ported forks: the runtime
-/// string per fork (None when no observation was given).
-fn annotate_runtime(
-    forks: &[markov::Fork],
-    obs: Option<&BTreeMap<String, i64>>,
-) -> Vec<Option<String>> {
-    let Some(obs) = obs else {
-        return forks.iter().map(|_| None).collect();
-    };
-    forks
-        .iter()
-        .map(|b| {
-            let mut with_: Vec<&str> = Vec::new();
-            let mut without: Vec<&str> = Vec::new();
-            for o in &b.options {
-                let seen = o.targets.iter().filter(|t| obs.contains_key(*t)).count();
-                if seen > 0 {
-                    with_.push(&o.branch);
-                } else {
-                    without.push(&o.branch);
-                }
-            }
-            let s = if !with_.is_empty() && without.is_empty() {
-                format!("every branch happens ({})", with_.join(", "))
-            } else if with_.len() == 1 && !without.is_empty() {
-                format!(
-                    "compatible with «{}»: its targets were seen running \
-                     and those of {} were not",
-                    with_[0],
-                    without.join(", ")
-                )
-            } else if with_.is_empty() {
-                "no branch observed — outside the measured window".to_owned()
-            } else {
-                format!(
-                    "{} happen; no evidence for {}",
-                    with_.join(", "),
-                    without.join(", ")
-                )
-            };
-            Some(s)
-        })
-        .collect()
-}
-
-/// `graph/blocks.py:condense` over decision nodes/edges.
-fn condense(
-    nodes: &[DecisionNode],
-    edges: &[DecisionEdge],
-    lane_of: &BTreeMap<String, String>,
-    forking: &BTreeSet<String>,
-) -> (Vec<DecisionNode>, Vec<DecisionEdge>) {
-    let by_id: BTreeMap<&str, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
-    let lane = |id: &str| lane_of.get(id).cloned().unwrap_or_default();
-    let mut out_edges: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut in_edges: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (ei, a) in edges.iter().enumerate() {
-        if by_id.contains_key(a.origin.as_str()) && by_id.contains_key(a.target.as_str()) {
-            out_edges.entry(a.origin.clone()).or_default().push(ei);
-            in_edges.entry(a.target.clone()).or_default().push(ei);
-        }
-    }
-    let cuts = |prev: &str, nxt: &str, edge: &DecisionEdge| -> bool {
-        in_edges.get(nxt).map(|v| v.len()).unwrap_or(0) != 1
-            || out_edges.get(prev).map(|v| v.len()).unwrap_or(0) != 1
-            || forking.contains(prev)
-            || edge.seam.unwrap_or(false)
-            || lane(prev) != lane(nxt)
-    };
-    let mut heads: Vec<String> = Vec::new();
-    for n in nodes {
-        let inbound = in_edges.get(&n.id).cloned().unwrap_or_default();
-        if inbound.len() != 1 || cuts(&edges[inbound[0]].origin, &n.id, &edges[inbound[0]]) {
-            heads.push(n.id.clone());
-        }
-    }
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut blocks: Vec<Vec<String>> = Vec::new();
-    let mut of_block: BTreeMap<String, usize> = BTreeMap::new();
-    for head in &heads {
-        if seen.contains(head) {
-            continue;
-        }
-        let mut chain: Vec<String> = vec![head.clone()];
-        seen.insert(head.clone());
-        let mut current = head.clone();
-        while out_edges.get(&current).map(|v| v.len()).unwrap_or(0) == 1 {
-            let a = &edges[out_edges[&current][0]];
-            let nxt = a.target.clone();
-            if seen.contains(&nxt) || cuts(&current, &nxt, a) {
-                break;
-            }
-            seen.insert(nxt.clone());
-            chain.push(nxt.clone());
-            current = nxt;
-        }
-        let k = blocks.len();
-        for i in &chain {
-            of_block.insert(i.clone(), k);
-        }
-        blocks.push(chain);
-    }
-    for n in nodes {
-        if !seen.contains(&n.id) {
-            of_block.insert(n.id.clone(), blocks.len());
-            blocks.push(vec![n.id.clone()]);
-            seen.insert(n.id.clone());
-        }
-    }
-    let mut out_nodes: Vec<DecisionNode> = Vec::new();
-    for (k, members) in blocks.iter().enumerate() {
-        let head = &nodes[by_id[members[0].as_str()]];
-        let tail = &nodes[by_id[members[members.len() - 1].as_str()]];
-        let mut n = head.clone();
-        n.id = format!("block{k}");
-        n.members = Some(members.clone());
-        n.steps = Some(members.len());
-        n.name = if members.len() == 1 {
-            head.name.clone()
-        } else {
-            format!("{} → {}", head.name, tail.name)
-        };
-        n.pct = head.pct;
-        n.lane = lane(&head.id.clone());
-        n.collapsed = Some(members.len() > 1);
-        out_nodes.push(n);
-    }
-    let mut weight: BTreeMap<(usize, usize), DecisionEdge> = BTreeMap::new();
-    let mut weight_order: Vec<(usize, usize)> = Vec::new();
-    for a in edges {
-        let (Some(&i), Some(&j)) = (of_block.get(&a.origin), of_block.get(&a.target)) else {
-            continue;
-        };
-        if i == j {
-            continue;
-        }
-        let key = (i, j);
-        match weight.get_mut(&key) {
-            None => {
-                weight_order.push(key);
-                weight.insert(
-                    key,
-                    DecisionEdge {
-                        origin: format!("block{i}"),
-                        target: format!("block{j}"),
-                        weight: a.weight,
-                        seam: Some(a.seam.unwrap_or(false)),
-                        p: a.p,
-                    },
-                );
-            }
-            Some(prev) => {
-                prev.weight = prev.weight.max(a.weight);
-                prev.seam = Some(prev.seam.unwrap_or(false) || a.seam.unwrap_or(false));
-            }
-        }
-    }
-    let out_edges_list: Vec<DecisionEdge> =
-        weight_order.into_iter().map(|k| weight.remove(&k).expect("inserted")).collect();
-    (out_nodes, out_edges_list)
-}
-
-/// `views/decisions.py:build` over the weave.
+/// `decisions.build`: route + Markov over the route's subgraph, proven
+/// forks, block condensation, and the layout the renderer draws.
 pub fn build(
-    weave: &Weave,
+    weave: &WeaveInput,
     src: &str,
     dst: &str,
     statuses: &BTreeMap<String, String>,
     obs: Option<&BTreeMap<String, i64>>,
     collapse: bool,
 ) -> DecisionsOutcome {
-    let r = match route::trace_weave(weave, src, dst) {
+    let r = match route_trace(
+        &weave.graph,
+        &weave.combined_cfg(),
+        src,
+        dst,
+        &weave.applied_seams,
+    ) {
         RouteOutcome::Error(e) => return DecisionsOutcome::Error(e),
         RouteOutcome::Trace(r) => r,
     };
-    let inside_set: BTreeSet<String> = r.inside.iter().cloned().collect();
-    let origin_set: BTreeSet<String> = r.origin.iter().cloned().collect();
-    let inside = &inside_set;
-    let p = markov::transitions(&weave.graph, Some(inside), None);
-    let visitas = markov::expected_visits(&p, &origin_set, DAMPING);
-    let decide_list = markov::decisions(&p, &visitas, DECISIONS_THRESHOLD, 2);
-    let decide: BTreeMap<String, markov::Decision> = decide_list
+    let inside: BTreeSet<String> = r.inside.iter().cloned().collect();
+    let origin: BTreeSet<String> = r.origin.iter().cloned().collect();
+
+    let g = weave.markov_graph();
+    let p = mcview_graph::markov::transitions(&g, Some(&inside), None);
+    let visitas = mcview_graph::markov::expected_visits(&p, &origin, 0.85);
+    let decide_list = mcview_graph::markov::decisions(&p, &visitas, 0.98, 2);
+    let decide: BTreeMap<String, mcview_graph::markov::Decision> = decide_list
         .iter()
         .map(|d| (d.id.clone(), d.clone()))
         .collect();
-    let bifurca = markov::forks(&weave.graph, Some(inside));
-    let runtime_notes = annotate_runtime(&bifurca, obs);
+    let mut bifurca = mcview_graph::markov::forks(&g, Some(&inside));
+    if let Some(obs) = obs {
+        mcview_graph::markov::annotate_with_runtime(&mut bifurca, obs);
+    }
     let ids_bifurca: BTreeSet<String> = bifurca.iter().map(|b| b.id.clone()).collect();
 
-    let profundidad = depths(weave, &origin_set);
+    let profundidad = depths(&weave.graph, &origin);
     let mas_honda = inside
         .iter()
         .map(|s| profundidad.get(s).copied().unwrap_or(0))
         .max()
         .unwrap_or(0);
 
-    let sym_of = |sid: &str| weave.graph.symbols.get(sid);
-    let total: f64 = visitas.values().sum();
-    let total = if total == 0.0 { 1.0 } else { total };
     let mut nodes: Vec<DecisionNode> = Vec::new();
-    for sid in inside.iter() {
-        let Some(s) = sym_of(sid) else { continue };
-        let lane = weave.cfg.module_of(&s.file);
-        let vis = visitas.get(sid).copied().unwrap_or(0.0);
+    let total: f64 = visitas.values().sum::<f64>();
+    let total = if total == 0.0 { 1.0 } else { total };
+    for sid in &inside {
+        let s = symbol_of(&weave.graph, sid);
+        let lane = weave.module_of(&s.file);
+        let v = visitas.get(sid).copied().unwrap_or(0.0);
         let mut n = DecisionNode {
             id: sid.clone(),
             name: s.name.clone(),
             loc: s.loc(),
             parent: None,
-            level: "symbol".to_owned(),
-            pct: round_ndigits(vis / total * 100.0, 3),
-            visitas: round_ndigits(vis, 4),
+            level: "symbol".to_string(),
+            pct: py_round(v / total * 100.0, 3),
+            visitas: py_round(v, 4),
             status: statuses.get(sid).cloned().unwrap_or_default(),
-            project: lane.split(SEP).next().unwrap_or("").to_owned(),
-            lane: lane.clone(),
+            project: if lane.contains(SEP) {
+                lane.split(SEP).next().unwrap_or("").to_string()
+            } else {
+                String::new()
+            },
+            lane,
             layer: (mas_honda - profundidad.get(sid).copied().unwrap_or(mas_honda)).max(0),
             symbols: 1,
             statuses: BTreeMap::new(),
@@ -407,27 +353,27 @@ pub fn build(
             members: None,
             steps: None,
             collapsed: None,
-            col: None,
+            cycle: None,
+            col: 0,
         };
-        if lane.split(SEP).count() < 2 {
-            n.project = String::new();
-        }
-        if origin_set.contains(sid) {
+        if origin.contains(sid) {
             n.entry = Some(true);
         }
         if ids_bifurca.contains(sid) {
             n.bifurca = Some(true);
         } else if let Some(d) = decide.get(sid) {
-            n.decide = Some(round_ndigits(1.0 - d.largest, 3));
+            n.decide = Some(py_round(1.0 - d.largest, 3));
         }
-        if let Some(obs) = obs {
-            n.ejecutado = Some(obs.contains_key(sid));
+        if obs.is_some() {
+            n.ejecutado = Some(obs.is_some_and(|o| o.contains_key(sid)));
         }
         nodes.push(n);
     }
 
+    // Seams are drawn but carry no probability: excluded from `p`
+    // above by the graph crate, listed here off the applied pairs.
     let mut edges: Vec<DecisionEdge> = Vec::new();
-    for (a, b) in markov::seam_pairs(&weave.graph) {
+    for (a, b) in mcview_graph::markov::seam_pairs(&g) {
         if inside.contains(&a) && inside.contains(&b) {
             edges.push(DecisionEdge {
                 origin: a,
@@ -440,7 +386,7 @@ pub fn build(
     }
     for (i, branches) in &p {
         for (j, prob) in branches {
-            let mut e = DecisionEdge {
+            let mut a = DecisionEdge {
                 origin: i.clone(),
                 target: j.clone(),
                 weight: round_int(prob * 10.0).max(1),
@@ -448,50 +394,101 @@ pub fn build(
                 p: None,
             };
             if decide.contains_key(i) && *prob >= MINIMO_ROTULO {
-                e.p = Some(round_int(prob * 100.0));
+                a.p = Some(round_int(prob * 100.0));
             }
-            edges.push(e);
+            edges.push(a);
         }
     }
 
-    // Wide layers split into sub-rows, order preserved.
-    let ancho = ((nodes.len() as f64).sqrt().round_ties_even() as i64).max(4) as usize;
+    // Wide layers split into sub-rows (depth still rules; the nodes
+    // are only stacked inside their layer, ordered by pct then id).
+    let ancho = (((nodes.len() as f64).sqrt()).round_ties_even() as usize).max(4);
     let mut por_capa: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
     for (idx, n) in nodes.iter().enumerate() {
         por_capa.entry(n.layer).or_default().push(idx);
     }
     let mut nueva: i64 = 0;
-    for (_c, idxs) in por_capa.iter_mut() {
-        idxs.sort_by(|&a, &b| {
+    for (_c, idxs) in &por_capa {
+        let mut row = idxs.clone();
+        row.sort_by(|&a, &b| {
             nodes[b]
                 .pct
                 .partial_cmp(&nodes[a].pct)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| nodes[a].id.cmp(&nodes[b].id))
         });
-        for (k, &idx) in idxs.iter().enumerate() {
+        for (k, &idx) in row.iter().enumerate() {
             nodes[idx].layer = nueva + (k / ancho) as i64;
         }
-        nueva += ((idxs.len() + ancho - 1) / ancho).max(1) as i64;
+        nueva += row.len().div_ceil(ancho) as i64;
     }
-    let mut depth_out: i64 = nueva - 1;
+    let mut depth = nueva - 1;
 
     let ids: BTreeSet<String> = nodes.iter().map(|n| n.id.clone()).collect();
     edges.retain(|a| ids.contains(&a.origin) && ids.contains(&a.target));
 
     let crudos = nodes.len();
     if collapse {
-        let lane_map: BTreeMap<String, String> = nodes
+        let lane_of: BTreeMap<String, String> = nodes
             .iter()
             .map(|n| (n.id.clone(), n.lane.clone()))
             .collect();
-        let (new_nodes, new_edges) = condense(&nodes, &edges, &lane_map, &ids_bifurca);
-        nodes = new_nodes;
-        edges = new_edges;
-        let mut seen_layers: Vec<i64> = nodes.iter().map(|n| n.layer).collect();
-        seen_layers.sort();
-        seen_layers.dedup();
-        let remap: BTreeMap<i64, i64> = seen_layers
+        let bnodes: Vec<mcview_graph::blocks::Node> = nodes
+            .iter()
+            .map(|n| mcview_graph::blocks::Node {
+                id: n.id.clone(),
+                name: n.name.clone(),
+                pct: n.pct,
+            })
+            .collect();
+        let bedges: Vec<mcview_graph::blocks::Edge> = edges
+            .iter()
+            .map(|a| mcview_graph::blocks::Edge {
+                from: a.origin.clone(),
+                to: a.target.clone(),
+                weight: a.weight as f64,
+                seam: a.seam.unwrap_or(false),
+                p: a.p.map(|v| v as f64),
+            })
+            .collect();
+        let (blocks, block_edges) =
+            mcview_graph::blocks::condense(&bnodes, &bedges, &lane_of, &ids_bifurca);
+        let head_of: BTreeMap<String, DecisionNode> =
+            nodes.iter().map(|n| (n.id.clone(), n.clone())).collect();
+        let mut out_nodes: Vec<DecisionNode> = Vec::new();
+        for b in &blocks {
+            let head = &head_of[&b.members[0]];
+            let mut n = head.clone();
+            n.id = b.id.clone();
+            n.name = b.name.clone();
+            n.members = Some(b.members.clone());
+            n.steps = Some(b.steps);
+            n.pct = b.pct;
+            n.lane = b.lane.clone();
+            n.collapsed = Some(b.collapsed);
+            n.cycle = if b.cycle { Some(true) } else { None };
+            out_nodes.push(n);
+        }
+        nodes = out_nodes;
+        edges = block_edges
+            .iter()
+            .map(|a| DecisionEdge {
+                origin: a.from.clone(),
+                target: a.to.clone(),
+                weight: a.weight as i64,
+                seam: Some(a.seam),
+                p: a.p.map(|v| v as i64),
+            })
+            .collect();
+        // Layers recomputed over the blocks: the head's layer was
+        // the sub-row one; gaps close by remapping the survivors.
+        let vistos: Vec<i64> = {
+            let mut v: Vec<i64> = nodes.iter().map(|n| n.layer).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let remap: BTreeMap<i64, i64> = vistos
             .iter()
             .enumerate()
             .map(|(k, c)| (*c, k as i64))
@@ -499,98 +496,93 @@ pub fn build(
         for n in &mut nodes {
             n.layer = remap[&n.layer];
         }
-        depth_out = seen_layers.len() as i64 - 1;
+        depth = vistos.len() as i64 - 1;
     }
+
     let pct: BTreeMap<String, f64> = nodes.iter().map(|n| (n.id.clone(), n.pct)).collect();
-    let layers_of: BTreeMap<String, i64> =
-        nodes.iter().map(|n| (n.id.clone(), n.layer)).collect();
+    let levels_of: BTreeMap<String, i64> = nodes.iter().map(|n| (n.id.clone(), n.layer)).collect();
     let atlas_edges: Vec<AtlasEdge> = edges
         .iter()
-        .map(|e| AtlasEdge {
-            origin: e.origin.clone(),
-            target: e.target.clone(),
-            weight: e.weight.max(0) as usize,
-            seam: e.seam,
+        .map(|a| AtlasEdge {
+            origin: a.origin.clone(),
+            target: a.target.clone(),
+            weight: a.weight.max(0) as usize,
+            seam: None,
         })
         .collect();
-    let col = sort_rows(&layers_of, &atlas_edges, &pct, 4);
+    let col = sort_rows(&levels_of, &atlas_edges, &pct, 4);
     for n in &mut nodes {
-        n.col = col.get(&n.id).copied();
+        n.col = col[&n.id];
     }
 
-    let name_of = |sid: &str| {
-        weave
-            .graph
-            .symbols
-            .get(sid)
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| sid.to_owned())
-    };
-    let forks_out: Vec<ForkOut> = bifurca
-        .iter()
-        .zip(runtime_notes.iter())
-        .map(|(b, runtime)| ForkOut {
-            name: name_of(&b.id),
-            conditional: b.conditional.clone(),
-            runtime: runtime.clone(),
-            options: b
-                .options
-                .iter()
-                .map(|o| ForkOptionOut {
-                    branch: o.branch.clone(),
-                    targets: o.targets.iter().map(|t| name_of(t)).collect(),
-                })
-                .collect(),
-        })
-        .collect();
-    let mut decide_sorted: Vec<markov::Decision> = decide_list.clone();
-    decide_sorted.sort_by(|a, b| {
-        b.weight
-            .partial_cmp(&a.weight)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let decisions_out: Vec<DecisionOut> = decide_sorted
-        .iter()
-        .take(12)
-        .map(|d| DecisionOut {
-            name: name_of(&d.id),
-            loc: sym_of(&d.id).map(|s| s.loc()).unwrap_or_default(),
-            largest: round_int(d.largest * 100.0),
-            branches: d
-                .branches
-                .iter()
-                .take(4)
-                .map(|(j, prob)| BranchOut {
-                    to: name_of(j),
-                    p: round_int(prob * 100.0),
-                })
-                .collect(),
-        })
-        .collect();
-
-    let layers = if depth_out < 0 { 0 } else { (depth_out + 1) as usize };
-    let blocks_n = nodes.len();
-    DecisionsOutcome::Built(Box::new(DecisionsModel {
+    let blocks_count = nodes.len();
+    DecisionsOutcome::Model(DecisionsModel {
         project: format!("decisions: {src} → {dst}"),
-        levels_: LevelsModel {
-            module_: LevelModel {
+        levels: DecisionLevels {
+            module_: DecisionLevel {
                 nodes,
                 edges,
-                layers,
+                layers: depth + 1,
             },
         },
         symbols: crudos,
-        blocks: blocks_n,
-        forks: forks_out,
-        decisions: decisions_out,
-    }))
+        blocks: blocks_count,
+        forks: bifurca
+            .iter()
+            .map(|b| DecisionFork {
+                name: symbol_of(&weave.graph, &b.id).name.clone(),
+                conditional: b.conditional.clone(),
+                runtime: b.runtime.clone(),
+                options: b
+                    .options
+                    .iter()
+                    .map(|o| DecisionForkOption {
+                        branch: o.branch.clone(),
+                        targets: o
+                            .targets
+                            .iter()
+                            .map(|d| symbol_of(&weave.graph, d).name.clone())
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        decisions: decide_list
+            .iter()
+            .take(12)
+            .map(|d| DecisionEntry {
+                name: symbol_of(&weave.graph, &d.id).name.clone(),
+                loc: symbol_of(&weave.graph, &d.id).loc(),
+                largest: round_int(d.largest * 100.0),
+                branches: d
+                    .branches
+                    .iter()
+                    .take(4)
+                    .map(|(j, prob)| DecisionBranch {
+                        to: symbol_of(&weave.graph, j).name.clone(),
+                        p: round_int(prob * 100.0),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    })
 }
 
-/// `views/decisions.py:report`.
-pub fn report(m: &DecisionsOutcome) -> String {
-    let m = match m {
+/// Python `f"{s:<width}"` (pads by code points).
+fn pad_right(s: &str, width: usize) -> String {
+    let n = s.chars().count();
+    if n < width {
+        format!("{s}{}", " ".repeat(width - n))
+    } else {
+        s.to_string()
+    }
+}
+
+/// `decisions.report`: the model as text, byte for byte.
+pub fn report(outcome: &DecisionsOutcome) -> String {
+    let m = match outcome {
         DecisionsOutcome::Error(e) => return format!("\n  {e}\n"),
-        DecisionsOutcome::Built(m) => m,
+        DecisionsOutcome::Model(m) => m,
     };
     let mut f: Vec<String> = vec![
         format!("\n  {}", m.project.to_uppercase()),
@@ -600,33 +592,46 @@ pub fn report(m: &DecisionsOutcome) -> String {
             m.blocks,
             m.decisions.len()
         ),
-        "  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot".to_owned(),
-        "  tell a call inside an `if` from the one on the next line. Two consecutive".to_owned(),
-        "  calls give 50/50 and there is no choice at all. It ranks candidates; it does".to_owned(),
-        "  not rule. SEAMS are left out of the computation — they are mentions of a".to_owned(),
-        "  name, and with equal weight they manufactured a 50/50 that did not exist.\n".to_owned(),
+        "  ⚠️ the number is the REFERENCE SPLIT, not a branch probability: the AST cannot"
+            .to_string(),
+        "  tell a call inside an `if` from the one on the next line. Two consecutive".to_string(),
+        "  calls give 50/50 and there is no choice at all. It ranks candidates; it does"
+            .to_string(),
+        "  not rule. SEAMS are left out of the computation — they are mentions of a".to_string(),
+        "  name, and with equal weight they manufactured a 50/50 that did not exist.\n".to_string(),
     ];
     f.push(format!(
         "  ── PROVEN FORKS ── calls in different branches of the SAME condicional: {} ──",
         m.forks.len()
     ));
     if m.forks.is_empty() {
-        f.push("     none. In this route static analysis cannot prove".to_owned());
-        f.push("     a single choice: the ones that exist are made by the LLM or by the data.".to_owned());
+        f.push("     none. In this route static analysis cannot prove".to_string());
+        f.push(
+            "     a single choice: the ones that exist are made by the LLM or by the data."
+                .to_string(),
+        );
     }
     for b in &m.forks {
         f.push(format!("     {}  —  {}", b.name, b.conditional));
-        if let Some(rt) = &b.runtime {
-            f.push(format!("        runtime: {rt}"));
+        if let Some(runtime) = &b.runtime {
+            f.push(format!("        runtime: {runtime}"));
         }
         for o in &b.options {
-            let targets: Vec<&str> = o.targets.iter().map(String::as_str).take(4).collect();
-            f.push(format!("        {:6} → {}", o.branch, targets.join(", ")));
+            f.push(format!(
+                "        {} → {}",
+                pad_right(&o.branch, 6),
+                o.targets
+                    .iter()
+                    .take(4)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
     }
-    f.push("\n  ── candidates by reference split (NOT proven) ──".to_owned());
+    f.push("\n  ── candidates by reference split (NOT proven) ──".to_string());
     for d in &m.decisions {
-        f.push(format!("    {:32} {}", d.name, d.loc));
+        f.push(format!("    {} {}", pad_right(&d.name, 32), d.loc));
         for r in &d.branches {
             f.push(format!("       {:3}%  → {}", r.p, r.to));
         }

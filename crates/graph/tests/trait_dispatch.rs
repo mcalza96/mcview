@@ -72,6 +72,17 @@ fn site(line: u32, name: &str, path: &str) -> RefSite {
     }
 }
 
+fn site_call(line: u32, name: &str, path: &str) -> RefSite {
+    // Llamada por receptor: el extractor la marca no léxica (T-RUST-04Q4).
+    RefSite {
+        line,
+        name: name.to_owned(),
+        fuerza: 1.0,
+        lexico: false,
+        path: path.to_owned(),
+    }
+}
+
 fn nivel(g: &mcview_graph::Graph, id: &str) -> Vec<&'static str> {
     g.levels()
         .iter()
@@ -163,6 +174,50 @@ fn despacho_por_trait_no_lo_recorta_el_local_homonimo() {
         nivel(&g, "motor.rs:40:secreto").contains(&"DEAD_CANDIDATE"),
         "un sitio sin calificar por trait/tipo sigue sujeto al local: {:?}",
         nivel(&g, "motor.rs:40:secreto")
+    );
+}
+
+/// T-RUST-16C: el método de un `impl Trait for T` vive si el trait tiene un
+/// sitio de llamada vivo por despacho (`dyn Trait`), aunque el receptor
+/// concreto no se resuelva. El caso que el 04Q4 no cubría: la declaración
+/// del trait vive en el MISMO archivo que el llamante, y la preferencia por
+/// el homónimo del mismo archivo se quedaba con el sitio —el impl de otro
+/// archivo quedaba DEAD aunque `pasar` lo despacha vía `dyn Regable`.
+/// Candado (b): el método de otro trait que nadie llama sigue DEAD.
+#[test]
+fn impl_via_dyn_vive_aunque_la_declaracion_este_en_el_archivo_llamante() {
+    let motor = FileFacts {
+        symbols: vec![
+            sym("Regable", "type", 1, 10),
+            sym("regar", "function", 2, 3),
+            sym("Segable", "type", 12, 18),
+            sym("segar", "function", 13, 14),
+            sym("pasar", "function", 20, 30),
+        ],
+        ref_sites: vec![site_call(22, "regar", "Regable::regar")],
+        ..Default::default()
+    };
+    let cajas = FileFacts {
+        symbols: vec![
+            sym("regar", "function", 1, 5),
+            sym("segar", "function", 7, 10),
+        ],
+        ..Default::default()
+    };
+    let mut map = BTreeMap::new();
+    map.insert("motor.rs".to_owned(), motor);
+    map.insert("cajas.rs".to_owned(), cajas);
+    let g = build(&map, &config());
+
+    assert!(
+        !nivel(&g, "cajas.rs:1:regar").contains(&"DEAD_CANDIDATE"),
+        "el impl usado solo vía dyn Trait no debe ser DEAD: {:?}",
+        nivel(&g, "cajas.rs:1:regar")
+    );
+    assert!(
+        nivel(&g, "cajas.rs:7:segar").contains(&"DEAD_CANDIDATE"),
+        "el método de trait que nadie llama sigue DEAD: {:?}",
+        nivel(&g, "cajas.rs:7:segar")
     );
 }
 

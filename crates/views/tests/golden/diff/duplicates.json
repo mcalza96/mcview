@@ -5708,14 +5708,14 @@
           {
             "label": "if",
             "line": 3,
-            "skeleton": "Alpha ( Beta ( Gamma ( Delta ( Epsilon ( Zeta ( Eta ( Theta )"
+            "skeleton": "Alpha ( Beta ( Gamma ( Delta ( Epsilon ( Zeta ( Eta ( Theta ) |gamma|delta"
           }
         ],
         "file": "synth/a.py",
         "kind": "function",
         "line": 1,
         "name": "twin_a",
-        "skeleton": "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) )"
+        "skeleton": "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) ) |alpha|beta|gamma"
       },
       {
         "blocks": [],
@@ -5723,21 +5723,21 @@
         "kind": "function",
         "line": 1,
         "name": "twin_b",
-        "skeleton": "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) )"
+        "skeleton": "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) ) |alpha|beta|gamma"
       },
       {
         "blocks": [
           {
             "label": "if",
             "line": 5,
-            "skeleton": "Alpha ( Beta ( Gamma ( Delta ( Epsilon ( Zeta ( Eta ( Theta )"
+            "skeleton": "Alpha ( Beta ( Gamma ( Delta ( Epsilon ( Zeta ( Eta ( Theta ) |gamma|delta"
           }
         ],
         "file": "synth/c.py",
         "kind": "function",
         "line": 1,
         "name": "near_c",
-        "skeleton": "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) Pass"
+        "skeleton": "FunctionDef ( Arguments ) Assign ( Name ( Load ) Call ( Attribute ( Load ) ) Return ( Name ( Load ) Pass |alpha|beta|gamma"
       },
       {
         "blocks": [],
@@ -5745,7 +5745,7 @@
         "kind": "function",
         "line": 1,
         "name": "solo_d",
-        "skeleton": "ClassDef ( Name ( Store ) For ( Name ( Iter ) Break Continue Yield ( YieldFrom )"
+        "skeleton": "ClassDef ( Name ( Store ) For ( Name ( Iter ) Break Continue Yield ( YieldFrom ) |alpha|beta|gamma"
       }
     ],
     "expected": {
@@ -5753,7 +5753,7 @@
       "blocks": 2,
       "type12": [
         {
-          "fingerprint": "a5d9c33c",
+          "fingerprint": "546d4a30",
           "symbols": [
             {
               "file": "synth/a.py",
@@ -5770,7 +5770,7 @@
           ]
         },
         {
-          "fingerprint": "ba41e835",
+          "fingerprint": "363e271f",
           "symbols": [
             {
               "file": "synth/a.py",
@@ -5801,8 +5801,8 @@
             "line": 1,
             "name": "near_c"
           },
-          "jaccard": 0.9,
-          "tokens": 10
+          "jaccard": 0.8181818181818182,
+          "tokens": 11
         }
       ]
     },
@@ -5811,7 +5811,7 @@
       "blocks": 0,
       "type12": [
         {
-          "fingerprint": "a5d9c33c",
+          "fingerprint": "546d4a30",
           "symbols": [
             {
               "file": "synth/a.py",
@@ -5842,8 +5842,8 @@
             "line": 1,
             "name": "near_c"
           },
-          "jaccard": 0.9,
-          "tokens": 10
+          "jaccard": 0.8181818181818182,
+          "tokens": 11
         }
       ]
     }

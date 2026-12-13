@@ -318,6 +318,74 @@ fn flow_mermaid_and_html_over_fixture() {
 }
 
 #[test]
+fn rust_fixture_product_file_seeds_and_marks_product() {
+    // T-RUST-07E: fixture Rust multi-crate con `product_dirs` como ARCHIVO
+    // (`crates/binapp/src/main.rs`, sin atributos en `main`/`local_helper`).
+    // Candado: sobre agent-relay esto daba ALIVE_PRODUCT=0 porque la
+    // siembra `root_module` solo veía símbolos con atributos. Los conteos
+    // son los que mide Python sobre el mismo fixture (verificado a mano).
+    let dir = fixture("rust07e");
+    write_file(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"fix07e\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+         [roots]\ndirs = [\"crates/binapp/src/main.rs\", \"crates/binapp/tests/\"]\n\
+         product_dirs = [\"crates/binapp/src/main.rs\"]\n",
+    );
+    write_file(
+        &dir,
+        "crates/binapp/Cargo.toml",
+        "[package]\nname = \"binapp\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\nlibx = { path = \"../libx\" }\n",
+    );
+    write_file(
+        &dir,
+        "crates/libx/Cargo.toml",
+        "[package]\nname = \"libx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write_file(
+        &dir,
+        "crates/binapp/src/main.rs",
+        "fn main() {\n    local_helper();\n    libx::helper();\n}\n\n\
+         fn local_helper() -> i32 {\n    1\n}\n",
+    );
+    write_file(
+        &dir,
+        "crates/libx/src/lib.rs",
+        "pub fn helper() -> i32 {\n    2\n}\n\n\
+         pub fn dead_fn() -> i32 {\n    3\n}\n\n\
+         #[cfg(test)]\nmod pruebas {\n    #[test]\n    fn proves() {\n        assert_eq!(super::helper(), 2);\n    }\n}\n",
+    );
+    write_file(
+        &dir,
+        "crates/binapp/tests/it.rs",
+        "#[test]\nfn counts() {\n    assert_eq!(libx::helper(), 2);\n}\n",
+    );
+    let (code, out, _err) = run(&dir, &["--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(
+        v["symbols"], 6,
+        "main, local_helper, helper, dead_fn, proves, counts: {out}"
+    );
+    assert_eq!(
+        v["roots"],
+        serde_json::json!({"root_module": 4}),
+        "main + local_helper (archivo raíz) + counts (tests/) + proves (#[cfg(test)]): {out}"
+    );
+    assert_eq!(
+        v["levels"]["ALIVE_PRODUCT"]["n"], 3,
+        "main, local_helper, helper: {out}"
+    );
+    assert_eq!(v["levels"]["ALIVE_PRODUCT_WEAK"]["n"], 0, "{out}");
+    assert_eq!(
+        v["levels"]["ALIVE_NOT_PRODUCT"]["n"], 2,
+        "counts, proves: {out}"
+    );
+    assert_eq!(v["levels"]["DEAD_CANDIDATE"]["n"], 1, "dead_fn: {out}");
+}
+
+#[test]
 fn seams_undeclared_branch_is_literal() {
     let dir = fixture("seams");
     write_toml(&dir);

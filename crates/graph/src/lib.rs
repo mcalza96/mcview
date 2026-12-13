@@ -344,7 +344,24 @@ fn resolve(
         }
     }
 
-    for ((_, name), decs) in &facts.decorators {
+    // Entradas efectivas: las del extractor más una vacía por símbolo sin
+    // entrada. Espejo del padding de `extraction/rs.py` (el extractor Rust
+    // solo emite entradas no vacías) y de `_extract` en Python (una por
+    // def): sin esto, un archivo raíz cuyos símbolos no llevan atributos
+    // —p. ej. `main.rs` declarado en `dirs`/`product_dirs`— no siembra
+    // ninguna raíz y el producto queda invisible.
+    let mut conocidas: BTreeSet<(i64, String)> = facts
+        .decorators
+        .iter()
+        .map(|((line, name), _)| (*line, name.clone()))
+        .collect();
+    let mut efectivas: Vec<((i64, String), Vec<String>)> = facts.decorators.clone();
+    for (name, _kind, line, _end) in &facts.symbols {
+        if conocidas.insert((*line, name.clone())) {
+            efectivas.push(((*line, name.clone()), Vec::new()));
+        }
+    }
+    for ((_, name), decs) in &efectivas {
         let mut reason: Option<String> = None;
         for d in decs {
             reason = cfg.root_reason(d);
@@ -353,6 +370,12 @@ fn resolve(
             }
         }
         if reason.is_none() && is_root_module {
+            reason = Some("root_module".to_string());
+        }
+        // `extraction/rs.py:_resolve` (T-RUST-04Q): en proyectos Rust el
+        // código bajo `#[test]`/`#[cfg(test)]` es puerta de entrada aunque
+        // el archivo no esté en `dirs` — la misma razón `root_module`.
+        if reason.is_none() && cfg.language == "rust" && decs.iter().any(|d| d == "test") {
             reason = Some("root_module".to_string());
         }
         if let (Some(reason), Some(sid)) = (reason, index.get(name)) {
@@ -752,5 +775,76 @@ mod tests {
         );
         assert!(g.product_roots.contains("cli.py:1:main"));
         assert_eq!(g.reasons.get("surface"), Some(&1));
+    }
+
+    #[test]
+    fn archivo_raiz_sin_atributos_siembra_y_marca_producto() {
+        // T-RUST-07E: el extractor Rust solo emite entradas de decoradores
+        // no vacías; un `main.rs` declarado como ARCHIVO en `dirs` y en
+        // `product_dirs` no siembra nada si la resolución no rellena las
+        // entradas vacías por símbolo (espejo de `extraction/rs.py`).
+        let fmain = facts(
+            &[
+                ("main", "function", 1, 5),
+                ("local_helper", "function", 7, 9),
+            ],
+            &[],
+        );
+        let flib = facts(&[("helper", "function", 1, 3)], &[]);
+        let mut map = BTreeMap::new();
+        map.insert("crates/binapp/src/main.rs".to_string(), fmain);
+        map.insert("crates/libx/src/lib.rs".to_string(), flib);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root_dirs = vec!["crates/binapp/src/main.rs".to_string()];
+        cfg.product_dirs = vec!["crates/binapp/src/main.rs".to_string()];
+        let g = build(&map, &cfg);
+        assert_eq!(
+            g.roots.iter().cloned().collect::<Vec<_>>(),
+            vec![
+                "crates/binapp/src/main.rs:1:main".to_string(),
+                "crates/binapp/src/main.rs:7:local_helper".to_string()
+            ],
+            "todo símbolo del archivo raíz es raíz root_module, haya atributos o no"
+        );
+        assert_eq!(
+            g.product_roots, g.roots,
+            "el archivo también es product_dirs"
+        );
+        assert_eq!(g.reasons.get("root_module"), Some(&2));
+        assert!(
+            g.levels()["ALIVE_PRODUCT"].contains("crates/binapp/src/main.rs:1:main"),
+            "el producto se ve en los niveles"
+        );
+    }
+
+    #[test]
+    fn codigo_test_solo_es_raiz_en_proyectos_rust() {
+        // T-RUST-04Q/T-RUST-07E: `#[test]`/`#[cfg(test)]` siembra
+        // `root_module` fuera de `dirs` SOLO en la fila Rust
+        // (`extraction/rs.py:_resolve`); en Python un decorador `test`
+        // no es raíz (`extraction/core.py:_resolve` no tiene esa regla).
+        let mut f = facts(&[("proves", "function", 1, 3)], &[]);
+        f.decorators = vec![mcview_facts::DecoratorEntry {
+            line: 1,
+            name: "proves".to_string(),
+            decorators: vec!["test".to_string()],
+        }];
+        let mut map = BTreeMap::new();
+        map.insert("crates/libx/src/lib.rs".to_string(), f);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        let g = build(&map, &cfg);
+        assert!(
+            g.roots.contains("crates/libx/src/lib.rs:1:proves"),
+            "en Rust, el código test es puerta de entrada"
+        );
+        assert!(
+            !g.product_roots.contains("crates/libx/src/lib.rs:1:proves"),
+            "pero no producto: está fuera de product_dirs"
+        );
+        cfg.language = "python".to_string();
+        let g = build(&map, &cfg);
+        assert!(g.roots.is_empty(), "en Python la regla test no existe");
     }
 }

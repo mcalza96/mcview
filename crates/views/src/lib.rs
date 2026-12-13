@@ -2,9 +2,10 @@
 //!
 //! The input is the JSON shape `selfcheck/oracle_dump.py` writes
 //! (`crates/facts/tests/golden/graph.json`, T-RUST-01): this crate consumes
-//! that export and never the Python tree, and it does not depend on the
-//! graph-building crate. First view here is the heatmap (`heatmap`), whose
-//! PageRank ranking feeds the later views.
+//! that export and never the Python tree. The one exception is `flow`,
+//! which consumes the graph crate's `paths` helpers by their API instead
+//! of copying them (T-RUST-05C, M-2). First view here is the heatmap
+//! (`heatmap`), whose PageRank ranking feeds the later views.
 //!
 //! Determinism: every map that crosses the border is a `BTreeMap` and every
 //! accumulation follows the order the export already carries (symbols and
@@ -20,6 +21,7 @@ pub mod consumption;
 pub mod diff;
 pub mod duplicates;
 pub mod figure;
+pub mod flow;
 pub mod graph;
 pub mod heatmap;
 pub mod journey;
@@ -52,6 +54,14 @@ pub use duplicates::{
     Type12Group, Type3Pair, N_GRAMA,
 };
 pub use figure::{escape as figure_escape, node_title, open_svg, TITLE_MAX};
+// `flow::trace`/`flow::mermaid` quedan accesibles por módulo:
+// `sequence::trace`/`sequence::mermaid` ya ocupan esos nombres en la raíz.
+pub use flow::{
+    branchings, common_steps, for_sequence, gates, internal_parts, mermaid_sequence,
+    neighbors_by_module, targets, Branching, CommonStep, FlowCrossing, FlowCrossings, FlowGate,
+    FlowGuard, FlowOutcome, FlowResult, FlowTarget, InternalPart, NeighborModule, PATH_CAP,
+    STEP_THRESHOLD,
+};
 pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,

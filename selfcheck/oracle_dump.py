@@ -13,7 +13,7 @@ escribe la misma jerarquía bajo DIR (el gate regenera a tempdirs y
 compara byte a byte contra lo versionado y entre corridas).
 
 Módulos (`selfcheck/oracle/`, uno por vista/golden): facts (facts.json +
-graph.json + par TS), graph (ast.json), heatmap, sequence, orient
+graph.json + par TS), graph (ast.json), heatmap, sequence, flow, orient
 (orient.json + consumption_fixture.json), atlas (statuses + atlas +
 blueprint), diff (duplicates + snapshots), render, seams (repo +
 synthetic), numeric (numeric.json + git_log.txt), walkthrough
@@ -44,6 +44,7 @@ import oracle_atlas  # noqa: E402
 import oracle_diff  # noqa: E402
 import oracle_facts  # noqa: E402
 import oracle_graph  # noqa: E402
+import oracle_flow  # noqa: E402
 import oracle_graph_helpers  # noqa: E402
 import oracle_heatmap  # noqa: E402
 import oracle_numeric  # noqa: E402
@@ -56,7 +57,7 @@ import oracle_walkthrough  # noqa: E402
 # Orden de generación: facts/graph primero (los demás leen el graph.json
 # recién generado del mismo dest, nunca el versionado viejo).
 MODULES = (oracle_facts, oracle_graph_helpers, oracle_graph, oracle_heatmap, oracle_sequence,
-           oracle_orient, oracle_atlas, oracle_diff, oracle_render,
+           oracle_flow, oracle_orient, oracle_atlas, oracle_diff, oracle_render,
            oracle_seams, oracle_numeric, oracle_walkthrough)
 
 

@@ -196,8 +196,8 @@ fn statuses_fixture_covers_every_symbol() {
         BTreeMap::from([
             ("ALIVE_BY_NESTING".to_owned(), 35),
             ("ALIVE_NOT_PRODUCT".to_owned(), 2),
-            ("ALIVE_PRODUCT".to_owned(), 189),
-            ("ALIVE_PRODUCT_WEAK".to_owned(), 155),
+            ("ALIVE_PRODUCT".to_owned(), 192),
+            ("ALIVE_PRODUCT_WEAK".to_owned(), 154),
             ("DEAD_CANDIDATE".to_owned(), 1),
         ]),
         "every census level is exercised by the fixture"

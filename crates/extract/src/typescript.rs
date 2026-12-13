@@ -217,6 +217,8 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
             kind: kind.to_owned(),
             line,
             end,
+            // T-RUST-04Q: only the Rust row resolves modules.
+            module: String::new(),
         });
     }
     // `TSProject` sorts each file's symbols tightest-first (stable) before
@@ -260,6 +262,8 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
             name: text(node, src).to_owned(),
             fuerza,
             lexico,
+            // T-RUST-04Q: only the Rust row resolves paths.
+            path: String::new(),
         });
     };
     for &n in &nodes {

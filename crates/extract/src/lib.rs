@@ -31,7 +31,7 @@ pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use python_extract::extract_python;
-pub use rust_extract::extract_rust;
+pub use rust_extract::{extract_rust, extract_rust_for_path};
 pub use typescript::extract_typescript;
 
 /// One language entry in the registry table. Extensions carry their dot
@@ -108,9 +108,14 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
 }
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
-/// path or the extractor produced no facts.
+/// path or the extractor produced no facts. Same Rust special-case as
+/// [`extract_file`]: the path travels into the extractor.
 pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
-    entry_for_path(path).and_then(|e| (e.extract)(src))
+    let entry = entry_for_path(path)?;
+    if entry.id == "rust" {
+        return extract_rust_for_path(path, src);
+    }
+    (entry.extract)(src)
 }
 
 /// Extract `src` by language id; `None` when no row has that id or the
@@ -123,8 +128,17 @@ pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
 ///
 /// `None` when the extension is not registered; `Some(facts)` otherwise,
 /// with empty facts for a Python file that does not parse.
+///
+/// The Rust row resolves module paths against `path` (T-RUST-04Q:
+/// `super::`/`self::`/`crate::`, the file's `use` map and child modules),
+/// so it goes through the path-aware entry; every other row is
+/// path-agnostic and keeps its old call.
 pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
     let lang = language_for_path(path)?;
+    if lang.id == "rust" {
+        let rel = path.to_string_lossy().replace('\\', "/");
+        return extract_rust_for_path(&rel, src);
+    }
     (lang.extract)(src)
 }
 

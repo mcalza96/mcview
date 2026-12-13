@@ -131,6 +131,10 @@ fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                         "name".to_owned(),
                         serde_json::Value::String(r.name.clone()),
                     );
+                    e.insert(
+                        "path".to_owned(),
+                        serde_json::Value::String(r.path.clone()),
+                    );
                     serde_json::Value::Object(e)
                 })
                 .collect(),
@@ -149,6 +153,10 @@ fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                         serde_json::Value::String(s.kind.clone()),
                     );
                     e.insert("line".to_owned(), serde_json::json!(s.line));
+                    e.insert(
+                        "module".to_owned(),
+                        serde_json::Value::String(s.module.clone()),
+                    );
                     e.insert(
                         "name".to_owned(),
                         serde_json::Value::String(s.name.clone()),

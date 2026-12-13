@@ -304,6 +304,8 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 kind: "function".to_owned(),
                 line: n.line.unwrap_or(0),
                 end: n.end.unwrap_or_else(|| n.line.unwrap_or(0)),
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             });
         } else if let Some(name) = is_class(n) {
             symbols.push(SymbolFact {
@@ -311,6 +313,8 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 kind: "class".to_owned(),
                 line: n.line.unwrap_or(0),
                 end: n.end.unwrap_or_else(|| n.line.unwrap_or(0)),
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
             });
         }
     }
@@ -357,6 +361,8 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name: last_component(name),
                     fuerza: 1.0,
                     lexico: true,
+                    // T-RUST-04Q: only the Rust row resolves paths.
+                    path: String::new(),
                 });
             }
             continue;
@@ -377,6 +383,8 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name,
                     fuerza,
                     lexico,
+                    // T-RUST-04Q: only the Rust row resolves paths.
+                    path: String::new(),
                 });
             }
         }

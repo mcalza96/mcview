@@ -751,12 +751,6 @@ pub fn skeleton_of(body: &[PyNode]) -> Option<String> {
     fingerprint(body)
 }
 
-pub struct BlockHit {
-    pub start: u32,
-    pub label: &'static str,
-    pub skeleton: String,
-}
-
 fn push_block<'a>(
     out: &mut Vec<(u32, &'static str, String)>,
     stack: &mut Vec<&'a PyNode>,

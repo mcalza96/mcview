@@ -745,14 +745,6 @@ pub fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
     newest
 }
 
-/// El sello de un workspace: el máximo `newest_mtime` sobre las raíces
-/// de sus configs cargadas (el `stamp` de `CACHE.weave` en Python).
-pub fn stamp_for(cfgs: &BTreeMap<String, Config>) -> f64 {
-    cfgs.values()
-        .map(|c| newest_mtime(&c.root, &c.ignored_dirs))
-        .fold(0.0, f64::max)
-}
-
 /// La caché del servidor (`mcp_server.CACHE.weave`): un weave por raíz
 /// de workspace, reutilizado mientras el sello no cambie.
 #[derive(Default)]
@@ -767,7 +759,8 @@ impl WeaveCache {
 
     /// Devuelve el weave cacheado para `ws_root` si el sello calza;
     /// si no, corre `build` una vez y lo guarda. El sello lo calcula
-    /// el llamador con [`stamp_for`], que es donde viven los archivos.
+    /// el llamador (p. ej. con [`newest_mtime`] sobre las raíces de
+    /// sus configs), que es donde viven los archivos.
     pub fn weave<F: FnOnce() -> Weave>(&mut self, ws_root: &str, stamp: f64, build: F) -> &Weave {
         match self.entries.get(ws_root) {
             Some((hit_stamp, _)) if *hit_stamp == stamp => {}

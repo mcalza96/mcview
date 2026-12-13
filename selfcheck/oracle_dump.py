@@ -18,7 +18,9 @@ graph.json + par TS), graph (ast.json), heatmap, sequence, flow, orient
 blueprint), diff (duplicates + snapshots), render, seams (repo +
 synthetic), numeric (numeric.json + git_log.txt), weave (weave.json:
 `graph/weave.py` + `graph/runtime.py` sobre workspace sintético), walkthrough
-(walkthrough.json; las fixtures TOML son entradas, no goldens).
+(walkthrough.json; las fixtures TOML son entradas, no goldens),
+composed (composed/fixture.json: `views/decisions.py` +
+`views/workshop.py` sobre el tejido de un workspace sintético).
 
 Determinismo: orden canónico en cada módulo, byte-estable entre corridas
 y semillas `PYTHONHASHSEED`. Sin rutas absolutas versionadas: el gate lo
@@ -55,6 +57,7 @@ import oracle_render  # noqa: E402
 import oracle_seams  # noqa: E402
 import oracle_sequence  # noqa: E402
 import oracle_services_route_locks  # noqa: E402
+import oracle_composed  # noqa: E402
 import oracle_weave  # noqa: E402
 import oracle_walkthrough  # noqa: E402
 
@@ -63,7 +66,7 @@ import oracle_walkthrough  # noqa: E402
 MODULES = (oracle_facts, oracle_graph_helpers, oracle_graph, oracle_heatmap, oracle_sequence,
            oracle_flow, oracle_orient, oracle_atlas, oracle_diff, oracle_render,
            oracle_seams, oracle_numeric, oracle_page, oracle_walkthrough,
-           oracle_services_route_locks, oracle_weave)
+           oracle_services_route_locks, oracle_composed, oracle_weave)
 
 
 def generate_all(dest: str | None = None) -> dict[str, bytes]:

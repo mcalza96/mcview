@@ -15,6 +15,7 @@
 pub mod atlas;
 pub mod blueprint;
 pub mod canvas;
+pub mod decisions;
 pub mod communities;
 pub mod config;
 pub mod consumption;
@@ -36,6 +37,7 @@ pub mod sequence;
 pub mod tokens;
 pub mod views;
 pub mod walkthrough;
+pub mod workshop;
 
 pub use atlas::{
     build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
@@ -47,6 +49,11 @@ pub use blueprint::{
     BlueprintEdge, BlueprintNode, Door, CAVEATS,
 };
 pub use canvas::{colores_js, nombres_canvas, page as canvas_page, tonos_js};
+pub use decisions::{
+    build as decisions_build, report as decisions_report, DecisionBranch, DecisionEdge,
+    DecisionEntry, DecisionFork, DecisionForkOption, DecisionLevel, DecisionLevels, DecisionNode,
+    DecisionsModel, DecisionsOutcome, WeaveInput, MINIMO_ROTULO as DECISIONS_MINIMO_ROTULO,
+};
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
@@ -106,6 +113,10 @@ pub use sequence::{
 };
 pub use tokens::{css_vars, DARK, LIGHT, STATUS, TONES};
 pub use views::CsrMatrix;
+pub use workshop::{
+    combine as workshop_combine, SharedResource, WorkshopLevels, WorkshopModel, WorkshopProject,
+    CALL_KINDS as WORKSHOP_CALL_KINDS,
+};
 pub use walkthrough::{
     draw as walkthrough_draw, find_converter as walkthrough_converter,
     load as walkthrough_load, to_png as walkthrough_to_png,

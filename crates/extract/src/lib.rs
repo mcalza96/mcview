@@ -24,13 +24,16 @@
 use std::path::Path;
 
 pub mod builtins;
+pub mod cache;
 pub mod py_ast;
+pub mod serialize;
 pub mod py_skeleton;
 pub mod python_extract;
 pub mod rust_extract;
 pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
+pub use serialize::facts_json;
 pub use python_extract::extract_python;
 pub use rust_extract::{extract_rust, extract_rust_for_path};
 pub use typescript::extract_typescript;

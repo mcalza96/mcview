@@ -14,7 +14,7 @@
 //! Speed (T-RUST-10A): extraction runs in parallel per file (rayon rules
 //! the pool; `RAYON_NUM_THREADS=1` is the serial oracle) and per-file
 //! facts are cached on disk under `<root>/.mcview/cache` keyed by
-//! content hash + extractor version (`mod cache`). The output is
+//! content hash + extractor version (`mcview_extract::cache`). The output is
 //! assembled in sorted relpath order from per-file pretty JSON, so it is
 //! byte-identical to the serial uncached run — the bench
 //! (`selfcheck/bench_rust.py`) and `tests/cache_parity.rs` lock that.
@@ -22,9 +22,8 @@
 //!
 //! puente desechable (D-14); se retira en el corte a Rust.
 
-mod cache;
-
-use mcview_extract::extract_for_path;
+use mcview_extract::cache;
+use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::Config;
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -42,191 +41,6 @@ fn rel_of(root: &Path, path: &Path) -> Option<String> {
         .map(|r| r.to_string_lossy().replace('\\', "/"))
 }
 
-/// One file's facts in the contract's JSON shape, keys inserted in sorted
-/// order so the output does not depend on the map's backing type.
-fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
-    let mut o = serde_json::Map::new();
-    o.insert(
-        "alias".to_owned(),
-        serde_json::Value::Object(
-            f.alias
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        k.clone(),
-                        serde_json::Value::String(v.clone()),
-                    )
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "blocks".to_owned(),
-        serde_json::Value::Array(
-            f.blocks
-                .iter()
-                .map(|b| {
-                    let mut e = serde_json::Map::new();
-                    e.insert("label".to_owned(), serde_json::Value::String(b.label.clone()));
-                    e.insert("line".to_owned(), serde_json::json!(b.line));
-                    e.insert(
-                        "name".to_owned(),
-                        serde_json::Value::String(b.name.clone()),
-                    );
-                    e.insert(
-                        "skeleton".to_owned(),
-                        serde_json::Value::String(b.skeleton.clone()),
-                    );
-                    e.insert("start".to_owned(), serde_json::json!(b.start));
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "branches".to_owned(),
-        serde_json::Value::Array(
-            f.branches
-                .iter()
-                .map(|b| {
-                    let mut e = serde_json::Map::new();
-                    e.insert("line".to_owned(), serde_json::json!(b.line));
-                    e.insert(
-                        "mark".to_owned(),
-                        serde_json::Value::String(b.mark.clone()),
-                    );
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "decorators".to_owned(),
-        serde_json::Value::Array(
-            f.decorators
-                .iter()
-                .map(|d| {
-                    let mut e = serde_json::Map::new();
-                    e.insert(
-                        "decorators".to_owned(),
-                        serde_json::Value::Array(
-                            d.decorators
-                                .iter()
-                                .map(|s| serde_json::Value::String(s.clone()))
-                                .collect(),
-                        ),
-                    );
-                    e.insert("line".to_owned(), serde_json::json!(d.line));
-                    e.insert(
-                        "name".to_owned(),
-                        serde_json::Value::String(d.name.clone()),
-                    );
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "locales".to_owned(),
-        serde_json::Value::Array(
-            f.locales
-                .iter()
-                .map(|l| {
-                    let mut e = serde_json::Map::new();
-                    e.insert("line".to_owned(), serde_json::json!(l.line));
-                    e.insert(
-                        "name".to_owned(),
-                        serde_json::Value::String(l.name.clone()),
-                    );
-                    e.insert(
-                        "names".to_owned(),
-                        serde_json::Value::Array(
-                            l.names
-                                .iter()
-                                .map(|s| serde_json::Value::String(s.clone()))
-                                .collect(),
-                        ),
-                    );
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "ref_sites".to_owned(),
-        serde_json::Value::Array(
-            f.ref_sites
-                .iter()
-                .map(|r| {
-                    let mut e = serde_json::Map::new();
-                    e.insert("fuerza".to_owned(), serde_json::json!(r.fuerza));
-                    e.insert("lexico".to_owned(), serde_json::json!(r.lexico));
-                    e.insert("line".to_owned(), serde_json::json!(r.line));
-                    e.insert(
-                        "name".to_owned(),
-                        serde_json::Value::String(r.name.clone()),
-                    );
-                    e.insert(
-                        "path".to_owned(),
-                        serde_json::Value::String(r.path.clone()),
-                    );
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "skeletons".to_owned(),
-        serde_json::Value::Array(
-            f.skeletons
-                .iter()
-                .map(|s| {
-                    let mut e = serde_json::Map::new();
-                    e.insert("line".to_owned(), serde_json::json!(s.line));
-                    e.insert(
-                        "name".to_owned(),
-                        serde_json::Value::String(s.name.clone()),
-                    );
-                    e.insert(
-                        "skeleton".to_owned(),
-                        match &s.skeleton {
-                            Some(x) => serde_json::Value::String(x.clone()),
-                            None => serde_json::Value::Null,
-                        },
-                    );
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    o.insert(
-        "symbols".to_owned(),
-        serde_json::Value::Array(
-            f.symbols
-                .iter()
-                .map(|s| {
-                    let mut e = serde_json::Map::new();
-                    e.insert("end".to_owned(), serde_json::json!(s.end));
-                    e.insert(
-                        "kind".to_owned(),
-                        serde_json::Value::String(s.kind.clone()),
-                    );
-                    e.insert("line".to_owned(), serde_json::json!(s.line));
-                    e.insert(
-                        "module".to_owned(),
-                        serde_json::Value::String(s.module.clone()),
-                    );
-                    e.insert(
-                        "name".to_owned(),
-                        serde_json::Value::String(s.name.clone()),
-                    );
-                    serde_json::Value::Object(e)
-                })
-                .collect(),
-        ),
-    );
-    serde_json::Value::Object(o)
-}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

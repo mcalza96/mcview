@@ -156,11 +156,9 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 name = "mcview-cli"
 version = "0.1.0"
 dependencies = [
- "mcview-extract",
  "mcview-facts",
- "mcview-graph",
+ "mcview-index",
  "mcview-views",
- "regex",
  "serde_json",
  "toml",
 ]
@@ -196,6 +194,22 @@ dependencies = [
  "mcview-facts",
  "serde",
  "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "mcview-index"
+version = "0.1.0"
+dependencies = [
+ "mcview-extract",
+ "mcview-facts",
+ "mcview-graph",
+ "mcview-views",
+ "rayon",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
  "toml",
 ]
 

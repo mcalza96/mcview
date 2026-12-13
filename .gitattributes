@@ -1,0 +1,3 @@
+*.py.txt linguist-vendored
+crates/*/tests/golden/** linguist-vendored
+crates/facts/tests/ts_fixture/** linguist-vendored

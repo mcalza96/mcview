@@ -58,8 +58,8 @@ struct Facts {
     alias: BTreeMap<String, String>,
     /// `(line, mark)` con mark `"cond#branch"` etc.
     branches: Vec<(i64, String)>,
-    /// `(line, name, fuerza, lexico)` en orden de walk.
-    ref_sites: Vec<(i64, String, f64, bool)>,
+    /// `(line, name, fuerza, lexico, path)` en orden de walk.
+    ref_sites: Vec<(i64, String, f64, bool, String)>,
     /// `((line, name), [decorator names])` para cada def/class.
     decorators: Vec<((i64, String), Vec<String>)>,
 }
@@ -91,7 +91,15 @@ impl From<&mcview_facts::FileFacts> for Facts {
             ref_sites: f
                 .ref_sites
                 .iter()
-                .map(|r| (r.line as i64, r.name.clone(), r.fuerza, r.lexico))
+                .map(|r| {
+                    (
+                        r.line as i64,
+                        r.name.clone(),
+                        r.fuerza,
+                        r.lexico,
+                        r.path.clone(),
+                    )
+                })
                 .collect(),
             decorators: f
                 .decorators
@@ -363,15 +371,44 @@ fn resolve(
                 .entry(reason.clone())
                 .or_default()
                 .insert(sid.clone());
-            if reason != "root_module" || cfg.is_product_dir(rel) {
+            // `test` se comporta como `root_module` para el producto
+            // (T-RUST-04Q4): paridad con el puente `rs.py`, que mapeaba el
+            // marcador de test a `root_module` —producto solo en dirs de
+            // producto—. Las demás razones sí productizan siempre.
+            if (reason != "root_module" && reason != "test") || cfg.is_product_dir(rel) {
                 g.product_roots.insert(sid);
             }
         }
     }
 
     let alias = alias_by_file.get(rel);
-    for (line, name, fuerza, lexico) in &facts.ref_sites {
-        refer(g, rel, *line, name, *fuerza, *lexico, alias);
+    for (line, name, fuerza, lexico, path) in &facts.ref_sites {
+        refer(g, rel, *line, name, *fuerza, *lexico, path, alias);
+    }
+}
+
+/// Ruta calificada por trait o por tipo (`Ejecutor::titular`,
+/// `relay_avisos::compromiso::Ejecutor::titular`, `Efectos::fabrica`): el
+/// penúltimo segmento es el nombre del trait/tipo —en mayúscula— y el último
+/// el método. Es evidencia de despacho: un local homónimo ligado por el
+/// llamante (`let titular = ejecutor.titular(..)`) no la sombrea, porque lo
+/// escrito no es una lectura del local sino una llamada a través del trait
+/// (T-RUST-04Q4). Las rutas resueltas por módulo (penúltimo en minúscula) y
+/// las peladas no califican: a esas sí las recorta el local, como siempre.
+fn despacho_calificado(path: &str, name: &str) -> bool {
+    if path.is_empty() || path == name {
+        return false;
+    }
+    let mut segs = path.rsplit("::");
+    match (segs.next(), segs.next()) {
+        (Some(last), Some(prev)) => {
+            last == name
+                && prev
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_uppercase())
+        }
+        _ => false,
     }
 }
 
@@ -382,6 +419,7 @@ fn refer(
     name: &str,
     fuerza: f64,
     lexico: bool,
+    path: &str,
     alias: Option<&BTreeMap<String, String>>,
 ) {
     let mut targets: Option<&Vec<String>> = g.by_name.get(name);
@@ -397,7 +435,9 @@ fn refer(
 
     let source = g.owner(rel, line);
     if let Some(src) = &source {
-        if lexico {
+        // El recorte por local es para lecturas simples: una ruta calificada
+        // por trait/tipo es despacho, no la lectura del local (arriba).
+        if lexico && !despacho_calificado(path, name) {
             if let Some(bound) = g.locales.get(src) {
                 if bound.contains(name) {
                     return;

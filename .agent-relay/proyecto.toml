@@ -1,11 +1,11 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
-# Gate estricto de 12 (D-5 + D-8 + D-10, OK del dueño vía PO): selfcheck/run_gate.py
-# corre todos los selfcheck/check_*.py excepto check_external_index.py —fuera por
-# decisión del dueño (D-8): es opcional y local, y codegraph nunca es dependencia del
-# gate— más selfcheck/backtest.py con N=2 y `cargo test --workspace`. Cualquier
-# exit ≠ 0, incluido 2, es fallo (sale 1); el JUnit se escribe siempre, también en rojo.
-gate = "python3 -B selfcheck/run_gate.py"
+# Gate estricto de 12 (D-5 + D-8 + D-10, OK del dueño vía PO): el crate `xtask`
+# corre `cargo test --workspace`, los tres selfchecks portados a Rust
+# (check_dead_names, check_portability y check_python_ratchet) y la regla
+# no-crate-generators. Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
+# el JUnit se escribe siempre, también en rojo.
+gate = "cargo run --quiet -p xtask -- ."
 junit = ".gate/junit.xml"
 skill_min = "0.10.0"
 # Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.

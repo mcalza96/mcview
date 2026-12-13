@@ -136,6 +136,20 @@ pub fn verify(
     kind: Kind,
     guarantee: &BTreeSet<String>,
 ) -> Verdict {
+    verify_edges(&graph.strong_edges, &graph.edges, src, dst, kind, guarantee)
+}
+
+/// The same verdict over explicit edge maps (T-RUST-07C: the locks view
+/// works over the exported views graph, which carries both maps as
+/// sorted lists; `verify` delegates here so there is one verdict logic).
+pub fn verify_edges(
+    strong: &BTreeMap<String, BTreeSet<String>>,
+    full: &BTreeMap<String, BTreeSet<String>>,
+    src: &BTreeSet<String>,
+    dst: &BTreeSet<String>,
+    kind: Kind,
+    guarantee: &BTreeSet<String>,
+) -> Verdict {
     if dst.is_empty() {
         return Verdict {
             verdict: EMPTY.to_string(),
@@ -168,7 +182,7 @@ pub fn verify(
             ),
         };
     }
-    if let Some(path) = evaluate(&graph.strong_edges, src, dst, kind, guarantee) {
+    if let Some(path) = evaluate(strong, src, dst, kind, guarantee) {
         return Verdict {
             verdict: BROKEN.to_string(),
             path: Some(path),
@@ -176,7 +190,7 @@ pub fn verify(
             why: None,
         };
     }
-    if let Some(path) = evaluate(&graph.edges, src, dst, kind, guarantee) {
+    if let Some(path) = evaluate(full, src, dst, kind, guarantee) {
         return Verdict {
             verdict: SUSPECT.to_string(),
             path: Some(path),

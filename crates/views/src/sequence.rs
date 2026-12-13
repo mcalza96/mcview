@@ -559,7 +559,7 @@ pub fn trace_with(
     entry: &str,
     options: &TraceOptions,
 ) -> TraceOutcome {
-    let (depth, top, dst, obs) = (options.depth, options.top, options.dst, options.obs);
+    let dst = options.dst;
     let ids = match resolve(graph, cfg, entry) {
         Ok(ids) => ids,
         Err(e) => return TraceOutcome::Error(e),
@@ -571,11 +571,39 @@ pub fn trace_with(
             Err(e) => return TraceOutcome::Error(e),
         },
     };
+    trace_core(graph, rank, entry, &ids, inside, options)
+}
+
+/// `trace_with` with the entry (and the route's inside set) already
+/// resolved by the caller (T-RUST-07C: over the weave, resolution is
+/// `weave.resolve`'s project dispatch, which this crate's resolver
+/// cannot reproduce from the prefixed ids alone). `options.dst`
+/// carries the destination label for the result, as in Python.
+pub fn trace_with_resolved(
+    graph: &Graph,
+    rank: &BTreeMap<String, f64>,
+    entry: &str,
+    ids: &BTreeSet<String>,
+    inside: Option<BTreeSet<String>>,
+    options: &TraceOptions,
+) -> TraceOutcome {
+    trace_core(graph, rank, entry, ids, inside, options)
+}
+
+fn trace_core(
+    graph: &Graph,
+    rank: &BTreeMap<String, f64>,
+    entry: &str,
+    ids: &BTreeSet<String>,
+    inside: Option<BTreeSet<String>>,
+    options: &TraceOptions,
+) -> TraceOutcome {
+    let (depth, top, dst, obs) = (options.depth, options.top, options.dst, options.obs);
     // The entry is ONE symbol: the heaviest candidate. Python takes max
     // over a set (hash-ordered on ties); here the smallest id wins a tie.
     let mut sid: Option<String> = None;
     let mut best = 0.0f64;
-    for id in &ids {
+    for id in ids.iter() {
         let r = rank.get(id).copied().unwrap_or(0.0);
         if sid.is_none() || r > best {
             sid = Some(id.clone());
@@ -743,6 +771,32 @@ pub fn reach_all(
         Ok(ids) => ids,
         Err(e) => return ReachOutcome::Error(e),
     };
+    reach_all_core(graph, cfg, entry, &ids, obs, narrated)
+}
+
+/// `reach_all` with the entry already resolved by the caller
+/// (T-RUST-07C: the weave's prefixed entries; `cfg` is the composed
+/// weave config, for the lane names).
+pub fn reach_all_resolved(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    entry: &str,
+    ids: &BTreeSet<String>,
+    obs: Option<&BTreeSet<String>>,
+    narrated: Option<&BTreeSet<String>>,
+) -> ReachOutcome {
+    reach_all_core(graph, cfg, entry, ids, obs, narrated)
+}
+
+fn reach_all_core(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    entry: &str,
+    ids: &BTreeSet<String>,
+    obs: Option<&BTreeSet<String>>,
+    narrated: Option<&BTreeSet<String>>,
+) -> ReachOutcome {
+    let ids = ids.clone();
 
     let closure = |edges: &BTreeMap<String, Vec<String>>| -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = ids.clone();

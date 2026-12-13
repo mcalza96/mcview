@@ -348,6 +348,14 @@ pub fn page(model: &AtlasModel) -> String {
     let datos = serde_json::to_string(model)
         .expect("atlas model serializes")
         .replace("</", "<\\/");
+    page_datos(&model.project, &datos)
+}
+
+/// The same page over an already-serialized model (T-RUST-07C: the
+/// decisions and workshop models are not `AtlasModel`s — Python's
+/// `canvas.page` takes the model dict as-is).
+pub fn page_datos(project: &str, datos_json: &str) -> String {
+    let datos = datos_json.replace("</", "<\\/");
     let mut nombres = BTreeMap::new();
     nombres.insert("ground".to_owned(), "bg".to_owned());
     nombres.insert("ink".to_owned(), "fg".to_owned());
@@ -355,7 +363,7 @@ pub fn page(model: &AtlasModel) -> String {
     nombres.insert("rule".to_owned(), "borde".to_owned());
     PAGINA
         .replace("__TOKENS__", &tokens::css_vars(Some(&nombres), "data-tema"))
-        .replace("__TITLE__", &figure::escape(&model.project))
+        .replace("__TITLE__", &figure::escape(project))
         .replace("__COLORES__", &py_map(&STATUS))
         .replace("__TONOS__", &py_list(&TONES))
         .replace("__WARN__", &warn("warn"))

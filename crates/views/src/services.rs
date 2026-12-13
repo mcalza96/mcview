@@ -17,6 +17,17 @@ pub fn reach(
     graph: &Graph,
     services: &[(String, String)],
 ) -> Vec<(String, BTreeSet<String>)> {
+    reach_with(graph, services, true)
+}
+
+/// `reach` with the graph choice explicit (T-RUST-07C): `--services`
+/// prints the strong-graph reach plus the conservative bound over the
+/// complete graph, exactly as Python's `reach(project, strong=False)`.
+pub fn reach_with(
+    graph: &Graph,
+    services: &[(String, String)],
+    strong: bool,
+) -> Vec<(String, BTreeSet<String>)> {
     if services.is_empty() {
         return Vec::new();
     }
@@ -25,8 +36,9 @@ pub fn reach(
     let close = |seed: &BTreeSet<String>| -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = seed.clone();
         let mut stack: Vec<String> = seed.iter().cloned().collect();
+        let edges = if strong { &graph.strong_edges } else { &graph.edges };
         while let Some(cur) = stack.pop() {
-            if let Some(ds) = graph.strong_edges.get(&cur) {
+            if let Some(ds) = edges.get(&cur) {
                 for d in ds {
                     if seen.insert(d.clone()) {
                         stack.push(d.clone());

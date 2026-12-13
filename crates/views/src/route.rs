@@ -244,3 +244,155 @@ pub fn report(graph: &Graph, outcome: &RouteOutcome) -> String {
     }
     f.join("\n") + "\n"
 }
+
+/// `route.trace` over a workspace weave (T-RUST-03E port carried by
+/// T-RUST-07C): the same DAG as [`trace`], but resolution is the
+/// weave's own (`project▸target` dispatch) and the seams crossed are
+/// the weave's applied seams. The result is the same [`RouteOutcome`]
+/// `trace` returns — one route type, two ways of naming its ends.
+pub fn trace_weave(
+    weave: &mcview_graph::weave::Weave,
+    src: &str,
+    dst: &str,
+) -> RouteOutcome {
+    let (origin, e1) = weave.resolve(src);
+    if let Some(e) = e1 {
+        return RouteOutcome::Error(e);
+    }
+    let (sink, e2) = weave.resolve(dst);
+    if let Some(e) = e2 {
+        return RouteOutcome::Error(e);
+    }
+    let edges = &weave.graph.strong_edges;
+    let empty = BTreeSet::new();
+    if mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty).is_none() {
+        return RouteOutcome::Error(format!(
+            "there is no unambiguous path from «{src}» to «{dst}». \
+             If there has to be one, the junction is probably a seam that is \
+             not declared in the `.toml` of the project that uses it."
+        ));
+    }
+
+    let forward = reachable(&edges, &origin);
+    let backward = reachable(&invert(&edges), &sink);
+    let inside: BTreeSet<String> = forward.intersection(&backward).cloned().collect();
+
+    let mut chokes: Vec<String> = inside
+        .iter()
+        .filter(|s| !origin.contains(*s) && !sink.contains(*s))
+        .filter(|s| {
+            let without: BTreeSet<String> = std::iter::once((*s).clone()).collect();
+            mcview_graph::contracts::reaches(&edges, &origin, &sink, &without).is_none()
+        })
+        .cloned()
+        .collect();
+    let loc_of = |sid: &str| {
+        weave
+            .graph
+            .symbols
+            .get(sid)
+            .map(|s| s.loc())
+            .unwrap_or_else(|| sid.to_owned())
+    };
+    chokes.sort_by(|a, b| loc_of(a).cmp(&loc_of(b)).then_with(|| a.cmp(b)));
+
+    let seams: Vec<RouteSeam> = weave
+        .applied_seams
+        .iter()
+        .filter(|c| inside.contains(&c.from) && inside.contains(&c.to))
+        .map(|c| RouteSeam {
+            kind: c.kind.clone(),
+            literal: c.literal.clone(),
+            from: c.from.clone(),
+            to: c.to.clone(),
+        })
+        .collect();
+    let projects: Vec<String> = inside
+        .iter()
+        .map(|s| s.split(SEP).next().unwrap_or(s.as_str()).to_owned())
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+
+    RouteOutcome::Trace(RouteTrace {
+        src: src.to_owned(),
+        dst: dst.to_owned(),
+        symbols: inside.len(),
+        inside: inside.iter().cloned().collect(),
+        origin: origin.iter().cloned().collect(),
+        sink: sink.iter().cloned().collect(),
+        projects,
+        chokepoints: chokes,
+        seams,
+        shortest_path: mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty),
+    })
+}
+
+/// `route.report` for a [`trace_weave`] outcome: names and locs come
+/// from the weave's graph.
+pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) -> String {
+    let r = match outcome {
+        RouteOutcome::Error(e) => return format!("\n  {e}\n"),
+        RouteOutcome::Trace(r) => r,
+    };
+    let name_of = |sid: &str| {
+        weave
+            .graph
+            .symbols
+            .get(sid)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| sid.to_owned())
+    };
+    let loc_of = |sid: &str| {
+        weave
+            .graph
+            .symbols
+            .get(sid)
+            .map(|s| s.loc())
+            .unwrap_or_else(|| sid.to_owned())
+    };
+    let mut f: Vec<String> = vec![
+        format!("\n  ROUTE — {}  →  {}\n", r.src, r.dst),
+        format!(
+            "  {} symbols on some path · {} projects ({}) · {} seams crossed\n",
+            r.symbols,
+            r.projects.len(),
+            r.projects.join(", "),
+            r.seams.len()
+        ),
+    ];
+    if !r.chokepoints.is_empty() {
+        f.push(format!(
+            "  ── EVERYTHING GOES THROUGH HERE ── {} nodes: without them you do not get there ──",
+            r.chokepoints.len()
+        ));
+        for s in r.chokepoints.iter().take(12) {
+            f.push(format!("     {} {}", pad_right(&name_of(s), 34), loc_of(s)));
+        }
+    } else {
+        f.push(
+            "  ── no chokepoints: there is no single mandatory step, so today there is \
+             nowhere to put an interposition lock ──"
+                .to_owned(),
+        );
+    }
+    if !r.seams.is_empty() {
+        f.push("\n  ── CROSSES REPOSITORY ── through a string, not through a call ──".to_owned());
+        for c in r.seams.iter().take(8) {
+            f.push(format!(
+                "     {} {} {} → {}",
+                pad_right(&c.kind, 5),
+                pad_right(&c.literal, 40),
+                loc_of(&c.from),
+                loc_of(&c.to)
+            ));
+        }
+    }
+    f.push("\n  ── ONE CONCRETE PATH ── to verify by reading ──".to_owned());
+    if let Some(path) = &r.shortest_path {
+        for s in path.iter().take(14) {
+            f.push(format!("     {}", loc_of(s)));
+        }
+    }
+    f.join("\n") + "\n"
+}

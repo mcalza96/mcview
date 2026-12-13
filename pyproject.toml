@@ -3,16 +3,12 @@
 # The tool's promise is "copy the directory and write one .toml" — that is what the README
 # documents, what the five skills write in their command blocks, and what
 # `selfcheck/check_portability.py` verifies by copying `mcview/` into a temporary directory and
-# running the CLI as a subprocess. None of that changes here.
+# running the library entry in a subprocess. None of that changes here.
 #
-# What this file adds is a way to get it without cloning:
-#
-#     uvx --from git+https://github.com/mcalza96/mcview mcview --map
-#     pipx install git+https://github.com/mcalza96/mcview
-#
-# Both models coexist because the entrypoint does the same thing either way: `mcview.py`
-# inserts its own directory into `sys.path` and lets `_layers` mount the rest, so the flat
-# imports resolve whether the directory was copied or installed.
+# Retiro de Python (T-RUST-12B, D-17): este paquete ya no instala ninguna
+# herramienta. No hay `[project.scripts]` —ni `mcview` ni `mcview-extract`
+# Python instalables—; el CLI es el binario Rust (scripts/install.sh, 12A) y
+# estos `.py` quedan solo como biblioteca del oráculo hasta el corte (12C).
 #
 # NOT published to PyPI: the name `mcview` is taken there by an unrelated project (a 3D event
 # viewer for high-energy physics). Publishing would require a distribution name that differs
@@ -62,9 +58,6 @@ typescript = ["tree_sitter", "tree_sitter_typescript"]
 [project.urls]
 Homepage = "https://github.com/mcalza96/mcview"
 Issues = "https://github.com/mcalza96/mcview/issues"
-
-[project.scripts]
-mcview = "mcview.mcview:main"
 
 # THE REPOSITORY ROOT *IS* THE TOOL DIRECTORY — there is no `mcview/mcview/` nesting, because
 # the thing you copy into another project is this directory itself. So the package has to be

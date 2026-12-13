@@ -113,26 +113,26 @@ product_dirs = ["app/"]
 
 
 def _run(base: str, cwd: str, *args) -> tuple[int, str]:
-    """The script is invoked by ABSOLUTE path and what varies is the `cwd`.
+    """The library entry `mcview.main()` runs in a subprocess by ABSOLUTE tool path,
+    and what varies is the `cwd`.
 
     With a relative path, running from a subdirectory failed because the script could not be
     found — and the message read as "it did not discover the config", which is the opposite of
     what was happening.
 
-    And it is invoked DIRECTLY, without `sys.executable` in front, because that is how both
-    skills write it (`mcview/mcview.py --orient X`). With the interpreter in front, the lock
-    passed even with the `+x` bit off: the shebang was never exercised and EVERY documented
-    command failed with 126 without anything saying so.
+    Since T-RUST-12B `mcview.py` is oracle library only —no shebang, no `__main__`, no
+    `[project.scripts]` (D-17)—, so it is no longer invoked as an executable: the lock
+    imports `mcview` from the copied tree and calls `main()`, with the CLI args after the
+    tool path in `sys.argv`. Subprocess + foreign `cwd` still proves config discovery,
+    path resolution and isolation without inheriting this repository's `sys.path`.
     """
     entorno = dict(os.environ)
     entorno.pop("PYTHONPATH", None)     # no inheritance from this repository
-    try:
-        r = subprocess.run([os.path.join(base, "mcview", "mcview.py"), *args],
-                           cwd=cwd, capture_output=True, text=True, timeout=180, env=entorno)
-    except PermissionError:
-        return 126, ("mcview.py is not executable — it is missing the +x bit. The skills invoke "
-                     "it directly (`mcview/mcview.py …`), so ALL their commands fail. "
-                     "Arreglo: chmod +x mcview/mcview.py")
+    r = subprocess.run(
+        [sys.executable, "-B", "-c",
+         "import sys; sys.path.insert(0, sys.argv.pop(1)); import mcview; mcview.main()",
+         os.path.join(base, "mcview"), *args],
+        cwd=cwd, capture_output=True, text=True, timeout=180, env=entorno)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -253,9 +253,14 @@ def main() -> int:
         entorno = dict(os.environ)
         entorno.pop("PYTHONPATH", None)
         entorno.pop("MCVIEW_CONFIG", None)   # discovery, not the env override, is under test
-        r = subprocess.run([sys.executable, os.path.join(d, "mcview", "gate.py")],
-                           input=hook, capture_output=True, text=True, timeout=60,
-                           cwd=d, env=entorno)
+        # gate.py is library-only since T-RUST-12B (no `__main__`): same subprocess
+        # isolation, calling `gate.main()` imported from the copied tree.
+        r = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys; sys.path.insert(0, sys.argv.pop(1)); import gate; gate.main()",
+             os.path.join(d, "mcview")],
+            input=hook, capture_output=True, text=True, timeout=60,
+            cwd=d, env=entorno)
         aviso = ""
         try:
             aviso = json.loads(r.stdout)["hookSpecificOutput"].get("additionalContext", "")

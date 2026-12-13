@@ -1,5 +1,8 @@
-#!/usr/bin/env python3
 """Pre-write gate — warns if what is about to be written already exists.
+
+Biblioteca del oráculo (T-RUST-12B, D-17): ya no es un ejecutable —sin
+shebang ni ejecución como script—; no se invoca como hook. Queda importable `main()`
+para el oráculo y los checks, nada más.
 
 It hooks in as a `PreToolUse` hook over `Write`/`Edit`. Before the code reaches disk, it
 queries the cached index and tells the model where the similar thing already in the repo
@@ -111,7 +114,3 @@ def main():
         "additionalContext": warning[:9000],
     }}))
     sys.exit(0)
-
-
-if __name__ == "__main__":
-    main()

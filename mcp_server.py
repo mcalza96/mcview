@@ -1,7 +1,8 @@
-#!/usr/bin/env python3
 """MCP server — the same measurements, delivered as tools instead of as a manual.
 
-    mcview --mcp          # stdio, JSON-RPC 2.0
+Biblioteca del oráculo (T-RUST-12B, D-17): ya no es un ejecutable —sin
+shebang ni ejecución como script—; el servidor MCP de la herramienta es el binario
+Rust (`mcview --mcp`). Queda importable `serve()` para el oráculo y los checks.
 
 WHY THIS EXISTS, AND WHAT IT REPLACES
 --------------------------------------
@@ -784,7 +785,3 @@ def serve() -> int:
             _send({"jsonrpc": "2.0", "id": mid,
                    "error": {"code": -32601, "message": f"method not found: {method}"}})
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(serve())

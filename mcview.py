@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """mcview — a repository entropy census.
 
 It answers three questions about a project, with evidence and without guessing:
@@ -7,11 +6,10 @@ It answers three questions about a project, with evidence and without guessing:
     what code is duplicated?    → structural fingerprint of the AST
     what actually runs?         → runtime census (the probe, optional)
 
-Usage:
-    mcview/mcview.py                       # summary of the default project
-    mcview/mcview.py --config other/mcview.toml
-    mcview/mcview.py --json                # for consumption by an agent
-    mcview/mcview.py --status DEAD_CANDIDATE --limit 50
+Biblioteca del oráculo (T-RUST-12B, D-17): este módulo ya no es el CLI ni un
+ejecutable —sin shebang ni ejecución como script—; la herramienta es el binario Rust
+`mcview`. Quedan importables `main()` y las vistas para `selfcheck/oracle/`
+y los checks, nada más.
 
 Safety contract: `DEAD_CANDIDATE` **is not a deletion order**. It is a hypothesis
 with no static evidence of use. Confirming it requires runtime or manual
@@ -1015,7 +1013,3 @@ def main():
             print(f"            {p['b'].loc}")
 
     print(f"\n  Detail: --status <STATUS> [--limit N] [--json]\n")
-
-
-if __name__ == "__main__":
-    main()

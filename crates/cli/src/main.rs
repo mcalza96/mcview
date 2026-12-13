@@ -1,4 +1,7 @@
-//! `mcview` — thin CLI over `mcview-graph` + `mcview-views`.
+//! `mcview` — thin CLI over `mcview-index` (T-RUST-10B): la unión
+//! hechos→grafo→vistas→censo vive en la biblioteca `mcview-index`
+//! (la misma que consumirá el MCP de T-RUST-08); aquí solo parseo de
+//! flags, resolución de la config, presentación y despacho de modos.
 //!
 //! T-RUST-07, recorte del PO (M-179, opción B): solo el subconjunto calculable.
 //! Modos: resumen/censo (sin REDUNDANCY), `--map`, `--sequence` (sin weave:
@@ -19,12 +22,10 @@
 
 mod mcp;
 
-use mcview_extract::extract_for_path;
-use mcview_facts::{discover, Config as FactsConfig, FileFacts};
-use mcview_graph::{build as build_graph, Graph as ResolvedGraph};
-use mcview_views::config::ProjectConfig;
+use mcview_facts::{discover, Config as FactsConfig};
+use mcview_index::Index;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 const ORDEN: [&str; 5] = [
@@ -184,305 +185,6 @@ fn config_missing(which: &str) -> ! {
          root, or pass --config <path>."
     );
     std::process::exit(1);
-}
-
-// ------------------------------------------------------------------ extract
-
-/// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
-/// `.py`), `ts.TSProject._files` (EXTENSIONS menos `.d.ts`) y el registro
-/// de `mcview-extract` para el resto.
-fn wanted(rel: &str, language: &str) -> bool {
-    match language {
-        "python" => rel.ends_with(".py"),
-        "typescript" => {
-            (rel.ends_with(".ts")
-                || rel.ends_with(".tsx")
-                || rel.ends_with(".mts")
-                || rel.ends_with(".cts"))
-                && !rel.ends_with(".d.ts")
-        }
-        _ => extract_for_path(rel, "").is_some(),
-    }
-}
-
-fn collect_facts(root: &Path, cfg: &FactsConfig) -> BTreeMap<String, FileFacts> {
-    let excluded: Vec<regex::Regex> = cfg
-        .excluded_patterns
-        .iter()
-        .map(|p| regex::Regex::new(p).expect("invalid exclude pattern in mcview.toml"))
-        .collect();
-    let mut out: BTreeMap<String, FileFacts> = BTreeMap::new();
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        let mut names: Vec<(PathBuf, bool)> = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            names.push((path, is_dir));
-        }
-        names.sort_by(|a, b| a.0.cmp(&b.0));
-        for (path, is_dir) in names {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if is_dir {
-                if !cfg.ignored_dirs.contains(&name) {
-                    stack.push(path);
-                }
-                continue;
-            }
-            let rel = match path.strip_prefix(root) {
-                Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                Err(_) => continue,
-            };
-            if !wanted(&rel, &cfg.language) {
-                continue;
-            }
-            if excluded.iter().any(|rx| rx.is_match(&rel)) {
-                continue;
-            }
-            let src = match std::fs::read_to_string(&path) {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
-            if let Some(facts) = extract_for_path(&rel, &src) {
-                // Como `core._build` + el `by_file[rel]` de `_resolve`: todo
-                // archivo que parsea existe en `by_file`, aunque no aporte
-                // símbolos (p. ej. `scripts/*.py`, 0 símbolos). Lo que NO
-                // parsea no entra (`facts is None: continue`).
-                // Matiz declarado: el extract Rust mapea "no parsea" a
-                // hechos vacíos sin señal, así que un archivo inválido
-                // contaría aquí y Python lo excluiría; en este repo no hay
-                // ninguno y el comparador lo cubre.
-                out.insert(rel, facts);
-            }
-        }
-    }
-    out
-}
-
-// ------------------------------------------------------- graph -> views glue
-
-/// `ProjectConfig` (lo que leen las vistas) desde el `Config` de hechos.
-/// Solo cableado: las reglas (`module_of`, `is_product_dir`, ...) viven en
-/// los crates, no aquí.
-fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
-    let string_values = |value: &toml::Value| -> BTreeMap<String, String> {
-        match value {
-            toml::Value::Table(t) => t
-                .iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
-                .collect(),
-            _ => BTreeMap::new(),
-        }
-    };
-    let string_lists = |value: &toml::Value| -> BTreeMap<String, Vec<String>> {
-        match value {
-            toml::Value::Table(t) => t
-                .iter()
-                .map(|(k, v)| {
-                    let items = match v {
-                        toml::Value::Array(items) => items
-                            .iter()
-                            .filter_map(|i| i.as_str().map(str::to_owned))
-                            .collect(),
-                        toml::Value::String(s) => vec![s.clone()],
-                        _ => Vec::new(),
-                    };
-                    (k.clone(), items)
-                })
-                .collect(),
-            _ => BTreeMap::new(),
-        }
-    };
-    ProjectConfig {
-        name: cfg.name.clone(),
-        root_dirs: cfg.root_dirs.clone(),
-        product_dirs: cfg.product_dirs.clone(),
-        modules: cfg.modules.clone(),
-        areas: cfg.areas.clone(),
-        surfaces: cfg.surfaces.clone(),
-        crosscutting_modules: cfg.crosscutting_modules.clone(),
-        observability: cfg.observability.clone(),
-        transport: cfg.transport.clone(),
-        dispatch: string_values(&cfg.dispatch),
-        seams: string_lists(&cfg.seams),
-    }
-}
-
-/// El grafo resuelto (`mcview-graph`, espejo de `core.Project`) al grafo
-/// exportado que consumen las vistas (`views::graph`, espejo del JSON del
-/// oráculo). Conversión ordenada (BTreeMap/vectores ordenados): el mismo
-/// árbol da la misma salida.
-fn to_views_graph(g: &ResolvedGraph) -> mcview_views::graph::Graph {
-    use mcview_views::graph::{Symbol, Weight};
-    let mut symbols: Vec<Symbol> = g
-        .symbols
-        .values()
-        .map(|s| Symbol {
-            id: s.id(),
-            name: s.name.clone(),
-            kind: s.kind.clone(),
-            file: s.file.clone(),
-            line: s.line as u32,
-            end: s.end as u32,
-        })
-        .collect();
-    symbols.sort_by(|a, b| a.id.cmp(&b.id));
-    let set_to_sorted = |set: &BTreeSet<String>| -> Vec<String> {
-        set.iter().cloned().collect()
-    };
-    mcview_views::graph::Graph {
-        symbols,
-        edges: g
-            .edges
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        strong_edges: g
-            .strong_edges
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        weights: g
-            .weights
-            .iter()
-            .map(|((o, t), w)| Weight {
-                origin: o.clone(),
-                target: t.clone(),
-                weight: *w,
-            })
-            .collect(),
-        call_order: g
-            .call_order
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    v.iter().map(|(l, s)| (*l as u32, s.clone())).collect(),
-                )
-            })
-            .collect(),
-        branches: g.branches.clone(),
-        module_refs: g
-            .module_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        strong_module_refs: g
-            .strong_module_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        roots: set_to_sorted(&g.roots),
-        product_roots: set_to_sorted(&g.product_roots),
-        reasons: g.reasons.clone(),
-        roots_by_reason: g
-            .roots_by_reason
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        levels: g
-            .levels()
-            .into_iter()
-            .map(|(k, v)| (k, set_to_sorted(&v)))
-            .collect(),
-        pagerank: Vec::new(),
-    }
-}
-
-// ------------------------------------------------------------------ runtime
-
-/// Censo de ejecución (`graph/runtime.py:observed` + `summary`). Sin
-/// `.mcview/*liveness*.jsonl` ni `.salud/*liveness*.jsonl` vuelve vacío,
-/// igual que Python.
-fn read_runtime(
-    root: &Path,
-    symbols: &BTreeMap<String, mcview_graph::Symbol>,
-) -> BTreeMap<String, i64> {
-    let mut rows: BTreeMap<String, BTreeMap<String, (i64, i64)>> = BTreeMap::new();
-    for dir in ["mcview", "salud"] {
-        let dir_path = root.join(dir);
-        let entries = match std::fs::read_dir(&dir_path) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        files.sort();
-        for path in files {
-            let fname = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if !fname.contains("liveness") || !fname.ends_with(".jsonl") {
-                continue;
-            }
-            let text = match std::fs::read_to_string(&path) {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            for line in text.lines() {
-                let v: serde_json::Value = match serde_json::from_str(line) {
-                    Ok(v) => v,
-                    Err(_) => continue,
-                };
-                let f = v.get("f").and_then(|x| x.as_str()).unwrap_or("");
-                let q = v.get("q").and_then(|x| x.as_str()).unwrap_or("");
-                if f.is_empty() || q.is_empty() {
-                    continue;
-                }
-                let name = q.rsplit('.').next().unwrap_or(q).to_owned();
-                let l = v.get("l").and_then(|x| x.as_i64()).unwrap_or(0);
-                let t = v.get("t").and_then(|x| x.as_i64()).unwrap_or(0);
-                let entry = rows
-                    .entry(f.to_owned())
-                    .or_default()
-                    .entry(name)
-                    .or_insert((l, t));
-                if t < entry.1 {
-                    *entry = (l, t);
-                }
-            }
-        }
-    }
-    if rows.is_empty() {
-        return BTreeMap::new();
-    }
-    let known: BTreeSet<&str> = symbols.values().map(|s| s.file.as_str()).collect();
-    let mut by_suffix: BTreeMap<String, String> = BTreeMap::new();
-    for f in rows.keys() {
-        let parts: Vec<&str> = f.trim_matches('/').split('/').collect();
-        for i in 0..parts.len() {
-            let cand = parts[i..].join("/");
-            if known.contains(cand.as_str()) {
-                by_suffix.insert(f.clone(), cand);
-                break;
-            }
-        }
-    }
-    let mut out: BTreeMap<String, i64> = BTreeMap::new();
-    for (f, names) in &rows {
-        let rel = match by_suffix.get(f) {
-            Some(r) => r,
-            None => continue,
-        };
-        for (sid, s) in symbols {
-            if &s.file != rel {
-                continue;
-            }
-            if let Some((line, t)) = names.get(&s.name) {
-                if (line - s.line).abs() <= 3 {
-                    out.insert(sid.clone(), *t);
-                }
-            }
-        }
-    }
-    out
 }
 
 // ------------------------------------------------------------------ outputs
@@ -768,40 +470,31 @@ fn main() {
     if cfg_path.is_empty() || !Path::new(&cfg_path).exists() {
         config_missing(&which);
     }
-    let facts_cfg = match FactsConfig::load(Path::new(&cfg_path)) {
-        Ok(c) => c,
+    let mut index = match Index::open(Path::new(&cfg_path)) {
+        Ok(i) => i,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
         }
     };
-
-    let facts_by_file = collect_facts(&facts_cfg.root, &facts_cfg);
-    let graph = build_graph(&facts_by_file, &facts_cfg);
-    let pcfg = to_project_config(&facts_cfg);
-    let vgraph = to_views_graph(&graph);
-    let rank = mcview_views::heatmap::pagerank(&vgraph, &pcfg);
-    let levels: BTreeMap<String, BTreeSet<String>> = vgraph
-        .levels
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    let obs = read_runtime(&facts_cfg.root, &graph.symbols);
-    let proven: BTreeSet<String> = obs.keys().cloned().collect();
-    let window: i64 = if obs.is_empty() {
-        0
-    } else {
-        obs.values().max().unwrap_or(&0) - obs.values().min().unwrap_or(&0)
-    };
+    // La unión hechos→grafo→vistas→censo y sus cachés viven en
+    // `mcview-index` (T-RUST-10B); el CLI consume el índice y presenta.
+    // `facts_cfg` queda para la rama `--seams`, que lee su `seams` crudo.
+    let facts_cfg = index.config().clone();
+    let pcfg = index.project_config().clone();
+    let rank = index.pagerank().clone();
+    let census = index.census();
+    let proven = census.proven.clone();
+    let window = census.window;
     let elapsed = t0.elapsed().as_secs_f64();
     // `len(project.by_file)`: todo archivo que parsea cuenta, tenga o no
     // símbolos (el `defaultdict` de Python crea la entrada al resolver).
-    let nfiles = facts_by_file.len();
+    let nfiles = census.files;
 
     // --orient (antes que --flow/--html/--mermaid: sin flow no hay mermaid;
     // esos flags están fuera del recorte y se rechazan en el parseo).
     if let Some(target) = &args.orient {
-        match mcview_views::orient::orient(&vgraph, &pcfg, &rank, &vgraph.levels, None, target, 8) {
+        match index.orient(target) {
             Err(mcview_views::orient::OrientError::Resolve {
                 error,
                 modules,
@@ -844,8 +537,11 @@ fn main() {
         }
     }
 
+    // El grafo se pide prestado tras la rama --orient (que muta el
+    // índice vía `index.orient`) y sirve al resto de modos sin clonarlo.
+    let vgraph = index.views_graph();
     if args.blueprint {
-        let obsmap: BTreeMap<String, i64> = obs.clone();
+        let obsmap: BTreeMap<String, i64> = census.observed.clone();
         let bp = mcview_views::blueprint::build(
             &vgraph,
             &pcfg,
@@ -984,11 +680,11 @@ fn main() {
 
     print_summary(
         &pcfg.name,
-        graph.symbols.len(),
+        census.symbols,
         nfiles,
         elapsed,
-        &graph.reasons,
-        &levels,
+        &census.reasons,
+        &census.levels,
         &proven,
         window,
         args.json,

@@ -255,7 +255,7 @@ Verifying symbol by symbol is four greps each —with 30 candidates, 120 passes 
 the script reads the tree **once**. Measured in a real case: **0.3 s against ~20 minutes**.
 
 ```bash
-mcview/mcview.py --status DEAD_CANDIDATE --limit 200 --json \
+mcview --status DEAD_CANDIDATE --limit 200 --json \
   | python3 <skill>/scripts/check_dead.py --root <project/dir> --json-stdin
 ```
 

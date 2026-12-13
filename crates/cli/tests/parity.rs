@@ -500,6 +500,63 @@ fn check_dead_json_stdin_excludes_the_own_file() {
 }
 
 #[test]
+fn check_dead_rust_solo_rs_es_alivo() {
+    // T-RUST-16A: un símbolo usado solo desde un `.rs` es ALIVE (antes el
+    // escáner ni abría `.rs`: todo salía «no references»).
+    let dir = fixture("checkdeadrs");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/lib.rs"),
+        "pub fn solo_rs() -> i32 { 1 }\n\
+         pub fn mismo_rs() -> i32 { 2 }\n\
+         pub fn muerto_rs() -> i32 { 3 }\n\
+         fn interno() -> i32 { mismo_rs() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() -> i32 {\n    let _ = \"muerto_rs\";\n    solo_rs()\n}\n\
+         // muerto_rs en comentario\n",
+    )
+    .unwrap();
+    let root = dir.to_string_lossy().into_owned();
+    let input = "[{\"name\":\"solo_rs\",\"loc\":\"src/lib.rs:1\"},\
+                  {\"name\":\"mismo_rs\",\"loc\":\"src/lib.rs:2\"},\
+                  {\"name\":\"muerto_rs\",\"loc\":\"src/lib.rs:3\"}]";
+    let (code, out, err) = run_stdin(
+        &dir,
+        &["--check-dead", "--root", &root, "--json-stdin", "--json"],
+        input,
+    );
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+    let fila = |n: &str| {
+        v["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == n)
+            .unwrap_or_else(|| panic!("falta {n}: {out}"))
+            .clone()
+    };
+    // Usado solo desde otro `.rs`: ALIVE con un código externo.
+    let solo = fila("solo_rs");
+    assert_eq!(solo["codigo_externo"], 1, "{out}");
+    assert_eq!(solo["verdict"], "ALIVE — real reference", "{out}");
+    // Usado solo en su propio `.rs`, en otra línea: también ALIVE (solo
+    // se excluye la línea exacta de la definición).
+    let mismo = fila("mismo_rs");
+    assert_eq!(mismo["codigo_externo"], 1, "{out}");
+    assert_eq!(mismo["verdict"], "ALIVE — real reference", "{out}");
+    // Solo comentario y string en `.rs`: nunca ALIVE.
+    let muerto = fila("muerto_rs");
+    assert_eq!(muerto["codigo_externo"], 0, "{out}");
+    assert_eq!(muerto["comentario"], 1, "{out}");
+    assert_eq!(muerto["string"], 1, "{out}");
+    assert_eq!(muerto["verdict"], "REVIEW — only in strings", "{out}");
+}
+
+#[test]
 fn check_dead_without_candidates_exits_1() {
     let dir = fixture("checkdeadempty");
     let root = dir.to_string_lossy().into_owned();

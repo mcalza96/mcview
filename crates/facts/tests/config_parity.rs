@@ -58,16 +58,22 @@ fn repo_mcview_toml_is_the_rust_map() {
     assert!(cfg.route_methods.is_empty());
     assert!(cfg.route_objects.is_empty());
     assert!(cfg.route_object_prefixes.is_empty());
+    // T-RUST-16A: `xtask/src/main.rs` (el gate) y los examples de cada
+    // crate son raíces — los prefijos son literales, sin glob.
     assert_eq!(
         cfg.root_dirs,
         vec![
             "crates/cli/src/main.rs",
             "crates/extract/src/main.rs",
+            "xtask/src/main.rs",
             "crates/cli/tests/",
             "crates/extract/tests/",
             "crates/facts/tests/",
             "crates/graph/tests/",
-            "crates/views/tests/"
+            "crates/views/tests/",
+            "crates/extract/examples/",
+            "crates/index/examples/",
+            "crates/views/examples/"
         ]
     );
     assert_eq!(
@@ -77,7 +83,12 @@ fn repo_mcview_toml_is_the_rust_map() {
             "crates/extract/src/main.rs"
         ]
     );
-    assert!(cfg.excluded_patterns.is_empty());
+    // T-RUST-16A: fixtures con código muerto a propósito, fuera del
+    // análisis del repo (sus tests corren sobre otra raíz).
+    assert_eq!(
+        cfg.excluded_patterns,
+        vec!["^selfcheck/(rust_fixture|rust_homonym|rust_init_fixture)/"]
+    );
 
     let mut expected_ignored: BTreeSet<String> =
         DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
@@ -167,6 +178,8 @@ fn repo_mcview_toml_is_the_rust_map() {
     assert_eq!(cfg.area_of("crates/cli/tests/x.rs"), "test");
     assert_eq!(cfg.area_of("crates/extract/src/lib.rs"), "core");
     assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
+    assert!(cfg.is_root_dir("xtask/src/main.rs"));
+    assert!(cfg.is_root_dir("crates/index/examples/live_query.rs"));
     assert!(!cfg.is_product_dir("crates/cli/tests/x.rs"));
     assert!(cfg.is_product_dir("crates/cli/src/main.rs"));
     assert_eq!(cfg.root_reason(""), None);

@@ -387,12 +387,49 @@ def _detect_rs(root: str, out: dict) -> None:
             if os.path.isdir(os.path.join(root, rel)):
                 extra.append((rel + "/", f"{d}/ in {manifests[m]}"))
 
+    out["rust_crates"] = list(crates)
     out["rust_bins"] = bins
     out["rust_libs"] = libs
     out["rust_extra_dirs"] = extra
     out["notes"].append(
         f"Cargo workspace: {len(crates)} crate(s), {len(bins)} bin(s), "
         f"{out['n_rs']} .rs files")
+
+
+def has_real_root(findings: dict) -> bool:
+    """True when `detect` found a real entrance, so `render` does not fall
+    back to whole directories. ONE definition, shared by the fallback in
+    `render`, the `--init` summary and the MCP caveat: each copy that
+    forgot a finder (the summary forgot `rust_bins`) told a project with
+    real roots that nothing real was found."""
+    return bool(findings.get("decorators") or findings.get("route_methods")
+                or findings.get("entrypoints") or findings.get("convention_roots")
+                or findings.get("rust_bins") or findings.get("rust_libs"))
+
+
+def rust_root_counts(findings: dict) -> dict:
+    """Declared Rust roots split product vs test (M-441).
+
+    Product = everything declared that is NOT a test: binary mains,
+    a published lib's `lib.rs`, and the `examples/`/`benches/` dirs.
+    Test = the `tests/` dirs. Counts are of DECLARED entries (files and
+    dirs in `dirs`), not of the symbols they expand to once extracted;
+    that expansion is a measurement over the built project, not a
+    property `detect` can know without running the extractor.
+    """
+    bins = findings.get("rust_bins") or []
+    libs = findings.get("rust_libs") or []
+    extra = findings.get("rust_extra_dirs") or []
+    tests = findings.get("test_dirs") or []
+    return {
+        "crates": len(findings.get("rust_crates") or []),
+        "bins": len(bins),
+        "libs": len(libs),
+        "extra_dirs": len(extra),
+        "tests": len(tests),
+        "product": len(bins) + len(libs) + len(extra),
+        "test": len(tests),
+    }
 
 
 def _detect_py(root: str, py: list[str], out: dict) -> None:
@@ -589,7 +626,6 @@ def render(root: str, findings: dict) -> str:
         L.append(f"# {n}")
 
     L += ["", "[roots]"]
-    wrote_real_root = False
 
     if findings["decorators"]:
         L.append("# Decorators that REGISTER into a dispatch dict: their target is reachable by")
@@ -599,14 +635,12 @@ def render(root: str, findings: dict) -> str:
             L.append(f"#   {dec}: {uses} uses in {nfiles} files (e.g. {example})")
         names = ", ".join(f'"{d[0]}"' for d in findings["decorators"][:8])
         L.append(f"decorators = [{names}]")
-        wrote_real_root = True
 
     if findings["route_methods"]:
         L.append("# HTTP routes: `@<object>.<method>(...)`. The framework calls these; nothing")
         L.append("# in the code does.")
         L.append("route_methods = [" + ", ".join(f'"{m}"' for m in findings["route_methods"]) + "]")
         L.append("route_objects = [" + ", ".join(f'"{o}"' for o in findings["route_objects"][:6]) + "]")
-        wrote_real_root = True
 
     for dec, uses, nfiles, example in findings.get("maybe_decorators", [])[:6]:
         L.append(f"#   candidate — `{dec}`: {uses} uses but only in {nfiles} file "
@@ -620,14 +654,12 @@ def render(root: str, findings: dict) -> str:
         L.append("# what keeps reachability able to discriminate.")
         for rel, why in findings["entrypoints"][:10]:
             L.append(f"#   {in_config(rel)} — {why}")
-        wrote_real_root = True
 
     if findings.get("rust_bins"):
         L.append("# Rust binaries that start a process: each workspace member's [[bin]]")
         L.append("# (declared path), src/main.rs or src/bin/*.rs. Files, not directories — the same rule.")
         for rel, why in findings["rust_bins"]:
             L.append(f"#   {in_config(rel)} — {why}")
-        wrote_real_root = True
 
     if findings.get("rust_libs"):
         L.append("# A library crate no binary reaches: its `src/lib.rs` is the entrance")
@@ -635,7 +667,6 @@ def render(root: str, findings: dict) -> str:
         L.append("# the bins and needs no root).")
         for rel, why in findings["rust_libs"]:
             L.append(f"#   {in_config(rel)} — {why}")
-        wrote_real_root = True
 
     # THE ENTRYPOINT FILES, not their parent directory. `dirs` matches by prefix, so a file
     # path works — and that difference is the whole point. Deriving the parent looked tidier
@@ -667,7 +698,6 @@ def render(root: str, findings: dict) -> str:
         # fallback declared the source directory, whose files become roots but not product,
         # so everything reachable came out off-product. Both sides of that were fixed; what
         # `dirs` adds here is the code the framework does NOT load by name.
-        wrote_real_root = True
         L += [
             "#",
             f"# {len(findings['convention_roots'])} files are loaded BY NAME by the framework",
@@ -679,7 +709,7 @@ def render(root: str, findings: dict) -> str:
         dirs = ["./"]
         product = list(dirs)
 
-    if not wrote_real_root:
+    if not has_real_root(findings):
         L += [
             "#",
             "# ⚠ NOTHING REAL WAS FOUND: no registration decorators, no HTTP routes, no process",

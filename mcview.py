@@ -218,20 +218,32 @@ def main():
                      f"roots that were added because of a real false positive. "
                      f"Use --force to overwrite, or --json to see what it would derive.")
         open(target, "w", encoding="utf-8").write(_boot.render(root, findings))
-        n_dec = len(findings["decorators"])
-        n_ent = len(findings["entrypoints"])
         print(f"\n  wrote {target}")
-        print(f"  {findings['language']} · {findings['n_py']} .py · {findings['n_ts']} .ts/.tsx")
-        n_conv = len(findings.get("convention_roots") or ())
-        print(f"  {n_dec} registration decorator(s) · {len(findings['route_methods'])} route "
-              f"method(s) · {n_ent} entrypoint(s)"
-              + (f" · {n_conv} loaded by framework CONVENTION" if n_conv else ""))
+        if findings["language"] == "rust":
+            # M-441: the Python counts here were false on a Rust workspace, and
+            # so was the fallback warning below them (`rust_bins` was not
+            # counted as a real root). The counts come from the one
+            # definition in bootstrap, shared with `render`'s fallback.
+            rc = _boot.rust_root_counts(findings)
+            print(f"  rust · {findings['n_rs']} .rs files · {rc['crates']} crate(s) · "
+                  f"{rc['bins']} bin(s) · {rc['libs']} published lib(s) · "
+                  f"{rc['tests']} tests/ dir(s) · {rc['extra_dirs']} examples/benches dir(s)")
+            print(f"  declared roots: {rc['product']} product · {rc['test']} test")
+        else:
+            n_dec = len(findings["decorators"])
+            n_ent = len(findings["entrypoints"])
+            print(f"  {findings['language']} · {findings['n_py']} .py · {findings['n_ts']} .ts/.tsx")
+            n_conv = len(findings.get("convention_roots") or ())
+            print(f"  {n_dec} registration decorator(s) · {len(findings['route_methods'])} route "
+                  f"method(s) · {n_ent} entrypoint(s)"
+                  + (f" · {n_conv} loaded by framework CONVENTION" if n_conv else ""))
         # The convention roots count. Leaving them out of this test told a project whose roots
         # are ALL conventional —a filesystem-routed frontend, 31 of them— that "nothing real was
         # found", and pointed it at the expensive mistake it had just avoided. The file it had
         # written said the opposite two lines up. A summary that contradicts its own output is
         # worse than no summary: the file is right and nobody reads past the warning.
-        if not (n_dec or n_ent or n_conv or findings["route_methods"]):
+        # `has_real_root` is that same test, with `rust_bins`/`rust_libs` included.
+        if not _boot.has_real_root(findings):
             print("\n  ⚠ nothing real was found: it fell back to whole directories, which is")
             print("    the expensive mistake. Open the file — it says what to do instead.")
         else:

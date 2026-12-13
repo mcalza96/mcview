@@ -467,6 +467,8 @@ def call(name: str, a: dict) -> dict:
                 "route_methods": findings["route_methods"],
                 "route_objects": findings["route_objects"],
                 "entrypoints": [{"file": r, "why": w} for r, w in findings["entrypoints"]],
+                "rust_bins": [{"file": r, "why": w} for r, w in findings.get("rust_bins", [])],
+                "rust_libs": [{"file": r, "why": w} for r, w in findings.get("rust_libs", [])],
             },
             "candidates_to_review": {
                 "decorators": [{"name": d[0], "uses": d[1], "files": d[2], "example": d[3]}
@@ -486,8 +488,7 @@ def call(name: str, a: dict) -> dict:
             else:
                 open(target, "w", encoding="utf-8").write(text)
                 out["written"] = True
-        found = bool(findings["decorators"] or findings["entrypoints"]
-                     or findings["route_methods"])
+        found = _boot.has_real_root(findings)
         out["caveat"] = (
             "A PROPOSAL, not a verdict. Every root says where it came from — read them before "
             "believing any number. Which entry points matter is a statement about the project, "

@@ -16,11 +16,18 @@ Three tmp trees lock the unchanged paths: a Python tree, a TypeScript tree and
 a Python tree with a stray `Cargo.toml` but no Rust majority still propose
 exactly what main proposes.
 
+M-441 (T3) locks the `--init` summary itself: a real CLI run reports the
+Rust counts (crates, bins, tests/examples/benches) and the declared
+product-vs-test split, with NO fallback warning on the fixture (bins were
+found) and WITH the warning on a no-bin/no-lib tree (really fell back).
+
     mcview/selfcheck/check_init_rust.py   # 0 = pass
 """
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -43,6 +50,14 @@ def _dirs_line(text: str) -> str:
         if ln.startswith("dirs = "):
             return ln
     return ""
+
+
+def _init_summary(tree: str) -> str:
+    """stdout of a real `mcview --init` run in `tree` (the summary is CLI
+    output, so the lock has to read the CLI, not just `detect`/`render`)."""
+    r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "mcview.py"), "--init"],
+                       cwd=tree, capture_output=True, text=True, timeout=60)
+    return r.stdout + r.stderr
 
 
 def main() -> int:
@@ -77,6 +92,45 @@ def main() -> int:
     for non_product in ("tests/", "examples/", "benches/", "lib.rs"):
         if prod and non_product in prod[0]:
             failures.append(f"product_dirs must not contain {non_product}: {prod}")
+
+    # -- M-441: declared roots split product vs test -------------------------
+    # Via getattr so that, without the T3 fix (main and the pre-T3 tree), this
+    # fails on the counts below, never on a missing attribute.
+    root_counts = getattr(_boot, "rust_root_counts", lambda _f: {})(f)
+    for key, expected in (("crates", 4), ("bins", 3), ("libs", 1),
+                          ("extra_dirs", 2), ("tests", 2),
+                          ("product", 6), ("test", 2)):
+        if root_counts.get(key) != expected:
+            failures.append(f"rust root counts[{key!r}] should be {expected}, "
+                            f"got {root_counts.get(key)!r} (all: {root_counts})")
+
+    # -- M-441 lock: the `--init` summary ------------------------------------
+    # With bins found: Rust counts, product/test split, and NO fallback
+    # warning. Without any bin/lib: the warning DOES come out.
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = os.path.join(tmp, "ws")
+        shutil.copytree(FIXTURE, ws)
+        out = _init_summary(ws)
+        if "nothing real was found" in out:
+            failures.append(f"rust summary warns fallback despite bins found:\n{out}")
+        for needle in ("3 bin(s)", "4 crate(s)",
+                       "declared roots: 6 product · 2 test"):
+            if needle not in out:
+                failures.append(f"rust summary should carry {needle!r}:\n{out}")
+    with tempfile.TemporaryDirectory() as tmp:
+        _write(tmp, "Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["solo"]\n')
+        _write(tmp, "solo/Cargo.toml", '[package]\nname = "solo"\nversion = "0.1.0"\n')
+        _write(tmp, "solo/src/foo.rs", "pub fn f() {}\n")
+        g = _boot.detect(tmp)
+        if g["language"] != "rust":
+            failures.append(f"no-bin tree language should be \"rust\", got {g['language']!r}")
+        if _dirs_line(_boot.render(tmp, g)) != 'dirs = ["./"]':
+            failures.append("no-bin tree should fall back to ./ in render")
+        out = _init_summary(tmp)
+        if "nothing real was found" not in out:
+            failures.append(f"no-bin rust summary should warn fallback:\n{out}")
+        if "0 bin(s)" not in out:
+            failures.append(f"no-bin rust summary should count 0 bin(s):\n{out}")
 
     # -- no regression: plain Python still proposes python ------------------
     with tempfile.TemporaryDirectory() as tmp:

@@ -6,9 +6,10 @@
 //! cargo test -p mcview-extract --test parity -- --nocapture
 //! ```
 //!
-//! T-RUST-03C: el golden vive sobre el corpus congelado
-//! (`selfcheck/oracle/corpus/`), así que los textos se leen de ahí, no del
-//! árbol vivo: un cambio en un `.py` fuera del corpus no mueve este test.
+//! T-RUST-03C: el golden vive sobre el corpus congelado; los textos se leen
+//! de ahí, no del árbol vivo: un cambio en un `.py` fuera del corpus no
+//! mueve este test. T-RUST-12C: el corpus se mudó a `tests/corpus/` de este
+//! crate cuando se borró el oráculo (`selfcheck/oracle/`).
 //!
 //! The same comparison as a standalone counter lives in
 //! `examples/parity.rs` (`cargo run -p mcview-extract --example parity`).
@@ -43,7 +44,7 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
 
     // T-RUST-03C: el golden vive sobre el corpus congelado, no sobre el
     // árbol vivo; el extractor se mide contra esos mismos textos.
-    let corpus = root.join("selfcheck/oracle/corpus");
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
     let mut tot_golden = [0usize; 6];
     let mut tot_rust = [0usize; 6];
     for (file, want) in &golden {

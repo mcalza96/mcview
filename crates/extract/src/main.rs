@@ -11,10 +11,22 @@
 //! (`extract_for_path`, the Rust row of T-RUST-04R). Errors go to stderr;
 //! stdout is only the JSON.
 //!
+//! Speed (T-RUST-10A): extraction runs in parallel per file (rayon rules
+//! the pool; `RAYON_NUM_THREADS=1` is the serial oracle) and per-file
+//! facts are cached on disk under `<root>/.mcview/cache` keyed by
+//! content hash + extractor version (`mod cache`). The output is
+//! assembled in sorted relpath order from per-file pretty JSON, so it is
+//! byte-identical to the serial uncached run — the bench
+//! (`selfcheck/bench_rust.py`) and `tests/cache_parity.rs` lock that.
+//! `MCVIEW_EXTRACT_NO_CACHE=1` disables the cache.
+//!
 //! puente desechable (D-14); se retira en el corte a Rust.
+
+mod cache;
 
 use mcview_extract::extract_for_path;
 use mcview_facts::Config;
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -258,10 +270,11 @@ fn main() {
     }
     ignored.insert("target".to_owned(), ());
 
-    // Recursive walk, dirs pruned on the way down. Sorted visits so stderr
-    // warnings (if any) are deterministic too; the JSON is a BTreeMap anyway.
+    // Recursive walk, dirs pruned on the way down. Collect first, extract
+    // after: the walk stays serial (cheap) and the expensive per-file work
+    // runs in parallel below.
     let mut pending = vec![root.clone()];
-    let mut out: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
     while let Some(dir) = pending.pop() {
         let mut entries: Vec<PathBuf> = Vec::new();
         let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -292,21 +305,109 @@ fn main() {
             if patterns.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
-            let Ok(src) = std::fs::read_to_string(&path) else {
-                eprintln!("mcview-extract: aviso: no se pudo leer {rel}, se omite");
-                continue;
-            };
-            // Through the registry (the Rust row): zero graph/view logic here.
-            if let Some(facts) = extract_for_path(&rel, &src) {
-                out.insert(rel, facts_json(&facts));
-            }
+            files.push((rel, path));
         }
     }
+    files.sort();
 
-    let mut text = serde_json::to_string_pretty(&out).unwrap_or_else(|e| {
-        eprintln!("mcview-extract: no se pudo serializar: {e}");
-        std::process::exit(1);
-    });
+    // Parallel per file (T-RUST-10A (b)): facts are independent, rayon
+    // schedules them, and the assembly below sorts by relpath — the bytes
+    // cannot depend on which thread finished first. Each result is
+    // (rel, pretty-JSON text at depth 0, warning).
+    let disk = cache::DiskCache::new(&root);
+    let use_cache = !cache::cache_disabled();
+    let results: Vec<(String, Option<String>, Option<String>)> = files
+        .par_iter()
+        .map(|(rel, path)| extract_one(rel, path, &disk, use_cache))
+        .collect();
+
+    let mut warnings: Vec<&String> = results
+        .iter()
+        .filter_map(|(_, _, w)| w.as_ref())
+        .collect();
+    warnings.sort();
+    for w in warnings {
+        eprintln!("{w}");
+    }
+
+    // Assemble the whole-tree pretty object by splicing per-file texts
+    // (indented one level): same bytes as serializing a BTreeMap of the
+    // values, without re-parsing cached entries. Keys sort by relpath.
+    let mut entries: Vec<(&String, &String)> = results
+        .iter()
+        .filter_map(|(rel, text, _)| text.as_ref().map(|t| (rel, t)))
+        .collect();
+    entries.sort();
+    let mut text = String::new();
+    if entries.is_empty() {
+        text.push_str("{}");
+    } else {
+        text.push_str("{\n");
+        for (i, (rel, entry)) in entries.iter().enumerate() {
+            text.push_str("  ");
+            text.push_str(
+                &serde_json::to_string(rel).expect("a relpath always serializes"),
+            );
+            text.push_str(": ");
+            text.push_str(&entry.replace('\n', "\n  "));
+            if i + 1 < entries.len() {
+                text.push(',');
+            }
+            text.push('\n');
+        }
+        text.push('}');
+    }
     text.push('\n');
     print!("{text}");
+}
+
+/// One file: cache hit → its stored text; miss → extract, serialize,
+/// store. Returns `(rel, facts text, warning)`; unreadable or non-UTF-8
+/// files warn and emit nothing, exactly as the serial driver did.
+fn extract_one(
+    rel: &str,
+    path: &Path,
+    disk: &cache::DiskCache,
+    use_cache: bool,
+) -> (String, Option<String>, Option<String>) {
+    let unreadable = || {
+        (
+            rel.to_owned(),
+            None,
+            Some(format!("mcview-extract: aviso: no se pudo leer {rel}, se omite")),
+        )
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return unreadable();
+    };
+    let key = use_cache.then(|| cache::cache_key(&bytes, rel));
+    if let Some(k) = &key {
+        if let Some(hit) = disk.get(k) {
+            // Stored entry: empty text is a cached omission.
+            return (rel.to_owned(), (!hit.is_empty()).then_some(hit), None);
+        }
+    }
+    let Ok(src) = std::str::from_utf8(&bytes) else {
+        return unreadable();
+    };
+    // Through the registry (the Rust row): zero graph/view logic here.
+    match extract_for_path(rel, src) {
+        Some(facts) => {
+            let text = serde_json::to_string_pretty(&facts_json(&facts))
+                .unwrap_or_else(|e| {
+                    eprintln!("mcview-extract: no se pudo serializar: {e}");
+                    std::process::exit(1);
+                });
+            if let Some(k) = &key {
+                disk.put(k, &text);
+            }
+            (rel.to_owned(), Some(text), None)
+        }
+        None => {
+            if let Some(k) = &key {
+                disk.put(k, "");
+            }
+            (rel.to_owned(), None, None)
+        }
+    }
 }

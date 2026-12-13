@@ -1,8 +1,10 @@
 //! Config parity against python's `extraction/config.py:load`.
 //!
-//! The expected values below were read off `load("mcview.toml")` on the
-//! oracle commit (see the T-RUST-01 report for the literal dump); the Rust
-//! reader must produce the same values for the same toml.
+//! The oracle-era expected values were read off `load("mcview.toml")` on the
+//! oracle commit (see the T-RUST-01 report for the literal dump); since
+//! T-RUST-13A the repo `mcview.toml` is the Rust crates map, asserted as
+//! such below, and the frozen Python config for the goldens lives in
+//! `crates/extract/tests/corpus/corpus.toml`.
 
 use mcview_facts::{both_layout_configs, discover, split_surface_target, Config, DEFAULT_IGNORED};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,61 +44,108 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
-fn repo_mcview_toml_matches_python_load() {
+fn repo_mcview_toml_is_the_rust_map() {
+    // T-RUST-13A: el `mcview.toml` del repo es el mapa único de los crates
+    // Rust (antes, mcview.rust.toml). La config Python que ejercen los
+    // goldens vive congelada en `crates/extract/tests/corpus/corpus.toml`.
     let root = repo_root();
     let cfg = Config::load(&root.join("mcview.toml")).expect("load repo mcview.toml");
 
-    assert_eq!(cfg.name, "mcview");
+    assert_eq!(cfg.name, "mcview-rust");
     assert_eq!(cfg.root, root);
-    assert_eq!(cfg.language, "python");
+    assert_eq!(cfg.language, "rust");
     assert!(cfg.root_decorators.is_empty());
     assert!(cfg.route_methods.is_empty());
     assert!(cfg.route_objects.is_empty());
     assert!(cfg.route_object_prefixes.is_empty());
     assert_eq!(
         cfg.root_dirs,
-        vec!["mcview.py", "mcp_server.py", "gate.py", "selfcheck/"]
+        vec![
+            "crates/cli/src/main.rs",
+            "crates/extract/src/main.rs",
+            "crates/cli/tests/",
+            "crates/extract/tests/",
+            "crates/facts/tests/",
+            "crates/graph/tests/",
+            "crates/views/tests/"
+        ]
     );
     assert_eq!(
         cfg.product_dirs,
-        vec!["mcview.py", "mcp_server.py", "gate.py"]
+        vec![
+            "crates/cli/src/main.rs",
+            "crates/extract/src/main.rs"
+        ]
     );
-    assert_eq!(
-        cfg.excluded_patterns,
-        vec!["^selfcheck/oracle/"],
-        "el oráculo (generadores + snapshot, T-RUST-03C) no se analiza a sí mismo"
-    );
+    assert!(cfg.excluded_patterns.is_empty());
 
     let mut expected_ignored: BTreeSet<String> =
         DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
-    // `[exclude] dirs = ["crates"]` in the repo toml (retorno 1 de T-RUST-09):
-    // no Python helper inside a crate enters the oracle inventory.
-    expected_ignored.insert("crates".to_owned());
+    for dir in [
+        "target/",
+        "selfcheck/",
+        "views/",
+        "graph/",
+        "render/",
+        "extraction/",
+        "scripts/",
+        "skills/",
+        "docs/",
+        "crates/views/tests/golden/",
+    ] {
+        expected_ignored.insert(dir.to_owned());
+    }
     assert_eq!(cfg.ignored_dirs, expected_ignored);
 
     let expected_modules: BTreeMap<String, Vec<String>> = [
-        ("Extracción", vec!["extraction/"]),
-        ("Grafo", vec!["graph/"]),
-        ("Render", vec!["render/"]),
-        ("Selfcheck", vec!["selfcheck/"]),
-        ("Vistas", vec!["views/"]),
+        ("CLI", vec!["crates/cli/"]),
+        ("Extraccion", vec!["crates/extract/"]),
+        ("Hechos", vec!["crates/facts/"]),
+        ("Grafo", vec!["crates/graph/"]),
+        ("Indice", vec!["crates/index/"]),
+        ("Vistas", vec!["crates/views/"]),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
     .collect();
     assert_eq!(cfg.modules, expected_modules);
 
+    let tests = vec![
+        "crates/cli/tests/",
+        "crates/extract/tests/",
+        "crates/facts/tests/",
+        "crates/graph/tests/",
+        "crates/views/tests/",
+    ];
     let expected_areas: BTreeMap<String, Vec<String>> = [
-        ("auxiliary", vec!["scripts/", "skills/", "docs/"]),
-        ("test", vec!["selfcheck/"]),
+        (
+            "test",
+            tests.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        ),
+        (
+            "auxiliary",
+            vec![
+                "crates/extract/examples/".to_owned(),
+                "crates/views/examples/".to_owned(),
+            ],
+        ),
     ]
     .into_iter()
-    .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
+    .map(|(k, v)| (k.to_owned(), v))
     .collect();
     assert_eq!(cfg.areas, expected_areas);
 
     assert!(cfg.crosscutting_modules.is_empty());
-    assert!(cfg.exclude_duplicates.is_empty());
+    assert_eq!(
+        cfg.exclude_duplicates,
+        vec![
+            "crates/cli/tests/",
+            "crates/extract/tests/",
+            "crates/facts/tests/",
+            "crates/graph/tests/",
+            "crates/views/tests/"
+        ]
+    );
     assert!(cfg.locks.is_empty());
     assert!(cfg.surfaces.is_empty());
     assert!(cfg.observability.is_empty());
@@ -105,24 +154,21 @@ fn repo_mcview_toml_matches_python_load() {
     assert_eq!(cfg.seams, toml::Value::Table(toml::map::Map::new()));
 
     let services = cfg.services.as_table().expect("services table");
-    assert_eq!(services.len(), 3);
-    assert_eq!(services["mcview"].as_str(), Some("mcview.py"));
-    assert_eq!(services["gate"].as_str(), Some("gate.py"));
-    assert_eq!(services["mcp_server"].as_str(), Some("mcp_server.py"));
+    assert!(services.is_empty());
 
     assert_eq!(cfg.min_statements, 4);
     assert_eq!(cfg.min_statements_block, 3);
     assert_eq!(cfg.jaccard_threshold, 0.80);
 
-    // The queries python's core makes, with python's own answers.
-    assert_eq!(cfg.module_of("extraction/core.py"), "Extracción");
-    assert_eq!(cfg.module_of("views/x.py"), "Vistas");
+    assert_eq!(cfg.module_of("crates/extract/src/lib.rs"), "Extraccion");
+    assert_eq!(cfg.module_of("crates/views/src/lib.rs"), "Vistas");
+    assert_eq!(cfg.module_of("crates/index/src/lib.rs"), "Indice");
     assert_eq!(cfg.module_of("a/b/c.py"), "a/b");
-    assert_eq!(cfg.area_of("selfcheck/x.py"), "test");
-    assert_eq!(cfg.area_of("extraction/core.py"), "core");
-    assert!(cfg.is_root_dir("selfcheck/x.py"));
-    assert!(!cfg.is_product_dir("selfcheck/x.py"));
-    assert!(cfg.is_product_dir("mcview.py"));
+    assert_eq!(cfg.area_of("crates/cli/tests/x.rs"), "test");
+    assert_eq!(cfg.area_of("crates/extract/src/lib.rs"), "core");
+    assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
+    assert!(!cfg.is_product_dir("crates/cli/tests/x.rs"));
+    assert!(cfg.is_product_dir("crates/cli/src/main.rs"));
     assert_eq!(cfg.root_reason(""), None);
     assert_eq!(cfg.root_reason("task"), None);
     assert_eq!(cfg.root_reason("app.get"), None);

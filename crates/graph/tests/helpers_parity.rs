@@ -3,7 +3,9 @@
 //! T-RUST-03D).
 //!
 //! El grafo se reconstruye desde los hechos del golden compartido
-//! (`facts.json` + `mcview.toml` vivo); todo lo demás sale del golden
+//! (`facts.json` + config congelada del corpus en
+//! `crates/extract/tests/corpus/corpus.toml`; desde T-RUST-13A el
+//! `mcview.toml` vivo es el mapa Rust); todo lo demás sale del golden
 //! extendido: las ENTRADAS (sinks/roots/top, pares de contratos,
 //! entry/damping) se releen del golden y las SALIDAS se recomputan en
 //! Rust y se comparan campo a campo. Nada de generador propio.
@@ -33,8 +35,9 @@ fn facts() -> BTreeMap<String, mcview_facts::FileFacts> {
     serde_json::from_str(&text).expect("facts.json es el contrato")
 }
 
-fn live_config() -> Config {
-    Config::load(&repo_root().join("mcview.toml")).expect("mcview.toml del repo")
+fn corpus_config() -> Config {
+    Config::load(&repo_root().join("crates/extract/tests/corpus/corpus.toml"))
+        .expect("config congelada del corpus")
 }
 
 #[derive(Deserialize)]
@@ -140,7 +143,7 @@ fn rel(a: f64, b: f64) -> f64 {
 #[test]
 fn paths_y_guardas_identicos() {
     let g = golden();
-    let graph = build(&facts(), &live_config());
+    let graph = build(&facts(), &corpus_config());
     let sinks: BTreeSet<String> = g.paths.sinks.into_iter().collect();
     let roots: BTreeSet<String> = g.paths.roots.into_iter().collect();
     let got = paths::paths_to(&graph, &sinks, &roots, g.paths.top);
@@ -166,7 +169,7 @@ fn paths_y_guardas_identicos() {
 #[test]
 fn contratos_por_par_identicos() {
     let g = golden();
-    let graph = build(&facts(), &live_config());
+    let graph = build(&facts(), &corpus_config());
     assert_eq!(g.contracts.len(), 11, "pares fijos del oráculo");
     for c in &g.contracts {
         let src: BTreeSet<String> = c.src.iter().cloned().collect();
@@ -186,7 +189,7 @@ fn contratos_por_par_identicos() {
 #[test]
 fn markov_paridad_con_tolerancia_1e9() {
     let g = golden();
-    let graph = build(&facts(), &live_config());
+    let graph = build(&facts(), &corpus_config());
     let m = &g.markov;
 
     assert_eq!(

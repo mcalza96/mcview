@@ -2,8 +2,10 @@
 //!
 //! Los hechos y el grafo esperado se leen del golden compartido
 //! (`crates/facts/tests/golden/facts.json` + `graph.json`, en el contrato
-//! de `mcview-facts`); la config, del `mcview.toml` vivo (igual que
-//! `golden_parity.rs`); y lo que solo esta paridad necesita, del golden
+//! de `mcview-facts`); la config, de la congelada del corpus
+//! (`crates/extract/tests/corpus/corpus.toml`, igual que
+//! `golden_parity.rs`; desde T-RUST-13A el `mcview.toml` vivo es el mapa
+//! Rust); y lo que solo esta paridad necesita, del golden
 //! compartido `crates/facts/tests/golden/ast.json` (AST del corpus de
 //! fingerprints con la forma que consume `astx`, métodos builtin del
 //! intérprete que corre el oráculo, caso fijo de `condense`).
@@ -201,8 +203,11 @@ fn ast_golden() -> AstGolden {
     serde_json::from_str(&text).expect("ast.json válido")
 }
 
-fn live_config() -> Config {
-    Config::load(&repo_root().join("mcview.toml")).expect("mcview.toml del repo")
+fn corpus_config() -> Config {
+    // T-RUST-13A: el golden se construyó con la config Python congelada del
+    // corpus; el `mcview.toml` vivo ya es el mapa Rust.
+    Config::load(&repo_root().join("crates/extract/tests/corpus/corpus.toml"))
+        .expect("config congelada del corpus")
 }
 
 fn to_sets(m: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, BTreeSet<String>> {
@@ -240,7 +245,7 @@ fn builtin_methods_coinciden_con_el_interprete() {
 
 #[test]
 fn grafo_repo_completo_contra_oraculo() {
-    let cfg = live_config();
+    let cfg = corpus_config();
     let graph = build(&facts(), &cfg);
     let e = expected();
 
@@ -365,7 +370,7 @@ fn grafo_repo_completo_contra_oraculo() {
 
 #[test]
 fn pagerank_mismo_orden_y_valores_1e9() {
-    let cfg = live_config();
+    let cfg = corpus_config();
     let graph = build(&facts(), &cfg);
     let e = expected();
     let got = pagerank(&graph, &cfg, mcview_graph::AMORTIGUACION, true);
@@ -411,7 +416,7 @@ fn pagerank_mismo_orden_y_valores_1e9() {
 #[test]
 fn fingerprints_skeleton_y_blocks_identicos() {
     let g = ast_golden();
-    let cfg = live_config();
+    let cfg = corpus_config();
     let graph = build(&facts(), &cfg);
     let meta = &g.ast.meta;
     let mut total = 0usize;
@@ -501,16 +506,35 @@ fn condense_contra_oraculo() {
 }
 
 #[test]
-fn config_del_repo_carga_como_en_python() {
+fn config_del_repo_es_el_mapa_rust() {
+    // T-RUST-13A: el `mcview.toml` vivo es el mapa de los crates Rust.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cfg = Config::load(&root.join("mcview.toml")).expect("mcview.toml del repo");
-    assert_eq!(cfg.name, "mcview");
-    assert_eq!(cfg.root_dirs, vec!["mcview.py", "mcp_server.py", "gate.py", "selfcheck/"]);
-    assert_eq!(cfg.product_dirs, vec!["mcview.py", "mcp_server.py", "gate.py"]);
-    assert!(cfg.is_root_dir("selfcheck/check_x.py"));
-    assert!(cfg.is_product_dir("mcview.py"));
-    assert!(!cfg.is_product_dir("selfcheck/check_x.py"));
-    assert_eq!(cfg.module_of("extraction/core.py"), "Extracción");
-    assert_eq!(cfg.area_of("scripts/x.py"), "auxiliary");
-    assert_eq!(cfg.area_of("extraction/core.py"), "core");
+    assert_eq!(cfg.name, "mcview-rust");
+    assert_eq!(cfg.language, "rust");
+    assert_eq!(
+        cfg.root_dirs,
+        vec![
+            "crates/cli/src/main.rs",
+            "crates/extract/src/main.rs",
+            "crates/cli/tests/",
+            "crates/extract/tests/",
+            "crates/facts/tests/",
+            "crates/graph/tests/",
+            "crates/views/tests/"
+        ]
+    );
+    assert_eq!(
+        cfg.product_dirs,
+        vec![
+            "crates/cli/src/main.rs",
+            "crates/extract/src/main.rs"
+        ]
+    );
+    assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
+    assert!(cfg.is_product_dir("crates/cli/src/main.rs"));
+    assert!(!cfg.is_product_dir("crates/cli/tests/x.rs"));
+    assert_eq!(cfg.module_of("crates/extract/src/lib.rs"), "Extraccion");
+    assert_eq!(cfg.area_of("crates/views/examples/x.rs"), "auxiliary");
+    assert_eq!(cfg.area_of("crates/extract/src/lib.rs"), "core");
 }

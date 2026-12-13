@@ -99,9 +99,11 @@ struct Args {
     html: bool,
     init: bool,
     force: bool,
+    status: Option<String>,
+    limit: i64,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--map] [--orient TARGET [--flow [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--mermaid [sequence|map]] [--to TARGET]] [--blueprint] [--seams] [--runtime] [--exists FILE] [--init [--force]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--map] [--status STATUS [--limit N]] [--orient TARGET [--flow [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--mermaid [sequence|map]] [--to TARGET]] [--blueprint] [--seams] [--runtime] [--exists FILE] [--init [--force]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -112,6 +114,7 @@ fn usage_error(msg: &str) -> ! {
 fn parse_args() -> Args {
     let mut a = Args {
         depth: 4,
+        limit: 25,
         ..Args::default()
     };
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -157,6 +160,13 @@ fn parse_args() -> Args {
             "--mcp" => a.mcp = true,
             "--no-duplicates" => a.no_duplicates = true,
             "--exists" => a.exists = Some(next_value("--exists")),
+            "--status" => a.status = Some(next_value("--status")),
+            "--limit" => {
+                let v = next_value("--limit");
+                a.limit = v
+                    .parse::<i64>()
+                    .unwrap_or_else(|_| usage_error("--limit needs an integer"));
+            }
             "--flow" => a.flow = true,
             "--html" => a.html = true,
             "--init" => a.init = true,
@@ -1040,6 +1050,58 @@ fn main() {
         let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
         let conc = mcview_views::heatmap::concentration(&rows);
         print_map(&pcfg.name, &rows, &conc, !pcfg.modules.is_empty(), args.json);
+        return;
+    }
+
+    // `--status`: espejo de la rama homónima de `mcview.py` — lista un
+    // nivel (`--status DEAD_CANDIDATE [--limit N] [--json]`), ordenada por
+    // archivo; quien está probado en runtime sale `ALIVE_PROVEN`.
+    if let Some(status) = &args.status {
+        let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+            vgraph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+        let mut chosen: Vec<&String> = census
+            .levels
+            .get(status)
+            .map(|ids| ids.iter().collect())
+            .unwrap_or_default();
+        chosen.sort_by(|a, b| {
+            let (fa, fb) = (
+                by_id.get(a.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
+                by_id.get(b.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
+            );
+            fa.cmp(fb).then_with(|| a.cmp(b))
+        });
+        let limit = usize::try_from(args.limit.max(0)).unwrap_or(usize::MAX);
+        if args.json {
+            let rows: Vec<serde_json::Value> = chosen
+                .iter()
+                .take(limit)
+                .filter_map(|sid| {
+                    by_id.get(sid.as_str()).map(|s| {
+                        serde_json::json!({
+                            "name": s.name,
+                            "kind": s.kind,
+                            "loc": s.loc(),
+                            "status": if proven.contains(*sid) {
+                                "ALIVE_PROVEN"
+                            } else {
+                                status.as_str()
+                            },
+                        })
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+        } else {
+            println!("{status} — {}", glosa(status));
+            println!("  {} symbols\n", chosen.len());
+            for sid in chosen.iter().take(limit) {
+                if let Some(s) = by_id.get(sid.as_str()) {
+                    let mark = if proven.contains(*sid) { "  [EXECUTED]" } else { "" };
+                    println!("  {:8} {:34} {}{}", s.kind, s.name, s.loc(), mark);
+                }
+            }
+        }
         return;
     }
 

@@ -49,6 +49,7 @@ import oracle_graph_helpers  # noqa: E402
 import oracle_heatmap  # noqa: E402
 import oracle_numeric  # noqa: E402
 import oracle_orient  # noqa: E402
+import oracle_page  # noqa: E402
 import oracle_render  # noqa: E402
 import oracle_seams  # noqa: E402
 import oracle_sequence  # noqa: E402
@@ -58,7 +59,7 @@ import oracle_walkthrough  # noqa: E402
 # recién generado del mismo dest, nunca el versionado viejo).
 MODULES = (oracle_facts, oracle_graph_helpers, oracle_graph, oracle_heatmap, oracle_sequence,
            oracle_flow, oracle_orient, oracle_atlas, oracle_diff, oracle_render,
-           oracle_seams, oracle_numeric, oracle_walkthrough)
+           oracle_seams, oracle_numeric, oracle_page, oracle_walkthrough)
 
 
 def generate_all(dest: str | None = None) -> dict[str, bytes]:

@@ -26,6 +26,7 @@ pub mod graph;
 pub mod heatmap;
 pub mod journey;
 pub mod orient;
+pub mod page;
 pub mod seams;
 pub mod sequence;
 pub mod tokens;

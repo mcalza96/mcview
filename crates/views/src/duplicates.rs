@@ -124,6 +124,54 @@ pub fn ngrams(s: &str) -> BTreeSet<String> {
     out
 }
 
+/// Top-level statements in a transported skeleton: the count the
+/// minimum-statements rule (`cfg.min_statements`) compares against, read
+/// off the shape itself because the facts carry the skeleton, not the AST
+/// (mirrors `extraction/rs.py:_piezas` for the `|`-joined rows).
+///
+/// - Python row: `Module([s1, s2, …])` — elements of the outer list, with
+///   nested brackets and quoted strings (which may hold commas/brackets)
+///   skipped at depth.
+/// - Rust row: one shape per statement joined by `|`.
+pub fn statement_count(skeleton: &str) -> usize {
+    if skeleton.is_empty() {
+        return 0;
+    }
+    let Some(rest) = skeleton.strip_prefix("Module([") else {
+        return skeleton.matches('|').count() + 1;
+    };
+    if rest.starts_with(']') {
+        return 0;
+    }
+    let mut depth: i32 = 1; // inside Module([
+    let mut commas = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in rest.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 1 => commas += 1,
+            _ => {}
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    commas + 1
+}
+
 /// `analyze(project, with_blocks)` over the exported entries, with the
 /// Jaccard threshold explicit (the oracle reads `cfg.jaccard_threshold`).
 /// Entries are consumed in export order, which is the order the oracle
@@ -398,4 +446,36 @@ pub fn blake2b_hex(data: &[u8], digest_size: usize) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::statement_count;
+
+    #[test]
+    fn statement_count_reads_top_level_only() {
+        assert_eq!(statement_count(""), 0);
+        assert_eq!(statement_count("Module([])"), 0);
+        assert_eq!(statement_count("Module([Return(value=Constant(value='_'))])"), 1);
+        // Nested commas (call args, tuples) are not statement separators.
+        assert_eq!(
+            statement_count("Module([Expr(value=Call(func=Name(id='_'), args=[Constant(value='_'), Constant(value='_')], keywords=[])), Return(value=None)])"),
+            2
+        );
+        // Commas/brackets inside quoted strings do not count.
+        assert_eq!(
+            statement_count("Module([Expr(value=Constant(value='a,b]c')), Pass()])"),
+            2
+        );
+        assert_eq!(
+            statement_count("Module([Expr(value=Constant(value=\"x,y\")), Pass(), Pass()])"),
+            3
+        );
+    }
+
+    #[test]
+    fn statement_count_reads_pipe_joined_rows() {
+        assert_eq!(statement_count("Assign|Return"), 2);
+        assert_eq!(statement_count("Assign"), 1);
+    }
 }

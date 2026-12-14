@@ -29,9 +29,8 @@ use crate::py_ast::{Ctx, Kind, PyNode};
 /// A dump field: the runner below applies the `None`-skip and `[]`-buffer
 /// rules of `ast.dump(annotate_fields=False, show_empty=False)`.
 enum Value<'a> {
-    /// Always rendered, positionally or keyword-style.
-    Node(&'a PyNode),
-    /// Skipped (later fields go keyword-style) when `None`.
+    /// Rendered, positionally or keyword-style, when present; skipped
+    /// (later fields go keyword-style) when `None`.
     OptNode(Option<&'a PyNode>),
     /// Buffered when empty, rendered `[a, b]` otherwise.
     Nodes(&'a [PyNode]),
@@ -79,7 +78,6 @@ fn py_repr(s: &str) -> String {
 
 fn render_value(v: Value) -> String {
     match v {
-        Value::Node(n) => dump_node(n),
         Value::OptNode(Some(n)) => dump_node(n),
         Value::OptNode(None) => unreachable!("skipped before render"),
         Value::Nodes(ns) => format!(
@@ -120,6 +118,23 @@ fn is_skipped(v: &Value) -> bool {
         v,
         Value::OptNode(None) | Value::OptStr(None) | Value::Skip
     )
+}
+
+/// Checked child access (T-RUST-19L): the `Kind` payloads promise counts
+/// the node may not keep, so the skeleton never indexes blindly. `None`
+/// degrades to a skipped field instead of panicking; on a well-formed
+/// tree this is identical to direct indexing.
+fn child(n: &PyNode, i: usize) -> Option<&PyNode> {
+    n.children.get(i)
+}
+
+/// Checked child range (T-RUST-19L): clamps to what the node really
+/// holds; the missing tail renders empty instead of panicking.
+pub(crate) fn slice(n: &PyNode, start: usize, end: usize) -> &[PyNode] {
+    let len = n.children.len();
+    let s = start.min(len);
+    let e = end.clamp(s, len);
+    &n.children[s..e]
 }
 
 fn render_fields(fields: Vec<(&'static str, Value)>) -> String {
@@ -227,19 +242,22 @@ pub fn dump_node(n: &PyNode) -> String {
             };
             let dec_end = decorators.end;
             let (returns, tps) = if *has_returns {
-                (Some(&n.children[dec_end]), &n.children[dec_end + 1..])
+                (
+                    child(n, dec_end),
+                    slice(n, dec_end.saturating_add(1), n.children.len()),
+                )
             } else {
-                (None, &n.children[dec_end..])
+                (None, slice(n, dec_end, n.children.len()))
             };
             (
                 cls,
                 vec![
                     ("name", Value::Str(name.clone())),
-                    ("args", Value::Node(&n.children[0])),
-                    ("body", Value::Nodes(&n.children[body.clone()])),
+                    ("args", Value::OptNode(child(n, 0))),
+                    ("body", Value::Nodes(slice(n, body.start, body.end))),
                     (
                         "decorator_list",
-                        Value::Nodes(&n.children[decorators.clone()]),
+                        Value::Nodes(slice(n, decorators.start, decorators.end)),
                     ),
                     ("returns", Value::OptNode(returns)),
                     ("type_comment", Value::Skip),
@@ -253,17 +271,17 @@ pub fn dump_node(n: &PyNode) -> String {
             keywords,
             body,
         } => {
-            let tps = &n.children[decorators.end..];
+            let tps = slice(n, decorators.end, n.children.len());
             (
                 "ClassDef",
                 vec![
                     ("name", Value::Str(name.clone())),
-                    ("bases", Value::Nodes(&n.children[..keywords.start])),
-                    ("keywords", Value::Nodes(&n.children[keywords.clone()])),
-                    ("body", Value::Nodes(&n.children[body.clone()])),
+                    ("bases", Value::Nodes(slice(n, 0, keywords.start))),
+                    ("keywords", Value::Nodes(slice(n, keywords.start, keywords.end))),
+                    ("body", Value::Nodes(slice(n, body.start, body.end))),
                     (
                         "decorator_list",
-                        Value::Nodes(&n.children[decorators.clone()]),
+                        Value::Nodes(slice(n, decorators.start, decorators.end)),
                     ),
                     ("type_params", Value::Nodes(tps)),
                 ],
@@ -281,16 +299,16 @@ pub fn dump_node(n: &PyNode) -> String {
         } => (
             "arguments",
             vec![
-                ("posonlyargs", Value::Nodes(&n.children[posonly.clone()])),
-                ("args", Value::Nodes(&n.children[args.clone()])),
-                ("vararg", Value::OptNode(vararg.map(|i| &n.children[i]))),
-                ("kwonlyargs", Value::Nodes(&n.children[kwonly.clone()])),
+                ("posonlyargs", Value::Nodes(slice(n, posonly.start, posonly.end))),
+                ("args", Value::Nodes(slice(n, args.start, args.end))),
+                ("vararg", Value::OptNode(vararg.and_then(|i| child(n, i)))),
+                ("kwonlyargs", Value::Nodes(slice(n, kwonly.start, kwonly.end))),
                 (
                     "kw_defaults",
-                    Value::Nodes(&n.children[kw_defaults.clone()]),
+                    Value::Nodes(slice(n, kw_defaults.start, kw_defaults.end)),
                 ),
-                ("kwarg", Value::OptNode(kwarg.map(|i| &n.children[i]))),
-                ("defaults", Value::Nodes(&n.children[defaults.clone()])),
+                ("kwarg", Value::OptNode(kwarg.and_then(|i| child(n, i)))),
+                ("defaults", Value::Nodes(slice(n, defaults.start, defaults.end))),
             ],
         ),
         Kind::Arg { .. } => (
@@ -314,7 +332,7 @@ pub fn dump_node(n: &PyNode) -> String {
         Kind::Attribute { ctx, .. } => (
             "Attribute",
             vec![
-                ("value", Value::Node(&n.children[0])),
+                ("value", Value::OptNode(child(n, 0))),
                 // `_Anonymizer` erases the attribute, keeps value and ctx.
                 ("attr", Value::Str("_".to_owned())),
                 ("ctx", ctx_leaf(ctx)),
@@ -332,33 +350,33 @@ pub fn dump_node(n: &PyNode) -> String {
         Kind::If { body, orelse } => (
             "If",
             vec![
-                ("test", Value::Node(&n.children[0])),
-                ("body", Value::Nodes(&n.children[body.clone()])),
-                ("orelse", Value::Nodes(&n.children[orelse.clone()])),
+                ("test", Value::OptNode(child(n, 0))),
+                ("body", Value::Nodes(slice(n, body.start, body.end))),
+                ("orelse", Value::Nodes(slice(n, orelse.start, orelse.end))),
             ],
         ),
         Kind::For { body, orelse, is_async } => (
             if *is_async { "AsyncFor" } else { "For" },
             vec![
-                ("target", Value::Node(&n.children[0])),
-                ("iter", Value::Node(&n.children[1])),
-                ("body", Value::Nodes(&n.children[body.clone()])),
-                ("orelse", Value::Nodes(&n.children[orelse.clone()])),
+                ("target", Value::OptNode(child(n, 0))),
+                ("iter", Value::OptNode(child(n, 1))),
+                ("body", Value::Nodes(slice(n, body.start, body.end))),
+                ("orelse", Value::Nodes(slice(n, orelse.start, orelse.end))),
             ],
         ),
         Kind::While { body, orelse } => (
             "While",
             vec![
-                ("test", Value::Node(&n.children[0])),
-                ("body", Value::Nodes(&n.children[body.clone()])),
-                ("orelse", Value::Nodes(&n.children[orelse.clone()])),
+                ("test", Value::OptNode(child(n, 0))),
+                ("body", Value::Nodes(slice(n, body.start, body.end))),
+                ("orelse", Value::Nodes(slice(n, orelse.start, orelse.end))),
             ],
         ),
         Kind::With { body, is_async } => (
             if *is_async { "AsyncWith" } else { "With" },
             vec![
-                ("items", Value::Nodes(&n.children[..body.start])),
-                ("body", Value::Nodes(&n.children[body.clone()])),
+                ("items", Value::Nodes(slice(n, 0, body.start))),
+                ("body", Value::Nodes(slice(n, body.start, body.end))),
             ],
         ),
         Kind::Try { body, handlers, orelse } | Kind::TryStar { body, handlers, orelse } => {
@@ -370,32 +388,35 @@ pub fn dump_node(n: &PyNode) -> String {
             (
                 cls,
                 vec![
-                    ("body", Value::Nodes(&n.children[body.clone()])),
-                    ("handlers", Value::Nodes(&n.children[handlers.clone()])),
-                    ("orelse", Value::Nodes(&n.children[orelse.clone()])),
-                    ("finalbody", Value::Nodes(&n.children[orelse.end..])),
+                    ("body", Value::Nodes(slice(n, body.start, body.end))),
+                    ("handlers", Value::Nodes(slice(n, handlers.start, handlers.end))),
+                    ("orelse", Value::Nodes(slice(n, orelse.start, orelse.end))),
+                    (
+                        "finalbody",
+                        Value::Nodes(slice(n, orelse.end, n.children.len())),
+                    ),
                 ],
             )
         }
         Kind::Match { cases } => (
             "Match",
             vec![
-                ("subject", Value::Node(&n.children[0])),
-                ("cases", Value::Nodes(&n.children[cases.clone()])),
+                ("subject", Value::OptNode(child(n, 0))),
+                ("cases", Value::Nodes(slice(n, cases.start, cases.end))),
             ],
         ),
         Kind::MatchCase { body } => {
             let (pattern, guard) = if body.start > 1 {
-                (Some(&n.children[0]), Some(&n.children[1]))
+                (child(n, 0), child(n, 1))
             } else {
-                (Some(&n.children[0]), None)
+                (child(n, 0), None)
             };
             (
                 "match_case",
                 vec![
                     ("pattern", Value::OptNode(pattern)),
                     ("guard", Value::OptNode(guard)),
-                    ("body", Value::Nodes(&n.children[body.clone()])),
+                    ("body", Value::Nodes(slice(n, body.start, body.end))),
                 ],
             )
         }
@@ -416,23 +437,36 @@ pub fn dump_node(n: &PyNode) -> String {
         Kind::MatchMapping { keys, rest } => (
             "MatchMapping",
             vec![
-                ("keys", Value::Nodes(&n.children[..*keys])),
-                ("patterns", Value::Nodes(&n.children[*keys..])),
+                ("keys", Value::Nodes(slice(n, 0, *keys))),
+                ("patterns", Value::Nodes(slice(n, *keys, n.children.len()))),
                 ("rest", Value::OptStr(rest.clone())),
             ],
         ),
+        // T-RUST-19L: `npos` comes from the translator and the node may
+        // hold fewer children; clamp both slices so a short node degrades
+        // (registers what it holds) instead of panicking.
         Kind::MatchClass { npos, kwd_attrs } => (
             "MatchClass",
             vec![
-                ("cls", Value::Node(&n.children[0])),
-                ("patterns", Value::Nodes(&n.children[1..1 + npos])),
+                ("cls", Value::OptNode(child(n, 0))),
+                (
+                    "patterns",
+                    Value::Nodes(slice(n, 1, 1usize.saturating_add(*npos))),
+                ),
                 ("kwd_attrs", Value::StrList(kwd_attrs.clone())),
-                ("kwd_patterns", Value::Nodes(&n.children[1 + npos..])),
+                (
+                    "kwd_patterns",
+                    Value::Nodes(slice(
+                        n,
+                        1usize.saturating_add(*npos),
+                        n.children.len(),
+                    )),
+                ),
             ],
         ),
         Kind::ExceptHandler { name, body } => {
             let ty = if body.start > 0 {
-                Some(&n.children[0])
+                child(n, 0)
             } else {
                 None
             };
@@ -441,52 +475,64 @@ pub fn dump_node(n: &PyNode) -> String {
                 vec![
                     ("type", Value::OptNode(ty)),
                     ("name", Value::OptStr(name.clone())),
-                    ("body", Value::Nodes(&n.children[body.clone()])),
+                    ("body", Value::Nodes(slice(n, body.start, body.end))),
                 ],
             )
         }
         Kind::Lambda => (
             "Lambda",
             vec![
-                ("args", Value::Node(&n.children[0])),
-                ("body", Value::Node(&n.children[1])),
+                ("args", Value::OptNode(child(n, 0))),
+                ("body", Value::OptNode(child(n, 1))),
             ],
         ),
         Kind::ListComp => (
             "ListComp",
             vec![
-                ("elt", Value::Node(&n.children[0])),
-                ("generators", Value::Nodes(&n.children[1..])),
+                ("elt", Value::OptNode(child(n, 0))),
+                (
+                    "generators",
+                    Value::Nodes(slice(n, 1, n.children.len())),
+                ),
             ],
         ),
         Kind::SetComp => (
             "SetComp",
             vec![
-                ("elt", Value::Node(&n.children[0])),
-                ("generators", Value::Nodes(&n.children[1..])),
+                ("elt", Value::OptNode(child(n, 0))),
+                (
+                    "generators",
+                    Value::Nodes(slice(n, 1, n.children.len())),
+                ),
             ],
         ),
         Kind::DictComp => (
             "DictComp",
             vec![
-                ("key", Value::Node(&n.children[0])),
-                ("value", Value::Node(&n.children[1])),
-                ("generators", Value::Nodes(&n.children[2..])),
+                ("key", Value::OptNode(child(n, 0))),
+                ("value", Value::OptNode(child(n, 1))),
+                (
+                    "generators",
+                    Value::Nodes(slice(n, 2, n.children.len())),
+                ),
             ],
         ),
         Kind::GeneratorExp => (
             "GeneratorExp",
             vec![
-                ("elt", Value::Node(&n.children[0])),
-                ("generators", Value::Nodes(&n.children[1..])),
+                ("elt", Value::OptNode(child(n, 0))),
+                (
+                    "generators",
+                    Value::Nodes(slice(n, 1, n.children.len())),
+                ),
             ],
         ),
         Kind::Comprehension { is_async } => (
             "comprehension",
             vec![
-                ("target", Value::Node(&n.children[0])),
-                ("iter", Value::Node(&n.children[1])),
-                ("ifs", Value::Nodes(&n.children[2..])),
+                ("target", Value::OptNode(child(n, 0))),
+                ("iter", Value::OptNode(child(n, 1))),
+                ("ifs", Value::Nodes(slice(n, 2, n.children.len()))),
                 (
                     "is_async",
                     Value::Raw(if *is_async { "1".to_owned() } else { "0".to_owned() }),
@@ -509,9 +555,12 @@ pub fn dump_node(n: &PyNode) -> String {
             (
                 "Call",
                 vec![
-                    ("func", Value::Node(&n.children[0])),
-                    ("args", Value::Nodes(&n.children[1..kw_start])),
-                    ("keywords", Value::Nodes(&n.children[kw_start..])),
+                    ("func", Value::OptNode(child(n, 0))),
+                    ("args", Value::Nodes(slice(n, 1, kw_start))),
+                    (
+                        "keywords",
+                        Value::Nodes(slice(n, kw_start, n.children.len())),
+                    ),
                 ],
             )
         }
@@ -526,20 +575,23 @@ pub fn dump_node(n: &PyNode) -> String {
                         Value::Str("_".to_owned())
                     },
                 ),
-                ("value", Value::Node(&n.children[0])),
+                ("value", Value::OptNode(child(n, 0))),
             ],
         ),
         Kind::Dict { keys } => (
             "Dict",
             vec![
-                ("keys", Value::Nodes(&n.children[..*keys])),
-                ("values", Value::Nodes(&n.children[*keys..])),
+                ("keys", Value::Nodes(slice(n, 0, *keys))),
+                (
+                    "values",
+                    Value::Nodes(slice(n, *keys, n.children.len())),
+                ),
             ],
         ),
         Kind::Starred { ctx } => (
             "Starred",
             vec![
-                ("value", Value::Node(&n.children[0])),
+                ("value", Value::OptNode(child(n, 0))),
                 ("ctx", ctx_leaf(ctx)),
             ],
         ),
@@ -560,24 +612,24 @@ pub fn dump_node(n: &PyNode) -> String {
         Kind::Subscript { ctx } => (
             "Subscript",
             vec![
-                ("value", Value::Node(&n.children[0])),
-                ("slice", Value::Node(&n.children[1])),
+                ("value", Value::OptNode(child(n, 0))),
+                ("slice", Value::OptNode(child(n, 1))),
                 ("ctx", ctx_leaf(ctx)),
             ],
         ),
         Kind::BinOp { op } => (
             "BinOp",
             vec![
-                ("left", Value::Node(&n.children[0])),
+                ("left", Value::OptNode(child(n, 0))),
                 ("op", Value::Leaf(op)),
-                ("right", Value::Node(&n.children[1])),
+                ("right", Value::OptNode(child(n, 1))),
             ],
         ),
         Kind::UnaryOp { op } => (
             "UnaryOp",
             vec![
                 ("op", Value::Leaf(op)),
-                ("operand", Value::Node(&n.children[0])),
+                ("operand", Value::OptNode(child(n, 0))),
             ],
         ),
         Kind::BoolOp { op } => (
@@ -590,23 +642,26 @@ pub fn dump_node(n: &PyNode) -> String {
         Kind::AugAssign { op } => (
             "AugAssign",
             vec![
-                ("target", Value::Node(&n.children[0])),
+                ("target", Value::OptNode(child(n, 0))),
                 ("op", Value::Leaf(op)),
-                ("value", Value::Node(&n.children[1])),
+                ("value", Value::OptNode(child(n, 1))),
             ],
         ),
         Kind::Compare { ops } => (
             "Compare",
             vec![
-                ("left", Value::Node(&n.children[0])),
+                ("left", Value::OptNode(child(n, 0))),
                 ("ops", Value::LeafList(ops.clone())),
-                ("comparators", Value::Nodes(&n.children[1..])),
+                (
+                    "comparators",
+                    Value::Nodes(slice(n, 1, n.children.len())),
+                ),
             ],
         ),
         Kind::FormattedValue { conversion } => (
             "FormattedValue",
             vec![
-                ("value", Value::Node(&n.children[0])),
+                ("value", Value::OptNode(child(n, 0))),
                 ("conversion", Value::Raw(conversion.to_string())),
                 (
                     "format_spec",
@@ -617,8 +672,8 @@ pub fn dump_node(n: &PyNode) -> String {
         Kind::AnnAssign { simple } => (
             "AnnAssign",
             vec![
-                ("target", Value::Node(&n.children[0])),
-                ("annotation", Value::Node(&n.children[1])),
+                ("target", Value::OptNode(child(n, 0))),
+                ("annotation", Value::OptNode(child(n, 1))),
                 ("value", Value::OptNode(n.children.get(2))),
                 (
                     "simple",
@@ -648,7 +703,7 @@ pub fn dump_node(n: &PyNode) -> String {
 /// class name the translator recorded in `op`.
 fn dump_generic(op: &str, n: &PyNode) -> String {
     let fields: Vec<(&'static str, Value)> = match op {
-        "Expr" => vec![("value", Value::Node(&n.children[0]))],
+        "Expr" => vec![("value", Value::OptNode(child(n, 0)))],
         "Return" => vec![("value", Value::OptNode(n.children.first()))],
         "Delete" => vec![("targets", Value::Nodes(&n.children))],
         "Raise" => vec![
@@ -656,26 +711,35 @@ fn dump_generic(op: &str, n: &PyNode) -> String {
             ("cause", Value::OptNode(n.children.get(1))),
         ],
         "Assert" => vec![
-            ("test", Value::Node(&n.children[0])),
+            ("test", Value::OptNode(child(n, 0))),
             ("msg", Value::OptNode(n.children.get(1))),
         ],
-        "Assign" => vec![
-            ("targets", Value::Nodes(&n.children[..n.children.len() - 1])),
-            ("value", Value::Node(&n.children[n.children.len() - 1])),
-            ("type_comment", Value::Skip),
-        ],
+        "Assign" => {
+            let last = n.children.len().checked_sub(1);
+            vec![
+                (
+                    "targets",
+                    Value::Nodes(slice(n, 0, last.unwrap_or(0))),
+                ),
+                (
+                    "value",
+                    Value::OptNode(last.and_then(|l| child(n, l))),
+                ),
+                ("type_comment", Value::Skip),
+            ]
+        }
         "Pass" | "Break" | "Continue" => vec![],
-        "Await" => vec![("value", Value::Node(&n.children[0]))],
+        "Await" => vec![("value", Value::OptNode(child(n, 0)))],
         "Yield" => vec![("value", Value::OptNode(n.children.first()))],
-        "YieldFrom" => vec![("value", Value::Node(&n.children[0]))],
+        "YieldFrom" => vec![("value", Value::OptNode(child(n, 0)))],
         "NamedExpr" => vec![
-            ("target", Value::Node(&n.children[0])),
-            ("value", Value::Node(&n.children[1])),
+            ("target", Value::OptNode(child(n, 0))),
+            ("value", Value::OptNode(child(n, 1))),
         ],
         "IfExp" => vec![
-            ("test", Value::Node(&n.children[0])),
-            ("body", Value::Node(&n.children[1])),
-            ("orelse", Value::Node(&n.children[2])),
+            ("test", Value::OptNode(child(n, 0))),
+            ("body", Value::OptNode(child(n, 1))),
+            ("orelse", Value::OptNode(child(n, 2))),
         ],
         "JoinedStr" => vec![("values", Value::Nodes(&n.children))],
         "Set" => vec![("elts", Value::Nodes(&n.children))],
@@ -692,18 +756,22 @@ fn dump_generic(op: &str, n: &PyNode) -> String {
             ]
         }
         "withitem" => vec![
-            ("context_expr", Value::Node(&n.children[0])),
+            ("context_expr", Value::OptNode(child(n, 0))),
             ("optional_vars", Value::OptNode(n.children.get(1))),
         ],
-        "MatchValue" => vec![("value", Value::Node(&n.children[0]))],
+        "MatchValue" => vec![("value", Value::OptNode(child(n, 0)))],
         "MatchOr" => vec![("patterns", Value::Nodes(&n.children))],
         "MatchSequence" => vec![("patterns", Value::Nodes(&n.children))],
         "TypeAlias" => {
-            let last = n.children.len() - 1;
+            let last = n.children.len().checked_sub(1);
+            let tps: &[PyNode] = match last {
+                Some(l) => slice(n, 1, l),
+                None => &[],
+            };
             vec![
-                ("name", Value::Node(&n.children[0])),
-                ("type_params", Value::Nodes(&n.children[1..last])),
-                ("value", Value::Node(&n.children[last])),
+                ("name", Value::OptNode(child(n, 0))),
+                ("type_params", Value::Nodes(tps)),
+                ("value", Value::OptNode(last.and_then(|l| child(n, l)))),
             ]
         }
         // Unreachable shapes (kept total): dump children positionally so a
@@ -727,7 +795,7 @@ fn dump_generic(op: &str, n: &PyNode) -> String {
 fn is_bare_constant(stmt: &PyNode) -> bool {
     matches!(&stmt.kind, Kind::Generic { op } if *op == "Expr")
         && stmt.children.len() == 1
-        && matches!(stmt.children[0].kind, Kind::Constant { .. })
+        && matches!(stmt.children.first(), Some(c) if matches!(c.kind, Kind::Constant { .. }))
 }
 
 /// One body (function or block) → the anonymized shape. `None` when
@@ -782,40 +850,41 @@ pub fn blocks_of(root_body: &[PyNode]) -> Vec<(u32, &'static str, String)> {
             Kind::Function { .. } | Kind::Class { .. } => continue,
             Kind::If { body, orelse } => {
                 let (b, o) = (body.clone(), orelse.clone());
-                push_block(&mut out, &mut stack, node, "if", &node.children[b]);
-                push_block(&mut out, &mut stack, node, "else", &node.children[o]);
+                push_block(&mut out, &mut stack, node, "if", slice(node, b.start, b.end));
+                push_block(&mut out, &mut stack, node, "else", slice(node, o.start, o.end));
             }
             Kind::For { body, orelse, .. } => {
                 let (b, o) = (body.clone(), orelse.clone());
-                push_block(&mut out, &mut stack, node, "for", &node.children[b]);
-                push_block(&mut out, &mut stack, node, "for-else", &node.children[o]);
+                push_block(&mut out, &mut stack, node, "for", slice(node, b.start, b.end));
+                push_block(&mut out, &mut stack, node, "for-else", slice(node, o.start, o.end));
             }
             Kind::While { body, orelse } => {
                 let (b, o) = (body.clone(), orelse.clone());
-                push_block(&mut out, &mut stack, node, "while", &node.children[b]);
-                push_block(&mut out, &mut stack, node, "while-else", &node.children[o]);
+                push_block(&mut out, &mut stack, node, "while", slice(node, b.start, b.end));
+                push_block(&mut out, &mut stack, node, "while-else", slice(node, o.start, o.end));
             }
             Kind::With { body, .. } => {
                 let b = body.clone();
-                push_block(&mut out, &mut stack, node, "with", &node.children[b]);
+                push_block(&mut out, &mut stack, node, "with", slice(node, b.start, b.end));
             }
             Kind::Try { body, handlers, orelse } | Kind::TryStar { body, handlers, orelse } => {
                 let (b, h, o) = (body.clone(), handlers.clone(), orelse.clone());
                 let tail = o.end;
-                push_block(&mut out, &mut stack, node, "try", &node.children[b]);
-                push_block(&mut out, &mut stack, node, "try-else", &node.children[o]);
+                let len = node.children.len();
+                push_block(&mut out, &mut stack, node, "try", slice(node, b.start, b.end));
+                push_block(&mut out, &mut stack, node, "try-else", slice(node, o.start, o.end));
                 push_block(
                     &mut out,
                     &mut stack,
                     node,
                     "finally",
-                    &node.children[tail..],
+                    slice(node, tail, len),
                 );
-                stack.extend(node.children[h].iter());
+                stack.extend(slice(node, h.start, h.end).iter());
             }
             Kind::ExceptHandler { body, .. } => {
                 let b = body.clone();
-                push_block(&mut out, &mut stack, node, "except", &node.children[b]);
+                push_block(&mut out, &mut stack, node, "except", slice(node, b.start, b.end));
             }
             _ => continue,
         }

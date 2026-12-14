@@ -256,3 +256,63 @@ fn match_viaja_en_skeleton_sin_bloques() {
     // `_COMPUESTOS` has no `match`: the oracle never descends into cases.
     assert!(blocks_of(&v, "elige").is_empty(), "match yields no blocks");
 }
+
+#[test]
+fn match_class_keyword_only_no_entra_en_panico() {
+    // T-RUST-19L (M-636, mínimo del PO): `case Accepted(data=name)` tumbaba
+    // la corrida (`Kind::MatchClass`: `n.children[1..1 + npos]` con `npos`
+    // incluyendo o desplazado por los `kwd_patterns`).
+    let src = "def f(r):\n    match r:\n        case Accepted(data=name):\n            return name\n";
+    let facts = std::panic::catch_unwind(|| {
+        mcview_extract::extract_file(std::path::Path::new("m.py"), src)
+    });
+    assert!(facts.is_ok(), "extraer un MatchClass no entra en pánico");
+    let v = serde_json::to_value(&facts.unwrap().expect("m.py: no facts"))
+        .expect("facts serialize to JSON");
+    assert_eq!(
+        must_body(&v, "f"),
+        "Module([Match(Name('_', Load()), [match_case(MatchClass(Name('_', Load()), [], ['data'], [MatchAs(name='name')]), body=[Return(Name('_', Load()))])])])",
+    );
+}
+
+#[test]
+fn match_class_con_kwargs_separa_posicionales() {
+    // T-RUST-19L: con patrones keyword el corte `patterns | kwd_patterns`
+    // debe caer entre posicionales y keywords, como el oráculo.
+    let src = "def elige(x):\n    match x:\n        case Punto(a, b=c):\n            return a\n";
+    let facts = std::panic::catch_unwind(|| {
+        mcview_extract::extract_file(std::path::Path::new("kconfig_kw_min.py"), src)
+    });
+    assert!(facts.is_ok(), "extraer un MatchClass con kwargs no entra en pánico");
+    let v = serde_json::to_value(&facts.unwrap().expect("kconfig_kw_min.py: no facts"))
+        .expect("facts serialize to JSON");
+    assert_eq!(
+        must_body(&v, "elige"),
+        "Module([Match(Name('_', Load()), [match_case(MatchClass(Name('_', Load()), [MatchAs(name='a')], ['b'], [MatchAs(name='c')]), body=[Return(Name('_', Load()))])])])",
+    );
+}
+
+#[test]
+fn un_archivo_fallido_no_bloquea_al_resto() {
+    // T-RUST-19L: el lote trae el archivo que tumbaba la corrida junto a
+    // archivos sanos; la corrida termina y el resto sale intacto.
+    let lote: &[(&str, &str)] = &[
+        (
+            "kconfig_min.py",
+            "def elige(x):\n    match x:\n        case Ref(name):\n            return name\n",
+        ),
+        ("sano_a.py", "def uno():\n    return 1\n"),
+        ("sano_b.py", "def dos():\n    return 2\n"),
+    ];
+    let mut salidas = 0usize;
+    for (rel, src) in lote {
+        let facts = std::panic::catch_unwind(|| {
+            mcview_extract::extract_file(std::path::Path::new(rel), src)
+        });
+        assert!(facts.is_ok(), "{rel} no interrumpe el lote");
+        let facts = facts.unwrap();
+        assert!(facts.is_some(), "{rel} sale del extractor");
+        salidas += 1;
+    }
+    assert_eq!(salidas, lote.len(), "todo el lote sale, incluido el que fallaba");
+}

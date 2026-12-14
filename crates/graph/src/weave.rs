@@ -822,6 +822,7 @@ mod tests {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+            ..Default::default()
         }
     }
 

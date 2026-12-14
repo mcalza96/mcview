@@ -57,6 +57,7 @@ fn config() -> Config {
             .iter()
             .map(|s| s.to_string())
             .collect(),
+        ..Default::default()
     }
 }
 

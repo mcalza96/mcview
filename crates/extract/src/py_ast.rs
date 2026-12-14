@@ -1655,6 +1655,23 @@ impl<'a> Translator<'a> {
 
     /// `match` case patterns. Capture names are CPython strings, not Name
     /// nodes, so they must not become refs.
+    fn push_keyword_pattern(
+        &self,
+        kwd_attrs: &mut Vec<String>,
+        kwds: &mut Vec<PyNode>,
+        node: Node,
+    ) {
+        // `keyword_pattern(attr, value)`: the attribute name is a CPython
+        // string, the value a positional slot of the keyword section.
+        let inner = self.named(node);
+        if let Some(attr) = inner.first() {
+            kwd_attrs.push(self.text(*attr));
+        }
+        if inner.len() >= 2 {
+            kwds.push(self.translate_match_pattern(inner[1]));
+        }
+    }
+
     fn translate_match_pattern(&self, node: Node) -> PyNode {
         match node.kind() {
             "case_pattern" => {
@@ -1804,28 +1821,40 @@ impl<'a> Translator<'a> {
             }
             "class_pattern" => {
                 // MatchClass(cls, patterns…, kwd_attrs, kwd_patterns…): the
-                // keyword attribute names are CPython strings.
+                // keyword attribute names are CPython strings. `npos`
+                // counts positional patterns only: `cls` (the dotted
+                // name) is children[0] but not a pattern (T-RUST-19L:
+                // counting it made `dump_node` slice past the end).
                 let mut children: Vec<PyNode> = vec![];
                 let mut kwd_attrs: Vec<String> = vec![];
                 let mut kwds: Vec<PyNode> = vec![];
+                let mut npos = 0usize;
                 for c in self.named(node) {
                     match c.kind() {
                         "dotted_name" => children.push(self.translate_dotted_value(c)),
                         "keyword_pattern" => {
+                            self.push_keyword_pattern(&mut kwd_attrs, &mut kwds, c);
+                        }
+                        "case_pattern" => {
                             let inner = self.named(c);
-                            if let Some(attr) = inner.first() {
-                                kwd_attrs.push(self.text(*attr));
-                            }
-                            if inner.len() >= 2 {
-                                kwds.push(self.translate_match_pattern(inner[1]));
+                            if inner.len() == 1 && inner[0].kind() == "keyword_pattern" {
+                                // `case C(a, b=c)`: the keyword pattern
+                                // arrives wrapped in a `case_pattern` — it
+                                // belongs to the keyword slots, not to the
+                                // positional count (T-RUST-19L).
+                                self.push_keyword_pattern(&mut kwd_attrs, &mut kwds, inner[0]);
+                            } else {
+                                children.push(self.translate_match_pattern(c));
+                                npos += 1;
                             }
                         }
-                        "case_pattern" => children.push(self.translate_match_pattern(c)),
-                        "splat_pattern" => children.push(self.translate_match_star(c)),
+                        "splat_pattern" => {
+                            children.push(self.translate_match_star(c));
+                            npos += 1;
+                        }
                         _ => {}
                     }
                 }
-                let npos = children.len();
                 children.extend(kwds);
                 pynode(
                     Kind::MatchClass {

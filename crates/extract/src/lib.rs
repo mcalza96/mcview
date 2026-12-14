@@ -92,6 +92,20 @@ pub const LANGUAGES: &[LanguageEntry] = &[
     },
 ];
 
+/// Panic barrier (T-RUST-19L): one file's extractor must never abort
+/// the whole run. A failing file warns on stderr naming its path and
+/// yields `None` (the omission the collector already understands), so
+/// the run continues with the rest.
+fn isolated(rel: &str, f: impl FnOnce() -> Option<FileFacts> + std::panic::UnwindSafe) -> Option<FileFacts> {
+    match std::panic::catch_unwind(f) {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!("mcview-extract: aviso: no se pudo extraer {rel}, se omite");
+            None
+        }
+    }
+}
+
 /// The row claiming `path` by extension suffix, if any.
 pub fn entry_for_path(path: &str) -> Option<&'static LanguageEntry> {
     LANGUAGES
@@ -127,19 +141,22 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
 /// `react_router_root` decorators.
 pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     let entry = entry_for_path(path)?;
-    if entry.id == "rust" {
-        return extract_rust_for_path(path, src);
-    }
-    if entry.id == "typescript" {
-        return typescript::extract_typescript_for_path(path, src);
-    }
-    (entry.extract)(src)
+    isolated(path, || {
+        if entry.id == "rust" {
+            return extract_rust_for_path(path, src);
+        }
+        if entry.id == "typescript" {
+            return typescript::extract_typescript_for_path(path, src);
+        }
+        (entry.extract)(src)
+    })
 }
 
 /// Extract `src` by language id; `None` when no row has that id or the
 /// extractor produced no facts.
 pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
-    entry_for_language(id).and_then(|e| (e.extract)(src))
+    let entry = entry_for_language(id)?;
+    isolated(id, || (entry.extract)(src))
 }
 
 /// The single dispatch hook: path extension → entry → `FileFacts`.
@@ -153,15 +170,32 @@ pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
 /// path-agnostic and keeps its old call.
 pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
     let lang = language_for_path(path)?;
-    if lang.id == "rust" {
-        let rel = path.to_string_lossy().replace('\\', "/");
-        return extract_rust_for_path(&rel, src);
-    }
-    (lang.extract)(src)
+    let rel = path.to_string_lossy().replace('\\', "/");
+    isolated(&rel, || {
+        if lang.id == "rust" {
+            return extract_rust_for_path(&rel, src);
+        }
+        (lang.extract)(src)
+    })
 }
 
 /// Dispatch by extension directly (same contract as [`extract_file`]).
 pub fn extract_by_extension(ext: &str, src: &str) -> Option<FileFacts> {
     let lang = language_for_extension(ext)?;
-    (lang.extract)(src)
+    isolated(ext, || (lang.extract)(src))
+}
+
+#[cfg(test)]
+mod aislamiento {
+    use super::isolated;
+
+    #[test]
+    fn el_panico_de_un_archivo_da_none_y_el_resto_pasa() {
+        // T-RUST-19L: la barrera convierte el pánico en omisión con aviso;
+        // la corrida nunca se interrumpe a mitad.
+        let cae: Option<super::FileFacts> = isolated("roto.py", || panic!("boom"));
+        assert!(cae.is_none(), "un archivo fallido se omite, no tumba la corrida");
+        let pasa = isolated("bien.py", || Some(super::FileFacts::default()));
+        assert!(pasa.is_some(), "el resto de los archivos sigue saliendo");
+    }
 }

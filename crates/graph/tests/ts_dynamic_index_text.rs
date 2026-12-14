@@ -50,6 +50,7 @@ fn config(surfaces: Vec<(&str, Vec<String>)>) -> Config {
             .iter()
             .map(|s| s.to_string())
             .collect(),
+        ..Default::default()
     }
 }
 

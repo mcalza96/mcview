@@ -9,7 +9,7 @@
 
 use crate::builtins::is_builtin;
 use crate::py_ast::{Ctx, Kind, PyNode, Translator};
-use crate::py_skeleton::{blocks_of, skeleton_of};
+use crate::py_skeleton::{blocks_of, skeleton_of, slice as sliced};
 use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -424,12 +424,13 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     for n in walk(tree) {
         if let Kind::Function { name, body, .. } = &n.kind {
             let line = n.line.unwrap_or(0);
+            let body = sliced(n, body.start, body.end);
             skeletons.push(SkeletonEntry {
                 line,
                 name: name.clone(),
-                skeleton: skeleton_of(&n.children[body.clone()]),
+                skeleton: skeleton_of(body),
             });
-            for (start, label, skeleton) in blocks_of(&n.children[body.clone()]) {
+            for (start, label, skeleton) in blocks_of(body) {
                 blocks.push(BlockEntry {
                     line,
                     name: name.clone(),

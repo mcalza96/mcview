@@ -391,6 +391,30 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         }
     }
 
+    // T-RUST-18J (PEP 562): `__getattr__`/`__dir__` definidos a nivel de
+    // módulo los llama el sistema de importaciones al fallar un acceso a
+    // atributo, sin que ningún nombre del proyecto los referencie. El módulo
+    // declara ese uso implícito con un sitio a nivel de módulo: la línea 0
+    // no pertenece a ningún símbolo (las reales empiezan en 1), así que
+    // `owner` devuelve `None` y el sitio cae a `module_refs`, que `levels`
+    // siembra como raíz. Dentro de una clase la semántica es distinta
+    // (descriptor de instancia), así que solo cuentan los hijos directos
+    // del módulo. Fuerza y lexico espejan una carga léxica real.
+    for child in &tree.children {
+        if let Kind::Function { name, .. } = &child.kind {
+            if name == "__getattr__" || name == "__dir__" {
+                ref_sites.push(RefSite {
+                    line: 0,
+                    name: name.clone(),
+                    fuerza: 1.0,
+                    lexico: true,
+                    // T-RUST-04Q: only the Rust row resolves paths.
+                    path: String::new(),
+                });
+            }
+        }
+    }
+
     // T-RUST-02B: one skeleton per function symbol (walk order) and the
     // nested-block fingerprints (`_nested_bodies` order). The bridge only
     // transports them; the minimum-statements rule is the consumer's, like

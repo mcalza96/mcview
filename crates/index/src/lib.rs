@@ -31,8 +31,8 @@
 //!   facts hash changes. A repeated query with no change is a hit.
 //! - **On disk**: per-file facts through the T-RUST-10A driver cache
 //!   (`mcview_extract::cache`, shared byte shape), and the derived
-//!   views graph + PageRank (+ duplicates, once computed) under
-//!   `<root>/.mcview/cache/index-v1-<facts-hash>.json`, written
+//!   views graph + PageRank (+ duplicates, once computed) as further
+//!   entries in the same packed file (T-RUST-19E), written
 //!   rename-atomically via the same `DiskCache`. A fresh CLI process
 //!   over an unchanged tree therefore re-uses derivations instead of
 //!   rebuilding them. `MCVIEW_EXTRACT_NO_CACHE=1` disables both disk
@@ -194,6 +194,11 @@ impl Index {
                 regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // One disk-cache instance per process (T-RUST-19E-retorno-2):
+        // `collect` loads the pack once through it, and the derived
+        // blobs below merge over that same loaded pack — a second
+        // instance would gunzip + parse the whole pack all over again.
+        let disk = DiskCache::new(&cfg.root);
         let (facts, file_hashes): (BTreeMap<String, FileFacts>, BTreeMap<String, String>) =
             match given {
                 Some(f) => f
@@ -211,7 +216,8 @@ impl Index {
                         },
                     ),
                 None => {
-                    let collected: Collected = collect::collect(&cfg.root, &cfg, &excluded);
+                    let collected: Collected =
+                        collect::collect(&cfg.root, &cfg, &excluded, &disk);
                     let mut fs = BTreeMap::new();
                     let mut hs = BTreeMap::new();
                     for (rel, (ff, h)) in collected {
@@ -223,7 +229,6 @@ impl Index {
             };
         let pcfg = derived::to_project_config(&cfg);
         let walk_pos = collect::walk_order(&cfg.root, &cfg);
-        let disk = DiskCache::new(&cfg.root);
         Ok(Index {
             cfg,
             pcfg,
@@ -405,7 +410,11 @@ impl Index {
             duplicates: &d.duplicates,
         };
         if let Ok(text) = serde_json::to_string(&blob) {
-            self.disk.put(&self.derived_key(&d.hash), &text);
+            // The new blob supersedes any older derived blob in the pack
+            // (same facts, new hash; or an older index version): keep only
+            // it, so the pack stays bounded.
+            self.disk
+                .put_unique_by_prefix("index-v", &self.derived_key(&d.hash), &text);
         }
     }
 

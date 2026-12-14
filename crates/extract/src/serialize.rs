@@ -207,5 +207,114 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                 .collect(),
         ),
     );
+    // T-RUST-19H: hechos de esperas TS. Solo se emiten con contenido (como
+    // el serde `skip_serializing_if`): los archivos sin esperas, sin
+    // Suspense y sin directiva producen bytes idénticos a los de antes y
+    // los cachés viejos (sin estas claves) leen con los defectos.
+    if !f.waits.is_empty() {
+        o.insert(
+            "waits".to_owned(),
+            serde_json::Value::Array(
+                f.waits
+                    .iter()
+                    .map(|w| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(w.line));
+                        e.insert(
+                            "name".to_owned(),
+                            serde_json::Value::String(w.name.clone()),
+                        );
+                        e.insert(
+                            "steps".to_owned(),
+                            serde_json::Value::Array(
+                                w.steps
+                                    .iter()
+                                    .map(|s| {
+                                        let mut p = serde_json::Map::new();
+                                        p.insert(
+                                            "callee".to_owned(),
+                                            serde_json::Value::String(s.callee.clone()),
+                                        );
+                                        p.insert(
+                                            "conditional".to_owned(),
+                                            serde_json::json!(s.conditional),
+                                        );
+                                        p.insert(
+                                            "defines".to_owned(),
+                                            serde_json::Value::Array(
+                                                s.defines
+                                                    .iter()
+                                                    .map(|d| serde_json::Value::String(d.clone()))
+                                                    .collect(),
+                                            ),
+                                        );
+                                        p.insert(
+                                            "depends".to_owned(),
+                                            serde_json::json!(s.depends),
+                                        );
+                                        p.insert(
+                                            "in_loop".to_owned(),
+                                            serde_json::json!(s.in_loop),
+                                        );
+                                        p.insert("line".to_owned(), serde_json::json!(s.line));
+                                        p.insert(
+                                            "parallel".to_owned(),
+                                            serde_json::Value::Array(
+                                                s.parallel
+                                                    .iter()
+                                                    .map(|d| serde_json::Value::String(d.clone()))
+                                                    .collect(),
+                                            ),
+                                        );
+                                        p.insert(
+                                            "uses".to_owned(),
+                                            serde_json::Value::Array(
+                                                s.uses
+                                                    .iter()
+                                                    .map(|d| serde_json::Value::String(d.clone()))
+                                                    .collect(),
+                                            ),
+                                        );
+                                        serde_json::Value::Object(p)
+                                    })
+                                    .collect(),
+                            ),
+                        );
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !f.suspense.is_empty() {
+        o.insert(
+            "suspense".to_owned(),
+            serde_json::Value::Array(
+                f.suspense
+                    .iter()
+                    .map(|b| {
+                        let mut e = serde_json::Map::new();
+                        e.insert(
+                            "children".to_owned(),
+                            serde_json::Value::Array(
+                                b.children
+                                    .iter()
+                                    .map(|c| serde_json::Value::String(c.clone()))
+                                    .collect(),
+                            ),
+                        );
+                        e.insert("line".to_owned(), serde_json::json!(b.line));
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !f.directive.is_empty() {
+        o.insert(
+            "directive".to_owned(),
+            serde_json::Value::String(f.directive.clone()),
+        );
+    }
     serde_json::Value::Object(o)
 }

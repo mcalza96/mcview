@@ -1,4 +1,7 @@
-# Manifiesto de ejemplo para medir_corpus_dead.sh (T-RUST-18Q).
+# Manifiesto de ejemplo para el subcomando `corpus` de xtask (T-RUST-18Q).
+#
+# Uso:
+#   cargo run -p xtask -- corpus --manifiesto scripts/corpus_ejemplo.toml
 #
 # Un solo repo sintético LOCAL: no hay red, no hay historia git, no se
 # compila ni se ejecuta nada del árbol medido (mcview solo lo parsea).

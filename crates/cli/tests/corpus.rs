@@ -1,8 +1,8 @@
 //! Medición del corpus externo de DEAD (T-RUST-18Q, P-18 mejora 6).
 //!
 //! Cada test afirma sobre el RESULTADO (métricas exactas / error claro),
-//! nunca sobre "corrió": en main no existe el script y estos tests caen
-//! por aserción, no por excepción.
+//! nunca sobre "corrió": el motor vive en `xtask corpus` y estos tests lo
+//! manejan como caja negra con el manifiesto de ejemplo.
 
 use std::fs;
 use std::path::PathBuf;
@@ -15,10 +15,6 @@ fn raiz() -> PathBuf {
     r
 }
 
-fn script() -> PathBuf {
-    raiz().join("scripts").join("medir_corpus_dead.sh")
-}
-
 fn ejemplo() -> PathBuf {
     raiz().join("scripts").join("corpus_ejemplo.toml")
 }
@@ -28,21 +24,23 @@ fn bin() -> PathBuf {
 }
 
 fn corre(manifiesto: &std::path::Path) -> (i32, String, String) {
-    let guion = script();
-    assert!(
-        guion.is_file(),
-        "falta el script de medición: {}",
-        guion.display()
-    );
-    let salida = Command::new("sh")
-        .arg(&guion)
+    let salida = Command::new("cargo")
+        .arg("run")
+        .arg("-q")
+        .arg("-p")
+        .arg("xtask")
+        .arg("--")
+        .arg("corpus")
         .arg("--manifiesto")
         .arg(manifiesto)
-        .env("MCVIEW_BIN", bin())
+        .arg("--mcview-bin")
+        .arg(bin())
+        .current_dir(raiz())
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output();
     assert!(
         salida.is_ok(),
-        "no se pudo lanzar el script de medición con sh"
+        "no se pudo lanzar el subcomando corpus de xtask"
     );
     let salida = salida.unwrap();
     (

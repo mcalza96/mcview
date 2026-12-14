@@ -32,7 +32,8 @@ pub(crate) fn wanted(rel: &str, language: &str) -> bool {
             (rel.ends_with(".ts")
                 || rel.ends_with(".tsx")
                 || rel.ends_with(".mts")
-                || rel.ends_with(".cts"))
+                || rel.ends_with(".cts")
+                || rel.ends_with(".astro"))
                 && !rel.ends_with(".d.ts")
         }
         _ => extract_for_path(rel, "").is_some(),

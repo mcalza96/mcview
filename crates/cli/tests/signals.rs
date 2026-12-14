@@ -158,3 +158,80 @@ fn comun_sin_senal_no_cambia_de_orden_relativo() {
     assert!(out.contains("[resto]"), "marca resto en texto: {out}");
     assert!(out.contains("[chequeo]"), "marca chequeo en texto: {out}");
 }
+
+/// T-RUST-18S candado 1: `const` con doc 'must' ⇒ sin señal (regla 1:
+/// solo funciones y métodos). Sigue siendo candidata, solo sin marca.
+#[test]
+fn const_con_doc_must_sin_senal() {
+    // Fixture Rust mínimo (patrón `rust07e` en `parity.rs`): sin
+    // `language = "rust"` los `.rs` ni se extraen.
+    let dir = fixture("senal-const");
+    write_file(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"fix18s\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+         [roots]\ndirs = [\"app/src/main.rs\"]\nproduct_dirs = [\"app/src/main.rs\"]\n",
+    );
+    write_file(
+        &dir,
+        "app/Cargo.toml",
+        "[package]\nname = \"fix18s\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write_file(&dir, "app/src/main.rs", "mod limits;\nfn main() {\n}\n");
+    write_file(
+        &dir,
+        "app/src/limits.rs",
+        "/// must be configured before start.\npub const MAX_RETRIES: u32 = 5;\n",
+    );
+    let rows = dead_rows(&dir);
+    let fila = rows.iter().find(|(n, _)| n == "MAX_RETRIES");
+    assert!(fila.is_some(), "la const sigue candidata: {rows:?}");
+    assert_eq!(
+        fila.map(|(_, s)| s.clone()),
+        Some(None),
+        "const con doc 'must' sin señal: {rows:?}"
+    );
+}
+
+/// T-RUST-18S candado 2: `test_rejects_x` ⇒ sin señal (regla 2: nombre
+/// `test_*`, aunque su docstring diga 'must reject').
+#[test]
+fn test_rejects_x_sin_senal() {
+    let dir = fixture("senal-test");
+    write_toml(&dir);
+    write_file(&dir, "app/main.py", "def main():\n    return 1\n");
+    write_file(
+        &dir,
+        "sub/val.py",
+        "def test_rejects_x(y):\n    \"\"\"must reject bad values.\"\"\"\n    if y:\n        return y\n    return None\n",
+    );
+    let rows = dead_rows(&dir);
+    let fila = rows.iter().find(|(n, _)| n == "test_rejects_x");
+    assert!(fila.is_some(), "el test sigue candidato: {rows:?}");
+    assert_eq!(
+        fila.map(|(_, s)| s.clone()),
+        Some(None),
+        "test_rejects_x sin señal: {rows:?}"
+    );
+}
+
+/// T-RUST-18S candado 3: `check_x` sin llamadas ⇒ chequeo (el verdadero
+/// se conserva).
+#[test]
+fn check_x_sin_llamadas_senala_chequeo() {
+    let dir = fixture("senal-checkx");
+    write_toml(&dir);
+    write_file(&dir, "app/main.py", "def main():\n    return 1\n");
+    write_file(
+        &dir,
+        "sub/val.py",
+        "def check_x(valor):\n    if valor:\n        return valor\n    return valor\n",
+    );
+    let rows = dead_rows(&dir);
+    let chequeo = rows.iter().find(|(n, _)| n == "check_x");
+    assert_eq!(
+        chequeo.map(|(_, s)| s.clone()),
+        Some(Some("chequeo".to_owned())),
+        "check_x sin llamadas ⇒ chequeo: {rows:?}"
+    );
+}

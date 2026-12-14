@@ -2986,6 +2986,8 @@ fn main() {
     // ordenan primero las dos señales de T-RUST-18O (resto de
     // refactorización, chequeo sin conectar) y salen como campo `señal`
     // en el JSON. Sin señal el orden relativo no cambia (archivo, id).
+    // T-RUST-18S afina 'chequeo': solo funciones/métodos a mano no-test,
+    // doc solo en su primera línea.
     if let Some(status) = &args.status {
         // Ficha propia (sin pedir prestado el grafo) para poder leer los
         // hechos del índice después sin pelear con el borrow.
@@ -3081,6 +3083,20 @@ fn main() {
                 let Some(f) = fichas.get(sid.as_str()) else {
                     continue;
                 };
+                // T-RUST-18S: 'chequeo' solo para funciones y métodos en
+                // archivos a mano: fuera const/static/tipos (regla 1),
+                // fuera tests por nombre o archivo (regla 2) y fuera
+                // código generado — 18K ya lo aparta de `muertos`, este
+                // guarda es cinturón (regla 4).
+                if !mcview_views::signals::es_funcion(&f.kind) {
+                    continue;
+                }
+                if mcview_views::signals::es_test(&f.name, &f.file) {
+                    continue;
+                }
+                if generated.contains(f.file.as_str()) {
+                    continue;
+                }
                 if mcview_views::signals::nombre_chequeo(&f.name) {
                     senal.insert((*sid).clone(), Senal::Chequeo);
                     continue;
@@ -3088,8 +3104,9 @@ fn main() {
                 let src = fuentes.entry(f.file.as_str()).or_insert_with(|| {
                     std::fs::read_to_string(facts_cfg.root.join(&f.file)).unwrap_or_default()
                 });
-                let ventana = mcview_views::signals::ventana_doc(src, f.line, f.end);
-                if mcview_views::signals::doc_chequeo(&ventana) {
+                // T-RUST-18S regla 3: el doc solo cuenta en su primera línea.
+                let primera = mcview_views::signals::primera_doc(src, f.line, f.end);
+                if mcview_views::signals::doc_chequeo(&primera) {
                     senal.insert((*sid).clone(), Senal::Chequeo);
                 }
             }

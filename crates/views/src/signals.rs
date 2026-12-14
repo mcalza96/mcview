@@ -17,10 +17,13 @@
 //!   defecto): cuerpos triviales (`return x`) coinciden por azar y no
 //!   señalan nada.
 //! - Con ambas señales gana [`Senal::Resto`] (la de mayor confianza).
+//! - T-RUST-18S afina 'chequeo' con 4 reglas: solo funciones y métodos
+//!   ([`es_funcion`], fuera `const`/`static`/tipos); nada de tests
+//!   ([`es_test`], nombre `test_*` o archivo de test); el doc solo cuenta
+//!   en su primera línea ([`primera_doc`]); el código generado no señala
+//!   (18K ya lo aparta de `--status`, el CLI lo salta por cinturón).
 //! - La doc se lee del fuente en el CLI (los hechos no llevan docs y
-//!   tocar el extract cambiaría goldens): ventana de 10 líneas sobre el
-//!   `def`/`fn` más las 5 primeras del cuerpo (docstring de Python,
-//!   `///` de Rust).
+//!   tocar el extract cambiaría goldens).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,31 +76,107 @@ pub fn doc_chequeo(texto: &str) -> bool {
     })
 }
 
-/// Ventana de doc de un símbolo: hasta 10 líneas sobre `line` (1-based)
-/// más las 5 primeras del cuerpo (`line..end`). Pura y testeable; el CLI
-/// le pasa el fuente ya leído.
-pub fn ventana_doc(fuente: &str, line: u32, end: u32) -> String {
+/// T-RUST-18S regla 1: la señal 'chequeo' es solo para funciones y
+/// métodos. El extract de Rust mapea `const_item`/`static_item` a
+/// `kind == "type"`, así que quedan fuera por construcción.
+pub fn es_funcion(kind: &str) -> bool {
+    kind == "function" || kind == "method"
+}
+
+/// Directorios de test (los mismos de `--init`: `TEST_DIRS` en
+/// `crates/cli/src/init.rs`).
+const DIRS_TEST: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "e2e"];
+
+/// T-RUST-18S regla 2: `true` si el símbolo es de test, por nombre
+/// (`test_*`, como `test_rejects_x`) o por archivo (segmento de test,
+/// `*_test.rs`, `test_*.py`, `*.test.*`, `*.spec.*`).
+pub fn es_test(nombre: &str, archivo: &str) -> bool {
+    if nombre.to_lowercase().starts_with("test_") {
+        return true;
+    }
+    if archivo.split('/').any(|s| DIRS_TEST.contains(&s)) {
+        return true;
+    }
+    let base = archivo.rsplit('/').next().unwrap_or(archivo);
+    let bajo = base.to_lowercase();
+    if bajo.contains(".test.") || bajo.contains(".spec.") {
+        return true;
+    }
+    let stem = bajo.rfind('.').map(|i| &bajo[..i]).unwrap_or(&bajo);
+    stem.starts_with("test_")
+        || stem.starts_with("test-")
+        || stem.ends_with("_test")
+        || stem.ends_with("-test")
+        || stem.ends_with("_tests")
+        || stem.ends_with("-tests")
+}
+
+/// T-RUST-18S regla 3: primera línea del doc de un símbolo, pura y
+/// testeable; el CLI le pasa el fuente ya leído. Solo esa línea cuenta
+/// para [`doc_chequeo`]: una guarda en la segunda línea del doc ya no
+/// señala. El doc es el bloque de comentarios pegado arriba (`///` de
+/// Rust, `#` de Python, hasta 10 líneas, saltando `#[…]`/`@…` pero
+/// cortando en código o línea vacía) o, sin bloque arriba, el docstring
+/// como primera sentencia del cuerpo (Python `"""…`).
+pub fn primera_doc(fuente: &str, line: u32, end: u32) -> String {
     let lineas: Vec<&str> = fuente.lines().collect();
     if lineas.is_empty() || line == 0 {
         return String::new();
     }
     let ini = line.saturating_sub(1) as usize;
-    let arriba = ini.saturating_sub(10);
-    let cuerpo_fin = (end.max(line)).min(line + 4) as usize;
-    let mut out = String::new();
-    for l in lineas.iter().skip(arriba).take(ini.saturating_sub(arriba)) {
-        out.push_str(&l.to_lowercase());
-        out.push('\n');
+    if ini >= lineas.len() {
+        return String::new();
     }
+    // Bloque pegado arriba: se sube hasta 10 líneas; la primera del doc
+    // es la más alta del bloque.
+    let mut arriba: Option<&str> = None;
+    let mut i = ini;
+    let mut vistas = 0usize;
+    while i > 0 && vistas < 10 {
+        i -= 1;
+        vistas += 1;
+        let t = lineas[i].trim();
+        if es_linea_doc(t) {
+            arriba = Some(lineas[i]);
+        } else if t.starts_with("#[") || t.starts_with('@') {
+            continue;
+        } else {
+            break;
+        }
+    }
+    // Docstring como primera sentencia del cuerpo (solo si abre string).
+    let fin = (end.max(line)).min(line + 4) as usize;
+    let mut cuerpo: Option<&str> = None;
     for l in lineas
         .iter()
-        .skip(ini)
-        .take(cuerpo_fin.saturating_sub(line as usize) + 1)
+        .skip(ini + 1)
+        .take(fin.saturating_sub(line as usize))
     {
-        out.push_str(&l.to_lowercase());
-        out.push('\n');
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with("\"\"\"")
+            || t.starts_with("'''")
+            || t.starts_with('"')
+            || t.starts_with('\'')
+        {
+            cuerpo = Some(l);
+        }
+        break;
     }
-    out
+    cuerpo.or(arriba).unwrap_or_default().to_owned()
+}
+
+/// Una línea de comentario-doc (`///`, `//`, `#`, docstring entre
+/// comillas, continuación `*` de bloque).
+fn es_linea_doc(t: &str) -> bool {
+    t.starts_with("///")
+        || t.starts_with("//")
+        || t.starts_with('#')
+        || t.starts_with("\"\"\"")
+        || t.starts_with("'''")
+        || t.starts_with('*')
 }
 
 /// Candidatos con señal resto: su esqueleto (no vacío, con al menos
@@ -175,13 +254,44 @@ mod tests {
     }
 
     #[test]
-    fn ventana_doc_cubre_arriba_y_cuerpo() {
-        let src = "// c1\n// must validate\nfn f() {\n    todo()\n}\n";
-        let v = ventana_doc(src, 3, 5);
-        assert!(doc_chequeo(&v), "el /// de arriba entra: {v:?}");
-        let src2 = "fn g():\n    \"\"\"refuse bad\"\"\"\n    pass\n";
-        let v2 = ventana_doc(src2, 1, 3);
-        assert!(doc_chequeo(&v2), "el docstring del cuerpo entra: {v2:?}");
+    fn doc_solo_primera_linea() {
+        // Guarda en la primera línea del bloque: señala.
+        let src = "// must validate\n// details here\nfn f() {\n    todo()\n}\n";
+        assert!(doc_chequeo(&primera_doc(src, 3, 5)), "primera línea cuenta");
+        // Guarda solo en la segunda línea: ya no señala (18S regla 3).
+        let src2 = "// details here\n// must validate\nfn f() {\n    todo()\n}\n";
+        assert!(
+            !doc_chequeo(&primera_doc(src2, 3, 5)),
+            "segunda línea no cuenta"
+        );
+        // Docstring de Python en el cuerpo: solo su primera línea.
+        let src3 = "def g():\n    \"\"\"refuse bad\"\"\"\n    pass\n";
+        assert!(doc_chequeo(&primera_doc(src3, 1, 3)), "docstring cuenta");
+        let src4 = "def g():\n    x = 1\n    # must fix\n    return x\n";
+        assert!(
+            !doc_chequeo(&primera_doc(src4, 1, 4)),
+            "código del cuerpo no es doc"
+        );
+    }
+
+    #[test]
+    fn solo_funciones_senalan() {
+        assert!(es_funcion("function"));
+        assert!(es_funcion("method"));
+        for k in ["type", "class", "const", "static", "module"] {
+            assert!(!es_funcion(k), "{k} no es función");
+        }
+    }
+
+    #[test]
+    fn tests_no_senalan() {
+        assert!(es_test("test_rejects_x", "sub/val.py"));
+        assert!(es_test("check_x", "tests/val.py"));
+        assert!(es_test("check_x", "sub/val_test.rs"));
+        assert!(es_test("check_x", "sub/test_val.py"));
+        assert!(es_test("check_x", "sub/val.test.ts"));
+        assert!(!es_test("check_x", "sub/val.py"));
+        assert!(!es_test("checkout", "sub/val.py"));
     }
 
     #[test]

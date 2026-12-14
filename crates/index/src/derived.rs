@@ -372,8 +372,9 @@ fn fingerprinted(skeleton: Option<String>, min: usize, python_row: bool) -> Opti
     }
 }
 
-/// Whether a homonym copy counts as exported (T-RUST-18T, retorno M-474:
-/// only exported, non-default functions count). TypeScript trusts both
+/// Whether a homonym copy counts as exported (T-RUST-18T; since the
+/// M-482 retorno both exported and local copies count, and the flag
+/// only feeds the local-PascalCase rule). TypeScript trusts both
 /// export rows: `default_exports` and `named_exports` (`export function
 /// save` was the documented gap — the facts carried no named-export
 /// signal — closed by recording it). Python treats a public name as

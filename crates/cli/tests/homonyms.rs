@@ -34,9 +34,9 @@ fn write_toml(dir: &Path) {
     fs::create_dir_all(dir.join("app")).unwrap();
 }
 
-const IGUAL: &str = "def isRecord(x):\n    if x is None:\n        return False\n    return isinstance(x, dict)\n\ndef tiny():\n    return 1\n";
+const IGUAL: &str = "def isRecord(x):\n    if x is None:\n        return False\n    return isinstance(x, dict)\n\ndef tiny_cache():\n    return 1\n";
 const DISTINTA: &str =
-    "def isRecord(x):\n    return type(x) is dict\n\ndef tiny():\n    return 1\n";
+    "def isRecord(x):\n    return type(x) is dict\n\ndef tiny_cache():\n    return 1\n";
 
 fn write_app(dir: &Path) {
     write_toml(dir);
@@ -104,7 +104,7 @@ fn tres_copias_identicas_de_una_linea_no_homoniman() {
         .filter_map(|g| g.get("name").and_then(|n| n.as_str()))
         .collect();
     assert!(
-        !nombres.contains(&"tiny"),
+        !nombres.contains(&"tiny_cache"),
         "trivial idéntico no aparece, fue: {nombres:?}"
     );
 }
@@ -183,6 +183,19 @@ fn write_ts18t(dir: &Path) {
         "function Field(x: string): string {\n  if (x === \"\") return \"-\";\n  return x;\n}\nexport const f2ok = 1;\n",
     )
     .unwrap();
+    // Retorno M-482 (caso openship del PO): `formatBytes` LOCAL no
+    // exportado en dos archivos con cuerpos distintos SÍ homonima
+    // (exportado o local, manda el nivel de módulo).
+    fs::write(
+        dir.join("app").join("g1.ts"),
+        "function formatBytes(n: number): string {\n  return n + \" b\";\n}\nexport const g1ok = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("g2.ts"),
+        "function formatBytes(n: number): string {\n  if (n < 0) return \"-\";\n  return n + \" b\";\n}\nexport const g2ok = 1;\n",
+    )
+    .unwrap();
     fs::create_dir_all(dir.join("app").join("alta")).unwrap();
     fs::write(
         dir.join("app").join("alta").join("loading.tsx"),
@@ -208,7 +221,8 @@ fn homonym_names(v: &serde_json::Value) -> Vec<String> {
 /// Candados T-RUST-18T de punta a punta con TypeScript real:
 /// `escapeHtml` función vs flecha con el mismo cuerpo no diverge,
 /// `handleSubmit` dentro de componentes no aparece, `isRecord` con
-/// dos cuerpos distintos sigue divergente sin la copia de test.
+/// dos cuerpos distintos sigue divergente sin la copia de test,
+/// `formatBytes` LOCAL no exportado diverge (M-482: local cuenta).
 #[test]
 fn ts18t_escapehtml_no_diverge_handlesubmit_fuera_isrecord_diverge() {
     let dir = fixture("homonyms-ts18t");
@@ -265,26 +279,35 @@ fn ts18t_escapehtml_no_diverge_handlesubmit_fuera_isrecord_diverge() {
         .map(|vs| vs.iter().filter_map(|w| w.get("symbols")).filter_map(|s| s.as_array()).map(Vec::len).sum())
         .unwrap_or(0);
     assert_eq!(copias, 2, "la copia de test se recorta, fue: {g}");
+    let g = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("formatBytes"))
+        .unwrap_or_else(|| panic!("formatBytes local diverge, fue: {nombres:?}"));
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "formatBytes local diverge, fue: {g}"
+    );
 }
 
 fn write_py18t(dir: &Path) {
     write_toml(dir);
     fs::write(
         dir.join("app").join("a.py"),
-        "def save(x):\n    y = x + 1\n    return y\n\ndef load(x):\n    y = x + 1\n    return y\n",
+        "def save_record(x):\n    y = x + 1\n    return y\n\ndef load_cache(x):\n    y = x + 1\n    return y\n",
     )
     .unwrap();
     fs::write(
         dir.join("app").join("b.py"),
-        "def save(x):\n    return x\n\ndef load(x):\n    y = x + 1\n    return y\n",
+        "def save_record(x):\n    return x\n\ndef load_cache(x):\n    y = x + 1\n    return y\n",
     )
     .unwrap();
 }
 
-/// Candado T-RUST-18T retorno M-474 de punta a punta: `save`
-/// divergente de nivel de módulo se conserva; `load` idéntico
-/// exportado queda como una variante no divergente (el filtro de
-/// verbos M-450 murió: solo manda exportado y no default).
+/// Candado T-RUST-18T retorno M-482 de punta a punta: `save_record`
+/// divergente de nivel de módulo se conserva; `load_cache` idéntico
+/// queda como una variante no divergente (`save`/`load` de una sola
+/// palabra en minúscula ya no entran, por eso los nombres largos).
 #[test]
 fn py18t_divergente_queda_identico_no_diverge() {
     let dir = fixture("homonyms-py18t");
@@ -292,38 +315,38 @@ fn py18t_divergente_queda_identico_no_diverge() {
     let v = orient_json(&dir);
     let nombres = homonym_names(&v);
     assert!(
-        nombres.contains(&"save".to_owned()),
-        "save divergente queda, fue: {nombres:?}"
+        nombres.contains(&"save_record".to_owned()),
+        "save_record divergente queda, fue: {nombres:?}"
     );
     assert!(
-        nombres.contains(&"load".to_owned()),
-        "load idéntico exportado queda, fue: {nombres:?}"
+        nombres.contains(&"load_cache".to_owned()),
+        "load_cache idéntico queda, fue: {nombres:?}"
     );
     let g = v
         .get("homonyms")
         .and_then(|g| g.as_array())
         .unwrap()
         .iter()
-        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("load"))
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("load_cache"))
         .cloned()
         .unwrap();
     assert_eq!(
         g.get("divergent").and_then(|x| x.as_bool()),
         Some(false),
-        "load no diverge, fue: {g}"
+        "load_cache no diverge, fue: {g}"
     );
     let g = v
         .get("homonyms")
         .and_then(|g| g.as_array())
         .unwrap()
         .iter()
-        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("save"))
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("save_record"))
         .cloned()
         .unwrap();
     assert_eq!(
         g.get("divergent").and_then(|x| x.as_bool()),
         Some(true),
-        "save diverge, fue: {g}"
+        "save_record diverge, fue: {g}"
     );
 }
 

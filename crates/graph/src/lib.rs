@@ -659,8 +659,24 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     } else {
         None
     };
+    // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
+    // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
+    // pero por llamante); en los demás lenguajes, `None`.
+    let mut ts_ctx = if cfg.language == "typescript" {
+        Some(TsCtx::nuevo(&cfg.root))
+    } else {
+        None
+    };
     for (rel, facts) in facts_by_file {
-        resolve(&mut g, rel, facts, cfg, &alias_by_file, rs_ctx.as_ref());
+        resolve(
+            &mut g,
+            rel,
+            facts,
+            cfg,
+            &alias_by_file,
+            rs_ctx.as_ref(),
+            ts_ctx.as_mut(),
+        );
     }
     // T-RUST-18E (solo Rust): los métodos de `impl <TraitExterno> for T`
     // viven mientras su tipo viva. Después de la resolución, antes de
@@ -679,6 +695,7 @@ fn resolve(
     cfg: &Config,
     alias_by_file: &BTreeMap<String, BTreeMap<String, String>>,
     rs_ctx: Option<&RsCtx>,
+    mut ts_ctx: Option<&mut TsCtx>,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -782,7 +799,34 @@ fn resolve(
         // nombre es un literal de texto en un archivo que indexa
         // dinámicamente ese módulo (18V). Ambos resuelven por módulo, nunca
         // por el pase global por nombre.
+        // T-RUST-19B: el sitio de un import estático no relativo (`@/…`,
+        // `react`) también trae `path` — el especificador crudo — y su
+        // archivo resuelto por tsconfig va ANTES que esas caídas. Sin
+        // tsconfig aplicable cae al pase por nombre, como hoy.
         if cfg.language == "typescript" && !path.is_empty() {
+            if !(path.starts_with("./") || path.starts_with("../")) {
+                if let Some(ts) = ts_ctx.as_deref_mut() {
+                    if refer_ts_estatico(
+                        g, rel, name, *line, *fuerza, *lexico, path, alias, ts,
+                    ) {
+                        continue;
+                    }
+                }
+                refer(
+                    g,
+                    rel,
+                    *line,
+                    name,
+                    *fuerza,
+                    *lexico,
+                    path,
+                    alias,
+                    rs_ctx,
+                    &rs_uses,
+                    rs_glob,
+                );
+                continue;
+            }
             refer_ts_dinamico(g, rel, name, *line, *fuerza, path);
             continue;
         }
@@ -1101,6 +1145,424 @@ fn resolver_ts_relativo(
         candidatos.push(format!("{unido}/index{ext}"));
     }
     candidatos.into_iter().find(|c| archivos.contains_key(c))
+}
+
+/// Un `tsconfig.json`/`jsconfig.json` ya parseado (T-RUST-19B): solo lo que
+/// la resolución necesita. Todo opcional: un tsconfig sin
+/// `compilerOptions` igual aporta su `extends`.
+type TsPathsRaw = Vec<(String, Vec<String>)>;
+
+#[derive(Debug, Clone, Default)]
+struct TsConf {
+    base_url: Option<String>,
+    paths: Option<TsPathsRaw>,
+    extends: Option<String>,
+}
+
+/// Configuración efectiva de ts/jsconfig para un llamante (T-RUST-19B):
+/// el dir (relativo a root, `""` = root) contra el que resuelven los
+/// substitutos y los patrones `paths` en orden, ya partidos en
+/// (prefijo, sufijo, tiene `*`, substituciones).
+#[derive(Debug, Clone, Default)]
+struct TsEfectiva {
+    base: String,
+    patrones: Vec<(String, String, bool, Vec<String>)>,
+}
+
+/// Contexto de resolución TS con tsconfig/jsconfig (T-RUST-19B): espejo de
+/// `RsCtx`, pero perezoso con memo — el tsconfig aplicable al llamante es
+/// el más cercano subiendo desde su archivo, cortando en la raíz del
+/// paquete (`package.json`); la cadena `extends` se sigue con tope y sin
+/// ciclos. Sin tsconfig aplicable no hay nada que resolver (fail-open,
+/// igual que hoy).
+#[derive(Debug, Clone, Default)]
+struct TsCtx {
+    root: std::path::PathBuf,
+    aplicable: BTreeMap<String, Option<String>>,
+    archivos: BTreeMap<String, Option<TsConf>>,
+}
+
+/// Une `base` (dir relativo a root) con `rel` y normaliza `.`/`..`
+/// léxicamente, como `resolver_ts_relativo`.
+fn unir_rel(base: &str, rel: &str) -> String {
+    let crudo = if base.is_empty() {
+        rel.to_owned()
+    } else {
+        format!("{base}/{rel}")
+    };
+    let mut partes: Vec<&str> = Vec::new();
+    for seg in crudo.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                partes.pop();
+            }
+            otro => partes.push(otro),
+        }
+    }
+    partes.join("/")
+}
+
+fn dir_de(rel: &str) -> &str {
+    rel.rfind('/').map(|i| &rel[..i]).unwrap_or("")
+}
+
+fn padre_de(dir: &str) -> &str {
+    dir.rfind('/').map(|i| &dir[..i]).unwrap_or("")
+}
+
+impl TsCtx {
+    fn nuevo(root: &std::path::Path) -> Self {
+        TsCtx {
+            root: root.to_path_buf(),
+            aplicable: BTreeMap::new(),
+            archivos: BTreeMap::new(),
+        }
+    }
+
+    /// El tsconfig/jsconfig aplicable al llamante (rel a root): el más
+    /// cercano subiendo desde su dir, sin pasar la raíz del paquete (el
+    /// ancestro más cercano con `package.json`; sin él, el root).
+    fn tsconfig_para(&mut self, llamante: &str) -> Option<String> {
+        if let Some(hit) = self.aplicable.get(llamante) {
+            return hit.clone();
+        }
+        let dir = dir_de(llamante);
+        let mut raiz = "";
+        {
+            let mut d = dir;
+            loop {
+                let pj = if d.is_empty() {
+                    "package.json".to_owned()
+                } else {
+                    format!("{d}/package.json")
+                };
+                if self.root.join(&pj).is_file() {
+                    raiz = d;
+                    break;
+                }
+                if d.is_empty() {
+                    break;
+                }
+                d = padre_de(d);
+            }
+        }
+        let mut hallado: Option<String> = None;
+        {
+            let mut d = dir;
+            loop {
+                for nombre in ["tsconfig.json", "jsconfig.json"] {
+                    let cand = if d.is_empty() {
+                        nombre.to_owned()
+                    } else {
+                        format!("{d}/{nombre}")
+                    };
+                    if self.root.join(&cand).is_file() {
+                        hallado = Some(cand);
+                        break;
+                    }
+                }
+                if hallado.is_some() || d == raiz {
+                    break;
+                }
+                if d.is_empty() {
+                    break;
+                }
+                d = padre_de(d);
+            }
+        }
+        self.aplicable
+            .insert(llamante.to_owned(), hallado.clone());
+        hallado
+    }
+
+    fn leer_conf(&mut self, rel_conf: &str) -> Option<TsConf> {
+        if let Some(hit) = self.archivos.get(rel_conf) {
+            return hit.clone();
+        }
+        let conf = std::fs::read_to_string(self.root.join(rel_conf))
+            .ok()
+            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
+            .map(|v| {
+                let co = v.get("compilerOptions");
+                let base_url = co
+                    .and_then(|c| c.get("baseUrl"))
+                    .and_then(|b| b.as_str())
+                    .map(|s| s.to_owned());
+                let paths = co
+                    .and_then(|c| c.get("paths"))
+                    .and_then(|p| p.as_object())
+                    .map(|o| {
+                        o.iter()
+                            .map(|(k, val)| {
+                                let substs = val
+                                    .as_array()
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(|x| {
+                                                x.as_str().map(|s| s.to_owned())
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                (k.clone(), substs)
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                let extends = v
+                    .get("extends")
+                    .and_then(|e| e.as_str())
+                    .map(|s| s.to_owned());
+                TsConf {
+                    base_url,
+                    paths,
+                    extends,
+                }
+            });
+        self.archivos.insert(rel_conf.to_owned(), conf.clone());
+        conf
+    }
+
+    /// Configuración efectiva: los `paths` del tsconfig más cercano que los
+    /// defina (la hija hereda los de la base) y el `baseUrl` más cercano;
+    /// los substitutos resuelven contra el `baseUrl` (o el dir del tsconfig
+    /// que aporta los `paths`). Ciclos y `extends` de paquete cortan la
+    /// cadena sin loop (fail-open).
+    fn efectiva(&mut self, llamante: &str) -> Option<TsEfectiva> {
+        let mut conf_rel = self.tsconfig_para(llamante)?;
+        let mut visitados: BTreeSet<String> = BTreeSet::new();
+        let mut paths: Option<(String, TsPathsRaw)> = None;
+        let mut base: Option<(String, String)> = None;
+        for _ in 0..10 {
+            if !visitados.insert(conf_rel.clone()) {
+                break;
+            }
+            let Some(conf) = self.leer_conf(&conf_rel) else {
+                break;
+            };
+            let dir = dir_de(&conf_rel).to_owned();
+            if paths.is_none() {
+                if let Some(p) = conf.paths.clone() {
+                    paths = Some((dir.clone(), p));
+                }
+            }
+            if base.is_none() {
+                if let Some(b) = conf.base_url.clone() {
+                    base = Some((dir.clone(), b));
+                }
+            }
+            if paths.is_some() && base.is_some() {
+                break;
+            }
+            let Some(ext) = conf.extends.clone() else {
+                break;
+            };
+            if !(ext.starts_with("./") || ext.starts_with("../")) {
+                break;
+            }
+            let mut sig = unir_rel(&dir, &ext);
+            if !sig.ends_with(".json") {
+                let con_ext = format!("{sig}.json");
+                if self.root.join(&con_ext).is_file() {
+                    sig = con_ext;
+                }
+            }
+            conf_rel = sig;
+        }
+        let (dir_p, pats) = match paths {
+            Some((d, p)) => (d, p),
+            None => {
+                // Sin `paths` solo queda el `baseUrl` pelado.
+                let (d, b) = base?;
+                return Some(TsEfectiva {
+                    base: unir_rel(&d, &b),
+                    patrones: Vec::new(),
+                });
+            }
+        };
+        let base_dir = match base {
+            Some((d, b)) => unir_rel(&d, &b),
+            None => dir_p,
+        };
+        let mut patrones = Vec::new();
+        for (pat, substs) in pats {
+            match pat.split_once('*') {
+                Some((pre, suf)) => {
+                    patrones.push((pre.to_owned(), suf.to_owned(), true, substs))
+                }
+                None => patrones.push((pat, String::new(), false, substs)),
+            }
+        }
+        Some(TsEfectiva {
+            base: base_dir,
+            patrones,
+        })
+    }
+
+    /// Resuelve un especificador no relativo contra `paths`/`baseUrl` al
+    /// archivo conocido (rel a root). Sin tsconfig aplicable, sin calce o
+    /// sin archivo conocido no hay nada (`None`: el llamante cae al pase
+    /// por nombre, como hoy).
+    fn resolver(
+        &mut self,
+        llamante: &str,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let ef = self.efectiva(llamante)?;
+        for (pre, suf, estrella, substs) in &ef.patrones {
+            let (ok, medio) = if *estrella {
+                if spec.len() >= pre.len() + suf.len()
+                    && spec.starts_with(pre.as_str())
+                    && spec.ends_with(suf.as_str())
+                {
+                    (true, &spec[pre.len()..spec.len() - suf.len()])
+                } else {
+                    (false, "")
+                }
+            } else if spec == pre {
+                (true, "")
+            } else {
+                (false, "")
+            };
+            if !ok {
+                continue;
+            }
+            for s in substs {
+                let cand = unir_rel(&ef.base, &s.replace('*', medio));
+                if let Some(hit) = sondear_ts(&cand, archivos) {
+                    return Some(hit);
+                }
+            }
+        }
+        // `baseUrl` pelado: `import "lib/a"` con `baseUrl: "src"`.
+        let cand = unir_rel(&ef.base, spec);
+        sondear_ts(&cand, archivos)
+    }
+}
+
+/// Sondea un candidato contra los archivos conocidos: exacto, con cada
+/// extensión TS o como `index` de directorio — igual que `resolver_ts_relativo`.
+fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<String> {
+    let mut cands = vec![cand.to_owned()];
+    for ext in TS_SONDEO_EXTS {
+        cands.push(format!("{cand}{ext}"));
+        cands.push(format!("{cand}/index{ext}"));
+    }
+    cands.into_iter().find(|c| archivos.contains_key(c))
+}
+
+/// Arista de import estático no relativo (T-RUST-19B): el especificador ya
+/// viaja resuelto en `path` por la fila TS y aquí se mapea al archivo vía
+/// tsconfig. Devuelve verdadero cuando el spec resolvió a un archivo
+/// conocido (arista o fail-closed si el nombre no está en él: el import
+/// nombra ESE archivo, nunca el pase global); falso sin tsconfig aplicable
+/// o sin calce (el llamante cae al pase por nombre, como hoy).
+#[allow(clippy::too_many_arguments)]
+fn refer_ts_estatico(
+    g: &mut Graph,
+    rel: &str,
+    name: &str,
+    line: i64,
+    fuerza: f64,
+    lexico: bool,
+    spec: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    ts: &mut TsCtx,
+) -> bool {
+    let importado = alias
+        .and_then(|a| a.get(name))
+        .map(|s| s.as_str())
+        .unwrap_or(name);
+    if importado == "*" {
+        return false;
+    }
+    let Some(archivo) = ts.resolver(rel, spec, &g.by_file) else {
+        return false;
+    };
+    if lexico {
+        if let Some(src) = g.owner(rel, line) {
+            if let Some(bound) = g.locales.get(&src) {
+                if bound.contains(name) {
+                    return true;
+                }
+            }
+        }
+    }
+    if importado == "default" {
+        let destinos: Vec<String> = g
+            .default_exports
+            .get(&archivo)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|nombre| {
+                g.by_file.get(&archivo)?.iter().find_map(|sid| {
+                    g.symbols
+                        .get(sid)
+                        .is_some_and(|s| s.name == nombre)
+                        .then(|| sid.clone())
+                })
+            })
+            .collect();
+        emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+        return true;
+    }
+    refer_ts_texto(g, rel, importado, line, fuerza, &archivo);
+    true
+}
+
+/// Emite la arista hacia símbolos ya resueltos de un módulo (dueño o
+/// `module_refs` a nivel de archivo), con la misma cola que `refer`:
+/// destino único ⇒ firme y orden de llamada.
+fn emitir_ts_resuelto(
+    g: &mut Graph,
+    rel: &str,
+    line: i64,
+    fuerza: f64,
+    destinos: Vec<String>,
+) {
+    if destinos.is_empty() {
+        return;
+    }
+    let cuota = fuerza / destinos.len() as f64;
+    match &g.owner(rel, line) {
+        Some(src) => {
+            let src = src.clone();
+            g.edges
+                .entry(src.clone())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_edges
+                    .entry(src.clone())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
+                g.call_order
+                    .entry(src)
+                    .or_default()
+                    .push((line, destinos[0].clone()));
+            }
+        }
+        None => {
+            g.module_refs
+                .entry(rel.to_string())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_module_refs
+                    .entry(rel.to_string())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
+            }
+        }
+    }
 }
 
 /// Arista de `import()` dinámico (T-RUST-18M): `import("<relativa>")` cuenta

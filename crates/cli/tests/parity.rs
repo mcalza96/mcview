@@ -618,3 +618,46 @@ fn check_dead_without_candidates_exits_1() {
     assert_eq!(code, 1);
     assert_eq!(err, "faltan --symbols o --json-stdin\n");
 }
+
+const TS_TWIN: &str = "export function sumPositive(items: number[]): number {\n  let total = 0;\n  for (const x of items) {\n    if (x > 0) {\n      total += x;\n    }\n  }\n  const doubled = total * 2;\n  const halved = doubled / 2;\n  return halved;\n}\n";
+const TS_MAIN: &str = "import { sumPositive as a } from \"./a\";\nimport { sumPositive as b } from \"./b\";\nimport { sumPositive as c } from \"./c\";\nconsole.log(a([1]), b([2]), c([3]));\n";
+
+fn write_ts_toml(dir: &std::path::Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"dupts\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"src/main.ts\"]\nproduct_dirs = [\"src/main.ts\"]\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn summary_counts_identical_typescript_twins() {
+    // T-RUST-18L: the dup-ts case (same 5-statement `sumPositive` in three
+    // files) must form one Type-1/2 group. On main the TS extractor emits
+    // no skeletons, so both asserts below fall on the result (0 groups).
+    let dir = fixture("tstwins");
+    write_ts_toml(&dir);
+    write_file(&dir, "src/main.ts", TS_MAIN);
+    write_file(&dir, "src/a.ts", TS_TWIN);
+    write_file(&dir, "src/b.ts", TS_TWIN);
+    write_file(&dir, "src/c.ts", TS_TWIN);
+    let (code, out, _err) = run(&dir, &["--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["duplicates"]["type12_grupos"], 1, "un grupo idéntico TS: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "src", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    let dups = v["duplicates"].as_array().expect("duplicates array");
+    assert_eq!(dups.len(), 1, "una fila de gemelos: {out}");
+    assert_eq!(dups[0]["kind"], "identical");
+    let places = dups[0]["where"].as_array().expect("where array");
+    assert_eq!(places.len(), 3, "los tres archivos: {out}");
+    for f in ["src/a.ts", "src/b.ts", "src/c.ts"] {
+        assert!(
+            places.iter().any(|p| p.as_str().is_some_and(|s| s.contains(f))),
+            "{f} en la fila: {out}"
+        );
+    }
+}

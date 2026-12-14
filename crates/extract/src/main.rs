@@ -204,7 +204,9 @@ fn extract_one(
     };
     let key = use_cache.then(|| cache::cache_key(&bytes, rel));
     if let Some(k) = &key {
-        if let Some(hit) = disk.get(k) {
+        // `get_arc`: cero copias en caliente — el `Arc` mantiene los bytes
+        // mientras se parsea fuera del lock (gemela de `collect.rs`).
+        if let Some(hit) = disk.get_arc(k) {
             // Stored entry: empty text is a cached omission.
             if hit.is_empty() {
                 return (rel.to_owned(), None, None);
@@ -234,7 +236,9 @@ fn extract_one(
                     std::process::exit(1);
                 });
             if let Some(k) = &key {
-                disk.put(k, &text);
+                // Ya compactado: `put` re-parsearía + re-serializaría el
+                // valor (~70 KB) en cada miss frío (gemela de `collect.rs`).
+                disk.put_precompacted(k, &cache::compact_value(&text));
             }
             (rel.to_owned(), Some(text), None)
         }

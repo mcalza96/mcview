@@ -23,9 +23,6 @@ pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// Lo que un atributo vale contra una referencia léxica (`ATTRIBUTE_WEIGHT`).
-pub const ATTRIBUTE_WEIGHT: f64 = 0.25;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
     pub name: String,

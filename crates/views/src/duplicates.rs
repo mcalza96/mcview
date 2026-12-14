@@ -1195,19 +1195,6 @@ pub fn filter_by_cochange(
     }
 }
 
-/// `analyze` + `filter_by_cochange` in one call, for callers that already
-/// have the entries and the repository root.
-pub fn analyze_filtered(
-    entries: &[SkeletonEntry],
-    threshold: f64,
-    with_blocks: bool,
-    root: &Path,
-    opts: &CochangeOptions,
-) -> CochangeFiltered {
-    let report = analyze(entries, threshold, with_blocks);
-    filter_by_cochange(&report, root, opts)
-}
-
 // ---------------------------------------------------------------------------
 // BLAKE2b (RFC 7693), keyless sequential mode — the digest the oracle takes
 // from `hashlib.blake2b(..., digest_size=16)`. No crate in the workspace

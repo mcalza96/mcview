@@ -131,9 +131,22 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-fn is_aux(rel: &str) -> bool {
-    rel.split('/')
-        .any(|p| TEST_DIRS.contains(&p) || AUX_DIRS.contains(&p) || p.starts_with("scratch"))
+/// Un `scripts/` DENTRO de la raíz de código (p. ej. `src/scripts/` con
+/// `root = "src"`) es producto, no tooling (T-RUST-18C): en isbetter.ai ese
+/// directorio lleva el 57% de la masa. Solo el componente `scripts` se exime,
+/// y solo bajo `src_root`; el resto de `AUX_DIRS`, los `TEST_DIRS` y `scratch`
+/// se marcan igual dentro que fuera de la raíz.
+fn under_src_root(rel: &str, src_root: &str) -> bool {
+    src_root != "." && (rel == src_root || rel.starts_with(&format!("{src_root}/")))
+}
+
+fn is_aux(rel: &str, src_root: &str) -> bool {
+    let under = under_src_root(rel, src_root);
+    rel.split('/').any(|p| {
+        TEST_DIRS.contains(&p)
+            || p.starts_with("scratch")
+            || (AUX_DIRS.contains(&p) && !(under && p == "scripts"))
+    })
 }
 
 fn join_rel(a: &str, b: &str) -> String {
@@ -801,7 +814,10 @@ pub fn detect(root: &Path) -> Findings {
             out.scratch_dirs.push(rel);
         } else if TEST_DIRS.contains(&d.name.as_str()) && !out.test_dirs.contains(&rel) {
             out.test_dirs.push(rel);
-        } else if AUX_DIRS.contains(&d.name.as_str()) && !out.aux_dirs.contains(&rel) {
+        } else if AUX_DIRS.contains(&d.name.as_str())
+            && !(d.name == "scripts" && under_src_root(&d.rel, &out.src_root))
+            && !out.aux_dirs.contains(&rel)
+        {
             out.aux_dirs.push(rel);
         }
     }
@@ -841,6 +857,7 @@ fn classify_rel(dir_rel: &str, src_root: &str) -> String {
 // -------------------------------------------------------------- detect: py
 
 fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
+    let src_root = out.src_root.clone();
     let mut bare = Counter::new();
     let mut where_: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut objs = Counter::new();
@@ -849,7 +866,7 @@ fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
     let mut puertas = Counter::new();
 
     for p in py {
-        if is_aux(p) {
+        if is_aux(p, &src_root) {
             continue;
         }
         let src = read(&root.join(p));
@@ -894,7 +911,7 @@ fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         puertas
             .most_common()
             .into_iter()
-            .filter(|(f, _)| !is_aux(f))
+            .filter(|(f, _)| !is_aux(f, &src_root))
             .collect(),
     );
     out.route_methods = methods.most_common().into_iter().map(|(m, _)| m).collect();
@@ -942,7 +959,7 @@ fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
     }
 
     for p in py {
-        if is_aux(p) {
+        if is_aux(p, &src_root) {
             continue;
         }
         let src = read(&root.join(p));
@@ -1052,6 +1069,7 @@ fn has_exported_verb(src: &str, verb: &str) -> bool {
 /// declaring that decorator here roots them as product through the existing
 /// decorator machinery.
 fn detect_astro_endpoints(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+    let src_root = out.src_root.clone();
     let mut uses = 0usize;
     let mut files: BTreeSet<String> = BTreeSet::new();
     for d in walked {
@@ -1061,7 +1079,7 @@ fn detect_astro_endpoints(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             } else {
                 format!("{}/{}", d.rel, f)
             };
-            if is_aux(&rel) {
+            if is_aux(&rel, &src_root) {
                 continue;
             }
             if !rel.split('/').any(|s| s == "pages") {

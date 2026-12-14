@@ -539,8 +539,11 @@ fn find_py_refs(s: &str) -> Vec<String> {
     out
 }
 
-/// `\[project\.scripts\](.*?)(\n\[|\Z)` (DOTALL) y luego `=\s*"([\w.]+):`.
-fn pyproject_script_modules(src: &str) -> Vec<String> {
+/// `\[project\.scripts\](.*?)(\n\[|\Z)` (DOTALL) y luego `=\s*"([\w.]+)(:([\w]+))?"`:
+/// el módulo punteado más la función que el script de consola llama, si la
+/// declara (`foo = "app.main:main"` → `("app.main", Some("main"))`). Sin `:` o
+/// malformada, la función es `None` y el archivo entra entero, como antes.
+fn pyproject_script_entries(src: &str) -> Vec<(String, Option<String>)> {
     let Some(pos) = src.find("[project.scripts]") else {
         return Vec::new();
     };
@@ -567,15 +570,227 @@ fn pyproject_script_modules(src: &str) -> Vec<String> {
                     k += 1;
                 }
                 if k > start && k < chars.len() && chars[k] == ':' {
-                    out.push(chars[start..k].iter().collect());
+                    let module: String = chars[start..k].iter().collect();
+                    let fstart = k + 1;
+                    let mut m = fstart;
+                    while m < chars.len() && (chars[m].is_ascii_alphanumeric() || chars[m] == '_') {
+                        m += 1;
+                    }
+                    let func: String = chars[fstart..m].iter().collect();
+                    if !func.is_empty() && m < chars.len() && chars[m] == '"' && !module.is_empty()
+                    {
+                        out.push((module, Some(func)));
+                        i = m + 1;
+                        continue;
+                    }
+                    out.push((module, None));
                     i = k + 1;
                     continue;
                 }
+                // Sin `:` no es un script de consola válido (`mod:func`): se
+                // ignora, como antes (ni archivo entero ni llamada).
             }
         }
         i += 1;
     }
     out
+}
+
+/// Nombres definidos a nivel de módulo: `def f(`, `async def f(`, `class C`
+/// en la columna 0. Contra esto se mide lo que el bloque `__main__` llama:
+/// solo una llamada a lo definido AQUÍ califica la raíz (`file:func`).
+fn module_level_defs(src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in src.lines() {
+        let rest = line
+            .strip_prefix("async def ")
+            .or_else(|| line.strip_prefix("def "))
+            .or_else(|| line.strip_prefix("class "));
+        if let Some(rest) = rest {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                out.insert(name);
+            }
+        }
+    }
+    out
+}
+
+/// Llamadas de nombre desnudo (`ident(` sin `.` delante, sin contar la
+/// definición) dentro de una línea del bloque `__main__`. Incluye llamadas
+/// anidadas: `sys.exit(main())` y `asyncio.run(main())` aportan `main`.
+fn bare_calls_in_line(line: &str) -> Vec<String> {
+    let stripped = line.trim_start();
+    if stripped.starts_with("def ")
+        || stripped.starts_with("async def ")
+        || stripped.starts_with("class ")
+    {
+        return Vec::new();
+    }
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'(' {
+                let mut k = start;
+                while k > 0 && (bytes[k - 1] == b' ' || bytes[k - 1] == b'\t') {
+                    k -= 1;
+                }
+                if k == 0 || bytes[k - 1] != b'.' {
+                    out.push(line[start..i].to_string());
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Lo que el bloque `if __name__ == "__main__":` le pide a SU propio archivo:
+/// `Some(f)` si llama a exactamente una función definida a nivel de módulo,
+/// `None` si no hay bloque, llama a varias, o llama a algo importado (ese
+/// caso queda como archivo entero, como antes — resolver el import es otra
+/// medición). `raise SystemExit(main())` cuenta como una sola: `main`.
+fn main_block_func(src: &str, defs: &BTreeSet<String>) -> Option<String> {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut called: BTreeSet<String> = BTreeSet::new();
+    let mut in_block = false;
+    let mut block_indent = 0usize;
+    for line in &lines {
+        if !in_block {
+            let t = line.trim_start();
+            if t.starts_with("if ") && t.contains("__name__") && t.contains("__main__") {
+                let indent = line.len() - t.len();
+                in_block = true;
+                block_indent = indent;
+                if let Some(colon) = line.find(':') {
+                    for name in bare_calls_in_line(&line[colon + 1..]) {
+                        called.insert(name);
+                    }
+                }
+            }
+            continue;
+        }
+        let t = line.trim_start();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - t.len();
+        if indent <= block_indent {
+            in_block = false;
+            // La línea que cierra puede abrir otro `if __name__`: reevaluarla.
+            let t2 = line.trim_start();
+            if t2.starts_with("if ") && t2.contains("__name__") && t2.contains("__main__") {
+                let indent2 = line.len() - t2.len();
+                in_block = true;
+                block_indent = indent2;
+                if let Some(colon) = line.find(':') {
+                    for name in bare_calls_in_line(&line[colon + 1..]) {
+                        called.insert(name);
+                    }
+                }
+            }
+            continue;
+        }
+        for name in bare_calls_in_line(line) {
+            called.insert(name);
+        }
+    }
+    let local: Vec<String> = called.intersection(defs).cloned().collect();
+    if local.len() == 1 {
+        Some(local.into_iter().next().unwrap_or_default())
+    } else {
+        None
+    }
+}
+
+/// Función de nivel de módulo que contiene la primera marca de arranque de
+/// servidor (`uvicorn.run(`, `.run_forever(`, `.serve_forever(`). `None` si la
+/// marca está a nivel de módulo (el archivo entero corre al importarse) o si
+/// no hay `def`/`class` que la contenga (p. ej. dentro del `__main__`).
+fn server_starter_func(src: &str) -> Option<String> {
+    let lines: Vec<&str> = src.lines().collect();
+    let mark = lines.iter().position(|l| {
+        l.contains("uvicorn.run(") || l.contains(".run_forever(") || l.contains(".serve_forever(")
+    })?;
+    let t = lines[mark].trim_start();
+    let indent = lines[mark].len() - t.len();
+    if indent == 0 {
+        return None;
+    }
+    for line in lines[..mark].iter().rev() {
+        let u = line.trim_start();
+        if u.is_empty() || u.starts_with('#') || u.starts_with('@') {
+            continue;
+        }
+        let ind = line.len() - u.len();
+        if ind > 0 {
+            continue;
+        }
+        for prefix in ["async def ", "def ", "class "] {
+            if let Some(rest) = u.strip_prefix(prefix) {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() {
+                    return Some(name);
+                }
+            }
+        }
+        // Otra línea a nivel de módulo (`if __name__`, asignación, import):
+        // la marca no está dentro de una función nombrable.
+        return None;
+    }
+    None
+}
+
+/// Entrada calificada (`archivo:func`, con su procedencia) cuando el archivo
+/// declara a qué llama, o `None` para archivo entero como antes. Orden: lo que
+/// `[project.scripts]` nombra (si está definido aquí) > la única llamada del
+/// bloque `__main__` a este archivo > la función que arranca el servidor.
+fn qualify_entrypoint(rel: &str, src: &str, script_func: Option<&str>) -> Option<(String, String)> {
+    let defs = module_level_defs(src);
+    if let Some(f) = script_func {
+        if defs.contains(f) {
+            return Some((
+                format!("{rel}:{f}"),
+                format!("declared in [project.scripts] (calls `{f}()`)"),
+            ));
+        }
+    }
+    if let Some(f) = main_block_func(src, &defs) {
+        return Some((
+            format!("{rel}:{f}"),
+            format!("`__main__` calls `{f}()` — the root is the call, not the file"),
+        ));
+    }
+    if let Some(f) = server_starter_func(src) {
+        return Some((
+            format!("{rel}:{f}"),
+            format!("starts a server in `{f}()` (uvicorn.run / serve_forever)"),
+        ));
+    }
+    None
+}
+
+/// `"a.py:main"` → `"a.py"`; `"a.py"` → `"a.py"`. El `:` separa archivo de
+/// símbolo en todo el toml (`split_surface_target`); aquí solo el archivo.
+fn entry_file(rel: &str) -> &str {
+    match rel.rsplit_once(':') {
+        Some((file, _)) if !file.is_empty() => file,
+        _ => rel,
+    }
 }
 
 /// `"(?:main|module|bin)"\s*:\s*"([^"]+)"` con finditer (package.json).
@@ -954,19 +1169,69 @@ fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         .collect();
 
     // -- lo que de verdad arranca un proceso.
+    //
+    // La raíz es LO QUE ARRANCA, no el archivo: si el bloque `__main__` (o
+    // `[project.scripts]`, o el arranque del servidor) llama a una función
+    // definida en el propio archivo, la entrada se califica (`a.py:main`) y
+    // el archivo sale de `dirs`; lo demás del archivo vive solo si esa
+    // llamada lo alcanza. Sin llamada nombrable, archivo entero como antes.
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    let add = |rel: &str, why: &str, out: &mut Findings, seen: &mut BTreeSet<String>| {
-        if seen.insert(rel.to_string()) {
-            out.entrypoints.push((rel.to_string(), why.to_string()));
+    let mut by_file: HashMap<String, Vec<usize>> = HashMap::new();
+    let add = |rel: &str,
+               why: &str,
+               out: &mut Findings,
+               seen: &mut BTreeSet<String>,
+               by_file: &mut HashMap<String, Vec<usize>>| {
+        if !seen.insert(rel.to_string()) {
+            return;
+        }
+        let file = entry_file(rel).to_string();
+        let qualified = rel.contains(':');
+        match by_file.get(&file) {
+            None => {
+                by_file.insert(file, vec![out.entrypoints.len()]);
+                out.entrypoints.push((rel.to_string(), why.to_string()));
+            }
+            Some(pos) => {
+                if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
+                    return;
+                }
+                if !qualified {
+                    // El archivo entero nunca desplaza a una llamada
+                    // calificada del mismo archivo.
+                    return;
+                }
+                if let Some(&i) = pos.iter().find(|&&i| !out.entrypoints[i].0.contains(':')) {
+                    out.entrypoints[i] = (rel.to_string(), why.to_string());
+                } else {
+                    let mut v = pos.clone();
+                    v.push(out.entrypoints.len());
+                    by_file.insert(file, v);
+                    out.entrypoints.push((rel.to_string(), why.to_string()));
+                }
+            }
         }
     };
 
     let pyproject = root.join("pyproject.toml");
     if pyproject.exists() {
-        for target in pyproject_script_modules(&read(&pyproject)) {
+        for (target, func) in pyproject_script_entries(&read(&pyproject)) {
             let rel = format!("{}.py", target.replace('.', "/"));
-            if root.join(&rel).exists() {
-                add(&rel, "declared in [project.scripts]", out, &mut seen);
+            if !root.join(&rel).exists() {
+                continue;
+            }
+            let src = read(&root.join(&rel));
+            match qualify_entrypoint(&rel, &src, func.as_deref()) {
+                Some((q, why)) => add(&q, &why, out, &mut seen, &mut by_file),
+                None => {
+                    add(
+                        &rel,
+                        "declared in [project.scripts]",
+                        out,
+                        &mut seen,
+                        &mut by_file,
+                    );
+                }
             }
         }
     }
@@ -984,7 +1249,7 @@ fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         for rel in find_py_refs(&read(&p)) {
             if root.join(&rel).exists() {
                 let why = format!("runs in {name}");
-                add(&rel, &why, out, &mut seen);
+                add(&rel, &why, out, &mut seen, &mut by_file);
             }
         }
     }
@@ -994,24 +1259,37 @@ fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
             continue;
         }
         let src = read(&root.join(p));
-        if src.contains("uvicorn.run(")
+        let has_server = src.contains("uvicorn.run(")
             || src.contains(".run_forever(")
-            || src.contains(".serve_forever(")
-        {
-            add(
-                p,
-                "starts a server (uvicorn.run / serve_forever)",
-                out,
-                &mut seen,
-            );
-        } else if src.contains("__name__ == \"__main__\"") || src.contains("__name__ == '__main__'")
-        {
-            add(
-                p,
-                "has an `if __name__ == \"__main__\"` block",
-                out,
-                &mut seen,
-            );
+            || src.contains(".serve_forever(");
+        let has_main =
+            src.contains("__name__ == \"__main__\"") || src.contains("__name__ == '__main__'");
+        if !has_server && !has_main {
+            continue;
+        }
+        match qualify_entrypoint(p, &src, None) {
+            Some((q, why)) => {
+                add(&q, &why, out, &mut seen, &mut by_file);
+            }
+            None => {
+                if has_server {
+                    add(
+                        p,
+                        "starts a server (uvicorn.run / serve_forever)",
+                        out,
+                        &mut seen,
+                        &mut by_file,
+                    );
+                } else {
+                    add(
+                        p,
+                        "has an `if __name__ == \"__main__\"` block",
+                        out,
+                        &mut seen,
+                        &mut by_file,
+                    );
+                }
+            }
         }
     }
 }
@@ -2179,16 +2457,16 @@ pub fn render(root: &Path, f: &Findings) -> String {
     }
 
     if !f.entrypoints.is_empty() {
-        l.push(
-            "# Processes that actually start. These are files, not directories — which is".into(),
-        );
+        l.push("# Processes that actually start. Each root is what the process CALLS".into());
+        l.push("# (`file:func` — what `__main__`, the server start or `[project.scripts]`".into());
+        l.push("# invokes), or the whole file when no single call can be named — which is".into());
         l.push("# what keeps reachability able to discriminate.".into());
         for (rel, why) in f.entrypoints.iter().take(10) {
             l.push(format!("#   {} — {why}", in_config(rel)));
         }
         if f.entrypoints.len() > 10 {
             l.push(format!(
-                "#   … and {} more entrypoints, all listed in `dirs` and `[services]` below",
+                "#   … and {} more entrypoints, all listed in `dirs`, `[services]` and `[surfaces]` below",
                 f.entrypoints.len() - 10
             ));
         }
@@ -2213,9 +2491,13 @@ pub fn render(root: &Path, f: &Findings) -> String {
 
     // Los ARCHIVOS entrypoint, no su directorio padre — TODOS, no solo 10:
     // en un monorepo (openship, 47) truncar dejaba raíces fuera de `dirs`.
+    // Las entradas calificadas (`a.py:main`) NO van a `dirs`: el archivo
+    // entero como raíz es justo lo que impide discriminar (T-RUST-18I); su
+    // llamada va a `[surfaces]`, que siembra ese solo símbolo como raíz.
     let mut dirs: Vec<String> = f
         .entrypoints
         .iter()
+        .filter(|(rel, _)| !rel.contains(':'))
         .map(|(rel, _)| in_config(rel))
         .collect();
     if !f.rust_bins.is_empty() {
@@ -2394,11 +2676,67 @@ pub fn render(root: &Path, f: &Findings) -> String {
         // Claves únicas: el tallo solo (`index`) colisiona entre paquetes y
         // el toml no parseaba (openship: `index` ×4). Se califica por
         // paquete/directorio hasta desempatar.
+        //
+        // El valor es el ARCHIVO, aunque la raíz sea su llamada (`a.py:main`
+        // en `[surfaces]`): el alcance del proceso se calcula sobre el grafo
+        // y una llamada sola lo recortaría por construcción (T-RUST-18I).
         let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut svc_files: Vec<(String, String)> = Vec::new();
         for (rel, why) in &f.entrypoints {
-            let svc = unique_service_key(&in_config(rel), &mut used);
-            let left = format!("{svc} = \"{}\"", in_config(rel));
+            let file = in_config(entry_file(rel));
+            if !svc_files.iter().any(|(f, _)| f == &file) {
+                svc_files.push((file, why.clone()));
+            }
+        }
+        for (file, why) in &svc_files {
+            let svc = unique_service_key(file, &mut used);
+            let left = format!("{svc} = \"{file}\"");
             l.push(format!("{}# {why}", pad_to(&left, 46)));
+        }
+
+        // Entradas calificadas (`a.py:main`): la raíz es la llamada, no el
+        // archivo. Van a `[surfaces]` —`file:symbol` siembra ESE símbolo como
+        // raíz— agrupadas por archivo; los nombres son tallos propuestos,
+        // la agrupación por responsabilidad la declara el dueño.
+        let qualified: Vec<(&str, &str)> = f
+            .entrypoints
+            .iter()
+            .filter(|(rel, _)| rel.contains(':'))
+            .map(|(rel, why)| (rel.as_str(), why.as_str()))
+            .collect();
+        if !qualified.is_empty() {
+            l.push("".into());
+            l.push("# Process entries: WHAT each process CALLS, not the file it lives in.".into());
+            l.push("# Declaring the file would make every symbol in it a root and".into());
+            l.push("# reachability could not discriminate. Group and RENAME these doors by".into());
+            l.push("# responsibility; the targets are what the measurement found.".into());
+            l.push("[surfaces]".into());
+            let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+            for (rel, _) in &qualified {
+                let target = in_config(rel);
+                let file = in_config(entry_file(rel));
+                match grouped.iter_mut().find(|(f, _)| f == &file) {
+                    Some((_, ts)) => {
+                        if !ts.contains(&target) {
+                            ts.push(target);
+                        }
+                    }
+                    None => grouped.push((file, vec![target])),
+                }
+            }
+            let mut used_door: BTreeSet<String> = BTreeSet::new();
+            for (file, targets) in &grouped {
+                let door = unique_service_key(file, &mut used_door);
+                let ts: Vec<String> = targets.iter().map(|t| format!("\"{t}\"")).collect();
+                let left = format!("{door} = [{}]", ts.join(", "));
+                let why = f
+                    .entrypoints
+                    .iter()
+                    .find(|(rel, _)| in_config(rel) == targets[0])
+                    .map(|(_, w)| w.as_str())
+                    .unwrap_or("");
+                l.push(format!("{}# {why}", pad_to(&left, 46)));
+            }
         }
     }
 
@@ -2669,6 +3007,111 @@ pub fn run(json: bool, force: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_block_names_the_call_not_the_file() {
+        // T-RUST-18I: `sys.exit(main())`, `asyncio.run(main())` y la llamada
+        // directa cuentan como UNA sola llamada a lo definido en el archivo.
+        let defs: BTreeSet<String> = ["main", "ayuda"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == '__main__':\n    sys.exit(main())\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        // `raise SystemExit(main())` (agent-relay) también es una sola.
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        // Una línea: `if __name__ == "__main__": main()`.
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\": main()\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        // Dos llamadas locales: ambiguo, archivo entero.
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\ndef ayuda():\n    pass\n\nif __name__ == \"__main__\":\n    ayuda()\n    main()\n",
+                &defs
+            ),
+            None
+        );
+        // Llamada a lo importado (no definido aquí): archivo entero.
+        let defs_otro: BTreeSet<String> = ["otro"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            main_block_func(
+                "from hand import arranca\n\nif __name__ == \"__main__\":\n    arranca()\n",
+                &defs_otro
+            ),
+            None
+        );
+        // Sin bloque: nada.
+        assert_eq!(main_block_func("def main():\n    pass\n", &defs), None);
+    }
+
+    #[test]
+    fn server_starter_names_the_enclosing_func() {
+        // T-RUST-18I: la marca dentro de `serve()` califica `serve`.
+        assert_eq!(
+            server_starter_func("def serve():\n    httpd.serve_forever()\n"),
+            Some("serve".to_string())
+        );
+        assert_eq!(
+            server_starter_func(
+                "import x\n\ndef cmd():\n    x.uvicorn.run(app)\n\ndef otro():\n    pass\n"
+            ),
+            Some("cmd".to_string())
+        );
+        // Marca a nivel de módulo: el archivo entero corre al importarse.
+        assert_eq!(server_starter_func("import x\nuvicorn.run(app)\n"), None);
+        // Marca dentro del `__main__` sin `def` que la contenga: nada.
+        assert_eq!(
+            server_starter_func(
+                "def f():\n    pass\n\nif __name__ == \"__main__\":\n    uvicorn.run(app)\n"
+            ),
+            None
+        );
+        // Sin marca: nada.
+        assert_eq!(server_starter_func("def f():\n    pass\n"), None);
+    }
+
+    #[test]
+    fn script_entries_keep_module_and_func() {
+        // T-RUST-18I: `[project.scripts]` declara módulo Y función.
+        let src = "[project]\nname = \"x\"\n\n[project.scripts]\nrun = \"c:main\"\nfoo = \"app.main:main\"\n";
+        assert_eq!(
+            pyproject_script_entries(src),
+            vec![
+                ("c".to_string(), Some("main".to_string())),
+                ("app.main".to_string(), Some("main".to_string())),
+            ]
+        );
+        // Sin sección: nada; sin `:`: se ignora como antes.
+        assert!(pyproject_script_entries("[project]\nname = \"x\"\n").is_empty());
+        assert!(pyproject_script_entries("[project.scripts]\nrun = \"c\"\n").is_empty());
+    }
 
     #[test]
     fn decorator_names_follow_the_oracle_rules() {

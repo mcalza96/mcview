@@ -10,7 +10,7 @@
 //!
 //! What is new is *where the facts come from*: through the 10A per-file
 //! disk cache (`mcview_extract::cache`, keyed by content hash + extractor
-//! version + path tag), written in the driver's canonical JSON shape
+//! version + path tag, packed into one gzip file since T-RUST-19E), written in the driver's canonical JSON shape
 //! (`mcview_extract::facts_json`) so an entry written here is byte-identical
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.
@@ -130,12 +130,19 @@ pub(crate) fn collect(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> C
 
     let disk = DiskCache::new(root);
     let use_cache = !cache_disabled();
-    files
+    let out: Collected = files
         .par_iter()
         .filter_map(|(rel, path)| {
             extract_one(rel, path, &disk, use_cache).map(|pair| (rel.clone(), pair))
         })
-        .collect()
+        .collect();
+    // T-RUST-19E: closing sweep — only this run's live keys stay packed;
+    // other builds, deleted files and changed-content keys are dropped.
+    // Skipped while disabled (the oracle must not touch the cache).
+    if use_cache {
+        disk.flush();
+    }
+    out
 }
 
 /// One file: disk-cache hit → parse its stored text; miss → extract,

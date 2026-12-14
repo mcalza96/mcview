@@ -173,6 +173,12 @@ fn main() {
     }
     text.push('\n');
     print!("{text}");
+    // T-RUST-19E: closing sweep — write back only this run's live keys,
+    // drop other builds/orphans, delete the old per-file format. Skipped
+    // entirely while disabled (the oracle must not touch the cache).
+    if use_cache {
+        disk.flush();
+    }
 }
 
 /// One file: cache hit → its stored text; miss → extract, serialize,

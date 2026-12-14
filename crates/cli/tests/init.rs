@@ -395,6 +395,77 @@ fn astro_endpoint_verbs_become_decorator_roots() {
 }
 
 #[test]
+fn workspace_package_exports_become_entrypoints() {
+    // T-RUST-18H: cada paquete del workspace declara sus entradas
+    // (`exports`, más `main`/`module`/`bin`) y el init las propone como
+    // raíces de archivo con procedencia. Sin esto, un monorepo con todo
+    // bajo `packages/*` cae al fallback de todo el repo.
+    let dir = fixture("tsws");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"mono\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(&dir, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(
+        &dir,
+        "packages/runonweb/package.json",
+        "{\"name\": \"runonweb\", \"main\": \"./src/main.ts\", \"bin\": {\"cli\": \"./src/cli.ts\"}, \"exports\": {\".\": \"./src/index.ts\", \"./ocr\": {\"types\": \"./src/ocr/index.ts\", \"import\": \"./src/ocr/index.ts\", \"default\": \"./src/ocr/index.ts\"}}}",
+    );
+    write(&dir, "packages/runonweb/src/main.ts", "export const m = 1;\n");
+    write(&dir, "packages/runonweb/src/cli.ts", "export const c = 1;\n");
+    write(&dir, "packages/runonweb/src/index.ts", "export const i = 1;\n");
+    write(&dir, "packages/runonweb/src/ocr/index.ts", "export const o = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let entries = v.get("entrypoints").and_then(|e| e.as_array()).expect("entrypoints");
+    let rels: Vec<&str> = entries
+        .iter()
+        .map(|e| e[0].as_str().expect("rel"))
+        .collect();
+    assert_eq!(
+        rels,
+        vec![
+            "packages/runonweb/src/main.ts",
+            "packages/runonweb/src/cli.ts",
+            "packages/runonweb/src/index.ts",
+            "packages/runonweb/src/ocr/index.ts",
+        ],
+        "main+bin+exports (types/import/default colapsan en una): {out}"
+    );
+    assert!(
+        entries.iter().all(|e| e[1].as_str().unwrap_or("").contains("packages/runonweb/package.json")),
+        "procedencia por paquete: {out}"
+    );
+    assert!(
+        !out.contains("nothing real was found"),
+        "las entradas son raíces reales: {out}"
+    );
+
+    // Una entrada fantasma (no existe el archivo) no se propone.
+    let dir2 = fixture("tswsghost");
+    write(&dir2, "package.json", "{\"name\": \"x\"}\n");
+    write(&dir2, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(
+        &dir2,
+        "packages/p/package.json",
+        "{\"name\": \"p\", \"exports\": {\".\": \"./src/real.ts\", \"./otro\": \"./src/falta.ts\"}}",
+    );
+    write(&dir2, "packages/p/src/real.ts", "export const r = 1;\n");
+    let (code, out, _err) = run(&dir2, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let rels: Vec<&str> = v
+        .get("entrypoints")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e[0].as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    assert_eq!(rels, vec!["packages/p/src/real.ts"], "solo archivos reales: {out}");
+}
+
+#[test]
 fn scripts_inside_src_root_is_not_auxiliary() {
     // T-RUST-18C: un `scripts/` dentro de la raíz de código (root = src,
     // como `src/scripts/` de isbetter.ai) es producto, no auxiliary.

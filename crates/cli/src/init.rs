@@ -1028,6 +1028,194 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
                 .push((entry, "declared in package.json".to_string()));
         }
     }
+    // Paquetes del workspace (T-RUST-18H): cada package.json declara sus
+    // propias entradas (`exports`, además de `main`/`module`/`bin`). Sin
+    // esto, un monorepo como runonweb (19 entradas en
+    // `packages/runonweb`) no propone ninguna raíz y cae al fallback caro.
+    // La raíz keeps su escáner literal (paridad con el oráculo); los
+    // paquetes del workspace exigen que el archivo exista.
+    let legacy: BTreeSet<String> = package_json_entrypoints(&read(&pkg))
+        .into_iter()
+        .map(|s| {
+            s.strip_prefix("./")
+                .unwrap_or(&s)
+                .to_string()
+        })
+        .collect();
+    for pkg_dir in js_package_dirs(root) {
+        let manifest = if pkg_dir.is_empty() {
+            root.join("package.json")
+        } else {
+            root.join(&pkg_dir).join("package.json")
+        };
+        // La raíz ya aportó `main`/`module`/`bin` por el escáner literal
+        // (paridad con el oráculo); aquí solo suma sus `exports`, si tiene.
+        let skip_legacy = manifest == pkg;
+        let Ok(src) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let why = if pkg_dir.is_empty() {
+            "declared in package.json".to_string()
+        } else {
+            format!("declared in {pkg_dir}/package.json")
+        };
+        let mut seen_here: BTreeSet<String> = BTreeSet::new();
+        for target in js_package_entry_targets(&src) {
+            // En la raíz el escáner literal ya aportó main/module/bin.
+            if skip_legacy && legacy.contains(&target) {
+                continue;
+            }
+            let rel = normpath(&join_rel(&pkg_dir, &target));
+            if rel.starts_with("..") || rel == "." {
+                continue;
+            }
+            if !root.join(&rel).is_file() || !seen_here.insert(rel.clone()) {
+                continue;
+            }
+            if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
+                out.entrypoints.push((rel, why.clone()));
+            }
+        }
+    }
+}
+
+// ------------------------------------------------- detect: js workspaces
+
+/// Directorios de paquetes JS/TS del repo (T-RUST-18H), relativos a la
+/// raíz (`""` = la raíz misma): la raíz más cada directorio que calce con
+/// `workspaces` del package.json raíz o con `packages:` de
+/// `pnpm-workspace.yaml`. Solo directorios con package.json propio.
+/// Ordenados para un `--init` determinista.
+fn js_package_dirs(root: &Path) -> Vec<String> {
+    let mut patterns: Vec<String> = Vec::new();
+    if let Ok(src) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&src) {
+            match v.get("workspaces") {
+                Some(serde_json::Value::Array(items)) => {
+                    for i in items {
+                        if let Some(s) = i.as_str() {
+                            patterns.push(s.to_string());
+                        }
+                    }
+                }
+                Some(serde_json::Value::Object(map)) => {
+                    if let Some(pkgs) = map.get("packages") {
+                        if let Some(items) = pkgs.as_array() {
+                            for i in items {
+                                if let Some(s) = i.as_str() {
+                                    patterns.push(s.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Ok(src) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+        patterns.extend(pnpm_workspace_patterns(&src));
+    }
+    let mut dirs: Vec<String> = vec![String::new()];
+    for pat in patterns {
+        let mut hits = glob_rel(root, &pat);
+        hits.sort();
+        for hit in hits {
+            if root.join(&hit).is_dir()
+                && root.join(&hit).join("package.json").is_file()
+                && !dirs.contains(&hit)
+            {
+                dirs.push(hit);
+            }
+        }
+    }
+    dirs.sort();
+    dirs
+}
+
+/// `packages:` de `pnpm-workspace.yaml`: la lista simple de primer nivel
+/// (`- 'patron'`). Para en la próxima clave sin indentar; el resto del
+/// archivo (builds permitidos, overrides) no se interpreta.
+fn pnpm_workspace_patterns(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_packages = false;
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            in_packages = trimmed == "packages:";
+            continue;
+        }
+        if in_packages {
+            let item = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("-\t"));
+            match item {
+                Some(pat) => out.push(
+                    pat.trim().trim_matches('\'').trim_matches('"').to_string(),
+                ),
+                None => break,
+            }
+        }
+    }
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// Entradas declaradas de un package.json (T-RUST-18H): `main`, `module`,
+/// `bin` (string o mapa nombre→ruta) y cada string bajo `exports` (sea
+/// ruta directa o mapa de condiciones `types`/`import`/`default`).
+/// Rutas relativas al directorio del paquete, con `./` inicial quitado.
+fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(pkg_src) else {
+        return Vec::new();
+    };
+    let Some(obj) = v.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in ["main", "module"] {
+        if let Some(s) = obj.get(key).and_then(|x| x.as_str()) {
+            out.push(s.to_string());
+        }
+    }
+    match obj.get("bin") {
+        Some(serde_json::Value::String(s)) => out.push(s.clone()),
+        Some(serde_json::Value::Object(map)) => {
+            let mut names: Vec<&String> = map.keys().collect();
+            names.sort();
+            for n in names {
+                if let Some(s) = map[n].as_str() {
+                    out.push(s.to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    fn walk_exports(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Object(map) => {
+                for (_, child) in map {
+                    walk_exports(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(exports) = obj.get("exports") {
+        walk_exports(exports, &mut out);
+    }
+    out.into_iter()
+        .filter_map(|s| {
+            let s = s.strip_prefix("./").unwrap_or(&s).to_string();
+            if s.is_empty() || s.starts_with('.') || s.starts_with('/') {
+                return None;
+            }
+            Some(s)
+        })
+        .collect()
 }
 
 // ------------------------------------------------- detect: astro endpoints

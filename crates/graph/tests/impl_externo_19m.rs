@@ -61,6 +61,7 @@ fn config(producto: Vec<String>) -> Config {
             .iter()
             .map(|s| s.to_string())
             .collect(),
+        latency_sinks: Default::default(),
     }
 }
 

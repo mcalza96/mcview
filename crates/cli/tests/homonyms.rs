@@ -374,3 +374,195 @@ fn claves_existentes_de_orient_siguen_intactas() {
         );
     }
 }
+
+fn write_ts18y(dir: &Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app").join("service")).unwrap();
+    fs::create_dir_all(dir.join("app").join("controller")).unwrap();
+    // Servicio real: dos sentencias (variante distinta del controlador).
+    fs::write(
+        dir.join("app").join("service").join("deleteServer.ts"),
+        "export function deleteServer(id: string): string {\n\
+         \u{20} const tag = \"srv\";\n\
+         \u{20} return tag + \":\" + id;\n\
+         }\n",
+    )
+    .unwrap();
+    // Controlador que llama por namespace: pata de llamada (el cuerpo
+    // referencia `deleteServer` como propiedad de `svc`).
+    fs::write(
+        dir.join("app").join("controller").join("deleteServer.ts"),
+        "import * as svc from \"../service/deleteServer\";\n\
+         export function deleteServer(id: string): string {\n\
+         \u{20} return svc.deleteServer(id);\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("service").join("updateResources.ts"),
+        "export function updateResources(id: string): string {\n\
+         \u{20} const tag = \"api\";\n\
+         \u{20} return tag + \":\" + id;\n\
+         }\n",
+    )
+    .unwrap();
+    // Controlador con import aliado: pata de importación (el nombre
+    // importado vive fuera de toda función aunque la llamada use el
+    // alias `runUpdate`).
+    fs::write(
+        dir.join("app").join("controller").join("updateResources.ts"),
+        "import { updateResources as runUpdate } from \"../service/updateResources\";\n\
+         export function updateResources(id: string): string {\n\
+         \u{20} return runUpdate(id);\n\
+         }\n",
+    )
+    .unwrap();
+    // Control sin llamada entre copias: sigue divergente.
+    fs::write(
+        dir.join("app").join("a.ts"),
+        "export function isRecord(x: unknown): boolean {\n\
+         \u{20} if (x === null || typeof x !== \"object\") return false;\n\
+         \u{20} return !Array.isArray(x);\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("b.ts"),
+        "export function isRecord(x: unknown): boolean {\n\
+         \u{20} return typeof x === \"object\" && x !== null;\n\
+         }\n",
+    )
+    .unwrap();
+}
+
+/// Candados T-RUST-18Y de punta a punta con TypeScript real:
+/// controlador → servicio con el mismo nombre (llamada por
+/// namespace y import aliado) rinden grupos PRESENTES pero no
+/// divergentes (dos variantes cada uno: la delegación no borra);
+/// `isRecord` sin llamada entre copias sigue divergente.
+#[test]
+fn ts18y_delegacion_no_diverge_isrecord_si() {
+    let dir = fixture("homonyms-18y");
+    write_ts18y(&dir);
+    let v = orient_json(&dir);
+    let grupos = v.get("homonyms").and_then(|g| g.as_array()).unwrap();
+    for nombre in ["deleteServer", "updateResources"] {
+        let g = grupos
+            .iter()
+            .find(|g| g.get("name").and_then(|n| n.as_str()) == Some(nombre))
+            .unwrap_or_else(|| panic!("{nombre} delegada queda, fue: {grupos:?}"));
+        assert_eq!(
+            g.get("divergent").and_then(|x| x.as_bool()),
+            Some(false),
+            "{nombre} no diverge, fue: {g}"
+        );
+        assert_eq!(
+            g.get("variants").and_then(|x| x.as_array()).map(Vec::len),
+            Some(2),
+            "{nombre} dos variantes, fue: {g}"
+        );
+    }
+    let g = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("isRecord"))
+        .unwrap_or_else(|| panic!("isRecord sin llamada diverge, fue: {grupos:?}"));
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "isRecord diverge, fue: {g}"
+    );
+}
+
+fn write_ts18yr1(dir: &Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    // Retorno 1, candado del PO: `r1.ts` con `isRecord` local que
+    // importa `{ otraCosa }` de `r2.ts`; `r2.ts` exporta `otraCosa`
+    // e `isRecord` con otro cuerpo → divergente (el import por otro
+    // nombre no exime).
+    fs::write(
+        dir.join("app").join("r1.ts"),
+        "import { otraCosa } from \"./r2\";\n\
+         function isRecord(x: unknown): boolean {\n\
+         \u{20} if (x === null || typeof x !== \"object\") return false;\n\
+         \u{20} return !Array.isArray(x);\n\
+         }\n\
+         export const usa = otraCosa;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("r2.ts"),
+        "export function otraCosa(): number {\n  return 1;\n}\n\
+         export function isRecord(x: unknown): boolean {\n\
+         \u{20} return !!x && typeof x === \"object\";\n\
+         }\n",
+    )
+    .unwrap();
+    // Retorno 1, caso thinkrail: `s1.ts` con `isRecord` recursivo
+    // (`every(isRecord)`) y `s2.ts` con otro cuerpo limpio →
+    // divergente (la autorreferencia pelada no es arista).
+    fs::write(
+        dir.join("app").join("s1.ts"),
+        "export function isRecord(x: unknown): boolean {\n\
+         \u{20} if (x === null) return false;\n\
+         \u{20} if (Array.isArray(x)) return x.every(isRecord);\n\
+         \u{20} return typeof x === \"object\";\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("s2.ts"),
+        "export function isRecord(x: unknown): boolean {\n\
+         \u{20} const esObjeto = typeof x === \"object\";\n\
+         \u{20} if (!esObjeto || x === null) return false;\n\
+         \u{20} return !Array.isArray(x);\n\
+         }\n",
+    )
+    .unwrap();
+}
+
+/// Candados T-RUST-18Y retorno 1 de punta a punta con TypeScript
+/// real: importar el módulo por otro nombre no exime ni la
+/// recursión pelada tampoco — `isRecord` en 4 archivos con
+/// cuerpos distintos sigue divergente.
+#[test]
+fn ts18yr1_import_otra_cosa_y_recursion_divergen() {
+    let dir = fixture("homonyms-18yr1");
+    write_ts18yr1(&dir);
+    let v = orient_json(&dir);
+    let grupos = v.get("homonyms").and_then(|g| g.as_array()).unwrap();
+    let g = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("isRecord"))
+        .unwrap_or_else(|| panic!("isRecord diverge, fue: {grupos:?}"));
+    let archivos: Vec<&str> = g
+        .get("variants")
+        .and_then(|x| x.as_array())
+        .map(|vs| {
+            vs.iter()
+                .filter_map(|w| w.get("symbols"))
+                .filter_map(|s| s.as_array())
+                .flatten()
+                .filter_map(|s| s.get("file").and_then(|f| f.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(archivos.len(), 4, "las cuatro copias cuentan, fue: {g}");
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "isRecord diverge, fue: {g}"
+    );
+}

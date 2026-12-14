@@ -428,6 +428,28 @@ pub(crate) fn homonym_entries(
         if cfg.excluded_from_duplicates(rel) {
             continue;
         }
+        // T-RUST-18Y: delegation evidence rides on the entries so the
+        // chokepoint (`analyze`) can tell a layered call apart from a
+        // real divergence. `file_refs` is per file: the names it
+        // references outside every symbol range — exactly what the
+        // graph files under `module_refs` (a static `import { f }`
+        // surfaces as ordinary identifier sites, so the import itself
+        // is the evidence; no import table needed). `calls` below is
+        // per function. Both travel as bare names (the graph's
+        // by-name pass).
+        let mut file_refs: Vec<String> = ff
+            .ref_sites
+            .iter()
+            .filter(|s| !s.name.is_empty())
+            .filter(|s| {
+                !ff.symbols
+                    .iter()
+                    .any(|o| o.line <= s.line && s.line <= o.end)
+            })
+            .map(|s| s.name.clone())
+            .collect();
+        file_refs.sort();
+        file_refs.dedup();
         for sym in &ff.symbols {
             if sym.kind != "function" {
                 continue;
@@ -447,6 +469,54 @@ pub(crate) fn homonym_entries(
                     && sym.end <= o.end
                     && (o.line < sym.line || sym.end < o.end)
             });
+            // T-RUST-18Y retorno 1: delegation evidence rides on the
+            // entries so the chokepoint (`analyze`) can tell a layered
+            // call apart from a real divergence. `calls` is bare
+            // identifier uses in this copy's range (lexical sites:
+            // recursion and `every(f)` live here — the copy calling
+            // itself, never delegation); `member_calls` is member uses
+            // (`mod.f`, `m["f"]` — non-lexical sites, the outward
+            // edge). Both use the innermost-function rule (the
+            // `primitive_entries` rule): what the graph resolves into
+            // call edges. Only TypeScript emits non-lexical sites, so
+            // other languages keep `member_calls` empty (no behavior
+            // change there).
+            let mut calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| !s.name.is_empty() && s.lexico)
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .filter(|s| {
+                    !ff.symbols.iter().any(|o| {
+                        o.kind == "function"
+                            && (o.line, &o.name) != (sym.line, &sym.name)
+                            && o.line <= s.line
+                            && s.line <= o.end
+                            && (o.end - o.line) < (sym.end - sym.line)
+                    })
+                })
+                .map(|s| s.name.clone())
+                .collect();
+            calls.sort();
+            calls.dedup();
+            let mut member_calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| !s.name.is_empty() && !s.lexico)
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .filter(|s| {
+                    !ff.symbols.iter().any(|o| {
+                        o.kind == "function"
+                            && (o.line, &o.name) != (sym.line, &sym.name)
+                            && o.line <= s.line
+                            && s.line <= o.end
+                            && (o.end - o.line) < (sym.end - sym.line)
+                    })
+                })
+                .map(|s| s.name.clone())
+                .collect();
+            member_calls.sort();
+            member_calls.dedup();
             out.push(HomonymEntry {
                 name: sym.name.clone(),
                 file: rel.clone(),
@@ -455,6 +525,9 @@ pub(crate) fn homonym_entries(
                 exported: homonym_exported(rel, &sym.name, &ff.default_exports, &ff.named_exports),
                 default_export: ff.default_exports.iter().any(|n| n == &sym.name),
                 skeleton: skel,
+                calls,
+                member_calls,
+                file_refs: file_refs.clone(),
             });
         }
     }

@@ -54,6 +54,23 @@
 //!    `Module(…)` rows (Python) are out of scope: without tree roots
 //!    the wrap cannot tell an expression from a statement;
 //!
+//! 7. delegation between layers is not divergence (T-RUST-18Y,
+//!    retorno 1 afina la premisa falsa): a copy delegates to another
+//!    variant only through THAT symbol — its body reaches the shared
+//!    name through another module (`svc.f()`: `member_calls`, the
+//!    qualified edge the graph resolves by name) or its file imports
+//!    that symbol (`import { f }`, `import { f as g }`, `mod.f` at
+//!    module scope: `file_refs`, what the graph files under
+//!    `module_refs`). A bare self-reference is the copy calling
+//!    itself (recursion, `every(isRecord)`), never another layer;
+//!    importing the module for another name (`import { otraCosa }`)
+//!    leaves another name, so it never fires. The exemption is per
+//!    pair: the group still diverges while any cross-file pair of
+//!    distinct bodies has no delegation edge between them.
+//!    Two copies with no edge between them still diverge
+//!    (`isRecord` in three files, none reaching it through a
+//!    module).
+//!
 //! After grouping, the 18N rules still hold: one file only is not a
 //! homonym; no/empty skeleton is not comparable; a single variant
 //! with every copy exactly 1 statement is trivial — but a DIVERGED
@@ -73,7 +90,17 @@ use std::collections::{BTreeMap, BTreeSet};
 /// and export from the language's own signal. `exported` only feeds
 /// rule 4 now (M-482: exported OR local count); `default_export`
 /// marks membership in the file's `default_exports` (out: the
-/// framework calls it by place).
+/// framework calls it by place). `calls`, `member_calls` and
+/// `file_refs` are the delegation evidence (T-RUST-18Y retorno 1):
+/// the distinct names this copy references inside its own body
+/// (`calls`: bare identifier uses — recursion and `every(f)` live
+/// here, the copy calling itself), the distinct member names it
+/// reaches through another module there (`member_calls`: `mod.f`,
+/// `m["f"]` — non-lexical sites, the outward edge), and the
+/// distinct names its file references outside every symbol range
+/// (`file_refs` — what the graph files under `module_refs`:
+/// `import { f }`, `import { f as g }`, `mod.f` at module scope).
+/// All travel as bare names (the graph's by-name pass).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomonymEntry {
     pub name: String,
@@ -83,6 +110,9 @@ pub struct HomonymEntry {
     pub exported: bool,
     pub default_export: bool,
     pub skeleton: String,
+    pub calls: Vec<String>,
+    pub member_calls: Vec<String>,
+    pub file_refs: Vec<String>,
 }
 
 /// One definition site of a homonym group, in the exported shape
@@ -172,12 +202,14 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         let mut order: Vec<String> = Vec::new();
         let mut variants: BTreeMap<String, Vec<HomonymSymbol>> = BTreeMap::new();
         let mut skel_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut fp_of: BTreeMap<(String, u32), String> = BTreeMap::new();
         for e in &defs {
             let canon = canonical_skeleton(&e.skeleton);
             let fp = crate::duplicates::blake2b_hex(canon.as_bytes(), 16)[..8].to_owned();
             if !variants.contains_key(&fp) {
                 order.push(fp.clone());
             }
+            fp_of.insert((e.file.clone(), e.line), fp.clone());
             variants.entry(fp.clone()).or_default().push(HomonymSymbol {
                 name: e.name.clone(),
                 file: e.file.clone(),
@@ -188,7 +220,11 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         for syms in variants.values_mut() {
             syms.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.line.cmp(&b.line)));
         }
-        let divergent = order.len() > 1;
+        // Rule 7 (T-RUST-18Y retorno 1): delegation is per pair of
+        // variants — the group still diverges while any cross-file
+        // pair of distinct bodies has no delegation edge between
+        // them.
+        let divergent = has_undelegated_pair(name, &defs, &fp_of, &order);
         if !divergent
             && skel_of.values().all(|ss| {
                 ss.iter()
@@ -211,6 +247,75 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         });
     }
     out
+}
+
+/// Whether a copy reaches the shared name through another layer
+/// (rule 7, T-RUST-18Y retorno 1): its body references the name as a
+/// module member (`member_calls`: `svc.f()`, `m["f"]` — the call
+/// edge the graph resolves by name) or its file imports THAT symbol
+/// (`file_refs`: `import { f }`, `import { f as g }`, `mod.f` at
+/// module scope — what the graph files under `module_refs`). A bare
+/// in-body reference (`calls`: recursion, `every(f)`) is the copy
+/// calling itself, never delegation; a file importing the module
+/// for another name leaves that other name, so it never fires
+/// either. Bare names on both sides (the graph's by-name pass):
+/// `this.f` on a local receiver and a module-scope stray use of the
+/// name (top-level call, annotation, re-export) can still
+/// over-fire — same documented approximation as before.
+fn reaches_shared(e: &HomonymEntry, name: &str) -> bool {
+    e.member_calls.iter().any(|c| c == name) || e.file_refs.iter().any(|r| r == name)
+}
+
+/// Whether the variant pair (`a`, `b`: fingerprints) is delegated:
+/// a copy of one side reaches the shared name while a copy of the
+/// other side lives in another file. The target must be another
+/// variant in another file: a recursive copy whose only out-of-file
+/// company shares its own body is not a layer calling another, it
+/// is the same code twice. Same-file pairs never count (overloads
+/// in one file are not divergence evidence).
+fn pair_delegated(
+    name: &str,
+    defs: &[&HomonymEntry],
+    fp_of: &BTreeMap<(String, u32), String>,
+    a: &str,
+    b: &str,
+) -> bool {
+    let reaches = |fp: &str, other: &str| {
+        defs.iter().any(|e| {
+            fp_of.get(&(e.file.clone(), e.line)) == Some(&fp.to_owned())
+                && reaches_shared(e, name)
+                && defs.iter().any(|o| {
+                    o.file != e.file
+                        && fp_of.get(&(o.file.clone(), o.line)) == Some(&other.to_owned())
+                })
+        })
+    };
+    reaches(a, b) || reaches(b, a)
+}
+
+/// Whether any cross-file pair of distinct variants has no
+/// delegation edge between its sides (rule 7 exime por par, no por
+/// grupo: one delegated pair does not silence the rest).
+fn has_undelegated_pair(
+    name: &str,
+    defs: &[&HomonymEntry],
+    fp_of: &BTreeMap<(String, u32), String>,
+    order: &[String],
+) -> bool {
+    for (i, a) in order.iter().enumerate() {
+        for b in &order[i + 1..] {
+            let spans_files = defs.iter().any(|e| {
+                fp_of.get(&(e.file.clone(), e.line)) == Some(a)
+                    && defs.iter().any(|o| {
+                        o.file != e.file && fp_of.get(&(o.file.clone(), o.line)) == Some(b)
+                    })
+            });
+            if spans_files && !pair_delegated(name, defs, fp_of, a, b) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Rule 0: test files by NAME — `*.test.*`, `*.spec.*`

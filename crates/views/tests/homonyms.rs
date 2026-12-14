@@ -16,6 +16,38 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         exported: true,
         default_export: false,
         skeleton: skeleton.to_owned(),
+        calls: Vec::new(),
+        member_calls: Vec::new(),
+        file_refs: Vec::new(),
+    }
+}
+
+/// Una copia que llama a la otra capa por namespace (T-RUST-18Y):
+/// su cuerpo alcanza el nombre compartido como miembro de otro
+/// módulo (`svc.f()`).
+fn llama(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
+    HomonymEntry {
+        member_calls: vec![name.to_owned()],
+        ..entry(name, file, line, skeleton)
+    }
+}
+
+/// Una copia que se referencia a sí misma por nombre pelado
+/// (T-RUST-18Y retorno 1): recursión o `every(isRecord)` — la copia
+/// llamándose a sí misma, nunca a otra capa.
+fn pelada(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
+    HomonymEntry {
+        calls: vec![name.to_owned()],
+        ..entry(name, file, line, skeleton)
+    }
+}
+
+/// Un archivo que importa el módulo de la otra copia (T-RUST-18Y):
+/// el nombre se referencia fuera de toda función (`import { f }`).
+fn importa(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
+    HomonymEntry {
+        file_refs: vec![name.to_owned()],
+        ..entry(name, file, line, skeleton)
     }
 }
 
@@ -477,4 +509,174 @@ fn copia_local_minuscula_si_cuenta() {
     assert_eq!(grupos.len(), 1, "local y exportada homoniman, fue: {grupos:?}");
     assert!(grupos[0].divergent);
     assert_eq!(grupos[0].copies(), 2);
+}
+
+// Candados T-RUST-18Y (delegación entre capas, retorno 1): una
+// variante alcanza a la otra a través del módulo (`svc.f()`), o el
+// archivo importa ESE símbolo (`import { f }`); la autorreferencia
+// pelada y el import de otro nombre no eximen. Cada caso afirma
+// sobre el RESULTADO.
+
+// Candado del pedido: controlador `f()` que alcanza al servicio
+// `f()` por namespace → el grupo queda con dos variantes pero no
+// divergente.
+#[test]
+fn controlador_que_llama_al_servicio_no_diverge() {
+    let grupos = analyze(&[
+        llama("deleteServer", "src/controller.ts", 10, CUERPO_A),
+        entry("deleteServer", "src/service.ts", 4, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert_eq!(g.variants.len(), 2, "dos variantes, fue: {g:?}");
+    assert_eq!(g.copies(), 2);
+    assert!(
+        !g.divergent,
+        "delegación no diverge, fue: {g:?}"
+    );
+}
+
+/// Candado del pedido: dos `isRecord` sin llamada entre sí →
+/// divergente (nada referencia el nombre en ningún cuerpo).
+#[test]
+fn dos_isrecord_sin_llamada_siguen_divergentes() {
+    let grupos = analyze(&[
+        entry("isRecord", "src/a.ts", 10, CUERPO_A),
+        entry("isRecord", "src/b.ts", 10, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "sin llamada diverge, fue: {:?}", grupos[0]);
+    assert_eq!(grupos[0].variants.len(), 2);
+}
+
+/// El archivo de una copia importa ESE símbolo (`import { f }`
+/// deja el nombre fuera de toda función): delegación aunque el
+/// cuerpo no alcance al módulo.
+#[test]
+fn archivo_que_importa_ese_simbolo_no_diverge() {
+    let grupos = analyze(&[
+        importa("updateResources", "src/api.ts", 8, CUERPO_A),
+        entry("updateResources", "src/server.ts", 3, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "importar ese símbolo no diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// La llamada debe alcanzar a la OTRA variante: una copia
+/// recursiva cuya única compañía fuera de su archivo comparte su
+/// mismo cuerpo no es una capa delegando en otra.
+#[test]
+fn llamada_solo_a_la_misma_variante_no_delega() {
+    let grupos = analyze(&[
+        llama("checkDns", "src/a.ts", 10, CUERPO_A),
+        entry("checkDns", "src/b.ts", 10, CUERPO_A),
+        entry("checkDns", "src/a.ts", 40, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "sin variante distinta fuera no delega, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Delegar no resucita lo trivial: dos copias idénticas de una
+/// sentencia donde una llama a la otra siguen sin aparecer.
+#[test]
+fn delegacion_trivial_identica_no_reaparece() {
+    let grupos = analyze(&[
+        llama("tinyCache", "src/a.ts", 1, "Return"),
+        entry("tinyCache", "src/b.ts", 1, "Return"),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "trivial idéntico fuera aunque delegue, fue: {grupos:?}"
+    );
+}
+
+/// Candado del retorno 1 (caso thinkrail del PO): la
+/// autorreferencia pelada no es arista a otra variante — un
+/// `isRecord` recursivo (`every(isRecord)`) con otra variante
+/// limpia en otro archivo SIGUE divergente.
+#[test]
+fn autorreferencia_pelada_sin_importar_sigue_divergente() {
+    let grupos = analyze(&[
+        pelada("isRecord", "src/a.ts", 10, CUERPO_A),
+        entry("isRecord", "src/b.ts", 10, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert_eq!(grupos[0].variants.len(), 2, "dos variantes, fue: {:?}", grupos[0]);
+    assert!(
+        grupos[0].divergent,
+        "recursión sin importar diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// La llamada pelada SÍ delega cuando el archivo importa ese
+/// símbolo (`import { f }` + `f()` pelado en el cuerpo): la
+/// evidencia de importación dice que el nombre mira afuera.
+#[test]
+fn llamada_pelada_con_import_del_simbolo_no_diverge() {
+    let con_import = HomonymEntry {
+        calls: vec!["updateResources".to_owned()],
+        file_refs: vec!["updateResources".to_owned()],
+        ..entry("updateResources", "src/api.ts", 8, CUERPO_A)
+    };
+    let grupos = analyze(&[
+        con_import,
+        entry("updateResources", "src/server.ts", 3, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "pelada con import no diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Candado del retorno 1 (pedido literal del PO): `a.ts` con
+/// `function isRecord` local que importa `{ otraCosa }` de `b.ts`,
+/// y `b.ts` exporta `isRecord` con otro cuerpo → DIVERGENTE.
+/// Importar el módulo por otro nombre no exime.
+#[test]
+fn importar_otro_simbolo_del_modulo_sigue_divergente() {
+    let local_con_otro_import = HomonymEntry {
+        exported: false,
+        file_refs: vec!["otraCosa".to_owned()],
+        ..entry("isRecord", "src/a.ts", 10, CUERPO_A)
+    };
+    let grupos = analyze(&[
+        local_con_otro_import,
+        entry("isRecord", "src/b.ts", 10, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "import por otro nombre diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// La exención es por par, no por grupo entero (retorno 1): un par
+/// delegado no silencia al resto — con un tercer cuerpo limpio sin
+/// aristas, el grupo SIGUE divergente.
+#[test]
+fn tercer_cuerpo_limpio_diverge_aunque_un_par_delegue() {
+    let grupos = analyze(&[
+        importa("formatBytes", "src/a.ts", 8, CUERPO_A),
+        entry("formatBytes", "src/b.ts", 8, CUERPO_B),
+        entry("formatBytes", "src/c.ts", 8, "Call|Return|Throw"),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert_eq!(grupos[0].variants.len(), 3, "tres variantes, fue: {:?}", grupos[0]);
+    assert!(
+        grupos[0].divergent,
+        "par limpio sin arista diverge, fue: {:?}",
+        grupos[0]
+    );
 }

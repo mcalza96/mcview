@@ -21,6 +21,10 @@
         ]
       }
     ],
+    "named_exports": [
+      "run",
+      "doubled"
+    ],
     "ref_sites": [
       {
         "fuerza": 1.0,
@@ -183,6 +187,11 @@
           "value"
         ]
       }
+    ],
+    "named_exports": [
+      "Label",
+      "helper",
+      "Greeter"
     ],
     "ref_sites": [
       {

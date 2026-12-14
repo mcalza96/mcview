@@ -285,6 +285,72 @@ fn default_exported_name(node: Node, src: &str) -> Option<String> {
     without_token
 }
 
+/// T-RUST-18T (retorno M-474): the names this `export_statement` exports BY
+/// NAME — never the default: `export function F`, `export const F = …`,
+/// `export { F }`, `export { F as G }` (the LOCAL name `F`, the one declared
+/// — or not — in this file). `export default …` keeps living in
+/// `default_exports` (T-RUST-18M) and re-exports from another file
+/// (`export … from "…"`: the name lives elsewhere) yield nothing. Only
+/// DIRECT declarations count: a nested function inside an exported body is
+/// not exported by its container.
+fn named_exported_names(node: Node, src: &str) -> Vec<String> {
+    if node.kind() != "export_statement" {
+        return Vec::new();
+    }
+    // `export … from "…"` re-exports another file's names, never this one's.
+    if node.child_by_field_name("source").is_some() {
+        return Vec::new();
+    }
+    // Con token `default` manda la fila default (`default_exports`):
+    // aquí no se registra nada.
+    if children_of(node)
+        .iter()
+        .any(|k| !k.is_named() && k.kind() == "default")
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let push = |nm: String, out: &mut Vec<String>| {
+        if !nm.is_empty() && !out.contains(&nm) {
+            out.push(nm);
+        }
+    };
+    for h in children_of(node) {
+        if !h.is_named() {
+            continue;
+        }
+        if h.kind() == "export_clause" {
+            for spec in children_of(h) {
+                if spec.kind() == "export_specifier" {
+                    // `export { F as default }` es default (vive en
+                    // `default_exports`): aquí no se registra.
+                    let is_default_alias = spec
+                        .child_by_field_name("alias")
+                        .is_some_and(|a| text(a, src) == "default");
+                    if !is_default_alias {
+                        if let Some(nm) = spec.child_by_field_name("name") {
+                            push(text(nm, src).to_owned(), &mut out);
+                        }
+                    }
+                }
+            }
+        } else if declares_kind(h.kind()).is_some() {
+            if let Some(nm) = declared_name(h, src) {
+                push(nm, &mut out);
+            }
+        } else if h.kind() == "lexical_declaration" {
+            for decl in children_of(h) {
+                if decl.kind() == "variable_declarator" && is_functional(decl, src) {
+                    if let Some(nm) = declared_name(decl, src) {
+                        push(nm, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// T-RUST-18M: the object pattern receiving this `import()` call's result, if
 /// it is the simple one (`const { A } = await import("./x")` → the pattern).
 /// Only one transparent wrapper is unwrapped (`await`); anything else — no
@@ -515,6 +581,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let mut ref_sites: Vec<RefSite> = Vec::new();
     // T-RUST-18M: what this file default-exports, in walk order.
     let mut default_exports: Vec<String> = Vec::new();
+    // T-RUST-18T (retorno M-474): what this file exports by name, in walk
+    // order (the homonym view only counts exported, non-default functions).
+    let mut named_exports: Vec<String> = Vec::new();
     let add = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
         sites.push(RefSite {
             line: (node.start_position().row + 1) as u32,
@@ -587,6 +656,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 if let Some(nm) = default_exported_name(n, src) {
                     default_exports.push(nm);
                 }
+                for nm in named_exported_names(n, src) {
+                    if !named_exports.contains(&nm) {
+                        named_exports.push(nm);
+                    }
+                }
             }
             _ => {}
         }
@@ -621,6 +695,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         skeletons,
         blocks: Vec::new(),
         default_exports,
+        named_exports,
         strings: Vec::new(),
     })
 }
@@ -677,6 +752,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         skeletons: Vec::new(),
         blocks: Vec::new(),
         default_exports: Vec::new(),
+        named_exports: Vec::new(),
         strings: Vec::new(),
     })
 }

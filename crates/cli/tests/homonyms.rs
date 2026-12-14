@@ -170,6 +170,30 @@ fn write_ts18t(dir: &Path) {
         "export default function Page({ x }: { x: number }) {\n  if (x > 0) return \"yes\";\n  return \"no\";\n}\n",
     )
     .unwrap();
+    // Retorno M-474: componente local NO exportado (`Field` del PO) en
+    // dos archivos con cuerpos distintos, y archivos de convención
+    // (`loading`, `not-found`) con default-export: nada homonima.
+    fs::write(
+        dir.join("app").join("f1.ts"),
+        "function Field(x: string): string {\n  return x;\n}\nexport const f1ok = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("f2.ts"),
+        "function Field(x: string): string {\n  if (x === \"\") return \"-\";\n  return x;\n}\nexport const f2ok = 1;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app").join("alta")).unwrap();
+    fs::write(
+        dir.join("app").join("alta").join("loading.tsx"),
+        "export default function Loading() {\n  return \"cargando\";\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("alta").join("not-found.tsx"),
+        "export default function NotFound() {\n  return \"nada\";\n}\n",
+    )
+    .unwrap();
 }
 
 fn homonym_names(v: &serde_json::Value) -> Vec<String> {
@@ -199,6 +223,12 @@ fn ts18t_escapehtml_no_diverge_handlesubmit_fuera_isrecord_diverge() {
         !nombres.contains(&"Page".to_owned()),
         "default de page fuera, fue: {nombres:?}"
     );
+    for ausente in ["Field", "Loading", "NotFound"] {
+        assert!(
+            !nombres.contains(&ausente.to_owned()),
+            "{ausente} no homonima (local o convención), fue: {nombres:?}"
+        );
+    }
     let grupos = v.get("homonyms").and_then(|g| g.as_array()).unwrap();
     let escape = grupos
         .iter()
@@ -251,11 +281,12 @@ fn write_py18t(dir: &Path) {
     .unwrap();
 }
 
-/// Candado T-RUST-18T regla 5 de punta a punta: `save` divergente
-/// de nivel de módulo se conserva; `load` idéntico (verbo de una
-/// palabra sin variantes) no aparece.
+/// Candado T-RUST-18T retorno M-474 de punta a punta: `save`
+/// divergente de nivel de módulo se conserva; `load` idéntico
+/// exportado queda como una variante no divergente (el filtro de
+/// verbos M-450 murió: solo manda exportado y no default).
 #[test]
-fn py18t_verbo_divergente_queda_identico_no() {
+fn py18t_divergente_queda_identico_no_diverge() {
     let dir = fixture("homonyms-py18t");
     write_py18t(&dir);
     let v = orient_json(&dir);
@@ -265,8 +296,21 @@ fn py18t_verbo_divergente_queda_identico_no() {
         "save divergente queda, fue: {nombres:?}"
     );
     assert!(
-        !nombres.contains(&"load".to_owned()),
-        "load idéntico fuera, fue: {nombres:?}"
+        nombres.contains(&"load".to_owned()),
+        "load idéntico exportado queda, fue: {nombres:?}"
+    );
+    let g = v
+        .get("homonyms")
+        .and_then(|g| g.as_array())
+        .unwrap()
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("load"))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(false),
+        "load no diverge, fue: {g}"
     );
     let g = v
         .get("homonyms")

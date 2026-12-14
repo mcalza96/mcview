@@ -117,7 +117,9 @@ fn homonyms_of_target_deja_solo_los_que_tocan_con_todos_sus_lugares() {
     assert_eq!(filtrado[0].copies(), 2, "los lugares no se recortan");
 }
 
-// Candados T-RUST-18T (M-450): cada regla afirma sobre el RESULTADO.
+// Candados T-RUST-18T (M-450, endurecidos por el retorno M-474): cada
+// caso afirma sobre el RESULTADO (grupos, variantes, divergencia), no
+// sobre «corrió sin romper».
 
 /// Regla 1: los archivos de test por nombre no entran, aunque la
 /// config no los excluya (`*.test.*`, `*.spec.*`, `__tests__/`).
@@ -181,8 +183,9 @@ fn anidadas_se_recortan_y_el_modulo_sobrevive() {
     assert!(grupos[0].divergent);
 }
 
-/// Regla 3: el default-export de `page`/`layout` es convención
-/// (Next lo llama por lugar), esté o no exportado lo demás.
+/// Regla 3 (retorno M-474): el default-export es convención y los
+/// archivos de convención no entran (Next los llama por lugar), esté o
+/// no exportado lo demás.
 #[test]
 fn default_de_page_y_layout_no_hominima() {
     let pagina = |file: &str| HomonymEntry {
@@ -210,31 +213,96 @@ fn default_de_page_y_layout_no_hominima() {
     );
 }
 
-/// Regla 3: el mismo nombre cuenta cuando NO es el default-export
-/// del archivo de convención, o cuando el archivo no es page/layout.
+/// Regla 4 (retorno M-474): los archivos de convención no entran ni
+/// siquiera con copias no-default; fuera de ellos, el mismo nombre sí
+/// cuenta cuando es exportado y no default.
 #[test]
-fn page_no_default_o_fuera_de_page_si_cuenta() {
+fn page_en_archivo_de_convencion_no_cuenta_fuera_si() {
     let grupos = analyze(&[
         entry("Page", "app/a/page.tsx", 1, CUERPO_A),
         entry("Page", "app/b/page.tsx", 1, CUERPO_B),
     ]);
-    assert_eq!(grupos.len(), 1, "Page no default homonima, fue: {grupos:?}");
-    let diseno = |file: &str| HomonymEntry {
-        default_export: true,
-        ..entry("Card", file, 1, CUERPO_A)
-    };
+    assert!(
+        grupos.is_empty(),
+        "page.tsx es convención aunque no sea default, fue: {grupos:?}"
+    );
     let grupos = analyze(&[
-        diseno("src/a/Card.tsx"),
-        HomonymEntry {
-            default_export: true,
-            ..entry("Card", "src/b/Card.tsx", 1, CUERPO_B)
-        },
+        entry("Page", "src/a/Page.tsx", 1, CUERPO_A),
+        entry("Page", "src/b/Page.tsx", 1, CUERPO_B),
     ]);
-    assert_eq!(grupos.len(), 1, "default fuera de page/layout cuenta, fue: {grupos:?}");
+    assert_eq!(grupos.len(), 1, "Page exportado fuera de convención homonima, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
 }
 
-/// Regla 3: verbos en route, nombres de convención y `default`
-/// literal de page/layout no entran.
+/// Retorno M-474 (grupos del PO en openship): los default-export de
+/// `page`/`layout`/`not-found`/`loading`/`opengraph-image` no homoniman
+/// aunque los cuerpos diverjan (convención por nombre de archivo, no
+/// por nombre de función).
+#[test]
+fn defaults_de_convencion_no_hominiman() {
+    let def = |name: &str, file: &str, skel: &str| HomonymEntry {
+        default_export: true,
+        ..entry(name, file, 1, skel)
+    };
+    let grupos = analyze(&[
+        def("Page", "app/a/page.tsx", CUERPO_A),
+        def("Page", "app/b/page.tsx", CUERPO_B),
+        def("Layout", "app/a/layout.tsx", CUERPO_A),
+        def("Layout", "app/b/layout.tsx", CUERPO_B),
+        def("NotFound", "app/a/not-found.tsx", CUERPO_A),
+        def("NotFound", "app/b/not-found.tsx", CUERPO_B),
+        def("Loading", "app/a/loading.tsx", CUERPO_A),
+        def("Loading", "app/b/loading.tsx", CUERPO_B),
+        def("OgImage", "app/a/opengraph-image.tsx", CUERPO_A),
+        def("OgImage", "app/b/opengraph-image.tsx", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "defaults de convención fuera, fue: {grupos:?}"
+    );
+}
+
+/// Retorno M-474 (grupos del PO en openship): componentes locales no
+/// exportados con el mismo nombre (`Field`, `SectionCard`) no son
+/// homónimos que alguien pueda confundir al importar.
+#[test]
+fn no_exportado_no_hominima() {
+    let local = |name: &str, file: &str, skel: &str| HomonymEntry {
+        exported: false,
+        ..entry(name, file, 1, skel)
+    };
+    let grupos = analyze(&[
+        local("Field", "src/a/forms.tsx", CUERPO_A),
+        local("Field", "src/b/forms.tsx", CUERPO_B),
+        local("SectionCard", "src/a/cards.tsx", CUERPO_A),
+        local("SectionCard", "src/b/cards.tsx", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "locales no exportados fuera, fue: {grupos:?}"
+    );
+}
+
+/// Retorno M-474 (grupos del PO en openship): métodos de distintos
+/// SDKs (`getCredential`, `listBranches`) no son funciones de módulo.
+#[test]
+fn metodos_no_hominiman() {
+    let metodo = |name: &str, file: &str, skel: &str| HomonymEntry {
+        top_level: false,
+        ..entry(name, file, 3, skel)
+    };
+    let grupos = analyze(&[
+        metodo("getCredential", "src/svc-a.ts", CUERPO_A),
+        metodo("getCredential", "src/svc-b.ts", CUERPO_B),
+        metodo("listBranches", "src/svc-a.ts", CUERPO_A),
+        metodo("listBranches", "src/svc-b.ts", CUERPO_B),
+    ]);
+    assert!(grupos.is_empty(), "métodos fuera, fue: {grupos:?}");
+}
+
+/// Regla 4: archivos de convención (route por nombre) y nombres de
+/// convención (`generateMetadata`, `action`, `default` literal) no
+/// entran.
 #[test]
 fn convenciones_de_framework_no_hominiman() {
     let grupos = analyze(&[
@@ -253,7 +321,8 @@ fn convenciones_de_framework_no_hominiman() {
     );
 }
 
-/// Regla 3: el mismo nombre fuera de la convención sí cuenta.
+/// Regla 4: el mismo nombre fuera de la convención sí cuenta
+/// (si es exportado y no default).
 #[test]
 fn get_fuera_de_route_si_cuenta() {
     let grupos = analyze(&[
@@ -263,7 +332,7 @@ fn get_fuera_de_route_si_cuenta() {
     assert_eq!(grupos.len(), 1, "GET fuera de route.ts homonima, fue: {grupos:?}");
 }
 
-/// Regla 4: `function f(x){return e}` y `const f = (x) => e` con el
+/// Regla 5: `function f(x){return e}` y `const f = (x) => e` con el
 /// mismo cuerpo son UNA variante (con una sola sentencia, la regla
 /// trivial 18N la retira: cero ruido, nada divergente). Las formas
 /// son las que emite el extractor TS (verificadas a mano):
@@ -298,7 +367,7 @@ fn escapehtml_funcion_y_flecha_con_mismo_cuerpo_no_diverge() {
     }
 }
 
-/// Regla 4 con cuerpo de 2 sentencias: la fusión sobrevive visible
+/// Regla 5 con cuerpo de 2 sentencias: la fusión sobrevive visible
 /// como 1 variante no divergente.
 #[test]
 fn formas_distintas_con_dos_sentencias_dan_una_variante() {
@@ -311,25 +380,24 @@ fn formas_distintas_con_dos_sentencias_dan_una_variante() {
     assert_eq!(grupos[0].variants.len(), 1);
 }
 
-/// Regla 5: una sola palabra en minúscula idéntica (no divergente)
-/// se va aunque tenga varias sentencias.
+/// Regla 3 (retorno M-474, el filtro de verbos M-450 murió aquí):
+/// un exportado idéntico con varias sentencias QUEDA, como una sola
+/// variante no divergente.
 #[test]
-fn verbo_generico_identico_no_aparece() {
+fn identico_exportado_queda_no_divergente() {
     let cuerpo = "lexical_declaration(identifier)|return_statement(identifier)";
     let grupos = analyze(&[
-        entry("save", "src/a.ts", 1, cuerpo),
-        entry("save", "src/b.ts", 1, cuerpo),
+        entry("load", "src/a.ts", 1, cuerpo),
+        entry("load", "src/b.ts", 1, cuerpo),
     ]);
-    assert!(
-        grupos.is_empty(),
-        "verbo genérico sin variantes fuera, fue: {grupos:?}"
-    );
+    assert_eq!(grupos.len(), 1, "exportado idéntico queda, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "una variante no diverge, fue: {:?}", grupos[0]);
+    assert_eq!(grupos[0].variants.len(), 1);
 }
 
-/// Regla 5: el verbo genérico divergente con todo exportado de
-/// nivel de módulo SÍ se conserva.
+/// Regla 3: el divergente exportado de nivel de módulo SÍ se conserva.
 #[test]
-fn verbo_generico_divergente_y_exportado_se_conserva() {
+fn divergente_exportado_se_conserva() {
     let grupos = analyze(&[
         entry("save", "src/a.ts", 1, CUERPO_A),
         entry("save", "src/b.ts", 1, CUERPO_B),
@@ -338,9 +406,9 @@ fn verbo_generico_divergente_y_exportado_se_conserva() {
     assert!(grupos[0].divergent);
 }
 
-/// Regla 5: basta una copia sin exportar para que el verbo se vaya.
+/// Regla 3: basta una copia sin exportar para que el grupo se vaya.
 #[test]
-fn verbo_generico_con_copia_privada_no_aparece() {
+fn copia_no_exportada_saca_al_grupo() {
     let privada = HomonymEntry {
         exported: false,
         ..entry("save", "src/b.ts", 1, CUERPO_B)

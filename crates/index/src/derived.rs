@@ -372,15 +372,20 @@ fn fingerprinted(skeleton: Option<String>, min: usize, python_row: bool) -> Opti
     }
 }
 
-/// Whether a homonym copy counts as exported (rule 5, T-RUST-18T).
-/// TypeScript/JavaScript only trusts `default_exports` — the facts
-/// carry no named-`export` signal, so `export function save` reads
-/// as non-exported (documented gap, see T-RUST-18T Decisiones).
-/// Python treats a public name as exported (no `export` keyword
-/// there; a leading underscore is the privacy mark). Other languages
-/// carry no signal in facts and are not punished.
-fn homonym_exported(rel: &str, name: &str, default_exports: &[String]) -> bool {
-    if default_exports.iter().any(|n| n == name) {
+/// Whether a homonym copy counts as exported (T-RUST-18T, retorno M-474:
+/// only exported, non-default functions count). TypeScript trusts both
+/// export rows: `default_exports` and `named_exports` (`export function
+/// save` was the documented gap — the facts carried no named-export
+/// signal — closed by recording it). Python treats a public name as
+/// exported (no `export` keyword there; a leading underscore is the privacy
+/// mark). Other languages carry no signal in facts and are not punished.
+fn homonym_exported(
+    rel: &str,
+    name: &str,
+    default_exports: &[String],
+    named_exports: &[String],
+) -> bool {
+    if default_exports.iter().any(|n| n == name) || named_exports.iter().any(|n| n == name) {
         return true;
     }
     let lower = rel.to_ascii_lowercase();
@@ -446,7 +451,7 @@ pub(crate) fn homonym_entries(
                 file: rel.clone(),
                 line: sym.line,
                 top_level,
-                exported: homonym_exported(rel, &sym.name, &ff.default_exports),
+                exported: homonym_exported(rel, &sym.name, &ff.default_exports, &ff.named_exports),
                 default_export: ff.default_exports.iter().any(|n| n == &sym.name),
                 skeleton: skel,
             });

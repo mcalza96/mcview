@@ -152,6 +152,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         ],
         // T-RUST-18M: fila Rust, sin default-exports.
         default_exports: Vec::new(),
+        named_exports: Vec::new(),
         strings: Vec::new(),
     };
     let expected_util = FileFacts {
@@ -172,6 +173,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         blocks: Vec::new(),
         // T-RUST-18M: fila Rust, sin default-exports.
         default_exports: Vec::new(),
+        named_exports: Vec::new(),
         strings: Vec::new(),
     };
 

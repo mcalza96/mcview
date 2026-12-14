@@ -7,23 +7,36 @@
 //! co-located tests (`*.test.tsx`), generic verbs, framework
 //! conventions (`GET`/`generateMetadata`/`clientLoader`), `escapeHtml`
 //! as a function vs a const arrow with the same body. So `analyze` is
-//! the one chokepoint (CLI and MCP share it) applying the five M-450
-//! rules before grouping:
+//! the one chokepoint (CLI and MCP share it) applying the M-450 rules
+//! before grouping, tightened by the PO's retorno (M-474):
 //!
 //! 1. test files by name (`*.test.*`, `*.spec.*`, `__tests__/`) never
 //!    enter — not just the configured test dirs;
 //! 2. only module-level functions enter (no closures or handlers
 //!    defined inside another function or component: `handleSubmit`,
-//!    `onAbort`). Nesting comes from the caller as `top_level`
-//!    (`homonym_entries` reads it off the per-file symbols, classes
-//!    included, so methods die here too);
-//! 3. framework-convention names never enter (`GET`/`POST`/`PUT`/
-//!    `PATCH`/`DELETE` in `route.ts`, `generateMetadata`,
-//!    `generateStaticParams`, `loader`, `action`, `clientLoader`,
-//!    the default export of `page`/`layout` — Next calls it by
-//!    place, so every `page.tsx` exporting its `Page` is the
-//!    convention, not a clone);
-//! 4. equivalent bodies share a variant whatever the form:
+//!    `onAbort`; no methods: class and object methods are never
+//!    `function` symbols, and anything contained in a function/class
+//!    range dies here too). Nesting comes from the caller as
+//!    `top_level` (`homonym_entries` reads it off the per-file symbols,
+//!    classes included);
+//! 3. only EXPORTED, non-default functions enter (M-474): a local `Field`
+//!    or `SectionCard` nobody can import is not a confusable homonym.
+//!    `exported` comes from the caller (`homonym_entries`: TypeScript
+//!    trusts `named_exports` + `default_exports`, Python treats a public
+//!    module-level name as exported, other languages carry no signal
+//!    and are not punished). The old M-450 verb filter (a lowercase
+//!    word only survived divergent and all-exported) is gone: under
+//!    this rule an identical exported `load` stays as one
+//!    non-divergent variant, and a private copy still kills the group;
+//! 4. framework-convention FILES never enter (M-474): the framework
+//!    calls them by place, so same-name copies across them are the
+//!    convention working, not a clone — `page`, `layout`, `loading`,
+//!    `not-found`, `error`, `route`, `opengraph-image`, `twitter-image`
+//!    (any extension). The M-450 convention NAMES not covered by the
+//!    file rule stay out too (`generateMetadata`, `generateStaticParams`,
+//!    `loader`, `action`, `clientLoader`, the `default` literal); the
+//!    old verb-in-`route.ts` branch died as subsumed by the file rule;
+//! 5. equivalent bodies share a variant whatever the form:
 //!    `function f(x){return e}` ≡ `const f = (x) => e`. The tree-style
 //!    skeleton of an expression-bodied arrow is a bare expression row
 //!    (`call_expression(…)`); the same body behind `return` is
@@ -31,12 +44,6 @@
 //!    the bare row, so both hash alike. Single-word rows (Rust) and
 //!    `Module(…)` rows (Python) are out of scope: without tree roots
 //!    the wrap cannot tell an expression from a statement;
-//! 5. a single lowercase word (`save`, `close`, `run`) only stays
-//!    when its group is divergent AND every copy is module-level and
-//!    exported. `exported` comes from the caller (`homonym_entries`:
-//!    TypeScript trusts `default_exports`, Python treats a public
-//!    module-level name as exported, other languages carry no signal
-//!    and are not punished — see Decisiones in T-RUST-18T).
 //!
 //! After grouping, the 18N rules still hold: one file only is not a
 //! homonym; no/empty skeleton is not comparable; a single variant
@@ -51,12 +58,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// One function definition entering the analysis: the exported facts
 /// row (name/file/line) plus its body skeleton for shape grouping.
-/// `top_level` and `exported` are caller-computed (rules 2 and 5):
+/// `top_level` and `exported` are caller-computed (rules 2 and 3):
 /// `homonym_entries` derives nesting from the per-file symbols
 /// (functions contained in a function/class range are not top-level)
 /// and export from the language's own signal. `default_export`
-/// marks membership in the file's `default_exports` (rule 3: the
-/// framework calls the default export of `page`/`layout` by place).
+/// marks membership in the file's `default_exports` (rule 3: only
+/// non-default functions count).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomonymEntry {
     pub name: String,
@@ -125,6 +132,14 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         if !e.top_level {
             continue;
         }
+        // Rule 3 (M-474): solo exportadas y no default.
+        if !e.exported || e.default_export {
+            continue;
+        }
+        // Rule 4 (M-474): archivos de convención por nombre.
+        if is_convention_file(&e.file) {
+            continue;
+        }
         if is_framework_convention(e) {
             continue;
         }
@@ -164,9 +179,6 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         {
             continue;
         }
-        if is_simple_lowercase(name) && !(divergent && defs.iter().all(|e| e.exported)) {
-            continue;
-        }
         out.push(HomonymGroup {
             name: name.to_owned(),
             files: files.into_iter().map(str::to_owned).collect(),
@@ -194,35 +206,40 @@ fn is_test_file(file: &str) -> bool {
     base.contains(".test.") || base.contains(".spec.")
 }
 
-/// Rule 3 (M-450): framework-convention names — the framework calls
-/// them by name and place, so same-name copies across files are the
-/// convention working, not a clone to report. `default` of
-/// `page`/`layout` is the file's default export (Next calls it by
-/// place: every `page.tsx` exports its `Page`), which no extractor
-/// names `default` — hence the membership test, with the literal
-/// name kept as belt and braces.
+/// Rule 4 (M-474): framework-convention FILES — the framework calls
+/// them by place, so same-name copies across them are the convention
+/// working, not a clone. The stem (base without extension) decides:
+/// `page`, `layout`, `loading`, `not-found`, `error`, `route`,
+/// `opengraph-image`, `twitter-image`, any extension.
+fn is_convention_file(file: &str) -> bool {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    let stem = base.split('.').next().unwrap_or(base);
+    matches!(
+        stem,
+        "page" | "layout" | "loading" | "not-found" | "error" | "route" | "opengraph-image"
+            | "twitter-image"
+    )
+}
+
+/// Rule 4 (M-450, kept): framework-convention NAMES the file rule does
+/// not cover — the framework calls them by name and place, so same-name
+/// copies across files are the convention working, not a clone to
+/// report. The old verb-in-`route.ts` branch died as subsumed by the
+/// file rule above. The `default` literal stays as belt and braces (no
+/// extractor names a symbol `default`).
 fn is_framework_convention(entry: &HomonymEntry) -> bool {
     let name = entry.name.as_str();
-    let base = entry.file.rsplit('/').next().unwrap_or(&entry.file);
-    const VERBS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
-    if VERBS.contains(&name) && (base == "route.ts" || base == "route.js") {
-        return true;
-    }
     if matches!(
         name,
         "generateMetadata" | "generateStaticParams" | "loader" | "action" | "clientLoader"
+            | "default"
     ) {
         return true;
-    }
-    if base.starts_with("page.") || base.starts_with("layout.") {
-        if name == "default" || entry.default_export {
-            return true;
-        }
     }
     false
 }
 
-/// Rule 4 (M-450): the same body in another form hashes alike.
+/// Rule 5 (retorno): the same body in another form hashes alike.
 /// `function f(x){return e}` and `const f = (x) => e` carry the
 /// same body down different tree paths: behind `return` the shape
 /// is one row (`return_statement(call_expression(…))`); behind an
@@ -353,11 +370,6 @@ fn split_top_level(s: &str) -> Vec<&str> {
     }
     out.push(s[start..].trim());
     out
-}
-
-/// Rule 5 (M-450): a single lowercase word (`save`, `close`, `run`).
-fn is_simple_lowercase(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// The groups that TOUCH `files` (same contract as

@@ -529,6 +529,9 @@ pub struct Duplicates {
 }
 
 /// One row of the brief's duplicates section: a twin touching the target.
+/// `generado` (T-RUST-18K) marca las filas cuyas copias viven todas en
+/// código generado: van al final, no se esconden. Se omite al serializar
+/// cuando es falso para no mover los dorados del oráculo (que no lo emite).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DuplicateRow {
     pub kind: String,
@@ -536,6 +539,14 @@ pub struct DuplicateRow {
     pub what: String,
     #[serde(rename = "where")]
     pub where_: Vec<String>,
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub generado: bool,
+}
+
+/// `skip_serializing_if` para `DuplicateRow.generado`: solo se emite la
+/// marca cuando la fila es generada.
+fn es_falso(b: &bool) -> bool {
+    !b
 }
 
 /// Places shown per row (M-360): at most this many inside the target
@@ -568,22 +579,43 @@ fn lugares_acotados(lugares: Vec<String>, dentro: Vec<bool>) -> Vec<String> {
 /// The twins that TOUCH the target — the "this already exists" before
 /// writing. Identical groups first (in `dups` order), then near pairs.
 /// A row appears only when at least one of its places is inside the
-/// target, and its `where_` is capped inside-first (M-360).
+/// target, and its `where_` is capped inside-first (M-360). Rows whose
+/// copies ALL live in generated files (T-RUST-18K, area `generated`)
+/// sink to the end marked `generado`: they are still listed. The `top`
+/// cap applies PER SECTION (up to `top` handwritten + up to `top`
+/// generated): sorting the generated last and then cutting once would
+/// hide them whenever the handwritten ones fill the preview (measured:
+/// kiri `orient crates` shows 8 handwritten rows and the api-proto
+/// groups would vanish instead of sinking to the end).
 pub fn duplicates_of_target(
     dups: &Duplicates,
     files: &BTreeSet<String>,
     top: usize,
+    generated: &BTreeSet<String>,
 ) -> Vec<DuplicateRow> {
-    let mut out: Vec<DuplicateRow> = Vec::new();
+    let generated_row =
+        |files: &[&str]| !files.is_empty() && files.iter().all(|f| generated.contains(*f));
+    let mut normales: Vec<DuplicateRow> = Vec::new();
+    let mut generadas: Vec<DuplicateRow> = Vec::new();
+    let mut guarda = |fila: DuplicateRow| {
+        if fila.generado {
+            generadas.push(fila);
+        } else {
+            normales.push(fila);
+        }
+    };
     for grupo in &dups.type12 {
         if grupo.symbols.iter().any(|s| files.contains(&s.file)) {
             let mut names: Vec<&str> = grupo.symbols.iter().map(|s| s.name.as_str()).collect();
             names.sort();
             names.dedup();
-            out.push(DuplicateRow {
+            guarda(DuplicateRow {
                 kind: "identical".to_owned(),
                 jaccard: 1.0,
                 what: names.first().copied().unwrap_or("").to_owned(),
+                generado: generated_row(
+                    &grupo.symbols.iter().map(|s| s.file.as_str()).collect::<Vec<_>>(),
+                ),
                 where_: lugares_acotados(
                     grupo.symbols.iter().map(DupSymbol::loc).collect(),
                     grupo
@@ -597,10 +629,11 @@ pub fn duplicates_of_target(
     }
     for pair in &dups.type3 {
         if files.contains(&pair.a.file) || files.contains(&pair.b.file) {
-            out.push(DuplicateRow {
+            guarda(DuplicateRow {
                 kind: "casi".to_owned(),
                 jaccard: py_round(pair.jaccard, 2),
                 what: pair.a.name.clone(),
+                generado: generated_row(&[pair.a.file.as_str(), pair.b.file.as_str()]),
                 where_: lugares_acotados(
                     vec![pair.a.loc(), pair.b.loc()],
                     vec![
@@ -611,8 +644,10 @@ pub fn duplicates_of_target(
             });
         }
     }
-    out.truncate(top);
-    out
+    normales.truncate(top);
+    generadas.truncate(top);
+    normales.extend(generadas);
+    normales
 }
 
 /// One hot symbol inside the target.
@@ -649,12 +684,15 @@ pub struct OrientBrief {
 /// The complete brief for a target. Everything expensive (rank, levels,
 /// duplicates) arrives precomputed: this view composes, it does not
 /// recompute. An unresolved target returns `resolve`'s error untouched.
+/// `generated` (T-RUST-18K) es el conjunto de archivos generados: las filas
+/// de duplicados con todas sus copias ahí van al final marcadas.
 pub fn orient(
     graph: &Graph,
     cfg: &ProjectConfig,
     rank: &BTreeMap<String, f64>,
     levels: &BTreeMap<String, Vec<String>>,
     dups: Option<&Duplicates>,
+    generated: &BTreeSet<String>,
     target: &str,
     top: usize,
 ) -> Result<OrientBrief, OrientError> {
@@ -758,7 +796,7 @@ pub fn orient(
         incoming_ambiguous: v.incoming_ambiguous,
         outgoing_ambiguous: v.outgoing_ambiguous,
         duplicates: dups
-            .map(|d| duplicates_of_target(d, &files, top))
+            .map(|d| duplicates_of_target(d, &files, top, generated))
             .unwrap_or_default(),
     })
 }

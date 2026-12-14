@@ -86,6 +86,11 @@ pub struct Findings {
     pub rust_bins: Vec<(String, String)>,
     pub rust_libs: Vec<(String, String)>,
     pub rust_extra_dirs: Vec<(String, String)>,
+    /// Archivos de código generado detectados (T-RUST-18K): cabecera
+    /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
+    /// en `.gitattributes`. `--init` solo lo informa: no se escribe en el
+    /// toml y el índice los conserva (área `generated`, M-417 opción B).
+    pub generated: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -810,6 +815,21 @@ pub fn detect(root: &Path) -> Findings {
     // que `.py` y que `.ts` (lógica 04I).
     if has_cargo && !rs.is_empty() && rs.len() > py.len() && rs.len() > ts.len() {
         out.language = "rust".to_string();
+    }
+
+    // Código generado (T-RUST-18K): se informa, no se excluye. El índice
+    // los conserva (área `generated`); `--status` y duplicados los apartan
+    // al presentar.
+    {
+        let mut fuentes: Vec<String> = Vec::new();
+        fuentes.extend(py.iter().cloned());
+        fuentes.extend(ts.iter().cloned());
+        fuentes.extend(rs.iter().cloned());
+        let mut gen: Vec<String> = mcview_facts::generated::scan(root, &fuentes)
+            .into_iter()
+            .collect();
+        gen.sort();
+        out.generated = gen;
     }
 
     if out.language == "rust" {
@@ -1788,6 +1808,7 @@ fn findings_json(f: &Findings) -> serde_json::Value {
     map.insert("aux_dirs".into(), json!(f.aux_dirs));
     map.insert("scratch_dirs".into(), json!(f.scratch_dirs));
     map.insert("src_root".into(), json!(f.src_root));
+    map.insert("generated".into(), json!(f.generated));
     map.insert("notes".into(), json!(f.notes));
     // Orden de inserción como en el dict del oráculo: la clave de cada camino
     // aparece solo cuando ese camino corrió.
@@ -1877,6 +1898,29 @@ pub fn run(json: bool, force: bool) -> i32 {
         println!("\n  Every root says where it came from. Read it before believing a number:");
         println!("    mcview --map          does the mass look like your system?");
         println!("    mcview --orient <X>   ask it something whose answer you already know");
+    }
+    // T-RUST-18K: el generado solo se informa (área `generated`, M-417).
+    if findings.generated.is_empty() {
+        println!("  generated: none detected");
+    } else {
+        let muestra: Vec<&str> = findings
+            .generated
+            .iter()
+            .take(12)
+            .map(|s| s.as_str())
+            .collect();
+        let resto = findings.generated.len().saturating_sub(muestra.len());
+        let cola = if resto > 0 {
+            format!(" … and {resto} more")
+        } else {
+            String::new()
+        };
+        println!(
+            "  generated: {} file(s) ({}{}) — informative only, still indexed",
+            findings.generated.len(),
+            muestra.join(", "),
+            cola
+        );
     }
     println!();
     0

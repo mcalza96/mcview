@@ -393,6 +393,27 @@ pub fn for_files(report: &DuplicatesReport, files: &BTreeSet<String>) -> Duplica
     }
 }
 
+/// Código generado, área `generated` (T-RUST-18K, decisión M-417 opción B):
+/// un grupo idéntico es generado cuando TODAS sus copias viven en archivos
+/// generados; un par casi idéntico, cuando ambos lados lo son. Una copia a
+/// mano mezclada con generado sigue siendo una señal real y va primero.
+pub fn group_is_generated(symbols: &[DupSymbol], generated: &BTreeSet<String>) -> bool {
+    !symbols.is_empty() && symbols.iter().all(|s| generated.contains(&s.file))
+}
+
+/// Los grupos generados al final, sin esconderlos (M-417): orden estable,
+/// los de código a mano conservan su orden relativo y los generados el
+/// suyo. El conteo total no cambia, solo el orden de presentación.
+pub fn sort_generated_last(report: &mut DuplicatesReport, generated: &BTreeSet<String>) {
+    report
+        .type12
+        .sort_by_key(|g| group_is_generated(&g.symbols, generated));
+    report.type3.sort_by_key(|p| {
+        group_is_generated(std::slice::from_ref(&p.a), generated)
+            && group_is_generated(std::slice::from_ref(&p.b), generated)
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Co-change filter (T-RUST-17C): over `analyze`'s groups, keep only the
 // copies that changed together in git within a window, or groups with at

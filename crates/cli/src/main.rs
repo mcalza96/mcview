@@ -454,20 +454,62 @@ fn print_duplicates(
     min_statements: i64,
     min_statements_block: i64,
     json: bool,
+    generated: &BTreeSet<String>,
 ) {
+    use mcview_views::duplicates::{group_is_generated, sort_generated_last};
+    // T-RUST-18K (área `generated`, M-417): los grupos generados van al
+    // final marcados, sin esconderse; mismo orden que MCP y orient.
+    let mut ordered = report.clone();
+    sort_generated_last(&mut ordered, generated);
+    let generado12: Vec<bool> = ordered
+        .type12
+        .iter()
+        .map(|g| group_is_generated(&g.symbols, generated))
+        .collect();
+    let generado3: Vec<bool> = ordered
+        .type3
+        .iter()
+        .map(|p| group_is_generated(&[p.a.clone(), p.b.clone()], generated))
+        .collect();
     if json {
+        let type12: Vec<serde_json::Value> = ordered
+            .type12
+            .iter()
+            .zip(generado12.iter())
+            .map(|(g, gen)| {
+                serde_json::json!({
+                    "fingerprint": g.fingerprint,
+                    "symbols": g.symbols,
+                    "generado": gen,
+                })
+            })
+            .collect();
+        let type3: Vec<serde_json::Value> = ordered
+            .type3
+            .iter()
+            .zip(generado3.iter())
+            .map(|(p, gen)| {
+                serde_json::json!({
+                    "jaccard": p.jaccard,
+                    "a": p.a,
+                    "b": p.b,
+                    "tokens": p.tokens,
+                    "generado": gen,
+                })
+            })
+            .collect();
         let out = serde_json::json!({
             "project": name,
             "target": target,
-            "analizadas": report.analizadas,
-            "blocks": report.blocks,
-            "total": report.total(),
-            "type12_grupos": report.type12.len(),
-            "type3_pares": report.type3.len(),
-            "grupos_identicos": report.type12.len(),
-            "pares_casi_identicos": report.type3.len(),
-            "type12": report.type12,
-            "type3": report.type3,
+            "analizadas": ordered.analizadas,
+            "blocks": ordered.blocks,
+            "total": ordered.total(),
+            "type12_grupos": ordered.type12.len(),
+            "type3_pares": ordered.type3.len(),
+            "grupos_identicos": ordered.type12.len(),
+            "pares_casi_identicos": ordered.type3.len(),
+            "type12": type12,
+            "type3": type3,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return;
@@ -479,32 +521,34 @@ fn print_duplicates(
     println!(
         "  REDUNDANCY ({} fingerprints: functions with ≥{} statements + {} nested \
          blocks with ≥{})",
-        report.analizadas, min_statements, report.blocks, min_statements_block
+        ordered.analizadas, min_statements, ordered.blocks, min_statements_block
     );
-    println!("    Type-1/2 (identical skeleton): {} groups", report.type12.len());
-    for g in &report.type12 {
+    println!("    Type-1/2 (identical skeleton): {} groups", ordered.type12.len());
+    for (g, gen) in ordered.type12.iter().zip(generado12.iter()) {
         let mut names: Vec<&str> = g.symbols.iter().map(|s| s.name.as_str()).collect();
         names.sort();
         names.dedup();
-        println!("      ×{}  {}", g.symbols.len(), names.join(", "));
+        let marca = if *gen { "  [generado]" } else { "" };
+        println!("      ×{}  {}{}", g.symbols.len(), names.join(", "), marca);
         for s in &g.symbols {
             println!("            {}  {}", s.loc(), s.name);
         }
     }
-    println!("    Type-3 (similar shape): {} pairs", report.type3.len());
-    for p in &report.type3 {
+    println!("    Type-3 (similar shape): {} pairs", ordered.type3.len());
+    for (p, gen) in ordered.type3.iter().zip(generado3.iter()) {
+        let marca = if *gen { "  [generado]" } else { "" };
         println!(
-            "      {:.2}  ~{} tok  {} ~ {}",
-            p.jaccard, p.tokens, p.a.name, p.b.name
+            "      {:.2}  ~{} tok  {} ~ {}{}",
+            p.jaccard, p.tokens, p.a.name, p.b.name, marca
         );
         println!("            {}  {}", p.a.loc(), p.a.name);
         println!("            {}  {}", p.b.loc(), p.b.name);
     }
     println!(
         "    Total: {} ({} identical groups + {} near pairs)",
-        report.total(),
-        report.type12.len(),
-        report.type3.len()
+        ordered.total(),
+        ordered.type12.len(),
+        ordered.type3.len()
     );
 }
 
@@ -649,12 +693,16 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     if !r.duplicates.is_empty() {
         println!("\n  ── ALREADY EXISTS ─────────────────────────────────────────");
         for d in &r.duplicates {
+            // T-RUST-18K: las filas generadas van al final (las ordena la
+            // vista) y se marcan `generado`, sin esconderse.
+            let marca = if d.generado { "  [generado]" } else { "" };
             println!(
-                "    {:9} ({:.2})  ×{}  {}",
+                "    {:9} ({:.2})  ×{}  {}{}",
                 d.kind,
                 d.jaccard,
                 d.where_.len(),
-                d.what
+                d.what,
+                marca
             );
             for w in &d.where_ {
                 println!("                          {w}");
@@ -1417,6 +1465,10 @@ fn main() {
     let pcfg = index.project_config().clone();
     let rank = index.pagerank().clone();
     let census = index.census();
+    // T-RUST-18K (área `generated`, M-417): el conjunto se calcula una vez
+    // por corrida (una lectura de cabecera por archivo, cacheada): la
+    // presentación lo aparta, el grafo queda intacto.
+    let generated = index.generated_files().clone();
     let proven = census.proven.clone();
     let window = census.window;
     // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
@@ -1480,6 +1532,7 @@ fn main() {
             facts_cfg.min_statements,
             facts_cfg.min_statements_block,
             args.json,
+            &generated,
         );
         return;
     }
@@ -2868,6 +2921,27 @@ fn main() {
             .get(status)
             .map(|ids| ids.iter().collect())
             .unwrap_or_default();
+        // T-RUST-18K (área `generated`, M-417): los DEAD_CANDIDATE de código
+        // generado no se listan; se cuentan aparte con su línea. El grafo
+        // los conserva, así que lo que solo el generado usa sigue vivo.
+        let mut omitidos_generado = 0usize;
+        if status == "DEAD_CANDIDATE" {
+            let mut fuera = Vec::new();
+            let mut dentro = Vec::new();
+            for sid in chosen {
+                let es_generado = by_id
+                    .get(sid.as_str())
+                    .map(|s| generated.contains(s.file.as_str()))
+                    .unwrap_or(false);
+                if es_generado {
+                    fuera.push(sid);
+                } else {
+                    dentro.push(sid);
+                }
+            }
+            omitidos_generado = fuera.len();
+            chosen = dentro;
+        }
         chosen.sort_by(|a, b| {
             let (fa, fb) = (
                 by_id.get(a.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
@@ -2895,6 +2969,11 @@ fn main() {
                     })
                 })
                 .collect();
+            if status == "DEAD_CANDIDATE" && omitidos_generado > 0 {
+                // El stdout sigue siendo el array de siempre (contrato
+                // intacto); el conteo aparte va a stderr.
+                eprintln!("  {omitidos_generado} en código generado (omitidos)");
+            }
             println!("{}", serde_json::to_string_pretty(&rows).unwrap());
         } else {
             println!("{status} — {}", glosa(status));
@@ -2904,6 +2983,9 @@ fn main() {
                     let mark = if proven.contains(*sid) { "  [EXECUTED]" } else { "" };
                     println!("  {:8} {:34} {}{}", s.kind, s.name, s.loc(), mark);
                 }
+            }
+            if omitidos_generado > 0 {
+                println!("  {omitidos_generado} en código generado (omitidos)");
             }
         }
         return;

@@ -481,6 +481,7 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
         ]));
     }
     let lim = py_int(args, "limit", 25)?;
+    let level_name = level_v.and_then(Value::as_str).unwrap_or("");
     let mut chosen: Vec<&mcview_views::graph::Symbol> = match level_v.and_then(Value::as_str) {
         Some(level) => vgraph
             .levels
@@ -493,6 +494,24 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
             .unwrap_or_default(),
         None => Vec::new(),
     };
+    // T-RUST-18K (área `generated`, M-417): los DEAD_CANDIDATE de código
+    // generado no se listan; se cuentan aparte. El grafo los conserva,
+    // así que lo que solo el generado usa sigue vivo.
+    let mut omitidos_generado = 0usize;
+    if level_name == "DEAD_CANDIDATE" {
+        let generated = server.index.generated_files().clone();
+        let mut fuera = Vec::new();
+        let mut dentro = Vec::new();
+        for s in chosen {
+            if generated.contains(s.file.as_str()) {
+                fuera.push(s);
+            } else {
+                dentro.push(s);
+            }
+        }
+        omitidos_generado = fuera.len();
+        chosen = dentro;
+    }
     // Python sorts by file over a set (hash order breaks the ties); the sort
     // here is (file, name, id) so the answer is reproducible.
     chosen.sort_by(|a, b| {
@@ -516,6 +535,7 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
         ("level", level_v.cloned().unwrap_or(Value::Null)),
         ("total", serde_json::json!(total)),
         ("symbols", Value::Array(symbols)),
+        ("omitidos_generado", serde_json::json!(omitidos_generado)),
         ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
     ]))
 }
@@ -608,12 +628,14 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
         None
     };
     let (vgraph, rank, pcfg) = server.snapshot();
+    let generated = server.index.generated_files().clone();
     let brief = mcview_views::orient::orient(
         &vgraph,
         &pcfg,
         &rank,
         &vgraph.levels,
         dups.as_ref(),
+        &generated,
         &target,
         8,
     );
@@ -697,8 +719,7 @@ fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Va
         }
     };
     let full = server.index.duplicates().clone();
-    let (report, pcfg) = match &target {
-        None => {
+    let (report, pcfg) = match &target {        None => {
             let pcfg = server.index.project_config().clone();
             (full, pcfg)
         }
@@ -720,6 +741,38 @@ fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Va
             }
         }
     };
+    // T-RUST-18K (área `generated`, M-417): los grupos generados van al
+    // final marcados, sin esconderse; mismo orden que el CLI `--duplicates`.
+    let generated = server.index.generated_files().clone();
+    let mut report = report;
+    mcview_views::duplicates::sort_generated_last(&mut report, &generated);
+    let type12: Vec<Value> = report
+        .type12
+        .iter()
+        .map(|g| {
+            serde_json::json!({
+                "fingerprint": g.fingerprint,
+                "symbols": g.symbols,
+                "generado": mcview_views::duplicates::group_is_generated(&g.symbols, &generated),
+            })
+        })
+        .collect();
+    let type3: Vec<Value> = report
+        .type3
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "jaccard": p.jaccard,
+                "a": p.a,
+                "b": p.b,
+                "tokens": p.tokens,
+                "generado": mcview_views::duplicates::group_is_generated(
+                    &[p.a.clone(), p.b.clone()],
+                    &generated,
+                ),
+            })
+        })
+        .collect();
     Ok(obj(vec![
         ("project", Value::String(pcfg.name.clone())),
         (
@@ -736,8 +789,8 @@ fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Va
             "pares_casi_identicos",
             serde_json::json!(report.type3.len()),
         ),
-        ("type12", serde_json::to_value(&report.type12).unwrap_or(Value::Null)),
-        ("type3", serde_json::to_value(&report.type3).unwrap_or(Value::Null)),
+        ("type12", Value::Array(type12)),
+        ("type3", Value::Array(type3)),
         ("caveat", Value::String(CAVEAT_TWINS.to_owned())),
     ]))
 }

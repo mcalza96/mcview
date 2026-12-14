@@ -161,8 +161,8 @@ fn cli_y_mcp_dan_los_mismos_grupos() {
 
     // Same brief rows for the same target, both ways.
     let files: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
-    let filas_mcp = duplicates_of_target(&a_orient(&via_mcp), &files, 8);
-    let filas_cli = duplicates_of_target(&a_orient(&via_cli), &files, 8);
+    let filas_mcp = duplicates_of_target(&a_orient(&via_mcp), &files, 8, &BTreeSet::new());
+    let filas_cli = duplicates_of_target(&a_orient(&via_cli), &files, 8, &BTreeSet::new());
     assert_eq!(filas_mcp, filas_cli);
     assert!(!filas_mcp.is_empty(), "the target has real twins to show");
     for fila in &filas_mcp {
@@ -230,7 +230,7 @@ fn tope_dentro_primero_cuatro_y_cuatro() {
         }],
     };
 
-    let filas = duplicates_of_target(&dups, &files, 8);
+    let filas = duplicates_of_target(&dups, &files, 8, &BTreeSet::new());
     assert_eq!(filas.len(), 2, "outside-only group must be dropped: {filas:?}");
 
     let identica = &filas[0];

@@ -13,11 +13,6 @@
 //! so old entries miss without any manual version bump. Entries written
 //! under the old manual `-vN-` scheme never match the new key shape and are
 //! ignored by construction.
-//! The relpath discriminator is not optional: the Rust extractor is
-//! path-aware (T-RUST-04Q resolves `super::`/`crate::` against the file's
-//! path, so identical bytes at two paths yield different `module` fields)
-//! — keyed by content alone, one path's facts would be served at another.
-//! Invalidation is unchanged: a content change or a version bump misses.
 //! The content is the
 //! file's facts in the driver's pretty-JSON shape (or empty when the
 //! extractor emitted no facts for the file — a cached omission, so a

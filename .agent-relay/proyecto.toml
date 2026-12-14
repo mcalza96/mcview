@@ -48,5 +48,5 @@ preparar = [{ listo = "mcview.toml", comando = "mcview --init" }, { listo = ".co
 compactacion = ["codegraph context {files} -p {proyecto} --no-code -n 30", "mcview --orient {principal} --no-twins"]
 herramientas = ["mcview", "codegraph"]
 alerta_ciegas = 0.5
-max_chars = 4000
+max_chars = 16000
 timeout_s = 15

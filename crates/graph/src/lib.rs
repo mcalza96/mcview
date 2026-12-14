@@ -652,6 +652,12 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     for (rel, facts) in facts_by_file {
         resolve(&mut g, rel, facts, cfg, &alias_by_file, rs_ctx.as_ref());
     }
+    // T-RUST-18E (solo Rust): los métodos de `impl <TraitExterno> for T`
+    // viven mientras su tipo viva. Después de la resolución, antes de
+    // sembrar: solo agrega aristas, nada ya vivo se mueve.
+    if cfg.language == "rust" {
+        enlazar_impl_externa(&mut g);
+    }
     seed_from_surfaces(&mut g, cfg);
     g
 }
@@ -774,6 +780,60 @@ fn resolve(
             &rs_uses,
             rs_glob,
         );
+    }
+}
+
+/// Métodos de traits externos sin sitio de llamada en el repo (T-RUST-18E):
+/// a `fmt` lo llama el formateo, a `deref`/`deref_mut` el compilador, a
+/// `partial_cmp` los operadores y a `log` el despacho del logger. El 16C solo
+/// cubre traits con sitio dentro del repo; estos salían DEAD aunque su tipo
+/// viva. Lista mínima a propósito: cada nombre nuevo puede revivir un muerto
+/// real (`eq` es uno de los 36 `sin_mencion` del 04Q3 y no entra).
+const METODOS_TRAIT_EXTERNO: &[&str] = &["deref", "deref_mut", "fmt", "log", "partial_cmp"];
+
+fn es_metodo_trait_externo(name: &str) -> bool {
+    METODOS_TRAIT_EXTERNO.binary_search(&name).is_ok()
+}
+
+/// Arista tipo → método de `impl <TraitExterno> for T` (T-RUST-18E): el
+/// método vive mientras su tipo viva. Sin campo de contrato que diga de qué
+/// trait es cada método (agregarlo es STOP: lo arbitra el PO), el dueño se
+/// aproxima por posición: el símbolo `type` más cercano que precede al
+/// método en el mismo archivo. Un método sin tipo previo no recibe arista y
+/// sigue como estaba.
+fn enlazar_impl_externa(g: &mut Graph) {
+    let mut enlaces: Vec<(String, i64, String)> = Vec::new();
+    for lst in g.by_file.values() {
+        let mut tipos: Vec<&Symbol> = lst
+            .iter()
+            .filter_map(|sid| g.symbols.get(sid))
+            .filter(|s| s.kind == "type")
+            .collect();
+        tipos.sort_by_key(|s| s.line);
+        for sid in lst {
+            let Some(m) = g.symbols.get(sid) else {
+                continue;
+            };
+            if m.kind != "function" || !es_metodo_trait_externo(&m.name) {
+                continue;
+            }
+            if let Some(dueno) = tipos.iter().filter(|t| t.line < m.line).max_by_key(|t| t.line)
+            {
+                enlaces.push((dueno.id(), m.line, m.id()));
+            }
+        }
+    }
+    for (src, linea, dst) in enlaces {
+        g.edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        g.strong_edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
+        g.call_order.entry(src).or_default().push((linea, dst));
     }
 }
 
@@ -1209,6 +1269,7 @@ mod tests {
             min_statements: 4,
             min_statements_block: 3,
             jaccard_threshold: 0.80,
+            primitives: Default::default(),
         }
     }
 

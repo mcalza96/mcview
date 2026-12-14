@@ -212,6 +212,60 @@ fn summary_counts_nested_blocks() {
 }
 
 #[test]
+fn duplicates_mode_lists_all_groups_and_pairs() {
+    // T-RUST-17A: `--duplicates` lista TODOS (sin el preview 6+6 del
+    // resumen); con target solo los que lo tocan; `--all` se acepta.
+    let dir = fixture("duplicatesall");
+    write_toml(&dir);
+    // 8 funciones con el mismo esqueleto en un archivo: un grupo ×8.
+    let mut many = String::new();
+    for i in 0..8 {
+        many.push_str(&format!(
+            "def twin{i}():\n    x = compute({i})\n    y = compute({i})\n    total = x + y\n    return total\n"
+        ));
+    }
+    write_file(&dir, "app/many.py", &many);
+    write_file(&dir, "app/a.py", TWIN_A);
+
+    let (code, out, _err) = run(&dir, &["--duplicates"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("DUPLICATES — mini"), "encabezado, fue: {out}");
+    assert!(
+        out.contains("Type-1/2 (identical skeleton): 1 groups"),
+        "un grupo idéntico, fue: {out}"
+    );
+    assert!(out.contains("×9"), "los 9 lugares sin recorte, fue: {out}");
+    for i in 0..8 {
+        assert!(out.contains(&format!("twin{i}")), "twin{i} listado, fue: {out}");
+    }
+    assert!(out.contains("Total: 1 (1 identical groups + 0 near pairs)"), "total, fue: {out}");
+
+    let (code, out, _err) = run(&dir, &["--duplicates", "--all", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["total"], 1, "json total: {out}");
+    assert_eq!(v["type12_grupos"], 1);
+    assert_eq!(v["type3_pares"], 0);
+    assert_eq!(v["type12"][0]["symbols"].as_array().map(|a| a.len()), Some(9));
+
+    // Con target (módulo App): el grupo toca App, sale entero.
+    let (code, out, _err) = run(&dir, &["--duplicates", "App", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["target"], "App");
+    assert_eq!(v["total"], 1, "con target App: {out}");
+
+    // Target que no resuelve: error con candidatas, nada adivinado.
+    let (code, out, _err) = run(&dir, &["--duplicates", "no-existe-xyz", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert!(
+        v["error"].as_str().is_some_and(|e| e.contains("no-existe-xyz")),
+        "error nombra el target, fue: {out}"
+    );
+}
+
+#[test]
 fn orient_twins_by_default_and_not_with_no_twins() {
     let dir = fixture("orienttwins");
     write_toml(&dir);
@@ -557,10 +611,118 @@ fn check_dead_rust_solo_rs_es_alivo() {
 }
 
 #[test]
+fn check_dead_astro_frontmatter_y_script_son_codigo() {
+    // T-RUST-18A: un símbolo usado solo desde un `.astro` (frontmatter o
+    // `<script>`) es ALIVE; el que ningún `.astro` usa sigue DEAD.
+    let dir = fixture("checkdeadastro");
+    fs::write(
+        dir.join("lib.ts"),
+        "export function vive_astro() {}\n\
+         export function vive_script() {}\n\
+         export function muerta_astro() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Layout.astro"),
+        "---\n\
+         import { vive_astro } from \"./lib\";\n\
+         vive_astro();\n\
+         ---\n\
+         <h1>Hola</h1>\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Widget.astro"),
+        "<div>\n\
+         <script>\n\
+         import { vive_script } from \"./lib\";\n\
+         vive_script();\n\
+         </script>\n\
+         </div>\n",
+    )
+    .unwrap();
+    let root = dir.to_string_lossy().into_owned();
+    let input = "[{\"name\":\"vive_astro\",\"loc\":\"lib.ts:1\"},\
+                  {\"name\":\"vive_script\",\"loc\":\"lib.ts:2\"},\
+                  {\"name\":\"muerta_astro\",\"loc\":\"lib.ts:3\"}]";
+    let (code, out, err) = run_stdin(
+        &dir,
+        &["--check-dead", "--root", &root, "--json-stdin", "--json"],
+        input,
+    );
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+    let fila = |n: &str| {
+        v["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == n)
+            .unwrap_or_else(|| panic!("falta {n}: {out}"))
+            .clone()
+    };
+    // Usada solo desde el frontmatter de un `.astro`: ALIVE.
+    let vive = fila("vive_astro");
+    assert_eq!(vive["codigo_externo"], 2, "{out}");
+    assert_eq!(vive["verdict"], "ALIVE — real reference", "{out}");
+    // Usada solo desde un `<script>` de un `.astro`: ALIVE.
+    let script = fila("vive_script");
+    assert_eq!(script["codigo_externo"], 2, "{out}");
+    assert_eq!(script["verdict"], "ALIVE — real reference", "{out}");
+    // Ningún `.astro` la usa: sigue DEAD.
+    let muerta = fila("muerta_astro");
+    assert_eq!(muerta["codigo_externo"], 0, "{out}");
+    assert_eq!(muerta["verdict"], "no references", "{out}");
+}
+
+#[test]
 fn check_dead_without_candidates_exits_1() {
     let dir = fixture("checkdeadempty");
     let root = dir.to_string_lossy().into_owned();
     let (code, _out, err) = run(&dir, &["--check-dead", "--root", &root]);
     assert_eq!(code, 1);
     assert_eq!(err, "faltan --symbols o --json-stdin\n");
+}
+
+const TS_TWIN: &str = "export function sumPositive(items: number[]): number {\n  let total = 0;\n  for (const x of items) {\n    if (x > 0) {\n      total += x;\n    }\n  }\n  const doubled = total * 2;\n  const halved = doubled / 2;\n  return halved;\n}\n";
+const TS_MAIN: &str = "import { sumPositive as a } from \"./a\";\nimport { sumPositive as b } from \"./b\";\nimport { sumPositive as c } from \"./c\";\nconsole.log(a([1]), b([2]), c([3]));\n";
+
+fn write_ts_toml(dir: &std::path::Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"dupts\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"src/main.ts\"]\nproduct_dirs = [\"src/main.ts\"]\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn summary_counts_identical_typescript_twins() {
+    // T-RUST-18L: the dup-ts case (same 5-statement `sumPositive` in three
+    // files) must form one Type-1/2 group. On main the TS extractor emits
+    // no skeletons, so both asserts below fall on the result (0 groups).
+    let dir = fixture("tstwins");
+    write_ts_toml(&dir);
+    write_file(&dir, "src/main.ts", TS_MAIN);
+    write_file(&dir, "src/a.ts", TS_TWIN);
+    write_file(&dir, "src/b.ts", TS_TWIN);
+    write_file(&dir, "src/c.ts", TS_TWIN);
+    let (code, out, _err) = run(&dir, &["--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["duplicates"]["type12_grupos"], 1, "un grupo idéntico TS: {out}");
+    let (code, out, _err) = run(&dir, &["--orient", "src", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    let dups = v["duplicates"].as_array().expect("duplicates array");
+    assert_eq!(dups.len(), 1, "una fila de gemelos: {out}");
+    assert_eq!(dups[0]["kind"], "identical");
+    let places = dups[0]["where"].as_array().expect("where array");
+    assert_eq!(places.len(), 3, "los tres archivos: {out}");
+    for f in ["src/a.ts", "src/b.ts", "src/c.ts"] {
+        assert!(
+            places.iter().any(|p| p.as_str().is_some_and(|s| s.contains(f))),
+            "{f} en la fila: {out}"
+        );
+    }
 }

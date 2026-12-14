@@ -36,6 +36,7 @@ const CAVEAT_REACH: &str = "A SET, not an order: this is every edge the flow CAN
 const CAVEAT_LOCKS: &str = "The verdict is exact —proven by removal, not sampled— but it only sees REACHING the sink without crossing the guard. It does NOT see 'crossed the guard and forgot the tenant filter': that is an argument, not an edge.";
 const CAVEAT_SEAMS: &str = "Seams are declared, not inferred: if the literal does not match there is no bridge. A dynamically built literal is invisible. And a route match by suffix is a candidate to verify, not a proven edge.";
 const CAVEAT_TWINS: &str = "Same shape is not the same responsibility. Two functions with one skeleton can be real duplication or two deliberately symmetric faces of an API — the tool proposes, the reader decides. Ask what would happen if ONE copy diverged.";
+const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, not a deletion order: sharing a raw marker (a call path, a call with its literal) means it reimplements the primitive, not that it is wrong. Without [primitives] in the .toml the answer is empty — nothing is declared.";
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
@@ -268,6 +269,7 @@ fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
             if fname.ends_with(".py")
                 || fname.ends_with(".ts")
                 || fname.ends_with(".tsx")
+                || fname.ends_with(".astro")
                 || fname.ends_with(".toml")
             {
                 if let Ok(meta) = entry.metadata() {
@@ -673,6 +675,74 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     }
 }
 
+/// T-RUST-17A: `mcview_duplicates` — TODOS los duplicados del proyecto
+/// (o los que tocan `target`), sin preview ni tope 4+4. Reusa el reporte
+/// cacheado del índice (`Index::duplicates`, el mismo del CLI `--duplicates`);
+/// el filtro por target es `duplicates::for_files`.
+fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let target: Option<String> = match args.get("target") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let t = s.trim().to_owned();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        }
+        Some(other) => {
+            return fail(format!(
+                "TypeError: argument of type '{}' is not iterable",
+                type_name(other)
+            ))
+        }
+    };
+    let full = server.index.duplicates().clone();
+    let (report, pcfg) = match &target {
+        None => {
+            let pcfg = server.index.project_config().clone();
+            (full, pcfg)
+        }
+        Some(t) => {
+            let (vgraph, _rank, pcfg) = server.snapshot();
+            match mcview_views::orient::resolve(&vgraph, &pcfg, t) {
+                mcview_views::orient::ResolveOutcome::Target(resolved) => {
+                    let files: BTreeSet<String> = resolved.files.iter().cloned().collect();
+                    (mcview_views::duplicates::for_files(&full, &files), pcfg)
+                }
+                mcview_views::orient::ResolveOutcome::Error(e) => {
+                    return Ok(obj(vec![
+                        ("error", Value::String(e.error)),
+                        ("modules", serde_json::json!(e.modules)),
+                        ("coincidencias", serde_json::json!(e.coincidencias)),
+                        ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+                    ]));
+                }
+            }
+        }
+    };
+    Ok(obj(vec![
+        ("project", Value::String(pcfg.name.clone())),
+        (
+            "target",
+            target.map(Value::String).unwrap_or(Value::Null),
+        ),
+        ("analizadas", serde_json::json!(report.analizadas)),
+        ("blocks", serde_json::json!(report.blocks)),
+        ("total", serde_json::json!(report.total())),
+        ("type12_grupos", serde_json::json!(report.type12.len())),
+        ("type3_pares", serde_json::json!(report.type3.len())),
+        ("grupos_identicos", serde_json::json!(report.type12.len())),
+        (
+            "pares_casi_identicos",
+            serde_json::json!(report.type3.len()),
+        ),
+        ("type12", serde_json::to_value(&report.type12).unwrap_or(Value::Null)),
+        ("type3", serde_json::to_value(&report.type3).unwrap_or(Value::Null)),
+        ("caveat", Value::String(CAVEAT_TWINS.to_owned())),
+    ]))
+}
+
 fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     use mcview_views::sequence::{
         collect_ids, reach_all, trace_with, TraceOptions, TraceOutcome, TOPE_POR_NIVEL,
@@ -958,6 +1028,24 @@ fn locks_resolve(server: &mut Project, target: &str) -> Result<BTreeSet<String>,
 }
 
 const LOCK_KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
+
+/// Desvíos de primitiva (T-RUST-17B): las reimplementaciones de cada
+/// primitiva declarada en `[primitives]`. Sin declaración, el mismo
+/// reporte vacío que el CLI presenta como mensaje.
+fn tool_primitives(server: &mut Project) -> Result<Value, CallErr> {
+    let report = server.index.primitives();
+    Ok(obj(vec![
+        (
+            "declared",
+            serde_json::to_value(&report.declared).unwrap_or_default(),
+        ),
+        (
+            "deviations",
+            serde_json::to_value(&report.deviations).unwrap_or_default(),
+        ),
+        ("caveat", Value::String(CAVEAT_PRIMITIVES.to_owned())),
+    ]))
+}
 
 fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let from_v = args.get("from").cloned();
@@ -1395,7 +1483,9 @@ fn call_inner(
         "mcview_blueprint" => tool_blueprint(project),
         "mcview_seams" => tool_seams(project, args),
         "mcview_locks" => tool_locks(project, args),
+        "mcview_primitives" => tool_primitives(project),
         "mcview_route" => tool_route(project, args, &cfg_path),
+        "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_exists" | "mcview_diff" => Ok(stub(name)),
         _ => Ok(obj(vec![(
             "error",

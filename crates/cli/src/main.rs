@@ -18,7 +18,8 @@
 //! `--modules`/`--inflation`), contratos y weave (`--locks`/`--propose`/
 //! `--route`/`--cross`/`--no-collapse`/`--decisions`, `--sequence` con
 //! `▸`/`--to`/`--html`), atlas (`--atlas`/`--workshop`/`--from`),
-//! servicios (`--services`/`--no-consumer`/`--bridges`/`--reach`) y
+//! servicios (`--services`/`--no-consumer`/`--primitives`/`--bridges`/
+//! `--reach`) y
 //! `--walkthrough`/`--png`. Solo quedan fuera `--init`/`--force`
 //! (T-RUST-07D). T-RUST-14A suma `--check-dead --root` (verificación de
 //! candidatos a muerte en una pasada, puerto del `check_dead.py` de la
@@ -140,15 +141,21 @@ struct Args {
     bridges: bool,
     reach: bool,
     cross: bool,
+    primitives: bool,
     // T-RUST-14A: `--check-dead` (port of the skill's `check_dead.py`).
     check_dead: bool,
+    // T-RUST-17A: `--duplicates [TARGET] [--all]` — lista TODOS los
+    // duplicados del proyecto, o solo los que tocan TARGET. Sin target
+    // es el proyecto entero; `--all` se acepta y no acota nada más.
+    duplicates_mode: bool,
+    duplicates_target: Option<String>,
     check_root: Option<String>,
     check_symbols: Option<String>,
     json_stdin: bool,
     check_git: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -175,6 +182,14 @@ fn parse_args() -> Args {
             }
             raw[i].clone()
         };
+        if let Some(t) = flag.strip_prefix("--duplicates=") {
+            a.duplicates_mode = true;
+            if !t.is_empty() {
+                a.duplicates_target = Some(t.to_owned());
+            }
+            i += 1;
+            continue;
+        }
         match flag {
             "--config" => a.config = Some(next_value("--config")),
             "--project" => a.project = Some(next_value("--project")),
@@ -206,6 +221,15 @@ fn parse_args() -> Args {
             "--seams" => a.seams = true,
             "--mcp" => a.mcp = true,
             "--no-duplicates" => a.no_duplicates = true,
+            "--duplicates" => {
+                a.duplicates_mode = true;
+                // TARGET es opcional: solo se consume el siguiente
+                // argumento si no es otro flag.
+                if i + 1 < raw.len() && !raw[i + 1].starts_with("--") {
+                    i += 1;
+                    a.duplicates_target = Some(raw[i].clone());
+                }
+            }
             "--exists" => a.exists = Some(next_value("--exists")),
             "--status" => a.status = Some(next_value("--status")),
             "--limit" => {
@@ -249,6 +273,7 @@ fn parse_args() -> Args {
             "--atlas" => a.atlas = true,
             "--services" => a.services = true,
             "--no-consumer" => a.no_consumer = true,
+            "--primitives" => a.primitives = true,
             "--bridges" => a.bridges = true,
             "--reach" => a.reach = true,
             "--cross" => a.cross = true,
@@ -420,6 +445,70 @@ fn print_summary(
         }
     }
     println!("\n  Detail: --status <STATUS> [--limit N] [--json]\n");
+}
+
+/// T-RUST-17A: TODOS los duplicados, sin el recorte de preview del
+/// resumen (6+6) ni el tope 4+4 de `orient`. Con target, solo los que
+/// lo tocan (filtrados en `duplicates::for_files`).
+fn print_duplicates(
+    name: &str,
+    target: Option<&str>,
+    report: &mcview_views::duplicates::DuplicatesReport,
+    min_statements: i64,
+    min_statements_block: i64,
+    json: bool,
+) {
+    if json {
+        let out = serde_json::json!({
+            "project": name,
+            "target": target,
+            "analizadas": report.analizadas,
+            "blocks": report.blocks,
+            "total": report.total(),
+            "type12_grupos": report.type12.len(),
+            "type3_pares": report.type3.len(),
+            "grupos_identicos": report.type12.len(),
+            "pares_casi_identicos": report.type3.len(),
+            "type12": report.type12,
+            "type3": report.type3,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return;
+    }
+    match target {
+        Some(t) => println!("\n  DUPLICATES — {name} (target: {t})"),
+        None => println!("\n  DUPLICATES — {name}"),
+    }
+    println!(
+        "  REDUNDANCY ({} fingerprints: functions with ≥{} statements + {} nested \
+         blocks with ≥{})",
+        report.analizadas, min_statements, report.blocks, min_statements_block
+    );
+    println!("    Type-1/2 (identical skeleton): {} groups", report.type12.len());
+    for g in &report.type12 {
+        let mut names: Vec<&str> = g.symbols.iter().map(|s| s.name.as_str()).collect();
+        names.sort();
+        names.dedup();
+        println!("      ×{}  {}", g.symbols.len(), names.join(", "));
+        for s in &g.symbols {
+            println!("            {}  {}", s.loc(), s.name);
+        }
+    }
+    println!("    Type-3 (similar shape): {} pairs", report.type3.len());
+    for p in &report.type3 {
+        println!(
+            "      {:.2}  ~{} tok  {} ~ {}",
+            p.jaccard, p.tokens, p.a.name, p.b.name
+        );
+        println!("            {}  {}", p.a.loc(), p.a.name);
+        println!("            {}  {}", p.b.loc(), p.b.name);
+    }
+    println!(
+        "    Total: {} ({} identical groups + {} near pairs)",
+        report.total(),
+        report.type12.len(),
+        report.type3.len()
+    );
 }
 
 fn print_map(
@@ -943,6 +1032,41 @@ fn print_no_consumer(
     println!("  value consumed by ANOTHER repository (see --seams).\n");
 }
 
+/// Espejo de `views/primitives.py:print_rows` (presentación, T-RUST-17B).
+fn print_primitives(
+    name: &str,
+    report: &mcview_views::primitives::PrimitivesReport,
+) {
+    if report.declared.is_empty() {
+        println!("\n  {name}: no hay primitivas declaradas.");
+        println!("  Declara cada primitiva con su implementación canónica y sus");
+        println!("  marcadores crudos para listar sus reimplementaciones.\n");
+        println!("      [primitives.pid_alive]");
+        println!("      canonical = \"relay_core::proceso::viva\"");
+        println!("      raw = [\"nix::sys::signal::kill\", \"Command::new(\\\"kill\\\")\"]\n");
+        return;
+    }
+    println!("\n  DESVÍOS DE PRIMITIVA — {name}");
+    println!("  funciones que usan un marcador crudo fuera del canónico\n");
+    if report.deviations.is_empty() {
+        println!("    none. Ninguna reimplementación fuera del canónico.\n");
+        return;
+    }
+    let mut actual: Option<&str> = None;
+    for d in &report.deviations {
+        if actual != Some(d.primitive.as_str()) {
+            actual = Some(d.primitive.as_str());
+            println!("    {}  (canónico: {})", d.primitive, d.canonical);
+        }
+        println!("      {:28} {}  [{}]", d.loc(), d.name, d.marker);
+    }
+    println!(
+        "\n  {} desvío(s). NO es orden de borrar: unifica donde convenga,",
+        report.deviations.len()
+    );
+    println!("  el canónico listado arriba es el destino.\n");
+}
+
 /// Espejo de `views/services.py:print_rows`.
 fn print_services_rows(
     name: &str,
@@ -1337,6 +1461,7 @@ fn main() {
     // `mcview.py`; los twins de `--orient` los pide su rama al índice.
     let dup_report: Option<mcview_views::duplicates::DuplicatesReport> =
         if !args.no_duplicates
+            && !args.duplicates_mode
             && args.orient.is_none()
             && !args.blueprint
             && !args.seams
@@ -1354,6 +1479,48 @@ fn main() {
     // `len(project.by_file)`: todo archivo que parsea cuenta, tenga o no
     // símbolos (el `defaultdict` de Python crea la entrada al resolver).
     let nfiles = census.files;
+
+    // --duplicates [TARGET] [--all] (T-RUST-17A): TODOS los duplicados
+    // del proyecto, o solo los que tocan TARGET, sin preview ni tope.
+    // El `--all` (args.todas) se acepta; listar todo es el modo mismo.
+    if args.duplicates_mode {
+        let full = index.duplicates().clone();
+        let report = match &args.duplicates_target {
+            None => full,
+            Some(target) => {
+                let vgraph = index.views_graph().clone();
+                match mcview_views::orient::resolve(&vgraph, &pcfg, target) {
+                    mcview_views::orient::ResolveOutcome::Target(resolved) => {
+                        let files: BTreeSet<String> =
+                            resolved.files.iter().cloned().collect();
+                        mcview_views::duplicates::for_files(&full, &files)
+                    }
+                    mcview_views::orient::ResolveOutcome::Error(e) => {
+                        if args.json {
+                            let out = serde_json::json!({
+                                "error": e.error,
+                                "modules": e.modules,
+                                "coincidencias": e.coincidencias,
+                            });
+                            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                        } else {
+                            print_orient_error(&e.error, &e.modules, &e.coincidencias);
+                        }
+                        return;
+                    }
+                }
+            }
+        };
+        print_duplicates(
+            &pcfg.name,
+            args.duplicates_target.as_deref(),
+            &report,
+            facts_cfg.min_statements,
+            facts_cfg.min_statements_block,
+            args.json,
+        );
+        return;
+    }
 
     // --views: structural + lexical + evolutionary (T-RUST-07C).
     // Python exige numpy/scipy aquí (`require_algebra`); el puerto
@@ -1677,6 +1844,16 @@ fn main() {
             return;
         }
         print_no_consumer(&pcfg.name, &h, declarado);
+        return;
+    }
+
+    if args.primitives {
+        let report = index.primitives();
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            return;
+        }
+        print_primitives(&pcfg.name, &report);
         return;
     }
 

@@ -191,9 +191,109 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     // de `package.json`, así que sin esto queda fuera de `dirs` y sus
     // páginas se leen como DEAD.
     out.convention_dirs = js_framework_convention_dirs(root);
+    // Costuras de red por defecto (T-RUST-19I, vista latency 2/3, M-468).
+    detect_latency_sinks(root, out);
 }
 
 // -------------------------------------------- detect: next special roots
+
+/// Nombres de dependencia declarados en un manifiesto (`dependencies`,
+/// `devDependencies` o `peerDependencies`, como `has_dep` de
+/// `js_framework_convention_dirs`).
+fn js_dep_names(manifest: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for k in ["dependencies", "devDependencies", "peerDependencies"] {
+        if let Some(deps) = manifest.get(k).and_then(|d| d.as_object()) {
+            out.extend(deps.keys().cloned());
+        }
+    }
+    out
+}
+
+/// Costuras de red por defecto (T-RUST-19I, vista latency 2/3, M-468):
+/// `[latency] sinks` según las dependencias del `package.json` de la raíz
+/// y de cada paquete del workspace (unión). `fetch` y `ky` van siempre;
+/// el resto solo si su dependencia está. Orden canónico fijo para un
+/// `--init` determinista. La igualación de patrones la define la vista
+/// (parte 3 de M-468); aquí solo se declaran.
+fn latency_sinks_for(deps: &BTreeSet<String>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![
+        ("fetch".to_string(), "http".to_string()),
+        ("ky.*".to_string(), "http".to_string()),
+    ];
+    let has = |name: &str| deps.contains(name);
+    if deps.iter().any(|d| d.starts_with("@supabase/")) {
+        for (patron, clase) in [
+            ("*.from", "db"),
+            ("*.rpc", "db"),
+            ("*.auth.getUser", "auth"),
+            ("*.auth.getSession", "auth"),
+            ("*.storage.from", "db"),
+        ] {
+            out.push((patron.to_string(), clase.to_string()));
+        }
+    }
+    if has("@prisma/client") {
+        for (patron, clase) in [
+            ("prisma.*.find*", "db"),
+            ("prisma.*.create*", "db"),
+            ("prisma.*.update*", "db"),
+            ("prisma.*.delete*", "db"),
+            ("*.$queryRaw*", "db"),
+        ] {
+            out.push((patron.to_string(), clase.to_string()));
+        }
+    }
+    if has("axios") {
+        out.push(("axios.*".to_string(), "http".to_string()));
+    }
+    if has("drizzle-orm") {
+        for (patron, clase) in [
+            ("db.select", "db"),
+            ("db.insert", "db"),
+            ("db.update", "db"),
+            ("db.delete", "db"),
+            ("db.execute", "db"),
+        ] {
+            out.push((patron.to_string(), clase.to_string()));
+        }
+    }
+    if has("pg") {
+        out.push(("*.query".to_string(), "db".to_string()));
+    }
+    if has("mongodb") {
+        out.push(("collection.*".to_string(), "db".to_string()));
+    }
+    if has("redis") || has("ioredis") {
+        out.push(("redis.*".to_string(), "db".to_string()));
+    }
+    out
+}
+
+/// Deriva `latency_sinks` (T-RUST-19I): unión de dependencias de la raíz y
+/// de los paquetes del workspace. Sin `package.json` en la raíz no hay
+/// sección: nada de donde derivar.
+fn detect_latency_sinks(root: &Path, out: &mut Findings) {
+    if !root.join("package.json").is_file() {
+        return;
+    }
+    let mut deps: BTreeSet<String> = BTreeSet::new();
+    for pkg_dir in js_package_dirs(root) {
+        let manifest_path = if pkg_dir.is_empty() {
+            root.join("package.json")
+        } else {
+            root.join(&pkg_dir).join("package.json")
+        };
+        let Ok(src) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&src) else {
+            continue;
+        };
+        deps.extend(js_dep_names(&manifest));
+    }
+    out.latency_sinks = latency_sinks_for(&deps);
+}
 
 /// `middleware`/`proxy`/`instrumentation.ts` en la raíz del paquete o en su
 /// `src/` (T-RUST-19D): Next.js los llama por NOMBRE y UBICACIÓN (el

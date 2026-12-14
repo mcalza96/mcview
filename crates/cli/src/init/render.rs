@@ -540,6 +540,20 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push(format!("exports_tool = [{}]", ns.join(", ")));
     }
 
+    // Costuras de red por defecto (T-RUST-19I, vista latency 2/3, M-468):
+    // derivadas de las dependencias del package.json; editables — un
+    // `--init --force` posterior conserva la tabla editada a mano.
+    if !f.latency_sinks.is_empty() {
+        l.push("".into());
+        l.push("# Network seams: calls that leave the process, derived from package.json deps — edit freely, `--init --force` keeps your hand-edited [latency].".into());
+        l.push("[latency]".into());
+        l.push("sinks = [".into());
+        for (patron, clase) in &f.latency_sinks {
+            l.push(format!("  {{ patron = \"{patron}\", clase = \"{clase}\" }},"));
+        }
+        l.push("]".into());
+    }
+
     if let Some(doors) = &f.door_candidates {
         if !doors.is_empty() {
             l.push("".into());
@@ -682,6 +696,9 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
         }
     } else if let Some(doors) = &f.door_candidates {
         map.insert("door_candidates".into(), pairs(doors));
+    }
+    if !f.latency_sinks.is_empty() {
+        map.insert("latency_sinks".into(), pairs_s(&f.latency_sinks));
     }
     serde_json::Value::Object(map)
 }

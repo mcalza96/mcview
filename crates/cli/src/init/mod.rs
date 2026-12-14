@@ -147,7 +147,7 @@ fn classify_rel(dir_rel: &str, src_root: &str) -> String {
 // --------------------------------------------------------------------- CLI
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let findings = detect(&root);
+    let mut findings = detect(&root);
     if json {
         println!(
             "{}",
@@ -162,6 +162,21 @@ pub fn run(json: bool, force: bool) -> i32 {
             target.display()
         );
         return 1;
+    }
+    // T-RUST-19I: `--init --force` re-deriva todo MENOS `[latency]` cuando
+    // ya existe editada a mano: la tabla del usuario manda sobre los
+    // defectos (también vale vacía: vaciarla a propósito es una edición).
+    if force {
+        if let Ok(text) = std::fs::read_to_string(&target) {
+            if let Ok(doc) = toml::from_str::<toml::Value>(&text) {
+                if matches!(doc.get("latency"), Some(toml::Value::Table(_))) {
+                    findings.latency_sinks = mcview_facts::latency_sinks_of(doc.get("latency"))
+                        .into_iter()
+                        .map(|s| (s.patron, s.clase))
+                        .collect();
+                }
+            }
+        }
     }
     if let Err(e) = std::fs::write(&target, render(&root, &findings)) {
         eprintln!("{e}");

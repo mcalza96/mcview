@@ -309,3 +309,59 @@ fn discover_and_both_layout_configs_cover_both_layouts() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn latency_next_supabase_toml_validates_with_its_sinks() {
+    // T-RUST-19I: el toml que `--init` genera para un repo Next con
+    // Supabase pasa la validación de config (`Config::load`) con sus sinks.
+    let dir = temp_dir("latency-next-supabase");
+    write(
+        &dir.join("mcview.toml"),
+        "[project]\nname = \"web\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         # Network seams: calls that leave the process, derived from package.json deps — edit freely, `--init --force` keeps your hand-edited [latency].\n\
+         [latency]\nsinks = [\n  { patron = \"fetch\", clase = \"http\" },\n  { patron = \"ky.*\", clase = \"http\" },\n  { patron = \"*.from\", clase = \"db\" },\n  { patron = \"*.rpc\", clase = \"db\" },\n  { patron = \"*.auth.getUser\", clase = \"auth\" },\n  { patron = \"*.auth.getSession\", clase = \"auth\" },\n  { patron = \"*.storage.from\", clase = \"db\" },\n]\n",
+    );
+    let cfg = Config::load(&dir.join("mcview.toml")).expect("load generated toml");
+    let got: Vec<(&str, &str)> = cfg
+        .latency_sinks
+        .iter()
+        .map(|s| (s.patron.as_str(), s.clase.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("fetch", "http"),
+            ("ky.*", "http"),
+            ("*.from", "db"),
+            ("*.rpc", "db"),
+            ("*.auth.getUser", "auth"),
+            ("*.auth.getSession", "auth"),
+            ("*.storage.from", "db"),
+        ],
+        "los sinks del generado sobreviven la validación"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn latency_malformed_entries_are_undeclared_never_an_error() {
+    // T-RUST-19I: la validación es permisiva como el resto de secciones:
+    // entradas sin `patron`+`clase` en string se ignoran, nunca es error.
+    let dir = temp_dir("latency-malformed");
+    write(
+        &dir.join("mcview.toml"),
+        "[project]\nname = \"x\"\n\n[latency]\nsinks = [\n  { patron = \"fetch\", clase = \"http\" },\n  { patron = 7 },\n  \"bare-string\",\n  { clase = \"db\" },\n]\n",
+    );
+    let cfg = Config::load(&dir.join("mcview.toml")).expect("load tolerates junk");
+    let got: Vec<(&str, &str)> = cfg
+        .latency_sinks
+        .iter()
+        .map(|s| (s.patron.as_str(), s.clase.as_str()))
+        .collect();
+    assert_eq!(got, vec![("fetch", "http")], "solo la entrada sana: {got:?}");
+
+    write(&dir.join("mcview.toml"), "[project]\nname = \"x\"\n");
+    let cfg = Config::load(&dir.join("mcview.toml")).expect("load without section");
+    assert!(cfg.latency_sinks.is_empty(), "sin sección no hay sinks");
+    let _ = std::fs::remove_dir_all(&dir);
+}

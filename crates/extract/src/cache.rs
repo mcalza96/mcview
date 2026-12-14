@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 /// cached entries under older versions are ignored by construction.
 /// (T-RUST-17B va en 3: el #74/18A aterrizó 2 en main y la regla
 /// del PO pide un número distinto al de main al fusionar.)
-pub const EXTRACTOR_VERSION: &str = "3";
+pub const EXTRACTOR_VERSION: &str = "4";
 
 /// Environment variable that turns the cache off (`=1`).
 pub const NO_CACHE_ENV: &str = "MCVIEW_EXTRACT_NO_CACHE";

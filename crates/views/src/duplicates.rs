@@ -14,13 +14,19 @@
 //!   threshold `t`, pairs sharing fewer than 3 grams discarded, ranked by
 //!   duplicated volume (`jaccard * tokens`).
 //! - Minimum statements (M-360, single rule): `analyze` itself queues
-//!   only functions with ≥ [`MIN_STATEMENTS_FN`] statements and blocks
+//!   functions with ≥ [`MIN_STATEMENTS_FN`] statements and blocks
 //!   with ≥ [`MIN_STATEMENTS_BLOCK`]. This is the same rule the CLI
 //!   prefilter applies (`duplicate_entries`, cfg defaults 4/3), now
 //!   enforced at the one chokepoint every caller shares — the MCP path
 //!   fed raw skeletons and produced trivial 1-statement groups. A
 //!   higher cfg minimum still filters upstream; a lower one is floored
 //!   here: 4/3 is the rule, not a default.
+//! - Copies bypass (T-RUST-18D, M-381): the same function name with an
+//!   identical skeleton in ≥ [`MIN_DISTINCT_FILES_BYPASS`] distinct files
+//!   is reported no matter its size, so small functions copied across
+//!   files survive the floor above. Same-shape functions with different
+//!   names stay hidden (they are not copies); near pairs (Type-3) keep
+//!   the floor.
 //!
 //! Parity notes (what makes this comparable with the oracle):
 //! - The fingerprint is the full 16-byte BLAKE2b hex of the skeleton
@@ -48,11 +54,27 @@ pub const N_GRAMA: usize = 5;
 /// Minimum statements for a function skeleton to enter the queue
 /// (M-360): the CLI's rule (`min_statements` default), enforced here so
 /// CLI and MCP see the same groups.
+///
+/// T-RUST-18D (M-381): an identical copy in [`MIN_DISTINCT_FILES_BYPASS`]
+/// or more distinct files is reported regardless of size — small
+/// functions that would otherwise be hidden by this floor still form a
+/// group when the SAME function name spans enough files. The name rule
+/// is what the measurement picked: shape alone in 3+ files re-lists the
+/// trivial getters the 16D floor hides (M-359) and inflates the MCP back;
+/// a copy is the same function copied, not two names sharing a shape.
+/// Near pairs (Type-3) keep the floor: only identical copies bypass.
 pub const MIN_STATEMENTS_FN: usize = 4;
 
 /// Minimum statements for a nested block to enter the queue (M-360):
 /// the CLI's `min_statements_block` default, same single rule.
 pub const MIN_STATEMENTS_BLOCK: usize = 3;
+
+/// Distinct files that let an identical copy bypass the
+/// minimum-statements floor (T-RUST-18D, M-381): the same function name
+/// with the same skeleton in 3 or more different files is reported no
+/// matter how small. Below this, small copies stay hidden by the 16D
+/// floor — as do same-shape functions with different names.
+pub const MIN_DISTINCT_FILES_BYPASS: usize = 3;
 
 /// One exported candidate (`kind == "function"` upstream) with its
 /// skeleton and nested blocks. `skeleton: None` mirrors the oracle's
@@ -364,26 +386,34 @@ pub fn grupo_es_espejo(symbols: &[DupSymbol]) -> bool {
 /// Entries are consumed in export order, which is the order the oracle
 /// iterates `project.symbols`. The minimum-statements rule (M-360) is
 /// applied here — see the module note — so pre-filtered (CLI) and raw
-/// (MCP) entries yield the same report.
+/// (MCP) entries yield the same report. The T-RUST-18D bypass lives here
+/// too: small functions still queue, and the same function name in
+/// [`MIN_DISTINCT_FILES_BYPASS`] distinct files survives regardless of
+/// size.
 ///
 /// Espejos (T-RUST-18P): los grupos/pares marcados con [`grupo_es_espejo`]
 /// van al final de su lista (orden estable, sin descartar nada).
+/// van al final de su lista (orden estable, sin descartar nada).
 pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> DuplicatesReport {
-    let mut fingerprints: Vec<(DupSymbol, String, String)> = Vec::new();
+    // `(symbol, skeleton, fingerprint, meets_floor)`: small functions
+    // queue with `false` so the exact-group filter below can apply the
+    // 18D bypass; blocks keep their floor upstream of this flag.
+    let mut fingerprints: Vec<(DupSymbol, String, String, bool)> = Vec::new();
     let mut blocks = 0usize;
     for e in entries {
         if e.kind != "function" {
             continue;
         }
         if let Some(esq) = &e.skeleton {
-            if !esq.is_empty() && statement_count(esq) >= MIN_STATEMENTS_FN {
+            if !esq.is_empty() {
                 let sym = DupSymbol {
                     name: e.name.clone(),
                     file: e.file.clone(),
                     line: e.line,
                     kind: e.kind.clone(),
                 };
-                fingerprints.push((sym, esq.clone(), blake2b_hex(esq.as_bytes(), 16)));
+                let grande = statement_count(esq) >= MIN_STATEMENTS_FN;
+                fingerprints.push((sym, esq.clone(), blake2b_hex(esq.as_bytes(), 16), grande));
             }
         }
         if !with_blocks {
@@ -403,16 +433,26 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
                 frag,
                 b.skeleton.clone(),
                 blake2b_hex(b.skeleton.as_bytes(), 16),
+                // Blocks keep their floor (filtered above): no 18D bypass.
+                true,
             ));
             blocks += 1;
         }
     }
 
     // -- Type-1/2: identical fingerprint (first-seen order preserved). --
+    // The 16D floor hides small copies; the 18D bypass keeps them when
+    // the SAME function name with this skeleton spans
+    // MIN_DISTINCT_FILES_BYPASS distinct files. Filtering is per member
+    // (not per group) so a small function that shares its skeleton with
+    // a real block group does not ride along: it only shows when its own
+    // copies span enough files. Shape alone is not a copy: 1-statement
+    // getters share skeletons across hundreds of files (M-359), and
+    // listing them re-inflates what the floor removed.
     let mut order: Vec<String> = Vec::new();
-    let mut groups: Vec<Vec<(DupSymbol, String)>> = Vec::new();
+    let mut groups: Vec<Vec<(DupSymbol, String, bool)>> = Vec::new();
     let mut index_of: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    for (s, esq, h) in &fingerprints {
+    for (s, esq, h, grande) in &fingerprints {
         let idx = match index_of.get(h) {
             Some(&i) => i,
             None => {
@@ -423,25 +463,52 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
                 i
             }
         };
-        groups[idx].push((s.clone(), esq.clone()));
+        groups[idx].push((s.clone(), esq.clone(), *grande));
     }
     let mut exact: Vec<(String, Vec<(DupSymbol, String)>)> = Vec::new();
     for (h, v) in order.into_iter().zip(groups) {
-        if v.len() > 1 {
-            exact.push((h, v));
+        let mut kept: Vec<(DupSymbol, String)> = v
+            .iter()
+            .filter(|(_, _, grande)| *grande)
+            .map(|(s, esq, _)| (s.clone(), esq.clone()))
+            .collect();
+        // Small copies that are the same function in enough files.
+        let mut by_name: BTreeMap<&str, Vec<(DupSymbol, String)>> = BTreeMap::new();
+        for (s, esq, grande) in &v {
+            if !grande {
+                by_name
+                    .entry(s.name.as_str())
+                    .or_default()
+                    .push((s.clone(), esq.clone()));
+            }
+        }
+        for members in by_name.into_values() {
+            let files: BTreeSet<&str> = members.iter().map(|(s, _)| s.file.as_str()).collect();
+            if files.len() >= MIN_DISTINCT_FILES_BYPASS {
+                kept.extend(members);
+            }
+        }
+        if kept.len() > 1 {
+            exact.push((h, kept));
         }
     }
 
     // -- Type-3: skeleton n-grams, one representative per fingerprint. --
+    // Near pairs keep the floor: only fingerprints that meet it field a
+    // representative, so small bypass groups never seed a near pair.
     let t = threshold;
     let unicos: Vec<(DupSymbol, String)> = {
-        // first entry of every fingerprint group, in first-seen order
+        // first floor-meeting entry of every fingerprint group, in
+        // first-seen order
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         let mut out: Vec<(DupSymbol, String)> = Vec::new();
-        for (i, (_, _, h)) in fingerprints.iter().enumerate() {
+        for (i, (_, _, h, grande)) in fingerprints.iter().enumerate() {
+            if !grande {
+                continue;
+            }
             let gi = index_of[h.as_str()];
             if seen.insert(gi) {
-                let (s, esq, _) = &fingerprints[i];
+                let (s, esq, _, _) = &fingerprints[i];
                 out.push((s.clone(), esq.clone()));
             }
         }

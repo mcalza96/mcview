@@ -196,6 +196,112 @@ fn is_functional(node: Node, src: &str) -> bool {
     }
 }
 
+/// T-RUST-18V: inner text of a plain `string` node (`"x"`, `'x'`), quotes
+/// stripped. Anything else (template strings, numbers, identifiers) is
+/// not a text literal and yields nothing.
+fn string_value(node: Node, src: &str) -> Option<String> {
+    if node.kind() != "string" {
+        return None;
+    }
+    let t = text(node, src);
+    let lit = t
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
+    Some(lit.to_owned())
+}
+
+/// T-RUST-18V: `true` when `n` is a module path, never a text use: the
+/// `source` of an `import_statement` or the argument of an `import()`
+/// call. Those strings name files, not exports.
+fn es_ruta_import(n: Node) -> bool {
+    let Some(p) = n.parent() else {
+        return false;
+    };
+    if p.kind() == "import_statement" {
+        return p.child_by_field_name("source").is_some_and(|s| s == n);
+    }
+    if p.kind() == "arguments" {
+        if let Some(call) = p.parent() {
+            if call.kind() == "call_expression" {
+                return call
+                    .child_by_field_name("function")
+                    .is_some_and(|f| f.kind() == "import");
+            }
+        }
+    }
+    false
+}
+
+/// T-RUST-18V: local name → relative module specifier for every module
+/// object the file can index: `import * as m` / `import D` (static) and
+/// `const c = [await] import("<relativa>")` (dynamic, the openship
+/// `controller` pattern). Named imports (`import { A }`) bind values, not
+/// module objects, so they map nothing. Only relative specifiers count:
+/// bare and absolute ones never resolve (`resolver_ts_relativo` fails
+/// closed on them too).
+fn modulos_importados(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
+    let mut mapa: BTreeMap<String, String> = BTreeMap::new();
+    let mut anota = |local: &str, spec: &str| {
+        if (spec.starts_with("./") || spec.starts_with("../")) && !local.is_empty() {
+            mapa.entry(local.to_owned()).or_insert_with(|| spec.to_owned());
+        }
+    };
+    for &n in nodes {
+        if n.kind() == "import_statement" {
+            let Some(spec) = n
+                .child_by_field_name("source")
+                .and_then(|s| string_value(s, src))
+            else {
+                continue;
+            };
+            let Some(clause) = n.child_by_field_name("clause").or_else(|| {
+                children_of(n)
+                    .into_iter()
+                    .find(|c| c.kind() == "import_clause")
+            }) else {
+                continue;
+            };
+            for h in children_of(clause) {
+                match h.kind() {
+                    // `import D from …`: the default binding IS the module object.
+                    "identifier" => anota(text(h, src), &spec),
+                    "namespace_import" => {
+                        for h2 in children_of(h) {
+                            if h2.kind() == "identifier" {
+                                anota(text(h2, src), &spec);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else if n.kind() == "variable_declarator" {
+            let Some(nombre) = n
+                .child_by_field_name("name")
+                .filter(|nm| nm.kind() == "identifier")
+                .map(|nm| text(nm, src).to_owned())
+            else {
+                continue;
+            };
+            let mut valor = n.child_by_field_name("value");
+            if valor.is_some_and(|v| v.kind() == "await_expression") {
+                valor = valor.and_then(|v| {
+                    children_of(v).into_iter().find(|h| h.is_named())
+                });
+            }
+            if let Some(v) = valor {
+                if v.kind() == "call_expression" {
+                    if let Some(lit) = dynamic_import_literal(v, src) {
+                        anota(&nombre, &lit);
+                    }
+                }
+            }
+        }
+    }
+    mapa
+}
+
 /// T-RUST-18M: `import("<literal>")` call? Returns the literal when the call
 /// has exactly one argument and it is a plain relative string literal.
 /// Anything else — an identifier, a template, concatenation, a bare or
@@ -515,6 +621,28 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let mut ref_sites: Vec<RefSite> = Vec::new();
     // T-RUST-18M: what this file default-exports, in walk order.
     let mut default_exports: Vec<String> = Vec::new();
+    // T-RUST-18V: relative specs this file indexes with a non-literal key
+    // (`controller[name]` where `controller` is an imported module). Only
+    // then do same-file text literals count as uses of that module's
+    // exports; without dynamic indexing no text revives anything.
+    let importados = modulos_importados(&nodes, src);
+    let mut idx_dinamicos: BTreeSet<String> = BTreeSet::new();
+    for &n in &nodes {
+        if n.kind() != "subscript_expression" {
+            continue;
+        }
+        let (Some(obj), Some(indice)) = (
+            n.child_by_field_name("object"),
+            n.child_by_field_name("index"),
+        ) else {
+            continue;
+        };
+        if obj.kind() == "identifier" && indice.kind() != "string" {
+            if let Some(spec) = importados.get(text(obj, src)) {
+                idx_dinamicos.insert(spec.clone());
+            }
+        }
+    }
     let add = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
         sites.push(RefSite {
             line: (node.start_position().row + 1) as u32,
@@ -544,6 +672,58 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 }
             }
             "property_identifier" => add(n, ATTRIBUTE_WEIGHT, false, &mut ref_sites),
+            // T-RUST-18V: `m["x"]` is `m.x` spelled with a literal: the same
+            // attribute-weight, non-lexical site, resolved by the same
+            // by-name pass. Only plain `string` indexes count; anything
+            // else is the dynamic case handled through `idx_dinamicos`.
+            "subscript_expression" => {
+                if let Some(indice) = n.child_by_field_name("index") {
+                    if let Some(v) = string_value(indice, src) {
+                        if !v.is_empty() {
+                            ref_sites.push(RefSite {
+                                line: (indice.start_position().row + 1) as u32,
+                                name: v,
+                                fuerza: ATTRIBUTE_WEIGHT,
+                                lexico: false,
+                                // T-RUST-04Q: only the Rust row resolves paths.
+                                path: String::new(),
+                            });
+                        }
+                    }
+                }
+            }
+            // T-RUST-18V: a text literal in a file that dynamically indexes
+            // an imported module is a candidate use of that module's exports
+            // (`account(…, "listDomainsHandler")` + `controller[name]`). One
+            // site per indexed spec; the graph keeps only the ones naming an
+            // actual symbol of the resolved module, so nothing global revives.
+            // Import paths and the literal-subscript indexes above (parity
+            // sites already) contribute nothing here.
+            "string" => {
+                if idx_dinamicos.is_empty() || es_ruta_import(n) {
+                    continue;
+                }
+                let en_indice_literal = n.parent().is_some_and(|p| {
+                    p.kind() == "subscript_expression"
+                        && p.child_by_field_name("index").is_some_and(|i| i == n)
+                });
+                if en_indice_literal {
+                    continue;
+                }
+                if let Some(v) = string_value(n, src) {
+                    if !v.is_empty() {
+                        for spec in &idx_dinamicos {
+                            ref_sites.push(RefSite {
+                                line: (n.start_position().row + 1) as u32,
+                                name: v.clone(),
+                                fuerza: 1.0,
+                                lexico: false,
+                                path: spec.clone(),
+                            });
+                        }
+                    }
+                }
+            }
             "shorthand_property_identifier" => add(n, 1.0, true, &mut ref_sites),
             "jsx_opening_element" | "jsx_self_closing_element" => {
                 if let Some(nm) = n.child_by_field_name("name") {

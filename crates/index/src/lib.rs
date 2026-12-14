@@ -31,8 +31,8 @@
 //!   facts hash changes. A repeated query with no change is a hit.
 //! - **On disk**: per-file facts through the T-RUST-10A driver cache
 //!   (`mcview_extract::cache`, shared byte shape), and the derived
-//!   views graph + PageRank (+ duplicates, once computed) under
-//!   `<root>/.mcview/cache/index-v1-<facts-hash>.json`, written
+//!   views graph + PageRank (+ duplicates, once computed) as further
+//!   entries in the same packed file (T-RUST-19E), written
 //!   rename-atomically via the same `DiskCache`. A fresh CLI process
 //!   over an unchanged tree therefore re-uses derivations instead of
 //!   rebuilding them. `MCVIEW_EXTRACT_NO_CACHE=1` disables both disk
@@ -405,7 +405,11 @@ impl Index {
             duplicates: &d.duplicates,
         };
         if let Ok(text) = serde_json::to_string(&blob) {
-            self.disk.put(&self.derived_key(&d.hash), &text);
+            // The new blob supersedes any older derived blob in the pack
+            // (same facts, new hash; or an older index version): keep only
+            // it, so the pack stays bounded.
+            self.disk
+                .put_unique_by_prefix("index-v", &self.derived_key(&d.hash), &text);
         }
     }
 

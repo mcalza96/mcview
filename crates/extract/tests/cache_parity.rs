@@ -96,10 +96,13 @@ fn serial_cached_and_warm_outputs_are_byte_identical() {
     assert_eq!(fa["symbols"][0]["module"], "a::m::inner");
     assert_eq!(fb["symbols"][0]["module"], "b::m::inner");
 
-    let cache_entries = std::fs::read_dir(root.join(".mcview/cache"))
+    let mut names: Vec<String> = std::fs::read_dir(root.join(".mcview/cache"))
         .expect("cache dir exists after the cold run")
-        .count();
-    assert_eq!(cache_entries, 3, "one entry per file");
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["pack.json.gz"], "one packed file, no per-file entries");
 
     let _ = std::fs::remove_dir_all(&root);
 }

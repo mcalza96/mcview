@@ -1,0 +1,409 @@
+//! `mcview --init` en Rust (T-RUST-07D): gemelo de `extraction/bootstrap.py`
+//! congelado como oráculo para Python/TypeScript, más la lógica corregida del
+//! 04I para Rust (tomada de su rama/reporte como especificación, sin pasar por
+//! `bootstrap.py`). Propone lenguaje y raíces; no gobierna nada.
+//!
+//! Determinismo: el recorrido usa el orden de `read_dir` (el mismo orden de
+//! `os.scandir` que ve el oráculo Python sobre el mismo árbol), nunca ordena
+//! la caminata. Los conteos con empates conservan el orden de primera
+//! aparición, como `Counter.most_common`.
+
+mod common;
+mod js;
+mod python;
+mod render;
+mod rust;
+
+use std::path::{Path, PathBuf};
+use self::common::{Findings, has_real_root, under_src_root, walk, TEST_DIRS, AUX_DIRS, SRC_DIRS};
+use self::python::{detect_py};
+use self::js::{detect_ts};
+use self::rust::{detect_rs, rust_root_counts};
+use self::render::{render, findings_json};
+
+// ------------------------------------------------------------------ detect
+
+pub fn detect(root: &Path) -> Findings {
+    let walked = walk(root);
+    let mut py: Vec<String> = Vec::new();
+    let mut ts: Vec<String> = Vec::new();
+    let mut rs: Vec<String> = Vec::new();
+    let mut has_cargo = root.join("Cargo.toml").is_file();
+    for d in &walked {
+        for f in &d.files {
+            let rel = if d.rel == "." {
+                f.clone()
+            } else {
+                format!("{}/{}", d.rel, f)
+            };
+            if f.ends_with(".py") {
+                py.push(rel);
+            } else if f.ends_with(".ts") || f.ends_with(".tsx") {
+                ts.push(rel);
+            } else if f.ends_with(".rs") {
+                rs.push(rel);
+            } else if f == "Cargo.toml" {
+                has_cargo = true;
+            }
+        }
+    }
+
+    let mut out = Findings {
+        language: if ts.len() > py.len() {
+            "typescript".to_string()
+        } else {
+            "python".to_string()
+        },
+        n_py: py.len(),
+        n_ts: ts.len(),
+        n_rs: rs.len(),
+        src_root: ".".to_string(),
+        ..Findings::default()
+    };
+
+    // -- dónde vive el código fuente: solo si `src/` es un contenedor real.
+    let files: &[String] = if !py.is_empty() { &py } else { &ts };
+    for cand in SRC_DIRS {
+        let d = root.join(cand);
+        if !d.is_dir() {
+            continue;
+        }
+        let pref = format!("{cand}/");
+        let inside = files.iter().filter(|f| f.starts_with(&pref)).count();
+        if (inside as f64) >= (files.len() as f64 * 0.5).max(3.0) {
+            out.src_root = cand.to_string();
+            out.notes.push(format!(
+                "`{cand}/` holds {inside} of {} source files",
+                files.len()
+            ));
+            break;
+        }
+    }
+
+    // -- los directorios que existen (relativos a la raíz del config).
+    for d in &walked {
+        let rel = classify_rel(&d.rel, &out.src_root);
+        if d.name.starts_with("scratch") && !out.scratch_dirs.contains(&rel) {
+            out.scratch_dirs.push(rel);
+        } else if TEST_DIRS.contains(&d.name.as_str()) && !out.test_dirs.contains(&rel) {
+            out.test_dirs.push(rel);
+        } else if AUX_DIRS.contains(&d.name.as_str())
+            && !(d.name == "scripts" && under_src_root(&d.rel, &out.src_root))
+            && !out.aux_dirs.contains(&rel)
+        {
+            out.aux_dirs.push(rel);
+        }
+    }
+
+    // Un workspace Rust se declara solo: `Cargo.toml` en el árbol + más `.rs`
+    // que `.py` y que `.ts` (lógica 04I).
+    if has_cargo && !rs.is_empty() && rs.len() > py.len() && rs.len() > ts.len() {
+        out.language = "rust".to_string();
+    }
+
+    // Código generado (T-RUST-18K): se informa, no se excluye. El índice
+    // los conserva (área `generated`); `--status` y duplicados los apartan
+    // al presentar.
+    {
+        let mut fuentes: Vec<String> = Vec::new();
+        fuentes.extend(py.iter().cloned());
+        fuentes.extend(ts.iter().cloned());
+        fuentes.extend(rs.iter().cloned());
+        let mut gen: Vec<String> = mcview_facts::generated::scan(root, &fuentes)
+            .into_iter()
+            .collect();
+        gen.sort();
+        out.generated = gen;
+    }
+
+    if out.language == "rust" {
+        detect_rs(root, &walked, &mut out);
+        return out;
+    }
+    if out.language == "typescript" {
+        detect_ts(root, &walked, &mut out);
+        return out;
+    }
+    detect_py(root, &py, &mut out);
+    out
+}
+
+fn classify_rel(dir_rel: &str, src_root: &str) -> String {
+    if src_root == "." {
+        return dir_rel.to_string();
+    }
+    if dir_rel == src_root {
+        return ".".to_string();
+    }
+    if let Some(rest) = dir_rel.strip_prefix(&format!("{src_root}/")) {
+        return rest.to_string();
+    }
+    // Fuera de la base: el oráculo recomputa contra la raíz del proyecto.
+    dir_rel.to_string()
+}
+
+// -------------------------------------------------------------- detect: py
+
+// --------------------------------------------------------------------- CLI
+pub fn run(json: bool, force: bool) -> i32 {
+    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let findings = detect(&root);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&findings_json(&findings)).unwrap()
+        );
+        return 0;
+    }
+    let target = root.join("mcview.toml");
+    if target.exists() && !force {
+        eprintln!(
+            "  {} already exists. Read it before replacing it — it may carry roots that were added because of a real false positive. Use --force to overwrite, or --json to see what it would derive.",
+            target.display()
+        );
+        return 1;
+    }
+    if let Err(e) = std::fs::write(&target, render(&root, &findings)) {
+        eprintln!("{e}");
+        return 1;
+    }
+    println!("\n  wrote {}", target.display());
+    if findings.language == "rust" {
+        let rc = rust_root_counts(&findings);
+        println!(
+            "  rust · {} .rs files · {} crate(s) · {} bin(s) · {} published lib(s) · {} tests/ dir(s) · {} examples/benches dir(s)",
+            findings.n_rs, rc.crates, rc.bins, rc.libs, rc.tests, rc.extra_dirs
+        );
+        println!(
+            "  declared roots: {} product · {} test",
+            rc.product, rc.test
+        );
+    } else {
+        let n_dec = findings.decorators.len();
+        let n_ent = findings.entrypoints.len();
+        println!(
+            "  {} · {} .py · {} .ts/.tsx",
+            findings.language, findings.n_py, findings.n_ts
+        );
+        let n_conv = findings
+            .convention_roots
+            .as_ref()
+            .map(|v| v.len())
+            .unwrap_or(0);
+        println!(
+            "  {} registration decorator(s) · {} route method(s) · {} entrypoint(s){}",
+            n_dec,
+            findings.route_methods.len(),
+            n_ent,
+            if n_conv > 0 {
+                format!(" · {n_conv} loaded by framework CONVENTION")
+            } else {
+                String::new()
+            }
+        );
+    }
+    if !has_real_root(&findings) {
+        println!("\n  ⚠ nothing real was found: it fell back to whole directories, which is");
+        println!("    the expensive mistake. Open the file — it says what to do instead.");
+    } else {
+        println!("\n  Every root says where it came from. Read it before believing a number:");
+        println!("    mcview --map          does the mass look like your system?");
+        println!("    mcview --orient <X>   ask it something whose answer you already know");
+    }
+    // T-RUST-18K: el generado solo se informa (área `generated`, M-417).
+    if findings.generated.is_empty() {
+        println!("  generated: none detected");
+    } else {
+        let muestra: Vec<&str> = findings
+            .generated
+            .iter()
+            .take(12)
+            .map(|s| s.as_str())
+            .collect();
+        let resto = findings.generated.len().saturating_sub(muestra.len());
+        let cola = if resto > 0 {
+            format!(" … and {resto} more")
+        } else {
+            String::new()
+        };
+        println!(
+            "  generated: {} file(s) ({}{}) — informative only, still indexed",
+            findings.generated.len(),
+            muestra.join(", "),
+            cola
+        );
+    }
+    println!();
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::common::*;
+    use super::python::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn main_block_names_the_call_not_the_file() {
+        // T-RUST-18I: `sys.exit(main())`, `asyncio.run(main())` y la llamada
+        // directa cuentan como UNA sola llamada a lo definido en el archivo.
+        let defs: BTreeSet<String> = ["main", "ayuda"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == '__main__':\n    sys.exit(main())\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        // `raise SystemExit(main())` (agent-relay) también es una sola.
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        // Una línea: `if __name__ == "__main__": main()`.
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\n\nif __name__ == \"__main__\": main()\n",
+                &defs
+            ),
+            Some("main".to_string())
+        );
+        // Dos llamadas locales: ambiguo, archivo entero.
+        assert_eq!(
+            main_block_func(
+                "def main():\n    pass\ndef ayuda():\n    pass\n\nif __name__ == \"__main__\":\n    ayuda()\n    main()\n",
+                &defs
+            ),
+            None
+        );
+        // Llamada a lo importado (no definido aquí): archivo entero.
+        let defs_otro: BTreeSet<String> = ["otro"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            main_block_func(
+                "from hand import arranca\n\nif __name__ == \"__main__\":\n    arranca()\n",
+                &defs_otro
+            ),
+            None
+        );
+        // Sin bloque: nada.
+        assert_eq!(main_block_func("def main():\n    pass\n", &defs), None);
+    }
+
+    #[test]
+    fn server_starter_names_the_enclosing_func() {
+        // T-RUST-18I: la marca dentro de `serve()` califica `serve`.
+        assert_eq!(
+            server_starter_func("def serve():\n    httpd.serve_forever()\n"),
+            Some("serve".to_string())
+        );
+        assert_eq!(
+            server_starter_func(
+                "import x\n\ndef cmd():\n    x.uvicorn.run(app)\n\ndef otro():\n    pass\n"
+            ),
+            Some("cmd".to_string())
+        );
+        // Marca a nivel de módulo: el archivo entero corre al importarse.
+        assert_eq!(server_starter_func("import x\nuvicorn.run(app)\n"), None);
+        // Marca dentro del `__main__` sin `def` que la contenga: nada.
+        assert_eq!(
+            server_starter_func(
+                "def f():\n    pass\n\nif __name__ == \"__main__\":\n    uvicorn.run(app)\n"
+            ),
+            None
+        );
+        // Sin marca: nada.
+        assert_eq!(server_starter_func("def f():\n    pass\n"), None);
+    }
+
+    #[test]
+    fn script_entries_keep_module_and_func() {
+        // T-RUST-18I: `[project.scripts]` declara módulo Y función.
+        let src = "[project]\nname = \"x\"\n\n[project.scripts]\nrun = \"c:main\"\nfoo = \"app.main:main\"\n";
+        assert_eq!(
+            pyproject_script_entries(src),
+            vec![
+                ("c".to_string(), Some("main".to_string())),
+                ("app.main".to_string(), Some("main".to_string())),
+            ]
+        );
+        // Sin sección: nada; sin `:`: se ignora como antes.
+        assert!(pyproject_script_entries("[project]\nname = \"x\"\n").is_empty());
+        assert!(pyproject_script_entries("[project.scripts]\nrun = \"c\"\n").is_empty());
+    }
+
+    #[test]
+    fn decorator_names_follow_the_oracle_rules() {
+        // `a` → a, `a.b` → a.b, `a.b.c` → c; subíndice/llamada de llamada → nada.
+        let src = "\
+@register
+def a(): pass
+
+@pkg.register(1, 2)
+def b(): pass
+
+@x.y.z
+def c(): pass
+
+@handlers[0]
+def d(): pass
+
+@dataclass
+class E: pass
+
+class F:
+    @register
+    def m(self): pass
+
+@register
+def g(): pass
+
+TPL = '''
+@router.get(\"/x\")
+def inside_string(): pass
+'''
+";
+        let names = scan_module_level_decorators(src);
+        assert_eq!(names, vec!["register", "pkg.register", "z", "register"]);
+    }
+
+    #[test]
+    fn glob_matches_workspace_patterns() {
+        assert!(seg_match(
+            &"*".chars().collect::<Vec<_>>(),
+            &"alfa".chars().collect::<Vec<_>>()
+        ));
+        assert!(seg_match(
+            &"crate-?".chars().collect::<Vec<_>>(),
+            &"crate-1".chars().collect::<Vec<_>>()
+        ));
+        assert!(!seg_match(
+            &"crate-?".chars().collect::<Vec<_>>(),
+            &"crate-12".chars().collect::<Vec<_>>()
+        ));
+        assert!(seg_match(
+            &"[a-c]x".chars().collect::<Vec<_>>(),
+            &"bx".chars().collect::<Vec<_>>()
+        ));
+        assert!(!seg_match(
+            &"[!a-c]x".chars().collect::<Vec<_>>(),
+            &"bx".chars().collect::<Vec<_>>()
+        ));
+    }
+}

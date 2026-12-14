@@ -1,0 +1,464 @@
+use super::Ctx;
+use super::cmd_common::{ORDEN, config_dir_abs, print_orient_error};
+use std::collections::BTreeSet;
+
+/// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
+/// composición (`orient`) vive en `mcview-views`; aquí solo el formato.
+fn print_orient(r: &mcview_views::orient::OrientBrief) {
+    println!("\n  ORIENTATION — {}   ({})", r.target, r.kind);
+    if let Some(seam) = &r.seam {
+        if !seam.is_empty() {
+            println!("  not a symbol: a RESOURCE. Who touches it:");
+            for c in seam {
+                println!("    {}/{}  ×{}", c.side, c.kind, c.where_.len());
+                for d in c.where_.iter().take(6) {
+                    println!("        {d}");
+                }
+                if c.where_.len() > 6 {
+                    println!("        … and {} more", c.where_.len() - 6);
+                }
+            }
+        }
+    }
+    println!(
+        "  {} files · {} symbols · {:.2}% of the project's mass\n",
+        r.files.len(),
+        r.symbols,
+        r.mass_pct
+    );
+    let mut note = String::new();
+    if r.cohesion < mcview_views::orient::COHESION_MINIMA {
+        note = if r.transversal_declarado {
+            "  ← crosscutting, already declared as such".to_owned()
+        } else {
+            "  ← below 0.15: not a unit, this is crosscutting infrastructure".to_owned()
+        };
+    }
+    println!("  cohesion {:.2}{note}", r.cohesion);
+    println!("  (complete graph; --hierarchy measures it without hubs — not interchangeable)\n");
+    println!("  ── TEMPERATURE ────────────────────────────────────────────");
+    let mut temp: Vec<(&str, usize)> = Vec::new();
+    for k in ORDEN {
+        if let Some(n) = r.temperatura.get(k) {
+            temp.push((k, *n));
+        }
+    }
+    // Estable sobre ORDEN, igual que Python sobre el orden de `levels`.
+    temp.sort_by(|a, b| b.1.cmp(&a.1));
+    for (status, n) in temp {
+        if n > 0 {
+            println!("    {status:22} {n:4}");
+        }
+    }
+    println!(
+        "    {:22} {:4}   referenced, but the system does not go through them",
+        "cold (mass ~0)",
+        r.frios
+    );
+    if !r.calientes.is_empty() {
+        println!("\n  ── WHERE IT GOES, INSIDE ──────────────────────────────────");
+        for c in &r.calientes {
+            println!("    {:6.2}%  {:32} {}", c.mass_pct, c.symbol, c.loc);
+        }
+    }
+    for (etq, key) in [("WHO USES IT", &r.incoming), ("WHAT IT DEPENDS ON", &r.outgoing)] {
+        if key.is_empty() {
+            continue;
+        }
+        let (total, ambiguous) = if etq == "WHO USES IT" {
+            (r.incoming_total, r.incoming_ambiguous)
+        } else {
+            (r.outgoing_total, r.outgoing_ambiguous)
+        };
+        println!("\n  ── {etq} ── ordered by the mass of the other side ({} of {total}) ──", key.len());
+        for f in key {
+            println!("    {:6.2}%  {:52} {:6.1} refs", f.mass_pct, f.file, f.refs);
+        }
+        if ambiguous > 0 {
+            println!(
+                "    (+{ambiguous} files linked ONLY by an ambiguous name — weak evidence, not listed)"
+            );
+        }
+    }
+    if !r.duplicates.is_empty() {
+        println!("\n  ── ALREADY EXISTS ─────────────────────────────────────────");
+        for d in &r.duplicates {
+            // T-RUST-18K: las filas generadas van al final (las ordena la
+            // vista) y se marcan `generado`, sin esconderse.
+            let marca = if d.generado { "  [generado]" } else { "" };
+            println!(
+                "    {:9} ({:.2})  ×{}  {}{}",
+                d.kind,
+                d.jaccard,
+                d.where_.len(),
+                d.what,
+                marca
+            );
+            for w in &d.where_ {
+                println!("                          {w}");
+            }
+        }
+    }
+    if !r.homonyms.is_empty() {
+        println!("\n  ── HOMONYMS — same name in 2+ files, grouped by body ──");
+        for g in &r.homonyms {
+            let marca = if g.divergent { "DIVERGED " } else { "identical" };
+            println!(
+                "    {marca}  {}  ×{} copies · {} variant{} · {} files",
+                g.name,
+                g.copies(),
+                g.variants.len(),
+                if g.variants.len() == 1 { "" } else { "s" },
+                g.files.len(),
+            );
+            for (i, v) in g.variants.iter().enumerate() {
+                if g.variants.len() > 1 {
+                    println!("      variant {}:", i + 1);
+                }
+                for s in &v.symbols {
+                    println!("        {}", s.loc());
+                }
+            }
+        }
+    }
+    println!();
+}
+
+/// Servicios adjuntos al flow (`mcview.py`): (por servicio, compartidos,
+/// files_total) — solo cuando hay `[services]` declarado con alcance.
+type FlowServices = mcview_index::FlowServices;
+
+/// `views/flow.py:print_rows` en el CLI (presentación, T-RUST-07B). La
+/// composición (`flow::trace`) vive en `mcview-views`; aquí solo el formato.
+fn print_flow_rows(
+    outcome: &mcview_views::flow::FlowOutcome,
+    target: &str,
+    usan: &[mcview_views::flow::NeighborModule],
+    depende: &[mcview_views::flow::NeighborModule],
+    serv: Option<&FlowServices>,
+) {
+    use mcview_views::flow::FlowOutcome;
+    let r = match outcome {
+        FlowOutcome::Error(e) => {
+            println!("\n  ── FLOW ── {e}");
+            println!();
+            return;
+        }
+        FlowOutcome::Traced(r) => r,
+    };
+    if let Some((list, compartidos, files_total)) = serv {
+        if !list.is_empty() {
+            let tot = if *files_total > 0 {
+                *files_total
+            } else {
+                list.iter().map(|(_, n)| *n).max().unwrap_or(0)
+            };
+            println!("\n  ── WHICH PROCESSES IT RUNS IN ── of the target's {tot} files ──");
+            let mut rows: Vec<&(String, usize)> = list.iter().collect();
+            rows.sort_by(|a, b| b.1.cmp(&a.1));
+            for (s, n) in rows {
+                println!("    {s:12} {n:4}/{tot}");
+            }
+            if list.len() > 1 {
+                println!(
+                    "    ⚠ {compartidos}/{tot} run in MORE THAN ONE: touching them \
+                     forces restarting every process that reaches them"
+                );
+            }
+        }
+    }
+    if !usan.is_empty() || !depende.is_empty() {
+        println!("\n  ── ON THE MAP ── lines of work around it (no tests, no scripts) ──");
+        for m in usan.iter().take(5) {
+            println!("    {:28} ──{:6.0} refs──▶  ({target})", m.module, m.refs);
+        }
+        for m in depende.iter().take(5) {
+            println!(
+                "    {:28} ──{:6.0} refs──▶  {}",
+                format!("({target})"),
+                m.refs,
+                m.module
+            );
+        }
+    }
+    println!(
+        "\n  ── HOW YOU GET IN ── {} declared entries of {} symbols on the boundary \
+         · {} roots ──",
+        r.puertas_declaradas, r.gates_total, r.raices_que_llegan
+    );
+    for p in &r.gates {
+        let mark = if p.declarada { "▶" } else { " " };
+        println!("   {mark} {:5.2}%  {:32} {}", p.mass_pct, p.name, p.loc);
+    }
+    println!("     ▶ = a declared entry point (tool, route, handler). The rest is boundary:");
+    println!("       they are called from outside, but that is not how you get in.");
+    if !r.steps.is_empty() {
+        println!("\n  ── WHERE IT GOES ── nodes ON the path ──");
+        for p in &r.steps {
+            println!("    {:5.0}%  {:34} {}", 100.0 * p.fraccion, p.name, p.loc);
+        }
+    }
+    if !r.guards.is_empty() {
+        println!("\n  ── WHAT IT CROSSES FIRST ── what the path CALLS without being on it ──");
+        for p in &r.guards {
+            println!("    {:5.0}%  {:34} {}", 100.0 * p.fraccion, p.name, p.loc);
+        }
+    }
+    if !r.ramifica.is_empty() {
+        println!("\n  ── WHERE IT DECIDES ── reading these first explains the subsystem ──");
+        for p in &r.ramifica {
+            println!("    {:3} outputs  {:32} {}", p.outputs, p.name, p.loc);
+        }
+    }
+    if !r.targets.is_empty() {
+        println!("\n  ── WHERE IT REACHES ── {} symbols reached ──", r.alcanzados);
+        for d in &r.targets {
+            let end = if d.terminales > 0 {
+                format!(" · {} end there", d.terminales)
+            } else {
+                String::new()
+            };
+            println!("    {:6.2}%  {:48} {:3} sym{end}", d.mass_pct, d.file, d.n);
+        }
+    }
+    if !r.camino_ejemplo.is_empty() {
+        println!("\n  ── ONE CONCRETE PATH ── the longest, to verify by reading ──");
+        println!("    {}", r.camino_ejemplo.join(" → "));
+    }
+    println!();
+}
+
+/// El dict `flow` de `mcview.py` como JSON: claves del trace, luego
+/// `usan`/`depende`/`target` y, si hay servicios, `services`/
+/// `compartidos`/`files_total` (en ese orden de inserción, como Python).
+/// `crossings` sale: solo existe con `--cross`, fuera de este recorte.
+fn flow_json(
+    outcome: &mcview_views::flow::FlowOutcome,
+    target: &str,
+    usan: &[mcview_views::flow::NeighborModule],
+    depende: &[mcview_views::flow::NeighborModule],
+    serv: Option<&FlowServices>,
+    crossings: Option<&mcview_views::seams::Crossings>,
+) -> serde_json::Value {
+    use mcview_views::flow::FlowOutcome;
+    let mut obj = serde_json::Map::new();
+    match outcome {
+        FlowOutcome::Error(e) => {
+            obj.insert("error".to_owned(), serde_json::json!(e));
+        }
+        FlowOutcome::Traced(r) => {
+            let v = serde_json::to_value(r.as_ref()).unwrap();
+            if let serde_json::Value::Object(m) = v {
+                for (k, val) in m {
+                    if k != "crossings" {
+                        obj.insert(k, val);
+                    }
+                }
+            }
+        }
+    }
+    obj.insert("usan".to_owned(), serde_json::to_value(usan).unwrap());
+    obj.insert("depende".to_owned(), serde_json::to_value(depende).unwrap());
+    obj.insert("target".to_owned(), serde_json::json!(target));
+    if let Some((list, compartidos, files_total)) = serv {
+        let mut services = serde_json::Map::new();
+        for (s, n) in list {
+            services.insert(s.clone(), serde_json::json!(n));
+        }
+        obj.insert("services".to_owned(), serde_json::Value::Object(services));
+        obj.insert("compartidos".to_owned(), serde_json::json!(compartidos));
+        obj.insert("files_total".to_owned(), serde_json::json!(files_total));
+    }
+    if let Some(cr) = crossings {
+        obj.insert(
+            "crossings".to_owned(),
+            serde_json::to_value(cr).unwrap_or(serde_json::Value::Null),
+        );
+    }
+    serde_json::Value::Object(obj)
+}
+
+/// Espejo de `views/seams.py:print_crossings`.
+fn print_crossings_rows(c: &mcview_views::seams::Crossings) {
+    if c.sale.is_empty() && c.entra.is_empty() {
+        return;
+    }
+    let top = 8usize;
+    println!("\n  ── CROSSES INTO ANOTHER PROJECT ── the path does not end at the repo edge ──");
+    for x in c.entra.iter().take(top) {
+        let lit: String = x.literal.chars().take(44).collect();
+        println!("    ◀ ENTRA  {:5} {lit}", x.kind);
+        println!(
+            "             {} {}  →  {}",
+            x.project,
+            x.src.first().cloned().unwrap_or_default(),
+            x.hacia.first().cloned().unwrap_or_default()
+        );
+    }
+    for x in c.sale.iter().take(top) {
+        let lit: String = x.literal.chars().take(44).collect();
+        println!("    ▶ SALE   {:5} {lit}", x.kind);
+        println!(
+            "             {}  →  {} {}",
+            x.src.first().cloned().unwrap_or_default(),
+            x.project,
+            x.hacia.first().cloned().unwrap_or_default()
+        );
+    }
+    let rest = (c.entra.len().saturating_sub(top)) + (c.sale.len().saturating_sub(top));
+    if rest > 0 {
+        println!("    … and {rest} more crossings");
+    }
+}
+
+pub(crate) fn run(ctx: &mut Ctx) {
+    let args = &ctx.args;
+    let Some(target) = &args.orient else { return };
+    let index = &mut ctx.index;
+    let cfg_path = ctx.cfg_path.clone();
+    match index.orient_with(target, !args.no_twins) {
+        Err(mcview_views::orient::OrientError::Resolve {
+            error,
+            modules,
+            coincidencias,
+        }) => {
+            if args.json {
+                let out = serde_json::json!({
+                    "error": error,
+                    "modules": modules,
+                    "coincidencias": coincidencias,
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            } else {
+                print_orient_error(&error, &modules, &coincidencias);
+            }
+            return;
+        }
+        Err(mcview_views::orient::OrientError::Message { error }) => {
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({"error": error})).unwrap()
+                );
+            } else {
+                println!("\n  {error}\n");
+            }
+            return;
+        }
+        Ok(brief) => {
+            // --flow: la ruta del target (T-RUST-05C) con vecinos por
+            // línea de trabajo y servicios, derivada por el índice;
+            // aquí solo se presenta.
+            let flow_data: Option<mcview_index::FlowData> = if args.flow {
+                Some(index.flow_for(&brief))
+            } else {
+                None
+            };
+            // --cross: las costuras del target hacia los otros
+            // proyectos del workspace (solo con --flow).
+            let crossings: Option<mcview_views::seams::Crossings> =
+                if args.cross && flow_data.is_some() {
+                    let files_set: BTreeSet<String> =
+                        brief.files.iter().cloned().collect();
+                    Some(index.crossings_for(
+                        &files_set,
+                        &config_dir_abs(&cfg_path),
+                    ))
+                } else {
+                    None
+                };
+            if args.html {
+                if let Some(fd) = &flow_data {
+                    let files_set: BTreeSet<String> =
+                        brief.files.iter().cloned().collect();
+                    let seq = mcview_views::flow::mermaid_sequence(
+                        &fd.outcome,
+                        &brief.target,
+                        9,
+                    );
+                    let map = mcview_views::flow::mermaid(
+                        &fd.outcome,
+                        &brief.target,
+                        &fd.usan,
+                        &fd.depende,
+                        &mcview_views::flow::internal_parts(&files_set, 5),
+                    );
+                    let comando = std::env::args().collect::<Vec<_>>().join(" ");
+                    let bf = mcview_views::page::BriefFlow {
+                        flow: &fd.outcome,
+                        usan: &fd.usan,
+                        depende: &fd.depende,
+                        crossings: crossings.as_ref(),
+                    };
+                    println!(
+                        "{}",
+                        mcview_views::page::render(&brief, Some(bf), &seq, &map, &comando)
+                    );
+                    return;
+                }
+            }
+            if let Some(kind) = &args.mermaid {
+                if let Some(fd) = &flow_data {
+                    let files_set: BTreeSet<String> =
+                        brief.files.iter().cloned().collect();
+                    if kind == "map" {
+                        println!(
+                            "{}",
+                            mcview_views::flow::mermaid(
+                                &fd.outcome,
+                                &brief.target,
+                                &fd.usan,
+                                &fd.depende,
+                                &mcview_views::flow::internal_parts(&files_set, 5),
+                            )
+                        );
+                    } else {
+                        println!(
+                            "{}",
+                            mcview_views::flow::mermaid_sequence(
+                                &fd.outcome,
+                                &brief.target,
+                                9,
+                            )
+                        );
+                    }
+                    return;
+                }
+            }
+            if args.json {
+                let mut v = serde_json::to_value(&brief).unwrap();
+                if let Some(fd) = &flow_data {
+                    if let serde_json::Value::Object(obj) = &mut v {
+                        obj.insert(
+                            "flow".to_owned(),
+                            flow_json(
+                                &fd.outcome,
+                                &brief.target,
+                                &fd.usan,
+                                &fd.depende,
+                                fd.services.as_ref(),
+                                crossings.as_ref(),
+                            ),
+                        );
+                    }
+                }
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            } else {
+                print_orient(&brief);
+                if let Some(fd) = &flow_data {
+                    print_flow_rows(
+                        &fd.outcome,
+                        &brief.target,
+                        &fd.usan,
+                        &fd.depende,
+                        fd.services.as_ref(),
+                    );
+                    if let Some(cr) = &crossings {
+                        print_crossings_rows(cr);
+                    }
+                }
+            }
+            return;
+        }
+    }
+}

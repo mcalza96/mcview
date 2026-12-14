@@ -159,6 +159,62 @@ pub struct StringLit {
     pub value: String,
 }
 
+/// Un paso de espera dentro de una función TS/TSX (T-RUST-19H, parte 1
+/// de 3 de la vista `--latency`): un `await` del cuerpo en orden de
+/// aparición, con la llamada esperada y las variables que define y usa,
+/// para que la vista sepa si la espera N depende de la N-1. `Promise.all`
+/// / `Promise.allSettled` es un solo paso con sus hijas en `parallel`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AwaitStep {
+    /// Línea del `await` (o de la llamada `Promise.all`).
+    pub line: u32,
+    /// Texto de la función llamada (`fetch`, `api.get`, `Promise.all`);
+    /// `""` cuando lo esperado no es una llamada (`await x`).
+    #[serde(default)]
+    pub callee: String,
+    /// Variables que define (`const x = await …`, `const [a, b] = …`).
+    #[serde(default)]
+    pub defines: Vec<String>,
+    /// Identificadores leídos en sus argumentos, en orden de aparición.
+    #[serde(default)]
+    pub uses: Vec<String>,
+    /// `true` cuando `uses` toca lo definido por un paso anterior de la
+    /// misma función (dependencia, aunque no sea la N-1 inmediata).
+    #[serde(default)]
+    pub depends: bool,
+    /// `true` dentro de un `if` (condicional).
+    #[serde(default)]
+    pub conditional: bool,
+    /// `true` dentro de un `for` / `for-in` / `while` / `do` (bucle).
+    #[serde(default)]
+    pub in_loop: bool,
+    /// Hijas cuando el paso es `Promise.all` / `Promise.allSettled`: el
+    /// callee de cada elemento del arreglo (`[]` si el argumento no es
+    /// un arreglo literal). Vacío en los demás pasos.
+    #[serde(default)]
+    pub parallel: Vec<String>,
+}
+
+/// Las esperas de una función/componente TS/TSX (T-RUST-19H): pasos en
+/// orden de aparición. Solo funciones con al menos un `await` aparecen;
+/// sin esperas no hay fila (los dorados sin la clave leen como antes).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FunctionWaits {
+    pub line: u32,
+    pub name: String,
+    pub steps: Vec<AwaitStep>,
+}
+
+/// Un límite de carga JSX (T-RUST-19H): un elemento `<Suspense>` con su
+/// línea y los componentes que envuelve (descendientes directos o no,
+/// por nombre de etiqueta, sin duplicados; incluye un `<Suspense>`
+/// anidado como hijo más, su contenido vive en su propia fila).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SuspenseBoundary {
+    pub line: u32,
+    pub children: Vec<String>,
+}
+
 /// Everything derivable from ONE file's text — and nothing else.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FileFacts {
@@ -228,6 +284,21 @@ pub struct FileFacts {
     /// los dorados sin la clave lean como antes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub impl_methods: Vec<ImplMethod>,
+    /// Esperas por función/componente TS/TSX (T-RUST-19H): pasos de
+    /// `await` en orden de aparición, solo funciones con al menos uno.
+    /// Vacío en las demás filas; se omite cuando está vacío para que los
+    /// dorados y los cachés viejos lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<FunctionWaits>,
+    /// Límites de carga JSX del archivo (T-RUST-19H): un `<Suspense>`
+    /// por fila. Vacío sin ellos; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suspense: Vec<SuspenseBoundary>,
+    /// Directiva del archivo (T-RUST-19H): `"use client"` o `"use server"`
+    /// cuando el prólogo la trae, `""` si no (ausente, no inventada). Se
+    /// omite cuando está vacía para que los dorados lean como antes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub directive: String,
 }
 
 #[cfg(test)]

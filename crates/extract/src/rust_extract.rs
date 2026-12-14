@@ -2866,6 +2866,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods,
+        // T-RUST-19H: solo la fila TypeScript registra esperas, Suspense
+        // y directiva.
+        waits: Vec::new(),
+        suspense: Vec::new(),
+        directive: String::new(),
     })
 }
 

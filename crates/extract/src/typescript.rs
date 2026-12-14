@@ -26,8 +26,8 @@
 //! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
 use mcview_facts::{
-    DecoratorEntry, FileFacts, ImportBinding, LocaleScope, Reexport, RefSite, SkeletonEntry,
-    SymbolFact,
+    AwaitStep, DecoratorEntry, FileFacts, FunctionWaits, ImportBinding, LocaleScope, Reexport,
+    RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -943,6 +943,365 @@ fn ts_skeleton(node: Node) -> Option<String> {
     )
 }
 
+/// T-RUST-19H (parte 1 de 3 de la vista `--latency`): esperas por
+/// función, límites `<Suspense>` y directiva del archivo. Solo estructura,
+/// sin ejecutar nada: cada `await` del cuerpo con su línea, la llamada
+/// esperada (el texto de la función, como hoy se resuelve), las variables
+/// que define (`const x = await …`) y las que lee en sus argumentos.
+/// `Promise.all` / `Promise.allSettled` es un solo paso con sus hijas.
+///
+/// Límites conocidos: métodos de clase y flechas sin declarador no son
+/// símbolos (precedente de `skeletons`, que filtra `kind == "function"`),
+/// así que sus esperas no salen; un `await` no-llamada (`await x`) lleva
+/// `callee` vacío y lee todo su operando; ligaduras dentro de patrones
+/// anidados en los argumentos cuentan como uso (solo se excluye la
+/// posición directa de ligado).
+fn desnuda_parens(mut n: Node) -> Node {
+    loop {
+        if n.kind() != "parenthesized_expression" {
+            return n;
+        }
+        match n.named_child(0) {
+            Some(h) => n = h,
+            None => return n,
+        }
+    }
+}
+
+/// T-RUST-19H: operando del `await` sin paréntesis (`await (f())` → `f()`).
+fn operando_await(n: Node) -> Option<Node> {
+    if n.kind() != "await_expression" {
+        return None;
+    }
+    n.named_child(0).map(desnuda_parens)
+}
+
+/// T-RUST-19H: callee como hoy se resuelve — el texto de la función
+/// llamada (`fetch`, `api.get`, `Promise.all`); `None` si lo esperado no
+/// es una llamada.
+fn callee_de(n: Node, src: &str) -> Option<String> {
+    if n.kind() != "call_expression" {
+        return None;
+    }
+    n.child_by_field_name("function")
+        .map(|f| text(f, src).to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// T-RUST-19H: ¿llamada de agrupación en paralelo?
+fn es_paralelo(callee: &str) -> bool {
+    matches!(callee, "Promise.all" | "Promise.allSettled")
+}
+
+/// T-RUST-19H: hijas del paso paralelo — el callee de cada elemento del
+/// arreglo literal (el texto del elemento si no es llamada); `[]` cuando
+/// el argumento no es un arreglo literal (`Promise.all(xs)`).
+fn hijas_paralelo(llamada: Node, src: &str) -> Vec<String> {
+    let Some(args) = llamada.child_by_field_name("arguments") else {
+        return Vec::new();
+    };
+    let mut paseo = args.walk();
+    let elems: Vec<Node> = args.named_children(&mut paseo).collect();
+    if elems.len() != 1 {
+        return Vec::new();
+    }
+    let cuerpo = desnuda_parens(elems[0]);
+    if cuerpo.kind() != "array" {
+        return Vec::new();
+    }
+    let mut paseo2 = cuerpo.walk();
+    cuerpo
+        .named_children(&mut paseo2)
+        .map(|e| {
+            let e = desnuda_parens(e);
+            callee_de(e, src).unwrap_or_else(|| text(e, src).to_owned())
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// T-RUST-19H: `true` cuando el identificador está en posición de ligado
+/// directa (nombre declarado, `name` de un declarador, patrón de un
+/// parámetro): declara, no lee.
+fn es_ligado(n: Node) -> bool {
+    let Some(p) = n.parent() else {
+        return false;
+    };
+    if declares_kind(p.kind()).is_some() {
+        return true;
+    }
+    if p.kind() == "variable_declarator" {
+        return p.child_by_field_name("name").is_some_and(|nm| nm == n);
+    }
+    if p.kind() == "required_parameter" || p.kind() == "optional_parameter" {
+        return p.child_by_field_name("pattern").is_some_and(|pat| pat == n);
+    }
+    false
+}
+
+/// T-RUST-19H: identificadores leídos bajo `raiz` (orden de walk, sin
+/// duplicados): `identifier` no ligados más los
+/// `shorthand_property_identifier` (siempre lectura).
+fn usos_de(raiz: Node, src: &str) -> Vec<String> {
+    let mut vistos = BTreeSet::new();
+    let mut out = Vec::new();
+    for n in walk(raiz) {
+        let lee = n.kind() == "shorthand_property_identifier"
+            || (n.kind() == "identifier" && !es_ligado(n));
+        if lee {
+            let t = text(n, src).to_owned();
+            if !t.is_empty() && vistos.insert(t.clone()) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19H: variables que el `await` define — el patrón del
+/// `variable_declarator` cuyo valor lo contiene (`const x = await …`,
+/// `const [a, b] = await Promise.all(…)`); `[]` sin declarador
+/// (`x = await …`, `return await …`).
+fn defines_de(await_n: Node, src: &str) -> Vec<String> {
+    let mut cur = await_n;
+    while let Some(p) = cur.parent() {
+        if p.kind() == "variable_declarator" {
+            let dentro_valor = p.child_by_field_name("value").is_some_and(|v| {
+                v.start_byte() <= await_n.start_byte() && await_n.end_byte() <= v.end_byte()
+            });
+            if !dentro_valor {
+                return Vec::new();
+            }
+            return p
+                .child_by_field_name("name")
+                .map(|nm| names_of_pattern(nm, src).into_iter().collect())
+                .unwrap_or_default();
+        }
+        if opens_other_scope(p.kind())
+            || p.kind() == "program"
+            || p.kind() == "statement_block"
+            || p.kind().ends_with("_statement")
+        {
+            return Vec::new();
+        }
+        cur = p;
+    }
+    Vec::new()
+}
+
+/// T-RUST-19H: `(condicional, en_bucle)` — si algún ancestro entre el
+/// `await` y el cuerpo (sin incluirlo) es `if_statement` / bucle
+/// (`for`, `for-in`, `while`, `do`).
+fn marcas_control(await_n: Node, cuerpo: Node) -> (bool, bool) {
+    let mut cond = false;
+    let mut bucle = false;
+    let mut cur = await_n;
+    while let Some(p) = cur.parent() {
+        if p == cuerpo {
+            break;
+        }
+        match p.kind() {
+            "if_statement" => cond = true,
+            "for_statement" | "for_in_statement" | "while_statement" | "do_statement" => {
+                bucle = true;
+            }
+            _ => {}
+        }
+        cur = p;
+    }
+    (cond, bucle)
+}
+
+/// T-RUST-19H: pasos de `await` del cuerpo, en orden de aparición, sin
+/// entrar a funciones anidadas (sus esperas son de su propio símbolo o
+/// de ninguno). El `await` anidado en el operando de otro
+/// (`await f(await g())`) sí es del mismo cuerpo: el orden por posición
+/// lo deja donde aparece.
+fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
+    let mut espera: Vec<Node> = Vec::new();
+    let mut pila: Vec<Node> = children_of(cuerpo).into_iter().rev().collect();
+    while let Some(n) = pila.pop() {
+        if n.kind() == "await_expression" {
+            espera.push(n);
+        }
+        // Las funciones anidadas abren ámbito propio: no se desciende.
+        // El `await` no abre, así que su operando sí se recorre.
+        if opens_other_scope(n.kind()) {
+            continue;
+        }
+        pila.extend(children_of(n).into_iter().rev());
+    }
+    espera.sort_by_key(|n| (n.start_position().row, n.start_position().column));
+    let mut pasos: Vec<AwaitStep> = espera
+        .iter()
+        .map(|&a| {
+            let linea = (a.start_position().row + 1) as u32;
+            let operando = operando_await(a);
+            let llamada = operando.filter(|o| o.kind() == "call_expression");
+            let (callee, usos, hijas) = match llamada {
+                Some(l) => {
+                    let nombre = callee_de(l, src).unwrap_or_default();
+                    let leidos = l
+                        .child_by_field_name("arguments")
+                        .map(|args| usos_de(args, src))
+                        .unwrap_or_default();
+                    let hijas = if es_paralelo(&nombre) {
+                        hijas_paralelo(l, src)
+                    } else {
+                        Vec::new()
+                    };
+                    (nombre, leidos, hijas)
+                }
+                None => (
+                    String::new(),
+                    operando.map(|o| usos_de(o, src)).unwrap_or_default(),
+                    Vec::new(),
+                ),
+            };
+            let (condicional, en_bucle) = marcas_control(a, cuerpo);
+            AwaitStep {
+                line: linea,
+                callee,
+                defines: defines_de(a, src),
+                uses: usos,
+                depends: false, // se marca abajo, con los previos a la vista
+                conditional: condicional,
+                in_loop: en_bucle,
+                parallel: hijas,
+            }
+        })
+        .collect();
+    // `depends`: el paso N depende cuando lee lo definido por un previo.
+    let mut definidas: BTreeSet<String> = BTreeSet::new();
+    for p in &mut pasos {
+        p.depends = p.uses.iter().any(|u| definidas.contains(u));
+        definidas.extend(p.defines.iter().cloned());
+    }
+    pasos
+}
+
+/// T-RUST-19H: esperas por función (`kind == "function"` con al menos un
+/// `await`), ordenadas por `(línea, nombre)` como `locales`.
+fn esperas_por_funcion(
+    symbols: &[SymbolFact],
+    por_nodo: &BTreeMap<(u32, String), Node>,
+    src: &str,
+) -> Vec<FunctionWaits> {
+    let mut out: Vec<FunctionWaits> = Vec::new();
+    for s in symbols {
+        if s.kind != "function" {
+            continue;
+        }
+        let pasos = por_nodo
+            .get(&(s.line, s.name.clone()))
+            .and_then(|&n| ts_body(n))
+            .map(|c| pasos_await(c, src))
+            .unwrap_or_default();
+        if !pasos.is_empty() {
+            out.push(FunctionWaits {
+                line: s.line,
+                name: s.name.clone(),
+                steps: pasos,
+            });
+        }
+    }
+    out.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    out
+}
+
+/// T-RUST-19H: último segmento del nombre (`React.Suspense` → `Suspense`).
+fn ultimo_segmento(nombre: &str) -> &str {
+    nombre.rsplit('.').next().unwrap_or(nombre)
+}
+
+/// T-RUST-19H: ¿nombra un componente (etiqueta capitalizada)? Las
+/// minúsculas (`div`) son intrínsecos, no componentes.
+fn es_componente(etiqueta: &str) -> bool {
+    ultimo_segmento(etiqueta)
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase())
+}
+
+/// T-RUST-19H: límites `<Suspense>` en orden de walk, con los componentes
+/// que envuelven (descendientes, sin duplicados; un `<Suspense>` anidado
+/// sale como hijo más y su contenido vive en su propia fila). Recibe los
+/// candidatos ya recogidos en el walk principal: solo los bordes reales
+/// caminan su subárbol.
+fn limites_suspense(candidatos: &[Node], src: &str) -> Vec<SuspenseBoundary> {
+    let mut out: Vec<SuspenseBoundary> = Vec::new();
+    for &n in candidatos {
+        let (apertura, auto) = match n.kind() {
+            "jsx_element" => match children_of(n)
+                .into_iter()
+                .find(|h| h.kind() == "jsx_opening_element")
+            {
+                Some(a) => (a, false),
+                None => continue,
+            },
+            "jsx_self_closing_element" => (n, true),
+            _ => continue,
+        };
+        let es_borde = apertura
+            .child_by_field_name("name")
+            .is_some_and(|nm| ultimo_segmento(text(nm, src)) == "Suspense");
+        if !es_borde {
+            continue;
+        }
+        let mut hijos: Vec<String> = Vec::new();
+        if !auto {
+            for d in walk(n) {
+                if d == n || d == apertura {
+                    continue;
+                }
+                if d.kind() == "jsx_opening_element" || d.kind() == "jsx_self_closing_element" {
+                    if let Some(nm) = d.child_by_field_name("name") {
+                        let t = text(nm, src).to_owned();
+                        if !t.is_empty() && es_componente(&t) && !hijos.contains(&t) {
+                            hijos.push(t);
+                        }
+                    }
+                }
+            }
+        }
+        out.push(SuspenseBoundary {
+            line: (n.start_position().row + 1) as u32,
+            children: hijos,
+        });
+    }
+    out
+}
+
+/// T-RUST-19H: directiva del archivo — `"use client"` / `"use server"`
+/// cuando el prólogo la trae (tras otras cadenas también vale, tras un
+/// comentario inicial también); `""` ausente, no inventada.
+fn directiva(raiz: Node, src: &str) -> String {
+    let mut out = String::new();
+    for h in children_of(raiz) {
+        if h.kind() == "comment" {
+            continue;
+        }
+        if h.kind() != "expression_statement" {
+            break;
+        }
+        let nombrados: Vec<Node> = children_of(h)
+            .into_iter()
+            .filter(|c| c.is_named())
+            .collect();
+        if nombrados.len() != 1 || nombrados[0].kind() != "string" {
+            break;
+        }
+        if let Some(v) = string_value(nombrados[0], src) {
+            if out.is_empty() && (v == "use client" || v == "use server") {
+                out = v;
+            }
+            continue;
+        }
+        break;
+    }
+    out
+}
+
 /// Extract one TypeScript/TSX source text into [`FileFacts`].
 ///
 /// The TSX grammar parses every extension, mirroring
@@ -1070,6 +1429,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         }
     }
     let mut idx_dinamicos: BTreeSet<String> = BTreeSet::new();
+    // T-RUST-19H: candidatos a borde `<Suspense>`, en orden de walk.
+    let mut candidatos_suspense: Vec<Node> = Vec::new();
     for &n in &nodes {
         if n.kind() != "subscript_expression" {
             continue;
@@ -1205,6 +1566,12 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             // only row that fills it besides Rust); the graph resolves it
             // against the caller. The name stays empty: no bare name is read
             // here, so the generic by-name pass finds nothing for this site.
+            "jsx_element" | "jsx_self_closing_element" => {
+                // T-RUST-19H: candidatos a borde `<Suspense>` (el filtro
+                // va abajo, en `limites_suspense`); se recoge aquí para no
+                // sumar otro walk completo por archivo.
+                candidatos_suspense.push(n);
+            }
             "call_expression" => {
                 if let Some(lit) = dynamic_import_literal(n, src) {
                     ref_sites.push(RefSite {
@@ -1281,6 +1648,10 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     }
     let ambiente = ambientales(&nodes, src);
     let reexps = reexportaciones(&nodes, src);
+    // T-RUST-19H: esperas por función, límites Suspense y directiva.
+    let esperas = esperas_por_funcion(&symbols, &por_nodo, src);
+    let bordes = limites_suspense(&candidatos_suspense, src);
+    let directriz = directiva(root, src);
     Some(FileFacts {
         symbols,
         locales,
@@ -1298,6 +1669,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
+        waits: esperas,
+        suspense: bordes,
+        directive: directriz,
     })
 }
 
@@ -1321,6 +1695,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
     let mut reexps: Vec<Reexport> = Vec::new();
+    let mut esperas: Vec<FunctionWaits> = Vec::new();
+    let mut bordes: Vec<SuspenseBoundary> = Vec::new();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
@@ -1334,6 +1710,24 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         }
         ambiente.extend(std::mem::take(&mut facts.ambient));
         reexps.extend(std::mem::take(&mut facts.reexports));
+        // T-RUST-19H: las esperas y los bordes se heredan de las islas con
+        // sus líneas corridas a coordenadas del archivo (los pasos van
+        // adentro). Sin directiva: las islas no traen prólogo de archivo.
+        esperas.extend(std::mem::take(&mut facts.waits).into_iter().map(|mut w| {
+            w.line += base;
+            for s in &mut w.steps {
+                s.line += base;
+            }
+            w
+        }));
+        bordes.extend(
+            std::mem::take(&mut facts.suspense)
+                .into_iter()
+                .map(|mut b| {
+                    b.line += base;
+                    b
+                }),
+        );
         symbols.extend(facts.symbols.into_iter().map(|mut s| {
             s.line += base;
             s.end += base;
@@ -1355,6 +1749,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     // gana, como `or_insert`).
     symbols.sort_by_key(|s: &SymbolFact| s.end - s.line);
     locales.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    // T-RUST-19H: esperas por `(línea, nombre)` como `locales`; los bordes
+    // en orden de archivo (las islas no se solapan y salen en orden).
+    esperas.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
     Some(FileFacts {
         symbols,
         locales,
@@ -1372,6 +1769,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
+        waits: esperas,
+        suspense: bordes,
+        directive: String::new(),
     })
 }
 

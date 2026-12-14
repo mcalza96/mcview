@@ -445,6 +445,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         decorators: Vec::new(),
         skeletons: Vec::new(),
         blocks: Vec::new(),
+        strings: Vec::new(),
     })
 }
 

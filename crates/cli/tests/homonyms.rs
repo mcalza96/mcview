@@ -374,3 +374,107 @@ fn claves_existentes_de_orient_siguen_intactas() {
         );
     }
 }
+
+fn write_ts18y(dir: &Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app").join("service")).unwrap();
+    fs::create_dir_all(dir.join("app").join("controller")).unwrap();
+    // Servicio real: dos sentencias (variante distinta del controlador).
+    fs::write(
+        dir.join("app").join("service").join("deleteServer.ts"),
+        "export function deleteServer(id: string): string {\n\
+         \u{20} const tag = \"srv\";\n\
+         \u{20} return tag + \":\" + id;\n\
+         }\n",
+    )
+    .unwrap();
+    // Controlador que llama por namespace: pata de llamada (el cuerpo
+    // referencia `deleteServer` como propiedad de `svc`).
+    fs::write(
+        dir.join("app").join("controller").join("deleteServer.ts"),
+        "import * as svc from \"../service/deleteServer\";\n\
+         export function deleteServer(id: string): string {\n\
+         \u{20} return svc.deleteServer(id);\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("service").join("updateResources.ts"),
+        "export function updateResources(id: string): string {\n\
+         \u{20} const tag = \"api\";\n\
+         \u{20} return tag + \":\" + id;\n\
+         }\n",
+    )
+    .unwrap();
+    // Controlador con import aliado: pata de importación (el nombre
+    // importado vive fuera de toda función aunque la llamada use el
+    // alias `runUpdate`).
+    fs::write(
+        dir.join("app").join("controller").join("updateResources.ts"),
+        "import { updateResources as runUpdate } from \"../service/updateResources\";\n\
+         export function updateResources(id: string): string {\n\
+         \u{20} return runUpdate(id);\n\
+         }\n",
+    )
+    .unwrap();
+    // Control sin llamada entre copias: sigue divergente.
+    fs::write(
+        dir.join("app").join("a.ts"),
+        "export function isRecord(x: unknown): boolean {\n\
+         \u{20} if (x === null || typeof x !== \"object\") return false;\n\
+         \u{20} return !Array.isArray(x);\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("b.ts"),
+        "export function isRecord(x: unknown): boolean {\n\
+         \u{20} return typeof x === \"object\" && x !== null;\n\
+         }\n",
+    )
+    .unwrap();
+}
+
+/// Candados T-RUST-18Y de punta a punta con TypeScript real:
+/// controlador → servicio con el mismo nombre (llamada por
+/// namespace y import aliado) rinden grupos PRESENTES pero no
+/// divergentes (dos variantes cada uno: la delegación no borra);
+/// `isRecord` sin llamada entre copias sigue divergente.
+#[test]
+fn ts18y_delegacion_no_diverge_isrecord_si() {
+    let dir = fixture("homonyms-18y");
+    write_ts18y(&dir);
+    let v = orient_json(&dir);
+    let grupos = v.get("homonyms").and_then(|g| g.as_array()).unwrap();
+    for nombre in ["deleteServer", "updateResources"] {
+        let g = grupos
+            .iter()
+            .find(|g| g.get("name").and_then(|n| n.as_str()) == Some(nombre))
+            .unwrap_or_else(|| panic!("{nombre} delegada queda, fue: {grupos:?}"));
+        assert_eq!(
+            g.get("divergent").and_then(|x| x.as_bool()),
+            Some(false),
+            "{nombre} no diverge, fue: {g}"
+        );
+        assert_eq!(
+            g.get("variants").and_then(|x| x.as_array()).map(Vec::len),
+            Some(2),
+            "{nombre} dos variantes, fue: {g}"
+        );
+    }
+    let g = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("isRecord"))
+        .unwrap_or_else(|| panic!("isRecord sin llamada diverge, fue: {grupos:?}"));
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "isRecord diverge, fue: {g}"
+    );
+}

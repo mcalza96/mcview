@@ -16,6 +16,27 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         exported: true,
         default_export: false,
         skeleton: skeleton.to_owned(),
+        calls: Vec::new(),
+        file_refs: Vec::new(),
+    }
+}
+
+/// Una copia que llama por nombre (T-RUST-18Y): su cuerpo
+/// referencia el nombre del grupo (controlador `f()` sobre
+/// servicio `f()`).
+fn llama(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
+    HomonymEntry {
+        calls: vec![name.to_owned()],
+        ..entry(name, file, line, skeleton)
+    }
+}
+
+/// Un archivo que importa el módulo de la otra copia (T-RUST-18Y):
+/// el nombre se referencia fuera de toda función (`import { f }`).
+fn importa(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
+    HomonymEntry {
+        file_refs: vec![name.to_owned()],
+        ..entry(name, file, line, skeleton)
     }
 }
 
@@ -477,4 +498,88 @@ fn copia_local_minuscula_si_cuenta() {
     assert_eq!(grupos.len(), 1, "local y exportada homoniman, fue: {grupos:?}");
     assert!(grupos[0].divergent);
     assert_eq!(grupos[0].copies(), 2);
+}
+
+// Candados T-RUST-18Y (delegación entre capas): una variante que
+// llama a la otra, o un archivo que importa el módulo de la otra,
+// no cuenta como divergente. Cada caso afirma sobre el RESULTADO.
+
+/// Candado del pedido: controlador `f()` que llama a servicio
+/// `f()` → el grupo queda con dos variantes pero no divergente.
+#[test]
+fn controlador_que_llama_al_servicio_no_diverge() {
+    let grupos = analyze(&[
+        llama("deleteServer", "src/controller.ts", 10, CUERPO_A),
+        entry("deleteServer", "src/service.ts", 4, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert_eq!(g.variants.len(), 2, "dos variantes, fue: {g:?}");
+    assert_eq!(g.copies(), 2);
+    assert!(
+        !g.divergent,
+        "delegación no diverge, fue: {g:?}"
+    );
+}
+
+/// Candado del pedido: dos `isRecord` sin llamada entre sí →
+/// divergente (nada referencia el nombre en ningún cuerpo).
+#[test]
+fn dos_isrecord_sin_llamada_siguen_divergentes() {
+    let grupos = analyze(&[
+        entry("isRecord", "src/a.ts", 10, CUERPO_A),
+        entry("isRecord", "src/b.ts", 10, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "sin llamada diverge, fue: {:?}", grupos[0]);
+    assert_eq!(grupos[0].variants.len(), 2);
+}
+
+/// El archivo de una copia importa el módulo de la otra
+/// (`import { f }` deja el nombre fuera de toda función):
+/// delegación aunque el cuerpo no llame.
+#[test]
+fn archivo_que_importa_el_modulo_delega() {
+    let grupos = analyze(&[
+        importa("updateResources", "src/api.ts", 8, CUERPO_A),
+        entry("updateResources", "src/server.ts", 3, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "importar el módulo no diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// La llamada debe alcanzar a la OTRA variante: una copia
+/// recursiva cuya única compañía fuera de su archivo comparte su
+/// mismo cuerpo no es una capa delegando en otra.
+#[test]
+fn llamada_solo_a_la_misma_variante_no_delega() {
+    let grupos = analyze(&[
+        llama("checkDns", "src/a.ts", 10, CUERPO_A),
+        entry("checkDns", "src/b.ts", 10, CUERPO_A),
+        entry("checkDns", "src/a.ts", 40, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "sin variante distinta fuera no delega, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Delegar no resucita lo trivial: dos copias idénticas de una
+/// sentencia donde una llama a la otra siguen sin aparecer.
+#[test]
+fn delegacion_trivial_identica_no_reaparece() {
+    let grupos = analyze(&[
+        llama("tinyCache", "src/a.ts", 1, "Return"),
+        entry("tinyCache", "src/b.ts", 1, "Return"),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "trivial idéntico fuera aunque delegue, fue: {grupos:?}"
+    );
 }

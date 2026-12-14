@@ -54,6 +54,17 @@
 //!    `Module(…)` rows (Python) are out of scope: without tree roots
 //!    the wrap cannot tell an expression from a statement;
 //!
+//! 7. delegation between layers is not divergence (T-RUST-18Y): when
+//!    one variant calls the other — a copy's body references the
+//!    shared name and another variant lives in another file (the
+//!    call edge the graph resolves by name: controller `f()` over
+//!    service `f()`) — or one file imports the other's module — the
+//!    shared name is referenced outside every symbol range (what
+//!    the graph files under `module_refs`: `import { f }`, a bare
+//!    re-export use) — the group stays, but `divergent` is false.
+//!    Two copies with no call between them still diverge
+//!    (`isRecord` in three files, none referencing it).
+//!
 //! After grouping, the 18N rules still hold: one file only is not a
 //! homonym; no/empty skeleton is not comparable; a single variant
 //! with every copy exactly 1 statement is trivial — but a DIVERGED
@@ -73,7 +84,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// and export from the language's own signal. `exported` only feeds
 /// rule 4 now (M-482: exported OR local count); `default_export`
 /// marks membership in the file's `default_exports` (out: the
-/// framework calls it by place).
+/// framework calls it by place). `calls` and `file_refs` are the
+/// delegation evidence (T-RUST-18Y): the distinct names this copy
+/// references inside its own body (`calls`) and the distinct names
+/// its file references outside every symbol range (`file_refs` —
+/// what the graph files under `module_refs`). Both travel as bare
+/// names (the graph's by-name pass): a same-name hit across files
+/// is the edge the graph would resolve.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomonymEntry {
     pub name: String,
@@ -83,6 +100,8 @@ pub struct HomonymEntry {
     pub exported: bool,
     pub default_export: bool,
     pub skeleton: String,
+    pub calls: Vec<String>,
+    pub file_refs: Vec<String>,
 }
 
 /// One definition site of a homonym group, in the exported shape
@@ -172,12 +191,14 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         let mut order: Vec<String> = Vec::new();
         let mut variants: BTreeMap<String, Vec<HomonymSymbol>> = BTreeMap::new();
         let mut skel_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut fp_of: BTreeMap<(String, u32), String> = BTreeMap::new();
         for e in &defs {
             let canon = canonical_skeleton(&e.skeleton);
             let fp = crate::duplicates::blake2b_hex(canon.as_bytes(), 16)[..8].to_owned();
             if !variants.contains_key(&fp) {
                 order.push(fp.clone());
             }
+            fp_of.insert((e.file.clone(), e.line), fp.clone());
             variants.entry(fp.clone()).or_default().push(HomonymSymbol {
                 name: e.name.clone(),
                 file: e.file.clone(),
@@ -188,7 +209,10 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         for syms in variants.values_mut() {
             syms.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.line.cmp(&b.line)));
         }
-        let divergent = order.len() > 1;
+        // Rule 7 (T-RUST-18Y): delegation between layers is not
+        // divergence — the group stays, but it no longer counts as
+        // divergent.
+        let divergent = order.len() > 1 && !is_delegation(name, &defs, &fp_of);
         if !divergent
             && skel_of.values().all(|ss| {
                 ss.iter()
@@ -211,6 +235,35 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         });
     }
     out
+}
+
+/// Delegation between layers (rule 7, T-RUST-18Y): one variant
+/// calls the other, or one file imports the other's module. A copy
+/// delegates when its body references the shared name (`calls` —
+/// the call edge the graph resolves by name) or its file references
+/// it outside every symbol range (`file_refs` — what the graph
+/// files under `module_refs`, e.g. `import { f }`), AND another
+/// variant of the same name lives in another file. The target must
+/// be another variant: a recursive copy whose only out-of-file
+/// company shares its own body is not a layer calling another, it
+/// is the same code twice. Bare names on both sides (the graph's
+/// by-name pass): shadowing inside a body can over-fire, and a call
+/// hidden in a nested closure travels with no entry and under-fires
+/// — both corners are accepted as documented approximation.
+fn is_delegation(
+    name: &str,
+    defs: &[&HomonymEntry],
+    fp_of: &BTreeMap<(String, u32), String>,
+) -> bool {
+    defs.iter().any(|e| {
+        let refiere =
+            e.calls.iter().any(|c| c == name) || e.file_refs.iter().any(|r| r == name);
+        refiere
+            && defs.iter().any(|o| {
+                o.file != e.file
+                    && fp_of.get(&(o.file.clone(), o.line)) != fp_of.get(&(e.file.clone(), e.line))
+            })
+    })
 }
 
 /// Rule 0: test files by NAME — `*.test.*`, `*.spec.*`

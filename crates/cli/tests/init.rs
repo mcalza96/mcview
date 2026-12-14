@@ -393,3 +393,67 @@ fn astro_endpoint_verbs_become_decorator_roots() {
         "los endpoints Astro son raíces reales: {out}"
     );
 }
+
+#[test]
+fn scripts_inside_src_root_is_not_auxiliary() {
+    // T-RUST-18C: un `scripts/` dentro de la raíz de código (root = src,
+    // como `src/scripts/` de isbetter.ai) es producto, no auxiliary.
+    let dir = fixture("srcscripts");
+    write(&dir, "package.json", "{\"name\": \"x\"}\n");
+    write(&dir, "src/index.ts", "export const i = 1;\n");
+    write(&dir, "src/scripts/a.ts", "export const a = 1;\n");
+    write(&dir, "src/scripts/b.ts", "export const b = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "src_root src: {text}");
+    assert!(
+        !text.contains("auxiliary"),
+        "src/scripts/ no es auxiliary: {text}"
+    );
+}
+
+#[test]
+fn top_level_scripts_outside_src_root_stays_auxiliary() {
+    // Contrapeso: un `scripts/` FUERA de la raíz de código sigue siendo
+    // tooling y se declara auxiliary.
+    let dir = fixture("topscripts");
+    write(&dir, "package.json", "{\"name\": \"x\"}\n");
+    write(&dir, "src/a.ts", "export const a = 1;\n");
+    write(&dir, "src/b.ts", "export const b = 1;\n");
+    write(&dir, "src/c.ts", "export const c = 1;\n");
+    write(&dir, "scripts/tool.ts", "export const t = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "src_root src: {text}");
+    assert!(
+        text.contains("auxiliary = [\"scripts/\"]"),
+        "scripts/ de afuera sigue auxiliary: {text}"
+    );
+}
+
+#[test]
+fn python_scripts_inside_app_root_counts_decorators() {
+    // T-RUST-18C a nivel archivo: `is_aux` ya no salta `app/scripts/*.py`,
+    // así que sus decoradores cuentan como raíces.
+    let dir = fixture("pyscripts");
+    write(&dir, "app/scripts/a.py", "@register\ndef a():\n    pass\n");
+    write(&dir, "app/scripts/b.py", "@register\ndef b():\n    pass\n");
+    write(&dir, "app/c.py", "X = 1\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"app\""), "src_root app: {text}");
+    assert!(
+        text.contains("decorators = [\"register\"]"),
+        "el registro en app/scripts cuenta: {text}"
+    );
+    assert!(
+        !text.contains("auxiliary"),
+        "app/scripts/ no es auxiliary: {text}"
+    );
+}

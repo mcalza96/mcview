@@ -157,6 +157,7 @@ fn brief_full() -> OrientBrief {
             what: "viejo <gemelo>".to_owned(),
             where_: vec!["demo/a.py:1".into(), "otra/b.py:2".into()],
         }],
+        homonyms: vec![],
     }
 }
 
@@ -180,6 +181,7 @@ fn brief_min() -> OrientBrief {
         incoming_ambiguous: 0,
         outgoing_ambiguous: 0,
         duplicates: vec![],
+        homonyms: vec![],
     }
 }
 

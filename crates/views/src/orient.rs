@@ -644,6 +644,12 @@ pub struct OrientBrief {
     pub incoming_ambiguous: usize,
     pub outgoing_ambiguous: usize,
     pub duplicates: Vec<DuplicateRow>,
+    /// Divergent homonyms touching the target (T-RUST-18N): same name
+    /// in 2+ files, grouped by body shape. Empty when the caller did
+    /// not compute them — and omitted from JSON then, so briefs
+    /// without homonyms serialize exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub homonyms: Vec<crate::homonyms::HomonymGroup>,
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -760,5 +766,9 @@ pub fn orient(
         duplicates: dups
             .map(|d| duplicates_of_target(d, &files, top))
             .unwrap_or_default(),
+        // Homonyms arrive from the caller (the index fills them from
+        // facts after resolving the target's files); `orient` itself
+        // stays a pure composition over the exported graph.
+        homonyms: Vec::new(),
     })
 }

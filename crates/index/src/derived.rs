@@ -284,6 +284,50 @@ fn fingerprinted(skeleton: Option<String>, min: usize, python_row: bool) -> Opti
     }
 }
 
+/// Build the `homonyms::HomonymEntry` list from per-file facts
+/// (T-RUST-18N): every function with a body skeleton, WITHOUT the
+/// duplicates minimum-statements filter — the trivial-name rule
+/// (`analyze` drops identical 1-statement groups, keeps diverged ones)
+/// needs the 1-statement bodies to see the divergence. Test-excluded
+/// files (`excluded_from_duplicates`) never enter; entries without a
+/// body skeleton are not comparable and are skipped by `analyze`.
+/// Order is by path (deterministic; variant order is first-seen).
+pub(crate) fn homonym_entries(
+    facts: &BTreeMap<String, FileFacts>,
+    cfg: &FactsConfig,
+) -> Vec<mcview_views::homonyms::HomonymEntry> {
+    use mcview_views::homonyms::HomonymEntry;
+    let mut ordered: Vec<(&String, &FileFacts)> = facts.iter().collect();
+    ordered.sort_by(|a, b| a.0.cmp(b.0));
+    let mut out = Vec::new();
+    for (rel, ff) in ordered {
+        if cfg.excluded_from_duplicates(rel) {
+            continue;
+        }
+        for sym in &ff.symbols {
+            if sym.kind != "function" {
+                continue;
+            }
+            let skel = ff
+                .skeletons
+                .iter()
+                .find(|e| e.line == sym.line && e.name == sym.name)
+                .and_then(|e| e.skeleton.clone())
+                .unwrap_or_default();
+            if skel.is_empty() {
+                continue;
+            }
+            out.push(HomonymEntry {
+                name: sym.name.clone(),
+                file: rel.clone(),
+                line: sym.line,
+                skeleton: skel,
+            });
+        }
+    }
+    out
+}
+
 /// Build the `duplicates::SkeletonEntry` list from per-file facts — the
 /// facts-world twin of `views/duplicates.py:analyze`'s input walk
 /// (`project.symbols` filtered by kind + `excluded_from_duplicates`,

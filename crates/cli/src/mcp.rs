@@ -268,6 +268,7 @@ fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
             if fname.ends_with(".py")
                 || fname.ends_with(".ts")
                 || fname.ends_with(".tsx")
+                || fname.ends_with(".astro")
                 || fname.ends_with(".toml")
             {
                 if let Ok(meta) = entry.metadata() {

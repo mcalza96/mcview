@@ -32,7 +32,9 @@ use std::path::{Path, PathBuf};
 
 /// Bump whenever `extract_for_path`'s output (shape or semantics) changes:
 /// cached entries under older versions are ignored by construction.
-pub const EXTRACTOR_VERSION: &str = "1";
+/// (T-RUST-18A bumps 1 → 2: `.astro` files used to be omissions, and a hit
+/// would keep hiding them.)
+pub const EXTRACTOR_VERSION: &str = "2";
 
 /// Environment variable that turns the cache off (`=1`).
 pub const NO_CACHE_ENV: &str = "MCVIEW_EXTRACT_NO_CACHE";
@@ -136,14 +138,14 @@ mod tests {
         let empty = cache_key(b"", "src/lib.rs");
         assert!(
             empty.starts_with(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855-v1-"
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855-v2-"
             ),
             "content hash + version lead the key: {empty}"
         );
         let abc = cache_key(b"abc", "src/lib.rs");
         assert!(
             abc.starts_with(
-                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-v1-"
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-v2-"
             ),
             "content hash + version lead the key: {abc}"
         );

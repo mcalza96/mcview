@@ -1,0 +1,34 @@
+# Manifiesto de ejemplo para medir_corpus_dead.sh (T-RUST-18Q).
+#
+# Un solo repo sintético LOCAL: no hay red, no hay historia git, no se
+# compila ni se ejecuta nada del árbol medido (mcview solo lo parsea).
+# El manifiesto con la verdad de los repos externos lo escribe el PO en
+# mcview-gestion y NO se versiona en este repo (conjunto oculto).
+#
+# Campos por [[repos]]:
+#   nombre       etiqueta del reporte.
+#   origen_local árbol local ya materializado, relativo a este archivo
+#                (alternativa a `repo`: para sintéticos sin historia).
+#   repo         URL git (https o file://); se trae con fetch --depth 1
+#                a un dir temporal. Excluyente con `origen_local`.
+#   commit       qué medir (rama, tag o sha; default "HEAD"). Solo con `repo`.
+#   roots        [roots].dirs del mcview.toml generado (qué es raíz).
+#   product_roots  [roots].product_dirs (default: roots).
+#   language     lenguaje del repo (default "rust").
+#   exclude_dirs [exclude].dirs extra (default: ninguno).
+#   dead_reales  nombres de símbolos que la verdad da por muertos.
+#   dead_falsos  nombres que la verdad da por vivos aunque mcview los
+#                candidatee (falsos positivos conocidos: explican la brecha).
+#   dup_utiles   nombres que deben aparecer en algún grupo de duplicados.
+#
+# Verdad conocida de este sintético (verificada con el binario):
+#   candidatos = {muerta, api_publica} → precisión 0.50, recall 1.00;
+#   dup_utiles 2/2 (gemela_a, gemela_b en un grupo Type-1/2).
+
+[[repos]]
+nombre = "sintetico"
+origen_local = "./corpus_sintetico"
+roots = ["src/main.rs"]
+dead_reales = ["muerta"]
+dead_falsos = ["api_publica"]
+dup_utiles = ["gemela_a", "gemela_b"]

@@ -1,0 +1,198 @@
+use super::Ctx;
+use super::cmd_common::{glosa};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
+pub(crate) fn run(ctx: &mut Ctx) {
+    let args = &ctx.args;
+    let Some(status) = &args.status else { return };
+    let index = &mut ctx.index;
+    let vgraph = index.views_graph();
+    let facts_cfg = ctx.facts_cfg.clone();
+    let census = ctx.census.clone();
+    let proven = ctx.proven.clone();
+    let generated = ctx.generated.clone();
+    // Ficha propia (sin pedir prestado el grafo) para poder leer los
+    // hechos del índice después sin pelear con el borrow.
+    struct Ficha {
+        name: String,
+        kind: String,
+        file: String,
+        line: u32,
+        end: u32,
+    }
+    impl Ficha {
+        fn loc(&self) -> String {
+            format!("{}:{}", self.file, self.line)
+        }
+    }
+    let fichas: BTreeMap<String, Ficha> = vgraph
+        .symbols
+        .iter()
+        .map(|s| {
+            (
+                s.id.clone(),
+                Ficha {
+                    name: s.name.clone(),
+                    kind: s.kind.clone(),
+                    file: s.file.clone(),
+                    line: s.line,
+                    end: s.end,
+                },
+            )
+        })
+        .collect();
+    let mut chosen: Vec<&String> = census
+        .levels
+        .get(status)
+        .map(|ids| ids.iter().collect())
+        .unwrap_or_default();
+    // T-RUST-18K (área `generated`, M-417): los DEAD_CANDIDATE de código
+    // generado no se listan; se cuentan aparte con su línea. El grafo
+    // los conserva, así que lo que solo el generado usa sigue vivo.
+    let mut omitidos_generado = 0usize;
+    if status == "DEAD_CANDIDATE" {
+        let mut fuera = Vec::new();
+        let mut dentro = Vec::new();
+        for sid in chosen {
+            let es_generado = fichas
+                .get(sid.as_str())
+                .map(|s| generated.contains(s.file.as_str()))
+                .unwrap_or(false);
+            if es_generado {
+                fuera.push(sid);
+            } else {
+                dentro.push(sid);
+            }
+        }
+        omitidos_generado = fuera.len();
+        chosen = dentro;
+    }
+    // Señales solo sobre DEAD_CANDIDATE: la candidatura la decide el
+    // grafo y aquí no se toca.
+    let mut senal: BTreeMap<String, mcview_views::signals::Senal> = BTreeMap::new();
+    if status == "DEAD_CANDIDATE" {
+        use mcview_views::signals::Senal;
+        let facts = index.facts().clone();
+        let muertos: BTreeSet<String> = chosen.iter().map(|s| (*s).clone()).collect();
+        let mut esqueletos: BTreeMap<String, String> = BTreeMap::new();
+        for (id, f) in &fichas {
+            if f.kind != "function" {
+                continue;
+            }
+            if let Some(esq) = facts.get(&f.file).and_then(|ff| {
+                ff.skeletons
+                    .iter()
+                    .find(|e| e.line == f.line && e.name == f.name)
+                    .and_then(|e| e.skeleton.clone())
+            }) {
+                esqueletos.insert(id.clone(), esq);
+            }
+        }
+        let min = facts_cfg.min_statements.max(0) as usize;
+        let vivos: BTreeSet<String> = esqueletos
+            .iter()
+            .filter(|(id, _)| !muertos.contains(*id) || proven.contains(*id))
+            .map(|(_, esq)| esq.clone())
+            .collect();
+        for id in mcview_views::signals::resto_ids(&esqueletos, &muertos, &vivos, min) {
+            senal.insert(id, Senal::Resto);
+        }
+        let mut fuentes: BTreeMap<&str, String> = BTreeMap::new();
+        for sid in &muertos {
+            if senal.contains_key(sid.as_str()) {
+                continue;
+            }
+            let Some(f) = fichas.get(sid.as_str()) else {
+                continue;
+            };
+            // T-RUST-18S: 'chequeo' solo para funciones y métodos en
+            // archivos a mano: fuera const/static/tipos (regla 1),
+            // fuera tests por nombre o archivo (regla 2) y fuera
+            // código generado — 18K ya lo aparta de `muertos`, este
+            // guarda es cinturón (regla 4).
+            if !mcview_views::signals::es_funcion(&f.kind) {
+                continue;
+            }
+            if mcview_views::signals::es_test(&f.name, &f.file) {
+                continue;
+            }
+            if generated.contains(f.file.as_str()) {
+                continue;
+            }
+            if mcview_views::signals::nombre_chequeo(&f.name) {
+                senal.insert((*sid).clone(), Senal::Chequeo);
+                continue;
+            }
+            let src = fuentes.entry(f.file.as_str()).or_insert_with(|| {
+                std::fs::read_to_string(facts_cfg.root.join(&f.file)).unwrap_or_default()
+            });
+            // T-RUST-18S regla 3: el doc solo cuenta en su primera línea.
+            let primera = mcview_views::signals::primera_doc(src, f.line, f.end);
+            if mcview_views::signals::doc_chequeo(&primera) {
+                senal.insert((*sid).clone(), Senal::Chequeo);
+            }
+        }
+    }
+    chosen.sort_by(|a, b| {
+        let (ra, rb) = (
+            senal.get(*a).map(|s| s.rango()).unwrap_or(u8::MAX),
+            senal.get(*b).map(|s| s.rango()).unwrap_or(u8::MAX),
+        );
+        let (fa, fb) = (
+            fichas.get(*a).map(|s| s.file.as_str()).unwrap_or(""),
+            fichas.get(*b).map(|s| s.file.as_str()).unwrap_or(""),
+        );
+        ra.cmp(&rb).then_with(|| fa.cmp(fb)).then_with(|| a.cmp(b))
+    });
+    let limit = usize::try_from(args.limit.max(0)).unwrap_or(usize::MAX);
+    if args.json {
+        let rows: Vec<serde_json::Value> = chosen
+            .iter()
+            .take(limit)
+            .filter_map(|sid| {
+                fichas.get(*sid).map(|s| {
+                    serde_json::json!({
+                        "name": s.name,
+                        "kind": s.kind,
+                        "loc": s.loc(),
+                        "status": if proven.contains(*sid) {
+                            "ALIVE_PROVEN"
+                        } else {
+                            status.as_str()
+                        },
+                        "señal": senal.get(*sid).map(|x| x.as_str()),
+                    })
+                })
+            })
+            .collect();
+        if status == "DEAD_CANDIDATE" && omitidos_generado > 0 {
+            // El stdout sigue siendo el array de siempre (contrato
+            // intacto); el conteo aparte va a stderr.
+            eprintln!("  {omitidos_generado} en código generado (omitidos)");
+        }
+        println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+    } else {
+        println!("{status} — {}", glosa(status));
+        println!("  {} symbols\n", chosen.len());
+        for sid in chosen.iter().take(limit) {
+            if let Some(s) = fichas.get(*sid) {
+                let mark = if proven.contains(*sid) {
+                    "  [EXECUTED]"
+                } else {
+                    ""
+                };
+                let tag = match senal.get(*sid) {
+                    Some(mcview_views::signals::Senal::Resto) => "  [resto]",
+                    Some(mcview_views::signals::Senal::Chequeo) => "  [chequeo]",
+                    None => "",
+                };
+                println!("  {:8} {:34} {}{}{}", s.kind, s.name, s.loc(), mark, tag);
+            }
+        }
+        if omitidos_generado > 0 {
+            println!("  {omitidos_generado} en código generado (omitidos)");
+        }
+    }
+    return;
+}

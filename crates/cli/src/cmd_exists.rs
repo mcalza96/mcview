@@ -1,0 +1,52 @@
+use super::cmd_common::{py_float};
+use mcview_index::Index;
+
+/// `mcview.py --exists`: lee el candidato (o stdin con `-`), consulta el
+/// índice de `mcview-index` y reporta. Un archivo que no se puede leer
+/// sale con código 1 y el errno visible; el traceback de CPython es el
+/// delta declarado.
+pub(crate) fn run_exists(index: &Index, file_arg: &str, json: bool) {
+    use std::io::Read;
+    let (src, rel) = if file_arg == "-" {
+        let mut s = String::new();
+        match std::io::stdin().lock().read_to_string(&mut s) {
+            Ok(_) => (s, "<stdin>".to_owned()),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        match std::fs::read_to_string(file_arg) {
+            Ok(s) => (s, file_arg.to_owned()),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    };
+    let r = index.exists_query(&src, &rel);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        return;
+    }
+    if r.by_shape.is_empty() && r.by_name.is_empty() {
+        println!("  nothing similar among the {} symbols analyzed", r.new);
+        return;
+    }
+    for c in &r.by_shape {
+        println!(
+            "  ⚠ {}: {} shape (jaccard {}) to {}",
+            c.name,
+            c.kind,
+            py_float(c.jaccard),
+            c.already_in
+        );
+    }
+    for c in &r.by_name {
+        println!(
+            "  · {}: there is already a {} with that name in {}",
+            c.name, c.kind, c.already_in
+        );
+    }
+}

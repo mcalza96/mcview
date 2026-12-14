@@ -1,0 +1,166 @@
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+pub(crate) const ORDEN: [&str; 5] = [
+    "ALIVE_PRODUCT",
+    "ALIVE_PRODUCT_WEAK",
+    "ALIVE_NOT_PRODUCT",
+    "ALIVE_BY_NESTING",
+    "DEAD_CANDIDATE",
+];
+
+pub(crate) const GLOSA: [(&str, &str); 5] = [
+    (
+        "ALIVE_PRODUCT",
+        "reachable from a real root, by an unambiguous name",
+    ),
+    (
+        "ALIVE_PRODUCT_WEAK",
+        "reachable ONLY via an ambiguous name (homonyms)",
+    ),
+    (
+        "ALIVE_NOT_PRODUCT",
+        "reachable, but never from a product root",
+    ),
+    (
+        "ALIVE_BY_NESTING",
+        "alive only through nesting (its own, or its only caller's)",
+    ),
+    (
+        "DEAD_CANDIDATE",
+        "unreachable from every root — a hypothesis, NOT a deletion order",
+    ),
+];
+
+pub(crate) fn glosa(status: &str) -> &str {
+    GLOSA
+        .iter()
+        .find(|(k, _)| *k == status)
+        .map(|(_, g)| *g)
+        .unwrap_or("")
+}
+
+pub(crate) fn round2(x: f64) -> f64 {
+    (x * 100.0).round_ties_even() / 100.0
+}
+
+pub(crate) fn print_orient_error(error: &str, modules: &[String], coincidencias: &[String]) {
+    println!("\n  {error}");
+    if !coincidencias.is_empty() {
+        println!("  ambiguous between: {}", coincidencias.join(", "));
+    } else if !modules.is_empty() {
+        println!("  declared modules: {}", modules.join(", "));
+    }
+    println!();
+}
+
+/// `str(float)` de Python para los jaccards de `--exists`: `1.0` no `1`.
+pub(crate) fn py_float(v: f64) -> String {
+    let s = format!("{v}");
+    if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") {
+        s
+    } else {
+        format!("{s}.0")
+    }
+}
+
+/// `os.path.dirname(os.path.abspath(cfg))` — the workspace root the
+/// weave/route/workshop branches discover configs from.
+pub(crate) fn config_dir_abs(cfg_path: &str) -> std::path::PathBuf {
+    let p = Path::new(cfg_path);
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    abs.parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| abs.clone())
+}
+
+/// Workspace label of a config path (`mcview.toml` → `principal`,
+/// `mcview.<label>.toml` → label), as `config.workspace_configs`.
+pub(crate) fn config_label(cfg_path: &str) -> String {
+    let base = Path::new(cfg_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = base.trim_end_matches(".toml");
+    match stem.split_once('.') {
+        Some((_, rest)) => rest.to_owned(),
+        None => "principal".to_owned(),
+    }
+}
+
+/// Python slice length for `xs[:limit]` (negative counts from the end).
+pub(crate) fn py_slice_len(n: usize, limit: i64) -> usize {
+    if limit >= 0 {
+        (limit as usize).min(n)
+    } else {
+        (n as i64 + limit).max(0) as usize
+    }
+}
+
+/// Python `repr` of a short string (single-quoted unless it contains one).
+pub(crate) fn py_repr(s: &str) -> String {
+    if !s.contains('\'') {
+        format!("'{s}'")
+    } else if !s.contains('"') {
+        format!("\"{s}\"")
+    } else {
+        let escaped = s.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("'{escaped}'")
+    }
+}
+
+/// Python dict repr for the locks count (`{'PASS': 2}`).
+pub(crate) fn py_count_repr(count: &[(String, i64)]) -> String {
+    let parts: Vec<String> = count
+        .iter()
+        .map(|(k, v)| format!("{}: {}", py_repr(k), v))
+        .collect();
+    format!("{{{}}}", parts.join(", "))
+}
+
+/// Run git and return trimmed stdout; `None` on any failure (Python
+/// surfaces the same failures as exceptions at its dispatch sites).
+pub(crate) fn git_capture(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// `{s: level}` with Python's dict order (`ORDEN`): the level sets
+/// overlap (a symbol can be both WEAK and BY_NESTING) and the later
+/// level wins — BY_NESTING over WEAK. Iterating a `BTreeMap` would
+/// invert that (alphabetical puts WEAK last).
+pub(crate) fn status_map_from(
+    levels: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, String> {
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+    for level in ORDEN {
+        if let Some(ids) = levels.get(level) {
+            for id in ids {
+                map.insert(id.clone(), level.to_owned());
+            }
+        }
+    }
+    map
+}
+
+/// Prefix runtime-proven ids for a weave trace: the main index's ids
+/// are unprefixed; over the weave they carry the config's label.
+pub(crate) fn weave_obs(proven: &BTreeSet<String>, label: &str) -> BTreeSet<String> {
+    proven
+        .iter()
+        .map(|id| format!("{label}▸{id}"))
+        .collect()
+}

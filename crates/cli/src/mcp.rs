@@ -874,7 +874,7 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
         };
         let outcome = reach_all(&vgraph, &pcfg, &target, obs_set.as_ref(), narrated.as_ref());
         let mut v: Value =
-            serde_json::from_str(&crate::reach_json(&outcome)).unwrap_or(Value::Null);
+            serde_json::from_str(&crate::cmd_sequence::reach_json(&outcome)).unwrap_or(Value::Null);
         if let Value::Object(m) = &mut v {
             if !m.contains_key("error") {
                 m.insert("caveat".to_owned(), Value::String(CAVEAT_REACH.to_owned()));
@@ -921,7 +921,7 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
         obs: obs_set.as_ref(),
     };
     let outcome = trace_with(&vgraph, &pcfg, &rank, &target, &opts);
-    let mut v: Value = serde_json::from_str(&crate::trace_json(&outcome)).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json(&outcome)).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
         if let TraceOutcome::Traced(r) = &outcome {
@@ -992,7 +992,7 @@ fn tool_seams(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
     }
     let built_cfg = server.index.config().clone();
     let declared = matches!(&built_cfg.seams, toml::Value::Table(t) if !t.is_empty());
-    let input = crate::seams_input(&built_cfg);
+    let input = crate::cmd_seams::seams_input(&built_cfg);
     let cat = mcview_views::seams::detect(&input);
     let catalog = if !declared || !cat.declarado {
         obj(vec![
@@ -1652,7 +1652,7 @@ pub fn serve() -> i32 {
                 let result = call(&mut srv, &name_v, &args_v);
                 let resp = match result {
                     Ok(mut payload) => {
-                        let secs = crate::round2(t0.elapsed().as_secs_f64());
+                        let secs = crate::cmd_common::round2(t0.elapsed().as_secs_f64());
                         if let Value::Object(m) = &mut payload {
                             m.insert("_seconds".to_owned(), serde_json::json!(secs));
                         }

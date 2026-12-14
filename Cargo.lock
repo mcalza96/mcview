@@ -192,6 +192,7 @@ dependencies = [
 name = "mcview-graph"
 version = "0.1.0"
 dependencies = [
+ "mcview-extract",
  "mcview-facts",
  "serde",
  "serde_json",

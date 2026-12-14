@@ -63,6 +63,9 @@ struct Facts {
     ref_sites: Vec<(i64, String, f64, bool, String)>,
     /// `((line, name), [decorator names])` para cada def/class.
     decorators: Vec<((i64, String), Vec<String>)>,
+    /// Nombres que el archivo default-exporta (fila TypeScript, T-RUST-18M):
+    /// el destino de la arista de `import()` dinámico.
+    default_exports: Vec<String>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -120,6 +123,7 @@ impl From<&mcview_facts::FileFacts> for Facts {
                     )
                 })
                 .collect(),
+            default_exports: f.default_exports.clone(),
         }
     }
 }
@@ -150,6 +154,8 @@ pub struct Graph {
     /// symbol id → ruta calificada del módulo definidor (solo entradas no
     /// vacías; espejo de `_rs_symmod` en `extraction/rs.py`, T-RUST-04Q/07F).
     pub symmod: BTreeMap<String, String>,
+    /// archivo → nombres que default-exporta (fila TypeScript, T-RUST-18M).
+    pub default_exports: BTreeMap<String, Vec<String>>,
 }
 
 impl Graph {
@@ -624,6 +630,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 bound.iter().cloned().collect(),
             );
         }
+        if !facts.default_exports.is_empty() {
+            g.default_exports
+                .insert(rel.clone(), facts.default_exports.clone());
+        }
         if !facts.alias.is_empty() {
             alias_by_file.insert(rel.clone(), facts.alias.clone());
         }
@@ -761,6 +771,12 @@ fn resolve(
         (BTreeSet::new(), false)
     };
     for (line, name, fuerza, lexico, path) in &facts.ref_sites {
+        // T-RUST-18M: fuera de Rust solo la fila TypeScript llena `path`, y
+        // ahí es siempre el literal de un `import()` dinámico.
+        if cfg.language == "typescript" && !path.is_empty() {
+            refer_ts_dinamico(g, rel, *line, *fuerza, path);
+            continue;
+        }
         refer(
             g,
             rel,
@@ -944,6 +960,111 @@ fn refer_rust(
                     .entry(rel.to_string())
                     .or_default()
                     .extend(chosen.iter().cloned());
+            }
+        }
+    }
+}
+
+/// Extensiones que el sondeo de `import()` prueba, en orden: las de la fila
+/// TypeScript (`TYPESCRIPT_EXTENSIONS` en `mcview-extract`), más el `index.*`
+/// de directorio.
+const TS_SONDEO_EXTS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
+
+/// Resuelve un literal relativo de `import()` contra el directorio del
+/// llamante (`csv/index.ts` + `./View` → `csv/View.tsx`): normalización
+/// léxica de `.`/`..` y sondeo de extensiones e `index.*` sobre los archivos
+/// conocidos. Sin acierto no hay arista (fail-closed).
+fn resolver_ts_relativo(
+    llamante: &str,
+    literal: &str,
+    archivos: &BTreeMap<String, Vec<String>>,
+) -> Option<String> {
+    let base = llamante.rfind('/').map(|i| &llamante[..i]).unwrap_or("");
+    let crudo = format!("{base}/{literal}");
+    let mut partes: Vec<&str> = Vec::new();
+    for seg in crudo.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                partes.pop();
+            }
+            otro => partes.push(otro),
+        }
+    }
+    let unido = partes.join("/");
+    let mut candidatos = vec![unido.clone()];
+    for ext in TS_SONDEO_EXTS {
+        candidatos.push(format!("{unido}{ext}"));
+        candidatos.push(format!("{unido}/index{ext}"));
+    }
+    candidatos.into_iter().find(|c| archivos.contains_key(c))
+}
+
+/// Arista de `import()` dinámico (T-RUST-18M): `import("<relativa>")` cuenta
+/// como uso del módulo y de su export default. Sin literal relativo, sin
+/// archivo destino o sin default con nombre no hay arista: `import(nombre)`
+/// no revive nada. El destino único da evidencia firme, con la misma cola
+/// que `refer` (arista del dueño o `module_refs` a nivel de archivo).
+fn refer_ts_dinamico(g: &mut Graph, rel: &str, line: i64, fuerza: f64, literal: &str) {
+    if !(literal.starts_with("./") || literal.starts_with("../")) {
+        return;
+    }
+    let Some(archivo) = resolver_ts_relativo(rel, literal, &g.by_file) else {
+        return;
+    };
+    let destinos: Vec<String> = g
+        .default_exports
+        .get(&archivo)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|nombre| {
+            g.by_file.get(&archivo)?.iter().find_map(|sid| {
+                g.symbols
+                    .get(sid)
+                    .is_some_and(|s| s.name == nombre)
+                    .then(|| sid.clone())
+            })
+        })
+        .collect();
+    if destinos.is_empty() {
+        return;
+    }
+    let cuota = fuerza / destinos.len() as f64;
+    match &g.owner(rel, line) {
+        Some(src) => {
+            let src = src.clone();
+            g.edges
+                .entry(src.clone())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_edges
+                    .entry(src.clone())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
+                g.call_order
+                    .entry(src)
+                    .or_default()
+                    .push((line, destinos[0].clone()));
+            }
+        }
+        None => {
+            g.module_refs
+                .entry(rel.to_string())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_module_refs
+                    .entry(rel.to_string())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
             }
         }
     }

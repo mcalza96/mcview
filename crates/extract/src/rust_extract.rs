@@ -2514,6 +2514,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         decorators,
         skeletons,
         blocks,
+        // T-RUST-18M: solo la fila TypeScript registra default-exports.
+        default_exports: Vec::new(),
     })
 }
 

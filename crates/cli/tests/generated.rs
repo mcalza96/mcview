@@ -1,4 +1,5 @@
-//! Candados de T-RUST-18K (área `generated`, decisión M-417 opción B).
+//! Candados de T-RUST-18K (área `generated`, decisión M-417 opción B)
+//! y T-RUST-18U (rutas conocidas sin marca + `[generated]` ampliable).
 //!
 //! - Archivo con marca de generado y función sin uso: no sale en `--status`
 //!   y sí en el conteo «N en código generado (omitidos)».
@@ -7,6 +8,10 @@
 //! - `--init` informa el generado sin excluirlo.
 //! - `.gitattributes` con `linguist-generated` marca igual que la cabecera.
 //! - `--duplicates`: el grupo generado va al final marcado `[generado]`.
+//! - Tipo en `.react-router/types/` sin marca: no sale en `--status` y
+//!   cuenta en omitidos; archivo a mano sin uso: sale (18U).
+//! - `routeTree.gen.ts` sin marca: `--init` lo informa, `--status` lo omite.
+//! - `[generated] dirs` suma al defecto sin reemplazarlo.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -226,5 +231,132 @@ fn duplicates_deja_lo_generado_al_final_marcado() {
     assert!(
         out.contains("Type-1/2 (identical skeleton): 2 groups"),
         "nada se esconde: {out}"
+    );
+}
+
+// ------------------------------------------------------------------ T-RUST-18U
+
+/// Fixture TS con el toml a mano (sin `--init`): `src/main.ts` es la
+/// raíz, `arranca` vive por su llamada y `huerfana` es el muerto a mano
+/// que SÍ se lista.
+fn write_ts_roots_fixture(dir: &Path) {
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"src/main.ts\"]\nproduct_dirs = [\"src/main.ts\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("main.ts"),
+        "import { arranca } from \"./hand\";\n\narranca();\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("hand.ts"),
+        "export function arranca(): number {\n    return 1;\n}\n\nexport function huerfana(): number {\n    return 2;\n}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn status_omite_tipo_en_react_router_sin_marca() {
+    // T-RUST-18U (openship `apps/email/client/.react-router/`): el tipo
+    // generado sin cabecera ni attributes no sale en `--status` por
+    // defecto y cuenta en omitidos; el archivo a mano sin uso sí sale.
+    let dir = fixture("rr");
+    write_ts_roots_fixture(&dir);
+    let rr = dir.join("src").join(".react-router").join("types");
+    fs::create_dir_all(&rr).unwrap();
+    fs::write(rr.join("x.ts"), "export type Rota = { id: string };\n").unwrap();
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "sale 0: {out}");
+    assert!(out.contains("huerfana"), "lo de a mano se lista: {out}");
+    assert!(
+        !out.contains("Rota"),
+        "el tipo en .react-router no se lista: {out}"
+    );
+    assert!(
+        out.contains("1 en código generado (omitidos)"),
+        "se cuenta aparte: {out}"
+    );
+}
+
+#[test]
+fn init_informa_y_status_omite_gen_sin_marca() {
+    // T-RUST-18U: `routeTree.gen.ts` (TanStack Router) entra al área
+    // `generated` sin marca: `--init` lo informa y `--status` lo omite.
+    let dir = fixture("gen-ts");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        "{\"name\": \"mini\", \"main\": \"src/main.ts\"}",
+    )
+    .unwrap();
+    fs::write(
+        src.join("main.ts"),
+        "import { arranca } from \"./hand\";\n\narranca();\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("hand.ts"),
+        "export function arranca(): number {\n    return 1;\n}\n\nexport function huerfana(): number {\n    return 2;\n}\n",
+    )
+    .unwrap();
+    fs::write(src.join("routeTree.gen.ts"), "export type Arbol = { n: number };\n")
+        .unwrap();
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    assert!(
+        out.contains("src/routeTree.gen.ts"),
+        "init informa el .gen.ts sin marca: {out}"
+    );
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "sale 0: {out}");
+    assert!(out.contains("huerfana"), "lo de a mano se lista: {out}");
+    assert!(
+        !out.contains("Arbol"),
+        "el .gen.ts sin marca no se lista: {out}"
+    );
+    assert!(
+        out.contains("1 en código generado (omitidos)"),
+        "se cuenta aparte: {out}"
+    );
+}
+
+#[test]
+fn toml_generated_amplia_sin_reemplazar() {
+    // T-RUST-18U: `[generated]` suma a los defectos (un directorio
+    // propio) sin achicar la detección: el extra se omite y el muerto
+    // a mano se sigue listando.
+    let dir = fixture("gencfg");
+    write_status_fixture(&dir);
+    fs::create_dir_all(dir.join("app").join("codegen")).unwrap();
+    fs::write(
+        dir.join("app").join("codegen").join("extra.py"),
+        "def tapada():\n    return 9\n",
+    )
+    .unwrap();
+    init_ok(&dir, "generated: 1 file(s) (app/gen.py)");
+    // El extra a mano todavía se lista: el defecto no lo cubre.
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "sale 0: {out}");
+    assert!(out.contains("tapada"), "sin sección se lista: {out}");
+    // Declarado en `[generated]`, se omite y se cuenta (1 gen.py + 1 extra).
+    // Las rutas van relativas a la raíz del proyecto (el derivado usa
+    // `root = "app"`, así que el prefijo es `codegen/`).
+    let toml = dir.join("mcview.toml");
+    let mut text = fs::read_to_string(&toml).expect("toml derivado");
+    text.push_str("\n[generated]\ndirs = [\"codegen/\"]\n");
+    fs::write(&toml, text).unwrap();
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "sale 0: {out}");
+    assert!(out.contains("huerfana"), "lo de a mano se lista: {out}");
+    assert!(!out.contains("tapada"), "el extra declarado no se lista: {out}");
+    assert!(
+        out.contains("2 en código generado (omitidos)"),
+        "defecto + declarado: {out}"
     );
 }

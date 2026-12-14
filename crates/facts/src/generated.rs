@@ -12,6 +12,11 @@
 //! - `DO NOT EDIT` o `Code generated` en las primeras líneas (los
 //!   generadores habituales lo escriben arriba);
 //! - patrón `linguist-generated` en el `.gitattributes` de la raíz.
+//! - ruta conocida (T-RUST-18U): directorios que los frameworks generan
+//!   sin marca (`.react-router/`, `.next/`, `.svelte-kit/`, `.nuxt/`,
+//!   `.astro/`, `.vercel/`) y archivos (`*.gen.ts`, `routeTree.gen.ts`).
+//!   No lee el disco: vale en cualquier profundidad y se amplía con la
+//!   sección `[generated]` del `mcview.toml` (se suma a los defectos).
 //! La comparación de marcas es insensible a mayúsculas; `head` recibe
 //! como máximo las 5 primeras líneas del archivo.
 
@@ -23,6 +28,64 @@ pub const HEAD_LINES: usize = 5;
 
 /// Marcas de generado en la cabecera, en minúsculas para comparar.
 const HEAD_MARKS: &[&str] = &["@generated", "do not edit", "code generated"];
+
+/// Directorios generados por los frameworks (T-RUST-18U): su contenido
+/// entra al área `generated` aunque no traiga marca. Comparación por
+/// segmento exacto (no glob): vale en cualquier profundidad
+/// (`apps/x/.next/...` también casa) y no casa con prefijos parecidos
+/// (`minext/` o `anext/` no son `.next/`).
+pub const DEFAULT_GENERATED_DIRS: &[&str] = &[
+    ".react-router",
+    ".next",
+    ".svelte-kit",
+    ".nuxt",
+    ".astro",
+    ".vercel",
+];
+
+/// Archivos generados por nombre (T-RUST-18U): se casan con
+/// [`pattern_matches`] contra la ruta relativa (un patrón sin `/` casa
+/// por nombre base, regla de git). `*.gen.ts` ya cubre
+/// `routeTree.gen.ts`; se lista igual para que el informe cite lo que
+/// el ticket pide.
+pub const DEFAULT_GENERATED_FILES: &[&str] = &["*.gen.ts", "routeTree.gen.ts"];
+
+/// Una ruta es generada por directorio/archivo conocido (T-RUST-18U),
+/// sin leer el disco: algún segmento es un directorio conocido (o la
+/// ruta vive bajo un prefijo declarado con `/`, como `app/codegen/`) o
+/// la ruta casa con un patrón conocido. Las listas son las efectivas
+/// (las de la config, que ya traen los defectos incluidos).
+pub fn path_is_generated<D: AsRef<str>, F: AsRef<str>>(
+    rel: &str,
+    dirs: &[D],
+    files: &[F],
+) -> bool {
+    for d in dirs {
+        let d = d.as_ref();
+        // `/` final opcional: `.react-router/` y `.react-router` valen
+        // lo mismo.
+        let d = d.strip_suffix('/').unwrap_or(d);
+        if d.is_empty() {
+            continue;
+        }
+        if d.contains('/') {
+            // Prefijo de ruta: el archivo vive dentro (`app/codegen/`).
+            if rel == d || rel.starts_with(&format!("{d}/")) {
+                return true;
+            }
+        } else if rel.split('/').any(|seg| seg == d) {
+            // Segmento exacto a cualquier profundidad: no casa con
+            // prefijos parecidos (`anext/` no es `.next/`).
+            return true;
+        }
+    }
+    files.iter().any(|pat| pattern_matches(pat.as_ref(), rel))
+}
+
+/// Como [`path_is_generated`] con las listas por defecto.
+pub fn path_is_known_generated(rel: &str) -> bool {
+    path_is_generated(rel, DEFAULT_GENERATED_DIRS, DEFAULT_GENERATED_FILES)
+}
 
 /// `head` (las primeras líneas del archivo) parece generado.
 pub fn head_is_generated(head: &str) -> bool {
@@ -217,22 +280,66 @@ pub fn load_gitattributes(root: &Path) -> AttrRules {
     AttrRules::vacio()
 }
 
-/// Archivos generados entre `rels` (rutas relativas a `root`): cabecera o
-/// `.gitattributes`. Lee como máximo las primeras líneas de cada archivo.
+/// Archivos generados entre `rels` (rutas relativas a `root`): ruta
+/// conocida (T-RUST-18U), cabecera o `.gitattributes`. Lee como máximo
+/// las primeras líneas de cada archivo.
 pub fn scan(root: &Path, rels: &[String]) -> BTreeSet<String> {
+    scan_with(
+        root,
+        rels,
+        &DEFAULT_GENERATED_DIRS
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+        &DEFAULT_GENERATED_FILES
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Como [`scan`], con listas explícitas (las que trae la config, que ya
+/// incluyen los defectos): la ruta conocida no lee el disco, la cabecera
+/// y `.gitattributes` sí.
+pub fn scan_with<D: AsRef<str>, F: AsRef<str>>(
+    root: &Path,
+    rels: &[String],
+    dirs: &[D],
+    files: &[F],
+) -> BTreeSet<String> {
     let attrs = load_gitattributes(root);
     let mut out = BTreeSet::new();
     for rel in rels {
-        if is_generated(root, rel, &attrs) {
+        if is_generated_with(root, rel, &attrs, dirs, files) {
             out.insert(rel.clone());
         }
     }
     out
 }
 
-/// Un archivo es generado por cabecera o por la última regla de
-/// `.gitattributes` que casa con su ruta.
+/// Un archivo es generado por ruta conocida (T-RUST-18U), por cabecera
+/// o por la última regla de `.gitattributes` que casa con su ruta.
 pub fn is_generated(root: &Path, rel: &str, attrs: &AttrRules) -> bool {
+    is_generated_with(
+        root,
+        rel,
+        attrs,
+        DEFAULT_GENERATED_DIRS,
+        DEFAULT_GENERATED_FILES,
+    )
+}
+
+/// Como [`is_generated`], con listas explícitas (las de la config).
+pub fn is_generated_with<D: AsRef<str>, F: AsRef<str>>(
+    root: &Path,
+    rel: &str,
+    attrs: &AttrRules,
+    dirs: &[D],
+    files: &[F],
+) -> bool {
+    if path_is_generated(rel, dirs, files) {
+        return true;
+    }
     let path = root.join(rel);
     if let Ok(bytes) = std::fs::read(&path) {
         let text = String::from_utf8_lossy(&bytes);
@@ -336,6 +443,91 @@ mod tests {
         assert_eq!(
             scan(&dir, &rels),
             BTreeSet::from(["gen/a.rs".to_string(), "gen/b.rs".to_string()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ruta_conocida_casa_en_cualquier_profundidad() {
+        // T-RUST-18U (openship: `apps/email/client/.react-router/` sin
+        // marca): el segmento exacto casa a cualquier profundidad y no
+        // casa con parecidos.
+        assert!(path_is_known_generated(
+            "apps/email/client/.react-router/types/routes.ts"
+        ));
+        assert!(path_is_known_generated(".next/server/app.js"));
+        assert!(path_is_known_generated("a/.svelte-kit/b/c.ts"));
+        assert!(path_is_known_generated("x/.nuxt/y.ts"));
+        assert!(path_is_known_generated("x/.astro/y.ts"));
+        assert!(path_is_known_generated("x/.vercel/y.ts"));
+        assert!(!path_is_known_generated("apps/minext/a.ts"));
+        assert!(!path_is_known_generated("apps/anext-bak/a.ts"));
+        assert!(!path_is_known_generated("src/app.ts"));
+        // La config acepta prefijo con `/` (además del segmento): la
+        // sección `[generated]` amplía sin reemplazar.
+        assert!(path_is_generated(
+            "app/codegen/a.ts",
+            &["app/codegen/".to_string()],
+            &Vec::<String>::new()
+        ));
+        assert!(!path_is_generated(
+            "app/otro/a.ts",
+            &["app/codegen/".to_string()],
+            &Vec::<String>::new()
+        ));
+    }
+
+    #[test]
+    fn archivo_conocido_casa_sin_marca() {
+        // T-RUST-18U: `*.gen.ts` y `routeTree.gen.ts` (TanStack Router)
+        // entran aunque no traigan cabecera ni attributes.
+        assert!(path_is_known_generated("src/routeTree.gen.ts"));
+        assert!(path_is_known_generated("src/routes/x.gen.ts"));
+        assert!(!path_is_known_generated("src/gen.ts"));
+        assert!(!path_is_known_generated("src/mano.ts"));
+    }
+
+    #[test]
+    fn scan_with_suma_ruta_a_cabecera_y_atributos() {
+        // T-RUST-18U: la ruta conocida se suma, no reemplaza: cabecera
+        // y `.gitattributes` siguen marcando, y las listas explícitas
+        // (las de la config) amplían los defectos.
+        let dir = std::env::temp_dir().join(format!("mcview-gen18u-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("app/.react-router/types")).unwrap();
+        std::fs::create_dir_all(dir.join("extra-gen")).unwrap();
+        std::fs::write(
+            dir.join("app/.react-router/types/x.ts"),
+            "export type Rota = { id: string };\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("extra-gen/a.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(dir.join("mano.ts"), "export const m = 1;\n").unwrap();
+        let rels = vec![
+            "app/.react-router/types/x.ts".to_string(),
+            "extra-gen/a.ts".to_string(),
+            "mano.ts".to_string(),
+        ];
+        let dirs: Vec<String> = DEFAULT_GENERATED_DIRS
+            .iter()
+            .map(|s| s.to_string())
+            .chain(std::iter::once("extra-gen".to_string()))
+            .collect();
+        let files: Vec<String> = DEFAULT_GENERATED_FILES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            scan_with(&dir, &rels, &dirs, &files),
+            BTreeSet::from([
+                "app/.react-router/types/x.ts".to_string(),
+                "extra-gen/a.ts".to_string(),
+            ])
+        );
+        // Con solo los defectos, el extra a mano queda fuera.
+        assert_eq!(
+            scan(&dir, &rels),
+            BTreeSet::from(["app/.react-router/types/x.ts".to_string()])
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

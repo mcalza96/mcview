@@ -81,6 +81,17 @@ pub struct Config {
     pub observability: Vec<String>,
     pub transport: Vec<String>,
     pub locks: Vec<toml::Value>,
+    /// `[generated]` (T-RUST-18U): directorios y archivos que entran al
+    /// área `generated` aunque no traigan marca. Se SUMAN a los defectos
+    /// (`generated::DEFAULT_GENERATED_DIRS` / `DEFAULT_GENERATED_FILES`):
+    /// declarar la sección nunca achica la detección.
+    /// ```toml
+    /// [generated]
+    /// dirs = ["app/codegen/"]   # además de .react-router/, .next/, ...
+    /// files = ["*.g.ts"]        # además de *.gen.ts, routeTree.gen.ts
+    /// ```
+    pub generated_dirs: Vec<String>,
+    pub generated_files: Vec<String>,
     pub surfaces: BTreeMap<String, Vec<String>>,
     pub dispatch: toml::Value,
     pub min_statements: i64,
@@ -236,6 +247,27 @@ impl Config {
             _ => Vec::new(),
         };
 
+        // T-RUST-18U: la sección suma a los defectos, nunca los reemplaza.
+        let generated = doc.get("generated");
+        let mut generated_dirs: Vec<String> = super::generated::DEFAULT_GENERATED_DIRS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for d in strings(generated.and_then(|g| g.get("dirs"))) {
+            if !generated_dirs.contains(&d) {
+                generated_dirs.push(d);
+            }
+        }
+        let mut generated_files: Vec<String> = super::generated::DEFAULT_GENERATED_FILES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for f in strings(generated.and_then(|g| g.get("files"))) {
+            if !generated_files.contains(&f) {
+                generated_files.push(f);
+            }
+        }
+
         Ok(Config {
             name,
             root,
@@ -267,6 +299,8 @@ impl Config {
             min_statements_block: int_or(duplicates.and_then(|d| d.get("min_statements_block")), 3),
             jaccard_threshold: float_or(duplicates.and_then(|d| d.get("jaccard_threshold")), 0.80),
             primitives: primitives_of(doc.get("primitives")),
+            generated_dirs,
+            generated_files,
         })
     }
 

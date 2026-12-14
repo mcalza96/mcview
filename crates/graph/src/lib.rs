@@ -1517,6 +1517,16 @@ mod tests {
             min_statements_block: 3,
             jaccard_threshold: 0.80,
             primitives: Default::default(),
+            // T-RUST-18U: la config real siempre trae los defectos (load
+            // los suma); el helper de tests los replica a mano.
+            generated_dirs: mcview_facts::generated::DEFAULT_GENERATED_DIRS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            generated_files: mcview_facts::generated::DEFAULT_GENERATED_FILES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
         }
     }
 

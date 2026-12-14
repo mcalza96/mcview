@@ -157,7 +157,8 @@ pub struct Index {
     /// (facts hash at read time, observations) — runtime files are
     /// re-read when the facts move under them or on `refresh_runtime`.
     runtime: Option<(String, BTreeMap<String, i64>)>,
-    /// Archivos generados (T-RUST-18K, área `generated`): cabecera
+    /// Archivos generados (T-RUST-18K, área `generated`; rutas conocidas
+    /// T-RUST-18U): ruta conocida (`[generated]` + defectos), cabecera
     /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
     /// en `.gitattributes`. Se calcula una vez sobre las claves de hechos.
     generated: Option<BTreeSet<String>>,
@@ -257,14 +258,20 @@ impl Index {
     }
 
     /// Archivos generados del proyecto (T-RUST-18K, área `generated`,
-    /// decisión M-417 opción B): se detectan por cabecera o
-    /// `.gitattributes` y se cachean. El grafo NO los excluye — sus
+    /// decisión M-417 opción B; rutas conocidas T-RUST-18U): se detectan
+    /// por ruta conocida (`[generated]` + defectos), por cabecera o por
+    /// `.gitattributes`, y se cachean. El grafo NO los excluye — sus
     /// llamadas mantienen vivo el código a mano —; solo la presentación
     /// los aparta (`--status` los cuenta aparte, duplicados al final).
     pub fn generated_files(&mut self) -> &BTreeSet<String> {
         if self.generated.is_none() {
             let rels: Vec<String> = self.facts.keys().cloned().collect();
-            let set = mcview_facts::generated::scan(&self.cfg.root, &rels);
+            let set = mcview_facts::generated::scan_with(
+                &self.cfg.root,
+                &rels,
+                &self.cfg.generated_dirs,
+                &self.cfg.generated_files,
+            );
             self.generated = Some(set);
         }
         self.generated.as_ref().expect("generated just ensured")

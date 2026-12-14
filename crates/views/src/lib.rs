@@ -30,6 +30,7 @@ pub mod journey;
 pub mod locks;
 pub mod orient;
 pub mod page;
+pub mod primitives;
 pub mod route;
 pub mod seams;
 pub mod services;
@@ -93,6 +94,9 @@ pub use orient::{
     Caliente, DupSymbol, DupType12, DupType3, DuplicateRow, Duplicates, NeighborRow, Neighbors,
     OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
     COHESION_MINIMA, DEFAULT_TOP, FRIO,
+};
+pub use primitives::{
+    deviations as primitives_deviations, Deviation, PrimitiveDeviations,
 };
 // `route::trace`/`report` llevan alias: `sequence::trace`/`report` ocupan la raíz.
 pub use route::{

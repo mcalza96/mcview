@@ -146,9 +146,11 @@ struct Args {
     check_symbols: Option<String>,
     json_stdin: bool,
     check_git: bool,
+    // T-RUST-17B: `--primitives` (desvíos de primitiva declarada).
+    primitives: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]] [--primitives]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -257,6 +259,7 @@ fn parse_args() -> Args {
             "--symbols" => a.check_symbols = Some(next_value("--symbols")),
             "--json-stdin" => a.json_stdin = true,
             "--git" => a.check_git = true,
+            "--primitives" => a.primitives = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -1148,6 +1151,68 @@ fn print_crossings_rows(c: &mcview_views::seams::Crossings) {
 
 // ---------------------------------------------------------------------- main
 
+/// `--primitives` (T-RUST-17B): desvíos de primitiva declarada en
+/// `[primitives.<nombre>]`. El texto fuente se lee aquí, como en
+/// `--views`, porque los literales de los marcadores no viven en los
+/// hechos; el cómputo calce/exclusión vive en `mcview_views::primitives`.
+fn run_primitives(index: &Index, json: bool) {
+    let cfg = index.config();
+    let mut sources: BTreeMap<String, String> = BTreeMap::new();
+    for rel in index.facts().keys() {
+        let text = std::fs::read_to_string(cfg.root.join(rel)).unwrap_or_default();
+        sources.insert(rel.clone(), text);
+    }
+    let report =
+        mcview_views::primitives::deviations(index.facts(), &sources, &cfg.primitives);
+    if json {
+        let mut primitivas = serde_json::Map::new();
+        for (name, p) in &report {
+            let desvios: Vec<serde_json::Value> = p
+                .deviations
+                .iter()
+                .map(|d| {
+                    serde_json::json!({
+                        "archivo": d.file,
+                        "linea": d.line,
+                        "simbolo": d.name,
+                        "marcador": d.marker,
+                    })
+                })
+                .collect();
+            primitivas.insert(
+                name.clone(),
+                serde_json::json!({ "canonico": p.canonical, "desvios": desvios }),
+            );
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "primitivas_declaradas": !cfg.primitives.is_empty(),
+                "primitivas": primitivas,
+            }))
+            .unwrap()
+        );
+        return;
+    }
+    if cfg.primitives.is_empty() {
+        println!("\n  primitivas: no hay primitivas declaradas en la config ([primitives.<nombre>])\n");
+        return;
+    }
+    for (name, p) in &report {
+        println!("\n  PRIMITIVA {name} — canónico: {}", p.canonical);
+        if p.deviations.is_empty() {
+            println!("    sin desvíos");
+        }
+        for d in &p.deviations {
+            println!(
+                "    desvío: {}:{} {} [{}]",
+                d.file, d.line, d.name, d.marker
+            );
+        }
+    }
+    println!();
+}
+
 fn main() {
     let t0 = Instant::now();
     let args = parse_args();
@@ -1321,6 +1386,10 @@ fn main() {
     };
     if let Some(file) = &args.exists {
         run_exists(&index, file, args.json);
+        return;
+    }
+    if args.primitives {
+        run_primitives(&index, args.json);
         return;
     }
 

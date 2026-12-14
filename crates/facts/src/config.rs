@@ -41,6 +41,15 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     ".svelte-kit",
 ];
 
+/// Una primitiva declarada en `[primitives.<nombre>]` (T-RUST-17B):
+/// `canonical` es la ruta cualificada de la implementación buena y
+/// `raw` los marcadores crudos que nadie debería usar fuera de ella.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Primitive {
+    pub canonical: String,
+    pub raw: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub name: String,
@@ -73,6 +82,8 @@ pub struct Config {
     pub min_statements: i64,
     pub min_statements_block: i64,
     pub jaccard_threshold: f64,
+    /// `[primitives.<nombre>]` (T-RUST-17B): vacío si la config no declara.
+    pub primitives: BTreeMap<String, Primitive>,
 }
 
 fn strings(value: Option<&toml::Value>) -> Vec<String> {
@@ -100,6 +111,30 @@ fn string_map(value: Option<&toml::Value>) -> BTreeMap<String, Vec<String>> {
             .collect(),
         _ => BTreeMap::new(),
     }
+}
+
+/// `[primitives.<nombre>]` → mapa nombre → {canonical, raw}. Una entrada
+/// que no es tabla se lee como primitiva vacía (nunca se rechaza el toml
+/// por una forma no interpretada, igual que `seams`/`services`).
+fn primitives_of(value: Option<&toml::Value>) -> BTreeMap<String, Primitive> {
+    let mut out = BTreeMap::new();
+    if let Some(toml::Value::Table(table)) = value {
+        for (name, entry) in table {
+            let canonical = entry
+                .get("canonical")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            out.insert(
+                name.clone(),
+                Primitive {
+                    canonical,
+                    raw: strings(entry.get("raw")),
+                },
+            );
+        }
+    }
+    out
 }
 
 fn table_or_empty(value: Option<&toml::Value>) -> toml::Value {
@@ -224,6 +259,7 @@ impl Config {
             min_statements: int_or(duplicates.and_then(|d| d.get("min_statements")), 4),
             min_statements_block: int_or(duplicates.and_then(|d| d.get("min_statements_block")), 3),
             jaccard_threshold: float_or(duplicates.and_then(|d| d.get("jaccard_threshold")), 0.80),
+            primitives: primitives_of(doc.get("primitives")),
         })
     }
 

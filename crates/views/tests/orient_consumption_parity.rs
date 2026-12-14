@@ -186,7 +186,7 @@ fn orient_matches_oracle_for_both_targets_with_and_without_dups() {
     let mut diffs: Vec<String> = Vec::new();
     let mut max_float_diff = 0.0f64;
     for (name, pair) in &o.targets {
-        let none = orient(&g, &o.config, &rank, &g.levels, None, name, 8)
+        let none = orient(&g, &o.config, &rank, &g.levels, None, &std::collections::BTreeSet::new(), name, 8)
             .unwrap_or_else(|e| panic!("orient({name}) errored: {e:?}"));
         collect_diffs(
             &format!("{name}.none"),
@@ -195,7 +195,7 @@ fn orient_matches_oracle_for_both_targets_with_and_without_dups() {
             &mut diffs,
             &mut max_float_diff,
         );
-        let with = orient(&g, &o.config, &rank, &g.levels, Some(&o.dups), name, 8)
+        let with = orient(&g, &o.config, &rank, &g.levels, Some(&o.dups), &std::collections::BTreeSet::new(), name, 8)
             .unwrap_or_else(|e| panic!("orient({name}, dups) errored: {e:?}"));
         collect_diffs(
             &format!("{name}.with_dups"),
@@ -222,7 +222,7 @@ fn nonexistent_target_returns_the_same_error() {
     assert_eq!(value, o.nonexistent, "resolve error vs oracle");
 
     let rank = pagerank(&g, &o.config);
-    let err = orient(&g, &o.config, &rank, &g.levels, None, "this-target-does-not-exist-xyz", 8)
+    let err = orient(&g, &o.config, &rank, &g.levels, None, &std::collections::BTreeSet::new(), "this-target-does-not-exist-xyz", 8)
         .expect_err("orient of a nonexistent target must error");
     assert!(matches!(err, OrientError::Resolve { .. }));
     let value = serde_json::to_value(&err).expect("orient error serializes");
@@ -301,8 +301,8 @@ fn orient_and_no_consumer_are_deterministic() {
     let o = orient_oracle();
     let rank = pagerank(&g, &o.config);
     for name in o.targets.keys() {
-        let a = orient(&g, &o.config, &rank, &g.levels, Some(&o.dups), name, 8);
-        let b = orient(&g, &o.config, &rank, &g.levels, Some(&o.dups), name, 8);
+        let a = orient(&g, &o.config, &rank, &g.levels, Some(&o.dups), &std::collections::BTreeSet::new(), name, 8);
+        let b = orient(&g, &o.config, &rank, &g.levels, Some(&o.dups), &std::collections::BTreeSet::new(), name, 8);
         assert_eq!(a, b, "orient({name}) differs between runs");
     }
     let fx = fixture_oracle();

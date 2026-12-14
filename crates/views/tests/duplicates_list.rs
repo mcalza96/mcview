@@ -28,10 +28,12 @@ fn reporte() -> DuplicatesReport {
             Type12Group {
                 fingerprint: "big".to_owned(),
                 symbols: grande,
+                espejo: false,
             },
             Type12Group {
                 fingerprint: "solo_b".to_owned(),
                 symbols: vec![sym("x", "src/b.rs"), sym("y", "src/b.rs")],
+                espejo: false,
             },
         ],
         type3: vec![
@@ -40,12 +42,14 @@ fn reporte() -> DuplicatesReport {
                 a: sym("p", "src/a.rs"),
                 b: sym("q", "src/c.rs"),
                 tokens: 10,
+                espejo: false,
             },
             Type3Pair {
                 jaccard: 0.8,
                 a: sym("r", "src/b.rs"),
                 b: sym("s", "src/c.rs"),
                 tokens: 8,
+                espejo: false,
             },
         ],
     }

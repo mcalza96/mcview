@@ -80,6 +80,9 @@ struct Facts {
     /// Re-exports a otro archivo (fila TypeScript, T-RUST-19C retorno 1):
     /// (`exportado`, `importado`, `spec`).
     reexports: Vec<(String, String, String)>,
+    /// Métodos dentro de `impl Trait for Tipo` (T-RUST-19M):
+    /// (`line`, `name`, `trait_name`, `trait_path`).
+    impl_methods: Vec<(i64, String, String, String)>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -150,6 +153,18 @@ impl From<&mcview_facts::FileFacts> for Facts {
                 .reexports
                 .iter()
                 .map(|r| (r.exported.clone(), r.imported.clone(), r.spec.clone()))
+                .collect(),
+            impl_methods: f
+                .impl_methods
+                .iter()
+                .map(|m| {
+                    (
+                        m.line as i64,
+                        m.name.clone(),
+                        m.trait_name.clone(),
+                        m.trait_path.clone(),
+                    )
+                })
                 .collect(),
         }
     }
@@ -762,8 +777,21 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-18E (solo Rust): los métodos de `impl <TraitExterno> for T`
     // viven mientras su tipo viva. Después de la resolución, antes de
     // sembrar: solo agrega aristas, nada ya vivo se mueve.
+    // T-RUST-19M: superset con hechos del extractor (`impl_methods`): todo
+    // método de trait externo es raíz implícita; el de trait propio vive
+    // solo si el trait tiene uso vivo (arista trait → método).
     if cfg.language == "rust" {
         enlazar_impl_externa(&mut g);
+        let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
+            BTreeMap::new();
+        for (rel, facts) in facts_by_file {
+            if !facts.impl_methods.is_empty() {
+                impl_por_archivo.insert(rel.clone(), facts.impl_methods.clone());
+            }
+        }
+        if !impl_por_archivo.is_empty() {
+            enlazar_impl_trait_19m(&mut g, &impl_por_archivo, cfg);
+        }
     }
     // T-RUST-19C (1): las aristas de producto a símbolos del área `test`
     // no cuentan en alcance ni peso: se podan al construir, en todos los
@@ -1127,6 +1155,101 @@ fn enlazar_impl_externa(g: &mut Graph) {
         }
     }
     for (src, linea, dst) in enlaces {
+        g.edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        g.strong_edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
+        g.call_order.entry(src).or_default().push((linea, dst));
+    }
+}
+
+/// Regla T-RUST-19M (superset de 18E): todo método de un `impl Trait for T`
+/// cuyo trait NO se define en el workspace es raíz implícita (lo invoca la
+/// crate dueña del trait: `Visit`/`VisitMut`/`Fold` de syn, serde, clap…),
+/// igual que `Drop`/`Display`. Sus callees dejan de morir en cascada por el
+/// fixpoint normal.
+///
+/// Para traits del propio workspace el método vive solo si el trait tiene
+/// algún uso vivo: arista trait → método (el trait se vuelve vivo por sus
+/// usos `dyn`/`impl Trait`/cotas, T-RUST-18F (b), y arrastra a sus impls).
+/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2).
+///
+/// El trait se considera propio cuando su último segmento coincide con un
+/// símbolo `type` del workspace (los `trait_item` se extraen como `type`);
+/// si no, es externo. La decisión es por nombre, documentada como
+/// aproximación: un homónimo tipo/trait externo colisiona a favor de
+/// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
+fn enlazar_impl_trait_19m(
+    g: &mut Graph,
+    impl_por_archivo: &BTreeMap<String, Vec<(i64, String, String, String)>>,
+    cfg: &Config,
+) {
+    // Nombres de tipos definidos en el workspace (traits incluidos, que la
+    // extracción mapea a `type`).
+    let mut tipos_definidos: BTreeSet<String> = BTreeSet::new();
+    for s in g.symbols.values() {
+        if s.kind == "type" {
+            tipos_definidos.insert(s.name.clone());
+        }
+    }
+    // id de método por (archivo, línea, nombre) para resolver cada entrada.
+    let mut por_sitio: BTreeMap<(String, i64, String), String> = BTreeMap::new();
+    for (rel, lst) in &g.by_file {
+        for sid in lst {
+            if let Some(s) = g.symbols.get(sid) {
+                if s.kind == "function" {
+                    por_sitio.insert((rel.clone(), s.line, s.name.clone()), sid.clone());
+                }
+            }
+        }
+    }
+    let mut raices: Vec<(String, String)> = Vec::new();
+    let mut aristas_trait: Vec<(String, i64, String)> = Vec::new();
+    for (rel, metodos) in impl_por_archivo {
+        for (linea, nombre, trait_nombre, _trait_path) in metodos {
+            let Some(mid) = por_sitio
+                .get(&(rel.clone(), *linea, nombre.clone()))
+                .cloned()
+            else {
+                continue;
+            };
+            if tipos_definidos.contains(trait_nombre) {
+                // Trait propio: cada definición homónima apunta al método.
+                if let Some(defs) = g.by_name.get(trait_nombre) {
+                    for did in defs.clone() {
+                        let es_tipo = g
+                            .symbols
+                            .get(&did)
+                            .is_some_and(|s| s.kind == "type");
+                        if es_tipo {
+                            aristas_trait.push((did, *linea, mid.clone()));
+                        }
+                    }
+                }
+            } else {
+                // Trait externo: raíz implícita (producto solo en producto).
+                raices.push((rel.clone(), mid));
+            }
+        }
+    }
+    for (rel, mid) in raices {
+        if g.roots.insert(mid.clone()) {
+            *g.reasons.entry("external_trait_impl".to_owned()).or_insert(0) += 1;
+            g.roots_by_reason
+                .entry("external_trait_impl".to_owned())
+                .or_default()
+                .insert(mid.clone());
+        }
+        if cfg.is_product_dir(&rel) {
+            g.product_roots.insert(mid);
+        }
+    }
+    for (src, linea, dst) in aristas_trait {
         g.edges
             .entry(src.clone())
             .or_default()

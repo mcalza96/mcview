@@ -64,7 +64,7 @@
 //! discarding was turning one bad binding into a file with no facts at
 //! all, absolute cross-crate calls included.
 
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -434,6 +434,30 @@ fn expr_use_site<'a>(
     }
 }
 
+/// Ruta escrita de un trait en cabecera de `impl`/`dyn`/cotas, sin los
+/// argumentos genéricos ni lifetimes (`Visit<'ast>` → `["Visit"]`,
+/// `syn::visit::Visit<'ast>` → `["syn", "visit", "Visit"]`). `path_segments`
+/// solo entiende rutas peladas; el `trait` de un `impl_item` suele ser un
+/// `generic_type` y sin este despliegue el impl genérico no registra nada
+/// (T-RUST-19M: el `Visit<'ast>` de ox-tools).
+fn trait_path_segments(node: Node, src: &str) -> Option<Vec<String>> {
+    match node.kind() {
+        "generic_type" => node
+            .child_by_field_name("type")
+            .and_then(|t| trait_path_segments(t, src)),
+        "scoped_type_identifier" => {
+            let name = node.child_by_field_name("name")?;
+            let mut segs = node
+                .child_by_field_name("path")
+                .and_then(|p| trait_path_segments(p, src))
+                .unwrap_or_default();
+            segs.push(text(name, src).to_owned());
+            Some(segs)
+        }
+        _ => path_segments(node, src),
+    }
+}
+
 /// Nearest enclosing `impl`/`trait` that names a trait (T-RUST-04Q2 T2): the
 /// `impl Trait` header's trait, or the `trait Trait` itself. An inherent
 /// `impl` (no trait) stops the climb with nothing — its methods indicate
@@ -454,7 +478,7 @@ fn enclosing_trait<'a>(
             "impl_item" => {
                 return p
                     .child_by_field_name("trait")
-                    .and_then(|t| path_segments(t, src));
+                    .and_then(|t| trait_path_segments(t, src));
             }
             _ => {}
         }
@@ -1777,13 +1801,14 @@ fn serde_gap(b: &[u8], mut j: usize) -> usize {
     j
 }
 
-/// `(name, segments)` nombrados en los strings de las claves serde dentro
-/// del texto de un token tree `#[serde(...)]`, en orden de fuente. Solo
-/// valen formas `clave = "ruta"`: un `default` pelado, un valor sin
-/// string y todo lo que vive dentro de otro string, literal de char o
-/// comentario nunca emite (candado 2 del T-RUST-18G: un string cualquiera
-/// con el mismo nombre fuera de un atributo serde no revive).
-fn serde_attr_refs(token_text: &str) -> Vec<(String, Vec<String>)> {
+/// Escáner compartido serde/clap (T-RUST-18G, T-RUST-19M): `(name, segments)`
+/// nombrados en los strings de `claves` dentro del texto de un token tree
+/// de atributo, en orden de fuente. Solo valen formas `clave = "ruta"`:
+/// un `default` pelado, un valor sin string y todo lo que vive dentro de
+/// otro string, literal de char o comentario nunca emite (candado 2 del
+/// 18G: un string cualquiera con el mismo nombre fuera de un atributo no
+/// revive; el 19M hereda el mismo veto para clap).
+fn attr_string_refs(token_text: &str, claves: &[&str]) -> Vec<(String, Vec<String>)> {
     let b = token_text.as_bytes();
     let n = b.len();
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
@@ -1828,7 +1853,7 @@ fn serde_attr_refs(token_text: &str) -> Vec<(String, Vec<String>)> {
         }
         let word = &token_text[i..j];
         i = j;
-        if !SERDE_REF_KEYS.contains(&word) {
+        if !claves.contains(&word) {
             continue;
         }
         // `clave`, luego `=`, luego `"ruta"`.
@@ -1877,7 +1902,34 @@ fn serde_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>>
     let token = children_of(attr)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(serde_attr_refs(text(token, src)))
+    Some(attr_string_refs(text(token, src), SERDE_REF_KEYS))
+}
+
+/// Claves de clap cuyo string nombra una función (T-RUST-19M): solo
+/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`). Comparte
+/// el escáner `attr_string_refs` con serde (misma forma y mismo veto).
+const CLAP_REF_KEYS: &[&str] = &["value_parser"];
+
+/// `(name, segments)` referenciados por un `attribute_item` de clap
+/// (`#[arg(...)]`, `#[command(...)]`, `#[Parser(...)]`, `#[Args(...)]`):
+/// `None` cuando la cabeza no es clap o no trae token tree. La cabeza se
+/// normaliza con `last_segment`; el token tree trae `value_parser = "ruta"`.
+fn clap_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
+    let attr = children_of(node)
+        .into_iter()
+        .find(|c| c.is_named() && c.kind() == "attribute")?;
+    let head = children_of(attr).into_iter().find(|c| c.is_named())?;
+    let head_name = last_segment(text(head, src));
+    if !matches!(
+        head_name.as_str(),
+        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap"
+    ) {
+        return None;
+    }
+    let token = children_of(attr)
+        .into_iter()
+        .find(|c| c.is_named() && c.kind() == "token_tree")?;
+    Some(attr_string_refs(text(token, src), CLAP_REF_KEYS))
 }
 
 /// Whether `node` lives in test scope: itself or any enclosing inline
@@ -2243,6 +2295,38 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         sym.module = mods.join("::");
     }
 
+    // T-RUST-19M: métodos dentro de `impl Trait for Tipo`, en orden de
+    // walk. `enclosing_trait` da el trait del `impl` (o del `trait`); el
+    // inherente (sin trait) no emite. Solo funciones: el trait propio se
+    // distingue en el grafo por si el nombre del trait se define en el
+    // workspace.
+    let mut impl_methods: Vec<ImplMethod> = Vec::new();
+    for ((&n, sym), _test) in symbol_nodes
+        .iter()
+        .zip(symbols.iter())
+        .zip(symbol_test.iter())
+    {
+        if !is_function_node(n.kind()) {
+            continue;
+        }
+        if let Some(segs) = enclosing_trait(n, src, &parents) {
+            if segs.is_empty() {
+                continue;
+            }
+            if let Some(trait_name) = segs.last().cloned() {
+                if trait_name.is_empty() {
+                    continue;
+                }
+                impl_methods.push(ImplMethod {
+                    line: sym.line,
+                    name: sym.name.clone(),
+                    trait_name,
+                    trait_path: segs.join("::"),
+                });
+            }
+        }
+    }
+
     // Lexical scope: one entry per function symbol, even when the set is
     // empty (the ticket's fixture expects `nuevo → {}`), sorted by
     // `(line, name)` through the map.
@@ -2547,8 +2631,22 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 // extractor lo emite con la ruta `Tipo::f` resuelta como
                 // cualquier ruta escrita. Solo atributos `serde`: otro
                 // string con el mismo nombre nunca revive (candado 2).
+                // T-RUST-19M: `#[arg(value_parser = "f")]` de clap nombra
+                // igual una función; misma forma y mismo veto.
                 if !under_non_use(n, &non_use) {
                     if let Some(refs) = serde_attr_sites(n, src) {
+                        for (name, segs) in refs {
+                            let path = resolve_site(n, Some(segs));
+                            ref_sites.push(RefSite {
+                                line: line_of(n),
+                                name,
+                                fuerza: 1.0,
+                                lexico: true,
+                                path,
+                            });
+                        }
+                    }
+                    if let Some(refs) = clap_attr_sites(n, src) {
                         for (name, segs) in refs {
                             let path = resolve_site(n, Some(segs));
                             ref_sites.push(RefSite {
@@ -2767,6 +2865,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        impl_methods,
     })
 }
 

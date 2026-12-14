@@ -1297,6 +1297,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         imports: importes,
         ambient: ambiente,
         reexports: reexps,
+        impl_methods: Vec::new(),
     })
 }
 
@@ -1370,6 +1371,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         imports: importes,
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
+        impl_methods: Vec::new(),
     })
 }
 

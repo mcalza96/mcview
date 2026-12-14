@@ -109,11 +109,16 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
 /// path or the extractor produced no facts. Same Rust special-case as
-/// [`extract_file`]: the path travels into the extractor.
+/// [`extract_file`]: the path travels into the extractor. The TypeScript
+/// row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
+/// `pages/` directory are emitted as `astro_route` decorators.
 pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     let entry = entry_for_path(path)?;
     if entry.id == "rust" {
         return extract_rust_for_path(path, src);
+    }
+    if entry.id == "typescript" {
+        return typescript::extract_typescript_for_path(path, src);
     }
     (entry.extract)(src)
 }

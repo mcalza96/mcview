@@ -17,8 +17,16 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
         ),
     );
     o.insert(
-        "blocks".to_owned(),
+        "ambient".to_owned(),
         serde_json::Value::Array(
+            f.ambient
+                .iter()
+                .map(|s| serde_json::Value::String(s.clone()))
+                .collect(),
+        ),
+    );
+    o.insert(
+        "blocks".to_owned(),        serde_json::Value::Array(
             f.blocks
                 .iter()
                 .map(|b| {
@@ -77,6 +85,27 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
         ),
     );
     o.insert(
+        "imports".to_owned(),
+        serde_json::Value::Object(
+            f.imports
+                .iter()
+                .map(|(k, b)| {
+                    let mut e = serde_json::Map::new();
+                    e.insert(
+                        "imported".to_owned(),
+                        serde_json::Value::String(b.imported.clone()),
+                    );
+                    e.insert("spec".to_owned(), serde_json::Value::String(b.spec.clone()));
+                    (k.clone(), serde_json::Value::Object(e))
+                })
+                .collect(),
+        ),
+    );
+    o.insert(
+        "is_module".to_owned(),
+        serde_json::Value::Bool(f.is_module),
+    );
+    o.insert(
         "locales".to_owned(),
         serde_json::Value::Array(
             f.locales
@@ -94,6 +123,27 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                                 .collect(),
                         ),
                     );
+                    serde_json::Value::Object(e)
+                })
+                .collect(),
+        ),
+    );
+    o.insert(
+        "reexports".to_owned(),
+        serde_json::Value::Array(
+            f.reexports
+                .iter()
+                .map(|r| {
+                    let mut e = serde_json::Map::new();
+                    e.insert(
+                        "exported".to_owned(),
+                        serde_json::Value::String(r.exported.clone()),
+                    );
+                    e.insert(
+                        "imported".to_owned(),
+                        serde_json::Value::String(r.imported.clone()),
+                    );
+                    e.insert("spec".to_owned(), serde_json::Value::String(r.spec.clone()));
                     serde_json::Value::Object(e)
                 })
                 .collect(),

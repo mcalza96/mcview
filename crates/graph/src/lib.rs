@@ -66,6 +66,20 @@ struct Facts {
     /// Nombres que el archivo default-exporta (fila TypeScript, T-RUST-18M):
     /// el destino de la arista de `import()` dinámico.
     default_exports: Vec<String>,
+    /// Si el archivo es un módulo ES (fila TypeScript, T-RUST-19C).
+    is_module: bool,
+    /// Enlaces de valor importados por nombre local (fila TypeScript,
+    /// T-RUST-19C): `local` → (`importado`, `especificador`).
+    imports: BTreeMap<String, (String, String)>,
+    /// Nombres declarados en bloques ambientales (fila TypeScript,
+    /// T-RUST-19C): `declare global` / `declare module`.
+    ambient: Vec<String>,
+    /// Nombres que el archivo exporta por nombre (fila TypeScript,
+    /// T-RUST-18T): el filtro de locales de la regla 2 los consulta.
+    named_exports: Vec<String>,
+    /// Re-exports a otro archivo (fila TypeScript, T-RUST-19C retorno 1):
+    /// (`exportado`, `importado`, `spec`).
+    reexports: Vec<(String, String, String)>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -124,6 +138,19 @@ impl From<&mcview_facts::FileFacts> for Facts {
                 })
                 .collect(),
             default_exports: f.default_exports.clone(),
+            is_module: f.is_module,
+            imports: f
+                .imports
+                .iter()
+                .map(|(k, b)| (k.clone(), (b.imported.clone(), b.spec.clone())))
+                .collect(),
+            ambient: f.ambient.clone(),
+            named_exports: f.named_exports.clone(),
+            reexports: f
+                .reexports
+                .iter()
+                .map(|r| (r.exported.clone(), r.imported.clone(), r.spec.clone()))
+                .collect(),
         }
     }
 }
@@ -156,6 +183,24 @@ pub struct Graph {
     pub symmod: BTreeMap<String, String>,
     /// archivo → nombres que default-exporta (fila TypeScript, T-RUST-18M).
     pub default_exports: BTreeMap<String, Vec<String>>,
+    /// Archivos que son módulos ES (fila TypeScript, T-RUST-19C): tienen
+    /// `import` o `export`. Sus identificadores no importados solo
+    /// resuelven contra el mismo archivo o globales ambientales.
+    pub es_modules: BTreeSet<String>,
+    /// archivo → nombres que exporta por nombre (fila TypeScript,
+    /// T-RUST-19C): con `default_exports`, lo exportado del módulo.
+    pub named_exports: BTreeMap<String, Vec<String>>,
+    /// (archivo, nombre) ambientales (T-RUST-19C): `declare global` /
+    /// `declare module`, visibles desde cualquier módulo.
+    pub ambient: BTreeSet<(String, String)>,
+    /// Ids de símbolos de tope de archivo (T-RUST-19C): ningún otro
+    /// símbolo del archivo los contiene. Solo un tope (o un exportado)
+    /// puede ser destino cross-file por nombre.
+    pub top_level: BTreeSet<String>,
+    /// archivo → re-exports (`exportado`, `importado`, `spec`) (fila
+    /// TypeScript, T-RUST-19C retorno 1): la cadena que un import que
+    /// llega al archivo debe seguir hasta la declaración.
+    pub reexports: BTreeMap<String, Vec<(String, String, String)>>,
 }
 
 impl Graph {
@@ -634,12 +679,31 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             g.default_exports
                 .insert(rel.clone(), facts.default_exports.clone());
         }
+        if facts.is_module {
+            g.es_modules.insert(rel.clone());
+        }
+        if !facts.named_exports.is_empty() {
+            g.named_exports
+                .insert(rel.clone(), facts.named_exports.clone());
+        }
+        if !facts.reexports.is_empty() {
+            g.reexports.insert(rel.clone(), facts.reexports.clone());
+        }
+        for nm in &facts.ambient {
+            if !nm.is_empty() {
+                g.ambient.insert((rel.clone(), nm.clone()));
+            }
+        }
         if !facts.alias.is_empty() {
             alias_by_file.insert(rel.clone(), facts.alias.clone());
         }
         for (ln, mark) in &facts.branches {
             g.branches.insert(format!("{rel}:{ln}"), mark.clone());
         }
+        // T-RUST-19C retorno 1: el barrel solo reexporta (sin símbolos);
+        // igual cuenta como archivo conocido para que el spec resuelva a
+        // él y la cadena siga hasta la declaración.
+        g.by_file.entry(rel.clone()).or_default();
     }
     // sort estable por span ascendente: el más ajustado primero.
     let spans: BTreeMap<String, i64> = g
@@ -649,6 +713,23 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         .collect();
     for lst in g.by_file.values_mut() {
         lst.sort_by_key(|sid| spans[sid]);
+    }
+    // T-RUST-19C: topes de archivo — sin otro símbolo del archivo que los
+    // contenga (mismo predicado que `by_containment`: inicio estricto).
+    // Solo ellos (o un exportado) reciben aristas cross-file por nombre.
+    for lst in g.by_file.values() {
+        for sid in lst {
+            let s = &g.symbols[sid];
+            let anidado = lst.iter().any(|otro| {
+                otro != sid && {
+                    let o = &g.symbols[otro];
+                    o.line < s.line && s.end <= o.end
+                }
+            });
+            if !anidado {
+                g.top_level.insert(sid.clone());
+            }
+        }
     }
 
     // Paso 2 — resolución cross-file y razones de raíz. En proyectos Rust
@@ -684,8 +765,69 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     if cfg.language == "rust" {
         enlazar_impl_externa(&mut g);
     }
+    // T-RUST-19C (1): las aristas de producto a símbolos del área `test`
+    // no cuentan en alcance ni peso: se podan al construir, en todos los
+    // canales (edges, strong, call_order, module_refs y weights). La
+    // dirección test→producto y test→test queda intacta. Solo fila
+    // TypeScript: el corpus Python del oráculo (facts/graph.json) sigue
+    // byte-idéntico y la paridad contra `oracle_dump.py` no se mueve; la
+    // regla vive donde el ticket la pide (alcance openship/TS) sin
+    // reescribir el oráculo Python.
+    if cfg.language == "typescript" {
+        recortar_test(&mut g, cfg);
+    }
     seed_from_surfaces(&mut g, cfg);
     g
+}
+
+/// T-RUST-19C (1): poda de alcance producto→test. Un origen de producto
+/// (archivo bajo `product_dirs` y fuera de raíces ajenas, `is_product`, y
+/// fuera del área `test`) nunca lleva a un símbolo del área `test`: la
+/// arista no cuenta para el alcance (ni débil ni firme, ni a nivel de
+/// archivo) ni para el peso. La dirección test→producto y test→test queda
+/// intacta (el origen test no es producto aunque `is_product_file` lo diga
+/// con dirs vacías: el área manda).
+fn recortar_test(g: &mut Graph, cfg: &Config) {
+    let test: BTreeSet<String> = g
+        .symbols
+        .values()
+        .filter(|s| cfg.area_of(&s.file) == "test")
+        .map(|s| s.id())
+        .collect();
+    if test.is_empty() {
+        return;
+    }
+    let producto = |o: &str| match g.symbols.get(o) {
+        Some(s) => cfg.area_of(&s.file) != "test" && is_product_file(cfg, &s.file),
+        None => cfg.area_of(o) != "test" && is_product_file(cfg, o),
+    };
+    for (o, ds) in g.edges.iter_mut() {
+        if producto(o) {
+            ds.retain(|t| !test.contains(t));
+        }
+    }
+    for (o, ds) in g.strong_edges.iter_mut() {
+        if producto(o) {
+            ds.retain(|t| !test.contains(t));
+        }
+    }
+    for (o, llamadas) in g.call_order.iter_mut() {
+        if producto(o) {
+            llamadas.retain(|(_, t)| !test.contains(t));
+        }
+    }
+    for (arch, ds) in g.module_refs.iter_mut() {
+        if cfg.area_of(arch) != "test" && is_product_file(cfg, arch) {
+            ds.retain(|t| !test.contains(t));
+        }
+    }
+    for (arch, ds) in g.strong_module_refs.iter_mut() {
+        if cfg.area_of(arch) != "test" && is_product_file(cfg, arch) {
+            ds.retain(|t| !test.contains(t));
+        }
+    }
+    g.weights
+        .retain(|(o, t), _| !(producto(o) && test.contains(t)));
 }
 
 fn resolve(
@@ -803,7 +945,20 @@ fn resolve(
         // `react`) también trae `path` — el especificador crudo — y su
         // archivo resuelto por tsconfig va ANTES que esas caídas. Sin
         // tsconfig aplicable cae al pase por nombre, como hoy.
-        if cfg.language == "typescript" && !path.is_empty() {
+        // T-RUST-19C: el sitio de un importado con `path` vacío (estático
+        // relativo, o cualquier import sin anotación) resuelve por enlace
+        // (`imports`: local → importado, spec) antes que el pase global;
+        // el nombre no importado de un módulo solo va al mismo archivo o
+        // a ambientales (regla 0), y el pase global filtra locales y
+        // letras sueltas (regla 2). Todo vive en `filtrar_ts`; fuera de
+        // TypeScript el `None` deja el pase intacto.
+        let solo_ts = cfg.language == "typescript";
+        let filtro = |importado: bool, lexico: bool| TsFiltro {
+            es_modulo: facts.is_module,
+            importado,
+            lexico,
+        };
+        if solo_ts && !path.is_empty() {
             if !(path.starts_with("./") || path.starts_with("../")) {
                 if let Some(ts) = ts_ctx.as_deref_mut() {
                     if refer_ts_estatico(
@@ -824,10 +979,58 @@ fn resolve(
                     rs_ctx,
                     &rs_uses,
                     rs_glob,
+                    Some(&filtro(true, *lexico)),
                 );
                 continue;
             }
-            refer_ts_dinamico(g, rel, name, *line, *fuerza, path);
+            refer_ts_dinamico(g, rel, name, *line, *fuerza, path, &mut ts_ctx.as_deref_mut());
+            continue;
+        }
+        if solo_ts {
+            if let Some((importado, spec)) = facts.imports.get(name) {
+                if refer_ts_importado(
+                    g,
+                    rel,
+                    *line,
+                    name,
+                    *fuerza,
+                    *lexico,
+                    importado,
+                    spec,
+                    ts_ctx.as_deref_mut(),
+                ) {
+                    continue;
+                }
+                refer(
+                    g,
+                    rel,
+                    *line,
+                    name,
+                    *fuerza,
+                    *lexico,
+                    path,
+                    alias,
+                    rs_ctx,
+                    &rs_uses,
+                    rs_glob,
+                    Some(&filtro(true, *lexico)),
+                );
+                continue;
+            }
+            refer(
+                g,
+                rel,
+                *line,
+                name,
+                *fuerza,
+                *lexico,
+                path,
+                alias,
+                rs_ctx,
+                &rs_uses,
+                rs_glob,
+                Some(&filtro(false, *lexico)),
+            );
             continue;
         }
         refer(
@@ -842,7 +1045,44 @@ fn resolve(
             rs_ctx,
             &rs_uses,
             rs_glob,
+            None,
         );
+    }
+    // T-RUST-19C retorno 2: el archivo de convención (`loading`, `page`,
+    // `layout`, `route`, `error`, ...) que reexporta con alias a `default`
+    // (`export { Sk as default } from '...'`) usa a `Sk` desde la raíz: la
+    // convención carga ese default por lugar sin que nadie importe el
+    // archivo. Resuelve `@/...` con tsconfig (19B) y sigue la cadena del
+    // retorno 1 hasta la declaración. El destino entra a `module_refs`
+    // (línea 0: el archivo de convención no tiene dueño propio) y a raíces
+    // de producto con razón `convention` (la convención es raíz y es
+    // producto). Sin destinos no hay nada (fail-closed, como el import
+    // conocido).
+    if cfg.language == "typescript" && es_archivo_convenio(rel) {
+        for (exp, orig, spec) in &facts.reexports {
+            if exp != "default" {
+                continue;
+            }
+            let archivo = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut());
+            let Some(archivo) = archivo else {
+                continue;
+            };
+            let destinos =
+                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig);
+            if destinos.is_empty() {
+                continue;
+            }
+            emitir_ts_resuelto(g, rel, 0, 1.0, destinos.clone());
+            for d in destinos {
+                g.roots.insert(d.clone());
+                g.product_roots.insert(d.clone());
+                *g.reasons.entry("convention".to_owned()).or_insert(0) += 1;
+                g.roots_by_reason
+                    .entry("convention".to_owned())
+                    .or_default()
+                    .insert(d);
+            }
+        }
     }
 }
 
@@ -1452,12 +1692,203 @@ fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<St
     cands.into_iter().find(|c| archivos.contains_key(c))
 }
 
+/// Tope de la cadena de reexports (T-RUST-19C retorno 1): un import que
+/// llega a un archivo que reexporta sigue hasta la declaración, sin
+/// pasarse de aquí y sin revisitar (ciclos).
+const TOPE_REEXPORT: usize = 10;
+
+/// Resuelve un `spec` de reexport/import al archivo conocido: relativo
+/// léxico o por tsconfig. `ts` solo se re-presta (no se consume).
+fn resolver_spec_ts(
+    rel: &str,
+    spec: &str,
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+) -> Option<String> {
+    if spec.starts_with("./") || spec.starts_with("../") {
+        resolver_ts_relativo(rel, spec, &g.by_file)
+    } else {
+        (*ts).as_deref_mut().and_then(|t| t.resolver(rel, spec, &g.by_file))
+    }
+}
+
+/// Ids directos de un símbolo nombrado en un archivo (sin cadena).
+fn directos_por_nombre(g: &Graph, archivo: &str, nombre: &str) -> Vec<String> {
+    g.by_file
+        .get(archivo)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|sid| g.symbols.get(sid).is_some_and(|s| s.name == nombre))
+        .collect()
+}
+
+/// Ids directos del default de un archivo (vía `default_exports`).
+fn directos_por_default(g: &Graph, archivo: &str) -> Vec<String> {
+    g.default_exports
+        .get(archivo)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|nombre| {
+            g.by_file.get(archivo)?.iter().find_map(|sid| {
+                g.symbols
+                    .get(sid)
+                    .is_some_and(|s| s.name == nombre)
+                    .then(|| sid.clone())
+            })
+        })
+        .collect()
+}
+
+/// `true` cuando el símbolo es exportado del archivo (por nombre o
+/// default); sin listas de export, fail-open (vale todo).
+fn es_exportado(g: &Graph, archivo: &str, nombre: &str) -> bool {
+    let tiene_listas = g.named_exports.contains_key(archivo) || g.default_exports.contains_key(archivo);
+    if !tiene_listas {
+        return true;
+    }
+    exportada(g, archivo, nombre)
+}
+
+/// `true` cuando el archivo lo carga el framework por lugar (T-RUST-19C
+/// retorno 2): el stem (base sin extensión) decide, igual que
+/// `is_convention_file` (M-474) en `views/homonyms.rs` — `page`, `layout`,
+/// `loading`, `not-found`, `error`, `route`, `opengraph-image`,
+/// `twitter-image`, cualquier extensión.
+fn es_archivo_convenio(rel: &str) -> bool {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    let stem = base.split('.').next().unwrap_or(base);
+    matches!(
+        stem,
+        "page"
+            | "layout"
+            | "loading"
+            | "not-found"
+            | "error"
+            | "route"
+            | "opengraph-image"
+            | "twitter-image"
+    )
+}
+
+/// Sigue la cadena de reexports desde `primero` buscando `importado`
+/// (T-RUST-19C retorno 1): explícitos con alias y `default`, `export *`
+/// (todos los nombrados, nunca default) y `export * as ns`. Con tope de
+/// profundidad y sin ciclos. Vacío cuando el barrel no lo reexporta: el
+/// llamante no debe caer al pase global (fail-closed).
+fn destinos_por_cadena(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    importado: &str,
+) -> Vec<String> {
+    use std::collections::VecDeque;
+    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut cola: VecDeque<(String, String, usize)> = VecDeque::new();
+    cola.push_back((primero.to_owned(), importado.to_owned(), 0));
+    let mut destinos: BTreeSet<String> = BTreeSet::new();
+    while let Some((arch, buscado, prof)) = cola.pop_front() {
+        if prof > TOPE_REEXPORT {
+            continue;
+        }
+        if !vistos.insert((arch.clone(), buscado.clone())) {
+            continue;
+        }
+        // `*` como buscado = recolectar todo lo exportado del módulo
+        // (viene de `export * as ns`): suma lo exportado y sigue las
+        // estrellas y los explícitos del blanco.
+        if buscado == "*" {
+            if let Some(lst) = g.by_file.get(&arch) {
+                for sid in lst {
+                    if let Some(s) = g.symbols.get(sid) {
+                        if es_exportado(g, &arch, &s.name) {
+                            destinos.insert(sid.clone());
+                        }
+                    }
+                }
+            }
+            let reexps = g.reexports.get(&arch).cloned().unwrap_or_default();
+            for (exp, orig, spec) in reexps {
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    continue;
+                };
+                if exp == "*" {
+                    cola.push_back((sig, "*".to_owned(), prof + 1));
+                } else if orig == "*" {
+                    cola.push_back((sig, "*".to_owned(), prof + 1));
+                } else {
+                    cola.push_back((sig, orig, prof + 1));
+                }
+            }
+            continue;
+        }
+        if buscado == "default" {
+            let directos = directos_por_default(g, &arch);
+            if !directos.is_empty() {
+                destinos.extend(directos);
+                continue;
+            }
+            let reexps = g.reexports.get(&arch).cloned().unwrap_or_default();
+            for (exp, orig, spec) in reexps {
+                if exp != "default" {
+                    continue;
+                }
+                if orig == "*" {
+                    // `export * as default from`: el espacio vale como módulo.
+                    let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                        continue;
+                    };
+                    cola.push_back((sig, "*".to_owned(), prof + 1));
+                    continue;
+                }
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    continue;
+                };
+                cola.push_back((sig, orig, prof + 1));
+            }
+            // `export * from` nunca reexporta default: no se sigue.
+            continue;
+        }
+        // Nombrado.
+        let directos = directos_por_nombre(g, &arch, &buscado);
+        if !directos.is_empty() {
+            destinos.extend(directos);
+            continue;
+        }
+        let reexps = g.reexports.get(&arch).cloned().unwrap_or_default();
+        for (exp, orig, spec) in reexps {
+            if exp == "*" {
+                // `export * from`: mismo nombre en el blanco.
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    continue;
+                };
+                cola.push_back((sig, buscado.clone(), prof + 1));
+            } else if exp == buscado {
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    continue;
+                };
+                if orig == "*" {
+                    // `export * as ns` donde `ns == buscado`: el espacio
+                    // vale como uso de todo el módulo blanco.
+                    cola.push_back((sig, "*".to_owned(), prof + 1));
+                } else {
+                    cola.push_back((sig, orig, prof + 1));
+                }
+            }
+        }
+    }
+    destinos.into_iter().collect()
+}
+
 /// Arista de import estático no relativo (T-RUST-19B): el especificador ya
 /// viaja resuelto en `path` por la fila TS y aquí se mapea al archivo vía
 /// tsconfig. Devuelve verdadero cuando el spec resolvió a un archivo
 /// conocido (arista o fail-closed si el nombre no está en él: el import
 /// nombra ESE archivo, nunca el pase global); falso sin tsconfig aplicable
 /// o sin calce (el llamante cae al pase por nombre, como hoy).
+/// T-RUST-19C retorno 1: el nombre se busca por la cadena de reexports
+/// (alias, `default`, `export *`, `export * as ns`).
 #[allow(clippy::too_many_arguments)]
 fn refer_ts_estatico(
     g: &mut Graph,
@@ -1489,26 +1920,11 @@ fn refer_ts_estatico(
             }
         }
     }
-    if importado == "default" {
-        let destinos: Vec<String> = g
-            .default_exports
-            .get(&archivo)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|nombre| {
-                g.by_file.get(&archivo)?.iter().find_map(|sid| {
-                    g.symbols
-                        .get(sid)
-                        .is_some_and(|s| s.name == nombre)
-                        .then(|| sid.clone())
-                })
-            })
-            .collect();
-        emitir_ts_resuelto(g, rel, line, fuerza, destinos);
-        return true;
-    }
-    refer_ts_texto(g, rel, importado, line, fuerza, &archivo);
+    let mut ts_opt: Option<&mut TsCtx> = Some(ts);
+    // Re-préstamo para la cadena (el resolver ya consumió uno).
+    // `ts` sigue vivo en el llamante vía reborrow del `&mut`.
+    let destinos = destinos_por_cadena(g, &mut ts_opt, &archivo, importado);
+    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
     true
 }
 
@@ -1579,6 +1995,8 @@ fn emitir_ts_resuelto(
 /// Como el contrato no marca qué es export y qué es ayuda interna, casa
 /// con cualquier símbolo del módulo; el alcance al módulo importado es lo
 /// que acota el ruido.
+/// T-RUST-19C retorno 1: el nombre (o el default con `name` vacío) se
+/// busca por la cadena de reexports del módulo.
 fn refer_ts_dinamico(
     g: &mut Graph,
     rel: &str,
@@ -1586,6 +2004,7 @@ fn refer_ts_dinamico(
     line: i64,
     fuerza: f64,
     literal: &str,
+    ts: &mut Option<&mut TsCtx>,
 ) {
     if !(literal.starts_with("./") || literal.starts_with("../")) {
         return;
@@ -1593,129 +2012,144 @@ fn refer_ts_dinamico(
     let Some(archivo) = resolver_ts_relativo(rel, literal, &g.by_file) else {
         return;
     };
-    if !name.is_empty() {
-        refer_ts_texto(g, rel, name, line, fuerza, &archivo);
-        return;
-    }
-    let destinos: Vec<String> = g
-        .default_exports
-        .get(&archivo)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|nombre| {
-            g.by_file.get(&archivo)?.iter().find_map(|sid| {
-                g.symbols
-                    .get(sid)
-                    .is_some_and(|s| s.name == nombre)
-                    .then(|| sid.clone())
-            })
-        })
-        .collect();
-    if destinos.is_empty() {
-        return;
-    }
-    let cuota = fuerza / destinos.len() as f64;
-    match &g.owner(rel, line) {
-        Some(src) => {
-            let src = src.clone();
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-                g.call_order
-                    .entry(src)
-                    .or_default()
-                    .push((line, destinos[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-            }
-        }
-    }
+    let buscado = if name.is_empty() { "default" } else { name };
+    let destinos = destinos_por_cadena(g, ts, &archivo, buscado);
+    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
 }
 
-/// Uso por nombre en texto (T-RUST-18V): el literal nombra un símbolo del
-/// módulo ya resuelto (`archivo`). Solo hay arista si el módulo define ese
-/// nombre; si hay varios homónimos en el mismo archivo, la evidencia se
-/// reparte y la arista es débil, igual que en `refer`.
-fn refer_ts_texto(
-    g: &mut Graph,
+/// Filtro por nombre de la fila TypeScript (T-RUST-19C): si el llamante es
+/// módulo ES y si el nombre está importado en él. `None` fuera de
+/// TypeScript (Rust/Python: idéntico a hoy). `lexico` distingue la lectura
+/// simple (`m`, `f()`) del acceso calificado (`m.x`, `m["x"]`): el acceso
+/// calificado ya viene acotado por el objeto (el receptor nombra el módulo)
+/// y resuelve por nombre como hoy — la regla 0 recorta solo la lectura
+/// simple no importada del módulo.
+struct TsFiltro {
+    es_modulo: bool,
+    importado: bool,
+    lexico: bool,
+}
+
+/// `true` cuando `(arch, name)` está exportado (por nombre o default).
+fn exportada(g: &Graph, arch: &str, name: &str) -> bool {
+    g.named_exports
+        .get(arch)
+        .is_some_and(|v| v.iter().any(|n| n == name))
+        || g
+            .default_exports
+            .get(arch)
+            .is_some_and(|v| v.iter().any(|n| n == name))
+}
+
+/// T-RUST-19C: el pase global por nombre de la fila TypeScript (reglas 0
+/// y 2). El mismo archivo siempre vale; fuera de él: sin nombres de una
+/// letra no importados, sin locales (no topes, o topes no exportados de
+/// un módulo y no ambientales) y —si la lectura es simple y el llamante
+/// es módulo— solo ambientales o topes de scripts. El acceso calificado
+/// (`m.x`, `m["x"]`: `lexico == false`) abraza topes exportados del
+/// módulo destino como hoy (18V): ya viene acotado por el receptor.
+/// Un nombre importado abraza como hoy (el módulo ya acotó o falló su
+/// resolución).
+fn filtrar_ts(
+    g: &Graph,
     rel: &str,
     name: &str,
+    targets: &[String],
+    f: &TsFiltro,
+) -> Vec<String> {
+    let mut mismos: Vec<String> = Vec::new();
+    let mut fuera: Vec<String> = Vec::new();
+    for t in targets {
+        if g.symbols.get(t).is_some_and(|s| s.file == rel) {
+            mismos.push(t.clone());
+        } else {
+            fuera.push(t.clone());
+        }
+    }
+    if f.importado {
+        mismos.extend(fuera);
+        return mismos;
+    }
+    let de_una_letra = name.chars().count() == 1;
+    fuera.retain(|t| {
+        let Some(s) = g.symbols.get(t) else {
+            return false;
+        };
+        // Los ambientales resuelven por nombre aunque sean de una letra
+        // (`declare global { function h }`): declarados a propósito, nunca
+        // colisión accidental de un local. La regla 2 solo recorta lo no
+        // ambiental.
+        if g.ambient.contains(&(s.file.clone(), s.name.clone())) {
+            return true;
+        }
+        if de_una_letra {
+            return false;
+        }
+        if !g.top_level.contains(t) {
+            return false;
+        }
+        if g.es_modules.contains(&s.file)
+            && !exportada(g, &s.file, &s.name)
+            && !g.ambient.contains(&(s.file.clone(), s.name.clone()))
+        {
+            return false;
+        }
+        true
+    });
+    if f.es_modulo && f.lexico {
+        fuera.retain(|t| {
+            let Some(s) = g.symbols.get(t) else {
+                return false;
+            };
+            g.ambient.contains(&(s.file.clone(), s.name.clone()))
+                || (!g.es_modules.contains(&s.file) && g.top_level.contains(t))
+        });
+    }
+    mismos.extend(fuera);
+    mismos
+}
+
+/// Arista de import estático por enlace (T-RUST-19C): el nombre está
+/// importado en el llamante (`imports`: local → importado, spec) y el
+/// sitio no trae `path` (los no relativos ya viajan anotados por 19B).
+/// Resuelve spec→archivo (relativo léxico, resto por tsconfig) y busca el
+/// nombre IMPORTADO por la cadena de reexports (retorno 1: alias,
+/// `default`, `export *`, `export * as ns`, con tope y sin ciclos).
+/// Sin tsconfig aplicable o sin archivo: `false` y el llamante cae al
+/// pase global, como hoy. Con archivo conocido: `true` siempre
+/// (fail-closed; un `export *` que no reexporta el nombre no revive
+/// nada). El nombre sombreado en scope consume sin arista (`true`).
+fn refer_ts_importado(
+    g: &mut Graph,
+    rel: &str,
     line: i64,
+    name: &str,
     fuerza: f64,
-    archivo: &str,
-) {
-    let destinos: Vec<String> = g
-        .by_file
-        .get(archivo)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|sid| g.symbols.get(sid).is_some_and(|s| s.name == name))
-        .collect();
-    if destinos.is_empty() {
-        return;
-    }
-    let cuota = fuerza / destinos.len() as f64;
-    match &g.owner(rel, line) {
-        Some(src) => {
-            let src = src.clone();
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-                g.call_order
-                    .entry(src)
-                    .or_default()
-                    .push((line, destinos[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
+    lexico: bool,
+    importado: &str,
+    spec: &str,
+    mut ts: Option<&mut TsCtx>,
+) -> bool {
+    if lexico {
+        if let Some(src) = g.owner(rel, line) {
+            if let Some(bound) = g.locales.get(&src) {
+                if bound.contains(name) {
+                    return true;
+                }
             }
         }
     }
+    let archivo = if spec.starts_with("./") || spec.starts_with("../") {
+        resolver_ts_relativo(rel, spec, &g.by_file)
+    } else {
+        ts.as_deref_mut().and_then(|t| t.resolver(rel, spec, &g.by_file))
+    };
+    let Some(archivo) = archivo else {
+        return false;
+    };
+    let destinos = destinos_por_cadena(g, &mut ts, &archivo, importado);
+    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    true
 }
 
 fn refer(
@@ -1730,6 +2164,7 @@ fn refer(
     rs_ctx: Option<&RsCtx>,
     rs_uses: &BTreeSet<String>,
     rs_glob: bool,
+    ts: Option<&TsFiltro>,
 ) {
     if let Some(ctx) = rs_ctx {
         refer_rust(g, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob);
@@ -1759,6 +2194,18 @@ fn refer(
         }
     }
 
+    // T-RUST-19C: la fila TypeScript filtra el pase global (reglas 0 y 2);
+    // el resto de lenguajes entra intacto.
+    let targets = match ts {
+        Some(f) => {
+            let filtrados = filtrar_ts(g, rel, name, &targets, f);
+            if filtrados.is_empty() {
+                return;
+            }
+            filtrados
+        }
+        None => targets,
+    };
     let unambiguous = targets.len() == 1;
     let cuota = fuerza / targets.len() as f64;
     match &source {

@@ -95,9 +95,11 @@ pub struct Findings {
     /// `app/routes`, astro `src/pages`, sveltekit `src/routes`. Van a `dirs` y
     /// a `product_dirs`: sin ellos, las páginas quedan DEAD.
     pub convention_dirs: Vec<(String, String)>,
-    /// Archivos de código generado detectados (T-RUST-18K): cabecera
-    /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
-    /// en `.gitattributes`. `--init` solo lo informa: no se escribe en el
+    /// Archivos de código generado detectados (T-RUST-18K + rutas
+    /// conocidas T-RUST-18U): cabecera `@generated`/`DO NOT EDIT`/`Code
+    /// generated`, `linguist-generated` en `.gitattributes` o ruta
+    /// conocida (`.react-router/`…, `*.gen.ts`, `routeTree.gen.ts`).
+    /// `--init` solo lo informa: no se escribe en el
     /// toml y el índice los conserva (área `generated`, M-417 opción B).
     pub generated: Vec<String>,
 }

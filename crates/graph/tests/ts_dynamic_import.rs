@@ -44,6 +44,14 @@ fn config(surfaces: Vec<(&str, Vec<String>)>) -> Config {
         min_statements_block: 3,
         jaccard_threshold: 0.80,
         primitives: Default::default(),
+        generated_dirs: mcview_facts::generated::DEFAULT_GENERATED_DIRS
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        generated_files: mcview_facts::generated::DEFAULT_GENERATED_FILES
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
     }
 }
 

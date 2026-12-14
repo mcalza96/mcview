@@ -1252,3 +1252,155 @@ fn typescript_test_areas_use_patterns_not_dir_lists() {
         "patrones, no directorios: {text}"
     );
 }
+
+fn count_patron(text: &str) -> usize {
+    text.lines().filter(|l| l.contains("patron = ")).count()
+}
+
+#[test]
+fn latency_supabase_deps_derive_their_sinks() {
+    // T-RUST-19I candado 1: package.json con `@supabase/supabase-js` ⇒ el
+    // toml trae sus sinks (M-468).
+    let dir = fixture("latsup");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"dependencies\": {\"next\": \"14.0.0\", \"@supabase/supabase-js\": \"2.0.0\"}}",
+    );
+    write(
+        &dir,
+        "app/page.tsx",
+        "export default function P() { return 1; }\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    assert!(text.contains("[latency]"), "sección latency: {text}");
+    for sink in [
+        "fetch",
+        "ky.*",
+        "*.from",
+        "*.rpc",
+        "*.auth.getUser",
+        "*.auth.getSession",
+        "*.storage.from",
+    ] {
+        assert!(
+            text.contains(&format!("patron = \"{sink}\"")),
+            "falta el sink {sink}: {text}"
+        );
+    }
+    assert!(
+        !text.contains("prisma"),
+        "sin prisma no hay sinks de prisma: {text}"
+    );
+    assert!(
+        !text.contains("axios"),
+        "sin axios no hay sinks de axios: {text}"
+    );
+}
+
+#[test]
+fn latency_prisma_deps_derive_their_sinks() {
+    // T-RUST-19I candado 2: con `@prisma/client` ⇒ los suyos.
+    let dir = fixture("latprisma");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"dependencies\": {\"@prisma/client\": \"5.0.0\"}}",
+    );
+    write(&dir, "a.ts", "export const a = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    for sink in [
+        "fetch",
+        "ky.*",
+        "prisma.*.find*",
+        "prisma.*.create*",
+        "prisma.*.update*",
+        "prisma.*.delete*",
+        "*.$queryRaw*",
+    ] {
+        assert!(
+            text.contains(&format!("patron = \"{sink}\"")),
+            "falta el sink {sink}: {text}"
+        );
+    }
+    assert!(
+        !text.contains("supabase") && !text.contains("*.from"),
+        "sin supabase no hay sinks de supabase: {text}"
+    );
+}
+
+#[test]
+fn latency_without_deps_is_just_the_baseline() {
+    // T-RUST-19I candado 3: sin dependencias ⇒ solo los defectos (fetch,
+    // ky), nada específico de ninguna librería.
+    let dir = fixture("latbase");
+    write(&dir, "package.json", "{\"name\": \"x\"}");
+    write(&dir, "a.ts", "export const a = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    assert_eq!(count_patron(&text), 2, "solo los dos defectos: {text}");
+    assert!(text.contains("patron = \"fetch\""), "fetch: {text}");
+    assert!(text.contains("patron = \"ky.*\""), "ky: {text}");
+}
+
+#[test]
+fn latency_hand_edited_table_survives_force() {
+    // T-RUST-19I candado 4: `[latency]` editado a mano ⇒ `--init` no lo
+    // pisa: sin --force el guard frena, con --force re-deriva todo menos
+    // la tabla del usuario.
+    let dir = fixture("latkeep");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"dependencies\": {\"@supabase/supabase-js\": \"2.0.0\"}}",
+    );
+    write(&dir, "a.ts", "export const a = 1;\n");
+    write(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"x\"\nroot = \".\"\n\n[latency]\nsinks = [\n  { patron = \"mano.mia\", clase = \"http\" },\n]\n",
+    );
+
+    let (code, _out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 1, "sin --force no pisa: {err}");
+    assert!(
+        toml(&dir).contains("mano.mia"),
+        "el guard dejó el archivo intacto"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "--force sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml reescrito debe parsear"
+    );
+    assert!(
+        text.contains("patron = \"mano.mia\""),
+        "la edición a mano sigue: {text}"
+    );
+    assert!(
+        !text.contains("*.auth.getUser"),
+        "no mezcló los derivados de supabase sobre la edición: {text}"
+    );
+}

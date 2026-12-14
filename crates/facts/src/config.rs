@@ -54,6 +54,20 @@ pub struct PrimitiveDecl {
     pub raw: Vec<String>,
 }
 
+/// One network seam (T-RUST-19I, vista latency 2/3, M-468): a call that
+/// leaves the process, declared as
+/// ```toml
+/// [latency]
+/// sinks = [ { patron = "fetch", clase = "http" } ]
+/// ```
+/// `--init` derives the defaults from the `package.json` dependencies; the
+/// user edits them freely and `--init --force` keeps the hand-edited table.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LatencySink {
+    pub patron: String,
+    pub clase: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub name: String,
@@ -99,6 +113,11 @@ pub struct Config {
     pub jaccard_threshold: f64,
     /// `[primitives.<nombre>]`: declared primitives (T-RUST-17B).
     pub primitives: BTreeMap<String, PrimitiveDecl>,
+    /// `[latency] sinks`: declared network seams (T-RUST-19I, M-468).
+    /// Entries without string `patron`+`clase` read as undeclared, never
+    /// as an error (same leniency as every other section: `load` only
+    /// fails on unreadable/invalid toml).
+    pub latency_sinks: Vec<LatencySink>,
 }
 
 fn strings(value: Option<&toml::Value>) -> Vec<String> {
@@ -176,6 +195,28 @@ fn primitives_of(value: Option<&toml::Value>) -> BTreeMap<String, PrimitiveDecl>
         );
     }
     out
+}
+
+/// `[latency] sinks = [ { patron, clase } ]` (T-RUST-19I, M-468).
+/// Anything else (missing table, missing array, non-string entries) reads
+/// as undeclared, never as an error. Shared with `--init --force`, which
+/// keeps the hand-edited table instead of re-deriving it.
+pub fn latency_sinks_of(latency: Option<&toml::Value>) -> Vec<LatencySink> {
+    let Some(items) = latency
+        .and_then(|l| l.get("sinks"))
+        .and_then(toml::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|s| {
+            Some(LatencySink {
+                patron: s.get("patron")?.as_str()?.to_owned(),
+                clase: s.get("clase")?.as_str()?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Lexical `normpath`/`abspath` twin: resolves `.`/`..` without touching fs.
@@ -299,6 +340,7 @@ impl Config {
             min_statements_block: int_or(duplicates.and_then(|d| d.get("min_statements_block")), 3),
             jaccard_threshold: float_or(duplicates.and_then(|d| d.get("jaccard_threshold")), 0.80),
             primitives: primitives_of(doc.get("primitives")),
+            latency_sinks: latency_sinks_of(doc.get("latency")),
             generated_dirs,
             generated_files,
         })

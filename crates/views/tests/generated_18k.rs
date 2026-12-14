@@ -121,14 +121,17 @@ fn sort_generated_last_conserva_el_total_y_es_estable() {
             Type12Group {
                 fingerprint: "g1".to_owned(),
                 symbols: vec![sym("gen/a.rs", "g"), sym("gen/a.rs", "g")],
+                espejo: false,
             },
             Type12Group {
                 fingerprint: "m1".to_owned(),
                 symbols: vec![sym("app/a.py", "f"), sym("app/b.py", "f")],
+                espejo: false,
             },
             Type12Group {
                 fingerprint: "m2".to_owned(),
                 symbols: vec![sym("app/c.py", "h"), sym("app/d.py", "h")],
+                espejo: false,
             },
         ],
         type3: vec![Type3Pair {
@@ -136,6 +139,7 @@ fn sort_generated_last_conserva_el_total_y_es_estable() {
             a: sym("gen/a.rs", "x"),
             b: sym("gen/a.rs", "y"),
             tokens: 10,
+            espejo: false,
         }],
     };
     let total_antes = reporte.total();

@@ -32,9 +32,11 @@ use std::path::{Path, PathBuf};
 
 /// Bump whenever `extract_for_path`'s output (shape or semantics) changes:
 /// cached entries under older versions are ignored by construction.
-/// (T-RUST-17B va en 3: el #74/18A aterrizó 2 en main y la regla
-/// del PO pide un número distinto al de main al fusionar.)
-pub const EXTRACTOR_VERSION: &str = "4";
+/// (T-RUST-18F va en 7: main trae 4 del #75/18B, el #78/18J lleva 4 y el
+/// #81/18M lleva 5, ambos en cola; la regla del PO pide un número distinto
+/// al de main y al de cualquier forma pendiente. El 7 no colisiona en
+/// ningún orden de merge; si otro PR toma el 7 antes, avisar y se reajusta.)
+pub const EXTRACTOR_VERSION: &str = "7";
 
 /// Environment variable that turns the cache off (`=1`).
 pub const NO_CACHE_ENV: &str = "MCVIEW_EXTRACT_NO_CACHE";

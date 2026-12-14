@@ -1024,8 +1024,14 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let pkg = root.join("package.json");
     if pkg.exists() {
         for entry in package_json_entrypoints(&read(&pkg)) {
-            out.entrypoints
-                .push((entry, "declared in package.json".to_string()));
+            // Solo archivos reales: un `main` que apunta a `dist/` (salida
+            // de build) o a un archivo que no existe no es una raíz
+            // (retorno 18H: con convención ya no se pisa con `./` y el
+            // fantasma quedaría en `dirs`).
+            if root.join(&entry).is_file() {
+                out.entrypoints
+                    .push((entry, "declared in package.json".to_string()));
+            }
         }
     }
     // Paquetes del workspace (T-RUST-18H): cada package.json declara sus
@@ -1167,7 +1173,24 @@ fn pnpm_workspace_patterns(src: &str) -> Vec<String> {
 /// `bin` (string o mapa nombre→ruta) y cada string bajo `exports` (sea
 /// ruta directa o mapa de condiciones `types`/`import`/`default`).
 /// Rutas relativas al directorio del paquete, con `./` inicial quitado.
+/// Solo código JS/TS: fuera quedan `package.json` (patrón
+/// `"./package.json": "./package.json"`), `.css` y `.d.ts` — existen en el
+/// árbol pero no son raíces del grafo (openship: `packages/ui` exporta
+/// `globals.css`, `packages/openship` expone su manifiesto).
 fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
+    fn code_ext_ok(target: &str) -> bool {
+        let base = target.rsplit('/').next().unwrap_or(target);
+        let lower = base.to_ascii_lowercase();
+        for d in [".d.ts", ".d.mts", ".d.cts"] {
+            if lower.ends_with(d) {
+                return false;
+            }
+        }
+        matches!(
+            lower.rsplit('.').next().unwrap_or(""),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+        )
+    }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(pkg_src) else {
         return Vec::new();
     };
@@ -1211,6 +1234,9 @@ fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
         .filter_map(|s| {
             let s = s.strip_prefix("./").unwrap_or(&s).to_string();
             if s.is_empty() || s.starts_with('.') || s.starts_with('/') {
+                return None;
+            }
+            if !code_ext_ok(&s) {
                 return None;
             }
             Some(s)
@@ -1627,6 +1653,71 @@ fn project_name(root: &Path) -> String {
         .unwrap_or_else(|| "project".to_string())
 }
 
+/// Clave única para `[services]` (T-RUST-18H retorno): el tallo del archivo
+/// (`index` de `index.ts`) colisiona en cuanto dos paquetes exportan un
+/// `index` — el toml repetía `index = ...` y no parseaba (openship, línea
+/// 58: duplicate key). Primer candidato el tallo; si está tomado, se califica
+/// subiendo por los directorios (saltando `src`/`lib`/`app`/`pages`, que no
+/// discriminan) hasta desempatar; último recurso, sufijo `-2`, `-3`.
+/// Solo `[A-Za-z0-9_-]` (clave TOML sin comillas); lo demás va a `_`.
+fn unique_service_key(rel: &str, used: &mut BTreeSet<String>) -> String {
+    fn clean(s: &str) -> String {
+        let c: String = s
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if c.is_empty() {
+            "_".to_string()
+        } else {
+            c
+        }
+    }
+    const SKIP: &[&str] = &["src", "lib", "app", "pages"];
+    let base = basename_posix(rel);
+    let stem = match base.rfind('.') {
+        Some(i) => &base[..i],
+        None => base,
+    };
+    let mut chain: Vec<&str> = vec![stem];
+    let mut cands: Vec<String> = vec![clean(stem)];
+    if let Some(i) = rel.rfind('/') {
+        for seg in rel[..i].rsplit('/') {
+            if SKIP.contains(&seg) {
+                continue;
+            }
+            chain.push(seg);
+            cands.push(
+                chain
+                    .iter()
+                    .rev()
+                    .map(|s| clean(s))
+                    .collect::<Vec<_>>()
+                    .join("-"),
+            );
+        }
+    }
+    for cand in &cands {
+        if used.insert(cand.clone()) {
+            return cand.clone();
+        }
+    }
+    let full = cands.last().cloned().unwrap_or_else(|| "_".to_string());
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{full}-{n}");
+        if used.insert(cand.clone()) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
 fn pad_to(s: &str, width: usize) -> String {
     let n = s.chars().count();
     if n >= width {
@@ -1760,6 +1851,12 @@ pub fn render(root: &Path, f: &Findings) -> String {
         for (rel, why) in f.entrypoints.iter().take(10) {
             l.push(format!("#   {} — {why}", in_config(rel)));
         }
+        if f.entrypoints.len() > 10 {
+            l.push(format!(
+                "#   … and {} more entrypoints, all listed in `dirs` and `[services]` below",
+                f.entrypoints.len() - 10
+            ));
+        }
     }
 
     if !f.rust_bins.is_empty() {
@@ -1779,11 +1876,11 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
 
-    // Los ARCHIVOS entrypoint, no su directorio padre.
+    // Los ARCHIVOS entrypoint, no su directorio padre — TODOS, no solo 10:
+    // en un monorepo (openship, 47) truncar dejaba raíces fuera de `dirs`.
     let mut dirs: Vec<String> = f
         .entrypoints
         .iter()
-        .take(10)
         .map(|(rel, _)| in_config(rel))
         .collect();
     if !f.rust_bins.is_empty() {
@@ -1825,8 +1922,14 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push("#   is product so it is not read as tests.".into());
-        dirs = vec!["./".to_string()];
-        product = dirs.clone();
+        // Con workspaces (`apps/*`, `packages/*`) las entradas declaradas
+        // YA están en `dirs`: pisarlas con `["./"]` borraba las 47 raíces y
+        // el candado «nada de fallback en un workspace» lo prohíbe. Solo sin
+        // entrypoints (Next.js puro) `dirs` sigue siendo todo el repo.
+        if f.entrypoints.is_empty() {
+            dirs = vec!["./".to_string()];
+            product = dirs.clone();
+        }
     }
 
     if !has_real_root(f) {
@@ -1926,12 +2029,12 @@ pub fn render(root: &Path, f: &Findings) -> String {
         );
         l.push("# which is the truth about a shared `services/` directory.".into());
         l.push("[services]".into());
-        for (rel, why) in f.entrypoints.iter().take(10) {
-            let base = basename_posix(rel);
-            let svc = match base.rfind('.') {
-                Some(i) => &base[..i],
-                None => base,
-            };
+        // Claves únicas: el tallo solo (`index`) colisiona entre paquetes y
+        // el toml no parseaba (openship: `index` ×4). Se califica por
+        // paquete/directorio hasta desempatar.
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        for (rel, why) in &f.entrypoints {
+            let svc = unique_service_key(&in_config(rel), &mut used);
             let left = format!("{svc} = \"{}\"", in_config(rel));
             l.push(format!("{}# {why}", pad_to(&left, 46)));
         }

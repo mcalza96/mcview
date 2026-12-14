@@ -323,8 +323,8 @@ fn typescript_convention_roots_count_as_real() {
         "product_dirs = [\"./\"]"
     );
     assert!(
-        text.contains("#   index.ts — declared in package.json"),
-        "entrypoint de package.json con procedencia: {text}"
+        !text.contains("declared in package.json"),
+        "un main que no existe no se propone ni como comentario: {text}"
     );
 }
 
@@ -463,6 +463,94 @@ fn workspace_package_exports_become_entrypoints() {
         .map(|a| a.iter().map(|e| e[0].as_str().expect("rel")).collect())
         .unwrap_or_default();
     assert_eq!(rels, vec!["packages/p/src/real.ts"], "solo archivos reales: {out}");
+}
+
+#[test]
+fn duplicate_index_stems_get_unique_service_keys_and_valid_toml() {
+    // Retorno T-RUST-18H (falla 1): dos paquetes exportando `index.ts`
+    // escribían `index = ...` dos veces y el toml no parseaba (openship,
+    // línea 58: duplicate key). Las claves se califican por paquete.
+    let dir = fixture("tssvcdup");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/alfa/package.json",
+        "{\"name\": \"alfa\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/alfa/src/index.ts", "export const a = 1;\n");
+    write(
+        &dir,
+        "packages/beta/package.json",
+        "{\"name\": \"beta\", \"exports\": {\".\": \"./src/index.ts\", \"./cli\": \"./src/cli.ts\"}}",
+    );
+    write(&dir, "packages/beta/src/index.ts", "export const b = 1;\n");
+    write(&dir, "packages/beta/src/cli.ts", "export const c = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let table: toml::Table = text.parse().expect("el toml generado debe parsear");
+    let svc = table
+        .get("services")
+        .and_then(|s| s.as_table())
+        .expect("[services] presente");
+    assert_eq!(svc.len(), 3, "un servicio por entrypoint: {svc:?}");
+    for key in ["index", "beta-index", "cli"] {
+        assert!(svc.contains_key(key), "clave única {key}: {svc:?}");
+    }
+    assert!(
+        !line_starting(&text, "dirs = ").contains("\"./\""),
+        "sin fallback: {}",
+        line_starting(&text, "dirs = ")
+    );
+}
+
+#[test]
+fn workspace_apps_and_packages_keep_entrypoints_in_dirs_despite_convention() {
+    // Retorno T-RUST-18H (falla 2, forma openship en chico): con workspaces
+    // `apps/*` + `packages/*` y archivos de convención, `dirs` y
+    // `product_dirs` llevan las entradas detectadas, no `["./"]`, y no
+    // quedan solo como comentarios.
+    let dir = fixture("tswsconv");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"apps/*\", \"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"main\": \"./src/main.ts\"}",
+    );
+    write(&dir, "apps/web/src/main.ts", "export const m = 1;\n");
+    write(&dir, "apps/web/app/page.tsx", "export default 1;\n");
+    write(
+        &dir,
+        "packages/lib/package.json",
+        "{\"name\": \"lib\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/lib/src/index.ts", "export const i = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    for root in ["apps/web/src/main.ts", "packages/lib/src/index.ts"] {
+        assert!(dirs.contains(root), "dirs lleva {root}: {dirs}");
+    }
+    assert!(!dirs.contains("\"./\""), "nada de fallback: {dirs}");
+    let prod = line_starting(&text, "product_dirs = ");
+    for root in ["apps/web/src/main.ts", "packages/lib/src/index.ts"] {
+        assert!(prod.contains(root), "product lleva {root}: {prod}");
+    }
 }
 
 #[test]

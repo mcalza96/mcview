@@ -185,6 +185,12 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             }
         }
     }
+    // Entradas de librería compilada → fuentes (T-RUST-19N): `main`/`types`/
+    // `bin`/`exports` que apuntan a `dist/` no existen en el árbol (es salida
+    // de build) y el pase de arriba las calla; aquí se traducen vía tsconfig
+    // (`outDir`/`rootDir`, con `extends`) o `src/` paralelo y se declaran
+    // como raíces; lo irresoluble queda dicho en el toml.
+    detect_compiled_entries(root, out);
     // Directorios de convención del framework (M-466, retorno 2 T-RUST-18H):
     // lo que el framework carga por nombre (`app/` de Next, `app/routes` de
     // react-router, `src/pages` de astro, `src/routes` de sveltekit) no sale
@@ -519,6 +525,88 @@ fn pnpm_workspace_patterns(src: &str) -> Vec<String> {
     out
 }
 
+/// Entradas declaradas de un package.json (T-RUST-18H + T-RUST-19N):
+/// `main`, `module`, `types` (string), `bin` (string o mapa nombre→ruta) y
+/// cada string bajo `exports` (ruta directa, arreglo de alternativas o mapa
+/// de condiciones `types`/`import`/`default` y subrutas `'.'`, `'./x'`).
+/// Devuelve (ruta, procedencia): la ruta relativa al paquete con `./`
+/// inicial quitado; fuera quedan `..`, absolutas y vacías. Sin filtro de
+/// extensión: el pase de archivos existentes filtra código (T-RUST-18H) y el
+/// pase de compiladas mapea `.d.ts` a su fuente (T-RUST-19N).
+fn js_package_declared_entries(pkg_src: &str) -> Vec<(String, String)> {
+    fn push(out: &mut Vec<(String, String)>, raw: &str, origin: String) {
+        let t = raw.strip_prefix("./").unwrap_or(raw);
+        if t.is_empty() || t.starts_with('.') || t.starts_with('/') {
+            return;
+        }
+        out.push((t.to_string(), origin));
+    }
+    fn walk(
+        v: &serde_json::Value,
+        trail: &mut Vec<String>,
+        out: &mut Vec<(String, String)>,
+    ) {
+        match v {
+            serde_json::Value::String(s) => {
+                let origin = if trail.is_empty() {
+                    "package.json exports".to_string()
+                } else {
+                    format!("package.json exports {}", trail.join(" "))
+                };
+                push(out, s, origin);
+            }
+            // `exports` admite arreglos de alternativas (fallback entre
+            // condiciones): el 18H los callaba, aquí cuentan igual.
+            serde_json::Value::Array(items) => {
+                for i in items {
+                    walk(i, trail, out);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (k, child) in map {
+                    trail.push(k.clone());
+                    walk(child, trail, out);
+                    trail.pop();
+                }
+            }
+            // `null` bloquea la subruta a propósito (`"./x": null`): no es
+            // raíz ni aviso; números y bools no son rutas.
+            _ => {}
+        }
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(pkg_src) else {
+        return Vec::new();
+    };
+    let Some(obj) = v.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in ["main", "module", "types"] {
+        if let Some(s) = obj.get(key).and_then(|x| x.as_str()) {
+            push(&mut out, s, format!("package.json {key}"));
+        }
+    }
+    match obj.get("bin") {
+        Some(serde_json::Value::String(s)) => {
+            push(&mut out, s, "package.json bin".to_string())
+        }
+        Some(serde_json::Value::Object(map)) => {
+            let mut names: Vec<&String> = map.keys().collect();
+            names.sort();
+            for n in names {
+                if let Some(s) = map[n].as_str() {
+                    push(&mut out, s, format!("package.json bin:{n}"));
+                }
+            }
+        }
+        _ => {}
+    }
+    if let Some(exports) = obj.get("exports") {
+        walk(exports, &mut Vec::new(), &mut out);
+    }
+    out
+}
+
 /// Entradas declaradas de un package.json (T-RUST-18H): `main`, `module`,
 /// `bin` (string o mapa nombre→ruta) y cada string bajo `exports` (sea
 /// ruta directa o mapa de condiciones `types`/`import`/`default`).
@@ -529,69 +617,320 @@ fn pnpm_workspace_patterns(src: &str) -> Vec<String> {
 /// `globals.css`, `packages/openship` expone su manifiesto).
 fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
     fn code_ext_ok(target: &str) -> bool {
-        let base = target.rsplit('/').next().unwrap_or(target);
-        let lower = base.to_ascii_lowercase();
-        for d in [".d.ts", ".d.mts", ".d.cts"] {
-            if lower.ends_with(d) {
-                return false;
+        entry_like_code(target)
+            && {
+                let base = target.rsplit('/').next().unwrap_or(target);
+                let lower = base.to_ascii_lowercase();
+                !(lower.ends_with(".d.ts") || lower.ends_with(".d.mts") || lower.ends_with(".d.cts"))
             }
-        }
-        matches!(
-            lower.rsplit('.').next().unwrap_or(""),
-            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
-        )
     }
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(pkg_src) else {
-        return Vec::new();
-    };
-    let Some(obj) = v.as_object() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for key in ["main", "module"] {
-        if let Some(s) = obj.get(key).and_then(|x| x.as_str()) {
-            out.push(s.to_string());
-        }
-    }
-    match obj.get("bin") {
-        Some(serde_json::Value::String(s)) => out.push(s.clone()),
-        Some(serde_json::Value::Object(map)) => {
-            let mut names: Vec<&String> = map.keys().collect();
-            names.sort();
-            for n in names {
-                if let Some(s) = map[n].as_str() {
-                    out.push(s.to_string());
-                }
-            }
-        }
-        _ => {}
-    }
-    fn walk_exports(v: &serde_json::Value, out: &mut Vec<String>) {
-        match v {
-            serde_json::Value::String(s) => out.push(s.clone()),
-            serde_json::Value::Object(map) => {
-                for (_, child) in map {
-                    walk_exports(child, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(exports) = obj.get("exports") {
-        walk_exports(exports, &mut out);
-    }
-    out.into_iter()
-        .filter_map(|s| {
-            let s = s.strip_prefix("./").unwrap_or(&s).to_string();
-            if s.is_empty() || s.starts_with('.') || s.starts_with('/') {
-                return None;
-            }
-            if !code_ext_ok(&s) {
-                return None;
-            }
-            Some(s)
-        })
+    js_package_declared_entries(pkg_src)
+        .into_iter()
+        .filter(|(s, _)| code_ext_ok(s))
+        .map(|(s, _)| s)
         .collect()
+}
+
+// -------------------------------------------- detect: compiled lib entries
+
+/// ¿Parece entrada de código (fuente o compilada)? `package.json` (el
+/// autopatrón `"./package.json": "./package.json"`), `.css` y `.json` no
+/// son raíces del grafo (T-RUST-18H) y tampoco avisos: se callan como antes.
+fn entry_like_code(target: &str) -> bool {
+    let base = target.rsplit('/').next().unwrap_or(target);
+    let lower = base.to_ascii_lowercase();
+    for d in [".d.ts", ".d.mts", ".d.cts"] {
+        if lower.ends_with(d) {
+            return true;
+        }
+    }
+    matches!(
+        lower.rsplit('.').next().unwrap_or(""),
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+    )
+}
+
+/// (base_sin_extensión, extensiones_fuente) para una entrada compilada
+/// (T-RUST-19N): `index.js`→(`index`, [ts, tsx]); `index.d.ts`→(`index`,
+/// [ts, tsx]); `index.mjs`→(`index`, [mts, ts]). Fuente ya (`.ts`/…) o
+/// extensión desconocida: `None` (sin mapeo que intentar).
+fn split_compiled(target: &str) -> Option<(String, Vec<&'static str>)> {
+    let lower = target.to_ascii_lowercase();
+    for (suf, exts) in [
+        ("d.mts", vec!["mts", "ts"]),
+        ("d.cts", vec!["cts", "ts"]),
+        ("d.ts", vec!["ts", "tsx"]),
+    ] {
+        if lower.ends_with(&format!(".{suf}")) {
+            let base = &target[..target.len() - suf.len() - 1];
+            if base.is_empty() {
+                return None;
+            }
+            return Some((base.to_string(), exts));
+        }
+    }
+    let (base, ext) = target.rsplit_once('.')?;
+    let exts = match ext.to_ascii_lowercase().as_str() {
+        "js" => vec!["ts", "tsx"],
+        "jsx" => vec!["tsx", "ts"],
+        "mjs" => vec!["mts", "ts"],
+        "cjs" => vec!["cts", "ts"],
+        _ => return None,
+    };
+    if base.is_empty() {
+        return None;
+    }
+    Some((base.to_string(), exts))
+}
+
+/// `"clave": "valor"` por barrido literal (T-RUST-19N): como
+/// `package_json_entrypoints`, porque los tsconfig traen comentarios y
+/// comas colgantes que rompen `serde_json`.
+fn tsconfig_str_field(src: &str, key: &str) -> Option<String> {
+    let chars: Vec<char> = src.chars().collect();
+    let want: Vec<char> = format!("\"{key}\"").chars().collect();
+    let mut i = 0;
+    while i + want.len() <= chars.len() {
+        if chars[i..i + want.len()] == want[..] {
+            let mut k = i + want.len();
+            while k < chars.len() && chars[k].is_whitespace() {
+                k += 1;
+            }
+            if k < chars.len() && chars[k] == ':' {
+                k += 1;
+                while k < chars.len() && chars[k].is_whitespace() {
+                    k += 1;
+                }
+                if k < chars.len() && chars[k] == '"' {
+                    let start = k + 1;
+                    let mut m = start;
+                    while m < chars.len() && chars[m] != '"' {
+                        m += 1;
+                    }
+                    if m > start {
+                        return Some(chars[start..m].iter().collect());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `(outDir, rootDir)` efectivos del paquete (T-RUST-19N): su
+/// `tsconfig.json` más la cadena de `extends` (solo rutas relativas:
+/// `./base.json`, `../base`, `../base/tsconfig.json`; un `extends` de
+/// paquete npm no se resuelve: `node_modules` no se commitea). El hijo
+/// manda y lo que no define lo hereda del padre. Sin tsconfig:
+/// `(None, None)` y el que resuelve cae al `src/` paralelo.
+fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>) {
+    fn norm_opt(s: Option<String>) -> Option<String> {
+        s.and_then(|v| {
+            let t = v
+                .strip_prefix("./")
+                .unwrap_or(&v)
+                .trim_end_matches('/')
+                .to_string();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        })
+    }
+    fn rec(path: &Path, depth: u8) -> (Option<String>, Option<String>) {
+        if depth > 4 {
+            return (None, None);
+        }
+        let Ok(src) = std::fs::read_to_string(path) else {
+            return (None, None);
+        };
+        let clean = strip_ts_comments(&src);
+        let (out, rootd, extends) = (
+            tsconfig_str_field(&clean, "outDir"),
+            tsconfig_str_field(&clean, "rootDir"),
+            tsconfig_str_field(&clean, "extends"),
+        );
+        let (p_out, p_root) = match extends {
+            Some(e) if e.starts_with('.') => {
+                let dir = path.parent().unwrap_or(Path::new("."));
+                let base = dir.join(&e);
+                let cands = [
+                    base.clone(),
+                    base.with_extension("json"),
+                    base.join("tsconfig.json"),
+                ];
+                let mut acc = (None, None);
+                for c in cands {
+                    if c.is_file() {
+                        acc = rec(&c, depth + 1);
+                        break;
+                    }
+                }
+                acc
+            }
+            _ => (None, None),
+        };
+        (out.or(p_out), rootd.or(p_root))
+    }
+    let base = if pkg_dir.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(pkg_dir)
+    };
+    let start = base.join("tsconfig.json");
+    if !start.is_file() {
+        return (None, None);
+    }
+    let (out, rootd) = rec(&start, 0);
+    (norm_opt(out), norm_opt(rootd))
+}
+
+/// Traduce una entrada compilada a su fuente (T-RUST-19N). Devuelve
+/// (rel_fuente, vía): primero `outDir`/`rootDir` del tsconfig (el resto
+/// tras quitar el `outDir` vive bajo el `rootDir` con la extensión
+/// cambiada); si no hay tsconfig o no cuadra, `src/` paralelo (quitando un
+/// primer segmento típico de salida — `dist`, `lib`, … — o con la ruta
+/// entera). La primera candidata que exista en el árbol gana.
+fn resolve_compiled_entry(
+    root: &Path,
+    pkg_dir: &str,
+    target: &str,
+    out_dir: Option<&str>,
+    root_dir: Option<&str>,
+) -> Option<(String, &'static str)> {
+    const KNOWN_OUT: &[&str] = &[
+        "dist", "lib", "build", "out", "esm", "cjs", "es", "umd", "types",
+    ];
+    let (base, exts) = split_compiled(target)?;
+    let base_rel = normpath(&join_rel(pkg_dir, &base));
+    if base_rel.starts_with("..") {
+        return None;
+    }
+    // 1) vía tsconfig: el resto tras el outDir, bajo el rootDir.
+    if let Some(od) = out_dir {
+        let od_rel = normpath(&join_rel(pkg_dir, od));
+        let rem = base_rel
+            .strip_prefix(&format!("{od_rel}/"))
+            .map(|s| s.to_string())
+            .or(if base_rel == od_rel {
+                Some(String::new())
+            } else {
+                None
+            });
+        if let Some(rem) = rem {
+            if !rem.is_empty() {
+                let under = match root_dir {
+                    Some(rd) if !rd.is_empty() => {
+                        normpath(&join_rel(&normpath(&join_rel(pkg_dir, rd)), &rem))
+                    }
+                    _ => normpath(&join_rel(pkg_dir, &rem)),
+                };
+                for e in &exts {
+                    let cand = format!("{under}.{e}");
+                    if root.join(&cand).is_file() {
+                        return Some((cand, "outDir/rootDir"));
+                    }
+                }
+            }
+        }
+    }
+    // 2) `src/` paralelo (T-RUST-19N.5): con el primer segmento quitado si
+    // es salida conocida (o el outDir declarado que no cuadró arriba), y
+    // con la ruta entera como último intento.
+    let stripped = {
+        let first = base.split('/').next().unwrap_or("");
+        let is_out = Some(first) == out_dir.map(|o| o.rsplit('/').next().unwrap_or(o))
+            || KNOWN_OUT.contains(&first);
+        if is_out {
+            base.split_once('/').map(|(_, r)| r).unwrap_or("").to_string()
+        } else {
+            base.clone()
+        }
+    };
+    let src_base = join_rel(pkg_dir, "src");
+    let mut bases = vec![normpath(&join_rel(&src_base, &stripped))];
+    let full = normpath(&join_rel(&src_base, &base));
+    if full != bases[0] {
+        bases.push(full);
+    }
+    for b in bases {
+        if b.starts_with("..") || b == "." || b.is_empty() {
+            continue;
+        }
+        for e in &exts {
+            let cand = format!("{b}.{e}");
+            if root.join(&cand).is_file() {
+                return Some((cand, "src/"));
+            }
+        }
+    }
+    None
+}
+
+/// Entradas de librería compilada → fuentes (T-RUST-19N): `main`/`types`/
+/// `bin`/`exports` que apuntan a `dist/` no existen en el árbol (es salida
+/// de build) y el pase de existentes las calla; aquí se traducen vía
+/// `outDir`/`rootDir` del tsconfig (con `extends`) o `src/` paralelo y se
+/// declaran como raíces de producto con su procedencia. Lo irresoluble va
+/// a `notes` (sale como comentario en el toml) en vez de callarse.
+fn detect_compiled_entries(root: &Path, out: &mut Findings) {
+    let mut missing: BTreeSet<(String, String)> = BTreeSet::new();
+    for pkg_dir in js_package_dirs(root) {
+        let manifest = if pkg_dir.is_empty() {
+            root.join("package.json")
+        } else {
+            root.join(&pkg_dir).join("package.json")
+        };
+        let Ok(src) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let declared = js_package_declared_entries(&src);
+        if declared.is_empty() {
+            continue;
+        }
+        let (out_dir, root_dir) = tsconfig_dirs(root, &pkg_dir);
+        for (target, origin) in declared {
+            if !entry_like_code(&target) {
+                continue;
+            }
+            let rel = normpath(&join_rel(&pkg_dir, &target));
+            if rel.starts_with("..") || rel == "." {
+                continue;
+            }
+            // Existe tal cual: ya la aportó el pase de existentes.
+            if root.join(&rel).is_file() {
+                continue;
+            }
+            match resolve_compiled_entry(
+                root,
+                &pkg_dir,
+                &target,
+                out_dir.as_deref(),
+                root_dir.as_deref(),
+            ) {
+                Some((src_rel, via)) => {
+                    if !out.entrypoints.iter().any(|(e, _)| e == &src_rel) {
+                        out.entrypoints.push((
+                            src_rel.clone(),
+                            format!("{origin} -> {src_rel} vía {via}"),
+                        ));
+                    }
+                }
+                None => {
+                    missing.insert((origin, target));
+                }
+            }
+        }
+    }
+    // T-RUST-19N.4: lo irresoluble se dice en el toml en vez de callarse
+    // (`notes` sale como comentarios arriba del toml propuesto).
+    for (origin, target) in missing {
+        out.notes.push(format!(
+            "{origin}: \"{target}\" no resolvió a ninguna fuente (ni vía tsconfig ni en src/) — no se declara raíz"
+        ));
+    }
 }
 
 // ------------------------------------------------- detect: js conventions
@@ -1139,4 +1478,151 @@ fn detect_react_router_root(root: &Path, walked: &[WalkDir], out: &mut Findings)
         "{} root.tsx file(s) export React Router framework names (Layout/ErrorBoundary/…) — rooted as product via the `react_router_root` decorator below",
         files.len()
     ));
+}
+
+#[cfg(test)]
+mod tests_19n {
+    //! Candados de T-RUST-19N (librería TS compilada → fuentes): árboles
+    //! sintéticos, sin red. Cada uno arma un `package.json` (+ `tsconfig`
+    //! cuando toca), corre `detect_ts` y afirma sobre el RESULTADO.
+    use super::super::common::{walk, Findings};
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mktree(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19n-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn w(dir: &Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn detect(dir: &Path) -> Findings {
+        let walked = walk(dir);
+        let mut out = Findings::default();
+        detect_ts(dir, &walked, &mut out);
+        out
+    }
+
+    fn has(entries: &[(String, String)], file: &str) -> bool {
+        entries.iter().any(|(e, _)| e == file)
+    }
+
+    fn why_of<'a>(entries: &'a [(String, String)], file: &str) -> &'a str {
+        entries
+            .iter()
+            .find(|(e, _)| e == file)
+            .map(|(_, w)| w.as_str())
+            .unwrap_or("")
+    }
+
+    /// T-RUST-19N.1: `main dist/index.js` + `outDir`/`rootDir` ⇒
+    /// `src/index.ts` raíz (`types` al mismo archivo no duplica).
+    #[test]
+    fn main_dist_con_outdir_rootdir_da_src_index() {
+        let dir = mktree("main");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","main":"./dist/index.js","types":"./dist/index.d.ts"}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"./dist","rootDir":"./src"}}"#);
+        w(&dir, "src/index.ts", "export const x = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/index.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert_eq!(out.entrypoints.iter().filter(|(e, _)| e == "src/index.ts").count(), 1, "sin duplicado main+types");
+        let why = why_of(&out.entrypoints, "src/index.ts");
+        assert!(why.contains("package.json main"), "procedencia main: {why}");
+        assert!(why.contains("outDir/rootDir"), "vía tsconfig: {why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19N.2: `bin` objeto con 2 comandos ⇒ ambas fuentes.
+    #[test]
+    fn bin_objeto_con_dos_comandos_da_ambas_fuentes() {
+        let dir = mktree("bin");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","bin":{"cmd-a":"dist/cli-a.js","cmd-b":"dist/cli-b.js"}}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/cli-a.ts", "export const a = 1;\n");
+        w(&dir, "src/cli-b.ts", "export const b = 2;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/cli-a.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(has(&out.entrypoints, "src/cli-b.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(why_of(&out.entrypoints, "src/cli-a.ts").contains("package.json bin:cmd-a"), "procedencia bin: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19N.3: `exports` con condiciones e subruta ⇒ resueltas
+    /// (condiciones `import`/`require`/`types` y subruta `./extra`).
+    #[test]
+    fn exports_con_condiciones_y_subruta_resueltas() {
+        let dir = mktree("exports");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.mjs","require":"./dist/index.cjs"},"./extra":"./dist/extra.js"}}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/index.ts", "export const x = 1;\n");
+        w(&dir, "src/extra.ts", "export const e = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/index.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(has(&out.entrypoints, "src/extra.ts"), "entrypoints: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19N: `exports` como arreglo de alternativas también cuenta.
+    #[test]
+    fn exports_arreglo_de_alternativas_cuenta() {
+        let dir = mktree("exparr");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","exports":{".":["./dist/a.js","./dist/b.js"]}}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/a.ts", "export const a = 1;\n");
+        w(&dir, "src/b.ts", "export const b = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/a.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(has(&out.entrypoints, "src/b.ts"), "entrypoints: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19N.4: tsconfig con `extends` que define `outDir` ⇒ vale.
+    #[test]
+    fn tsconfig_con_extends_que_define_outdir_vale() {
+        let dir = mktree("extends");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","main":"dist/index.js"}"#);
+        w(&dir, "tsconfig.json", r#"{"extends":"./tsconfig.base.json","compilerOptions":{"strict":true}}"#);
+        w(&dir, "tsconfig.base.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/index.ts", "export const x = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/index.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(why_of(&out.entrypoints, "src/index.ts").contains("outDir/rootDir"), "vía extends: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19N.5: `package.json` sin tsconfig con `src/` paralelo ⇒
+    /// `src/<ruta>` (se quita el segmento de salida `dist/`).
+    #[test]
+    fn sin_tsconfig_con_src_paralelo_cae_a_src() {
+        let dir = mktree("sin-tsconfig");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","main":"dist/index.js"}"#);
+        w(&dir, "src/index.ts", "export const x = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/index.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(why_of(&out.entrypoints, "src/index.ts").contains("src/"), "vía src/: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19N.6: entrada inexistente ⇒ aviso en el toml, no silencio
+    /// (no es raíz y `notes` —que `render` escribe como comentario— la nombra).
+    #[test]
+    fn entrada_inexistente_se_avisa_en_el_toml() {
+        let dir = mktree("fantasma");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","main":"dist/ghost.js"}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/real.ts", "export const r = 1;\n");
+        let out = detect(&dir);
+        assert!(!has(&out.entrypoints, "dist/ghost.js"), "el fantasma no es raíz: {:?}", out.entrypoints);
+        assert!(!out.entrypoints.iter().any(|(e, _)| e.contains("ghost")), "ninguna raíz fantasma: {:?}", out.entrypoints);
+        assert!(out.notes.iter().any(|n| n.contains("dist/ghost.js")), "el aviso nombra la entrada: {:?}", out.notes);
+        let text = super::super::render::render(&dir, &out);
+        assert!(text.contains("dist/ghost.js"), "el toml dice lo irresoluble:\n{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

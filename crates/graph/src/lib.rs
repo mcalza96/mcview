@@ -1112,6 +1112,34 @@ fn resolve(
             }
         }
     }
+    // T-RUST-19N: la API pública de una librería (`export { X } from
+    // './y.js'` en el `index.ts` que declara su `package.json`) la consume
+    // quien importa la librería por nombre: invisible para el grafo, como
+    // la convención de arriba (19C retorno 2, mismo `module_refs` de nivel
+    // archivo y línea 0). Sin esta arista, declarar `src/index.ts` como
+    // raíz de producto no alcanza a nada de lo que reexporta (en
+    // sandbox-runtime quedaban 15 DEAD en vez de 1). Solo archivos de
+    // producto (`product_dirs` del toml): el reexport de un barrel que no
+    // es producto no revive a nadie. Fuera quedan `export *` (ambiente
+    // entero, no un uso nombrado) y `export * as ns` (el espacio, no sus
+    // miembros): el alcance mínimo que cierra el ticket.
+    if cfg.language == "typescript" && cfg.is_product_dir(rel) {
+        for (_exp, orig, spec) in &facts.reexports {
+            if orig == "*" {
+                continue;
+            }
+            let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut())
+            else {
+                continue;
+            };
+            let destinos =
+                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig);
+            if destinos.is_empty() {
+                continue;
+            }
+            emitir_ts_resuelto(g, rel, 0, 1.0, destinos);
+        }
+    }
 }
 
 /// Métodos de traits externos sin sitio de llamada en el repo (T-RUST-18E):
@@ -1480,6 +1508,26 @@ fn refer_rust(
 /// de directorio.
 const TS_SONDEO_EXTS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
 
+/// Sufijos compilados → extensiones fuente (T-RUST-19N): la convención ESM
+/// de TS importa al vecino con su extensión de salida (`./x.js` vive en
+/// `./x.ts`, `./x.mjs` en `./x.mts`). Solo se prueba cuando el sondeo
+/// normal ya falló: un `x.js` real en el árbol sigue ganando, así que esto
+/// solo SUMA aristas donde hoy no hay ninguna (fail-open anterior).
+fn candidatos_compilados(unido: &str) -> Vec<String> {
+    const MAPEO: &[(&str, &[&str])] = &[
+        (".js", &[".ts", ".tsx"]),
+        (".jsx", &[".tsx", ".ts"]),
+        (".mjs", &[".mts", ".ts"]),
+        (".cjs", &[".cts", ".ts"]),
+    ];
+    for (suf, exts) in MAPEO {
+        if let Some(base) = unido.strip_suffix(suf) {
+            return exts.iter().map(|e| format!("{base}{e}")).collect();
+        }
+    }
+    Vec::new()
+}
+
 /// Resuelve un literal relativo de `import()` contra el directorio del
 /// llamante (`csv/index.ts` + `./View` → `csv/View.tsx`): normalización
 /// léxica de `.`/`..` y sondeo de extensiones e `index.*` sobre los archivos
@@ -1507,6 +1555,7 @@ fn resolver_ts_relativo(
         candidatos.push(format!("{unido}{ext}"));
         candidatos.push(format!("{unido}/index{ext}"));
     }
+    candidatos.extend(candidatos_compilados(&unido));
     candidatos.into_iter().find(|c| archivos.contains_key(c))
 }
 
@@ -1812,6 +1861,7 @@ fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<St
         cands.push(format!("{cand}{ext}"));
         cands.push(format!("{cand}/index{ext}"));
     }
+    cands.extend(candidatos_compilados(cand));
     cands.into_iter().find(|c| archivos.contains_key(c))
 }
 

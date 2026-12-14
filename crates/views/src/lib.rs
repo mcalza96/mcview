@@ -36,6 +36,7 @@ pub mod route;
 pub mod seams;
 pub mod services;
 pub mod sequence;
+pub mod signals;
 pub mod tokens;
 pub mod views;
 pub mod walkthrough;

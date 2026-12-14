@@ -32,7 +32,9 @@ use std::path::{Path, PathBuf};
 
 /// Bump whenever `extract_for_path`'s output (shape or semantics) changes:
 /// cached entries under older versions are ignored by construction.
-pub const EXTRACTOR_VERSION: &str = "2";
+/// (T-RUST-17B va en 3: el #74/18A ya trae 2 en la cola de merge y la regla
+/// del PO pide un número distinto al de main al fusionar.)
+pub const EXTRACTOR_VERSION: &str = "3";
 
 /// Environment variable that turns the cache off (`=1`).
 pub const NO_CACHE_ENV: &str = "MCVIEW_EXTRACT_NO_CACHE";

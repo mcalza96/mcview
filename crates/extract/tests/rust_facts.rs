@@ -150,6 +150,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             bloque(7, "helper", "if", 8, "identifier"),
             bloque(7, "helper", "else", 8, "unary_expression(identifier)"),
         ],
+        strings: Vec::new(),
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -167,6 +168,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         }],
         skeletons: vec![skel(2, "doble", Some("binary_expression(identifier,identifier)"))],
         blocks: Vec::new(),
+        strings: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

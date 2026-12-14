@@ -224,6 +224,24 @@
     }
   },
   {
+    "name": "mcview_primitives",
+    "description": "Conceptual duplication, stage 1: the functions that reimplement a declared primitive. Lists every function using a raw marker ([primitives.<name>] raw: a call path like nix::sys::signal::kill, or a call with its literal like Command::new(\"kill\")) outside its canonical implementation. Without [primitives] in the .toml the answer is empty.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
+  },
+  {
     "name": "mcview_seams",
     "description": "The literals through which this project joins others — routes, tool names, tables, RPCs. The seam between projects is made of STRINGS, so no call graph crosses it and no single-repo tool sees it. With workspace=true it joins every project's catalog and also reports SHARED STATE: two projects touching one table without ever calling each other, which is usually where the authorization surface lives.",
     "inputSchema": {

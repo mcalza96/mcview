@@ -123,6 +123,7 @@ fn initialize_and_tools_list_match_the_python_contract() {
             "mcview_map",
             "mcview_status",
             "mcview_locks",
+            "mcview_primitives",
             "mcview_seams",
             "mcview_diff",
             "mcview_init",

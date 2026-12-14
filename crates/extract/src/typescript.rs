@@ -304,5 +304,6 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
         decorators: Vec::new(),
         skeletons: Vec::new(),
         blocks: Vec::new(),
+        strings: Vec::new(),
     })
 }

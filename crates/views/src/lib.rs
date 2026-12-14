@@ -30,6 +30,7 @@ pub mod journey;
 pub mod locks;
 pub mod orient;
 pub mod page;
+pub mod primitives;
 pub mod route;
 pub mod seams;
 pub mod services;
@@ -103,6 +104,10 @@ pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
+};
+pub use primitives::{
+    analyze as primitives_analyze, PrimitiveDecl, PrimitiveDeviation, PrimitiveEntry,
+    PrimitivesReport,
 };
 pub use services::{from_files as services_from_files, reach as services_reach, shared as services_shared};
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.

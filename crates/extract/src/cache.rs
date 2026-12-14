@@ -1,7 +1,18 @@
-//! Per-file facts cache on disk (T-RUST-10A (c)).
+//! Per-file facts cache on disk (T-RUST-10A (c); key derived from the
+//! extractor's code since T-RUST-18R).
 //!
 //! One entry per source file, under `<root>/.mcview/cache/`, named by the
-//! key `<sha256(content)>-v<EXTRACTOR_VERSION>-<sha256(relpath)[..16]>.json`.
+//! key `<sha256(content)>-<EXTRACTOR_CODE_HASH>-<sha256(relpath)[..16]>.json`.
+//! The relpath discriminator is not optional: the Rust extractor is
+//! path-aware (T-RUST-04Q resolves `super::`/`crate::` against the file's
+//! path, so identical bytes at two paths yield different `module` fields)
+//! — keyed by content alone, one path's facts would be served at another.
+//! Invalidation is automatic: a content change misses, and any change to the
+//! extractor's own sources (`crates/extract/src/**`, `crates/facts/src/**`)
+//! changes `EXTRACTOR_CODE_HASH` (computed by `build.rs` at compile time),
+//! so old entries miss without any manual version bump. Entries written
+//! under the old manual `-vN-` scheme never match the new key shape and are
+//! ignored by construction.
 //! The relpath discriminator is not optional: the Rust extractor is
 //! path-aware (T-RUST-04Q resolves `super::`/`crate::` against the file's
 //! path, so identical bytes at two paths yield different `module` fields)
@@ -15,9 +26,9 @@
 //! assembly), which keeps cached and uncached output byte-identical.
 //!
 //! Invariants:
-//! - The key covers the exact bytes and the extractor version, so a hit is
-//!   valid by construction; a changed file or a bumped version simply
-//!   misses and re-extracts.
+//! - The key covers the exact bytes and the extractor's code hash, so a
+//!   hit is valid by construction; a changed file or a changed extractor
+//!   simply misses and re-extracts.
 //! - Writes are rename-atomic (temp file + rename in the same directory),
 //!   so a concurrent or killed run never leaves a torn entry behind; a
 //!   torn entry would only ever be a miss anyway, never wrong facts.
@@ -30,17 +41,20 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-/// Bump whenever `extract_for_path`'s output (shape or semantics) changes:
-/// cached entries under older versions are ignored by construction.
-/// (T-RUST-17B va en 3: el #74/18A aterrizó 2 en main y la regla
-/// del PO pide un número distinto al de main al fusionar.)
-pub const EXTRACTOR_VERSION: &str = "4";
+/// `EXTRACTOR_CODE_HASH`: sha256 over the contents of
+/// `crates/extract/src/**` + `crates/facts/src/**` in fixed path order,
+/// computed by `crates/extract/build.rs` at compile time (T-RUST-18R).
+/// Replaces the old manual `EXTRACTOR_VERSION`: no PR ever bumps this —
+/// any extractor change yields a new hash by construction.
+pub const EXTRACTOR_CODE_HASH: &str = env!("EXTRACTOR_CODE_HASH");
 
 /// Environment variable that turns the cache off (`=1`).
 pub const NO_CACHE_ENV: &str = "MCVIEW_EXTRACT_NO_CACHE";
 
-/// The cache key for one file: `<sha256(content)>-v<version>-<path tag>`,
-/// where the path tag is the first 16 hex chars of `sha256(relpath)`
+/// The cache key for one file: `<sha256(content)>-<code hash>-<path tag>`,
+/// where the code hash is [`EXTRACTOR_CODE_HASH`] (derived from the
+/// extractor's sources, so two different extractors never share a key)
+/// and the path tag is the first 16 hex chars of `sha256(relpath)`
 /// (see the module doc: the extractor is path-aware).
 pub fn cache_key(content: &[u8], rel: &str) -> String {
     let mut h = Sha256::new();
@@ -48,9 +62,9 @@ pub fn cache_key(content: &[u8], rel: &str) -> String {
     let mut p = Sha256::new();
     p.update(rel.as_bytes());
     format!(
-        "{}-v{}-{}",
+        "{}-{}-{}",
         hex(&h.finalize()),
-        EXTRACTOR_VERSION,
+        EXTRACTOR_CODE_HASH,
         &hex(&p.finalize())[..16]
     )
 }
@@ -133,23 +147,23 @@ mod tests {
     }
 
     #[test]
-    fn key_is_sha256_of_content_plus_version_and_path() {
-        // Known vectors (FIPS 180-4 examples) pin the hash itself; the
-        // version comes from the constant so a bump (T-RUST-17B: `strings`
-        // changes the facts shape) does not rewrite this lock.
+    fn key_is_sha256_of_content_plus_code_hash_and_path() {
+        // Known vectors (FIPS 180-4 examples) pin the content hash itself;
+        // the middle segment comes from the code-derived constant, so no
+        // extractor change rewrites this lock — it changes the key.
         let empty = cache_key(b"", "src/lib.rs");
         assert!(
             empty.starts_with(&format!(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855-v{EXTRACTOR_VERSION}-"
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855-{EXTRACTOR_CODE_HASH}-"
             )),
-            "content hash + version lead the key: {empty}"
+            "content hash + code hash lead the key: {empty}"
         );
         let abc = cache_key(b"abc", "src/lib.rs");
         assert!(
             abc.starts_with(&format!(
-                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-v{EXTRACTOR_VERSION}-"
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-{EXTRACTOR_CODE_HASH}-"
             )),
-            "content hash + version lead the key: {abc}"
+            "content hash + code hash lead the key: {abc}"
         );
         assert_ne!(cache_key(b"abc", "a.rs"), cache_key(b"abd", "a.rs"), "one byte changes the key");
         assert_ne!(
@@ -181,18 +195,18 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_from_another_version_is_invisible() {
+    fn an_entry_from_another_extractor_is_invisible() {
         let root = temp_root("version");
         let cache = DiskCache::new(&root);
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         cache.put(&key, "{}");
-        // Same content, older extractor version: a different file name,
+        // Same content, another extractor build: a different file name,
         // so the lookup for today's key never sees it.
-        let old = key.replace(&format!("-v{EXTRACTOR_VERSION}"), "-v0");
+        let old = key.replace(EXTRACTOR_CODE_HASH, &"0".repeat(64));
         let dir = cache_dir(&root);
         std::fs::rename(dir.join(format!("{key}.json")), dir.join(format!("{old}.json")))
-            .expect("rename to old-version name");
-        assert_eq!(cache.get(&key), None, "old-version entry must miss");
+            .expect("rename to old-code-hash name");
+        assert_eq!(cache.get(&key), None, "old-extractor entry must miss");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

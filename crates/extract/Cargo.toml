@@ -21,3 +21,8 @@ tree-sitter-rust = "0.23.2"
 
 [dev-dependencies]
 serde_json = "1.0"
+
+[build-dependencies]
+# T-RUST-18R: the build script hashes the extractor sources with the
+# already-vendored sha2 (no new crate, no network at build time).
+sha2 = "0.10"

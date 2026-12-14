@@ -11,11 +11,14 @@
 //! `selfcheck/check_*.py` names so relay reads the same JUnit. The
 //! gate entry point is this binary (`cargo run -p xtask`), as declared
 //! in `.agent-relay/proyecto.toml` since T-RUST-14B. With a `corpus` first
-//! argument it instead runs the external DEAD corpus measurement (T-RUST-18Q).
+//! argument it instead runs the external DEAD corpus measurement (T-RUST-18Q),
+//! and with a `regresion` first argument the real-repo regression with fixed
+//! truth (T-RUST-19G, separate command, never gate).
 
 mod dead_names;
 mod portability;
 mod python_ratchet;
+mod regresion;
 mod util;
 pub mod corpus;
 
@@ -162,6 +165,9 @@ fn main() {
     let crudos: Vec<String> = std::env::args().skip(1).collect();
     if crudos.first().map(|s| s.as_str()) == Some("corpus") {
         std::process::exit(corpus::run(&crudos[1..]));
+    }
+    if crudos.first().map(|s| s.as_str()) == Some("regresion") {
+        std::process::exit(regresion::run(&crudos[1..]));
     }
     let root = root_arg();
     let mut results: Vec<(String, i32)> = Vec::new();

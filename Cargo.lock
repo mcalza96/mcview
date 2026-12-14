@@ -498,6 +498,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "mcview-extract",
+ "mcview-views",
  "serde",
  "serde_json",
  "toml",

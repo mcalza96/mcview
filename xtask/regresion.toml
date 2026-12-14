@@ -1,0 +1,47 @@
+# Manifiesto del comando de regresión en repos reales (T-RUST-19G).
+#
+# Uso:
+#   cargo run -p xtask -- regresion --preparar [--cache-dir <dir>]
+#   cargo run -p xtask -- regresion [--cache-dir <dir>] [--mcview-bin <bin>]
+#
+# Cada repo se fija por commit. Sin `toml`, la medición deriva la config con
+# `mcview --init` en el árbol preparado. Las listas de abajo son la verdad
+# fijada (hallazgos del PO a mano): la medición sale 1 si alguna falla.
+# Comando aparte: NO entra al gate.
+
+[[repos]]
+nombre = "thinkrail"
+repo = "https://github.com/JetBrains/thinkrail"
+commit = "7b9f96f7dfce8b758a62bfbc68cb714b19263227"
+homonimo_divergente = ["isRecord"]
+
+[[repos]]
+nombre = "openship"
+repo = "https://github.com/oblien/openship"
+commit = "685eee40262c5d1a1bd94035349772bb753732fc"
+homonimo_identico = ["deleteServer"]
+homonimo_archivos = [{ nombre = "formatBytes", archivos = 8, divergente = true }]
+vivos = ["MailPage", "ComposePage", "listDomainsHandler"]
+muertos = ["findChangeableSubscription", "resolveCampaignCouponId"]
+
+[[repos]]
+nombre = "Scrapling"
+repo = "https://github.com/D4Vinci/Scrapling"
+commit = "47eb841fe5c8873d629f9dc5b5a09dddedc0f259"
+muertos_exactos_fuera_tests = ["_url_extension", "_url_extensions"]
+
+[[repos]]
+nombre = "FreeHand"
+repo = "https://github.com/microsoft/FreeHand"
+commit = "67a968330f376e5b3791e2778caf27cd908c5781"
+muertos_exactos_fuera_tests = ["strip_reasoning_items", "strip_image_parts", "dev_message", "user_message", "confirm"]
+
+[[repos]]
+nombre = "kiri"
+repo = "https://github.com/libracoder/kiri"
+commit = "d6518b5b234332e66c26d52821fa0e3134073ee3"
+muertos = ["check_user_db", "is_valid_tone"]
+senal = [
+  { nombre = "check_user_db", valor = "chequeo" },
+  { nombre = "is_valid_tone", valor = "chequeo" },
+]

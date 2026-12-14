@@ -664,6 +664,28 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             }
         }
     }
+    if !r.homonyms.is_empty() {
+        println!("\n  ── HOMONYMS — same name in 2+ files, grouped by body ──");
+        for g in &r.homonyms {
+            let marca = if g.divergent { "DIVERGED " } else { "identical" };
+            println!(
+                "    {marca}  {}  ×{} copies · {} variant{} · {} files",
+                g.name,
+                g.copies(),
+                g.variants.len(),
+                if g.variants.len() == 1 { "" } else { "s" },
+                g.files.len(),
+            );
+            for (i, v) in g.variants.iter().enumerate() {
+                if g.variants.len() > 1 {
+                    println!("      variant {}:", i + 1);
+                }
+                for s in &v.symbols {
+                    println!("        {}", s.loc());
+                }
+            }
+        }
+    }
     println!();
 }
 

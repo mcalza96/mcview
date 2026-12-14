@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 
 /// Bump whenever `extract_for_path`'s output (shape or semantics) changes:
 /// cached entries under older versions are ignored by construction.
-/// (T-RUST-17B va en 3: el #74/18A ya trae 2 en la cola de merge y la regla
+/// (T-RUST-17B va en 3: el #74/18A aterrizó 2 en main y la regla
 /// del PO pide un número distinto al de main al fusionar.)
 pub const EXTRACTOR_VERSION: &str = "3";
 

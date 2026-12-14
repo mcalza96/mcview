@@ -75,6 +75,7 @@ fn reporte(grupos: Vec<Vec<(&str, &str)>>) -> DuplicatesReport {
                     .into_iter()
                     .map(|(n, f)| simbolo(n, f))
                     .collect(),
+                espejo: false,
             })
             .collect(),
         type3: vec![],

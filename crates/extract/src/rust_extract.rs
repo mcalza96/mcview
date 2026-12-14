@@ -64,7 +64,7 @@
 //! discarding was turning one bad binding into a file with no facts at
 //! all, absolute cross-crate calls included.
 
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -114,6 +114,28 @@ fn is_function_node(kind: &str) -> bool {
 /// Last `::` segment of a path text.
 fn last_segment(path: &str) -> String {
     path.rsplit("::").next().unwrap_or(path).trim().to_owned()
+}
+
+/// Inner text of a `string_literal` / `raw_string_literal` node: quotes
+/// and prefixes stripped, escapes kept raw (T-RUST-17B: matching reads
+/// the literal as written). `None` when the node is not a closed literal
+/// (error recovery). Byte strings (`b".."`, `br".."`) strip the `b` first.
+fn string_value(raw: &str) -> Option<String> {
+    let mut s = raw;
+    if let Some(rest) = s.strip_prefix('b') {
+        s = rest;
+    }
+    if let Some(rest) = s.strip_prefix('r') {
+        let hashes = rest.chars().take_while(|&c| c == '#').count();
+        let mut body = rest[hashes..].strip_prefix('"')?;
+        for _ in 0..hashes {
+            body = body.strip_suffix('#')?;
+        }
+        body = body.strip_suffix('"')?;
+        return Some(body.to_owned());
+    }
+    let body = s.strip_prefix('"')?.strip_suffix('"')?;
+    Some(body.to_owned())
 }
 
 /// Bound identifiers of one pattern subtree. Type/variant heads
@@ -2682,6 +2704,48 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
+    // String literals per enclosing function (T-RUST-17B): walk order,
+    // quotes/prefixes stripped, escapes kept raw. Macro token trees,
+    // attributes and `use` items contribute nothing (`non_use`, same as
+    // the site arms above); literals outside any function (const
+    // initializers) have no behaviour to match and are skipped.
+    let mut strings: Vec<StringLit> = Vec::new();
+    for &n in &nodes {
+        if n.kind() != "string_literal" && n.kind() != "raw_string_literal" {
+            continue;
+        }
+        if under_non_use(n, &non_use) {
+            continue;
+        }
+        let Some(value) = string_value(text(n, src)) else {
+            continue;
+        };
+        let mut cur = n;
+        let mut enclosing: Option<Node> = None;
+        while let Some(p) = parent_in(cur, &parents) {
+            if p.kind() == "function_item" {
+                enclosing = Some(p);
+                break;
+            }
+            cur = p;
+        }
+        let Some(f) = enclosing else {
+            continue;
+        };
+        let name = f
+            .child_by_field_name("name")
+            .map(|m| text(m, src).to_owned())
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        strings.push(StringLit {
+            line: line_of(f),
+            name,
+            value,
+        });
+    }
+
     Some(FileFacts {
         symbols,
         locales,
@@ -2691,6 +2755,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         decorators,
         skeletons,
         blocks,
+        strings,
     })
 }
 

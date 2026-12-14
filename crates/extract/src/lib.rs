@@ -9,7 +9,9 @@
 //! nor any other extractor. This crate ships the Python entry
 //! (tree-sitter-python), the TypeScript entry (tree-sitter-typescript)
 //! and the Rust entry (tree-sitter-rust); other lanes add theirs as
-//! further rows.
+//! further rows. The Astro row (`.astro`, T-RUST-18A) has no grammar of its
+//! own: it slices frontmatter + `<script>` blocks and reuses the TypeScript
+//! extractor island by island (see `typescript::extract_astro`).
 //!
 //! Dispatch contract: an unregistered extension returns `None`; a registered
 //! file that does not parse yields empty facts (the oracle's `None` facts),
@@ -36,7 +38,7 @@ pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use serialize::facts_json;
 pub use python_extract::extract_python;
 pub use rust_extract::{extract_rust, extract_rust_for_path};
-pub use typescript::extract_typescript;
+pub use typescript::{extract_astro, extract_typescript};
 
 /// One language entry in the registry table. Extensions carry their dot
 /// (`".py"`, `".ts"`); the per-language extractors are the hooks.
@@ -51,6 +53,10 @@ pub const PYTHON_EXTENSIONS: &[&str] = &[".py"];
 
 /// Extensions of the TypeScript row, mirroring `extraction/ts.py:EXTENSIONS`.
 pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
+
+/// Extensions of the Astro row: no grammar of its own, frontmatter +
+/// `<script>` blocks go through the TypeScript extractor (T-RUST-18A).
+pub const ASTRO_EXTENSIONS: &[&str] = &[".astro"];
 
 /// Extensions of the Rust row.
 pub const RUST_EXTENSIONS: &[&str] = &[".rs"];
@@ -73,6 +79,11 @@ pub const LANGUAGES: &[LanguageEntry] = &[
         id: "typescript",
         extensions: TYPESCRIPT_EXTENSIONS,
         extract: extract_typescript,
+    },
+    LanguageEntry {
+        id: "astro",
+        extensions: ASTRO_EXTENSIONS,
+        extract: extract_astro,
     },
     LanguageEntry {
         id: "rust",
@@ -109,11 +120,16 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
 /// path or the extractor produced no facts. Same Rust special-case as
-/// [`extract_file`]: the path travels into the extractor.
+/// [`extract_file`]: the path travels into the extractor. The TypeScript
+/// row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
+/// `pages/` directory are emitted as `astro_route` decorators.
 pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     let entry = entry_for_path(path)?;
     if entry.id == "rust" {
         return extract_rust_for_path(path, src);
+    }
+    if entry.id == "typescript" {
+        return typescript::extract_typescript_for_path(path, src);
     }
     (entry.extract)(src)
 }

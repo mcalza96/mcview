@@ -554,6 +554,65 @@ fn workspace_apps_and_packages_keep_entrypoints_in_dirs_despite_convention() {
 }
 
 #[test]
+fn next_app_dir_is_a_product_root_and_page_is_not_dead() {
+    // M-466 (retorno 2 T-RUST-18H): el `--init` solo tomaba entradas de
+    // `package.json` y dejaba fuera lo que el framework carga por convención;
+    // en openship quedaban 238 DEAD en `apps/dashboard/src/app` y
+    // `apps/web/src/app`. Para cada paquete con `next` en dependencias, su
+    // `app/` (`src/app/`) y `pages/` van a `dirs` y a `product_dirs`.
+    let dir = fixture("tsnextconv");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"apps/*\", \"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "apps/web/src/app/page.tsx",
+        "export default function Page() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        dirs.contains("apps/web/src/app/"),
+        "dirs lleva el app router: {dirs}"
+    );
+    assert!(
+        dirs.contains("packages/x/src/index.ts"),
+        "dirs lleva el exports: {dirs}"
+    );
+    assert!(!dirs.contains("\"./\""), "nada de fallback: {dirs}");
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("apps/web/src/app/"),
+        "product lleva el app router: {prod}"
+    );
+
+    // …y page.tsx no es DEAD: con su directorio como raíz, el grafo lo ve vivo.
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(!out.contains("page.tsx"), "page.tsx vivo: {out}");
+}
+
+#[test]
 fn scripts_inside_src_root_is_not_auxiliary() {
     // T-RUST-18C: un `scripts/` dentro de la raíz de código (root = src,
     // como `src/scripts/` de isbetter.ai) es producto, no auxiliary.

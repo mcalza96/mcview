@@ -86,6 +86,15 @@ pub struct Findings {
     pub rust_bins: Vec<(String, String)>,
     pub rust_libs: Vec<(String, String)>,
     pub rust_extra_dirs: Vec<(String, String)>,
+    /// Directorios que el framework JS carga por convención (M-466): el
+    /// `--init` contaba `page.tsx`/`route.ts` como «loaded by framework
+    /// CONVENTION» pero no los declaraba, y en openship quedaban 238 DEAD en
+    /// `apps/dashboard/src/app` y `apps/web/src/app`. Para cada paquete con el
+    /// framework en dependencias se agrega su directorio si existe: Next
+    /// `app/` (`src/app/`) y `pages/` (`src/pages/`), react-router
+    /// `app/routes`, astro `src/pages`, sveltekit `src/routes`. Van a `dirs` y
+    /// a `product_dirs`: sin ellos, las páginas quedan DEAD.
+    pub convention_dirs: Vec<(String, String)>,
     /// Archivos de código generado detectados (T-RUST-18K): cabecera
     /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
     /// en `.gitattributes`. `--init` solo lo informa: no se escribe en el
@@ -1103,6 +1112,12 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             }
         }
     }
+    // Directorios de convención del framework (M-466, retorno 2 T-RUST-18H):
+    // lo que el framework carga por nombre (`app/` de Next, `app/routes` de
+    // react-router, `src/pages` de astro, `src/routes` de sveltekit) no sale
+    // de `package.json`, así que sin esto queda fuera de `dirs` y sus
+    // páginas se leen como DEAD.
+    out.convention_dirs = js_framework_convention_dirs(root);
 }
 
 // ------------------------------------------------- detect: js workspaces
@@ -1262,6 +1277,81 @@ fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
             Some(s)
         })
         .collect()
+}
+
+// ------------------------------------------------- detect: js conventions
+
+/// Directorios que el framework JS carga por convención (M-466, retorno 2
+/// T-RUST-18H), relativos a la raíz con `/` final: para cada paquete del
+/// workspace con el framework en dependencias (`dependencies`,
+/// `devDependencies` o `peerDependencies`), su directorio de convención si
+/// existe en el árbol. Next usa el App Router (`app/`, `src/app/`) y el Pages
+/// Router (`pages/`, `src/pages/`); react-router `app/routes`; astro
+/// `src/pages`; sveltekit `src/routes`. Solo directorios reales, ordenados
+/// para un `--init` determinista.
+fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
+    fn has_dep(manifest: &serde_json::Value, name: &str) -> bool {
+        ["dependencies", "devDependencies", "peerDependencies"]
+            .iter()
+            .any(|k| {
+                manifest
+                    .get(k)
+                    .and_then(|d| d.as_object())
+                    .is_some_and(|d| d.contains_key(name))
+            })
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for pkg_dir in js_package_dirs(root) {
+        let manifest_path = if pkg_dir.is_empty() {
+            root.join("package.json")
+        } else {
+            root.join(&pkg_dir).join("package.json")
+        };
+        let Ok(src) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&src) else {
+            continue;
+        };
+        let label = if pkg_dir.is_empty() {
+            "package.json".to_string()
+        } else {
+            format!("{pkg_dir}/package.json")
+        };
+        let mut cands: Vec<(&str, &str)> = Vec::new();
+        if has_dep(&manifest, "next") {
+            cands.extend(
+                ["app", "src/app", "pages", "src/pages"]
+                    .iter()
+                    .map(|d| (*d, "next")),
+            );
+        }
+        if has_dep(&manifest, "react-router") {
+            cands.push(("app/routes", "react-router"));
+        }
+        if has_dep(&manifest, "astro") {
+            cands.push(("src/pages", "astro"));
+        }
+        if has_dep(&manifest, "@sveltejs/kit") {
+            cands.push(("src/routes", "sveltekit"));
+        }
+        for (sub, fw) in cands {
+            let rel = normpath(&join_rel(&pkg_dir, sub));
+            if rel.starts_with("..") || rel == "." {
+                continue;
+            }
+            if !root.join(&rel).is_dir() {
+                continue;
+            }
+            let rel = format!("{rel}/");
+            if out.iter().any(|(d, _)| d == &rel) {
+                continue;
+            }
+            out.push((rel, format!("framework convention ({fw}) in {label}")));
+        }
+    }
+    out.sort();
+    out
 }
 
 // ------------------------------------------------- detect: astro endpoints
@@ -1922,6 +2012,23 @@ pub fn render(root: &Path, f: &Findings) -> String {
             dirs.push(d.clone());
         }
     }
+    // Convención del framework (M-466): los directorios que el framework
+    // carga por nombre son raíces y son producto. Sin ellos, `dirs` solo
+    // llevaría las entradas de `package.json` y las páginas quedarían DEAD.
+    for (d, _) in &f.convention_dirs {
+        let dir = in_config(d);
+        let dir = if dir.ends_with('/') {
+            dir
+        } else {
+            format!("{dir}/")
+        };
+        if !dirs.contains(&dir) {
+            dirs.push(dir.clone());
+        }
+        if !product.contains(&dir) {
+            product.push(dir);
+        }
+    }
 
     if let Some(conv) = &f.convention_roots {
         l.push("#".into());
@@ -1934,19 +2041,29 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push(
-            "#   are found by convention — nothing to declare. `dirs` below is the rest of the"
+            "#   are found by convention: each framework directory below declares one, so"
                 .into(),
         );
         l.push(
-            "#   source: it is a root so that what only it touches is not read as dead, and it"
+            "#   that what only it touches is not read as dead, and it is product so it is"
                 .into(),
         );
-        l.push("#   is product so it is not read as tests.".into());
+        l.push("#   not read as tests.".into());
+        for (rel, why) in f.convention_dirs.iter().take(10) {
+            l.push(format!("#   {} — {why}", in_config(rel)));
+        }
+        if f.convention_dirs.len() > 10 {
+            l.push(format!(
+                "#   … and {} more framework directories, all listed in `dirs` and `product_dirs` below",
+                f.convention_dirs.len() - 10
+            ));
+        }
         // Con workspaces (`apps/*`, `packages/*`) las entradas declaradas
         // YA están en `dirs`: pisarlas con `["./"]` borraba las 47 raíces y
         // el candado «nada de fallback en un workspace» lo prohíbe. Solo sin
-        // entrypoints (Next.js puro) `dirs` sigue siendo todo el repo.
-        if f.entrypoints.is_empty() {
+        // entrypoints ni directorios de convención (Next.js puro sin
+        // dependencias declaradas) `dirs` sigue siendo todo el repo.
+        if f.entrypoints.is_empty() && f.convention_dirs.is_empty() {
             dirs = vec!["./".to_string()];
             product = dirs.clone();
         }
@@ -2218,6 +2335,7 @@ fn findings_json(f: &Findings) -> serde_json::Value {
         if let Some(conv) = &f.convention_roots {
             if !conv.is_empty() {
                 map.insert("convention_roots".into(), json!(conv));
+                map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
                 if let Some(doors) = &f.door_candidates {
                     map.insert("door_candidates".into(), pairs(doors));
                 }

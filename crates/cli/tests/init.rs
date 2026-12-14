@@ -675,3 +675,116 @@ fn python_scripts_inside_app_root_counts_decorators() {
         "app/scripts/ no es auxiliary: {text}"
     );
 }
+
+#[test]
+fn react_router_routes_ts_files_become_entrypoints() {
+    // T-RUST-18X: `app/routes.ts` de React Router v7 declara con
+    // `route()` / `index()` / `layout()` qué archivo sirve cada URL; esos
+    // archivos son entradas aunque nada los importe. Sin esto, en openship
+    // `apps/email/client` quedaban 20 DEAD (`MailPage`, `ComposePage`,
+    // `clientLoader`, `Layout`). Forma openship en chico, con `prefix`
+    // anidado, un fantasma (no existe) y una ruta comentada (no declara).
+    let dir = fixture("tsrrroutes");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"mail\", \"dependencies\": {\"react-router\": \"^7.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "app/routes.ts",
+        "import { type RouteConfig, index, layout, prefix, route } from '@react-router/dev/routes';\n\nexport default [\n  index('page.tsx'),\n  route('/login', '(auth)/login/page.tsx'),\n  // route('/viejo', 'viejo/page.tsx'),\n  layout('(routes)/layout.tsx', [\n    route('/compose', '(routes)/mail/compose/page.tsx'),\n    prefix('/mail', [index('(routes)/mail/page.tsx')]),\n  ]),\n  route('/api/x', 'mailto-handler.ts'),\n  route('/falta', 'falta/page.tsx'),\n] satisfies RouteConfig;\n",
+    );
+    write(&dir, "app/page.tsx", "export default function Page() { return 1; }\n");
+    write(
+        &dir,
+        "app/(auth)/login/page.tsx",
+        "export default function LoginPage() { return 1; }\nexport function clientLoader() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/(routes)/layout.tsx",
+        "export default function MailLayout() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/(routes)/mail/compose/page.tsx",
+        "export default function ComposePage() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/(routes)/mail/page.tsx",
+        "export function clientLoader() { return 1; }\nexport default function MailPage() { return 1; }\n",
+    );
+    write(&dir, "app/mailto-handler.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let entries = v.get("entrypoints").and_then(|e| e.as_array()).expect("entrypoints");
+    let rels: Vec<&str> = entries
+        .iter()
+        .map(|e| e[0].as_str().expect("rel"))
+        .collect();
+    assert_eq!(
+        rels,
+        vec![
+            "app/page.tsx",
+            "app/(auth)/login/page.tsx",
+            "app/(routes)/layout.tsx",
+            "app/(routes)/mail/compose/page.tsx",
+            "app/(routes)/mail/page.tsx",
+            "app/mailto-handler.ts",
+        ],
+        "index+route+layout+prefix anidado, en orden declarado: {out}"
+    );
+    assert!(
+        entries.iter().all(|e| e[1]
+            .as_str()
+            .unwrap_or("")
+            .contains("app/routes.ts (React Router)")),
+        "procedencia routes.ts: {out}"
+    );
+    assert!(
+        !out.contains("nothing real was found"),
+        "las rutas son raíces reales: {out}"
+    );
+
+    // Fantasma y ruta comentada: no se proponen.
+    assert!(
+        !out.contains("falta/page.tsx") && !out.contains("viejo/page.tsx"),
+        "ni fantasmas ni comentadas: {out}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    // Con `root = "app"`, las entradas van en el espacio del config.
+    for root in [
+        "page.tsx",
+        "(routes)/mail/page.tsx",
+        "(routes)/mail/compose/page.tsx",
+    ] {
+        assert!(dirs.contains(root), "dirs lleva {root}: {dirs}");
+    }
+    assert!(!dirs.contains("\"./\""), "nada de fallback: {dirs}");
+
+    // Candado: `routes.ts` con `route` a un `page.tsx` → su export default
+    // y `clientLoader` vivos, no DEAD_CANDIDATE.
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    for vivo in [
+        "compose/page.tsx",
+        "mail/page.tsx",
+        "ComposePage",
+        "MailPage",
+        "clientLoader",
+    ] {
+        assert!(!out.contains(vivo), "{vivo} vivo, no DEAD: {out}");
+    }
+}

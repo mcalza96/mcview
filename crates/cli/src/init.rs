@@ -1050,6 +1050,7 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         out.convention_roots = Some(conv);
     }
     detect_astro_endpoints(root, walked, out);
+    detect_react_router_routes(root, walked, out);
     let pkg = root.join("package.json");
     if pkg.exists() {
         for entry in package_json_entrypoints(&read(&pkg)) {
@@ -1440,6 +1441,228 @@ fn detect_astro_endpoints(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         "{} Astro endpoint file(s) under pages/ export HTTP verbs (GET/POST/…) — rooted as product via the `astro_route` decorator below",
         files.len()
     ));
+}
+
+// ------------------------------------------------- detect: react-router routes.ts
+
+/// Un `app/routes.ts` de React Router v7 nombra archivos de código (los que
+/// sirven cada URL). Fuera quedan rutas (`/mail`), bare imports
+/// (`@react-router/dev/routes`) y tipos (`.d.ts`): no son raíces del grafo.
+fn rr_is_code_target(s: &str) -> bool {
+    if s.contains('\n') {
+        return false;
+    }
+    let base = s.rsplit('/').next().unwrap_or(s);
+    let lower = base.to_ascii_lowercase();
+    if lower.ends_with(".d.ts") {
+        return false;
+    }
+    matches!(
+        lower.rsplit('.').next().unwrap_or(""),
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+    )
+}
+
+/// Quita comentarios `//` y `/* … */` respetando strings `'...'`, `"..."` y
+/// `` `...` `` con escapes: una ruta comentada no declara nada.
+fn strip_ts_comments(src: &str) -> String {
+    let b = src.as_bytes();
+    let n = b.len();
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        let c = b[i];
+        if c == b'\'' || c == b'"' || c == b'`' {
+            let q = c;
+            out.push(c);
+            i += 1;
+            while i < n {
+                let d = b[i];
+                out.push(d);
+                i += 1;
+                if d == b'\\' {
+                    if i < n {
+                        out.push(b[i]);
+                        i += 1;
+                    }
+                } else if d == q {
+                    break;
+                }
+            }
+        } else if c == b'/' && i + 1 < n && b[i + 1] == b'/' {
+            while i < n && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c == b'/' && i + 1 < n && b[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(n);
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Archivos que nombra la config de rutas de React Router v7 (`src` ya sin
+/// comentarios): el primer string de `index(...)` / `layout(...)`, el segundo
+/// de `route(...)`. `prefix(...)` no nombra archivo. Las llamadas anidadas
+/// (hijos dentro de `layout` o `prefix`) salen del mismo barrido porque el
+/// cursor avanza por palabra, no por llamada.
+fn rr_route_files(src: &str) -> Vec<String> {
+    fn is_word(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+    }
+    fn at(b: &[u8], i: usize, kw: &str) -> bool {
+        let k = kw.as_bytes();
+        i + k.len() <= b.len() && b[i..i + k.len()] == *k
+    }
+    fn skip_ws(b: &[u8], mut i: usize) -> usize {
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'\n' || b[i] == b'\r') {
+            i += 1;
+        }
+        i
+    }
+    /// Literales string de los argumentos de nivel superior de la llamada
+    /// que abre en `open` (el `(` ya consumido), en orden.
+    fn top_strings(b: &[u8], open: usize) -> Vec<String> {
+        let mut lits: Vec<String> = Vec::new();
+        let mut paren = 0i32;
+        let mut brack = 0i32;
+        let mut brace = 0i32;
+        let mut i = open;
+        while i < b.len() {
+            let c = b[i];
+            if c == b'\'' || c == b'"' || c == b'`' {
+                let q = c;
+                let mut s: Vec<u8> = Vec::new();
+                i += 1;
+                while i < b.len() {
+                    let d = b[i];
+                    if d == b'\\' {
+                        if i + 1 < b.len() {
+                            s.push(b[i + 1]);
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    } else if d == q {
+                        i += 1;
+                        break;
+                    } else {
+                        s.push(d);
+                        i += 1;
+                    }
+                }
+                if paren == 0 && brack == 0 && brace == 0 {
+                    lits.push(String::from_utf8_lossy(&s).into_owned());
+                }
+            } else if c == b'(' {
+                paren += 1;
+                i += 1;
+            } else if c == b')' {
+                if paren == 0 && brack == 0 && brace == 0 {
+                    break;
+                }
+                paren -= 1;
+                i += 1;
+            } else if c == b'[' {
+                brack += 1;
+                i += 1;
+            } else if c == b']' {
+                brack -= 1;
+                i += 1;
+            } else if c == b'{' {
+                brace += 1;
+                i += 1;
+            } else if c == b'}' {
+                brace -= 1;
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        lits
+    }
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let mut hit: Option<(&str, usize)> = None;
+        for kw in ["index", "route", "layout"] {
+            if at(b, i, kw) {
+                let before_ok = i == 0 || !is_word(b[i - 1]);
+                let after = skip_ws(b, i + kw.len());
+                if before_ok && after < b.len() && b[after] == b'(' {
+                    hit = Some((kw, after + 1));
+                    break;
+                }
+            }
+        }
+        match hit {
+            Some((kw, open)) => {
+                let lits = top_strings(b, open);
+                let want = match kw {
+                    "route" => lits.get(1),
+                    _ => lits.first(),
+                };
+                if let Some(s) = want {
+                    let s = s.trim();
+                    if !s.is_empty() && rr_is_code_target(s) {
+                        out.push(s.to_string());
+                    }
+                }
+                i += 1;
+            }
+            None => i += 1,
+        }
+    }
+    out
+}
+
+/// Rutas de React Router v7 (T-RUST-18X): `app/routes.ts` declara con
+/// `route()` / `index()` / `layout()` qué archivo sirve cada URL; esos
+/// archivos son entradas aunque nada los importe. Sin esto, en openship
+/// `apps/email/client` quedaban 20 DEAD (`MailPage`, `ComposePage`,
+/// `clientLoader`, `Layout`).
+fn detect_react_router_routes(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+    let src_root = out.src_root.clone();
+    let mut manifests: Vec<(String, String)> = Vec::new();
+    for d in walked {
+        for f in &d.files {
+            if f != "routes.ts" {
+                continue;
+            }
+            if !(d.rel == "app" || d.rel.ends_with("/app")) {
+                continue;
+            }
+            let rel = format!("{}/routes.ts", d.rel);
+            if is_aux(&rel, &src_root) {
+                continue;
+            }
+            manifests.push((rel, d.rel.clone()));
+        }
+    }
+    manifests.sort();
+    for (rel, app_dir) in manifests {
+        let stripped = strip_ts_comments(&read(&root.join(&rel)));
+        let why = format!("declared in {rel} (React Router)");
+        for target in rr_route_files(&stripped) {
+            let cand = normpath(&join_rel(&app_dir, &target));
+            if cand.starts_with("..") || cand == "." {
+                continue;
+            }
+            if !root.join(&cand).is_file() {
+                continue;
+            }
+            if !out.entrypoints.iter().any(|(e, _)| e == &cand) {
+                out.entrypoints.push((cand, why.clone()));
+            }
+        }
+    }
 }
 
 // -------------------------------------------------------------- detect: rs

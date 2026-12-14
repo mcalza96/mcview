@@ -102,7 +102,7 @@ fn serial_cached_and_warm_outputs_are_byte_identical() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["pack.json.gz"], "one packed file, no per-file entries");
+    assert_eq!(names, ["pack.frm"], "one packed file, no per-file entries");
 
     let _ = std::fs::remove_dir_all(&root);
 }

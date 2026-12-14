@@ -10,7 +10,7 @@ rayon = "1"
 regex = "1"
 serde_json = "1.0"
 sha2 = "0.10"
-# T-RUST-19E: single-file packed cache (`pack.json.gz`). Pure-Rust
+# T-RUST-19E: single-file packed cache (`pack.frm`). Pure-Rust
 # backend (miniz_oxide), no C toolchain needed.
 flate2 = "1"
 # One tree-sitter core for the whole crate: cargo allows a single

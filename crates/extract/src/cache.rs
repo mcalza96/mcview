@@ -2,14 +2,20 @@
 //! extractor's code since T-RUST-18R).
 //!
 //! One entry per source file, under `<root>/.mcview/cache/`, packed into a
-//! single gzip file `pack.json.gz` (T-RUST-19E): a JSON object
-//! `key → facts text`, gzipped. The key is still
+//! single file `pack.frm` (T-RUST-19E, uncompressed since retorno-2): a binary frame
+//! (`magic + count + (klen, key, vlen, value)*`, T-RUST-19E-retorno-2)
+//! of `key → facts text`, gzipped. The key is still
 //! `<sha256(content)>-<EXTRACTOR_CODE_HASH>-<sha256(relpath)[..16]>`; the
-//! value is still the file's facts in the driver's pretty-JSON shape (or
-//! empty for a cached omission). Packing only changes the container:
+//! value is the file's facts in canonical JSON, minified on the write
+//! path (smaller pack, faster warm parses — the readers observe the same
+//! content: the driver re-pretties on a hit, `collect` parses to facts).
+//! Packing only changes the container:
 //! ~16× fewer bytes and one file instead of thousands on real repos.
 //! Per-file `<key>.json` entries from older builds are never read again
-//! (old format: ignored, like any miss) and are deleted at flush.
+//! (old format: ignored, like any miss) and are deleted at flush. Packs
+//! written by 19E-retorno(-1) (a gzipped JSON object of the same keys,
+//! pretty values) still load through the legacy path and regenerate in
+//! the new frame on the next write.
 //!
 //! The relpath discriminator is not optional: the Rust extractor is
 //! path-aware (T-RUST-04Q resolves `super::`/`crate::` against the file's
@@ -20,9 +26,9 @@
 //! changes `EXTRACTOR_CODE_HASH` (computed by `build.rs` at compile time),
 //! so old entries miss without any manual version bump. Entries written
 //! under the old manual `-vN-` scheme never match the new key shape and are
-//! ignored by construction. A hit needs no parse:
-//! the text is spliced into the output verbatim (see the driver's
-//! assembly), which keeps cached and uncached output byte-identical.
+//! ignored by construction. A hit needs no re-extract: `collect` parses
+//! the (minified) text to facts, and the driver re-pretties it before
+//! splicing — cached and uncached output stay byte-identical.
 //!
 //! Every run ends with a sweep (`flush`): only the keys this run actually
 //! saw (hits + fresh puts) are written back. Entries from another
@@ -98,11 +104,107 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
+/// Magic + version of the T-RUST-19E-retorno-2 binary frame. The pack is
+/// gzip of this framing, not gzip of JSON: decoding is `memcpy`-speed
+/// (no escape processing of ~20 MB of embedded JSON strings) and every
+/// truncation fails a bounds check — a miss, never wrong facts. Packs
+/// without the magic (the 19E JSON-object shape, hand-packed fixtures)
+/// still load through the legacy JSON path in [`read_pack_filtered`].
+const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
+
+/// Canonical compact form of one stored value, applied in [`put`](DiskCache::put):
+/// the pack carries minified JSON (fewer bytes on disk, and faster inner
+/// parses on warm runs — the reader parses the same bytes the per-file
+/// format made it parse anyway). `""` (cached omission) passes through;
+/// an unparseable value is stored as-is — the write path never loses data.
+///
+/// Also the normalization behind per-file hashes: `collect` hashes the
+/// compacted text, so a cold run (fresh pretty text) and a warm run (the
+/// same text read back minified) hash identically and the derived blob
+/// keeps hitting across the cold/warm boundary.
+pub fn compact_value(v: &str) -> String {
+    if v.is_empty() {
+        return String::new();
+    }
+    match serde_json::from_str::<serde_json::Value>(v) {
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|_| v.to_owned()),
+        Err(_) => v.to_owned(),
+    }
+}
+
+/// `magic + u32 LE count + per entry (u32 LE klen, key, u32 LE vlen,
+/// value)`. Values arrive already normalized ([`DiskCache::put`]); legacy
+/// pretty values loaded off disk pass through untouched until a put or a
+/// re-extract normalizes them — readers accept both either way.
+fn encode_frame(map: &BTreeMap<String, String>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + 4 + map.len() * 64);
+    out.extend_from_slice(PACK_MAGIC);
+    out.extend_from_slice(&(map.len() as u32).to_le_bytes());
+    for (k, v) in map {
+        out.extend_from_slice(&(k.len() as u32).to_le_bytes());
+        out.extend_from_slice(k.as_bytes());
+        out.extend_from_slice(&(v.len() as u32).to_le_bytes());
+        out.extend_from_slice(v.as_bytes());
+    }
+    out
+}
+
+/// Strict decode of [`encode_frame`]: any truncation, bad UTF-8, unknown
+/// magic, foreign key or trailing garbage yields `None` — the caller
+/// treats it as a legacy/foreign pack (JSON attempt) or a miss.
+fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
+    if bytes.get(..8) != Some(PACK_MAGIC.as_slice()) {
+        return None;
+    }
+    let mut pos = 8;
+    let read_u32 = |pos: &mut usize| -> Option<u32> {
+        let b: [u8; 4] = bytes.get(*pos..*pos + 4)?.try_into().ok()?;
+        *pos += 4;
+        Some(u32::from_le_bytes(b))
+    };
+    let n = read_u32(&mut pos)? as usize;
+    if n > 1_000_000 {
+        return None;
+    }
+    let mut map = BTreeMap::new();
+    for _ in 0..n {
+        let klen = read_u32(&mut pos)? as usize;
+        let k = bytes.get(pos..pos + klen)?;
+        pos += klen;
+        let vlen = read_u32(&mut pos)? as usize;
+        let v = bytes.get(pos..pos + vlen)?;
+        pos += vlen;
+        let (k, v) = (std::str::from_utf8(k).ok()?, std::str::from_utf8(v).ok()?);
+        if key_is_kept(k) {
+            map.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    if pos != bytes.len() {
+        return None;
+    }
+    Some(map)
+}
+
 /// sha256 of raw bytes (pack signatures: detect a concurrent rewrite).
 fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(bytes);
     h.finalize().into()
+}
+
+/// `(mtime_ns, len)` of `path`: the cheap half of a pack signature. A
+/// rename-atomic writer always lands with a fresh mtime, so matching
+/// mtime+len means the bytes we read are still the bytes on disk — and a
+/// match lets `flush` skip the re-read + re-parse of the whole pack.
+fn stat_sig(path: &Path) -> Option<(u128, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    let ns = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((ns, m.len()))
 }
 
 /// Signature of pack bytes for the no-rewrite fast path.
@@ -115,13 +217,26 @@ pub fn cache_dir(root: &Path) -> PathBuf {
     root.join(".mcview").join("cache")
 }
 
+/// Millisecond timing on stderr when `MCVIEW_TIMING=1` (retorno-2
+/// profiling; stdout stays byte-clean).
+pub fn timing(label: &str, ms: u128) {
+    if std::env::var_os("MCVIEW_TIMING").is_some_and(|v| v == "1") {
+        eprintln!("[timing] {label}: {ms} ms");
+    }
+}
+
 /// Whether the environment asks for no cache.
 pub fn cache_disabled() -> bool {
     std::env::var_os(NO_CACHE_ENV).is_some_and(|v| v != "0")
 }
 
 /// Name of the single packed-cache file inside [`cache_dir`].
-pub const PACK_NAME: &str = "pack.json.gz";
+/// Uncompressed frame on purpose (T-RUST-19E-retorno-2): warm runs are
+/// inflate-bound with gzip (miniz decodes ~200 MB/s; 13 MB of facts cost
+/// ~65 ms every run), while a straight read + `memcpy`-speed decode
+/// costs ~15 ms. ~13 MB on this repo is inside the ticket's slack, and
+/// still one file and fewer bytes than the per-file format it replaces.
+pub const PACK_NAME: &str = "pack.frm";
 
 /// A key this build may serve: `<content>-<code>-<tag>` where the middle
 /// segment is today's [`EXTRACTOR_CODE_HASH`]. Anything else (another
@@ -170,6 +285,13 @@ struct State {
     /// bytes on disk still match, no concurrent writer landed meanwhile
     /// and the merge is a no-op.
     loaded_sig: Option<(u64, [u8; 32])>,
+    /// Filesystem identity of the pack around our load (`mtime_ns`, len,
+    /// verified with a stat before AND after the read): when it still
+    /// matches at write time, the disk holds exactly the bytes we parsed
+    /// and the write paths merge over memory — no re-read, no re-parse.
+    /// `None` whenever the pack was absent or moved under our read: the
+    /// slow path (re-read) always applies then.
+    loaded_stat: Option<(u128, u64)>,
     /// Set by any `get`/`put`: the instance actually observed keys. A
     /// `flush` from an instance that observed nothing (empty walk: the
     /// driver over a tree with no `.rs`, a language filter matching
@@ -211,7 +333,17 @@ impl DiskCache {
             return;
         }
         state.loaded = true;
+        // A write landing between our read and our stat would leave a
+        // `loaded_stat` newer than the bytes we parsed — and a later fast
+        // path would then merge over stale memory while dropping the
+        // writer's keys. Two stats (before + after) close that window: a
+        // match means nothing moved under the read.
+        let before = stat_sig(pack);
+        let t0 = std::time::Instant::now();
         let (bytes, map) = Self::read_pack_filtered(pack);
+        timing("pack-load", t0.elapsed().as_millis());
+        let after = stat_sig(pack);
+        state.loaded_stat = if before == after { before } else { None };
         if !bytes.is_empty() {
             state.loaded_sig = Some((bytes.len() as u64, sha256_bytes(&bytes)));
         }
@@ -222,17 +354,30 @@ impl DiskCache {
     /// The pack as it is on disk RIGHT NOW: raw bytes plus the filtered
     /// map. The merge source for every write, so a concurrent writer's
     /// keys are never lost to an instance holding a stale snapshot.
+    /// Accepts the binary frame ([`encode_frame`]) raw or gzipped, and,
+    /// without the magic, the legacy 19E JSON-object shape (gzipped):
+    /// old packs regenerate through the normal write path instead of
+    /// breaking the run.
     fn read_pack_filtered(pack: &Path) -> (Vec<u8>, BTreeMap<String, String>) {
         let bytes = match std::fs::read(pack) {
             Ok(b) => b,
             Err(_) => return (Vec::new(), BTreeMap::new()),
         };
+        // New shape: the raw frame, no inflation on the hot path.
+        if let Some(map) = decode_frame(&bytes) {
+            return (bytes, map);
+        }
+        // Old shapes, both gzipped: the framed pack of retorno-2a and
+        // the 19E JSON object. Gunzip, then frame, then legacy JSON.
         let mut gz = GzDecoder::new(&bytes[..]);
-        let mut text = String::new();
-        if gz.read_to_string(&mut text).is_err() {
+        let mut raw = Vec::new();
+        if gz.read_to_end(&mut raw).is_err() {
             return (bytes, BTreeMap::new());
         }
-        let map: BTreeMap<String, String> = match serde_json::from_str(&text) {
+        if let Some(map) = decode_frame(&raw) {
+            return (bytes, map);
+        }
+        let map: BTreeMap<String, String> = match serde_json::from_slice(&raw) {
             Ok(m) => m,
             Err(_) => return (bytes, BTreeMap::new()),
         };
@@ -256,15 +401,17 @@ impl DiskCache {
         hit
     }
 
-    /// Store one entry (facts text, or `""` for an omission). In-memory
-    /// only; `flush` persists. Best-effort: a poisoned lock just drops —
-    /// the next run re-extracts.
+    /// Store one entry (facts text, or `""` for an omission). The value
+    /// is normalized ([`compact_value`]) on the way in — one choke point,
+    /// so the pack, the hashes and every reader agree on the stored form
+    /// no matter who puts. In-memory only; `flush` persists.
+    /// Best-effort: a poisoned lock just drops — the next run re-extracts.
     pub fn put(&self, key: &str, text: &str) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), text.to_owned());
+        state.map.insert(key.to_owned(), compact_value(text));
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
@@ -273,17 +420,29 @@ impl DiskCache {
     /// Store one entry and drop every other entry under `prefix`
     /// (currently the `index-v` derived blobs of `crates/index`): the new
     /// blob supersedes its siblings, so the pack stays bounded instead of
-    /// accumulating one blob per facts-hash ever seen.
+    /// accumulating one blob per facts-hash ever seen. Normalized like
+    /// [`put`](Self::put) (blobs from `to_string` already are, idempotent).
     pub fn put_unique_by_prefix(&self, prefix: &str, key: &str, text: &str) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), text.to_owned());
+        state.map.insert(key.to_owned(), compact_value(text));
         state.map.retain(|k, _| k == key || !k.starts_with(prefix));
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
+    }
+
+    /// The pack file still carries exactly the bytes we loaded (same
+    /// mtime+len verified around our read, still same now): no concurrent
+    /// writer landed, so the fresh disk map equals our load snapshot and
+    /// merging over memory is exact — no re-read, no re-parse.
+    fn pack_unchanged_since_load(&self, state: &State) -> bool {
+        match state.loaded_stat {
+            Some(sig) => stat_sig(&self.pack_path()).is_some_and(|s| s == sig),
+            None => false,
+        }
     }
 
     /// End-of-run sweep (T-RUST-19E T0, fixed T-RUST-19E-retorno): merge
@@ -300,6 +459,7 @@ impl DiskCache {
     /// run (the driver, `collect`): a partial instance must never sweep.
     /// Every failure is swallowed — the cache only ever costs time.
     pub fn flush(&self) {
+        let t0 = std::time::Instant::now();
         let merged = match self.state.lock() {
             Ok(mut state) => {
                 Self::ensure_loaded_locked(&mut state, &self.pack_path());
@@ -308,6 +468,32 @@ impl DiskCache {
                 if !state.touched {
                     state.dirty = false;
                     None
+                } else if self.pack_unchanged_since_load(&state) {
+                    // Fast path (warm runs): the disk still holds what we
+                    // loaded, so the fresh map equals our snapshot and the
+                    // merge is our in-memory map minus our own stale keys.
+                    // Same result as the slow path below, with no second
+                    // read + gunzip + parse of the whole pack — and no
+                    // ~20 MB map clone: the sweep drops keys in place and
+                    // only a real write clones.
+                    let stale: Vec<String> = state
+                        .base
+                        .difference(&state.live)
+                        .filter(|k| !key_is_derived(k))
+                        .cloned()
+                        .collect();
+                    let mut swept = false;
+                    for k in &stale {
+                        swept |= state.map.remove(k).is_some();
+                    }
+                    let skip = !state.dirty && !swept;
+                    state.base = state.map.keys().cloned().collect();
+                    state.dirty = false;
+                    if skip {
+                        None
+                    } else {
+                        Some(state.map.clone())
+                    }
                 } else {
                 let (disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
                 let unchanged_disk = state
@@ -352,28 +538,20 @@ impl DiskCache {
             self.write_pack_map(&merged);
         }
         self.sweep_legacy();
+        timing("flush", t0.elapsed().as_millis());
     }
 
     /// Same as the flush write below, for an already-merged map.
+    /// Values leave normalized ([`put`](Self::put)); the frame goes to
+    /// disk raw — warm runs are inflate-bound with gzip, and the frame
+    /// decodes at `memcpy` speed. Atomic rename, same as before.
     fn write_pack_map(&self, map: &BTreeMap<String, String>) {
-        let text = match serde_json::to_string(map) {
-            Ok(t) => t,
-            Err(_) => return,
-        };
+        let raw = encode_frame(map);
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
         }
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        use std::io::Write as _;
-        if enc.write_all(text.as_bytes()).is_err() {
-            return;
-        }
-        let bytes = match enc.finish() {
-            Ok(b) => b,
-            Err(_) => return,
-        };
         let tmp = self.dir.join(format!(".tmp-pack-{}", std::process::id()));
-        if std::fs::write(&tmp, &bytes).is_ok() {
+        if std::fs::write(&tmp, &raw).is_ok() {
             let _ = std::fs::rename(&tmp, self.pack_path());
         } else {
             let _ = std::fs::remove_file(&tmp);
@@ -432,9 +610,9 @@ impl DiskCache {
         }
     }
 
-    /// Delete the previous per-file format and temp leftovers. A
-    /// concurrent writer's entry deleted here is just a miss there —
-    /// never wrong facts.
+    /// Delete the previous per-file format, the retired gzipped pack
+    /// name, and temp leftovers. A concurrent writer's entry deleted
+    /// here is just a miss there — never wrong facts.
     fn sweep_legacy(&self) {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(e) => e,
@@ -445,7 +623,12 @@ impl DiskCache {
             if name == PACK_NAME {
                 continue;
             }
-            if name.ends_with(".json") || name.starts_with(".tmp-") {
+            // Retired pack name (retorno-2 went uncompressed): never read
+            // again, always swept.
+            if name == "pack.json.gz"
+                || name.ends_with(".json")
+                || name.starts_with(".tmp-")
+            {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -522,8 +705,8 @@ mod tests {
         let cache = DiskCache::new(&root);
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         assert_eq!(cache.get(&key), None, "cold cache misses");
-        cache.put(&key, "{\"symbols\": []}");
-        assert_eq!(cache.get(&key).as_deref(), Some("{\"symbols\": []}"));
+        cache.put(&key, "{\"symbols\":[]}");
+        assert_eq!(cache.get(&key).as_deref(), Some("{\"symbols\":[]}"));
         // A cached omission round-trips as Some("") — distinct from a miss.
         let key2 = cache_key(b"not rust at all", "src/lib.rs");
         cache.put(&key2, "");
@@ -543,7 +726,7 @@ mod tests {
         assert_eq!(per_file, 0, "no per-file entries remain");
         // Persistence: a fresh instance serves both entries from the pack.
         let cache2 = DiskCache::new(&root);
-        assert_eq!(cache2.get(&key).as_deref(), Some("{\"symbols\": []}"));
+        assert_eq!(cache2.get(&key).as_deref(), Some("{\"symbols\":[]}"));
         assert_eq!(cache2.get(&key2).as_deref(), Some(""));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -587,14 +770,14 @@ mod tests {
         let b = DiskCache::new(&root);
         let k1 = cache_key(b"uno", "src/a.rs");
         let k2 = cache_key(b"dos", "src/b.rs");
-        a.put(&k1, "{\"a\": 1}");
-        b.put(&k2, "{\"b\": 2}");
+        a.put(&k1, "{\"a\":1}");
+        b.put(&k2, "{\"b\":2}");
         drop(b);
         a.flush();
         drop(a);
         let c = DiskCache::new(&root);
-        assert_eq!(c.get(&k1).as_deref(), Some("{\"a\": 1}"));
-        assert_eq!(c.get(&k2).as_deref(), Some("{\"b\": 2}"));
+        assert_eq!(c.get(&k1).as_deref(), Some("{\"a\":1}"));
+        assert_eq!(c.get(&k2).as_deref(), Some("{\"b\":2}"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -627,7 +810,7 @@ mod tests {
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         let cache = DiskCache::new(&root);
         cache.put(&key, "{}");
-        cache.put_unique_by_prefix("index-v", "index-v1-abc", "{\"rank\": {}}");
+        cache.put_unique_by_prefix("index-v", "index-v1-abc", "{\"rank\":{}}");
         cache.flush();
         // Solo se observa la clave de archivo: el blob igual sobrevive.
         let run2 = DiskCache::new(&root);
@@ -637,7 +820,7 @@ mod tests {
         assert_eq!(run3.get(&key).as_deref(), Some("{}"));
         assert_eq!(
             run3.get("index-v1-abc").as_deref(),
-            Some("{\"rank\": {}}"),
+            Some("{\"rank\":{}}"),
             "el blob derivado sobrevive al barrido"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -649,12 +832,75 @@ mod tests {
         // blob por cada hash de hechos jamás visto.
         let root = temp_root("unique");
         let cache = DiskCache::new(&root);
-        cache.put_unique_by_prefix("index-v", "index-v1-aaa", "{\"a\": 1}");
-        cache.put_unique_by_prefix("index-v", "index-v1-bbb", "{\"b\": 2}");
+        cache.put_unique_by_prefix("index-v", "index-v1-aaa", "{\"a\":1}");
+        cache.put_unique_by_prefix("index-v", "index-v1-bbb", "{\"b\":2}");
         cache.flush();
         let run2 = DiskCache::new(&root);
         assert_eq!(run2.get("index-v1-aaa"), None, "el hermano viejo muere");
-        assert_eq!(run2.get("index-v1-bbb").as_deref(), Some("{\"b\": 2}"));
+        assert_eq!(run2.get("index-v1-bbb").as_deref(), Some("{\"b\":2}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn binary_frame_roundtrips() {
+        // El marco binario hace roundtrip byte-exacto; lo ajeno se filtra
+        // y lo truncado es miss, no pánico. (La normalización a minificado
+        // vive en `put`, no en el marco: ver `put_normalizes_values`.)
+        let k = cache_key(b"fn main() {}", "src/lib.rs");
+        let mut map = BTreeMap::new();
+        map.insert(k.clone(), "{\"symbols\":[]}".to_owned());
+        map.insert("index-v1-abc".to_owned(), "{\"rank\":{}}".to_owned());
+        let back = decode_frame(&encode_frame(&map)).expect("frame round-trips");
+        assert_eq!(back, map);
+        let mut foreign = BTreeMap::new();
+        foreign.insert("v1-de-otro-build".to_owned(), "{}".to_owned());
+        assert!(
+            decode_frame(&encode_frame(&foreign)).expect("decodes").is_empty(),
+            "foreign keys never survive the frame"
+        );
+        let raw = encode_frame(&map);
+        assert!(decode_frame(&raw[..raw.len() / 2]).is_none());
+        assert!(decode_frame(b"MCVPACK1").is_none());
+    }
+
+    #[test]
+    fn put_normalizes_values() {
+        // `put` es el chokepoint: lo pretty entra y lo minificado queda,
+        // así el pack, los hashes y los lectores siempre concuerdan.
+        let root = temp_root("normalize");
+        let cache = DiskCache::new(&root);
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        cache.put(&key, "{\"symbols\": []}");
+        assert_eq!(cache.get(&key).as_deref(), Some("{\"symbols\":[]}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_json_pack_still_loads() {
+        // Packs del 19E (objeto JSON con valores pretty, gzipped) cargan
+        // igual: el cambio de formato regenera al escribir, no rompe.
+        let root = temp_root("legacy");
+        let dir = cache_dir(&root);
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        let mut raw: BTreeMap<String, String> = BTreeMap::new();
+        raw.insert(key.clone(), "{\"symbols\": []}".to_owned());
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        use std::io::Write as _;
+        enc.write_all(serde_json::to_string(&raw).expect("pack serializes").as_bytes())
+            .expect("gzip");
+        std::fs::write(dir.join(PACK_NAME), enc.finish().expect("gzip finish"))
+            .expect("plant legacy pack");
+        let cache = DiskCache::new(&root);
+        assert_eq!(cache.get(&key).as_deref(), Some("{\"symbols\": []}"));
+        // Al escribir, lo heredado se preserva tal cual (los lectores
+        // aceptan ambas formas) y lo nuevo sale minificado.
+        let key2 = cache_key(b"pub fn f() {}", "src/f.rs");
+        cache.put(&key2, "{}");
+        cache.flush();
+        let cache2 = DiskCache::new(&root);
+        assert_eq!(cache2.get(&key).as_deref(), Some("{\"symbols\": []}"));
+        assert_eq!(cache2.get(&key2).as_deref(), Some("{}"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

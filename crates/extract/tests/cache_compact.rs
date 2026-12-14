@@ -1,4 +1,4 @@
-//! T-RUST-19E locks: the packed cache (`pack.json.gz`) + closing sweep.
+//! T-RUST-19E locks: the packed cache (`pack.frm`) + closing sweep.
 //!
 //! All four tests drive only surface that exists on main too (the
 //! `mcview-extract` binary, `DiskCache::new/get/put`, `cache_key`,
@@ -60,19 +60,17 @@ fn run(root: &Path, envs: &[(&str, &str)]) -> Vec<u8> {
 }
 
 fn pack_path(root: &Path) -> PathBuf {
-    cache_dir(root).join("pack.json.gz")
+    cache_dir(root).join(mcview_extract::cache::PACK_NAME)
 }
 
-/// Keys inside the pack, via `python3` (gzip+JSON live outside the crate's
-/// API on purpose: the test pins the on-disk contract, not a helper).
+/// Keys inside the pack, via `python3` (gzip+framing live outside the
+/// crate's API on purpose: the test pins the on-disk contract, not a
+/// helper). Understands the binary frame (`MCVPACK1`, retorno-2) and the
+/// legacy 19E JSON object.
 fn pack_keys(root: &Path) -> Vec<String> {
     let out = Command::new("python3")
         .arg("-c")
-        .arg(
-            "import gzip,json,sys; \
-             print('\\n'.join(sorted(json.loads(gzip.decompress( \
-             open(sys.argv[1],'rb').read())).keys())))",
-        )
+        .arg("import gzip,json,struct,sys\ndata=open(sys.argv[1],'rb').read()\nraw=data\ntry:\n raw=gzip.decompress(data)\nexcept Exception:\n pass\nmagic=b'MCVPACK1'\nks=[]\nif raw[:8]==magic:\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n ks=list(json.loads(raw).keys())\nprint('\\n'.join(sorted(ks)))")
         .arg(pack_path(root))
         .output()
         .expect("run python3");

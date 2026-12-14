@@ -194,6 +194,11 @@ impl Index {
                 regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // One disk-cache instance per process (T-RUST-19E-retorno-2):
+        // `collect` loads the pack once through it, and the derived
+        // blobs below merge over that same loaded pack — a second
+        // instance would gunzip + parse the whole pack all over again.
+        let disk = DiskCache::new(&cfg.root);
         let (facts, file_hashes): (BTreeMap<String, FileFacts>, BTreeMap<String, String>) =
             match given {
                 Some(f) => f
@@ -211,7 +216,8 @@ impl Index {
                         },
                     ),
                 None => {
-                    let collected: Collected = collect::collect(&cfg.root, &cfg, &excluded);
+                    let collected: Collected =
+                        collect::collect(&cfg.root, &cfg, &excluded, &disk);
                     let mut fs = BTreeMap::new();
                     let mut hs = BTreeMap::new();
                     for (rel, (ff, h)) in collected {
@@ -223,7 +229,6 @@ impl Index {
             };
         let pcfg = derived::to_project_config(&cfg);
         let walk_pos = collect::walk_order(&cfg.root, &cfg);
-        let disk = DiskCache::new(&cfg.root);
         Ok(Index {
             cfg,
             pcfg,
@@ -356,6 +361,7 @@ impl Index {
     // --------------------------------------------------------- derivations
 
     fn ensure_derived(&mut self) {
+        let t0 = std::time::Instant::now();
         let hash = self.facts_hash();
         if self.derived.as_ref().is_some_and(|d| d.hash == hash) {
             return;
@@ -373,6 +379,7 @@ impl Index {
                             duplicates: blob.duplicates,
                             resolved: None,
                         });
+                        mcview_extract::cache::timing("derived-hit", t0.elapsed().as_millis());
                         return;
                     }
                 }
@@ -383,6 +390,7 @@ impl Index {
         let resolved = mcview_graph::build(&self.facts, &self.cfg);
         let views = derived::to_views_graph(&resolved);
         let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
+        mcview_extract::cache::timing("derived-rebuild", t0.elapsed().as_millis());
         self.derived = Some(Derived {
             hash,
             views,

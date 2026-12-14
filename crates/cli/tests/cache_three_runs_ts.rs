@@ -82,7 +82,7 @@ fn run(dir: &std::path::Path, args: &[&str], no_cache: bool) -> Vec<u8> {
 }
 
 fn pack_path(dir: &std::path::Path) -> PathBuf {
-    dir.join(".mcview").join("cache").join("pack.json.gz")
+    dir.join(".mcview").join("cache").join("pack.frm")
 }
 
 fn pack_mtime(dir: &std::path::Path) -> std::time::SystemTime {
@@ -96,11 +96,7 @@ fn pack_mtime(dir: &std::path::Path) -> std::time::SystemTime {
 fn pack_keys(dir: &std::path::Path) -> Vec<String> {
     let out = Command::new("python3")
         .arg("-c")
-        .arg(
-            "import gzip,json,sys; \
-             print('\\n'.join(sorted(json.loads(gzip.decompress( \
-             open(sys.argv[1],'rb').read())).keys())))",
-        )
+        .arg("import gzip,json,struct,sys\ndata=open(sys.argv[1],'rb').read()\nraw=data\ntry:\n raw=gzip.decompress(data)\nexcept Exception:\n pass\nmagic=b'MCVPACK1'\nks=[]\nif raw[:8]==magic:\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n ks=list(json.loads(raw).keys())\nprint('\\n'.join(sorted(ks)))")
         .arg(pack_path(dir))
         .output()
         .expect("run python3");

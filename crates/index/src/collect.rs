@@ -15,7 +15,7 @@
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.
 
-use mcview_extract::cache::{cache_disabled, DiskCache};
+use mcview_extract::cache::{cache_disabled, compact_value, DiskCache};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::{Config, FileFacts};
 use rayon::prelude::*;
@@ -87,7 +87,17 @@ pub(crate) type Collected = BTreeMap<String, (FileFacts, String)>;
 
 /// Discover every wanted file under `root` and extract it (parallel;
 /// the map is `BTreeMap`, so completion order cannot leak).
-pub(crate) fn collect(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Collected {
+/// Discover every wanted file under `root` and extract it (parallel;
+/// the map is `BTreeMap`, so completion order cannot leak). Uses the
+/// caller's [`DiskCache`]: one instance per process, so the pack is
+/// loaded (gunzip + parse) once no matter how many phases (collect,
+/// derived blobs) touch it afterwards.
+pub(crate) fn collect(
+    root: &Path,
+    cfg: &Config,
+    excluded: &[regex::Regex],
+    disk: &DiskCache,
+) -> Collected {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -128,17 +138,20 @@ pub(crate) fn collect(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> C
     }
     files.sort();
 
-    let disk = DiskCache::new(root);
     let use_cache = !cache_disabled();
+    let t0 = std::time::Instant::now();
     let out: Collected = files
         .par_iter()
         .filter_map(|(rel, path)| {
-            extract_one(rel, path, &disk, use_cache).map(|pair| (rel.clone(), pair))
+            extract_one(rel, path, disk, use_cache).map(|pair| (rel.clone(), pair))
         })
         .collect();
+    mcview_extract::cache::timing("collect-extract", t0.elapsed().as_millis());
     // T-RUST-19E: closing sweep — only this run's live keys stay packed;
     // other builds, deleted files and changed-content keys are dropped.
     // Skipped while disabled (the oracle must not touch the cache).
+    // `disk` is the process's single instance (see `Index::build`): the
+    // derived blobs saved later merge over this same loaded pack.
     if use_cache {
         disk.flush();
     }
@@ -165,6 +178,10 @@ pub(crate) fn extract_one(
                 return None; // cached omission: the extractor emitted nothing
             }
             if let Ok(facts) = serde_json::from_str::<FileFacts>(&hit) {
+                // Hash over the observed text as-is: cold runs observe
+                // fresh text (normalized at `put`), warm runs read back
+                // those same bytes — one hash for both, with no extra
+                // parse on the hot path.
                 return Some((facts, sha256_hex(hit.as_bytes())));
             }
             // Corrupt/drifted entry: fall through and re-extract over it.
@@ -175,10 +192,14 @@ pub(crate) fn extract_one(
         Some(facts) => {
             let text = serde_json::to_string_pretty(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
+            // Normalized before storing AND hashing: `put` normalizes
+            // again idempotently, and this compacted form is what warm
+            // runs read back — one hash for both (see the hit path).
+            let stored = compact_value(&text);
             if let Some(k) = &key {
-                disk.put(k, &text);
+                disk.put(k, &stored);
             }
-            let hash = sha256_hex(text.as_bytes());
+            let hash = sha256_hex(stored.as_bytes());
             Some((facts, hash))
         }
         None => {
@@ -190,13 +211,14 @@ pub(crate) fn extract_one(
     }
 }
 
-/// Hash of one file's facts in canonical (driver) JSON shape — the same
-/// bytes the disk cache stores, computed for facts that arrive without a
-/// file (embedder-pushed updates).
+/// Hash of one file's facts in canonical (driver) JSON shape — compacted
+/// (same normalization as the pack write path), so pushed facts hash like
+/// collected ones. Computed for facts that arrive without a file
+/// (embedder-pushed updates).
 pub(crate) fn facts_hash(facts: &FileFacts) -> String {
     let text = serde_json::to_string_pretty(&facts_json(facts))
         .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-    sha256_hex(text.as_bytes())
+    sha256_hex(compact_value(&text).as_bytes())
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

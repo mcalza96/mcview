@@ -146,7 +146,9 @@ fn main() {
 
     // Assemble the whole-tree pretty object by splicing per-file texts
     // (indented one level): same bytes as serializing a BTreeMap of the
-    // values, without re-parsing cached entries. Keys sort by relpath.
+    // values. Every text here is already pretty (`extract_one`
+    // re-pretties cache hits, which the pack stores minified). Keys sort
+    // by relpath.
     let mut entries: Vec<(&String, &String)> = results
         .iter()
         .filter_map(|(rel, text, _)| text.as_ref().map(|t| (rel, t)))
@@ -204,7 +206,20 @@ fn extract_one(
     if let Some(k) = &key {
         if let Some(hit) = disk.get(k) {
             // Stored entry: empty text is a cached omission.
-            return (rel.to_owned(), (!hit.is_empty()).then_some(hit), None);
+            if hit.is_empty() {
+                return (rel.to_owned(), None, None);
+            }
+            // The pack carries minified values (the write path
+            // normalizes); the output contract is serde-pretty, so
+            // re-pretty on a hit. A value that fails to parse (shape
+            // drift) falls through and re-extracts over it.
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&hit) {
+                let text = serde_json::to_string_pretty(&val).unwrap_or_else(|e| {
+                    eprintln!("mcview-extract: no se pudo serializar: {e}");
+                    std::process::exit(1);
+                });
+                return (rel.to_owned(), Some(text), None);
+            }
         }
     }
     let Ok(src) = std::str::from_utf8(&bytes) else {

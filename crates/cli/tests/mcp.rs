@@ -128,6 +128,7 @@ fn initialize_and_tools_list_match_the_python_contract() {
             "mcview_diff",
             "mcview_init",
             "mcview_duplicates",
+            "mcview_latency",
         ]
     );
     let orient = &tools[0];

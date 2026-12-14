@@ -257,6 +257,21 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                                             serde_json::json!(s.in_loop),
                                         );
                                         p.insert("line".to_owned(), serde_json::json!(s.line));
+                                        // T-RUST-19J: literales del operando del `await`
+                                        // (los argumentos de la costura). Solo se emite
+                                        // con contenido: sin literales los bytes son los
+                                        // de antes y los cachés viejos leen con el defecto.
+                                        if !s.literals.is_empty() {
+                                            p.insert(
+                                                "literals".to_owned(),
+                                                serde_json::Value::Array(
+                                                    s.literals
+                                                        .iter()
+                                                        .map(|d| serde_json::Value::String(d.clone()))
+                                                        .collect(),
+                                                ),
+                                            );
+                                        }
                                         p.insert(
                                             "parallel".to_owned(),
                                             serde_json::Value::Array(

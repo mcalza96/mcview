@@ -193,6 +193,12 @@ pub struct AwaitStep {
     /// un arreglo literal). Vacío en los demás pasos.
     #[serde(default)]
     pub parallel: Vec<String>,
+    /// Literales de cadena en el operando del `await` (T-RUST-19J, parte
+    /// 3 de 3 de la vista `--latency`): los argumentos con los que la
+    /// costura se alcanza (`fetch("/a")` → `["/a"]`). En orden de
+    /// aparición, sin duplicados; vacío cuando no hay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub literals: Vec<String>,
 }
 
 /// Las esperas de una función/componente TS/TSX (T-RUST-19H): pasos en

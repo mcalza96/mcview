@@ -1020,6 +1020,27 @@ fn hijas_paralelo(llamada: Node, src: &str) -> Vec<String> {
         .collect()
 }
 
+/// T-RUST-19J: literales de cadena bajo el operando del `await` (los
+/// argumentos con los que la costura se alcanza), en orden de aparición
+/// y sin duplicados. Solo `string` planas (`"x"`, `'x'`); plantillas,
+/// números e identificadores no cuentan. Las rutas de `import` tampoco
+/// (`await import("./x")` nombra un archivo, no una costura).
+fn literales_de(operando: Node, src: &str) -> Vec<String> {
+    let mut vistos = BTreeSet::new();
+    let mut out = Vec::new();
+    for n in walk(operando) {
+        if n.kind() != "string" || es_ruta_import(n) {
+            continue;
+        }
+        if let Some(v) = string_value(n, src) {
+            if !v.is_empty() && vistos.insert(v.clone()) {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
 /// T-RUST-19H: `true` cuando el identificador está en posición de ligado
 /// directa (nombre declarado, `name` de un declarador, patrón de un
 /// parámetro): declara, no lee.
@@ -1159,6 +1180,9 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                 ),
             };
             let (condicional, en_bucle) = marcas_control(a, cuerpo);
+            // T-RUST-19J: literales del operando completo (incluye la
+            // cadena intermedia `supabase.from("t").select(…)`).
+            let literales = operando.map(|o| literales_de(o, src)).unwrap_or_default();
             AwaitStep {
                 line: linea,
                 callee,
@@ -1168,6 +1192,7 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                 conditional: condicional,
                 in_loop: en_bucle,
                 parallel: hijas,
+                literals: literales,
             }
         })
         .collect();

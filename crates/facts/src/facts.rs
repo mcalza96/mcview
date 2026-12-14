@@ -101,7 +101,25 @@ pub struct BlockEntry {
     pub skeleton: String,
 }
 
-/// One string literal inside a function. `line`/`name` key the enclosing
+/// One static value import binding (T-RUST-19C): the LOCAL name the file
+/// binds and what it names — the ORIGINAL exported name plus the raw
+/// specifier (`import {a as b} from "./x"` → local `b`, imported `a`,
+/// spec `"./x"`; `import D from "react"` → local `D`, imported
+/// `"default"`). Covers every static spec (relative and bare); the graph
+/// resolves the spec to a file instead of falling back to the global
+/// by-name pass. Namespace imports (`* as m`) never land here (a module
+/// object, not a value — T-RUST-19B).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportBinding {
+    pub imported: String,
+    pub spec: String,
+}
+
+/// `skip_serializing_if` for `is_module`: the oracle goldens predate the
+/// key, so an absent key reads as "not a module", like before.
+fn is_false(v: &bool) -> bool {
+    !v
+}
 /// function symbol (the T-RUST-04S precedent); `value` is the literal's
 /// inner text, quotes and prefixes stripped, escapes kept raw
 /// (T-RUST-17B: what `Command::new("kill")`-style raw markers match
@@ -151,4 +169,38 @@ pub struct FileFacts {
     /// empty, so goldens without literals round-trip byte-identical).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strings: Vec<StringLit>,
+    /// Whether this file is an ES module (T-RUST-19C): it holds at least
+    /// one `import` or `export` statement. Only the TypeScript row fills
+    /// it; every other row leaves the default (`false`, script-like).
+    /// A module's non-imported identifiers never resolve against other
+    /// files by bare name (same file or ambient globals only).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_module: bool,
+    /// Static value-import bindings by LOCAL name (T-RUST-19C): every
+    /// `import D` / `import {a, b as c}` of the file, relative and bare
+    /// specs alike. The graph resolves these against the imported file;
+    /// empty on every other row (skipped so goldens without it
+    /// round-trip byte-identical).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imports: BTreeMap<String, ImportBinding>,
+    /// Names declared inside ambient blocks (T-RUST-19C): `declare global
+    /// { … }` / `declare module "…" { … }` contents. They are visible
+    /// everywhere, including from ES modules that never import them.
+    /// Empty on every other row (likewise skipped when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambient: Vec<String>,
+}
+
+#[cfg(test)]
+mod hechos_19c {
+    use super::is_false;
+
+    // Candado T-RUST-19C: el predicado de `skip_serializing_if` solo se
+    // nombra desde el atributo serde (cadena, no arista de código); este
+    // uso lo mantiene referenciado y fija su verdad.
+    #[test]
+    fn is_false_solo_omite_el_modulo_apagado() {
+        assert!(is_false(&false));
+        assert!(!is_false(&true));
+    }
 }

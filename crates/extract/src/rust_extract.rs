@@ -2761,6 +2761,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         // Python/Rust no llevan señal de export nombrado).
         named_exports: Vec::new(),
         strings,
+        // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
+        // de import y ambientes.
+        is_module: false,
+        imports: BTreeMap::new(),
+        ambient: Vec::new(),
     })
 }
 

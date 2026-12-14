@@ -25,7 +25,9 @@
 //! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
 //! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
-use mcview_facts::{DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{
+    DecoratorEntry, FileFacts, ImportBinding, LocaleScope, RefSite, SkeletonEntry, SymbolFact,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -151,6 +153,10 @@ fn astro_exported_verbs(nodes: &[Node], src: &str) -> Vec<(u32, String)> {
 fn declares_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "function_declaration" | "generator_function_declaration" => "function",
+        // T-RUST-19C: la firma ambiental (`declare global { function h… }`)
+        // declara como una función: sin ella `h` salía como uso global en
+        // vez de símbolo ambiental.
+        "function_signature" => "function",
         "class_declaration" | "abstract_class_declaration" => "class",
         "interface_declaration" | "type_alias_declaration" | "enum_declaration" => "type",
         _ => return None,
@@ -363,6 +369,71 @@ fn modulos_importados(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
     mapa
 }
 
+/// T-RUST-19C: `true` cuando el archivo es un módulo ES — alguna sentencia
+/// `import` o `export`. Un `import()` dinámico es una llamada, nunca una
+/// sentencia, así que no cuenta (el archivo sigue siendo script global).
+fn es_modulo(nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .any(|n| matches!(n.kind(), "import_statement" | "export_statement"))
+}
+
+/// T-RUST-19C: la cláusula de un `import` estático en el árbol.
+fn clausula_import(n: Node) -> Option<Node> {
+    n.child_by_field_name("clause").or_else(|| {
+        children_of(n)
+            .into_iter()
+            .find(|c| c.kind() == "import_clause")
+    })
+}
+
+/// T-RUST-19C: los enlaces de valor de una cláusula de import (`import D`,
+/// `import {a, b as c}`): `local` → (`importado`, `especificador`). El
+/// namespace (`* as m`) enlaza el objeto módulo, no valores, y `import "x"`
+/// no trae cláusula: ninguno anota. Compartido por `importes_estaticos`
+/// (T-RUST-19B, solo specs no relativos) e `importes_valor` (todos).
+fn enlaces_de_import(
+    clause: Node,
+    src: &str,
+    spec: &str,
+    mapa: &mut BTreeMap<String, (String, String)>,
+) {
+    for h in children_of(clause) {
+        match h.kind() {
+            // `import D from …`: el default viaja como `default`, igual
+            // que en la fila de `import()` dinámico (18M).
+            "identifier" => {
+                mapa.entry(text(h, src).to_owned())
+                    .or_insert((String::from("default"), spec.to_owned()));
+            }
+            "named_imports" => {
+                for esp in children_of(h) {
+                    if esp.kind() != "import_specifier" {
+                        continue;
+                    }
+                    let (Some(orig), local) = (
+                        esp.child_by_field_name("name"),
+                        esp.child_by_field_name("alias"),
+                    ) else {
+                        continue;
+                    };
+                    let importado = text(orig, src).to_owned();
+                    let local = local
+                        .map(|a| text(a, src).to_owned())
+                        .unwrap_or_else(|| importado.clone());
+                    if local.is_empty() || importado.is_empty() {
+                        continue;
+                    }
+                    mapa.entry(local).or_insert((importado, spec.to_owned()));
+                }
+            }
+            // `namespace_import` (`* as m`): objeto módulo, no un valor;
+            // sus usos son `m.x` (atributo) y siguen como hoy.
+            _ => {}
+        }
+    }
+}
+
 /// T-RUST-19B: `local` → (`importado`, `especificador`) para los imports
 /// estáticos con especificador NO relativo (`@/…`, `react`, …). Solo esa
 /// forma se anota: los relativos (`./`, `../`) siguen como hoy — el dorado
@@ -385,49 +456,107 @@ fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, St
         if spec.starts_with("./") || spec.starts_with("../") || spec.is_empty() {
             continue;
         }
-        let Some(clause) = n.child_by_field_name("clause").or_else(|| {
-            children_of(n)
-                .into_iter()
-                .find(|c| c.kind() == "import_clause")
-        }) else {
+        let Some(clause) = clausula_import(n) else {
             continue;
         };
-        for h in children_of(clause) {
+        enlaces_de_import(clause, src, &spec, &mut mapa);
+    }
+    mapa
+}
+
+/// T-RUST-19C: `local` → (`importado`, `especificador`) para TODOS los
+/// imports estáticos de valor, relativos incluidos (`import {p} from
+/// "./x"` enlaza `p` con la `p` de `./x`). El grafo resuelve el spec
+/// contra el archivo (relativo léxico, resto por tsconfig) en vez de
+/// ensanchar al pase global por nombre.
+fn importes_valor(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
+    let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "import_statement" {
+            continue;
+        }
+        let Some(spec) = n
+            .child_by_field_name("source")
+            .and_then(|s| string_value(s, src))
+        else {
+            continue;
+        };
+        if spec.is_empty() {
+            continue;
+        }
+        let Some(clause) = clausula_import(n) else {
+            continue;
+        };
+        enlaces_de_import(clause, src, &spec, &mut mapa);
+    }
+    mapa
+}
+
+/// T-RUST-19C: nombres declarados dentro de bloques ambientales (`declare
+/// global { … }` / `declare module "…" { … }`), un nivel bajo el cuerpo
+/// (más `export` intermedio): globales ambientales, visibles hasta desde
+/// módulos que nunca los importan. Un `global.d.ts` sin imports no
+/// necesita la lista (sus topes ya son ambientales por ser script); el
+/// caso que la necesita es el bloque ambiental dentro de un módulo.
+fn ambientales(nodes: &[Node], src: &str) -> Vec<String> {
+    fn nombre_declarado(n: Node, src: &str) -> Option<String> {
+        let (kind, node) = match n.kind() {
+            "export_statement" => match n.child_by_field_name("declaration") {
+                Some(d) => (d.kind(), d),
+                // `export … from "…"`: re-exporta otro archivo, no declara.
+                None => return None,
+            },
+            k => (k, n),
+        };
+        if declares_kind(kind).is_some() {
+            return declared_name(node, src);
+        }
+        if kind == "variable_declarator" && is_functional(node, src) {
+            return declared_name(node, src);
+        }
+        None
+    }
+    let mut vistos: BTreeSet<String> = BTreeSet::new();
+    for &n in nodes {
+        if n.kind() != "ambient_declaration" {
+            continue;
+        }
+        for h in children_of(n) {
             match h.kind() {
-                // `import D from …`: el default viaja como `default`, igual
-                // que en la fila de `import()` dinámico (18M).
-                "identifier" => {
-                    mapa.entry(text(h, src).to_owned())
-                        .or_insert((String::from("default"), spec.clone()));
-                }
-                "named_imports" => {
-                    for esp in children_of(h) {
-                        if esp.kind() != "import_specifier" {
-                            continue;
+                "statement_block" => {
+                    for s in children_of(h) {
+                        if let Some(nm) = nombre_declarado(s, src) {
+                            if !nm.is_empty() {
+                                vistos.insert(nm);
+                            }
                         }
-                        let (Some(orig), local) = (
-                            esp.child_by_field_name("name"),
-                            esp.child_by_field_name("alias"),
-                        ) else {
-                            continue;
-                        };
-                        let importado = text(orig, src).to_owned();
-                        let local = local
-                            .map(|a| text(a, src).to_owned())
-                            .unwrap_or_else(|| importado.clone());
-                        if local.is_empty() || importado.is_empty() {
-                            continue;
-                        }
-                        mapa.entry(local).or_insert((importado, spec.clone()));
                     }
                 }
-                // `namespace_import` (`* as m`): objeto módulo, no un valor;
-                // sus usos son `m.x` (atributo) y siguen como hoy.
-                _ => {}
+                "module" => {
+                    for b in children_of(h) {
+                        if b.kind() != "statement_block" {
+                            continue;
+                        }
+                        for s in children_of(b) {
+                            if let Some(nm) = nombre_declarado(s, src) {
+                                if !nm.is_empty() {
+                                    vistos.insert(nm);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if let Some(nm) = nombre_declarado(h, src) {
+                        if !nm.is_empty() {
+                            vistos.insert(nm);
+                        }
+                    }
+                }
             }
         }
     }
-    mapa
+    vistos.into_iter().collect()
 }
 
 /// T-RUST-18M: `import("<literal>")` call? Returns the literal when the call
@@ -1041,6 +1170,20 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         })
         .collect();
 
+    // T-RUST-19C: módulo ES, enlaces de valor y nombres ambientales.
+    let modulo = es_modulo(&nodes);
+    let valor_importado = importes_valor(&nodes, src);
+    let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
+    for (local, (importado, spec)) in &valor_importado {
+        importes.insert(
+            local.clone(),
+            ImportBinding {
+                imported: importado.clone(),
+                spec: spec.clone(),
+            },
+        );
+    }
+    let ambiente = ambientales(&nodes, src);
     Some(FileFacts {
         symbols,
         locales,
@@ -1053,6 +1196,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         default_exports,
         named_exports,
         strings: Vec::new(),
+        is_module: modulo,
+        imports: importes,
+        ambient: ambiente,
     })
 }
 
@@ -1072,13 +1218,21 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut symbols = Vec::new();
     let mut locales = Vec::new();
     let mut ref_sites = Vec::new();
+    let mut modulo = false;
+    let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
+    let mut ambiente: BTreeSet<String> = BTreeSet::new();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
         }
-        let Some(facts) = extract_typescript(&code) else {
+        let Some(mut facts) = extract_typescript(&code) else {
             continue;
         };
+        modulo = modulo || facts.is_module;
+        for (local, enlace) in std::mem::take(&mut facts.imports) {
+            importes.entry(local).or_insert(enlace);
+        }
+        ambiente.extend(std::mem::take(&mut facts.ambient));
         symbols.extend(facts.symbols.into_iter().map(|mut s| {
             s.line += base;
             s.end += base;
@@ -1095,7 +1249,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     }
     // Same invariants as one TypeScript extraction: symbols tightest-first
     // (stable), locales by `(line, name)`, ref sites in file order (chunks
-    // never overlap and come out in file order).
+    // never overlap and come out in file order). T-RUST-19C: el módulo, los
+    // enlaces y los ambientes se heredan de las islas (primera que enlaza
+    // gana, como `or_insert`).
     symbols.sort_by_key(|s: &SymbolFact| s.end - s.line);
     locales.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
     Some(FileFacts {
@@ -1110,6 +1266,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         default_exports: Vec::new(),
         named_exports: Vec::new(),
         strings: Vec::new(),
+        is_module: modulo,
+        imports: importes,
+        ambient: ambiente.into_iter().collect(),
     })
 }
 

@@ -11,4 +11,4 @@ pub mod facts;
 pub mod generated;
 
 pub use config::{both_layout_configs, discover, split_surface_target, Config, PrimitiveDecl, DEFAULT_IGNORED};
-pub use facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
+pub use facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, ImportBinding, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};

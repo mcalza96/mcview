@@ -473,6 +473,11 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         // exportado por nombre público en el puente (`homonym_exported`).
         named_exports: Vec::new(),
         strings: Vec::new(),
+        // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
+        // de import y ambientes.
+        is_module: false,
+        imports: BTreeMap::new(),
+        ambient: Vec::new(),
     }
 }
 

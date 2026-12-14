@@ -614,6 +614,71 @@ fn check_dead_rust_solo_rs_es_alivo() {
 }
 
 #[test]
+fn check_dead_astro_frontmatter_y_script_son_codigo() {
+    // T-RUST-18A: un símbolo usado solo desde un `.astro` (frontmatter o
+    // `<script>`) es ALIVE; el que ningún `.astro` usa sigue DEAD.
+    let dir = fixture("checkdeadastro");
+    fs::write(
+        dir.join("lib.ts"),
+        "export function vive_astro() {}\n\
+         export function vive_script() {}\n\
+         export function muerta_astro() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Layout.astro"),
+        "---\n\
+         import { vive_astro } from \"./lib\";\n\
+         vive_astro();\n\
+         ---\n\
+         <h1>Hola</h1>\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Widget.astro"),
+        "<div>\n\
+         <script>\n\
+         import { vive_script } from \"./lib\";\n\
+         vive_script();\n\
+         </script>\n\
+         </div>\n",
+    )
+    .unwrap();
+    let root = dir.to_string_lossy().into_owned();
+    let input = "[{\"name\":\"vive_astro\",\"loc\":\"lib.ts:1\"},\
+                  {\"name\":\"vive_script\",\"loc\":\"lib.ts:2\"},\
+                  {\"name\":\"muerta_astro\",\"loc\":\"lib.ts:3\"}]";
+    let (code, out, err) = run_stdin(
+        &dir,
+        &["--check-dead", "--root", &root, "--json-stdin", "--json"],
+        input,
+    );
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+    let fila = |n: &str| {
+        v["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == n)
+            .unwrap_or_else(|| panic!("falta {n}: {out}"))
+            .clone()
+    };
+    // Usada solo desde el frontmatter de un `.astro`: ALIVE.
+    let vive = fila("vive_astro");
+    assert_eq!(vive["codigo_externo"], 2, "{out}");
+    assert_eq!(vive["verdict"], "ALIVE — real reference", "{out}");
+    // Usada solo desde un `<script>` de un `.astro`: ALIVE.
+    let script = fila("vive_script");
+    assert_eq!(script["codigo_externo"], 2, "{out}");
+    assert_eq!(script["verdict"], "ALIVE — real reference", "{out}");
+    // Ningún `.astro` la usa: sigue DEAD.
+    let muerta = fila("muerta_astro");
+    assert_eq!(muerta["codigo_externo"], 0, "{out}");
+    assert_eq!(muerta["verdict"], "no references", "{out}");
+}
+
+#[test]
 fn check_dead_without_candidates_exits_1() {
     let dir = fixture("checkdeadempty");
     let root = dir.to_string_lossy().into_owned();

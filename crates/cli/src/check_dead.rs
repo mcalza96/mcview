@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 const EXT: &[&str] = &[
     ".py", ".pyi", ".md", ".yml", ".yaml", ".json", ".toml", ".sql", ".sh",
-    ".ts", ".tsx", ".js", ".env", ".cfg", ".ini", ".txt", ".rs",
+    ".ts", ".tsx", ".astro", ".js", ".env", ".cfg", ".ini", ".txt", ".rs",
 ];
 const IGNORED: &[&str] = &[
     "__pycache__", ".venv", "venv", "node_modules", ".git", ".mcview",
@@ -24,7 +24,7 @@ const IGNORED: &[&str] = &[
     // the Rust twin of that (build scripts and generated .rs included).
     ".next", ".turbo", ".vercel", "out", "coverage", ".svelte-kit", "target",
 ];
-const CODE_EXT: &[&str] = &[".py", ".pyi", ".ts", ".tsx", ".js", ".sql", ".sh", ".rs"];
+const CODE_EXT: &[&str] = &[".py", ".pyi", ".ts", ".tsx", ".astro", ".js", ".sql", ".sh", ".rs"];
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

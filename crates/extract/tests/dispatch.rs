@@ -6,7 +6,7 @@ use std::path::Path;
 
 #[test]
 fn registered_python_extension_dispatches() {
-    assert_eq!(LANGUAGES.len(), 3);
+    assert_eq!(LANGUAGES.len(), 4);
     let lang = language_for_path(Path::new("src/module.py")).expect("python registered");
     assert_eq!(lang.id, "python");
     assert_eq!(lang.extensions, &[".py"]);

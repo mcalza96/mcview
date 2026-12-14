@@ -46,6 +46,7 @@ fn config() -> Config {
         min_statements: 4,
         min_statements_block: 3,
         jaccard_threshold: 0.80,
+        primitives: Default::default(),
     }
 }
 

@@ -432,6 +432,15 @@ impl Index {
             .expect("duplicates just ensured")
     }
 
+    /// Desvíos de primitiva sobre los hechos indexados (T-RUST-17B):
+    /// funciones que usan un marcador crudo fuera del canónico. Sin
+    /// caché: el barrido es lineal y no toca el blob derivado.
+    pub fn primitives(&mut self) -> mcview_views::primitives::PrimitivesReport {
+        let entries = derived::primitive_entries(&self.facts);
+        let decls = derived::primitive_decls(&self.cfg);
+        mcview_views::primitives::analyze(&entries, &decls)
+    }
+
     // -------------------------------------------------------------- queries
 
     /// Runtime census observations (symbol id → earliest time), read

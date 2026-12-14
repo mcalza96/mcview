@@ -2757,6 +2757,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         blocks,
         // T-RUST-18M: solo la fila TypeScript registra default-exports.
         default_exports: Vec::new(),
+        // T-RUST-18T retorno: solo TS registra named-exports (los hechos de
+        // Python/Rust no llevan señal de export nombrado).
+        named_exports: Vec::new(),
         strings,
     })
 }

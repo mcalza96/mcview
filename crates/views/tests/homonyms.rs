@@ -12,6 +12,9 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         name: name.to_owned(),
         file: file.to_owned(),
         line,
+        top_level: true,
+        exported: true,
+        default_export: false,
         skeleton: skeleton.to_owned(),
     }
 }
@@ -52,9 +55,9 @@ fn tres_archivos_dos_iguales_una_distinta_da_dos_variantes() {
 #[test]
 fn tres_copias_identicas_de_una_linea_no_aparecen() {
     let grupos = analyze(&[
-        entry("tiny", "src/a.ts", 1, "Return"),
-        entry("tiny", "src/b.ts", 1, "Return"),
-        entry("tiny", "src/c.ts", 1, "Return"),
+        entry("tinyCache", "src/a.ts", 1, "Return"),
+        entry("tinyCache", "src/b.ts", 1, "Return"),
+        entry("tinyCache", "src/c.ts", 1, "Return"),
     ]);
     assert!(
         grupos.is_empty(),
@@ -65,8 +68,8 @@ fn tres_copias_identicas_de_una_linea_no_aparecen() {
 #[test]
 fn divergente_de_una_linea_si_aparece() {
     let grupos = analyze(&[
-        entry("tiny", "src/a.ts", 1, "Return"),
-        entry("tiny", "src/b.ts", 1, "Raise"),
+        entry("tinyCache", "src/a.ts", 1, "Return"),
+        entry("tinyCache", "src/b.ts", 1, "Raise"),
     ]);
     assert_eq!(
         grupos.len(),
@@ -80,8 +83,8 @@ fn divergente_de_una_linea_si_aparece() {
 #[test]
 fn un_solo_archivo_no_es_homonimo() {
     let grupos = analyze(&[
-        entry("solo", "src/a.ts", 1, CUERPO_A),
-        entry("solo", "src/a.ts", 40, CUERPO_B),
+        entry("soloRecord", "src/a.ts", 1, CUERPO_A),
+        entry("soloRecord", "src/a.ts", 40, CUERPO_B),
     ]);
     assert!(grupos.is_empty(), "un archivo no homonima, fue: {grupos:?}");
 }
@@ -89,8 +92,8 @@ fn un_solo_archivo_no_es_homonimo() {
 #[test]
 fn sin_cuerpo_no_es_comparable() {
     let grupos = analyze(&[
-        entry("decl", "src/a.ts", 1, ""),
-        entry("decl", "src/b.ts", 1, ""),
+        entry("declRecord", "src/a.ts", 1, ""),
+        entry("declRecord", "src/b.ts", 1, ""),
     ]);
     assert!(
         grupos.is_empty(),
@@ -103,8 +106,8 @@ fn homonyms_of_target_deja_solo_los_que_tocan_con_todos_sus_lugares() {
     let grupos = analyze(&[
         entry("isRecord", "src/a.ts", 10, CUERPO_A),
         entry("isRecord", "src/b.ts", 10, CUERPO_B),
-        entry("otro", "src/b.ts", 50, CUERPO_A),
-        entry("otro", "src/c.ts", 50, CUERPO_B),
+        entry("otroRecord", "src/b.ts", 50, CUERPO_A),
+        entry("otroRecord", "src/c.ts", 50, CUERPO_B),
     ]);
     assert_eq!(grupos.len(), 2);
     let files: BTreeSet<String> = ["src/a.ts".to_owned()].into_iter().collect();
@@ -112,4 +115,366 @@ fn homonyms_of_target_deja_solo_los_que_tocan_con_todos_sus_lugares() {
     assert_eq!(filtrado.len(), 1, "solo el grupo que toca a.ts");
     assert_eq!(filtrado[0].name, "isRecord");
     assert_eq!(filtrado[0].copies(), 2, "los lugares no se recortan");
+}
+
+// Candados T-RUST-18T (M-450, endurecidos por M-474 y corregidos
+// por M-482): cada caso afirma sobre el RESULTADO (grupos,
+// variantes, divergencia), no sobre «corrió sin romper».
+
+/// Regla 1: los archivos de test por nombre no entran, aunque la
+/// config no los excluya (`*.test.*`, `*.spec.*`, `__tests__/`).
+#[test]
+fn copias_solo_en_tests_no_hominiman() {
+    let grupos = analyze(&[
+        entry("formatBytes", "src/a.test.ts", 1, CUERPO_A),
+        entry("formatBytes", "src/b.test.ts", 1, CUERPO_B),
+        entry("formatBytes", "src/__tests__/c.ts", 1, CUERPO_A),
+        entry("formatBytes", "src/d.spec.tsx", 1, CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "todo en tests se excluye, fue: {grupos:?}"
+    );
+}
+
+/// Regla 1: una copia en test se recorta y el grupo puede sobrevivir
+/// con las copias de verdad.
+#[test]
+fn copia_en_test_se_recorta_y_el_grupo_sobrevive() {
+    let grupos = analyze(&[
+        entry("formatBytes", "src/a.ts", 1, CUERPO_A),
+        entry("formatBytes", "src/b.ts", 1, CUERPO_B),
+        entry("formatBytes", "src/a.test.ts", 1, CUERPO_A),
+    ]);
+    assert_eq!(grupos.len(), 1, "sobrevive con a.ts y b.ts, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
+    assert_eq!(grupos[0].copies(), 2, "la copia de test no cuenta");
+}
+
+/// Regla 2: lo definido dentro de otra función o componente no es
+/// nivel de módulo (`handleSubmit` en componentes → fuera).
+#[test]
+fn handlesubmit_dentro_de_componentes_no_hominima() {
+    let anidada = |file: &str| HomonymEntry {
+        top_level: false,
+        ..entry("handleSubmit", file, 3, CUERPO_A)
+    };
+    let grupos = analyze(&[anidada("src/a.tsx"), anidada("src/b.tsx")]);
+    assert!(
+        grupos.is_empty(),
+        "closures/handlers fuera, fue: {grupos:?}"
+    );
+}
+
+/// Regla 2: las copias de nivel de módulo sí cuentan aunque el
+/// mismo nombre viva anidado en otro archivo.
+#[test]
+fn anidadas_se_recortan_y_el_modulo_sobrevive() {
+    let anidada = HomonymEntry {
+        top_level: false,
+        ..entry("handleSubmit", "src/b.tsx", 3, CUERPO_A)
+    };
+    let grupos = analyze(&[
+        entry("handleSubmit", "src/a.tsx", 1, CUERPO_A),
+        entry("handleSubmit", "src/c.tsx", 1, CUERPO_B),
+        anidada,
+    ]);
+    assert_eq!(grupos.len(), 1, "sobrevive con a.tsx y c.tsx, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
+}
+
+/// Regla 3 (retorno M-474): el default-export es convención y los
+/// archivos de convención no entran (Next los llama por lugar), esté o
+/// no exportado lo demás.
+#[test]
+fn default_de_page_y_layout_no_hominima() {
+    let pagina = |file: &str| HomonymEntry {
+        default_export: true,
+        ..entry("Page", file, 1, CUERPO_A)
+    };
+    let grupos = analyze(&[
+        pagina("app/a/page.tsx"),
+        HomonymEntry {
+            default_export: true,
+            ..entry("Page", "app/b/page.tsx", 1, CUERPO_B)
+        },
+        HomonymEntry {
+            default_export: true,
+            ..entry("Layout", "app/a/layout.tsx", 1, CUERPO_A)
+        },
+        HomonymEntry {
+            default_export: true,
+            ..entry("Layout", "app/b/layout.tsx", 1, CUERPO_B)
+        },
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "default de page/layout fuera, fue: {grupos:?}"
+    );
+}
+
+/// Regla 4 (retorno M-474): los archivos de convención no entran ni
+/// siquiera con copias no-default; fuera de ellos, el mismo nombre sí
+/// cuenta cuando es exportado y no default.
+#[test]
+fn page_en_archivo_de_convencion_no_cuenta_fuera_si() {
+    let grupos = analyze(&[
+        entry("Page", "app/a/page.tsx", 1, CUERPO_A),
+        entry("Page", "app/b/page.tsx", 1, CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "page.tsx es convención aunque no sea default, fue: {grupos:?}"
+    );
+    let grupos = analyze(&[
+        entry("Page", "src/a/Page.tsx", 1, CUERPO_A),
+        entry("Page", "src/b/Page.tsx", 1, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "Page exportado fuera de convención homonima, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
+}
+
+/// Retorno M-474 (grupos del PO en openship): los default-export de
+/// `page`/`layout`/`not-found`/`loading`/`opengraph-image` no homoniman
+/// aunque los cuerpos diverjan (convención por nombre de archivo, no
+/// por nombre de función).
+#[test]
+fn defaults_de_convencion_no_hominiman() {
+    let def = |name: &str, file: &str, skel: &str| HomonymEntry {
+        default_export: true,
+        ..entry(name, file, 1, skel)
+    };
+    let grupos = analyze(&[
+        def("Page", "app/a/page.tsx", CUERPO_A),
+        def("Page", "app/b/page.tsx", CUERPO_B),
+        def("Layout", "app/a/layout.tsx", CUERPO_A),
+        def("Layout", "app/b/layout.tsx", CUERPO_B),
+        def("NotFound", "app/a/not-found.tsx", CUERPO_A),
+        def("NotFound", "app/b/not-found.tsx", CUERPO_B),
+        def("Loading", "app/a/loading.tsx", CUERPO_A),
+        def("Loading", "app/b/loading.tsx", CUERPO_B),
+        def("OgImage", "app/a/opengraph-image.tsx", CUERPO_A),
+        def("OgImage", "app/b/opengraph-image.tsx", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "defaults de convención fuera, fue: {grupos:?}"
+    );
+}
+
+/// Regla 4 (M-482; el grupo del PO en openship sigue fuera):
+/// componentes locales no exportados con nombre PascalCase (`Field`,
+/// `SectionCard`) no son homónimos que alguien pueda confundir al
+/// importar.
+#[test]
+fn no_exportado_no_hominima() {
+    let local = |name: &str, file: &str, skel: &str| HomonymEntry {
+        exported: false,
+        ..entry(name, file, 1, skel)
+    };
+    let grupos = analyze(&[
+        local("Field", "src/a/forms.tsx", CUERPO_A),
+        local("Field", "src/b/forms.tsx", CUERPO_B),
+        local("SectionCard", "src/a/cards.tsx", CUERPO_A),
+        local("SectionCard", "src/b/cards.tsx", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "locales no exportados fuera, fue: {grupos:?}"
+    );
+}
+
+/// Retorno M-474 (grupos del PO en openship): métodos de distintos
+/// SDKs (`getCredential`, `listBranches`) no son funciones de módulo.
+#[test]
+fn metodos_no_hominiman() {
+    let metodo = |name: &str, file: &str, skel: &str| HomonymEntry {
+        top_level: false,
+        ..entry(name, file, 3, skel)
+    };
+    let grupos = analyze(&[
+        metodo("getCredential", "src/svc-a.ts", CUERPO_A),
+        metodo("getCredential", "src/svc-b.ts", CUERPO_B),
+        metodo("listBranches", "src/svc-a.ts", CUERPO_A),
+        metodo("listBranches", "src/svc-b.ts", CUERPO_B),
+    ]);
+    assert!(grupos.is_empty(), "métodos fuera, fue: {grupos:?}");
+}
+
+/// Regla 2: archivos de convención (route por nombre) y nombres de
+/// convención (`generateMetadata`, `action`, `default` literal) no
+/// entran (`action` y `default` también son regla 5).
+#[test]
+fn convenciones_de_framework_no_hominiman() {
+    let grupos = analyze(&[
+        entry("GET", "app/api/route.ts", 1, CUERPO_A),
+        entry("GET", "app/otra/route.ts", 1, CUERPO_B),
+        entry("generateMetadata", "app/a/page.tsx", 1, CUERPO_A),
+        entry("generateMetadata", "app/b/page.tsx", 1, CUERPO_B),
+        entry("action", "app/a/form.tsx", 1, CUERPO_A),
+        entry("action", "app/b/form.tsx", 1, CUERPO_B),
+        entry("default", "app/a/page.tsx", 1, CUERPO_A),
+        entry("default", "app/b/layout.tsx", 1, CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "nombres de framework fuera, fue: {grupos:?}"
+    );
+}
+
+/// Regla 2: el mismo nombre fuera de la convención sí cuenta
+/// (exportado o local, no default; `GET` en mayúsculas sobrevive la
+/// regla 5).
+#[test]
+fn get_fuera_de_route_si_cuenta() {
+    let grupos = analyze(&[
+        entry("GET", "src/cliente.ts", 1, CUERPO_A),
+        entry("GET", "src/otro.ts", 1, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "GET fuera de route.ts homonima, fue: {grupos:?}");
+}
+
+/// Regla 6: `function f(x){return e}` y `const f = (x) => e` con el
+/// mismo cuerpo son UNA variante (con una sola sentencia, la regla
+/// trivial 18N la retira: cero ruido, nada divergente). Las formas
+/// son las que emite el extractor TS (verificadas a mano):
+/// la flecha fragmenta el cuerpo en sus partes.
+#[test]
+fn escapehtml_funcion_y_flecha_con_mismo_cuerpo_no_diverge() {
+    let grupos = analyze(&[
+        entry(
+            "escapeHtml",
+            "src/a.ts",
+            1,
+            "return_statement(call_expression(member_expression(identifier,property_identifier),arguments(regex,string)))",
+        ),
+        entry(
+            "escapeHtml",
+            "src/b.ts",
+            1,
+            "member_expression(identifier,property_identifier)|arguments(regex(regex_pattern,regex_flags),string(string_fragment))",
+        ),
+    ]);
+    assert!(
+        grupos.iter().all(|g| !g.divergent),
+        "nada divergente, fue: {grupos:?}"
+    );
+    assert!(
+        grupos.len() <= 1,
+        "a lo sumo una variante no divergente, fue: {grupos:?}"
+    );
+    if let Some(g) = grupos.first() {
+        assert_eq!(g.variants.len(), 1, "una sola variante, fue: {g:?}");
+        assert_eq!(g.copies(), 2, "las dos copias agrupan, fue: {g:?}");
+    }
+}
+
+/// Regla 6 con cuerpo de 2 sentencias: la fusión sobrevive visible
+/// como 1 variante no divergente.
+#[test]
+fn formas_distintas_con_dos_sentencias_dan_una_variante() {
+    let grupos = analyze(&[
+        entry("formatCache", "src/a.ts", 1, "lexical_declaration(identifier)|Return"),
+        entry("formatCache", "src/b.ts", 1, "lexical_declaration(identifier)|Return"),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "no diverge, fue: {:?}", grupos[0]);
+    assert_eq!(grupos[0].variants.len(), 1);
+}
+
+/// Regla 1 (el filtro de verbos M-450 sigue muerto):
+/// un idéntico de varias sentencias QUEDA, como una sola
+/// variante no divergente (`load` murió por la regla 5, por eso
+/// `loadCache`).
+#[test]
+fn identico_exportado_queda_no_divergente() {
+    let cuerpo = "lexical_declaration(identifier)|return_statement(identifier)";
+    let grupos = analyze(&[
+        entry("loadCache", "src/a.ts", 1, cuerpo),
+        entry("loadCache", "src/b.ts", 1, cuerpo),
+    ]);
+    assert_eq!(grupos.len(), 1, "exportado idéntico queda, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "una variante no diverge, fue: {:?}", grupos[0]);
+    assert_eq!(grupos[0].variants.len(), 1);
+}
+
+/// Regla 1: el divergente de nivel de módulo SÍ se conserva,
+/// exportado o local.
+#[test]
+fn divergente_exportado_se_conserva() {
+    let grupos = analyze(&[
+        entry("saveRecord", "src/a.ts", 1, CUERPO_A),
+        entry("saveRecord", "src/b.ts", 1, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "divergente y exportado queda, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
+}
+
+/// Regla 1 (M-482, caso thinkrail): las locales en minúscula
+/// cuentan — `isRecord` como `function` no exportada en 3 archivos
+/// diverge igual.
+#[test]
+fn isrecord_local_en_tres_archivos_diverge() {
+    let local = |file: &str, skel: &str| HomonymEntry {
+        exported: false,
+        ..entry("isRecord", file, 10, skel)
+    };
+    let grupos = analyze(&[
+        local("src/a.ts", CUERPO_A),
+        local("src/b.ts", CUERPO_A),
+        local("src/c.ts", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo local, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "dos cuerpos distintos, fue: {:?}", grupos[0]);
+    assert_eq!(grupos[0].copies(), 3, "las tres copias cuentan");
+}
+
+/// Regla 4 (M-482): la copia local PascalCase se recorta y el grupo
+/// sobrevive con las exportadas.
+#[test]
+fn field_local_se_recorta_y_exportado_sobrevive() {
+    let grupos = analyze(&[
+        entry("Field", "src/a/forms.tsx", 1, CUERPO_A),
+        entry("Field", "src/b/forms.tsx", 1, CUERPO_B),
+        HomonymEntry {
+            exported: false,
+            ..entry("Field", "src/c/forms.tsx", 1, CUERPO_A)
+        },
+    ]);
+    assert_eq!(grupos.len(), 1, "sobrevive con a y b, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
+    assert_eq!(grupos[0].copies(), 2, "la local no cuenta");
+}
+
+/// Regla 5 (M-482): nombres de una sola palabra en minúscula
+/// (`list`, `create`, ...) no entran, exportados o no.
+#[test]
+fn verbo_de_una_palabra_no_hominima() {
+    let grupos = analyze(&[
+        entry("list", "src/a.ts", 1, CUERPO_A),
+        entry("list", "src/b.ts", 1, CUERPO_B),
+        entry("create", "src/a.ts", 1, CUERPO_A),
+        entry("create", "src/b.ts", 1, CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "verbos de una palabra fuera, fue: {grupos:?}"
+    );
+}
+
+/// Regla 1 (M-482): una copia local en minúscula ya no saca al grupo
+/// (el «solo exportadas» de M-474 murió aquí).
+#[test]
+fn copia_local_minuscula_si_cuenta() {
+    let local = HomonymEntry {
+        exported: false,
+        ..entry("saveRecord", "src/b.ts", 1, CUERPO_B)
+    };
+    let grupos = analyze(&[
+        entry("saveRecord", "src/a.ts", 1, CUERPO_A),
+        local,
+    ]);
+    assert_eq!(grupos.len(), 1, "local y exportada homoniman, fue: {grupos:?}");
+    assert!(grupos[0].divergent);
+    assert_eq!(grupos[0].copies(), 2);
 }

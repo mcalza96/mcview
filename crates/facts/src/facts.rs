@@ -138,6 +138,15 @@ pub struct FileFacts {
     /// byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_exports: Vec<String>,
+    /// Names this TypeScript file exports BY NAME (`export function F`,
+    /// `export const F = …`, `export { F }`, `export { F as G }`: the LOCAL
+    /// name), in walk order (T-RUST-18T retorno M-474: the homonym view only
+    /// counts exported, non-default functions, and the old row carried no
+    /// named-export signal). Re-exports from another file (`export … from
+    /// "…"` ) never land here. Empty on every other row; skipped when empty
+    /// so goldens without it round-trip byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_exports: Vec<String>,
     /// String literals per function in walk order (likewise skipped when
     /// empty, so goldens without literals round-trip byte-identical).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

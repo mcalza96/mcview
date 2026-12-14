@@ -372,13 +372,49 @@ fn fingerprinted(skeleton: Option<String>, min: usize, python_row: bool) -> Opti
     }
 }
 
+/// Whether a homonym copy counts as exported (T-RUST-18T; since the
+/// M-482 retorno both exported and local copies count, and the flag
+/// only feeds the local-PascalCase rule). TypeScript trusts both
+/// export rows: `default_exports` and `named_exports` (`export function
+/// save` was the documented gap — the facts carried no named-export
+/// signal — closed by recording it). Python treats a public name as
+/// exported (no `export` keyword there; a leading underscore is the privacy
+/// mark). Other languages carry no signal in facts and are not punished.
+fn homonym_exported(
+    rel: &str,
+    name: &str,
+    default_exports: &[String],
+    named_exports: &[String],
+) -> bool {
+    if default_exports.iter().any(|n| n == name) || named_exports.iter().any(|n| n == name) {
+        return true;
+    }
+    let lower = rel.to_ascii_lowercase();
+    if lower.ends_with(".py") || lower.ends_with(".pyi") {
+        return !name.starts_with('_');
+    }
+    let is_ts = [
+        ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
+    ]
+    .iter()
+    .any(|e| lower.ends_with(e));
+    if is_ts {
+        return false;
+    }
+    true
+}
+
 /// Build the `homonyms::HomonymEntry` list from per-file facts
-/// (T-RUST-18N): every function with a body skeleton, WITHOUT the
-/// duplicates minimum-statements filter — the trivial-name rule
-/// (`analyze` drops identical 1-statement groups, keeps diverged ones)
-/// needs the 1-statement bodies to see the divergence. Test-excluded
-/// files (`excluded_from_duplicates`) never enter; entries without a
-/// body skeleton are not comparable and are skipped by `analyze`.
+/// (T-RUST-18N, noise rules T-RUST-18T): every function with a body
+/// skeleton, WITHOUT the duplicates minimum-statements filter — the
+/// trivial-name rule (`analyze` drops identical 1-statement groups,
+/// keeps diverged ones) needs the 1-statement bodies to see the
+/// divergence. Test-excluded files (`excluded_from_duplicates`)
+/// never enter; entries without a body skeleton are not comparable
+/// and are skipped by `analyze`. `top_level` dies on containment: a
+/// function strictly inside another function/class range is a
+/// closure, a handler or a method — never module level (rule 2;
+/// one-line nests with identical ranges are the known blind spot).
 /// Order is by path (deterministic; variant order is first-seen).
 pub(crate) fn homonym_entries(
     facts: &BTreeMap<String, FileFacts>,
@@ -405,10 +441,19 @@ pub(crate) fn homonym_entries(
             if skel.is_empty() {
                 continue;
             }
+            let top_level = !ff.symbols.iter().any(|o| {
+                (o.kind == "function" || o.kind == "class")
+                    && o.line <= sym.line
+                    && sym.end <= o.end
+                    && (o.line < sym.line || sym.end < o.end)
+            });
             out.push(HomonymEntry {
                 name: sym.name.clone(),
                 file: rel.clone(),
                 line: sym.line,
+                top_level,
+                exported: homonym_exported(rel, &sym.name, &ff.default_exports, &ff.named_exports),
+                default_export: ff.default_exports.iter().any(|n| n == &sym.name),
                 skeleton: skel,
             });
         }

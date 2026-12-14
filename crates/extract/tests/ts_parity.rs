@@ -94,6 +94,50 @@ fn typescript_enters_the_registry_as_data_and_dispatches() {
 }
 
 #[test]
+fn named_exports_registra_el_export_nombrado_y_no_el_default() {
+    // Candado T-RUST-18T retorno M-474: la vista solo cuenta
+    // exportadas no default, así que la fila TS registra el export
+    // nombrado (`export function`, `export const` flecha, `export {A}`,
+    // `export {B as C}` por su nombre LOCAL). El `default`, el
+    // `export {D as default}` y la re-exportación de otro archivo no
+    // entran; la función anidada tampoco (la exporta su contenedor,
+    // no el archivo).
+    let src = "export function run(): number {\n\
+               \u{20} function inner(): number {\n\
+               \u{20}\u{20} return 1;\n\
+               \u{20} }\n\
+               \u{20} return inner();\n\
+               }\n\
+               export const doubled = 2;\n\
+               export const twice = (x: number): number => x * 2;\n\
+               function base(x: number): number {\n\
+               \u{20} return x;\n\
+               }\n\
+               function otro(x: number): number {\n\
+               \u{20} return x;\n\
+               }\n\
+               export { base };\n\
+               export { otro as alias };\n\
+               export default function main(): number {\n\
+               \u{20} return 0;\n\
+               }\n\
+               export { run as default };\n\
+               export { helper } from \"./util\";\n";
+    let facts = extract_typescript(src).expect("inline facts");
+    assert_eq!(
+        facts.named_exports,
+        vec!["run", "twice", "base", "otro"],
+        "nombrados por nombre local, sin default ni re-export, fue: {:?}",
+        facts.named_exports
+    );
+    assert!(
+        facts.default_exports.contains(&"main".to_owned()),
+        "el default sigue en su fila, fue: {:?}",
+        facts.default_exports
+    );
+}
+
+#[test]
 fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
     // Shapes the fixture does not cover but ts.py fixes: a `const` arrow
     // nested inside a function, and an interface declared inside a function

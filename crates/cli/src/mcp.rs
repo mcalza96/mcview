@@ -674,6 +674,74 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     }
 }
 
+/// T-RUST-17A: `mcview_duplicates` — TODOS los duplicados del proyecto
+/// (o los que tocan `target`), sin preview ni tope 4+4. Reusa el reporte
+/// cacheado del índice (`Index::duplicates`, el mismo del CLI `--duplicates`);
+/// el filtro por target es `duplicates::for_files`.
+fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let target: Option<String> = match args.get("target") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let t = s.trim().to_owned();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        }
+        Some(other) => {
+            return fail(format!(
+                "TypeError: argument of type '{}' is not iterable",
+                type_name(other)
+            ))
+        }
+    };
+    let full = server.index.duplicates().clone();
+    let (report, pcfg) = match &target {
+        None => {
+            let pcfg = server.index.project_config().clone();
+            (full, pcfg)
+        }
+        Some(t) => {
+            let (vgraph, _rank, pcfg) = server.snapshot();
+            match mcview_views::orient::resolve(&vgraph, &pcfg, t) {
+                mcview_views::orient::ResolveOutcome::Target(resolved) => {
+                    let files: BTreeSet<String> = resolved.files.iter().cloned().collect();
+                    (mcview_views::duplicates::for_files(&full, &files), pcfg)
+                }
+                mcview_views::orient::ResolveOutcome::Error(e) => {
+                    return Ok(obj(vec![
+                        ("error", Value::String(e.error)),
+                        ("modules", serde_json::json!(e.modules)),
+                        ("coincidencias", serde_json::json!(e.coincidencias)),
+                        ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+                    ]));
+                }
+            }
+        }
+    };
+    Ok(obj(vec![
+        ("project", Value::String(pcfg.name.clone())),
+        (
+            "target",
+            target.map(Value::String).unwrap_or(Value::Null),
+        ),
+        ("analizadas", serde_json::json!(report.analizadas)),
+        ("blocks", serde_json::json!(report.blocks)),
+        ("total", serde_json::json!(report.total())),
+        ("type12_grupos", serde_json::json!(report.type12.len())),
+        ("type3_pares", serde_json::json!(report.type3.len())),
+        ("grupos_identicos", serde_json::json!(report.type12.len())),
+        (
+            "pares_casi_identicos",
+            serde_json::json!(report.type3.len()),
+        ),
+        ("type12", serde_json::to_value(&report.type12).unwrap_or(Value::Null)),
+        ("type3", serde_json::to_value(&report.type3).unwrap_or(Value::Null)),
+        ("caveat", Value::String(CAVEAT_TWINS.to_owned())),
+    ]))
+}
+
 fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     use mcview_views::sequence::{
         collect_ids, reach_all, trace_with, TraceOptions, TraceOutcome, TOPE_POR_NIVEL,
@@ -1416,6 +1484,7 @@ fn call_inner(
         "mcview_locks" => tool_locks(project, args),
         "mcview_primitives" => tool_primitives(project),
         "mcview_route" => tool_route(project, args, &cfg_path),
+        "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_exists" | "mcview_diff" => Ok(stub(name)),
         _ => Ok(obj(vec![(
             "error",

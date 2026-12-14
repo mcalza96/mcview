@@ -13,15 +13,19 @@
 //! * reference sites for `identifier`, `type_identifier`,
 //!   `nested_type_identifier`, `property_identifier` (weight
 //!   `ATTRIBUTE_WEIGHT`, non-lexical), `shorthand_property_identifier` and
-//!   JSX element names, in walk order.
+//!   JSX element names, in walk order;
+//! * one skeleton per function symbol (`ts.py:skeleton` over the body's
+//!   top-level statements via `ts.py:_shape`), so `duplicates::analyze`
+//!   has shapes to queue (T-RUST-18L).
 //!
 //! Two fields are empty by construction on this side, exactly as in the
 //! oracle export: `alias` (the Python TS path never builds one; imports
 //! surface as ordinary identifier sites) and `branches`/`decorators`
-//! (`TSProject` computes neither). `skeleton` is not part of the
-//! `FileFacts` contract at all, so it stays out of this crate.
+//! (`TSProject` computes neither). `blocks` is likewise empty: the
+//! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
+//! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
-use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
+use mcview_facts::{FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -183,6 +187,69 @@ fn ts_bound(root: Node, src: &str) -> BTreeSet<String> {
     out
 }
 
+/// `ts.py:_shape`: nested node types down to a fixed depth. Only kinds —
+/// never text — so identifiers, literals and types are erased and two
+/// functions with the same shape produce the same string. Without the cap
+/// two long different functions share a prefix and the hash stops
+/// discriminating. Every named child counts (comments included): the
+/// oracle walks `n.children` with the same `is_named` filter, so a file
+/// that only adds a comment has a different skeleton on both sides.
+fn ts_shape(node: Node, depth: u8) -> String {
+    if depth >= 3 || !node.is_named() {
+        return node.kind().to_owned();
+    }
+    let kids: Vec<Node> = children_of(node)
+        .into_iter()
+        .filter(|c| c.is_named())
+        .collect();
+    if kids.is_empty() {
+        node.kind().to_owned()
+    } else {
+        format!(
+            "{}({})",
+            node.kind(),
+            kids.iter()
+                .map(|c| ts_shape(*c, depth + 1))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    }
+}
+
+/// The body holding a function symbol's statements: the `body` field
+/// itself, or — for `const f = () => …` — the arrow's body behind `value`
+/// (`ts.py:skeleton`'s `_VARIABLE_DECL` hop, the same one `_reach_of`
+/// takes for the scope).
+fn ts_body(node: Node) -> Option<Node> {
+    if let Some(body) = node.child_by_field_name("body") {
+        return Some(body);
+    }
+    if node.kind() == "variable_declarator" {
+        if let Some(value) = node.child_by_field_name("value") {
+            return value.child_by_field_name("body");
+        }
+    }
+    None
+}
+
+/// `ts.py:skeleton` (transport half): the `|`-joined shapes of the body's
+/// top-level statements. `None` without a body; `Some("")` for an empty
+/// body (falsy downstream, like the join of no pieces). The
+/// minimum-statements rule is the consumer's (`duplicate_entries`
+/// counts the same `|`-separated rows), so the transport carries no
+/// minimum — exactly like the Rust row (T-RUST-04S).
+fn ts_skeleton(node: Node) -> Option<String> {
+    let body = ts_body(node)?;
+    Some(
+        children_of(body)
+            .into_iter()
+            .filter(|c| c.is_named())
+            .map(|s| ts_shape(s, 0))
+            .collect::<Vec<_>>()
+            .join("|"),
+    )
+}
+
 /// Extract one TypeScript/TSX source text into [`FileFacts`].
 ///
 /// The TSX grammar parses every extension, mirroring
@@ -295,6 +362,25 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
         }
     }
 
+    // Skeletons, one per function symbol: the oracle's `TSProject`
+    // computes `skeleton` on demand from the same tree, so the transport
+    // carries it per symbol the way the Rust row does (T-RUST-04S) and
+    // `duplicate_entries` matches it back by `(line, name)`.
+    let skeletons: Vec<SkeletonEntry> = symbols
+        .iter()
+        .filter(|s| s.kind == "function")
+        .map(|s| {
+            let skeleton = por_nodo
+                .get(&(s.line, s.name.clone()))
+                .and_then(|n| ts_skeleton(*n));
+            SkeletonEntry {
+                line: s.line,
+                name: s.name.clone(),
+                skeleton,
+            }
+        })
+        .collect();
+
     Some(FileFacts {
         symbols,
         locales,
@@ -302,7 +388,7 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
         branches: Vec::new(),
         ref_sites,
         decorators: Vec::new(),
-        skeletons: Vec::new(),
+        skeletons,
         blocks: Vec::new(),
         strings: Vec::new(),
     })

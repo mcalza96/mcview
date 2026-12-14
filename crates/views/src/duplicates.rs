@@ -38,7 +38,9 @@
 //!   (Unicode scalar values), not bytes.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
 
 /// `N_GRAMA` in the oracle: skeleton n-grams of this size.
 pub const N_GRAMA: usize = 5;
@@ -358,6 +360,578 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
             .collect(),
         type3: pairs,
     }
+}
+
+impl DuplicatesReport {
+    /// Total listed entries: identical groups plus near pairs.
+    pub fn total(&self) -> usize {
+        self.type12.len() + self.type3.len()
+    }
+}
+
+/// The entries of `report` that TOUCH `files` (T-RUST-17A): every
+/// identical group with at least one symbol in `files`, every near pair
+/// with at least one side in `files`, with ALL their places kept — no
+/// cap here (the 4+4 cap is `orient`'s, and stays there). Fingerprint
+/// counts (`analizadas`/`blocks`) stay the project's, as in `analyze`.
+pub fn for_files(report: &DuplicatesReport, files: &BTreeSet<String>) -> DuplicatesReport {
+    DuplicatesReport {
+        analizadas: report.analizadas,
+        blocks: report.blocks,
+        type12: report
+            .type12
+            .iter()
+            .filter(|g| g.symbols.iter().any(|s| files.contains(&s.file)))
+            .cloned()
+            .collect(),
+        type3: report
+            .type3
+            .iter()
+            .filter(|p| files.contains(&p.a.file) || files.contains(&p.b.file))
+            .cloned()
+            .collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Co-change filter (T-RUST-17C): over `analyze`'s groups, keep only the
+// copies that changed together in git within a window, or groups with at
+// least `min_copies` copies; everything else is discarded WITH its reason
+// visible. Method (declared here, as the ticket requires): one
+// `git log -U0 -p` pass with the Rust funcname pattern pinned for this
+// pass alone (`core.attributesFile` points at a one-line `*.rs diff=rust`
+// file plus `-c diff.rust.xfuncname=fn …`, the `userdiff=rust` equivalent,
+// so the result does not depend on the repo's `.gitattributes` or the
+// user's git config), attributing each hunk to the function named in its
+// header — or, when the header carries no context (new-file hunks), to
+// the `fn` defined in its added lines — and timestamping it with the
+// commit. A pair of copies co-changed once per matched pair of events
+// that share a commit, or — when `window_days > 0` — whose timestamps
+// differ by at most that many days (greedy matching, each event used
+// once).
+//
+// `window_days`, the co-change threshold (`min_cochanges`) and `min_copies`
+// are DESIGN choices: there is deliberately NO `Default` here. The caller
+// must declare them (the PM decides after seeing the measurements per
+// option, T-RUST-17C pt. 3 — nobody tunes them to fit an expected outcome).
+// `window_days = 0` means same-commit only. `min_copies = usize::MAX`
+// disables the copies bypass; the ticket's rule is 3.
+//
+// Without git (no binary, or `root` is not a repository) the filter says so
+// in `notice`, keeps the whole report untouched and discards nothing:
+// it invents no co-change it could not measure.
+
+/// Explicit co-change parameters. No `Default` on purpose (see above).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CochangeOptions {
+    /// N: maximum gap in days between the two copies' change events.
+    /// `0` = only changes in the same commit count.
+    pub window_days: i64,
+    /// Co-change threshold: matched co-change events a pair needs.
+    /// `0` disables the threshold (every pair passes).
+    pub min_cochanges: usize,
+    /// Copies bypass: groups with at least this many copies are kept
+    /// without measuring co-change (ticket rule: 3; `usize::MAX` = off).
+    pub min_copies: usize,
+}
+
+/// One kept/discarded group or pair, with the visible reason.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CochangeRow {
+    /// `"type12"` or `"type3"`.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jaccard: Option<f64>,
+    pub symbols: Vec<DupSymbol>,
+    pub reason: String,
+}
+
+/// `analyze`'s report after co-change filtering, plus the audit trail:
+/// every discarded group/pair appears in `discarded` with its reason, and
+/// every survivor in `kept` with its own. Without git, `git_available` is
+/// false, `notice` explains it and `report` is the input unchanged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CochangeFiltered {
+    pub report: DuplicatesReport,
+    pub kept: Vec<CochangeRow>,
+    pub discarded: Vec<CochangeRow>,
+    pub git_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+/// Change events per `(file, fn)`: `(commit timestamp, commit sha)` sorted,
+/// from one `git log -U0 -p` pass over `files` (paths relative to `root`).
+/// The funcname pattern is pinned (`diff.rust.xfuncname=fn …`) so the
+/// attribution does not depend on local git configuration.
+pub fn git_cochange_events(
+    root: &Path,
+    files: &[String],
+) -> Result<BTreeMap<(String, String), Vec<(i64, String)>>, String> {
+    // Where is `root` inside its repository? `git log` reports paths from
+    // the repo root; the report's paths are relative to `root`.
+    let prefix = {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "--show-prefix"])
+            .output()
+            .map_err(|e| format!("sin git ejecutable: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "sin repositorio git en {}: {}",
+                root.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    if files.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    // Attributes override (deterministic attribution): the pinned
+    // `diff.rust.xfuncname` pattern only applies where git assigns the
+    // `rust` driver. Pointing `core.attributesFile` at a one-line file
+    // (`*.rs diff=rust`) assigns it for this pass alone, so the hunk
+    // context does not depend on the repo's `.gitattributes` or the
+    // user's config. Only `.rs` files are logged, so overriding the
+    // attributes file cannot change any other driver's hunks. If the
+    // override file cannot be written, the pass still runs with the
+    // repo's own attribution.
+    static ATTR_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let attr_path = std::env::temp_dir().join(format!(
+        "mcview-cochange-{}.attrs",
+        std::process::id() as u64 * 1_000_000
+            + ATTR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let pinned = std::fs::write(&attr_path, "*.rs diff=rust\n").is_ok();
+    if !pinned {
+        let _ = std::fs::remove_file(&attr_path);
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(root);
+    if pinned {
+        // `core.attributesFile` debe ir antes del subcomando `log`.
+        cmd.arg("-c").arg(format!(
+            "core.attributesFile={}",
+            attr_path.display()
+        ));
+    }
+    cmd.args([
+        "-c",
+        "diff.rust.xfuncname=fn[[:space:]][A-Za-z_][A-Za-z0-9_]*",
+        "log",
+        "-U0",
+        "--format=%x00%ct%x00%H",
+        "-p",
+        "--diff-filter=AMRT",
+    ]);
+    let out = cmd
+        .arg("--")
+        .args(files)
+        .output()
+        .map_err(|e| format!("sin git ejecutable: {e}"))?;
+    let _ = std::fs::remove_file(&attr_path);
+    if !out.status.success() {
+        return Err(format!(
+            "git log fallo en {}: {}",
+            root.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut by_key: BTreeMap<(String, String), Vec<(i64, String)>> = BTreeMap::new();
+    let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new(); // (sha, file, fn)
+    let mut cur: Option<(i64, String)> = None;
+    let mut cur_file: Option<String> = None;
+    // Candidate functions of the hunk being read: the header context plus
+    // any `fn` defined in its added lines. New-file hunks carry no header
+    // context (`@@ -0,0 … @@` with nothing after it), so without the
+    // added-lines fallback a file's very first commit would be invisible.
+    let mut pending: BTreeSet<String> = BTreeSet::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix('\0') {
+            flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
+            cur_file = None;
+            let mut it = rest.split('\0');
+            if let (Some(ts), Some(sha)) = (it.next(), it.next()) {
+                cur = ts.parse::<i64>().ok().map(|t| (t, sha.to_owned()));
+            }
+            continue;
+        }
+        if line.starts_with("diff --git ") {
+            flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
+            cur_file = None;
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("+++ ") {
+            cur_file = path.strip_prefix("b/").filter(|p| *p != "/dev/null").map(str::to_owned);
+            continue;
+        }
+        if line.starts_with("@@") {
+            flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
+            if let Some(f_name) = fn_name_in_hunk_header(line) {
+                pending.insert(f_name);
+            }
+            continue;
+        }
+        if let Some(added) = line.strip_prefix('+') {
+            if let Some(f_name) = fn_defined_in_added_line(added) {
+                pending.insert(f_name);
+            }
+        }
+    }
+    flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
+    for evs in by_key.values_mut() {
+        evs.sort();
+        evs.dedup();
+    }
+    Ok(by_key)
+}
+
+/// Record one event per candidate fn of the hunk just finished, stamped
+/// with its commit, deduplicated per `(sha, file, fn)`.
+#[allow(clippy::too_many_arguments)]
+fn flush_hunk(
+    pending: &mut BTreeSet<String>,
+    cur: &Option<(i64, String)>,
+    cur_file: &Option<String>,
+    prefix: &str,
+    by_key: &mut BTreeMap<(String, String), Vec<(i64, String)>>,
+    seen: &mut BTreeSet<(String, String, String)>,
+) {
+    let (Some((ts, sha)), Some(file)) = (cur, cur_file) else {
+        pending.clear();
+        return;
+    };
+    if pending.is_empty() {
+        return;
+    }
+    let file = file
+        .strip_prefix(prefix)
+        .filter(|p| !p.is_empty())
+        .unwrap_or(file.as_str())
+        .to_owned();
+    for f_name in std::mem::take(pending) {
+        if seen.insert((sha.clone(), file.clone(), f_name.clone())) {
+            by_key.entry((file.clone(), f_name)).or_default().push((*ts, sha.clone()));
+        }
+    }
+}
+
+/// `fn` defined by an added line of a `-U0` hunk (`pub`, `pub(…)`,
+/// `unsafe`, `async`, `extern` prefixes tolerated): the fallback that
+/// attributes new-file hunks, whose header carries no context.
+/// Comment lines (`//…`) never count; a `fn` inside a block comment or a
+/// string is noise the heuristic accepts and the doc declares.
+fn fn_defined_in_added_line(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    if t.starts_with("//") {
+        return None;
+    }
+    let mut words = t.split(|c: char| {
+        c.is_whitespace() || c == '(' || c == '<' || c == ';' || c == ':'
+    });
+    while let Some(w) = words.next() {
+        if w == "fn" {
+            let name: String = words
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+/// Function name named in a `-U0` hunk header (`@@ … @@ <ctx>`): the word
+/// after `fn` in the context git picked with the pinned xfuncname pattern.
+fn fn_name_in_hunk_header(header: &str) -> Option<String> {
+    let ctx = header.rsplit("@@ ").next()?;
+    let mut words = ctx.split_whitespace();
+    while let Some(w) = words.next() {
+        if w == "fn" {
+            let name: String = words
+                .next()?
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+/// Events of one copy: its file + base function (`name` before `/`, then
+/// after the last `::`/`>` for qualified method names).
+fn events_for(
+    sym: &DupSymbol,
+    events: &BTreeMap<(String, String), Vec<(i64, String)>>,
+) -> Vec<(i64, String)> {
+    let base = sym.name.split('/').next().unwrap_or(&sym.name);
+    let tail = base
+        .rsplit("::")
+        .next()
+        .unwrap_or(base)
+        .rsplit('>')
+        .next()
+        .unwrap_or(base)
+        .trim();
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for cand in [base, tail] {
+        if let Some(evs) = events.get(&(sym.file.clone(), cand.to_owned())) {
+            out.extend(evs.iter().cloned());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+struct PairStat {
+    cochanges: usize,
+    same_commit: usize,
+    min_gap_secs: Option<i64>,
+    n_a: usize,
+    n_b: usize,
+}
+
+fn pair_stat(a: &[(i64, String)], b: &[(i64, String)], window_days: i64) -> PairStat {
+    let window_secs = window_days.saturating_mul(86_400);
+    let mut used = vec![false; b.len()];
+    let mut cochanges = 0usize;
+    for (ta, sa) in a {
+        for (j, (tb, sb)) in b.iter().enumerate() {
+            if used[j] {
+                continue;
+            }
+            let same = sa == sb;
+            let within = window_days > 0 && (ta - tb).abs() <= window_secs;
+            if same || within {
+                used[j] = true;
+                cochanges += 1;
+                break;
+            }
+            if *tb > ta + window_secs && window_days > 0 {
+                break;
+            }
+        }
+    }
+    let same_commit = {
+        let in_a: BTreeSet<&str> = a.iter().map(|(_, s)| s.as_str()).collect();
+        b.iter().map(|(_, s)| s.as_str()).filter(|s| in_a.contains(s)).collect::<BTreeSet<_>>().len()
+    };
+    let min_gap_secs = a
+        .iter()
+        .flat_map(|(ta, _)| b.iter().map(move |(tb, _)| (ta - tb).abs()))
+        .min();
+    PairStat {
+        cochanges,
+        same_commit,
+        min_gap_secs,
+        n_a: a.len(),
+        n_b: b.len(),
+    }
+}
+
+fn gap_text(secs: Option<i64>) -> String {
+    match secs {
+        Some(s) => format!("{:.1}", s as f64 / 86_400.0),
+        None => "sin eventos".to_owned(),
+    }
+}
+
+/// Filter `report` by git co-change over `root` (see module note). Groups
+/// with `>= opts.min_copies` copies are kept as-is; the rest need a pair of
+/// copies with at least `opts.min_cochanges` matched co-change events
+/// inside `opts.window_days` (0 = same commit only). Every kept and
+/// discarded group carries its reason. Without git: `git_available=false`,
+/// `notice` set, report untouched, nothing discarded.
+pub fn filter_by_cochange(
+    report: &DuplicatesReport,
+    root: &Path,
+    opts: &CochangeOptions,
+) -> CochangeFiltered {
+    let mut files: Vec<String> = Vec::new();
+    for g in &report.type12 {
+        for s in &g.symbols {
+            if s.file.ends_with(".rs") && !files.contains(&s.file) {
+                files.push(s.file.clone());
+            }
+        }
+    }
+    for p in &report.type3 {
+        for s in [&p.a, &p.b] {
+            if s.file.ends_with(".rs") && !files.contains(&s.file) {
+                files.push(s.file.clone());
+            }
+        }
+    }
+    files.sort();
+    let events = match git_cochange_events(root, &files) {
+        Ok(e) => e,
+        Err(why) => {
+            let reason = format!(
+                "conservado sin filtro (sin git): no se puede filtrar por co-cambio — {why}"
+            );
+            let mut kept = Vec::new();
+            for g in &report.type12 {
+                kept.push(CochangeRow {
+                    kind: "type12".to_owned(),
+                    fingerprint: Some(g.fingerprint.clone()),
+                    jaccard: None,
+                    symbols: g.symbols.clone(),
+                    reason: reason.clone(),
+                });
+            }
+            for p in &report.type3 {
+                kept.push(CochangeRow {
+                    kind: "type3".to_owned(),
+                    fingerprint: None,
+                    jaccard: Some(p.jaccard),
+                    symbols: vec![p.a.clone(), p.b.clone()],
+                    reason: reason.clone(),
+                });
+            }
+            return CochangeFiltered {
+                report: report.clone(),
+                kept,
+                discarded: Vec::new(),
+                git_available: false,
+                notice: Some(format!(
+                    "sin git en {}: no se puede filtrar por co-cambio; el reporte se conserva completo ({why})",
+                    root.display()
+                )),
+            };
+        }
+    };
+
+    let evaluate = |symbols: &[DupSymbol]| -> (bool, String) {
+        if opts.min_copies >= 2 && symbols.len() >= opts.min_copies {
+            return (
+                true,
+                format!(
+                    "conserva: {} copias (>= min_copias={})",
+                    symbols.len(),
+                    opts.min_copies
+                ),
+            );
+        }
+        let mut best: Option<(&DupSymbol, &DupSymbol, PairStat)> = None;
+        for (i, x) in symbols.iter().enumerate() {
+            for y in &symbols[i + 1..] {
+                let st = pair_stat(&events_for(x, &events), &events_for(y, &events), opts.window_days);
+                let better = match &best {
+                    None => true,
+                    Some((_, _, b)) => {
+                        st.cochanges > b.cochanges
+                            || (st.cochanges == b.cochanges && st.min_gap_secs < b.min_gap_secs)
+                    }
+                };
+                if better {
+                    best = Some((x, y, st));
+                }
+            }
+        }
+        let Some((x, y, st)) = best else {
+            return (false, "descarta: sin par de copias que evaluar".to_owned());
+        };
+        let window_desc = if opts.window_days == 0 {
+            "mismo commit".to_owned()
+        } else {
+            format!("ventana {} dias", opts.window_days)
+        };
+        let detail = format!(
+            "mejor par {} {} <-> {} {}: co-cambios={} (umbral {}), {} ; mismo commit={}; brecha minima={} dias; eventos {}/{}",
+            x.name,
+            x.loc(),
+            y.name,
+            y.loc(),
+            st.cochanges,
+            opts.min_cochanges,
+            window_desc,
+            st.same_commit,
+            gap_text(st.min_gap_secs),
+            st.n_a,
+            st.n_b
+        );
+        if opts.min_cochanges == 0 || st.cochanges >= opts.min_cochanges {
+            (true, format!("conserva: co-cambio suficiente — {detail}"))
+        } else {
+            (false, format!("descarta: sin co-cambio suficiente — {detail}"))
+        }
+    };
+
+    let mut kept = Vec::new();
+    let mut discarded = Vec::new();
+    let mut type12 = Vec::new();
+    for g in &report.type12 {
+        let (keep, reason) = evaluate(&g.symbols);
+        let row = CochangeRow {
+            kind: "type12".to_owned(),
+            fingerprint: Some(g.fingerprint.clone()),
+            jaccard: None,
+            symbols: g.symbols.clone(),
+            reason,
+        };
+        if keep {
+            type12.push(g.clone());
+            kept.push(row);
+        } else {
+            discarded.push(row);
+        }
+    }
+    let mut type3 = Vec::new();
+    for p in &report.type3 {
+        let pair = vec![p.a.clone(), p.b.clone()];
+        let (keep, reason) = evaluate(&pair);
+        let row = CochangeRow {
+            kind: "type3".to_owned(),
+            fingerprint: None,
+            jaccard: Some(p.jaccard),
+            symbols: pair,
+            reason,
+        };
+        if keep {
+            type3.push(p.clone());
+            kept.push(row);
+        } else {
+            discarded.push(row);
+        }
+    }
+    CochangeFiltered {
+        report: DuplicatesReport {
+            analizadas: report.analizadas,
+            blocks: report.blocks,
+            type12,
+            type3,
+        },
+        kept,
+        discarded,
+        git_available: true,
+        notice: None,
+    }
+}
+
+/// `analyze` + `filter_by_cochange` in one call, for callers that already
+/// have the entries and the repository root.
+pub fn analyze_filtered(
+    entries: &[SkeletonEntry],
+    threshold: f64,
+    with_blocks: bool,
+    root: &Path,
+    opts: &CochangeOptions,
+) -> CochangeFiltered {
+    let report = analyze(entries, threshold, with_blocks);
+    filter_by_cochange(&report, root, opts)
 }
 
 // ---------------------------------------------------------------------------

@@ -154,9 +154,29 @@ fn pattern_bindings_types_and_attrs_are_never_sites() {
         sites_named(&facts, "u32").is_empty(),
         "type annotations are never sites"
     );
+    // El nombre del trait en su declaración (línea 37) y en la cabecera
+    // del impl (línea 48) nunca es sitio: ambas declaran, no usan.
+    // T-RUST-18F (b): la cota genérica (`<R: Regable>`, línea 60) y el
+    // objeto dinámico (`&mut dyn Regable`, línea 64) sí son usos del
+    // trait —sin esos sitios el trait salía DEAD aunque el código lo
+    // usara—. Esta aserción reemplaza a la anterior («header y cotas
+    // nunca son sitios»), que fijaba el bug del grupo b: lo que
+    // bloqueaba de ruido (declaraciones) sigue bloqueado.
     assert!(
-        sites_named(&facts, "Regable").is_empty(),
-        "the trait header and its bounds are never sites"
+        sites_named(&facts, "Regable").iter().all(|r| r.line != 37),
+        "the trait header declares, never a site"
+    );
+    assert!(
+        sites_named(&facts, "Regable").iter().all(|r| r.line != 48),
+        "the impl header declares, never a site"
+    );
+    assert!(
+        sites_named(&facts, "Regable").iter().any(|r| r.line == 60),
+        "the generic bound is a use of the trait"
+    );
+    assert!(
+        sites_named(&facts, "Regable").iter().any(|r| r.line == 64),
+        "dyn is a use of the trait"
     );
 }
 

@@ -609,12 +609,12 @@ fn type_use_site<'a>(
     let mut generic_params: BTreeSet<String> = BTreeSet::new();
     let mut cur = top;
     while let Some(p) = parent_in(cur, parents) {
-        if matches!(
-            p.kind(),
-            "trait_bounds" | "dynamic_type" | "abstract_type" | "type_parameter"
-        ) {
-            return None;
-        }
+        // T-RUST-18F (b): `dyn Trait`, las cotas (`W: Trait`) y `impl
+        // Trait` en posición de argumento nombran un uso del trait, no una
+        // declaración: sin este retorno el trait solo aparecía en la
+        // cabecera de sus `impl` (excluida abajo) y salía DEAD aunque el
+        // código lo usara. Los parámetros (`<W>`) siguen cubiertos por el
+        // recorte de rol `name` y por `generic_params`.
         if let Some(tp) = p.child_by_field_name("type_parameters") {
             for t in walk(tp) {
                 if t.kind() == "type_parameter" {
@@ -630,10 +630,17 @@ fn type_use_site<'a>(
     if parent.kind() == "impl_item" {
         return None;
     }
-    if matches!(
-        role_field(parent, top),
-        Some("name" | "trait" | "path" | "alias")
-    ) {
+    // T-RUST-18F (b): el `trait` de `dynamic_type` (`&dyn Trait`) es el
+    // uso del trait; el `trait` de `impl_item` (cabecera del impl) sigue
+    // excluido por el retorno de arriba.
+    let es_dinamico =
+        parent.kind() == "dynamic_type" && role_field(parent, top) == Some("trait");
+    if !es_dinamico
+        && matches!(
+            role_field(parent, top),
+            Some("name" | "trait" | "path" | "alias")
+        )
+    {
         return None;
     }
     let segs = path_segments(top, src)?;

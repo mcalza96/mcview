@@ -212,6 +212,60 @@ fn summary_counts_nested_blocks() {
 }
 
 #[test]
+fn duplicates_mode_lists_all_groups_and_pairs() {
+    // T-RUST-17A: `--duplicates` lista TODOS (sin el preview 6+6 del
+    // resumen); con target solo los que lo tocan; `--all` se acepta.
+    let dir = fixture("duplicatesall");
+    write_toml(&dir);
+    // 8 funciones con el mismo esqueleto en un archivo: un grupo ×8.
+    let mut many = String::new();
+    for i in 0..8 {
+        many.push_str(&format!(
+            "def twin{i}():\n    x = compute({i})\n    y = compute({i})\n    total = x + y\n    return total\n"
+        ));
+    }
+    write_file(&dir, "app/many.py", &many);
+    write_file(&dir, "app/a.py", TWIN_A);
+
+    let (code, out, _err) = run(&dir, &["--duplicates"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("DUPLICATES — mini"), "encabezado, fue: {out}");
+    assert!(
+        out.contains("Type-1/2 (identical skeleton): 1 groups"),
+        "un grupo idéntico, fue: {out}"
+    );
+    assert!(out.contains("×9"), "los 9 lugares sin recorte, fue: {out}");
+    for i in 0..8 {
+        assert!(out.contains(&format!("twin{i}")), "twin{i} listado, fue: {out}");
+    }
+    assert!(out.contains("Total: 1 (1 identical groups + 0 near pairs)"), "total, fue: {out}");
+
+    let (code, out, _err) = run(&dir, &["--duplicates", "--all", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["total"], 1, "json total: {out}");
+    assert_eq!(v["type12_grupos"], 1);
+    assert_eq!(v["type3_pares"], 0);
+    assert_eq!(v["type12"][0]["symbols"].as_array().map(|a| a.len()), Some(9));
+
+    // Con target (módulo App): el grupo toca App, sale entero.
+    let (code, out, _err) = run(&dir, &["--duplicates", "App", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["target"], "App");
+    assert_eq!(v["total"], 1, "con target App: {out}");
+
+    // Target que no resuelve: error con candidatas, nada adivinado.
+    let (code, out, _err) = run(&dir, &["--duplicates", "no-existe-xyz", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert!(
+        v["error"].as_str().is_some_and(|e| e.contains("no-existe-xyz")),
+        "error nombra el target, fue: {out}"
+    );
+}
+
+#[test]
 fn orient_twins_by_default_and_not_with_no_twins() {
     let dir = fixture("orienttwins");
     write_toml(&dir);

@@ -360,6 +360,37 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
     }
 }
 
+impl DuplicatesReport {
+    /// Total listed entries: identical groups plus near pairs.
+    pub fn total(&self) -> usize {
+        self.type12.len() + self.type3.len()
+    }
+}
+
+/// The entries of `report` that TOUCH `files` (T-RUST-17A): every
+/// identical group with at least one symbol in `files`, every near pair
+/// with at least one side in `files`, with ALL their places kept — no
+/// cap here (the 4+4 cap is `orient`'s, and stays there). Fingerprint
+/// counts (`analizadas`/`blocks`) stay the project's, as in `analyze`.
+pub fn for_files(report: &DuplicatesReport, files: &BTreeSet<String>) -> DuplicatesReport {
+    DuplicatesReport {
+        analizadas: report.analizadas,
+        blocks: report.blocks,
+        type12: report
+            .type12
+            .iter()
+            .filter(|g| g.symbols.iter().any(|s| files.contains(&s.file)))
+            .cloned()
+            .collect(),
+        type3: report
+            .type3
+            .iter()
+            .filter(|p| files.contains(&p.a.file) || files.contains(&p.b.file))
+            .cloned()
+            .collect(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // BLAKE2b (RFC 7693), keyless sequential mode — the digest the oracle takes
 // from `hashlib.blake2b(..., digest_size=16)`. No crate in the workspace

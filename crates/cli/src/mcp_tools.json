@@ -296,5 +296,32 @@
       },
       "required": []
     }
+  },
+  {
+    "name": "mcview_duplicates",
+    "description": "ALL structural duplicates of the project — every identical (Type-1/2) group and every near (Type-3) pair, uncapped (unlike the orient twins preview, capped at 4+4 places). With target, only the groups/pairs that touch that module, path or symbol. Answers 'list every duplication', not 'does this already exist' (that's mcview_orient with twins=true).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Optional. A declared module, a file/directory path, or a symbol name. Omit (or all=true) for the whole project."
+        },
+        "all": {
+          "type": "boolean",
+          "default": true,
+          "description": "List every duplicate. This mode never previews or caps: all=true is the default behaviour and is accepted for symmetry with the CLI `--duplicates [--all]`."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": []
+    }
   }
 ]

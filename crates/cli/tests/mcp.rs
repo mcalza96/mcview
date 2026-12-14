@@ -126,6 +126,7 @@ fn initialize_and_tools_list_match_the_python_contract() {
             "mcview_seams",
             "mcview_diff",
             "mcview_init",
+            "mcview_duplicates",
         ]
     );
     let orient = &tools[0];
@@ -137,6 +138,48 @@ fn initialize_and_tools_list_match_the_python_contract() {
         .as_str()
         .unwrap()
         .contains("PRIMARY TOOL"));
+}
+
+#[test]
+fn duplicates_tool_lists_all_and_filters_by_target() {
+    // T-RUST-17A: mcview_duplicates sin target = proyecto entero;
+    // con target = solo los que lo tocan; target malo = error sin adivinar.
+    let dir = fixture("duplicates");
+    fs::write(
+        dir.join("app").join("a.py"),
+        "def first():\n    x = compute(1)\n    y = compute(2)\n    total = x + y\n    return total\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("b.py"),
+        "def second():\n    a = compute(9)\n    b = compute(8)\n    s = a + b\n    return s\n",
+    )
+    .unwrap();
+    let mut srv = Server::start(&dir);
+    let p = srv.call(1, "mcview_duplicates", serde_json::json!({}));
+    assert_eq!(p["project"], "mini", "proyecto: {p}");
+    assert_eq!(p["target"], serde_json::Value::Null);
+    assert_eq!(p["type12_grupos"], 1, "un grupo idéntico: {p}");
+    assert_eq!(p["total"], 1, "total: {p}");
+    assert_eq!(
+        p["type12"][0]["symbols"].as_array().map(|a| a.len()),
+        Some(2),
+        "ambos lugares: {p}"
+    );
+
+    let p = srv.call(2, "mcview_duplicates", serde_json::json!({"target": "App"}));
+    assert_eq!(p["target"], "App");
+    assert_eq!(p["total"], 1, "con target App: {p}");
+
+    let p = srv.call(
+        3,
+        "mcview_duplicates",
+        serde_json::json!({"target": "no-existe-xyz"}),
+    );
+    assert!(
+        p["error"].as_str().is_some_and(|e| e.contains("no-existe-xyz")),
+        "target malo nombra el error: {p}"
+    );
 }
 
 #[test]

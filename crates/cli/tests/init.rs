@@ -277,15 +277,146 @@ fn python_registry_routes_and_entrypoints() {
         text.contains("route_methods = [\"get\"]"),
         "ruta http: {text}"
     );
-    assert_eq!(
-        line_starting(&text, "dirs = "),
-        "dirs = [\"main.py\"]",
-        "entrypoint como archivo, en el espacio del config"
+    // T-RUST-18I: la raíz es lo que `__main__` llama (`handler`, definido en
+    // el archivo; el `main` de scripts no existe ahí), no el archivo entero:
+    // `main.py` sale de `dirs` y su llamada va a `[surfaces]`; `[services]`
+    // sigue nombrando el archivo.
+    assert!(
+        !text.contains("dirs = "),
+        "sin raíces de archivo entero: {text}"
     );
-    assert_eq!(
-        line_starting(&text, "product_dirs = "),
-        "product_dirs = [\"main.py\"]"
+    assert!(
+        text.contains("= [\"main.py:handler\"]"),
+        "la raíz es lo que __main__ llama: {text}"
     );
+    assert!(
+        text.contains("main = \"main.py\""),
+        "services sigue nombrando el archivo: {text}"
+    );
+}
+
+#[test]
+fn python_main_block_call_is_the_root_not_the_file() {
+    // T-RUST-18I: la raíz es lo que el bloque `__main__` llama (`a:main`),
+    // no el archivo entero: `ayuda` no tiene ningún uso y sale DEAD, y el
+    // archivo no va a `dirs`. `[services]` sigue nombrando el archivo (el
+    // alcance del proceso se deriva del grafo).
+    let dir = fixture("pymain18i");
+    write(
+        &dir,
+        "a.py",
+        "def main():\n    return 1\n\ndef ayuda():\n    return 2\n\nif __name__ == \"__main__\":\n    main()\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        !text.contains("dirs = "),
+        "sin raíces de archivo entero: {text}"
+    );
+    assert!(
+        text.contains("[surfaces]"),
+        "la llamada va a surfaces: {text}"
+    );
+    assert!(
+        text.contains("= [\"a.py:main\"]"),
+        "la raíz es lo que __main__ llama: {text}"
+    );
+    assert!(
+        text.contains("a = \"a.py\""),
+        "services sigue nombrando el archivo: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("ayuda"), "lo sin uso sale DEAD: {out}");
+    assert!(!out.contains("a.py:1:main"), "la llamada sigue viva: {out}");
+}
+
+#[test]
+fn python_server_starter_func_is_the_root_not_the_file() {
+    // T-RUST-18I: el arranque del servidor califica igual (`b:serve`): lo que
+    // solo `serve` NO alcanza sale DEAD y el archivo no va a `dirs`.
+    let dir = fixture("pyserve18i");
+    write(
+        &dir,
+        "b.py",
+        "def serve():\n    import w\n    w.httpd.serve_forever()\n\ndef suelto():\n    return 1\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("= [\"b.py:serve\"]"),
+        "la raíz es quien arranca el servidor: {text}"
+    );
+    assert!(
+        !text.contains("dirs = "),
+        "sin raíces de archivo entero: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("suelto"), "lo sin uso sale DEAD: {out}");
+}
+
+#[test]
+fn python_project_scripts_func_is_the_root_not_the_file() {
+    // T-RUST-18I: `[project.scripts] run = "c:main"` califica (`c:main`):
+    // `resto` no tiene ningún uso y sale DEAD.
+    let dir = fixture("pyscripts18i");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"x\"\nversion = \"0.1.0\"\n\n[project.scripts]\nrun = \"c:main\"\n",
+    );
+    write(
+        &dir,
+        "c.py",
+        "def main():\n    return 1\n\ndef resto():\n    return 2\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("= [\"c.py:main\"]"),
+        "la raíz es lo que scripts llama: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("resto"), "lo sin uso sale DEAD: {out}");
+    assert!(!out.contains("c.py:1:main"), "la llamada sigue viva: {out}");
+}
+
+#[test]
+fn python_imported_main_call_keeps_whole_file() {
+    // Contrapeso T-RUST-18I: si `__main__` llama a algo IMPORTADO (no
+    // definido en el archivo), no hay llamada nombrable y el archivo entra
+    // entero, como antes — resolver el import es otra medición.
+    let dir = fixture("pyimported18i");
+    write(
+        &dir,
+        "hand.py",
+        "def arranca():\n    return 1\n\ndef huerfana():\n    return 2\n",
+    );
+    write(
+        &dir,
+        "main.py",
+        "from hand import arranca\n\nif __name__ == \"__main__\":\n    arranca()\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        line_starting(&text, "dirs = ").contains("\"main.py\""),
+        "archivo entero como antes: {text}"
+    );
+    assert!(!text.contains("[surfaces]"), "sin surfaces activas: {text}");
 }
 
 #[test]

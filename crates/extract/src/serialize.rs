@@ -129,6 +129,27 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
         ),
     );
     o.insert(
+        "reexports".to_owned(),
+        serde_json::Value::Array(
+            f.reexports
+                .iter()
+                .map(|r| {
+                    let mut e = serde_json::Map::new();
+                    e.insert(
+                        "exported".to_owned(),
+                        serde_json::Value::String(r.exported.clone()),
+                    );
+                    e.insert(
+                        "imported".to_owned(),
+                        serde_json::Value::String(r.imported.clone()),
+                    );
+                    e.insert("spec".to_owned(), serde_json::Value::String(r.spec.clone()));
+                    serde_json::Value::Object(e)
+                })
+                .collect(),
+        ),
+    );
+    o.insert(
         "ref_sites".to_owned(),
         serde_json::Value::Array(
             f.ref_sites

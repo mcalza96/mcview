@@ -264,3 +264,202 @@ fn global_ambiental_resuelve_desde_modulo_sin_import() {
         "`h` vive por su uso desde producto"
     );
 }
+
+// T-RUST-19C retorno 1 (a): `loading.tsx` reexporta `X as default` y el
+// dueño vive por el default del barrel.
+#[test]
+fn reexport_default_del_barrel_mantiene_vivo_al_dueno() {
+    let g = build(
+        &hechos(vec![
+            (
+                "src/components/layout/X.tsx",
+                "export function X(): number {\n\treturn 1;\n}\n",
+            ),
+            (
+                "src/app/loading.tsx",
+                "export { X as default } from \"../components/layout/X\";\n",
+            ),
+            (
+                "src/app/page.tsx",
+                "import Loading from \"./loading\";\nexport function Page(): number {\n\treturn Loading();\n}\n",
+            ),
+        ]),
+        &config(vec![("raiz", vec!["src/app/page.tsx:Page".to_owned()])]),
+    );
+    let equis = "src/components/layout/X.tsx:1:X";
+    let pagina = "src/app/page.tsx:2:Page";
+    assert!(
+        aristas_de(&g, pagina).contains(equis),
+        "el default del barrel sigue al dueño, aristas de {pagina}: {:?}",
+        aristas_de(&g, pagina)
+    );
+    assert!(
+        !dead(&g).contains(equis),
+        "`X` no muere por vivir tras el barrel, DEAD trae {:?}",
+        dead(&g)
+    );
+}
+
+// T-RUST-19C retorno 1 (b): el barrel reexporta `a` desde `./otro` y el
+// import desde el barrel vive a `a`.
+#[test]
+fn reexport_nombrado_del_barrel_mantiene_vivo() {
+    let g = build(
+        &hechos(vec![
+            (
+                "src/otro.ts",
+                "export function a(): number {\n\treturn 1;\n}\nexport function b(): number {\n\treturn 2;\n}\n",
+            ),
+            ("src/barrel.ts", "export { a, b } from \"./otro\";\n"),
+            (
+                "src/app.ts",
+                "import { a } from \"./barrel\";\nexport function run(): number {\n\treturn a();\n}\n",
+            ),
+        ]),
+        &config(vec![("raiz", vec!["src/app.ts:run".to_owned()])]),
+    );
+    let ae = "src/otro.ts:1:a";
+    let run = "src/app.ts:2:run";
+    assert!(
+        aristas_de(&g, run).contains(ae),
+        "el import desde el barrel sigue a `./otro`, aristas de {run}: {:?}",
+        aristas_de(&g, run)
+    );
+    assert!(
+        !dead(&g).contains(ae),
+        "`a` no muere por vivir tras el barrel, DEAD trae {:?}",
+        dead(&g)
+    );
+}
+
+// T-RUST-19C retorno 1: `export * from` reexporta lo nombrado.
+#[test]
+fn reexport_estrella_mantiene_vivo() {
+    let g = build(
+        &hechos(vec![
+            (
+                "src/otro.ts",
+                "export function a(): number {\n\treturn 1;\n}\n",
+            ),
+            ("src/barrel.ts", "export * from \"./otro\";\n"),
+            (
+                "src/app.ts",
+                "import { a } from \"./barrel\";\nexport function run(): number {\n\treturn a();\n}\n",
+            ),
+        ]),
+        &config(vec![("raiz", vec!["src/app.ts:run".to_owned()])]),
+    );
+    let ae = "src/otro.ts:1:a";
+    let run = "src/app.ts:2:run";
+    assert!(
+        aristas_de(&g, run).contains(ae),
+        "`export *` sigue a `a`, aristas de {run}: {:?}",
+        aristas_de(&g, run)
+    );
+    assert!(
+        !dead(&g).contains(ae),
+        "`a` no muere tras `export *`, DEAD trae {:?}",
+        dead(&g)
+    );
+}
+
+// T-RUST-19C retorno 1: `export * from` con un nombre que el barrel no
+// reexporta no revive nada (ni siquiera por el pase global).
+#[test]
+fn reexport_estrella_sin_nombre_no_revive() {
+    let g = build(
+        &hechos(vec![
+            (
+                "src/otro.ts",
+                "export function a(): number {\n\treturn 1;\n}\n",
+            ),
+            ("src/barrel.ts", "export * from \"./otro\";\n"),
+            (
+                "src/otra.ts",
+                "export function ausente(): number {\n\treturn 9;\n}\n",
+            ),
+            (
+                "src/app.ts",
+                "import { ausente } from \"./barrel\";\nexport function run(): number {\n\treturn ausente();\n}\n",
+            ),
+        ]),
+        &config(vec![("raiz", vec!["src/app.ts:run".to_owned()])]),
+    );
+    let run = "src/app.ts:2:run";
+    let ajena = "src/otra.ts:1:ausente";
+    assert!(
+        !aristas_de(&g, run).contains(ajena),
+        "`export *` sin el nombre no cae al global, aristas de {run}: {:?}",
+        aristas_de(&g, run)
+    );
+    assert!(
+        dead(&g).contains(ajena),
+        "la homónima ajena sigue muerta, DEAD trae {:?}",
+        dead(&g)
+    );
+}
+
+// T-RUST-19C retorno 1: `export * as ns from` expone el espacio y el
+// import de `ns` mantiene vivo al blanco.
+#[test]
+fn reexport_espacio_nombres_mantiene_vivo() {
+    let g = build(
+        &hechos(vec![
+            (
+                "src/otro.ts",
+                "export function a(): number {\n\treturn 1;\n}\n",
+            ),
+            ("src/barrel.ts", "export * as ns from \"./otro\";\n"),
+            (
+                "src/app.ts",
+                "import { ns } from \"./barrel\";\nexport function run(): number {\n\treturn ns();\n}\n",
+            ),
+        ]),
+        &config(vec![("raiz", vec!["src/app.ts:run".to_owned()])]),
+    );
+    let ae = "src/otro.ts:1:a";
+    let run = "src/app.ts:2:run";
+    assert!(
+        aristas_de(&g, run).contains(ae),
+        "`export * as ns` sigue al blanco, aristas de {run}: {:?}",
+        aristas_de(&g, run)
+    );
+    assert!(
+        !dead(&g).contains(ae),
+        "`a` no muere tras el espacio, DEAD trae {:?}",
+        dead(&g)
+    );
+}
+
+// T-RUST-19C retorno 1: la cadena no se cuelga en ciclos (barrel
+// mutuo sin base: no hay arista y termina).
+#[test]
+fn reexport_ciclo_no_cuelga_y_no_revive() {
+    let g = build(
+        &hechos(vec![
+            ("src/b1.ts", "export { a } from \"./b2\";\n"),
+            ("src/b2.ts", "export { a } from \"./b1\";\n"),
+            (
+                "src/otra.ts",
+                "export function a(): number {\n\treturn 9;\n}\n",
+            ),
+            (
+                "src/app.ts",
+                "import { a } from \"./b1\";\nexport function run(): number {\n\treturn a();\n}\n",
+            ),
+        ]),
+        &config(vec![("raiz", vec!["src/app.ts:run".to_owned()])]),
+    );
+    let run = "src/app.ts:2:run";
+    let ajena = "src/otra.ts:1:a";
+    assert!(
+        !aristas_de(&g, run).contains(ajena),
+        "el ciclo no cae al global, aristas de {run}: {:?}",
+        aristas_de(&g, run)
+    );
+    assert!(
+        dead(&g).contains(ajena),
+        "la homónima del ciclo sigue muerta, DEAD trae {:?}",
+        dead(&g)
+    );
+}

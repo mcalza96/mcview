@@ -2766,6 +2766,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         is_module: false,
         imports: BTreeMap::new(),
         ambient: Vec::new(),
+        reexports: Vec::new(),
     })
 }
 

@@ -26,7 +26,8 @@
 //! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
 use mcview_facts::{
-    DecoratorEntry, FileFacts, ImportBinding, LocaleScope, RefSite, SkeletonEntry, SymbolFact,
+    DecoratorEntry, FileFacts, ImportBinding, LocaleScope, Reexport, RefSite, SkeletonEntry,
+    SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -557,6 +558,101 @@ fn ambientales(nodes: &[Node], src: &str) -> Vec<String> {
         }
     }
     vistos.into_iter().collect()
+}
+
+/// T-RUST-19C retorno 1: cada `export … from "spec"` del archivo, en orden
+/// de walk: `export { orig as exp } from "spec"` → (`exp`, `orig`, `spec`);
+/// `export * from "spec"` → (`*`, `*`, `spec`); `export * as ns from
+/// "spec"` → (`ns`, `*`, `spec`). `export { default as Y }` y
+/// `export { default }` viajan con `imported == "default"`, igual que la
+/// fila de imports. Sin `source` no hay reexport (es export local).
+fn reexportaciones(nodes: &[Node], src: &str) -> Vec<Reexport> {
+    let mut out: Vec<Reexport> = Vec::new();
+    for &n in nodes {
+        if n.kind() != "export_statement" {
+            continue;
+        }
+        let Some(fuente) = n.child_by_field_name("source") else {
+            continue;
+        };
+        let Some(spec) = string_value(fuente, src) else {
+            continue;
+        };
+        if spec.is_empty() {
+            continue;
+        }
+        let hijos = children_of(n);
+        // `export * as ns from "…"`: el hijo `namespace_export` trae el `ns`.
+        let mut espacio: Option<String> = None;
+        for h in &hijos {
+            if h.kind() == "namespace_export" {
+                for h2 in children_of(*h) {
+                    if h2.kind() == "identifier" {
+                        let ns = text(h2, src).to_owned();
+                        if !ns.is_empty() {
+                            espacio = Some(ns);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ns) = espacio {
+            out.push(Reexport {
+                exported: ns,
+                imported: "*".to_owned(),
+                spec: spec.clone(),
+            });
+            continue;
+        }
+        // `export { a, b as c } from "…"`: cada specifier aporta
+        // (exportado, original).
+        let mut explicitos: Vec<Reexport> = Vec::new();
+        for h in &hijos {
+            if h.kind() != "export_clause" {
+                continue;
+            }
+            for esp in children_of(*h) {
+                if esp.kind() != "export_specifier" {
+                    continue;
+                }
+                let Some(orig) = esp
+                    .child_by_field_name("name")
+                    .map(|x| text(x, src).to_owned())
+                else {
+                    continue;
+                };
+                if orig.is_empty() {
+                    continue;
+                }
+                let exp = esp
+                    .child_by_field_name("alias")
+                    .map(|a| text(a, src).to_owned())
+                    .unwrap_or_else(|| orig.clone());
+                if exp.is_empty() {
+                    continue;
+                }
+                explicitos.push(Reexport {
+                    exported: exp,
+                    imported: orig,
+                    spec: spec.clone(),
+                });
+            }
+        }
+        if !explicitos.is_empty() {
+            out.extend(explicitos);
+            continue;
+        }
+        // `export * from "…"`: estrella pelada (todos los nombrados, nunca
+        // default).
+        if hijos.iter().any(|h| h.kind() == "*") {
+            out.push(Reexport {
+                exported: "*".to_owned(),
+                imported: "*".to_owned(),
+                spec: spec.clone(),
+            });
+        }
+    }
+    out
 }
 
 /// T-RUST-18M: `import("<literal>")` call? Returns the literal when the call
@@ -1184,6 +1280,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         );
     }
     let ambiente = ambientales(&nodes, src);
+    let reexps = reexportaciones(&nodes, src);
     Some(FileFacts {
         symbols,
         locales,
@@ -1199,6 +1296,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         is_module: modulo,
         imports: importes,
         ambient: ambiente,
+        reexports: reexps,
     })
 }
 
@@ -1221,6 +1319,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut modulo = false;
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
+    let mut reexps: Vec<Reexport> = Vec::new();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
@@ -1233,6 +1332,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             importes.entry(local).or_insert(enlace);
         }
         ambiente.extend(std::mem::take(&mut facts.ambient));
+        reexps.extend(std::mem::take(&mut facts.reexports));
         symbols.extend(facts.symbols.into_iter().map(|mut s| {
             s.line += base;
             s.end += base;
@@ -1269,6 +1369,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         is_module: modulo,
         imports: importes,
         ambient: ambiente.into_iter().collect(),
+        reexports: reexps,
     })
 }
 

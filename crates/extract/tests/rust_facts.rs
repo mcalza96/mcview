@@ -159,6 +159,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         is_module: false,
         imports: BTreeMap::new(),
         ambient: Vec::new(),
+        reexports: Vec::new(),
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -185,6 +186,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         is_module: false,
         imports: BTreeMap::new(),
         ambient: Vec::new(),
+        reexports: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

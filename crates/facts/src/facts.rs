@@ -115,6 +115,20 @@ pub struct ImportBinding {
     pub spec: String,
 }
 
+/// One static re-export (T-RUST-19C retorno 1): lo que este archivo
+/// reexporta de otro — `export { orig as exp } from "spec"` →
+/// (`exp`, `orig`, `spec`); `export * from "spec"` → (`*`, `*`, `spec`);
+/// `export * as ns from "spec"` → (`ns`, `*`, `spec`). `exported == "*"`
+/// es estrella (todos los nombrados, nunca default); `imported == "*"`
+/// con `exported != "*"` es espacio de nombres. El grafo sigue la cadena
+/// hasta la declaración (con alias y default), con tope y sin ciclos.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reexport {
+    pub exported: String,
+    pub imported: String,
+    pub spec: String,
+}
+
 /// `skip_serializing_if` for `is_module`: the oracle goldens predate the
 /// key, so an absent key reads as "not a module", like before.
 fn is_false(v: &bool) -> bool {
@@ -189,6 +203,12 @@ pub struct FileFacts {
     /// Empty on every other row (likewise skipped when empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ambient: Vec<String>,
+    /// Re-exports a otro archivo (T-RUST-19C retorno 1): cada
+    /// `export … from "spec"` del archivo, en orden de walk. Vacío en
+    /// las demás filas; se omite cuando está vacío para que los dorados
+    /// sin la clave lean como antes y el round-trip sea byte-idéntico.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reexports: Vec<Reexport>,
 }
 
 #[cfg(test)]

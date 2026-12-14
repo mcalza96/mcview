@@ -496,6 +496,21 @@ impl Index {
         }
     }
 
+    /// Homonym groups touching `files` (T-RUST-18N): same function
+    /// name in 2+ files, grouped by body shape, divergent ones
+    /// flagged. Computed on demand from facts (no derived cache:
+    /// one walk per `--orient` call); test-excluded files never
+    /// enter and identical trivial 1-statement groups are dropped
+    /// by `homonyms::analyze`.
+    pub fn homonyms_for(
+        &self,
+        files: &BTreeSet<String>,
+    ) -> Vec<mcview_views::homonyms::HomonymGroup> {
+        let entries = derived::homonym_entries(&self.facts, &self.cfg);
+        let groups = mcview_views::homonyms::analyze(&entries);
+        mcview_views::homonyms::homonyms_of_target(&groups, files)
+    }
+
     /// Orientation brief for one target (the `--orient` query, without
     /// twins: the duplicates section stays empty here — ask
     /// [`Index::duplicates`] for the report itself, as the CLI's
@@ -525,7 +540,7 @@ impl Index {
         };
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
-        mcview_views::orient::orient(
+        let mut brief = mcview_views::orient::orient(
             &d.views,
             &self.pcfg,
             &d.rank,
@@ -533,7 +548,10 @@ impl Index {
             dups.as_ref(),
             target,
             mcview_views::orient::DEFAULT_TOP,
-        )
+        )?;
+        let files: BTreeSet<String> = brief.files.iter().cloned().collect();
+        brief.homonyms = self.homonyms_for(&files);
+        Ok(brief)
     }
 
     /// Flow query over an already-resolved brief (`--orient --flow`):

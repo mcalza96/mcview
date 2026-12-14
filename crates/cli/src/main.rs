@@ -418,8 +418,8 @@ fn print_summary(
     }
     if let Some(dup) = dup {
         println!(
-            "\n  REDUNDANCY ({} fingerprints: functions with ≥{} statements + {} nested \
-             blocks with ≥{})",
+            "\n  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
+             {} nested blocks with ≥{})",
             dup.analizadas, min_statements, dup.blocks, min_statements_block
         );
         println!("    Type-1/2 (identical skeleton): {} groups", dup.type12.len());
@@ -480,8 +480,8 @@ fn print_duplicates(
         None => println!("\n  DUPLICATES — {name}"),
     }
     println!(
-        "  REDUNDANCY ({} fingerprints: functions with ≥{} statements + {} nested \
-         blocks with ≥{})",
+        "  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
+         {} nested blocks with ≥{})",
         report.analizadas, min_statements, report.blocks, min_statements_block
     );
     println!("    Type-1/2 (identical skeleton): {} groups", report.type12.len());
@@ -661,6 +661,28 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             );
             for w in &d.where_ {
                 println!("                          {w}");
+            }
+        }
+    }
+    if !r.homonyms.is_empty() {
+        println!("\n  ── HOMONYMS — same name in 2+ files, grouped by body ──");
+        for g in &r.homonyms {
+            let marca = if g.divergent { "DIVERGED " } else { "identical" };
+            println!(
+                "    {marca}  {}  ×{} copies · {} variant{} · {} files",
+                g.name,
+                g.copies(),
+                g.variants.len(),
+                if g.variants.len() == 1 { "" } else { "s" },
+                g.files.len(),
+            );
+            for (i, v) in g.variants.iter().enumerate() {
+                if g.variants.len() > 1 {
+                    println!("      variant {}:", i + 1);
+                }
+                for s in &v.symbols {
+                    println!("        {}", s.loc());
+                }
             }
         }
     }
@@ -2906,22 +2928,108 @@ fn main() {
     }
 
     // `--status`: espejo de la rama homónima de `mcview.py` — lista un
-    // nivel (`--status DEAD_CANDIDATE [--limit N] [--json]`), ordenada por
-    // archivo; quien está probado en runtime sale `ALIVE_PROVEN`.
+    // nivel (`--status DEAD_CANDIDATE [--limit N] [--json]`); quien está
+    // probado en runtime sale `ALIVE_PROVEN`. En `DEAD_CANDIDATE` además
+    // ordenan primero las dos señales de T-RUST-18O (resto de
+    // refactorización, chequeo sin conectar) y salen como campo `señal`
+    // en el JSON. Sin señal el orden relativo no cambia (archivo, id).
     if let Some(status) = &args.status {
-        let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
-            vgraph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+        // Ficha propia (sin pedir prestado el grafo) para poder leer los
+        // hechos del índice después sin pelear con el borrow.
+        struct Ficha {
+            name: String,
+            kind: String,
+            file: String,
+            line: u32,
+            end: u32,
+        }
+        impl Ficha {
+            fn loc(&self) -> String {
+                format!("{}:{}", self.file, self.line)
+            }
+        }
+        let fichas: BTreeMap<String, Ficha> = vgraph
+            .symbols
+            .iter()
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    Ficha {
+                        name: s.name.clone(),
+                        kind: s.kind.clone(),
+                        file: s.file.clone(),
+                        line: s.line,
+                        end: s.end,
+                    },
+                )
+            })
+            .collect();
         let mut chosen: Vec<&String> = census
             .levels
             .get(status)
             .map(|ids| ids.iter().collect())
             .unwrap_or_default();
+        // Señales solo sobre DEAD_CANDIDATE: la candidatura la decide el
+        // grafo y aquí no se toca.
+        let mut senal: BTreeMap<String, mcview_views::signals::Senal> = BTreeMap::new();
+        if status == "DEAD_CANDIDATE" {
+            use mcview_views::signals::Senal;
+            let facts = index.facts().clone();
+            let muertos: BTreeSet<String> = chosen.iter().map(|s| (*s).clone()).collect();
+            let mut esqueletos: BTreeMap<String, String> = BTreeMap::new();
+            for (id, f) in &fichas {
+                if f.kind != "function" {
+                    continue;
+                }
+                if let Some(esq) = facts.get(&f.file).and_then(|ff| {
+                    ff.skeletons
+                        .iter()
+                        .find(|e| e.line == f.line && e.name == f.name)
+                        .and_then(|e| e.skeleton.clone())
+                }) {
+                    esqueletos.insert(id.clone(), esq);
+                }
+            }
+            let min = facts_cfg.min_statements.max(0) as usize;
+            let vivos: BTreeSet<String> = esqueletos
+                .iter()
+                .filter(|(id, _)| !muertos.contains(*id) || proven.contains(*id))
+                .map(|(_, esq)| esq.clone())
+                .collect();
+            for id in mcview_views::signals::resto_ids(&esqueletos, &muertos, &vivos, min) {
+                senal.insert(id, Senal::Resto);
+            }
+            let mut fuentes: BTreeMap<&str, String> = BTreeMap::new();
+            for sid in &muertos {
+                if senal.contains_key(sid.as_str()) {
+                    continue;
+                }
+                let Some(f) = fichas.get(sid.as_str()) else {
+                    continue;
+                };
+                if mcview_views::signals::nombre_chequeo(&f.name) {
+                    senal.insert((*sid).clone(), Senal::Chequeo);
+                    continue;
+                }
+                let src = fuentes.entry(f.file.as_str()).or_insert_with(|| {
+                    std::fs::read_to_string(facts_cfg.root.join(&f.file)).unwrap_or_default()
+                });
+                let ventana = mcview_views::signals::ventana_doc(src, f.line, f.end);
+                if mcview_views::signals::doc_chequeo(&ventana) {
+                    senal.insert((*sid).clone(), Senal::Chequeo);
+                }
+            }
+        }
         chosen.sort_by(|a, b| {
-            let (fa, fb) = (
-                by_id.get(a.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
-                by_id.get(b.as_str()).map(|s| s.file.as_str()).unwrap_or(""),
+            let (ra, rb) = (
+                senal.get(*a).map(|s| s.rango()).unwrap_or(u8::MAX),
+                senal.get(*b).map(|s| s.rango()).unwrap_or(u8::MAX),
             );
-            fa.cmp(fb).then_with(|| a.cmp(b))
+            let (fa, fb) = (
+                fichas.get(*a).map(|s| s.file.as_str()).unwrap_or(""),
+                fichas.get(*b).map(|s| s.file.as_str()).unwrap_or(""),
+            );
+            ra.cmp(&rb).then_with(|| fa.cmp(fb)).then_with(|| a.cmp(b))
         });
         let limit = usize::try_from(args.limit.max(0)).unwrap_or(usize::MAX);
         if args.json {
@@ -2929,7 +3037,7 @@ fn main() {
                 .iter()
                 .take(limit)
                 .filter_map(|sid| {
-                    by_id.get(sid.as_str()).map(|s| {
+                    fichas.get(*sid).map(|s| {
                         serde_json::json!({
                             "name": s.name,
                             "kind": s.kind,
@@ -2939,6 +3047,7 @@ fn main() {
                             } else {
                                 status.as_str()
                             },
+                            "señal": senal.get(*sid).map(|x| x.as_str()),
                         })
                     })
                 })
@@ -2948,9 +3057,18 @@ fn main() {
             println!("{status} — {}", glosa(status));
             println!("  {} symbols\n", chosen.len());
             for sid in chosen.iter().take(limit) {
-                if let Some(s) = by_id.get(sid.as_str()) {
-                    let mark = if proven.contains(*sid) { "  [EXECUTED]" } else { "" };
-                    println!("  {:8} {:34} {}{}", s.kind, s.name, s.loc(), mark);
+                if let Some(s) = fichas.get(*sid) {
+                    let mark = if proven.contains(*sid) {
+                        "  [EXECUTED]"
+                    } else {
+                        ""
+                    };
+                    let tag = match senal.get(*sid) {
+                        Some(mcview_views::signals::Senal::Resto) => "  [resto]",
+                        Some(mcview_views::signals::Senal::Chequeo) => "  [chequeo]",
+                        None => "",
+                    };
+                    println!("  {:8} {:34} {}{}{}", s.kind, s.name, s.loc(), mark, tag);
                 }
             }
         }

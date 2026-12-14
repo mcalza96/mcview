@@ -26,6 +26,7 @@ pub mod figure;
 pub mod flow;
 pub mod graph;
 pub mod heatmap;
+pub mod homonyms;
 pub mod journey;
 pub mod locks;
 pub mod orient;
@@ -35,6 +36,7 @@ pub mod route;
 pub mod seams;
 pub mod services;
 pub mod sequence;
+pub mod signals;
 pub mod tokens;
 pub mod views;
 pub mod walkthrough;
@@ -84,6 +86,10 @@ pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,
     DeletionRisk, FileMass, ModuleMass, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+};
+pub use homonyms::{
+    analyze as homonyms_analyze, homonyms_of_target, HomonymEntry, HomonymGroup, HomonymSymbol,
+    HomonymVariant,
 };
 pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,

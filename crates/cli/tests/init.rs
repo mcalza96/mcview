@@ -353,3 +353,43 @@ fn stray_cargo_without_rs_majority_stays_python() {
         toml(&dir)
     );
 }
+
+#[test]
+fn astro_endpoint_verbs_become_decorator_roots() {
+    // T-RUST-18B: los endpoints de Astro (src/pages/**/*.ts exportando un
+    // verbo HTTP) son raíces de producto por convención. El init declara el
+    // decorador `astro_route` que el extractor ya emite para esos verbos.
+    let dir = fixture("astro");
+    write(&dir, "package.json", "{\"name\": \"x\"}\n");
+    write(
+        &dir,
+        "src/pages/api/battles/index.ts",
+        "import type { APIRoute } from \"astro\";\n\nexport const prerender = false;\n\nexport const POST: APIRoute = () => new Response(\"x\");\n",
+    );
+    write(
+        &dir,
+        "src/pages/api/battles/[id].ts",
+        "import type { APIRoute } from \"astro\";\n\nexport const GET: APIRoute = () => new Response(\"x\");\n",
+    );
+    write(
+        &dir,
+        "src/pages/preview-frame.ts",
+        "export const GET = () => new Response(\"x\");\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("language = \"typescript\""),
+        "language typescript: {text}"
+    );
+    assert!(
+        text.contains("decorators = [\"astro_route\"]"),
+        "declara el decorador astro_route: {text}"
+    );
+    assert!(
+        !out.contains("NOTHING REAL WAS FOUND"),
+        "los endpoints Astro son raíces reales: {out}"
+    );
+}

@@ -704,7 +704,7 @@ pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {
 }
 
 /// `mcp_server._Cache._newest`: el mtime más nuevo entre los archivos
-/// `.py`/`.ts`/`.tsx`/`.toml` del árbol, con los directorios ignorados
+/// `.py`/`.ts`/`.tsx`/`.astro`/`.toml` del árbol, con los directorios ignorados
 /// podados. El `.toml` cuenta: editar la config también invalida.
 pub fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
     use std::time::UNIX_EPOCH;
@@ -730,6 +730,7 @@ pub fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
             if fname.ends_with(".py")
                 || fname.ends_with(".ts")
                 || fname.ends_with(".tsx")
+                || fname.ends_with(".astro")
                 || fname.ends_with(".toml")
             {
                 if let Ok(meta) = entry.metadata() {
@@ -810,6 +811,7 @@ mod tests {
             min_statements: 4,
             min_statements_block: 3,
             jaccard_threshold: 0.80,
+            primitives: Default::default(),
         }
     }
 

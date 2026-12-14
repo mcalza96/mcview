@@ -109,6 +109,180 @@ fn tres_copias_identicas_de_una_linea_no_homoniman() {
     );
 }
 
+fn write_ts18t(dir: &Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("app").join("a.ts"),
+        "export function escapeHtml(s: string): string {\n\
+         \u{20} return s.replace(/&/g, \"&amp;\");\n\
+         }\n\
+         export function isRecord(x: unknown): boolean {\n\
+         \u{20} if (x === null || typeof x !== \"object\") return false;\n\
+         \u{20} return !Array.isArray(x);\n\
+         }\n\
+         export function Panel() {\n\
+         \u{20} const handleSubmit = () => {\n\
+         \u{20}\u{20}\u{20} console.log(\"go\");\n\
+         \u{20} };\n\
+         \u{20} return handleSubmit;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("b.ts"),
+        "export const escapeHtml = (s: string): string => s.replace(/&/g, \"&amp;\");\n\
+         export function isRecord(x: unknown): boolean {\n\
+         \u{20} return typeof x === \"object\" && x !== null;\n\
+         }\n\
+         export function Widget() {\n\
+         \u{20} const handleSubmit = () => {\n\
+         \u{20}\u{20}\u{20} console.log(\"go\");\n\
+         \u{20} };\n\
+         \u{20} return handleSubmit;\n\
+         }\n",
+    )
+    .unwrap();
+    // Regla 1: la copia definida en test se recorta (isRecord queda
+    // con a.ts y b.ts).
+    fs::write(
+        dir.join("app").join("c.test.ts"),
+        "export function isRecord(x: unknown): boolean {\n  return !!x;\n}\n",
+    )
+    .unwrap();
+    // Regla 3: el default-export de page.tsx es convención (Next lo
+    // llama por lugar), aunque los cuerpos difieran.
+    fs::create_dir_all(dir.join("app").join("docs")).unwrap();
+    fs::create_dir_all(dir.join("app").join("blog")).unwrap();
+    fs::write(
+        dir.join("app").join("docs").join("page.tsx"),
+        "export default function Page() {\n  return \"docs\";\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("blog").join("page.tsx"),
+        "export default function Page({ x }: { x: number }) {\n  if (x > 0) return \"yes\";\n  return \"no\";\n}\n",
+    )
+    .unwrap();
+}
+
+fn homonym_names(v: &serde_json::Value) -> Vec<String> {
+    v.get("homonyms")
+        .and_then(|g| g.as_array())
+        .expect("orient --json trae homonyms")
+        .iter()
+        .filter_map(|g| g.get("name").and_then(|n| n.as_str()).map(str::to_owned))
+        .collect()
+}
+
+/// Candados T-RUST-18T de punta a punta con TypeScript real:
+/// `escapeHtml` función vs flecha con el mismo cuerpo no diverge,
+/// `handleSubmit` dentro de componentes no aparece, `isRecord` con
+/// dos cuerpos distintos sigue divergente sin la copia de test.
+#[test]
+fn ts18t_escapehtml_no_diverge_handlesubmit_fuera_isrecord_diverge() {
+    let dir = fixture("homonyms-ts18t");
+    write_ts18t(&dir);
+    let v = orient_json(&dir);
+    let nombres = homonym_names(&v);
+    assert!(
+        !nombres.contains(&"handleSubmit".to_owned()),
+        "handleSubmit anidado fuera, fue: {nombres:?}"
+    );
+    assert!(
+        !nombres.contains(&"Page".to_owned()),
+        "default de page fuera, fue: {nombres:?}"
+    );
+    let grupos = v.get("homonyms").and_then(|g| g.as_array()).unwrap();
+    let escape = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("escapeHtml"));
+    if let Some(g) = escape {
+        assert_eq!(
+            g.get("divergent").and_then(|x| x.as_bool()),
+            Some(false),
+            "escapeHtml no diverge, fue: {g}"
+        );
+        assert_eq!(
+            g.get("variants").and_then(|x| x.as_array()).map(Vec::len),
+            Some(1),
+            "una sola variante, fue: {g}"
+        );
+    }
+    let g = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("isRecord"))
+        .unwrap_or_else(|| panic!("isRecord divergente queda, fue: {nombres:?}"));
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "isRecord diverge, fue: {g}"
+    );
+    assert_eq!(
+        g.get("variants").and_then(|x| x.as_array()).map(Vec::len),
+        Some(2),
+        "dos variantes de cuerpo, fue: {g}"
+    );
+    let copias: usize = g
+        .get("variants")
+        .and_then(|x| x.as_array())
+        .map(|vs| vs.iter().filter_map(|w| w.get("symbols")).filter_map(|s| s.as_array()).map(Vec::len).sum())
+        .unwrap_or(0);
+    assert_eq!(copias, 2, "la copia de test se recorta, fue: {g}");
+}
+
+fn write_py18t(dir: &Path) {
+    write_toml(dir);
+    fs::write(
+        dir.join("app").join("a.py"),
+        "def save(x):\n    y = x + 1\n    return y\n\ndef load(x):\n    y = x + 1\n    return y\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("b.py"),
+        "def save(x):\n    return x\n\ndef load(x):\n    y = x + 1\n    return y\n",
+    )
+    .unwrap();
+}
+
+/// Candado T-RUST-18T regla 5 de punta a punta: `save` divergente
+/// de nivel de módulo se conserva; `load` idéntico (verbo de una
+/// palabra sin variantes) no aparece.
+#[test]
+fn py18t_verbo_divergente_queda_identico_no() {
+    let dir = fixture("homonyms-py18t");
+    write_py18t(&dir);
+    let v = orient_json(&dir);
+    let nombres = homonym_names(&v);
+    assert!(
+        nombres.contains(&"save".to_owned()),
+        "save divergente queda, fue: {nombres:?}"
+    );
+    assert!(
+        !nombres.contains(&"load".to_owned()),
+        "load idéntico fuera, fue: {nombres:?}"
+    );
+    let g = v
+        .get("homonyms")
+        .and_then(|g| g.as_array())
+        .unwrap()
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("save"))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "save diverge, fue: {g}"
+    );
+}
+
 #[test]
 fn claves_existentes_de_orient_siguen_intactas() {
     let dir = fixture("homonyms-keys");

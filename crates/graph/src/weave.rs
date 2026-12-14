@@ -703,49 +703,6 @@ pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {
     out
 }
 
-/// `mcp_server._Cache._newest`: el mtime más nuevo entre los archivos
-/// `.py`/`.ts`/`.tsx`/`.astro`/`.toml` del árbol, con los directorios ignorados
-/// podados. El `.toml` cuenta: editar la config también invalida.
-pub fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
-    use std::time::UNIX_EPOCH;
-    let mut newest = 0.0f64;
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if !ignored.contains(&name) {
-                    stack.push(path);
-                }
-                continue;
-            }
-            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if fname.ends_with(".py")
-                || fname.ends_with(".ts")
-                || fname.ends_with(".tsx")
-                || fname.ends_with(".astro")
-                || fname.ends_with(".toml")
-            {
-                if let Ok(meta) = entry.metadata() {
-                    if let Ok(modified) = meta.modified() {
-                        if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
-                            newest = newest.max(d.as_secs_f64());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    newest
-}
-
 /// La caché del servidor (`mcp_server.CACHE.weave`): un weave por raíz
 /// de workspace, reutilizado mientras el sello no cambie.
 #[derive(Default)]
@@ -760,8 +717,8 @@ impl WeaveCache {
 
     /// Devuelve el weave cacheado para `ws_root` si el sello calza;
     /// si no, corre `build` una vez y lo guarda. El sello lo calcula
-    /// el llamador (p. ej. con [`newest_mtime`] sobre las raíces de
-    /// sus configs), que es donde viven los archivos.
+    /// el llamador sobre las raíces de sus configs, que es donde
+    /// viven los archivos.
     pub fn weave<F: FnOnce() -> Weave>(&mut self, ws_root: &str, stamp: f64, build: F) -> &Weave {
         match self.entries.get(ws_root) {
             Some((hit_stamp, _)) if *hit_stamp == stamp => {}

@@ -318,18 +318,8 @@ pub fn scan_with<D: AsRef<str>, F: AsRef<str>>(
 }
 
 /// Un archivo es generado por ruta conocida (T-RUST-18U), por cabecera
-/// o por la última regla de `.gitattributes` que casa con su ruta.
-pub fn is_generated(root: &Path, rel: &str, attrs: &AttrRules) -> bool {
-    is_generated_with(
-        root,
-        rel,
-        attrs,
-        DEFAULT_GENERATED_DIRS,
-        DEFAULT_GENERATED_FILES,
-    )
-}
-
-/// Como [`is_generated`], con listas explícitas (las de la config).
+/// o por la última regla de `.gitattributes` que casa con su ruta, con
+/// listas explícitas (las de la config).
 pub fn is_generated_with<D: AsRef<str>, F: AsRef<str>>(
     root: &Path,
     rel: &str,

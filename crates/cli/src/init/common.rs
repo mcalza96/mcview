@@ -98,6 +98,11 @@ pub struct Findings {
     /// `--init` solo lo informa: no se escribe en el
     /// toml y el índice los conserva (área `generated`, M-417 opción B).
     pub generated: Vec<String>,
+    /// Costuras de red por defecto (T-RUST-19I, vista latency 2/3, M-468):
+    /// `(patron, clase)` para `[latency] sinks`, derivadas de las
+    /// dependencias del `package.json` (raíz + paquetes del workspace).
+    /// Vacío cuando no hay `package.json` en la raíz: nada de donde derivar.
+    pub latency_sinks: Vec<(String, String)>,
 }
 
 /// Una definición, compartida por el fallback de `render` y el resumen: cada

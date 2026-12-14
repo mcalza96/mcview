@@ -18,7 +18,8 @@
 //! `--modules`/`--inflation`), contratos y weave (`--locks`/`--propose`/
 //! `--route`/`--cross`/`--no-collapse`/`--decisions`, `--sequence` con
 //! `▸`/`--to`/`--html`), atlas (`--atlas`/`--workshop`/`--from`),
-//! servicios (`--services`/`--no-consumer`/`--bridges`/`--reach`) y
+//! servicios (`--services`/`--no-consumer`/`--primitives`/`--bridges`/
+//! `--reach`) y
 //! `--walkthrough`/`--png`. Solo quedan fuera `--init`/`--force`
 //! (T-RUST-07D). T-RUST-14A suma `--check-dead --root` (verificación de
 //! candidatos a muerte en una pasada, puerto del `check_dead.py` de la
@@ -140,6 +141,7 @@ struct Args {
     bridges: bool,
     reach: bool,
     cross: bool,
+    primitives: bool,
     // T-RUST-14A: `--check-dead` (port of the skill's `check_dead.py`).
     check_dead: bool,
     // T-RUST-17A: `--duplicates [TARGET] [--all]` — lista TODOS los
@@ -153,7 +155,7 @@ struct Args {
     check_git: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -271,6 +273,7 @@ fn parse_args() -> Args {
             "--atlas" => a.atlas = true,
             "--services" => a.services = true,
             "--no-consumer" => a.no_consumer = true,
+            "--primitives" => a.primitives = true,
             "--bridges" => a.bridges = true,
             "--reach" => a.reach = true,
             "--cross" => a.cross = true,
@@ -1027,6 +1030,41 @@ fn print_no_consumer(
     );
     println!("  exists to be looked at, a capability whose consumer was never wired, or a");
     println!("  value consumed by ANOTHER repository (see --seams).\n");
+}
+
+/// Espejo de `views/primitives.py:print_rows` (presentación, T-RUST-17B).
+fn print_primitives(
+    name: &str,
+    report: &mcview_views::primitives::PrimitivesReport,
+) {
+    if report.declared.is_empty() {
+        println!("\n  {name}: no hay primitivas declaradas.");
+        println!("  Declara cada primitiva con su implementación canónica y sus");
+        println!("  marcadores crudos para listar sus reimplementaciones.\n");
+        println!("      [primitives.pid_alive]");
+        println!("      canonical = \"relay_core::proceso::viva\"");
+        println!("      raw = [\"nix::sys::signal::kill\", \"Command::new(\\\"kill\\\")\"]\n");
+        return;
+    }
+    println!("\n  DESVÍOS DE PRIMITIVA — {name}");
+    println!("  funciones que usan un marcador crudo fuera del canónico\n");
+    if report.deviations.is_empty() {
+        println!("    none. Ninguna reimplementación fuera del canónico.\n");
+        return;
+    }
+    let mut actual: Option<&str> = None;
+    for d in &report.deviations {
+        if actual != Some(d.primitive.as_str()) {
+            actual = Some(d.primitive.as_str());
+            println!("    {}  (canónico: {})", d.primitive, d.canonical);
+        }
+        println!("      {:28} {}  [{}]", d.loc(), d.name, d.marker);
+    }
+    println!(
+        "\n  {} desvío(s). NO es orden de borrar: unifica donde convenga,",
+        report.deviations.len()
+    );
+    println!("  el canónico listado arriba es el destino.\n");
 }
 
 /// Espejo de `views/services.py:print_rows`.
@@ -1806,6 +1844,16 @@ fn main() {
             return;
         }
         print_no_consumer(&pcfg.name, &h, declarado);
+        return;
+    }
+
+    if args.primitives {
+        let report = index.primitives();
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            return;
+        }
+        print_primitives(&pcfg.name, &report);
         return;
     }
 

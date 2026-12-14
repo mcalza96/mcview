@@ -63,6 +63,94 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
     }
 }
 
+/// Declared primitives for the views, from the facts config
+/// (`[primitives.<nombre>]`). Only wiring: the match rules live in
+/// `views::primitives`, not here.
+pub(crate) fn primitive_decls(
+    cfg: &FactsConfig,
+) -> BTreeMap<String, mcview_views::primitives::PrimitiveDecl> {
+    cfg.primitives
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                mcview_views::primitives::PrimitiveDecl {
+                    canonical: v.canonical.clone(),
+                    raw: v.raw.clone(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Per-function match inputs for `views::primitives::analyze` over the
+/// indexed facts: one entry per function symbol, its called paths
+/// (resolved; a pathless site travels as its bare name) and its string
+/// literals. A site belongs to the innermost enclosing function range.
+pub(crate) fn primitive_entries(
+    facts: &BTreeMap<String, FileFacts>,
+) -> Vec<mcview_views::primitives::PrimitiveEntry> {
+    use mcview_views::primitives::PrimitiveEntry;
+    let mut out = Vec::new();
+    for (rel, ff) in facts {
+        for sym in &ff.symbols {
+            if sym.kind != "function" {
+                continue;
+            }
+            let mut calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .filter(|s| {
+                    // Innermost wins over an enclosing function with the
+                    // same range containment (nested `fn`).
+                    !ff.symbols.iter().any(|o| {
+                        o.kind == "function"
+                            && (o.line, &o.name) != (sym.line, &sym.name)
+                            && o.line <= s.line
+                            && s.line <= o.end
+                            && (o.end - o.line) < (sym.end - sym.line)
+                    })
+                })
+                .map(|s| {
+                    if s.path.is_empty() {
+                        s.name.clone()
+                    } else {
+                        s.path.clone()
+                    }
+                })
+                .collect();
+            calls.sort();
+            calls.dedup();
+            let mut literals: Vec<String> = ff
+                .strings
+                .iter()
+                .filter(|l| l.line == sym.line && l.name == sym.name)
+                .map(|l| l.value.clone())
+                .collect();
+            literals.sort();
+            literals.dedup();
+            let qualified = if sym.module.is_empty() {
+                sym.name.clone()
+            } else {
+                format!("{}::{}", sym.module, sym.name)
+            };
+            out.push(PrimitiveEntry {
+                file: rel.clone(),
+                line: sym.line,
+                name: sym.name.clone(),
+                qualified,
+                calls,
+                literals,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name))
+    });
+    out
+}
+
 /// El grafo resuelto (`mcview-graph`, espejo de `core.Project`) al grafo
 /// exportado que consumen las vistas (`views::graph`, espejo del JSON del
 /// oráculo). Conversión ordenada (BTreeMap/vectores ordenados): el mismo

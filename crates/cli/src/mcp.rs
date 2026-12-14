@@ -36,6 +36,7 @@ const CAVEAT_REACH: &str = "A SET, not an order: this is every edge the flow CAN
 const CAVEAT_LOCKS: &str = "The verdict is exact —proven by removal, not sampled— but it only sees REACHING the sink without crossing the guard. It does NOT see 'crossed the guard and forgot the tenant filter': that is an argument, not an edge.";
 const CAVEAT_SEAMS: &str = "Seams are declared, not inferred: if the literal does not match there is no bridge. A dynamically built literal is invisible. And a route match by suffix is a candidate to verify, not a proven edge.";
 const CAVEAT_TWINS: &str = "Same shape is not the same responsibility. Two functions with one skeleton can be real duplication or two deliberately symmetric faces of an API — the tool proposes, the reader decides. Ask what would happen if ONE copy diverged.";
+const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, not a deletion order: sharing a raw marker (a call path, a call with its literal) means it reimplements the primitive, not that it is wrong. Without [primitives] in the .toml the answer is empty — nothing is declared.";
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
@@ -1028,6 +1029,24 @@ fn locks_resolve(server: &mut Project, target: &str) -> Result<BTreeSet<String>,
 
 const LOCK_KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
 
+/// Desvíos de primitiva (T-RUST-17B): las reimplementaciones de cada
+/// primitiva declarada en `[primitives]`. Sin declaración, el mismo
+/// reporte vacío que el CLI presenta como mensaje.
+fn tool_primitives(server: &mut Project) -> Result<Value, CallErr> {
+    let report = server.index.primitives();
+    Ok(obj(vec![
+        (
+            "declared",
+            serde_json::to_value(&report.declared).unwrap_or_default(),
+        ),
+        (
+            "deviations",
+            serde_json::to_value(&report.deviations).unwrap_or_default(),
+        ),
+        ("caveat", Value::String(CAVEAT_PRIMITIVES.to_owned())),
+    ]))
+}
+
 fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let from_v = args.get("from").cloned();
     let to_v = args.get("to").cloned();
@@ -1464,6 +1483,7 @@ fn call_inner(
         "mcview_blueprint" => tool_blueprint(project),
         "mcview_seams" => tool_seams(project, args),
         "mcview_locks" => tool_locks(project, args),
+        "mcview_primitives" => tool_primitives(project),
         "mcview_route" => tool_route(project, args, &cfg_path),
         "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_exists" | "mcview_diff" => Ok(stub(name)),

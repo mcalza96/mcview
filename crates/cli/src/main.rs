@@ -415,8 +415,8 @@ fn print_summary(
     }
     if let Some(dup) = dup {
         println!(
-            "\n  REDUNDANCY ({} fingerprints: functions with ≥{} statements + {} nested \
-             blocks with ≥{})",
+            "\n  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
+             {} nested blocks with ≥{})",
             dup.analizadas, min_statements, dup.blocks, min_statements_block
         );
         println!("    Type-1/2 (identical skeleton): {} groups", dup.type12.len());
@@ -477,8 +477,8 @@ fn print_duplicates(
         None => println!("\n  DUPLICATES — {name}"),
     }
     println!(
-        "  REDUNDANCY ({} fingerprints: functions with ≥{} statements + {} nested \
-         blocks with ≥{})",
+        "  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
+         {} nested blocks with ≥{})",
         report.analizadas, min_statements, report.blocks, min_statements_block
     );
     println!("    Type-1/2 (identical skeleton): {} groups", report.type12.len());

@@ -177,8 +177,11 @@ fn summary_counts_identical_twins_and_no_duplicates_nulls() {
     assert_eq!(v["duplicates"]["type3_pares"], 0, "sin pares type3: {out}");
     let (code, out, _err) = run(&dir, &[]);
     assert_eq!(code, 0);
+    // T-RUST-18D: la cola incluye las chicas (main/helper de 1 stmt
+    // encolan aunque no agrupan), por eso 4 y no 2; el grupo real sigue
+    // siendo 1 y los pares near 0.
     assert!(
-        out.contains("REDUNDANCY (2 fingerprints: functions with ≥4 statements"),
+        out.contains("REDUNDANCY (4 fingerprints: functions (≥4 statements, or identical in ≥3 files)"),
         "encabezado REDUNDANCY con el mínimo del config, fue: {out}"
     );
     assert!(out.contains("Type-1/2 (identical skeleton): 1 groups"), "fue: {out}");

@@ -7,7 +7,7 @@
 
 use mcview_views::duplicates::{
     analyze, statement_count, DuplicatesReport, SkeletonBlock, SkeletonEntry,
-    MIN_STATEMENTS_BLOCK, MIN_STATEMENTS_FN,
+    MIN_STATEMENTS_BLOCK,
 };
 use mcview_views::orient::{
     duplicates_of_target, DupSymbol as OrientDupSymbol, DupType12, DupType3, Duplicates,
@@ -82,17 +82,15 @@ fn corpus_crudo() -> Vec<SkeletonEntry> {
     ]
 }
 
-/// The CLI way (`index::derived::duplicate_entries`): entries already
-/// pre-filtered by the same 4/3 rule upstream.
+/// The CLI way (`index::derived::duplicate_entries`): function skeletons
+/// travel whole — the floor-or-bypass decision is `analyze`'s (T-RUST-18D)
+/// — while blocks keep their upstream floor, like `analyze` itself.
 fn corpus_como_cli(entries: &[SkeletonEntry]) -> Vec<SkeletonEntry> {
     entries
         .iter()
         .map(|e| {
             let mut e = e.clone();
-            if e.skeleton
-                .as_deref()
-                .is_none_or(|s| statement_count(s) < MIN_STATEMENTS_FN)
-            {
+            if e.skeleton.as_deref().is_none_or(|s| s.is_empty()) {
                 e.skeleton = None;
             }
             e.blocks
@@ -200,9 +198,50 @@ fn a_orient(r: &DuplicatesReport) -> Duplicates {
     }
 }
 
+/// T-RUST-18D (M-381): the same small function copied in 3+ distinct
+/// files is reported no matter its size; the same shape with different
+/// names, the same copy in fewer files, and three copies in one file
+/// stay hidden by the 16D floor — and small copies never seed near
+/// pairs.
 #[test]
-fn tope_dentro_primero_cuatro_y_cuatro() {
-    let files: BTreeSet<String> = ["in.rs".to_owned()].into_iter().collect();
+fn copia_identica_en_tres_archivos_sale_sin_importar_tamano() {
+    // M-381: 3+ archivos distintos reportan sin importar el tamaño.
+    // La copia es el MISMO nombre: otra forma igual con otro nombre
+    // no es una copia (la medición sobre agent-relay mostró que la
+    // forma sola reinfla los getters de 1 statement que el 16D esconde).
+    let chica = "Assign|Return"; // 2 statements, under the fn>=4 floor
+    let entries = vec![
+        entry("wsl", "a.rs", chica, vec![]),
+        entry("wsl", "b.rs", chica, vec![]),
+        entry("wsl", "c.rs", chica, vec![]),
+        // Same shape, other names, 3 files: not copies → hidden.
+        entry("uno_a", "g.rs", chica, vec![]),
+        entry("uno_b", "h.rs", chica, vec![]),
+        entry("uno_c", "i.rs", chica, vec![]),
+        // Same name twice: small AND in 2 files only → hidden.
+        entry("par", "d.rs", "Call|Store", vec![]),
+        entry("par", "e.rs", "Call|Store", vec![]),
+        // Three copies in ONE file: same file is not three files → hidden.
+        entry("misma", "f.rs", "Load|Store", vec![]),
+        entry("misma", "f.rs", "Load|Store", vec![]),
+        entry("misma", "f.rs", "Load|Store", vec![]),
+    ];
+    let report = analyze(&entries, 0.80, true);
+    let grupos: Vec<Vec<&str>> = report.type12.iter().map(nombres).collect();
+    assert_eq!(grupos.len(), 1, "solo el trío del mismo nombre: {grupos:?}");
+    assert!(
+        grupos[0].iter().all(|n| *n == "wsl") && grupos[0].len() == 3,
+        "el trío chico sale entero: {grupos:?}"
+    );
+    assert!(
+        report.type3.is_empty(),
+        "las copias chicas no siembran pares near: {:?}",
+        report.type3
+    );
+}
+
+#[test]
+fn tope_dentro_primero_cuatro_y_cuatro() {    let files: BTreeSet<String> = ["in.rs".to_owned()].into_iter().collect();
     let sim = |name: &str, file: &str, line: u32| OrientDupSymbol {
         name: name.to_owned(),
         file: file.to_owned(),

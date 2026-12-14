@@ -286,8 +286,9 @@ fn fingerprinted(skeleton: Option<String>, min: usize, python_row: bool) -> Opti
 
 /// Build the `duplicates::SkeletonEntry` list from per-file facts — the
 /// facts-world twin of `views/duplicates.py:analyze`'s input walk
-/// (`project.symbols` filtered by kind + `excluded_from_duplicates`,
-/// skeleton/blocks under the minimum-statements rule), over the wiring
+/// (`project.symbols` filtered by kind + `excluded_from_duplicates`;
+/// blocks under the minimum-statements rule; function skeletons travel
+/// whole — the floor-or-bypass decision is `analyze`'s, T-RUST-18D), over the wiring
 /// the T-RUST-07B CLI had inline (`duplicates_report`): entries in
 /// `os.walk` order (`order`, from `collect::walk_order`) because
 /// `analyze`'s stable sorts break ties by first appearance — file-sorted
@@ -339,7 +340,17 @@ pub(crate) fn duplicate_entries(
                 file: rel.clone(),
                 line: sym.line,
                 kind: sym.kind.clone(),
-                skeleton: fingerprinted(raw, min_fn, python_row),
+                // T-RUST-18D: the floor-or-bypass decision lives in
+                // `analyze` (the one chokepoint CLI and MCP share), so
+                // small functions travel with their skeleton instead of
+                // being nulled here — the same function copied in 3+
+                // files still reports. Blocks keep their floor here
+                // (no bypass).
+                skeleton: match raw {
+                    Some(s) if !s.is_empty() => Some(s),
+                    _ if min_fn == 0 && python_row => Some("Module([])".to_owned()),
+                    _ => None,
+                },
                 blocks,
             });
         }

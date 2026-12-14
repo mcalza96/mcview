@@ -363,6 +363,73 @@ fn modulos_importados(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
     mapa
 }
 
+/// T-RUST-19B: `local` → (`importado`, `especificador`) para los imports
+/// estáticos con especificador NO relativo (`@/…`, `react`, …). Solo esa
+/// forma se anota: los relativos (`./`, `../`) siguen como hoy — el dorado
+/// de paridad TS solo cubre relativos y la verdad etiquetada no se toca.
+/// Cada entrada es derivable del propio archivo (el especificador crudo);
+/// la resolución contra `paths`/`baseUrl` vive en el grafo, que sí ve la
+/// config y los demás archivos.
+fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
+    let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "import_statement" {
+            continue;
+        }
+        let Some(spec) = n
+            .child_by_field_name("source")
+            .and_then(|s| string_value(s, src))
+        else {
+            continue;
+        };
+        if spec.starts_with("./") || spec.starts_with("../") || spec.is_empty() {
+            continue;
+        }
+        let Some(clause) = n.child_by_field_name("clause").or_else(|| {
+            children_of(n)
+                .into_iter()
+                .find(|c| c.kind() == "import_clause")
+        }) else {
+            continue;
+        };
+        for h in children_of(clause) {
+            match h.kind() {
+                // `import D from …`: el default viaja como `default`, igual
+                // que en la fila de `import()` dinámico (18M).
+                "identifier" => {
+                    mapa.entry(text(h, src).to_owned())
+                        .or_insert((String::from("default"), spec.clone()));
+                }
+                "named_imports" => {
+                    for esp in children_of(h) {
+                        if esp.kind() != "import_specifier" {
+                            continue;
+                        }
+                        let (Some(orig), local) = (
+                            esp.child_by_field_name("name"),
+                            esp.child_by_field_name("alias"),
+                        ) else {
+                            continue;
+                        };
+                        let importado = text(orig, src).to_owned();
+                        let local = local
+                            .map(|a| text(a, src).to_owned())
+                            .unwrap_or_else(|| importado.clone());
+                        if local.is_empty() || importado.is_empty() {
+                            continue;
+                        }
+                        mapa.entry(local).or_insert((importado, spec.clone()));
+                    }
+                }
+                // `namespace_import` (`* as m`): objeto módulo, no un valor;
+                // sus usos son `m.x` (atributo) y siguen como hoy.
+                _ => {}
+            }
+        }
+    }
+    mapa
+}
+
 /// T-RUST-18M: `import("<literal>")` call? Returns the literal when the call
 /// has exactly one argument and it is a plain relative string literal.
 /// Anything else — an identifier, a template, concatenation, a bare or
@@ -766,6 +833,17 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // then do same-file text literals count as uses of that module's
     // exports; without dynamic indexing no text revives anything.
     let importados = modulos_importados(&nodes, src);
+    // T-RUST-19B: imports estáticos no relativos (`@/…`, `react`): el
+    // especificador crudo viaja en `path` (lo resuelve el grafo contra el
+    // tsconfig) y el renombre/default en `alias` (el nombre importado, no
+    // el local, es el que se busca en el archivo destino).
+    let estaticos = importes_estaticos(&nodes, src);
+    let mut alias: BTreeMap<String, String> = BTreeMap::new();
+    for (local, (importado, _)) in &estaticos {
+        if local != importado {
+            alias.insert(local.clone(), importado.clone());
+        }
+    }
     let mut idx_dinamicos: BTreeSet<String> = BTreeSet::new();
     for &n in &nodes {
         if n.kind() != "subscript_expression" {
@@ -793,6 +871,25 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             path: String::new(),
         });
     };
+    // T-RUST-19B: como `add`, pero el sitio de un nombre importado por un
+    // estático no relativo lleva el especificador en `path` (el grafo lo
+    // resuelve contra el tsconfig). Vale también para el enlace
+    // (`import {f}` declara la dependencia de ese archivo); los usos de
+    // atributo (`m.x`) no se anotan: nombran al receptor, no al import.
+    let add_estatico = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
+        let nombre = text(node, src).to_owned();
+        let path = estaticos
+            .get(&nombre)
+            .map(|(_, spec)| spec.clone())
+            .unwrap_or_default();
+        sites.push(RefSite {
+            line: (node.start_position().row + 1) as u32,
+            name: nombre,
+            fuerza,
+            lexico,
+            path,
+        });
+    };
     for &n in &nodes {
         match n.kind() {
             "identifier" => {
@@ -800,10 +897,18 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !own_declaration {
-                    add(n, 1.0, true, &mut ref_sites);
+                    add_estatico(n, 1.0, true, &mut ref_sites);
                 }
             }
-            "type_identifier" | "nested_type_identifier" => {
+            "type_identifier" => {
+                let in_declaration = n
+                    .parent()
+                    .is_some_and(|p| declares_kind(p.kind()).is_some());
+                if !in_declaration {
+                    add_estatico(n, 1.0, true, &mut ref_sites);
+                }
+            }
+            "nested_type_identifier" => {
                 let in_declaration = n
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
@@ -864,10 +969,10 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     }
                 }
             }
-            "shorthand_property_identifier" => add(n, 1.0, true, &mut ref_sites),
+            "shorthand_property_identifier" => add_estatico(n, 1.0, true, &mut ref_sites),
             "jsx_opening_element" | "jsx_self_closing_element" => {
                 if let Some(nm) = n.child_by_field_name("name") {
-                    add(nm, 1.0, true, &mut ref_sites);
+                    add_estatico(nm, 1.0, true, &mut ref_sites);
                 }
             }
             // T-RUST-18M: `import("<relativa>")` counts as a use of the module
@@ -939,7 +1044,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     Some(FileFacts {
         symbols,
         locales,
-        alias: BTreeMap::new(),
+        alias,
         branches: Vec::new(),
         ref_sites,
         decorators,

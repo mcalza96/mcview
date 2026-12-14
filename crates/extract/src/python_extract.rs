@@ -443,6 +443,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             .collect(),
         skeletons,
         blocks,
+        strings: Vec::new(),
     }
 }
 

@@ -940,9 +940,9 @@ fn refer_rust(
     // el impl en el crate que depende de él) pueden quedarse con el sitio.
     // Sin destino único la evidencia es débil, nunca firme; un método que
     // nadie despacha no recibe sitio y sigue como estaba.
-    let (chosen, weak_only): (Vec<String>, bool) =
+    let (chosen, weak_only, extra): (Vec<String>, bool, Vec<String>) =
         if despacho_calificado(path, name) && qhits.is_empty() {
-            (targets.clone(), targets.len() > 1)
+            (targets.clone(), targets.len() > 1, Vec::new())
         } else {
             let pool: &Vec<String> = if qhits.is_empty() { &targets } else { &qhits };
             let allowed: Vec<String> = pool
@@ -959,17 +959,35 @@ fn refer_rust(
                 .cloned()
                 .collect();
             if !same.is_empty() {
-                (same, false)
+                // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
+                // única que llega con `lexico=false`) nunca invoca a una
+                // función libre: el homónimo del mismo archivo no puede
+                // quedarse con el sitio. Mantiene su arista firme (lo que
+                // ya estaba vivo no se mueve) y suma el resto permitido
+                // como evidencia débil, igual que el caso ambiguo de abajo.
+                let extra = if !lexico {
+                    allowed
+                        .iter()
+                        .filter(|t| !same.contains(t))
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (same, false, extra)
             } else if qhits.len() == 1 {
-                (qhits.clone(), false)
+                (qhits.clone(), false, Vec::new())
             } else if uses.contains(&key) || has_glob {
-                (allowed, false)
+                (allowed, false, Vec::new())
             } else {
-                (allowed, true)
+                (allowed, true, Vec::new())
             }
         };
     let unambiguous = chosen.len() == 1 && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
+    // Cuota del canal débil para el resto permitido (T-RUST-18F (a)):
+    // el mismo reparto por candidato que el caso ambiguo.
+    let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;
     match &source {
         Some(src) => {
             g.edges
@@ -978,6 +996,17 @@ fn refer_rust(
                 .extend(chosen.iter().cloned());
             for t in &chosen {
                 *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
+            }
+            // T-RUST-18F (a): el resto permitido entra débil (alcanza
+            // para vivir, nunca firme ni orden de llamada).
+            if !extra.is_empty() {
+                g.edges
+                    .entry(src.clone())
+                    .or_default()
+                    .extend(extra.iter().cloned());
+                for t in &extra {
+                    *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota_extra;
+                }
             }
             let metodo_nativo = !lexico && is_builtin_method(name);
             if unambiguous && !metodo_nativo {
@@ -998,6 +1027,17 @@ fn refer_rust(
                 .extend(chosen.iter().cloned());
             for t in &chosen {
                 *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
+            }
+            // T-RUST-18F (a): igual que arriba, sin contraparte firme
+            // (lo extra siempre es ambiguo por construcción).
+            if !extra.is_empty() {
+                g.module_refs
+                    .entry(rel.to_string())
+                    .or_default()
+                    .extend(extra.iter().cloned());
+                for t in &extra {
+                    *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota_extra;
+                }
             }
             if unambiguous {
                 g.strong_module_refs
@@ -1269,6 +1309,7 @@ mod tests {
             min_statements: 4,
             min_statements_block: 3,
             jaccard_threshold: 0.80,
+            primitives: Default::default(),
         }
     }
 

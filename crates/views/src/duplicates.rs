@@ -14,13 +14,19 @@
 //!   threshold `t`, pairs sharing fewer than 3 grams discarded, ranked by
 //!   duplicated volume (`jaccard * tokens`).
 //! - Minimum statements (M-360, single rule): `analyze` itself queues
-//!   only functions with ≥ [`MIN_STATEMENTS_FN`] statements and blocks
+//!   functions with ≥ [`MIN_STATEMENTS_FN`] statements and blocks
 //!   with ≥ [`MIN_STATEMENTS_BLOCK`]. This is the same rule the CLI
 //!   prefilter applies (`duplicate_entries`, cfg defaults 4/3), now
 //!   enforced at the one chokepoint every caller shares — the MCP path
 //!   fed raw skeletons and produced trivial 1-statement groups. A
 //!   higher cfg minimum still filters upstream; a lower one is floored
 //!   here: 4/3 is the rule, not a default.
+//! - Copies bypass (T-RUST-18D, M-381): the same function name with an
+//!   identical skeleton in ≥ [`MIN_DISTINCT_FILES_BYPASS`] distinct files
+//!   is reported no matter its size, so small functions copied across
+//!   files survive the floor above. Same-shape functions with different
+//!   names stay hidden (they are not copies); near pairs (Type-3) keep
+//!   the floor.
 //!
 //! Parity notes (what makes this comparable with the oracle):
 //! - The fingerprint is the full 16-byte BLAKE2b hex of the skeleton
@@ -48,11 +54,27 @@ pub const N_GRAMA: usize = 5;
 /// Minimum statements for a function skeleton to enter the queue
 /// (M-360): the CLI's rule (`min_statements` default), enforced here so
 /// CLI and MCP see the same groups.
+///
+/// T-RUST-18D (M-381): an identical copy in [`MIN_DISTINCT_FILES_BYPASS`]
+/// or more distinct files is reported regardless of size — small
+/// functions that would otherwise be hidden by this floor still form a
+/// group when the SAME function name spans enough files. The name rule
+/// is what the measurement picked: shape alone in 3+ files re-lists the
+/// trivial getters the 16D floor hides (M-359) and inflates the MCP back;
+/// a copy is the same function copied, not two names sharing a shape.
+/// Near pairs (Type-3) keep the floor: only identical copies bypass.
 pub const MIN_STATEMENTS_FN: usize = 4;
 
 /// Minimum statements for a nested block to enter the queue (M-360):
 /// the CLI's `min_statements_block` default, same single rule.
 pub const MIN_STATEMENTS_BLOCK: usize = 3;
+
+/// Distinct files that let an identical copy bypass the
+/// minimum-statements floor (T-RUST-18D, M-381): the same function name
+/// with the same skeleton in 3 or more different files is reported no
+/// matter how small. Below this, small copies stay hidden by the 16D
+/// floor — as do same-shape functions with different names.
+pub const MIN_DISTINCT_FILES_BYPASS: usize = 3;
 
 /// One exported candidate (`kind == "function"` upstream) with its
 /// skeleton and nested blocks. `skeleton: None` mirrors the oracle's
@@ -100,20 +122,28 @@ impl DupSymbol {
 
 /// One Type-1/2 group: identical skeleton fingerprint. `fingerprint` is
 /// the oracle's `h[:8]` (first 8 hex chars of the 16-byte digest).
+/// `espejo` (T-RUST-18P) marca pares intencionales —mismo archivo o tipo
+/// con nombres opuestos o versiones sync/async— que van al final del
+/// reporte sin esconderse.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Type12Group {
     pub fingerprint: String,
     pub symbols: Vec<DupSymbol>,
+    #[serde(default)]
+    pub espejo: bool,
 }
 
 /// One Type-3 pair. `a` is the earlier representative (prefix owner),
-/// `b` the later one being probed — as in the oracle.
+/// `b` the later one being probed — as in the oracle. `espejo` igual
+/// que en [`Type12Group`]: el par va al final, no se descarta.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Type3Pair {
     pub jaccard: f64,
     pub a: DupSymbol,
     pub b: DupSymbol,
     pub tokens: usize,
+    #[serde(default)]
+    pub espejo: bool,
 }
 
 /// The result of `analyze`, with the oracle's dict keys.
@@ -191,28 +221,199 @@ pub fn statement_count(skeleton: &str) -> usize {
     commas + 1
 }
 
+// ---------------------------------------------------------------------------
+// Pares espejo (T-RUST-18P): atenuar, no esconder. Un grupo o par es espejo
+// cuando sus copias viven en el mismo archivo o tipo y sus nombres son
+// opuestos (next/previous, get/set, ...) o versiones sync/async
+// (`fetch`/`fetch_async`, `foo`/`afoo`). Se marcan (`espejo: true`) y van
+// al final del reporte; conteos y lugares no cambian.
+
+/// Pares de fichas opuestas (minusculas). `prev` vale como `previous`
+/// abreviado frente a `next`; `prev` frente a `previous` no es espejo
+/// (sinonimos, no opuestos) y por eso no aparece.
+const PARES_OPUESTOS: &[(&str, &str)] = &[
+    ("next", "previous"),
+    ("next", "prev"),
+    ("get", "set"),
+    ("open", "close"),
+    ("push", "pop"),
+    ("up", "down"),
+    ("first", "last"),
+    ("min", "max"),
+    ("start", "end"),
+];
+
+/// Canon de una ficha: los opuestos colapsan al primer lado del par.
+fn canon_opuesto(ficha: &str) -> &str {
+    for (a, b) in PARES_OPUESTOS {
+        if ficha == *a || ficha == *b {
+            return *a;
+        }
+    }
+    ficha
+}
+
+/// `(resto, tenia_afijo)`: quita un afijo sync/async al nombre ya en
+/// minusculas. Sufijos `_async`/`_sync` (o camel `async`/`sync`),
+/// prefijos `async_`/`sync_` (o camel) y `a` + minuscula (`afoo`).
+fn sin_afijo_sync(minusculas: &str) -> (String, bool) {
+    for suf in ["_async", "_sync"] {
+        if let Some(resto) = minusculas.strip_suffix(suf) {
+            if !resto.is_empty() {
+                return (resto.to_owned(), true);
+            }
+        }
+    }
+    for suf in ["async", "sync"] {
+        if let Some(resto) = minusculas.strip_suffix(suf) {
+            if !resto.is_empty() {
+                return (resto.to_owned(), true);
+            }
+        }
+        if let Some(resto) = minusculas.strip_prefix(suf) {
+            if !resto.is_empty() {
+                return (resto.to_owned(), true);
+            }
+        }
+    }
+    if let Some(resto) = minusculas.strip_prefix('a') {
+        if resto.len() >= 2 && resto.starts_with(|c: char| c.is_ascii_lowercase()) {
+            return (resto.to_owned(), true);
+        }
+    }
+    (minusculas.to_owned(), false)
+}
+
+/// Parte un nombre en fichas por `_`, `-`, espacios y bordes camelCase,
+/// en minusculas (`nextPage` → `["next", "page"]`).
+fn fichas(nombre: &str) -> Vec<String> {
+    let mut toks = Vec::new();
+    let mut actual = String::new();
+    let mut previa_minuscula = false;
+    for c in nombre.chars() {
+        if c == '_' || c == '-' || c == ' ' {
+            if !actual.is_empty() {
+                toks.push(std::mem::take(&mut actual));
+            }
+            previa_minuscula = false;
+        } else if c.is_uppercase() && previa_minuscula {
+            if !actual.is_empty() {
+                toks.push(std::mem::take(&mut actual));
+            }
+            actual.extend(c.to_lowercase());
+            previa_minuscula = false;
+        } else {
+            previa_minuscula = c.is_lowercase();
+            actual.extend(c.to_lowercase());
+        }
+    }
+    if !actual.is_empty() {
+        toks.push(actual);
+    }
+    toks
+}
+
+/// `(base, padre)`: sin la etiqueta `/bloque`; el padre es lo previo al
+/// ultimo `::` o `.` (el tipo o modulo), vacio cuando no hay.
+fn base_y_padre(nombre: &str) -> (&str, &str) {
+    let sin_bloque = nombre.split('/').next().unwrap_or(nombre);
+    if let Some(i) = sin_bloque.rfind("::") {
+        (&sin_bloque[i + 2..], &sin_bloque[..i])
+    } else if let Some(i) = sin_bloque.rfind('.') {
+        (&sin_bloque[i + 1..], &sin_bloque[..i])
+    } else {
+        (sin_bloque, "")
+    }
+}
+
+/// Nucleo comparable de un simbolo: fichas de la base sin afijo sync/async
+/// y con opuestos canonizados. Vacio cuando no hay nada que comparar.
+fn nucleo(sim: &DupSymbol) -> Vec<String> {
+    let (base, _) = base_y_padre(&sim.name);
+    let (sin, _) = sin_afijo_sync(&base.to_lowercase());
+    fichas(&sin)
+        .iter()
+        .map(|f| canon_opuesto(f).to_owned())
+        .collect()
+}
+
+/// Dos copias forman par espejo: mismo archivo o mismo tipo con nombre,
+/// bases distintas y nucleos iguales.
+pub fn es_espejo(a: &DupSymbol, b: &DupSymbol) -> bool {
+    let (base_a, padre_a) = base_y_padre(&a.name);
+    let (base_b, padre_b) = base_y_padre(&b.name);
+    if base_a.to_lowercase() == base_b.to_lowercase() {
+        return false;
+    }
+    if a.file != b.file && (padre_a.is_empty() || padre_a != padre_b) {
+        return false;
+    }
+    let (na, nb) = (nucleo(a), nucleo(b));
+    !na.is_empty() && na == nb
+}
+
+/// Un grupo es espejo cuando todos los nucleos coinciden, hay mas de un
+/// nombre distinto y comparten archivo o tipo. Para dos simbolos equivale
+/// a [`es_espejo`].
+pub fn grupo_es_espejo(symbols: &[DupSymbol]) -> bool {
+    if symbols.len() < 2 {
+        return false;
+    }
+    let nucleos: Vec<Vec<String>> = symbols.iter().map(nucleo).collect();
+    if nucleos.iter().any(|n| n.is_empty()) || nucleos.windows(2).any(|w| w[0] != w[1]) {
+        return false;
+    }
+    // Nombres distintos por BASE (`main/if` vs `main/else` son el mismo
+    // nombre: bloques de una funcion, no un par opuesto).
+    let mut bases: Vec<String> = symbols
+        .iter()
+        .map(|s| base_y_padre(&s.name).0.to_lowercase())
+        .collect();
+    bases.sort();
+    bases.dedup();
+    if bases.len() < 2 {
+        return false;
+    }
+    if symbols.iter().all(|s| s.file == symbols[0].file) {
+        return true;
+    }
+    let (_, padre0) = base_y_padre(&symbols[0].name);
+    !padre0.is_empty() && symbols.iter().all(|s| base_y_padre(&s.name).1 == padre0)
+}
+
 /// `analyze(project, with_blocks)` over the exported entries, with the
 /// Jaccard threshold explicit (the oracle reads `cfg.jaccard_threshold`).
 /// Entries are consumed in export order, which is the order the oracle
 /// iterates `project.symbols`. The minimum-statements rule (M-360) is
 /// applied here — see the module note — so pre-filtered (CLI) and raw
-/// (MCP) entries yield the same report.
+/// (MCP) entries yield the same report. The T-RUST-18D bypass lives here
+/// too: small functions still queue, and the same function name in
+/// [`MIN_DISTINCT_FILES_BYPASS`] distinct files survives regardless of
+/// size.
+///
+/// Espejos (T-RUST-18P): los grupos/pares marcados con [`grupo_es_espejo`]
+/// van al final de su lista (orden estable, sin descartar nada).
+/// van al final de su lista (orden estable, sin descartar nada).
 pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> DuplicatesReport {
-    let mut fingerprints: Vec<(DupSymbol, String, String)> = Vec::new();
+    // `(symbol, skeleton, fingerprint, meets_floor)`: small functions
+    // queue with `false` so the exact-group filter below can apply the
+    // 18D bypass; blocks keep their floor upstream of this flag.
+    let mut fingerprints: Vec<(DupSymbol, String, String, bool)> = Vec::new();
     let mut blocks = 0usize;
     for e in entries {
         if e.kind != "function" {
             continue;
         }
         if let Some(esq) = &e.skeleton {
-            if !esq.is_empty() && statement_count(esq) >= MIN_STATEMENTS_FN {
+            if !esq.is_empty() {
                 let sym = DupSymbol {
                     name: e.name.clone(),
                     file: e.file.clone(),
                     line: e.line,
                     kind: e.kind.clone(),
                 };
-                fingerprints.push((sym, esq.clone(), blake2b_hex(esq.as_bytes(), 16)));
+                let grande = statement_count(esq) >= MIN_STATEMENTS_FN;
+                fingerprints.push((sym, esq.clone(), blake2b_hex(esq.as_bytes(), 16), grande));
             }
         }
         if !with_blocks {
@@ -232,16 +433,26 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
                 frag,
                 b.skeleton.clone(),
                 blake2b_hex(b.skeleton.as_bytes(), 16),
+                // Blocks keep their floor (filtered above): no 18D bypass.
+                true,
             ));
             blocks += 1;
         }
     }
 
     // -- Type-1/2: identical fingerprint (first-seen order preserved). --
+    // The 16D floor hides small copies; the 18D bypass keeps them when
+    // the SAME function name with this skeleton spans
+    // MIN_DISTINCT_FILES_BYPASS distinct files. Filtering is per member
+    // (not per group) so a small function that shares its skeleton with
+    // a real block group does not ride along: it only shows when its own
+    // copies span enough files. Shape alone is not a copy: 1-statement
+    // getters share skeletons across hundreds of files (M-359), and
+    // listing them re-inflates what the floor removed.
     let mut order: Vec<String> = Vec::new();
-    let mut groups: Vec<Vec<(DupSymbol, String)>> = Vec::new();
+    let mut groups: Vec<Vec<(DupSymbol, String, bool)>> = Vec::new();
     let mut index_of: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    for (s, esq, h) in &fingerprints {
+    for (s, esq, h, grande) in &fingerprints {
         let idx = match index_of.get(h) {
             Some(&i) => i,
             None => {
@@ -252,25 +463,52 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
                 i
             }
         };
-        groups[idx].push((s.clone(), esq.clone()));
+        groups[idx].push((s.clone(), esq.clone(), *grande));
     }
     let mut exact: Vec<(String, Vec<(DupSymbol, String)>)> = Vec::new();
     for (h, v) in order.into_iter().zip(groups) {
-        if v.len() > 1 {
-            exact.push((h, v));
+        let mut kept: Vec<(DupSymbol, String)> = v
+            .iter()
+            .filter(|(_, _, grande)| *grande)
+            .map(|(s, esq, _)| (s.clone(), esq.clone()))
+            .collect();
+        // Small copies that are the same function in enough files.
+        let mut by_name: BTreeMap<&str, Vec<(DupSymbol, String)>> = BTreeMap::new();
+        for (s, esq, grande) in &v {
+            if !grande {
+                by_name
+                    .entry(s.name.as_str())
+                    .or_default()
+                    .push((s.clone(), esq.clone()));
+            }
+        }
+        for members in by_name.into_values() {
+            let files: BTreeSet<&str> = members.iter().map(|(s, _)| s.file.as_str()).collect();
+            if files.len() >= MIN_DISTINCT_FILES_BYPASS {
+                kept.extend(members);
+            }
+        }
+        if kept.len() > 1 {
+            exact.push((h, kept));
         }
     }
 
     // -- Type-3: skeleton n-grams, one representative per fingerprint. --
+    // Near pairs keep the floor: only fingerprints that meet it field a
+    // representative, so small bypass groups never seed a near pair.
     let t = threshold;
     let unicos: Vec<(DupSymbol, String)> = {
-        // first entry of every fingerprint group, in first-seen order
+        // first floor-meeting entry of every fingerprint group, in
+        // first-seen order
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         let mut out: Vec<(DupSymbol, String)> = Vec::new();
-        for (i, (_, _, h)) in fingerprints.iter().enumerate() {
+        for (i, (_, _, h, grande)) in fingerprints.iter().enumerate() {
+            if !grande {
+                continue;
+            }
             let gi = index_of[h.as_str()];
             if seen.insert(gi) {
-                let (s, esq, _) = &fingerprints[i];
+                let (s, esq, _, _) = &fingerprints[i];
                 out.push((s.clone(), esq.clone()));
             }
         }
@@ -326,6 +564,7 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
                     a: s_j.clone(),
                     b: s_i.clone(),
                     tokens: std::cmp::min(esq_i.chars().count(), esq_j.chars().count()) / 10,
+                    espejo: false,
                 });
             }
         }
@@ -348,16 +587,30 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
     // Type-1/2 groups sorted by descending size (stable over first-seen).
     exact.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
 
+    // T-RUST-18P: espejos al final, sin esconder (orden estable en ambas
+    // listas, asi el resto del reporte no se mueve).
+    let mut type12: Vec<Type12Group> = exact
+        .into_iter()
+        .map(|(h, v)| {
+            let symbols: Vec<DupSymbol> = v.into_iter().map(|(s, _)| s).collect();
+            let espejo = grupo_es_espejo(&symbols);
+            Type12Group {
+                fingerprint: h[..8].to_owned(),
+                symbols,
+                espejo,
+            }
+        })
+        .collect();
+    type12.sort_by_key(|g| g.espejo);
+    for p in pairs.iter_mut() {
+        p.espejo = grupo_es_espejo(&[p.a.clone(), p.b.clone()]);
+    }
+    pairs.sort_by_key(|p| p.espejo);
+
     DuplicatesReport {
         analizadas: fingerprints.len(),
         blocks,
-        type12: exact
-            .into_iter()
-            .map(|(h, v)| Type12Group {
-                fingerprint: h[..8].to_owned(),
-                symbols: v.into_iter().map(|(s, _)| s).collect(),
-            })
-            .collect(),
+        type12,
         type3: pairs,
     }
 }

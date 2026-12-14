@@ -26,14 +26,17 @@ pub mod figure;
 pub mod flow;
 pub mod graph;
 pub mod heatmap;
+pub mod homonyms;
 pub mod journey;
 pub mod locks;
 pub mod orient;
 pub mod page;
+pub mod primitives;
 pub mod route;
 pub mod seams;
 pub mod services;
 pub mod sequence;
+pub mod signals;
 pub mod tokens;
 pub mod views;
 pub mod walkthrough;
@@ -62,8 +65,9 @@ pub use diff::{
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
-    analyze, blake2b, blake2b_hex, ngrams, statement_count, DuplicatesReport, SkeletonBlock,
-    SkeletonEntry, Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK, MIN_STATEMENTS_FN, N_GRAMA,
+    analyze, blake2b, blake2b_hex, es_espejo, grupo_es_espejo, ngrams, statement_count,
+    DuplicatesReport, SkeletonBlock, SkeletonEntry, Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK,
+    MIN_STATEMENTS_FN, N_GRAMA,
 };
 pub use exists::{
     jaccard as exists_jaccard, query as exists_query, signature_of, ExistsResult, IndexEntry,
@@ -82,6 +86,10 @@ pub use graph::{Graph, PageRankEntry, Symbol, Weight};
 pub use heatmap::{
     by_file, by_module, concentration, deletion_risk, pagerank, pagerank_with, Concentration,
     DeletionRisk, FileMass, ModuleMass, AMORTIGUACION, ITERACIONES, TOLERANCIA,
+};
+pub use homonyms::{
+    analyze as homonyms_analyze, homonyms_of_target, HomonymEntry, HomonymGroup, HomonymSymbol,
+    HomonymVariant,
 };
 pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,
@@ -103,6 +111,10 @@ pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
+};
+pub use primitives::{
+    analyze as primitives_analyze, PrimitiveDecl, PrimitiveDeviation, PrimitiveEntry,
+    PrimitivesReport,
 };
 pub use services::{from_files as services_from_files, reach as services_reach, shared as services_shared};
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.

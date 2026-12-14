@@ -10,12 +10,14 @@
 //! nonzero and 0 only if all are. Labels keep their historic
 //! `selfcheck/check_*.py` names so relay reads the same JUnit. The
 //! gate entry point is this binary (`cargo run -p xtask`), as declared
-//! in `.agent-relay/proyecto.toml` since T-RUST-14B.
+//! in `.agent-relay/proyecto.toml` since T-RUST-14B. With a `corpus` first
+//! argument it instead runs the external DEAD corpus measurement (T-RUST-18Q).
 
 mod dead_names;
 mod portability;
 mod python_ratchet;
 mod util;
+pub mod corpus;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -155,6 +157,12 @@ fn junit_xml(results: &[(String, i32)]) -> String {
 }
 
 fn main() {
+    // Subcomando de medición (T-RUST-18Q): `corpus <manifiesto>` corre la
+    // medición del corpus externo; sin subcomando corre el gate estricto.
+    let crudos: Vec<String> = std::env::args().skip(1).collect();
+    if crudos.first().map(|s| s.as_str()) == Some("corpus") {
+        std::process::exit(corpus::run(&crudos[1..]));
+    }
     let root = root_arg();
     let mut results: Vec<(String, i32)> = Vec::new();
 

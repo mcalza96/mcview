@@ -25,9 +25,66 @@
 //! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
 //! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
-use mcview_facts::{FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
+
+/// Astro endpoint verbs (T-RUST-18B): a `src/pages/**/*.ts` file exporting
+/// one of these is an HTTP endpoint — Astro calls it by name and location,
+/// exactly like a page.
+pub const ASTRO_VERBS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "ALL"];
+
+/// Decorator name the extractor emits for an Astro endpoint verb. Declared
+/// by `mcview --init` in `[roots] decorators`, so the graph roots it as
+/// product through the existing decorator machinery (no new reason kind).
+pub const ASTRO_ROUTE_DECORATOR: &str = "astro_route";
+
+/// Whether `rel` can hold an Astro endpoint: anywhere under a `pages/`
+/// directory (relative to the project root this is `pages/…`, relative to
+/// the repo it is `src/pages/…`), with a TypeScript extension.
+pub fn is_astro_endpoint_path(rel: &str) -> bool {
+    let is_ts = rel.ends_with(".ts")
+        || rel.ends_with(".tsx")
+        || rel.ends_with(".mts")
+        || rel.ends_with(".cts");
+    is_ts && !rel.ends_with(".d.ts") && rel.split('/').any(|seg| seg == "pages")
+}
+
+/// `(line, name)` of every Astro verb exported straight from the file:
+/// `export const GET …` / `export [async] function GET …` directly under
+/// an `export_statement`. A verb-named helper nested inside something else
+/// is not the endpoint, so only direct declarations count.
+fn astro_exported_verbs(nodes: &[Node], src: &str) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    for n in nodes {
+        if n.kind() != "export_statement" {
+            continue;
+        }
+        for child in children_of(*n) {
+            if declares_kind(child.kind()).is_some() {
+                if let Some(name) = declared_name(child, src) {
+                    if ASTRO_VERBS.contains(&name.as_str()) {
+                        out.push(((child.start_position().row + 1) as u32, name));
+                    }
+                }
+            } else if child.kind() == "lexical_declaration" {
+                for decl in children_of(child) {
+                    if decl.kind() != "variable_declarator" || !is_functional(decl, src) {
+                        continue;
+                    }
+                    if let Some(name) = declared_name(decl, src) {
+                        if ASTRO_VERBS.contains(&name.as_str()) {
+                            out.push(((decl.start_position().row + 1) as u32, name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
 
 /// `ts.py:_DECLARES`: node kind → symbol kind.
 fn declares_kind(kind: &str) -> Option<&'static str> {
@@ -255,12 +312,34 @@ fn ts_skeleton(node: Node) -> Option<String> {
 /// The TSX grammar parses every extension, mirroring
 /// `ts.py:_Parser.create`, on purpose.
 pub fn extract_typescript(src: &str) -> Option<FileFacts> {
+    extract_with_rel(src, None)
+}
+
+/// Path-aware TypeScript entry (T-RUST-18B): `extract_typescript` plus the
+/// Astro endpoint decorators when `rel` is one. Path-agnostic callers
+/// (`extract_typescript`, `extract_for_language`) are unchanged.
+pub fn extract_typescript_for_path(rel: &str, src: &str) -> Option<FileFacts> {
+    extract_with_rel(src, Some(rel))
+}
+
+fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let language: tree_sitter::Language = tree_sitter_typescript::LANGUAGE_TSX.into();
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
     let tree = parser.parse(src, None)?;
     let root = tree.root_node();
     let nodes = walk(root);
+    let decorators: Vec<DecoratorEntry> = match rel {
+        Some(rel) if is_astro_endpoint_path(rel) => astro_exported_verbs(&nodes, src)
+            .into_iter()
+            .map(|(line, name)| DecoratorEntry {
+                line,
+                name,
+                decorators: vec![ASTRO_ROUTE_DECORATOR.to_owned()],
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
 
     // Inventory, walk order first (`ts.py:_build` step 1).
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
@@ -387,9 +466,10 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
         alias: BTreeMap::new(),
         branches: Vec::new(),
         ref_sites,
-        decorators: Vec::new(),
+        decorators,
         skeletons,
         blocks: Vec::new(),
+        strings: Vec::new(),
     })
 }
 
@@ -444,6 +524,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         decorators: Vec::new(),
         skeletons: Vec::new(),
         blocks: Vec::new(),
+        strings: Vec::new(),
     })
 }
 

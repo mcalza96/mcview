@@ -1023,6 +1023,7 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         ));
         out.convention_roots = Some(conv);
     }
+    detect_astro_endpoints(root, walked, out);
     let pkg = root.join("package.json");
     if pkg.exists() {
         for entry in package_json_entrypoints(&read(&pkg)) {
@@ -1030,6 +1031,93 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
                 .push((entry, "declared in package.json".to_string()));
         }
     }
+}
+
+// ------------------------------------------------- detect: astro endpoints
+
+/// Astro endpoint verbs (T-RUST-18B): `src/pages/**/*.ts` files exporting one
+/// of these are HTTP endpoints — Astro calls them by name and location,
+/// exactly like a page.
+const ASTRO_VERBS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "ALL"];
+
+/// `export const GET` / `export [async] function GET` with a word boundary
+/// after the verb (so `GETTER` does not count).
+fn has_exported_verb(src: &str, verb: &str) -> bool {
+    for prefix in [
+        "export const ",
+        "export let ",
+        "export var ",
+        "export function ",
+        "export async function ",
+    ] {
+        let needle = format!("{prefix}{verb}");
+        let mut from = 0;
+        while let Some(i) = src[from..].find(&needle) {
+            let after = from + i + needle.len();
+            if src[after..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+            {
+                return true;
+            }
+            from = after;
+        }
+    }
+    false
+}
+
+/// Astro endpoints: `*/pages/**/*.ts` files exporting an HTTP verb. The
+/// extractor already emits those verbs as `astro_route` decorators, so
+/// declaring that decorator here roots them as product through the existing
+/// decorator machinery.
+fn detect_astro_endpoints(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+    let mut uses = 0usize;
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    for d in walked {
+        for f in &d.files {
+            let rel = if d.rel == "." {
+                f.clone()
+            } else {
+                format!("{}/{}", d.rel, f)
+            };
+            if is_aux(&rel) {
+                continue;
+            }
+            if !rel.split('/').any(|s| s == "pages") {
+                continue;
+            }
+            let base = basename_posix(&rel);
+            let is_ts = base.ends_with(".ts")
+                || base.ends_with(".tsx")
+                || base.ends_with(".mts")
+                || base.ends_with(".cts");
+            if !is_ts || base.ends_with(".d.ts") {
+                continue;
+            }
+            let src = read(&root.join(&rel));
+            let mut n = 0;
+            for v in ASTRO_VERBS {
+                if has_exported_verb(&src, v) {
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                uses += n;
+                files.insert(rel);
+            }
+        }
+    }
+    if files.is_empty() {
+        return;
+    }
+    let example = files.iter().next().cloned().unwrap_or_default();
+    out.decorators
+        .push(("astro_route".to_string(), uses, files.len(), example));
+    out.notes.push(format!(
+        "{} Astro endpoint file(s) under pages/ export HTTP verbs (GET/POST/…) — rooted as product via the `astro_route` decorator below",
+        files.len()
+    ));
 }
 
 // -------------------------------------------------------------- detect: rs

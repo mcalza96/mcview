@@ -41,6 +41,19 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     ".svelte-kit",
 ];
 
+/// One declared primitive (T-RUST-17B, etapa 1 de D-19): the canonical
+/// implementation plus the raw markers reimplementations use. A marker is
+/// either a call path (`nix::sys::signal::kill`) or a call path with its
+/// required string literal (`Command::new("kill")`); a lone quoted string
+/// (`"kill"`) matches the literal alone. The exact `[primitives.<nombre>]`
+/// shape the ticket fixes: `canonical` a qualified `modulo::funcion`, `raw`
+/// a list of markers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrimitiveDecl {
+    pub canonical: String,
+    pub raw: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub name: String,
@@ -73,6 +86,8 @@ pub struct Config {
     pub min_statements: i64,
     pub min_statements_block: i64,
     pub jaccard_threshold: f64,
+    /// `[primitives.<nombre>]`: declared primitives (T-RUST-17B).
+    pub primitives: BTreeMap<String, PrimitiveDecl>,
 }
 
 fn strings(value: Option<&toml::Value>) -> Vec<String> {
@@ -123,6 +138,33 @@ fn float_or(value: Option<&toml::Value>, fallback: f64) -> f64 {
         Some(toml::Value::Integer(i)) => *i as f64,
         _ => fallback,
     }
+}
+
+/// `[primitives.<nombre>]` → declared primitives (T-RUST-17B): `canonical`
+/// a qualified `modulo::funcion`, `raw` one string or a list of markers.
+/// Anything else (missing table, non-string entries) reads as undeclared,
+/// never as an error.
+fn primitives_of(value: Option<&toml::Value>) -> BTreeMap<String, PrimitiveDecl> {
+    let mut out = BTreeMap::new();
+    let Some(toml::Value::Table(table)) = value else {
+        return out;
+    };
+    for (name, entry) in table {
+        let canonical = entry
+            .get("canonical")
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let raw = strings(entry.get("raw"));
+        if canonical.is_empty() && raw.is_empty() {
+            continue;
+        }
+        out.insert(
+            name.clone(),
+            PrimitiveDecl { canonical, raw },
+        );
+    }
+    out
 }
 
 /// Lexical `normpath`/`abspath` twin: resolves `.`/`..` without touching fs.
@@ -224,6 +266,7 @@ impl Config {
             min_statements: int_or(duplicates.and_then(|d| d.get("min_statements")), 4),
             min_statements_block: int_or(duplicates.and_then(|d| d.get("min_statements_block")), 3),
             jaccard_threshold: float_or(duplicates.and_then(|d| d.get("jaccard_threshold")), 0.80),
+            primitives: primitives_of(doc.get("primitives")),
         })
     }
 

@@ -60,13 +60,11 @@
 //! miss on the next run — the pack is always legible, never garbage.
 
 use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// `EXTRACTOR_CODE_HASH`: sha256 over the contents of
 /// `crates/extract/src/**` + `crates/facts/src/**` in fixed path order,
@@ -136,7 +134,7 @@ pub fn compact_value(v: &str) -> String {
 /// value)`. Values arrive already normalized ([`DiskCache::put`]); legacy
 /// pretty values loaded off disk pass through untouched until a put or a
 /// re-extract normalizes them — readers accept both either way.
-fn encode_frame(map: &BTreeMap<String, String>) -> Vec<u8> {
+fn encode_frame(map: &BTreeMap<String, Arc<str>>) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + 4 + map.len() * 64);
     out.extend_from_slice(PACK_MAGIC);
     out.extend_from_slice(&(map.len() as u32).to_le_bytes());
@@ -152,7 +150,7 @@ fn encode_frame(map: &BTreeMap<String, String>) -> Vec<u8> {
 /// Strict decode of [`encode_frame`]: any truncation, bad UTF-8, unknown
 /// magic, foreign key or trailing garbage yields `None` — the caller
 /// treats it as a legacy/foreign pack (JSON attempt) or a miss.
-fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
+fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Arc<str>>> {
     if bytes.get(..8) != Some(PACK_MAGIC.as_slice()) {
         return None;
     }
@@ -176,20 +174,13 @@ fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
         pos += vlen;
         let (k, v) = (std::str::from_utf8(k).ok()?, std::str::from_utf8(v).ok()?);
         if key_is_kept(k) {
-            map.insert(k.to_owned(), v.to_owned());
+            map.insert(k.to_owned(), Arc::from(v));
         }
     }
     if pos != bytes.len() {
         return None;
     }
     Some(map)
-}
-
-/// sha256 of raw bytes (pack signatures: detect a concurrent rewrite).
-fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    h.finalize().into()
 }
 
 /// `(mtime_ns, len)` of `path`: the cheap half of a pack signature. A
@@ -207,22 +198,9 @@ fn stat_sig(path: &Path) -> Option<(u128, u64)> {
     Some((ns, m.len()))
 }
 
-/// Signature of pack bytes for the no-rewrite fast path.
-fn pack_sig(bytes: &[u8]) -> (u64, [u8; 32]) {
-    (bytes.len() as u64, sha256_bytes(bytes))
-}
-
 /// `<root>/.mcview/cache` — the ticket's declared location.
 pub fn cache_dir(root: &Path) -> PathBuf {
     root.join(".mcview").join("cache")
-}
-
-/// Millisecond timing on stderr when `MCVIEW_TIMING=1` (retorno-2
-/// profiling; stdout stays byte-clean).
-pub fn timing(label: &str, ms: u128) {
-    if std::env::var_os("MCVIEW_TIMING").is_some_and(|v| v == "1") {
-        eprintln!("[timing] {label}: {ms} ms");
-    }
 }
 
 /// Whether the environment asks for no cache.
@@ -271,20 +249,19 @@ fn key_is_kept(key: &str) -> bool {
     key_is_live(key) || key_is_derived(key)
 }
 
-/// In-memory state: the pack as loaded (`map`), which of its keys were
-/// already there (`base`: the merge/sweep snapshot), which keys this run
-/// actually saw (`live`: the closing sweep only drops `base` keys outside
-/// it, so a concurrent writer's newcomers are carried, never deleted).
+/// In-memory state: the pack as loaded (`map`, whose values are
+/// reference-counted so a warm `get` only bumps a counter under the
+/// lock and copies outside it — a 70 KB `String` clone under a global
+/// mutex convoys under load), which of its keys were already there
+/// (`base`: the merge/sweep snapshot), which keys this run actually saw
+/// (`live`: the closing sweep only drops `base` keys outside it, so a
+/// concurrent writer's newcomers are carried, never deleted).
 #[derive(Default)]
 struct State {
     loaded: bool,
-    map: BTreeMap<String, String>,
+    map: BTreeMap<String, Arc<str>>,
     base: BTreeSet<String>,
     live: BTreeSet<String>,
-    /// Signature `(len, sha256)` of the pack bytes as loaded: when the
-    /// bytes on disk still match, no concurrent writer landed meanwhile
-    /// and the merge is a no-op.
-    loaded_sig: Option<(u64, [u8; 32])>,
     /// Filesystem identity of the pack around our load (`mtime_ns`, len,
     /// verified with a stat before AND after the read): when it still
     /// matches at write time, the disk holds exactly the bytes we parsed
@@ -339,14 +316,9 @@ impl DiskCache {
         // writer's keys. Two stats (before + after) close that window: a
         // match means nothing moved under the read.
         let before = stat_sig(pack);
-        let t0 = std::time::Instant::now();
-        let (bytes, map) = Self::read_pack_filtered(pack);
-        timing("pack-load", t0.elapsed().as_millis());
+        let (_bytes, map) = Self::read_pack_filtered(pack);
         let after = stat_sig(pack);
         state.loaded_stat = if before == after { before } else { None };
-        if !bytes.is_empty() {
-            state.loaded_sig = Some((bytes.len() as u64, sha256_bytes(&bytes)));
-        }
         state.base = map.keys().cloned().collect();
         state.map = map;
     }
@@ -358,7 +330,7 @@ impl DiskCache {
     /// without the magic, the legacy 19E JSON-object shape (gzipped):
     /// old packs regenerate through the normal write path instead of
     /// breaking the run.
-    fn read_pack_filtered(pack: &Path) -> (Vec<u8>, BTreeMap<String, String>) {
+    fn read_pack_filtered(pack: &Path) -> (Vec<u8>, BTreeMap<String, Arc<str>>) {
         let bytes = match std::fs::read(pack) {
             Ok(b) => b,
             Err(_) => return (Vec::new(), BTreeMap::new()),
@@ -383,14 +355,37 @@ impl DiskCache {
         };
         (
             bytes,
-            map.into_iter().filter(|(k, _)| key_is_kept(k)).collect(),
+            map.into_iter()
+                .filter(|(k, _)| key_is_kept(k))
+                .map(|(k, v)| (k, Arc::from(v)))
+                .collect(),
         )
     }
 
     /// `Some(text)` on a hit — the empty string is a cached omission
     /// (the extractor emitted nothing for that content). `None` on any
     /// miss or problem. A hit marks the key live for the closing sweep.
+    /// Only a reference-count bump happens under the lock; the ~70 KB
+    /// copy happens outside it, so parallel warm gets never convoy.
     pub fn get(&self, key: &str) -> Option<String> {
+        let found: Option<Arc<str>> = {
+            let mut state = self.state.lock().ok()?;
+            Self::ensure_loaded_locked(&mut state, &self.pack_path());
+            state.touched = true;
+            let hit = state.map.get(key).cloned();
+            if hit.is_some() {
+                state.live.insert(key.to_owned());
+            }
+            hit
+        };
+        found.map(|s| s.to_string())
+    }
+
+    /// Scoped read for hot paths (`collect`): runs `f` over the stored
+    /// text with NO copy at all — the `Arc` keeps the bytes alive while
+    /// the caller parses outside the lock. Marks live exactly like
+    /// [`get`](Self::get). `None` only when the lock is poisoned.
+    pub fn get_arc(&self, key: &str) -> Option<Arc<str>> {
         let mut state = self.state.lock().ok()?;
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
         state.touched = true;
@@ -399,6 +394,34 @@ impl DiskCache {
             state.live.insert(key.to_owned());
         }
         hit
+    }
+
+    /// Point-in-time view of the loaded pack for hot loops: one lock,
+    /// then the caller works lock-free (no per-file mutex, so parallel
+    /// warm gets never convoy — that cost 4× under load). Values are
+    /// reference-counted: the snapshot shares the bytes, no ~13 MB copy.
+    /// Marks the instance touched but no key live — pair with
+    /// [`note_live`](Self::note_live) before [`flush`](Self::flush).
+    pub fn snapshot(&self) -> BTreeMap<String, Arc<str>> {
+        let mut state = match self.state.lock() {
+            Ok(s) => s,
+            Err(_) => return BTreeMap::new(),
+        };
+        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        state.touched = true;
+        state.map.clone()
+    }
+
+    /// Bulk live-marking for snapshot readers: the keys this run actually
+    /// observed (hits; puts mark themselves). One lock for the whole run
+    /// instead of one per file. The closing [`flush`](Self::flush) sweeps
+    /// `base − live`, so report every observed key or the sweep eats it.
+    pub fn note_live(&self, keys: impl IntoIterator<Item = String>) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        state.touched = true;
+        state.live.extend(keys);
     }
 
     /// Store one entry (facts text, or `""` for an omission). The value
@@ -411,7 +434,23 @@ impl DiskCache {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), compact_value(text));
+        state.map.insert(key.to_owned(), Arc::from(compact_value(text)));
+        state.live.insert(key.to_owned());
+        state.touched = true;
+        state.dirty = true;
+    }
+
+    /// Store an already-compacted value without re-normalizing: the caller
+    /// guarantees `text == compact_value(pretty)`. Hot bulk writers
+    /// (`collect`) compact once and store here — routing through [`put`]
+    /// would parse + serialize the ~70 KB value a second time on every
+    /// cold miss. All other callers keep using [`put`].
+    pub fn put_precompacted(&self, key: &str, compacted: &str) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        state.map.insert(key.to_owned(), Arc::from(compacted));
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
@@ -427,7 +466,7 @@ impl DiskCache {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), compact_value(text));
+        state.map.insert(key.to_owned(), Arc::from(compact_value(text)));
         state.map.retain(|k, _| k == key || !k.starts_with(prefix));
         state.live.insert(key.to_owned());
         state.touched = true;
@@ -459,7 +498,6 @@ impl DiskCache {
     /// run (the driver, `collect`): a partial instance must never sweep.
     /// Every failure is swallowed — the cache only ever costs time.
     pub fn flush(&self) {
-        let t0 = std::time::Instant::now();
         let merged = match self.state.lock() {
             Ok(mut state) => {
                 Self::ensure_loaded_locked(&mut state, &self.pack_path());
@@ -495,10 +533,7 @@ impl DiskCache {
                         Some(state.map.clone())
                     }
                 } else {
-                let (disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
-                let unchanged_disk = state
-                    .loaded_sig
-                    .is_some_and(|sig| !disk_bytes.is_empty() && pack_sig(&disk_bytes) == sig);
+                let (_disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
                 // Merge over the fresh pack; our puts win (same key always
                 // carries the same value — both sides derive it from the
                 // same bytes — so there is no real conflict to resolve).
@@ -517,11 +552,11 @@ impl DiskCache {
                 for k in &stale {
                     swept |= merged.remove(k).is_some();
                 }
-                // Skip the rewrite when nothing changed: no puts, nothing
-                // swept, and the pack on disk is still the bytes we loaded
-                // (no concurrent writer landed meanwhile). A warm run then
+                // Skip the rewrite when nothing changed: no puts and
+                // nothing swept. The slow path already runs on a fresh
+                // read, so there is nothing else to persist — a warm run
                 // leaves the pack — mtime included — untouched.
-                let skip = !state.dirty && !swept && unchanged_disk;
+                let skip = !state.dirty && !swept;
                 state.map = merged.clone();
                 state.base = merged.keys().cloned().collect();
                 state.dirty = false;
@@ -538,14 +573,13 @@ impl DiskCache {
             self.write_pack_map(&merged);
         }
         self.sweep_legacy();
-        timing("flush", t0.elapsed().as_millis());
     }
 
     /// Same as the flush write below, for an already-merged map.
     /// Values leave normalized ([`put`](Self::put)); the frame goes to
     /// disk raw — warm runs are inflate-bound with gzip, and the frame
     /// decodes at `memcpy` speed. Atomic rename, same as before.
-    fn write_pack_map(&self, map: &BTreeMap<String, String>) {
+    fn write_pack_map(&self, map: &BTreeMap<String, Arc<str>>) {
         let raw = encode_frame(map);
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
@@ -569,7 +603,7 @@ impl DiskCache {
         let merged = match self.state.lock() {
             Ok(mut state) => {
                 Self::ensure_loaded_locked(&mut state, &self.pack_path());
-                let (disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
+                let (_disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
                 let fresh_keys: BTreeSet<String> = fresh.keys().cloned().collect();
                 // Keys the disk deliberately dropped after we loaded (a
                 // concurrent sweep): not ours to bring back — unless we
@@ -596,10 +630,9 @@ impl DiskCache {
                 }
                 state.base = merged.keys().cloned().collect();
                 state.dirty = false;
-                if !changed && state.loaded_sig.is_some_and(|sig| pack_sig(&disk_bytes) == sig) {
+                if !changed {
                     None
                 } else {
-                    state.loaded_sig = Some(pack_sig(&disk_bytes));
                     Some(merged)
                 }
             }
@@ -657,6 +690,8 @@ impl Drop for DiskCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -847,13 +882,13 @@ mod tests {
         // y lo truncado es miss, no pánico. (La normalización a minificado
         // vive en `put`, no en el marco: ver `put_normalizes_values`.)
         let k = cache_key(b"fn main() {}", "src/lib.rs");
-        let mut map = BTreeMap::new();
-        map.insert(k.clone(), "{\"symbols\":[]}".to_owned());
-        map.insert("index-v1-abc".to_owned(), "{\"rank\":{}}".to_owned());
+        let mut map: BTreeMap<String, Arc<str>> = BTreeMap::new();
+        map.insert(k.clone(), Arc::from("{\"symbols\":[]}"));
+        map.insert("index-v1-abc".to_owned(), Arc::from("{\"rank\":{}}"));
         let back = decode_frame(&encode_frame(&map)).expect("frame round-trips");
         assert_eq!(back, map);
-        let mut foreign = BTreeMap::new();
-        foreign.insert("v1-de-otro-build".to_owned(), "{}".to_owned());
+        let mut foreign: BTreeMap<String, Arc<str>> = BTreeMap::new();
+        foreign.insert("v1-de-otro-build".to_owned(), Arc::from("{}"));
         assert!(
             decode_frame(&encode_frame(&foreign)).expect("decodes").is_empty(),
             "foreign keys never survive the frame"

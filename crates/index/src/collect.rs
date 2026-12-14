@@ -21,6 +21,7 @@ use mcview_facts::{Config, FileFacts};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
 /// `.py`), `ts.TSProject._files` (EXTENSIONS menos `.d.ts`) y el registro
@@ -139,14 +140,31 @@ pub(crate) fn collect(
     files.sort();
 
     let use_cache = !cache_disabled();
-    let t0 = std::time::Instant::now();
-    let out: Collected = files
+    // One lock for the whole warm run: the snapshot shares the pack bytes
+    // (`Arc`, no ~13 MB copy) and the parallel loop below never touches
+    // the mutex — per-file locks convoyed 4× under load. Puts on a miss
+    // still go through `disk` (they mark live themselves); snapshot hits
+    // are bulk-marked with one `note_live` before the closing `flush`,
+    // which sweeps `base − live`.
+    let snap = if use_cache {
+        disk.snapshot()
+    } else {
+        BTreeMap::new()
+    };
+    let found: Vec<(String, (FileFacts, String), Option<String>)> = files
         .par_iter()
         .filter_map(|(rel, path)| {
-            extract_one(rel, path, disk, use_cache).map(|pair| (rel.clone(), pair))
+            extract_one_snapped(rel, path, disk, use_cache, &snap)
+                .map(|(pair, live)| (rel.clone(), pair, live))
         })
         .collect();
-    mcview_extract::cache::timing("collect-extract", t0.elapsed().as_millis());
+    if use_cache {
+        disk.note_live(found.iter().filter_map(|(_, _, live)| live.clone()));
+    }
+    let out: Collected = found
+        .into_iter()
+        .map(|(rel, pair, _)| (rel, pair))
+        .collect();
     // T-RUST-19E: closing sweep — only this run's live keys stay packed;
     // other builds, deleted files and changed-content keys are dropped.
     // Skipped while disabled (the oracle must not touch the cache).
@@ -173,7 +191,9 @@ pub(crate) fn extract_one(
     let bytes = std::fs::read(path).ok()?;
     let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
     if let Some(k) = &key {
-        if let Some(hit) = disk.get(k) {
+        // `get_arc`: cero copias en caliente — el `Arc` mantiene los bytes
+        // mientras se parsea y hashea fuera del lock.
+        if let Some(hit) = disk.get_arc(k) {
             if hit.is_empty() {
                 return None; // cached omission: the extractor emitted nothing
             }
@@ -197,10 +217,60 @@ pub(crate) fn extract_one(
             // runs read back — one hash for both (see the hit path).
             let stored = compact_value(&text);
             if let Some(k) = &key {
-                disk.put(k, &stored);
+                disk.put_precompacted(k, &stored);
             }
             let hash = sha256_hex(stored.as_bytes());
             Some((facts, hash))
+        }
+        None => {
+            if let Some(k) = &key {
+                disk.put(k, "");
+            }
+            None
+        }
+    }
+}
+
+/// Bulk-loop variant of [`extract_one`]: the cache lookup hits the
+/// caller-held [`snapshot`](DiskCache::snapshot) with zero locks — the
+/// parallel warm loop never touches the mutex. Returns the pair plus the
+/// observed key for the caller's batched [`note_live`](DiskCache::note_live)
+/// (`None` on misses: `put` marks live itself; `None` pairs carry no key).
+/// Single-file callers ([`update_file`](crate::Index::update_file)) keep
+/// using [`extract_one`].
+#[allow(clippy::type_complexity)]
+fn extract_one_snapped(
+    rel: &str,
+    path: &Path,
+    disk: &DiskCache,
+    use_cache: bool,
+    snap: &BTreeMap<String, Arc<str>>,
+) -> Option<((FileFacts, String), Option<String>)> {
+    let bytes = std::fs::read(path).ok()?;
+    let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
+    if let Some(k) = &key {
+        if let Some(hit) = snap.get(k) {
+            if hit.is_empty() {
+                return None; // cached omission: the extractor emitted nothing
+            }
+            if let Ok(facts) = serde_json::from_str::<FileFacts>(hit) {
+                let hash = sha256_hex(hit.as_bytes());
+                return Some(((facts, hash), Some(k.clone())));
+            }
+            // Corrupt/drifted entry: fall through and re-extract over it.
+        }
+    }
+    let src = std::str::from_utf8(&bytes).ok()?;
+    match extract_for_path(rel, src) {
+        Some(facts) => {
+            let text = serde_json::to_string_pretty(&facts_json(&facts))
+                .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
+            let stored = compact_value(&text);
+            if let Some(k) = &key {
+                disk.put_precompacted(k, &stored);
+            }
+            let hash = sha256_hex(stored.as_bytes());
+            Some(((facts, hash), None))
         }
         None => {
             if let Some(k) = &key {

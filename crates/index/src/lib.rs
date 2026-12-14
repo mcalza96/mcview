@@ -361,7 +361,6 @@ impl Index {
     // --------------------------------------------------------- derivations
 
     fn ensure_derived(&mut self) {
-        let t0 = std::time::Instant::now();
         let hash = self.facts_hash();
         if self.derived.as_ref().is_some_and(|d| d.hash == hash) {
             return;
@@ -379,7 +378,6 @@ impl Index {
                             duplicates: blob.duplicates,
                             resolved: None,
                         });
-                        mcview_extract::cache::timing("derived-hit", t0.elapsed().as_millis());
                         return;
                     }
                 }
@@ -390,7 +388,6 @@ impl Index {
         let resolved = mcview_graph::build(&self.facts, &self.cfg);
         let views = derived::to_views_graph(&resolved);
         let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
-        mcview_extract::cache::timing("derived-rebuild", t0.elapsed().as_millis());
         self.derived = Some(Derived {
             hash,
             views,

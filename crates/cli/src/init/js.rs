@@ -50,18 +50,53 @@ fn package_json_entrypoints(src: &str) -> Vec<String> {
 
 // -------------------------------------------------------------- detect: ts
 
-pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
-    const CONV: &[&str] = &[
-        "route.ts",
-        "route.tsx",
-        "page.tsx",
-        "layout.tsx",
-        "middleware.ts",
+/// Nombres que Next.js carga por NOMBRE dentro del App Router (T-RUST-19D):
+/// además de `page`/`layout`/`route` (que ya estaban), `loading`, `error`,
+/// `not-found`, `template`, `global-error` y `default` (rutas paralelas).
+/// Vale cualquier extensión de código JS/TS (`page.js` en un proyecto JS es
+/// la misma convención que `page.tsx`); fuera quedan `.d.ts` y los
+/// componentes con mayúscula (`Error.tsx` no es la convención `error`).
+fn is_next_convention_file(name: &str) -> bool {
+    const STEMS: &[&str] = &[
+        "page",
+        "layout",
+        "template",
+        "error",
+        "loading",
+        "not-found",
+        "global-error",
+        "default",
+        "route",
     ];
+    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
+    if name.ends_with(".d.ts") {
+        return false;
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) => {
+            STEMS.contains(&stem) && EXTS.contains(&ext.to_ascii_lowercase().as_str())
+        }
+        None => false,
+    }
+}
+
+/// Tallo de convención con puerta propia (`page`, `route`): lo que el
+/// usuario entra por URL. `error`/`loading`/`not-found` los renderiza el
+/// framework, no son puertas y no van a `[surfaces]`.
+fn is_next_door_file(rel: &str) -> bool {
+    let base = basename_posix(rel);
+    let stem = match base.rsplit_once('.') {
+        Some((s, _)) => s,
+        None => base,
+    };
+    stem == "page" || stem == "route"
+}
+
+pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let mut conv: Vec<String> = Vec::new();
     for d in walked {
         for f in &d.files {
-            if CONV.contains(&f.as_str()) {
+            if is_next_convention_file(f) {
                 conv.push(if d.rel == "." {
                     f.clone()
                 } else {
@@ -73,16 +108,18 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     if !conv.is_empty() {
         out.door_candidates = Some(
             conv.iter()
-                .filter(|f| ["page.tsx", "route.ts", "route.tsx"].contains(&basename_posix(f)))
+                .filter(|f| is_next_door_file(f))
                 .map(|f| (f.clone(), 1usize))
                 .collect(),
         );
         out.notes.push(format!(
-            "{} files loaded by framework convention (route/page/layout) — those are the roots, and `ts.py` already declares them: nothing to write here",
+            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, and `ts.py` already declares them: nothing to write here",
             conv.len()
         ));
         out.convention_roots = Some(conv);
     }
+    detect_next_special_roots(root, walked, out);
+    detect_server_actions(root, walked, out);
     detect_astro_endpoints(root, walked, out);
     detect_react_router_routes(root, walked, out);
     detect_react_router_root(root, walked, out);
@@ -154,6 +191,148 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     // de `package.json`, así que sin esto queda fuera de `dirs` y sus
     // páginas se leen como DEAD.
     out.convention_dirs = js_framework_convention_dirs(root);
+}
+
+// -------------------------------------------- detect: next special roots
+
+/// `middleware`/`proxy`/`instrumentation.ts` en la raíz del paquete o en su
+/// `src/` (T-RUST-19D): Next.js los llama por NOMBRE y UBICACIÓN (el
+/// proxy/middleware en cada petición, `instrumentation.register()` al
+/// arrancar) aunque nada los importe. Sin declararlos como entradas quedan
+/// fuera de `dirs` y salen DEAD. Vale cualquier extensión de código JS/TS;
+/// fuera queda `.d.ts`. Se revisa cada paquete del workspace (`""` = la
+/// raíz): en un monorepo el middleware vive en `apps/web/`, no en `/`.
+fn is_next_special_root(name: &str) -> bool {
+    const NAMES: &[&str] = &["middleware", "proxy", "instrumentation"];
+    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
+    if name.ends_with(".d.ts") {
+        return false;
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) => {
+            NAMES.contains(&stem) && EXTS.contains(&ext.to_ascii_lowercase().as_str())
+        }
+        None => false,
+    }
+}
+
+fn detect_next_special_roots(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+    let mut hits: Vec<String> = Vec::new();
+    for pkg_dir in js_package_dirs(root) {
+        for sub in ["", "src"] {
+            let dir_rel = if pkg_dir.is_empty() {
+                if sub.is_empty() {
+                    ".".to_string()
+                } else {
+                    sub.to_string()
+                }
+            } else if sub.is_empty() {
+                pkg_dir.clone()
+            } else {
+                format!("{pkg_dir}/{sub}")
+            };
+            let Some(wd) = walked.iter().find(|d| d.rel == dir_rel) else {
+                continue;
+            };
+            for f in &wd.files {
+                if !is_next_special_root(f) {
+                    continue;
+                }
+                let rel = if dir_rel == "." {
+                    f.clone()
+                } else {
+                    format!("{dir_rel}/{f}")
+                };
+                if !hits.contains(&rel) {
+                    hits.push(rel);
+                }
+            }
+        }
+    }
+    hits.sort();
+    for rel in hits {
+        if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
+            out.entrypoints.push((
+                rel,
+                "Next.js proxy/middleware/instrumentation — called by the framework by location, not imported".to_string(),
+            ));
+        }
+    }
+}
+
+// ------------------------------------------------ detect: server actions
+
+/// Server Actions de React (T-RUST-19D): un archivo con `'use server'` al
+/// inicio exporta funciones que Next.js llama por nombre (el cliente solo
+/// manda el ID), y una función con `'use server'` en el cuerpo es el mismo
+/// contrato a nivel de función. En ambos casos el ARCHIVO es raíz de
+/// producto aunque nada lo importe: sin esto sale DEAD.
+/// Heurística: el literal aparece donde solo cabe una directiva — antes
+/// solo inicio, `{` o `;`, y después `;`, `}` o fin de línea/archivo — ya
+/// sin comentarios. Así no cuentan `const x = "use server"`,
+/// `{'use server': 1}` ni un comentario. Sin paridad con el extractor: el
+/// decorador no existe ahí y el ticket manda raíces de archivo, no tocar
+/// el extractor.
+fn has_use_server_directive(stripped: &str) -> bool {
+    for quote in ['\'', '"'] {
+        let needle = format!("{quote}use server{quote}");
+        let mut from = 0;
+        while let Some(i) = stripped[from..].find(&needle) {
+            let s = from + i;
+            let e = s + needle.len();
+            let prev_ok = stripped[..s]
+                .chars()
+                .rev()
+                .find(|c| !c.is_whitespace())
+                .is_none_or(|c| c == '{' || c == ';');
+            let next_ok = stripped[e..].chars().find(|c| !c.is_whitespace()).is_none_or(
+                |c| c == ';' || c == '}' || c == '\n' || c == '\r',
+            );
+            if prev_ok && next_ok {
+                return true;
+            }
+            from = e;
+        }
+    }
+    false
+}
+
+fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
+    let src_root = out.src_root.clone();
+    let mut hits: Vec<String> = Vec::new();
+    for d in walked {
+        for f in &d.files {
+            let lower = f.to_ascii_lowercase();
+            if lower.ends_with(".d.ts")
+                || !EXTS.iter().any(|e| lower.ends_with(&format!(".{e}")))
+            {
+                continue;
+            }
+            let rel = if d.rel == "." {
+                f.clone()
+            } else {
+                format!("{}/{}", d.rel, f)
+            };
+            if is_aux(&rel, &src_root) {
+                continue;
+            }
+            let stripped = strip_ts_comments(&read(&root.join(&rel)));
+            if has_use_server_directive(&stripped) {
+                hits.push(rel);
+            }
+        }
+    }
+    hits.sort();
+    for rel in hits {
+        if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
+            out.entrypoints.push((
+                rel,
+                "server action ('use server' — invoked by the framework, not imported)"
+                    .to_string(),
+            ));
+        }
+    }
 }
 
 // ------------------------------------------------- detect: js workspaces

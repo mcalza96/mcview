@@ -311,7 +311,7 @@ pub fn render(root: &Path, f: &Findings) -> String {
             conv.len()
         ));
         l.push(
-            "#   (page/layout/route/middleware). They are roots and they are product, and they"
+            "#   (page/layout/route/loading/error/not-found/…). They are roots and they are product, and they"
                 .into(),
         );
         l.push(
@@ -410,8 +410,19 @@ pub fn render(root: &Path, f: &Findings) -> String {
             l.push(format!("auxiliary = [{}]", ps.join(", ")));
         }
         if !f.test_dirs.is_empty() {
-            let ps: Vec<String> = f.test_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
-            l.push(format!("test = [{}]", ps.join(", ")));
+            // T-RUST-19D: los tests de Next.js viven junto al código
+            // (`*.test.*`, `*.spec.*`) o en `__tests__/` a cualquier
+            // profundidad: enumerar cada directorio a mano rota en cuanto
+            // aparece uno nuevo. Se declara el patrón, no la lista.
+            if f.language == "typescript" {
+                l.push(
+                    "test = [\"**/__tests__/**\", \"**/*.test.*\", \"**/*.spec.*\"]".to_string(),
+                );
+            } else {
+                let ps: Vec<String> =
+                    f.test_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
+                l.push(format!("test = [{}]", ps.join(", ")));
+            }
         }
     }
 

@@ -998,3 +998,257 @@ fn react_router_root_tsx_framework_exports_are_roots() {
         assert!(out.contains(muerto), "{muerto} sin uso sigue DEAD: {out}");
     }
 }
+
+#[test]
+fn next_proxy_middleware_instrumentation_are_product_roots() {
+    // T-RUST-19D: `proxy.ts`/`middleware.ts`/`instrumentation.ts` en la raíz
+    // del paquete o en su `src/` los llama Next.js por nombre y ubicación
+    // aunque nada los importe. Sin declararlos como entradas quedan fuera
+    // de `dirs` y salen DEAD.
+    let dir = fixture("tsnextspecial");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    write(&dir, "proxy.ts", "export default function p() { return 1; }\n");
+    write(&dir, "src/instrumentation.ts", "export function register() {}\n");
+    write(&dir, "src/otro.ts", "export const o = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let rels: Vec<&str> = v
+        .get("entrypoints")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e[0].as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    assert!(
+        rels.contains(&"proxy.ts"),
+        "proxy.ts es entrada: {rels:?}"
+    );
+    assert!(
+        rels.contains(&"src/instrumentation.ts"),
+        "src/instrumentation.ts es entrada: {rels:?}"
+    );
+    assert!(
+        !rels.contains(&"src/otro.ts"),
+        "un módulo común no es entrada: {rels:?}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    for root in ["proxy.ts", "src/instrumentation.ts"] {
+        assert!(
+            line_starting(&text, "dirs = ").contains(root),
+            "dirs lleva {root}: {}",
+            line_starting(&text, "dirs = ")
+        );
+        assert!(
+            line_starting(&text, "product_dirs = ").contains(root),
+            "product lleva {root}"
+        );
+    }
+    // En un monorepo el middleware vive en la raíz del paquete, no en `/`.
+    let dir2 = fixture("tsnextspecialws");
+    write(
+        &dir2,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"apps/*\"]}\n",
+    );
+    write(
+        &dir2,
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    write(
+        &dir2,
+        "apps/web/middleware.ts",
+        "export function middleware() { return 1; }\n",
+    );
+    // Igual que openship (`apps/dashboard/src/proxy.ts`): el especial bajo
+    // `src/` del paquete también es raíz.
+    write(
+        &dir2,
+        "apps/web/src/proxy.ts",
+        "export function proxy() { return 1; }\n",
+    );
+    let (code, out, _err) = run(&dir2, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let rels: Vec<&str> = v
+        .get("entrypoints")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e[0].as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    assert!(
+        rels.contains(&"apps/web/middleware.ts"),
+        "middleware del paquete es entrada: {rels:?}"
+    );
+    assert!(
+        rels.contains(&"apps/web/src/proxy.ts"),
+        "proxy bajo src/ del paquete es entrada: {rels:?}"
+    );
+}
+
+#[test]
+fn next_convention_files_beyond_page_layout_are_roots() {
+    // T-RUST-19D: el App Router también carga `loading`, `error`,
+    // `not-found`, `template`, `global-error` y `default` por nombre. Sin
+    // ellos en la detección, `app/error.tsx` no cuenta como convención.
+    let dir = fixture("tsnextconv19d");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    for f in [
+        "app/page.tsx",
+        "app/loading.tsx",
+        "app/error.tsx",
+        "app/not-found.tsx",
+        "app/template.jsx",
+        "app/global-error.jsx",
+        "app/default.ts",
+    ] {
+        write(&dir, f, "export default function X() { return 1; }\n");
+    }
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let conv: Vec<&str> = v
+        .get("convention_roots")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e.as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    for f in [
+        "app/loading.tsx",
+        "app/error.tsx",
+        "app/not-found.tsx",
+        "app/template.jsx",
+        "app/global-error.jsx",
+        "app/default.ts",
+    ] {
+        assert!(conv.contains(&f), "{f} es raíz de convención: {conv:?}");
+    }
+    // Un componente con mayúscula NO es la convención (`Error.tsx` ≠ `error`).
+    let dir2 = fixture("tsnextconvcase");
+    write(&dir2, "package.json", "{\"name\": \"x\"}\n");
+    write(
+        &dir2,
+        "lib/Error.tsx",
+        "export function Error() { return 1; }\n",
+    );
+    let (code, out, _err) = run(&dir2, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    assert!(
+        v.get("convention_roots").is_none(),
+        "Error.tsx con mayúscula no es convención: {out}"
+    );
+}
+
+#[test]
+fn server_actions_are_product_roots() {
+    // T-RUST-19D: `'use server'` al inicio del archivo o en el cuerpo de
+    // una función marca una server action: Next.js la llama por nombre
+    // aunque nada la importe. El archivo es raíz de producto. Un string
+    // igual en una asignación o en un comentario no cuenta.
+    let dir = fixture("tsserveract");
+    write(&dir, "package.json", "{\"name\": \"x\"}\n");
+    write(
+        &dir,
+        "app/actions.ts",
+        "'use server';\nexport async function guarda() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/form.tsx",
+        "export async function guarda() { \"use server\"; return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/plain.ts",
+        "export const x = \"use server\";\nexport const y = 1;\n",
+    );
+    write(
+        &dir,
+        "app/nota.ts",
+        "// 'use server'\nexport const z = 1;\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let entries: Vec<(&str, &str)> = v
+        .get("entrypoints")
+        .and_then(|e| e.as_array())
+        .map(|a| {
+            a.iter()
+                .map(|e| (e[0].as_str().expect("rel"), e[1].as_str().expect("why")))
+                .collect()
+        })
+        .unwrap_or_default();
+    let rels: Vec<&str> = entries.iter().map(|(r, _)| *r).collect();
+    assert!(
+        rels.contains(&"app/actions.ts"),
+        "directiva al inicio es raíz: {rels:?}"
+    );
+    assert!(
+        rels.contains(&"app/form.tsx"),
+        "directiva en el cuerpo es raíz: {rels:?}"
+    );
+    assert!(
+        !rels.contains(&"app/plain.ts"),
+        "string en asignación no cuenta: {rels:?}"
+    );
+    assert!(
+        !rels.contains(&"app/nota.ts"),
+        "comentario no cuenta: {rels:?}"
+    );
+    assert!(
+        entries.iter().all(|(r, w)| !r.contains("actions") || w.contains("use server")),
+        "la procedencia dice server action: {entries:?}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        line_starting(&text, "product_dirs = ").contains("actions.ts"),
+        "la action es producto: {}",
+        line_starting(&text, "product_dirs = ")
+    );
+}
+
+#[test]
+fn typescript_test_areas_use_patterns_not_dir_lists() {
+    // T-RUST-19D: los tests de Next.js viven junto al código (`*.test.*`,
+    // `*.spec.*`) o en `__tests__/` a cualquier profundidad: `[areas] test`
+    // declara el patrón, no la lista de directorios a mano.
+    let dir = fixture("tstestpat");
+    write(&dir, "package.json", "{\"name\": \"x\"}\n");
+    write(&dir, "a.ts", "export const a = 1;\n");
+    write(&dir, "__tests__/a.test.ts", "export const t = 1;\n");
+    write(&dir, "sub/__tests__/b.spec.ts", "export const t = 1;\n");
+    write(&dir, "sub/c.test.ts", "export const t = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    assert_eq!(
+        line_starting(&text, "test = "),
+        "test = [\"**/__tests__/**\", \"**/*.test.*\", \"**/*.spec.*\"]",
+        "patrones, no directorios: {text}"
+    );
+}

@@ -777,10 +777,13 @@ fn resolve(
         (BTreeSet::new(), false)
     };
     for (line, name, fuerza, lexico, path) in &facts.ref_sites {
-        // T-RUST-18M: fuera de Rust solo la fila TypeScript llena `path`, y
-        // ahí es siempre el literal de un `import()` dinámico.
+        // T-RUST-18M/18V: fuera de Rust solo la fila TypeScript llena `path`:
+        // con nombre vacío es el literal de un `import()` dinámico (18M); con
+        // nombre es un literal de texto en un archivo que indexa
+        // dinámicamente ese módulo (18V). Ambos resuelven por módulo, nunca
+        // por el pase global por nombre.
         if cfg.language == "typescript" && !path.is_empty() {
-            refer_ts_dinamico(g, rel, *line, *fuerza, path);
+            refer_ts_dinamico(g, rel, name, *line, *fuerza, path);
             continue;
         }
         refer(
@@ -1105,13 +1108,33 @@ fn resolver_ts_relativo(
 /// archivo destino o sin default con nombre no hay arista: `import(nombre)`
 /// no revive nada. El destino único da evidencia firme, con la misma cola
 /// que `refer` (arista del dueño o `module_refs` a nivel de archivo).
-fn refer_ts_dinamico(g: &mut Graph, rel: &str, line: i64, fuerza: f64, literal: &str) {
+///
+/// T-RUST-18V: con `name` no vacío el sitio es un literal de texto en un
+/// archivo que indexa dinámicamente el módulo (`controller[name]` +
+/// `"listDomainsHandler"`): cuenta como uso del símbolo de ese nombre
+/// definido en el módulo resuelto, y de nada más. Sin símbolo homónimo en
+/// el módulo no hay arista (el texto no cae al pase global por nombre).
+/// Como el contrato no marca qué es export y qué es ayuda interna, casa
+/// con cualquier símbolo del módulo; el alcance al módulo importado es lo
+/// que acota el ruido.
+fn refer_ts_dinamico(
+    g: &mut Graph,
+    rel: &str,
+    name: &str,
+    line: i64,
+    fuerza: f64,
+    literal: &str,
+) {
     if !(literal.starts_with("./") || literal.starts_with("../")) {
         return;
     }
     let Some(archivo) = resolver_ts_relativo(rel, literal, &g.by_file) else {
         return;
     };
+    if !name.is_empty() {
+        refer_ts_texto(g, rel, name, line, fuerza, &archivo);
+        return;
+    }
     let destinos: Vec<String> = g
         .default_exports
         .get(&archivo)
@@ -1126,6 +1149,69 @@ fn refer_ts_dinamico(g: &mut Graph, rel: &str, line: i64, fuerza: f64, literal: 
                     .then(|| sid.clone())
             })
         })
+        .collect();
+    if destinos.is_empty() {
+        return;
+    }
+    let cuota = fuerza / destinos.len() as f64;
+    match &g.owner(rel, line) {
+        Some(src) => {
+            let src = src.clone();
+            g.edges
+                .entry(src.clone())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_edges
+                    .entry(src.clone())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
+                g.call_order
+                    .entry(src)
+                    .or_default()
+                    .push((line, destinos[0].clone()));
+            }
+        }
+        None => {
+            g.module_refs
+                .entry(rel.to_string())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_module_refs
+                    .entry(rel.to_string())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
+            }
+        }
+    }
+}
+
+/// Uso por nombre en texto (T-RUST-18V): el literal nombra un símbolo del
+/// módulo ya resuelto (`archivo`). Solo hay arista si el módulo define ese
+/// nombre; si hay varios homónimos en el mismo archivo, la evidencia se
+/// reparte y la arista es débil, igual que en `refer`.
+fn refer_ts_texto(
+    g: &mut Graph,
+    rel: &str,
+    name: &str,
+    line: i64,
+    fuerza: f64,
+    archivo: &str,
+) {
+    let destinos: Vec<String> = g
+        .by_file
+        .get(archivo)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|sid| g.symbols.get(sid).is_some_and(|s| s.name == name))
         .collect();
     if destinos.is_empty() {
         return;

@@ -157,6 +157,10 @@ pub struct Index {
     /// (facts hash at read time, observations) — runtime files are
     /// re-read when the facts move under them or on `refresh_runtime`.
     runtime: Option<(String, BTreeMap<String, i64>)>,
+    /// Archivos generados (T-RUST-18K, área `generated`): cabecera
+    /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
+    /// en `.gitattributes`. Se calcula una vez sobre las claves de hechos.
+    generated: Option<BTreeSet<String>>,
 }
 
 impl Index {
@@ -230,6 +234,7 @@ impl Index {
             disk,
             derived: None,
             runtime: None,
+            generated: None,
         })
     }
 
@@ -249,6 +254,20 @@ impl Index {
 
     pub fn file_count(&self) -> usize {
         self.facts.len()
+    }
+
+    /// Archivos generados del proyecto (T-RUST-18K, área `generated`,
+    /// decisión M-417 opción B): se detectan por cabecera o
+    /// `.gitattributes` y se cachean. El grafo NO los excluye — sus
+    /// llamadas mantienen vivo el código a mano —; solo la presentación
+    /// los aparta (`--status` los cuenta aparte, duplicados al final).
+    pub fn generated_files(&mut self) -> &BTreeSet<String> {
+        if self.generated.is_none() {
+            let rels: Vec<String> = self.facts.keys().cloned().collect();
+            let set = mcview_facts::generated::scan(&self.cfg.root, &rels);
+            self.generated = Some(set);
+        }
+        self.generated.as_ref().expect("generated just ensured")
     }
 
     /// Content key of the whole index: config fingerprint + version +
@@ -538,6 +557,9 @@ impl Index {
         } else {
             None
         };
+        // Conjunto generado (T-RUST-18K) antes de tomar la derivación:
+        // el grafo lo conserva, la presentación lo aparta.
+        let generated = self.generated_files().clone();
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         let mut brief = mcview_views::orient::orient(
@@ -546,6 +568,7 @@ impl Index {
             &d.rank,
             &d.views.levels,
             dups.as_ref(),
+            &generated,
             target,
             mcview_views::orient::DEFAULT_TOP,
         )?;

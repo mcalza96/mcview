@@ -788,3 +788,82 @@ fn react_router_routes_ts_files_become_entrypoints() {
         assert!(!out.contains(vivo), "{vivo} vivo, no DEAD: {out}");
     }
 }
+
+#[test]
+fn react_router_root_tsx_framework_exports_are_roots() {
+    // T-RUST-18Z: `app/root.tsx` es entrada por convención en React Router
+    // v7 — sus exports de framework (`Layout`, `ErrorBoundary`, `default`,
+    // `meta`, `links`, `loader`, `HydrateFallback`) cuentan como vivos
+    // aunque nada los importe. Forma openship en chico
+    // (`apps/email/client/app/root.tsx` con `Layout:65`,
+    // `ErrorBoundary:105` falsos y `getServerTrpc` + `HotkeyRecorder`
+    // reales). Un helper `export const` sin uso sigue DEAD.
+    let dir = fixture("tsrrroot");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"mail\", \"dependencies\": {\"react-router\": \"^7.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "apps/email/client/app/root.tsx",
+        "import { Links, Meta, Scripts } from \"react-router\";\n\
+        export function Layout({ children }: { children: React.ReactNode }) {\n\
+          return <html><body>{children}</body></html>;\n\
+        }\n\
+        \n\
+        export function ErrorBoundary() {\n\
+          return <p>algo fallo</p>;\n\
+        }\n\
+        \n\
+        export default function App() {\n\
+          return <Scripts />;\n\
+        }\n\
+        \n\
+        export const meta = () => [{ title: \"x\" }];\n\
+        export const links = () => [];\n\
+        export const loader = async () => null;\n\
+        export const HydrateFallback = () => <p>cargando</p>;\n\
+        export function getServerTrpc() { return 1; }\n\
+        export const HotkeyRecorder = () => 1;\n\
+        export const helper = () => 1;\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let decs = v.get("decorators").and_then(|e| e.as_array()).expect("decorators");
+    assert!(
+        decs.iter().any(|d| d[0] == "react_router_root"),
+        "declara react_router_root: {out}"
+    );
+    assert!(
+        !out.contains("NOTHING REAL WAS FOUND"),
+        "el root.tsx es raíz real: {out}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--force"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        toml(&dir).contains("decorators = [\"react_router_root\"]"),
+        "el toml declara react_router_root"
+    );
+
+    // Candados: framework vivo, helpers sin uso DEAD.
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    for vivo in [
+        "Layout",
+        "ErrorBoundary",
+        "App",
+        "meta",
+        "links",
+        "loader",
+        "HydrateFallback",
+    ] {
+        assert!(!out.contains(vivo), "{vivo} vivo, no DEAD: {out}");
+    }
+    for muerto in ["getServerTrpc", "HotkeyRecorder", "helper"] {
+        assert!(out.contains(muerto), "{muerto} sin uso sigue DEAD: {out}");
+    }
+}

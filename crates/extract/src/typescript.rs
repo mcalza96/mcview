@@ -50,6 +50,67 @@ pub fn is_astro_endpoint_path(rel: &str) -> bool {
     is_ts && !rel.ends_with(".d.ts") && rel.split('/').any(|seg| seg == "pages")
 }
 
+/// Framework exports de React Router v7 en `app/root.tsx` (T-RUST-18Z):
+/// `Layout`, `ErrorBoundary`, `meta`, `links`, `loader`,
+/// `HydrateFallback` más el `default`. React Router los llama por nombre y
+/// ubicación — la entrada por convención — así que el extractor los marca
+/// con `REACT_ROUTER_ROOT_DECORATOR` y el init declara ese decorador en
+/// `[roots]`, igual que `astro_route` (T-RUST-18B). Un helper `export const`
+/// sin uso no lleva decorador y sigue DEAD.
+pub const REACT_ROUTER_ROOT_EXPORTS: &[&str] = &[
+    "Layout",
+    "ErrorBoundary",
+    "meta",
+    "links",
+    "loader",
+    "HydrateFallback",
+];
+
+/// Decorador que el extractor emite sobre los exports de framework de
+/// `app/root.tsx`. Declarado por `mcview --init` en `[roots] decorators`,
+/// así el grafo los enraíza como producto sin tocar grafo ni vistas.
+pub const REACT_ROUTER_ROOT_DECORATOR: &str = "react_router_root";
+
+/// Si `rel` es el `root.tsx` de React Router (`app/root.tsx` a cualquier
+/// profundidad: `apps/email/client/app/root.tsx` también): el basename
+/// decide y el padre debe ser `app` — `app/routes/root.tsx` no califica.
+pub fn is_react_router_root_path(rel: &str) -> bool {
+    let mut segs = rel.split('/');
+    if segs.next_back() != Some("root.tsx") {
+        return false;
+    }
+    segs.next_back() == Some("app")
+}
+
+/// `(línea, nombre)` de cada export de framework directo del `root.tsx`:
+/// los nombrados en `REACT_ROUTER_ROOT_EXPORTS` más el default (su nombre
+/// local — el framework lo llama por lugar). Solo declaraciones directas,
+/// igual que `astro_exported_verbs`; `export … from "…"` re-exporta nombres
+/// ajenos y no cuenta.
+fn root_framework_exports(nodes: &[Node], src: &str) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    for n in nodes {
+        if n.kind() != "export_statement" {
+            continue;
+        }
+        if n.child_by_field_name("source").is_some() {
+            continue;
+        }
+        let line = (n.start_position().row + 1) as u32;
+        for nm in named_exported_names(*n, src) {
+            if REACT_ROUTER_ROOT_EXPORTS.contains(&nm.as_str()) {
+                out.push((line, nm));
+            }
+        }
+        if let Some(nm) = default_exported_name(*n, src) {
+            out.push((line, nm));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// `(line, name)` of every Astro verb exported straight from the file:
 /// `export const GET …` / `export [async] function GET …` directly under
 /// an `export_statement`. A verb-named helper nested inside something else
@@ -612,17 +673,27 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let tree = parser.parse(src, None)?;
     let root = tree.root_node();
     let nodes = walk(root);
-    let decorators: Vec<DecoratorEntry> = match rel {
-        Some(rel) if is_astro_endpoint_path(rel) => astro_exported_verbs(&nodes, src)
-            .into_iter()
-            .map(|(line, name)| DecoratorEntry {
-                line,
-                name,
-                decorators: vec![ASTRO_ROUTE_DECORATOR.to_owned()],
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let mut decorators: Vec<DecoratorEntry> = Vec::new();
+    if let Some(rel) = rel {
+        if is_astro_endpoint_path(rel) {
+            decorators.extend(astro_exported_verbs(&nodes, src).into_iter().map(
+                |(line, name)| DecoratorEntry {
+                    line,
+                    name,
+                    decorators: vec![ASTRO_ROUTE_DECORATOR.to_owned()],
+                },
+            ));
+        }
+        if is_react_router_root_path(rel) {
+            decorators.extend(root_framework_exports(&nodes, src).into_iter().map(
+                |(line, name)| DecoratorEntry {
+                    line,
+                    name,
+                    decorators: vec![REACT_ROUTER_ROOT_DECORATOR.to_owned()],
+                },
+            ));
+        }
+    }
 
     // Inventory, walk order first (`ts.py:_build` step 1).
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();

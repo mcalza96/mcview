@@ -1053,6 +1053,7 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     }
     detect_astro_endpoints(root, walked, out);
     detect_react_router_routes(root, walked, out);
+    detect_react_router_root(root, walked, out);
     let pkg = root.join("package.json");
     if pkg.exists() {
         for entry in package_json_entrypoints(&read(&pkg)) {
@@ -1665,6 +1666,168 @@ fn detect_react_router_routes(root: &Path, walked: &[WalkDir], out: &mut Finding
             }
         }
     }
+}
+
+// ------------------------------------------------- detect: react-router root.tsx
+
+/// Exports de framework que React Router v7 llama por nombre y ubicación
+/// en `app/root.tsx` (T-RUST-18Z). Espejo de
+/// `REACT_ROUTER_ROOT_EXPORTS` en `crates/extract/src/typescript.rs`: el
+/// extractor emite sobre ellos el decorador de abajo y aquí se declara.
+const RR_ROOT_NAMED: &[&str] = &[
+    "Layout",
+    "ErrorBoundary",
+    "meta",
+    "links",
+    "loader",
+    "HydrateFallback",
+];
+
+/// Nombre del decorador que el extractor emite sobre esos exports.
+/// Declarado en `[roots] decorators`, los enraíza como producto.
+const RR_ROOT_DECORATOR: &str = "react_router_root";
+
+/// Si `rel` es el `root.tsx` de React Router (`app/root.tsx` a cualquier
+/// profundidad): el basename decide y el padre debe ser `app`.
+fn is_rr_root_rel(rel: &str) -> bool {
+    let mut segs = rel.split('/');
+    if segs.next_back() != Some("root.tsx") {
+        return false;
+    }
+    segs.next_back() == Some("app")
+}
+
+/// Exports de framework que declara este `root.tsx` ya sin comentarios:
+/// `export [async] function|const|let|var NOMBRE`, `export { … }` (el local
+/// antes de `as`) y el `default` (`export default …` o `… as default`).
+/// Un helper `export const` sin uso no sale aquí: sigue DEAD.
+fn rr_root_exports(stripped: &str) -> Vec<String> {
+    fn is_word(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+    }
+    fn at(b: &[u8], i: usize, kw: &str) -> bool {
+        let k = kw.as_bytes();
+        i + k.len() <= b.len() && b[i..i + k.len()] == *k
+    }
+    fn skip_ws(b: &[u8], mut i: usize) -> usize {
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'\n' || b[i] == b'\r') {
+            i += 1;
+        }
+        i
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |nm: &str| {
+        if !nm.is_empty() && !out.iter().any(|s| s == nm) {
+            out.push(nm.to_owned());
+        }
+    };
+    // 1) `export const NOMBRE` / `export [async] function NOMBRE`, con
+    // frontera de palabra tras el nombre (`LayoutX` no es `Layout`).
+    for name in RR_ROOT_NAMED {
+        for prefix in [
+            "export const ",
+            "export let ",
+            "export var ",
+            "export function ",
+            "export async function ",
+        ] {
+            let needle = format!("{prefix}{name}");
+            let mut from = 0;
+            while let Some(i) = stripped[from..].find(&needle) {
+                let after = from + i + needle.len();
+                if stripped[after..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+                {
+                    push(name);
+                    break;
+                }
+                from = after;
+            }
+        }
+    }
+    // 2) `export { A, B as C }` y 3) el `default`: se barren los tokens
+    // `export` a bytes, como `rr_route_files`.
+    let b = stripped.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if at(b, i, "export") && (i == 0 || !is_word(b[i - 1])) {
+            let j = skip_ws(b, i + 6);
+            if j < b.len() && b[j] == b'd' {
+                if at(b, j, "default")
+                    && (j + 7 >= b.len() || !is_word(b[j + 7]))
+                {
+                    push("default");
+                }
+            } else if j < b.len() && b[j] == b'{' {                if let Some(off) = b[j..].iter().position(|&c| c == b'}') {
+                    for spec in stripped[j + 1..j + off].split(',') {
+                        let toks: Vec<&str> = spec.split_whitespace().collect();
+                        if toks.is_empty() {
+                            continue;
+                        }
+                        let (local, alias) = if toks.len() >= 3 && toks[1] == "as" {
+                            (toks[0], Some(toks[2]))
+                        } else {
+                            (toks[0], None)
+                        };
+                        if RR_ROOT_NAMED.contains(&local) {
+                            push(local);
+                        }
+                        if alias == Some("default") {
+                            push("default");
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `app/root.tsx` de React Router v7 (T-RUST-18Z): el framework llama sus
+/// exports por nombre y ubicación, así que cuentan como vivos aunque nada
+/// los importe. El extractor ya los marca con `react_router_root`; aquí se
+/// declara ese decorador para enraizarlos como producto, igual que
+/// `astro_route` (T-RUST-18B). Sin esto, en openship
+/// `apps/email/client/app/root.tsx` quedan DEAD `Layout:65` y
+/// `ErrorBoundary:105` (falsos).
+fn detect_react_router_root(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+    let src_root = out.src_root.clone();
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    let mut uses = 0usize;
+    for d in walked {
+        for f in &d.files {
+            let rel = if d.rel == "." {
+                f.clone()
+            } else {
+                format!("{}/{}", d.rel, f)
+            };
+            if !is_rr_root_rel(&rel) {
+                continue;
+            }
+            if is_aux(&rel, &src_root) {
+                continue;
+            }
+            let n = rr_root_exports(&strip_ts_comments(&read(&root.join(&rel))));
+            if n.is_empty() {
+                continue;
+            }
+            uses += n.len();
+            files.insert(rel);
+        }
+    }
+    if files.is_empty() {
+        return;
+    }
+    let example = files.iter().next().cloned().unwrap_or_default();
+    out.decorators
+        .push((RR_ROOT_DECORATOR.to_string(), uses, files.len(), example));
+    out.notes.push(format!(
+        "{} root.tsx file(s) export React Router framework names (Layout/ErrorBoundary/…) — rooted as product via the `react_router_root` decorator below",
+        files.len()
+    ));
 }
 
 // -------------------------------------------------------------- detect: rs

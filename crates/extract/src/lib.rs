@@ -122,7 +122,9 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
 /// path or the extractor produced no facts. Same Rust special-case as
 /// [`extract_file`]: the path travels into the extractor. The TypeScript
 /// row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
-/// `pages/` directory are emitted as `astro_route` decorators.
+/// `pages/` directory are emitted as `astro_route` decorators, and
+/// (T-RUST-18Z) React Router framework exports in `app/root.tsx` as
+/// `react_router_root` decorators.
 pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     let entry = entry_for_path(path)?;
     if entry.id == "rust" {

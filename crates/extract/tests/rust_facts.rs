@@ -160,6 +160,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        // T-RUST-19M: el fixture solo tiene `impl` inherente (sin trait).
+        impl_methods: Vec::new(),
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -187,6 +189,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        // T-RUST-19M: sin `impl Trait` en el fixture.
+        impl_methods: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

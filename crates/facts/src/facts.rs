@@ -134,6 +134,20 @@ pub struct Reexport {
 fn is_false(v: &bool) -> bool {
     !v
 }
+/// Un método dentro de `impl Trait for Tipo` (T-RUST-19M): `line`/`name`
+/// localizan el símbolo función; `trait_name` es el último segmento del
+/// trait (`Visit` en `impl syn::visit::Visit for T`); `trait_path` la ruta
+/// escrita completa (`syn::visit::Visit`). Vacío en las demás filas; se
+/// omite cuando está vacío para que los dorados sin la clave lean como
+/// antes y el round-trip sea byte-idéntico.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImplMethod {
+    pub line: u32,
+    pub name: String,
+    pub trait_name: String,
+    #[serde(default)]
+    pub trait_path: String,
+}
 /// function symbol (the T-RUST-04S precedent); `value` is the literal's
 /// inner text, quotes and prefixes stripped, escapes kept raw
 /// (T-RUST-17B: what `Command::new("kill")`-style raw markers match
@@ -209,6 +223,11 @@ pub struct FileFacts {
     /// sin la clave lean como antes y el round-trip sea byte-idéntico.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reexports: Vec<Reexport>,
+    /// Métodos dentro de `impl Trait for Tipo` (T-RUST-19M), en orden de
+    /// walk. Vacío en las demás filas; se omite cuando está vacío para que
+    /// los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impl_methods: Vec<ImplMethod>,
 }
 
 #[cfg(test)]

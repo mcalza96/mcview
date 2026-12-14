@@ -479,6 +479,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        impl_methods: Vec::new(),
     }
 }
 

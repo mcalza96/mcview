@@ -131,6 +131,13 @@ pub struct FileFacts {
     /// Nested-block fingerprints in walk order (likewise skipped when empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<BlockEntry>,
+    /// Names this TypeScript file default-exports (`export default function F`,
+    /// `export default F;`, `export { F as default }`), in walk order: the
+    /// dynamic-`import()` edge targets them (`T-RUST-18M`). Empty on every
+    /// other row; skipped when empty so goldens without it round-trip
+    /// byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_exports: Vec<String>,
     /// String literals per function in walk order (likewise skipped when
     /// empty, so goldens without literals round-trip byte-identical).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

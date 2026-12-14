@@ -196,6 +196,117 @@ fn is_functional(node: Node, src: &str) -> bool {
     }
 }
 
+/// T-RUST-18M: `import("<literal>")` call? Returns the literal when the call
+/// has exactly one argument and it is a plain relative string literal.
+/// Anything else — an identifier, a template, concatenation, a bare or
+/// absolute specifier — is not a resolvable module use: no site, fail closed
+/// (a non-literal `import()` revives nothing).
+fn dynamic_import_literal(node: Node, src: &str) -> Option<String> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let f = node.child_by_field_name("function")?;
+    if f.kind() != "import" {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let mut paseo = args.walk();
+    let mut named = args.named_children(&mut paseo);
+    let unico = match (named.next(), named.next()) {
+        (Some(solo), None) => solo,
+        _ => return None,
+    };
+    if unico.kind() != "string" {
+        return None;
+    }
+    let t = text(unico, src);
+    let lit = t
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
+    if lit.starts_with("./") || lit.starts_with("../") {
+        Some(lit.to_owned())
+    } else {
+        None
+    }
+}
+
+/// T-RUST-18M: the name this `export_statement` default-exports, if any.
+/// Covered forms: `export default function F` / `class C` / `interface I`
+/// (the anonymous `default` token plus a named declaration); `export default
+/// F;` (the token plus an identifier value); `export { F as default };` (no
+/// token, the alias spells `default`). Anonymous defaults (`export default
+/// () => …`), plain exports and re-exports from another file (`export … from
+/// "…"`: the name lives elsewhere) yield nothing.
+fn default_exported_name(node: Node, src: &str) -> Option<String> {
+    if node.kind() != "export_statement" {
+        return None;
+    }
+    // `export … from "…"` re-exports another file's names, never this one's.
+    if node.child_by_field_name("source").is_some() {
+        return None;
+    }
+    let mut without_token: Option<String> = None;
+    for k in children_of(node) {
+        if !k.is_named() {
+            if k.kind() == "default" {
+                if let Some(d) = node.child_by_field_name("declaration") {
+                    return d
+                        .child_by_field_name("name")
+                        .map(|n| text(n, src).to_owned())
+                        .filter(|s| !s.is_empty());
+                }
+                if let Some(v) = node.child_by_field_name("value") {
+                    if v.kind() == "identifier" {
+                        let t = text(v, src).to_owned();
+                        return Some(t).filter(|s| !s.is_empty());
+                    }
+                    return None;
+                }
+                return None;
+            }
+            continue;
+        }
+        if k.kind() == "export_clause" {
+            for h in children_of(k) {
+                if h.kind() == "export_specifier"
+                    && h.child_by_field_name("alias")
+                        .is_some_and(|a| text(a, src) == "default")
+                    && without_token.is_none()
+                {
+                    without_token = h
+                        .child_by_field_name("name")
+                        .map(|n| text(n, src).to_owned())
+                        .filter(|s| !s.is_empty());
+                }
+            }
+        }
+    }
+    without_token
+}
+
+/// T-RUST-18M: the object pattern receiving this `import()` call's result, if
+/// it is the simple one (`const { A } = await import("./x")` → the pattern).
+/// Only one transparent wrapper is unwrapped (`await`); anything else — no
+/// declarator, a non-pattern name, a nested pattern — is not the simple
+/// pattern and yields nothing.
+fn import_result_pattern(call: Node) -> Option<Node> {
+    let via_await = call
+        .parent()
+        .filter(|p| p.kind() == "await_expression")
+        .unwrap_or(call);
+    let decl = via_await.parent()?;
+    if decl.kind() != "variable_declarator" {
+        return None;
+    }
+    let value = decl.child_by_field_name("value")?;
+    if value != via_await {
+        return None;
+    }
+    let name = decl.child_by_field_name("name")?;
+    (name.kind() == "object_pattern").then_some(name)
+}
+
 /// `ts.py:_reach_of`.
 fn reach_of<'a>(node: Node<'a>) -> Node<'a> {
     if node.kind() == "variable_declarator" {
@@ -402,6 +513,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
 
     // Reference sites (`oracle_dump._ts_ref_sites`, mirroring `_analyze_ts`).
     let mut ref_sites: Vec<RefSite> = Vec::new();
+    // T-RUST-18M: what this file default-exports, in walk order.
+    let mut default_exports: Vec<String> = Vec::new();
     let add = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
         sites.push(RefSite {
             line: (node.start_position().row + 1) as u32,
@@ -437,6 +550,44 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     add(nm, 1.0, true, &mut ref_sites);
                 }
             }
+            // T-RUST-18M: `import("<relativa>")` counts as a use of the module
+            // and of its default export. The literal travels in `path` (the
+            // only row that fills it besides Rust); the graph resolves it
+            // against the caller. The name stays empty: no bare name is read
+            // here, so the generic by-name pass finds nothing for this site.
+            "call_expression" => {
+                if let Some(lit) = dynamic_import_literal(n, src) {
+                    ref_sites.push(RefSite {
+                        line: (n.start_position().row + 1) as u32,
+                        name: String::new(),
+                        fuerza: 1.0,
+                        lexico: true,
+                        path: lit,
+                    });
+                    // …and the simply-destructured names count as uses of the
+                    // module's named exports. Non-lexical: the names ARE bound
+                    // in the caller's scope, and a lexical site would die to
+                    // the scope trim (imports bind through, like statics).
+                    if let Some(pat) = import_result_pattern(n) {
+                        for h in children_of(pat) {
+                            if h.kind() == "shorthand_property_identifier_pattern" {
+                                ref_sites.push(RefSite {
+                                    line: (h.start_position().row + 1) as u32,
+                                    name: text(h, src).to_owned(),
+                                    fuerza: 1.0,
+                                    lexico: false,
+                                    path: String::new(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            "export_statement" => {
+                if let Some(nm) = default_exported_name(n, src) {
+                    default_exports.push(nm);
+                }
+            }
             _ => {}
         }
     }
@@ -469,6 +620,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         decorators,
         skeletons,
         blocks: Vec::new(),
+        default_exports,
         strings: Vec::new(),
     })
 }
@@ -524,6 +676,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         decorators: Vec::new(),
         skeletons: Vec::new(),
         blocks: Vec::new(),
+        default_exports: Vec::new(),
         strings: Vec::new(),
     })
 }

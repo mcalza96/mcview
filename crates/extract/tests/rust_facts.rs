@@ -150,6 +150,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             bloque(7, "helper", "if", 8, "identifier"),
             bloque(7, "helper", "else", 8, "unary_expression(identifier)"),
         ],
+        // T-RUST-18M: fila Rust, sin default-exports.
+        default_exports: Vec::new(),
         strings: Vec::new(),
     };
     let expected_util = FileFacts {
@@ -168,6 +170,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         }],
         skeletons: vec![skel(2, "doble", Some("binary_expression(identifier,identifier)"))],
         blocks: Vec::new(),
+        // T-RUST-18M: fila Rust, sin default-exports.
+        default_exports: Vec::new(),
         strings: Vec::new(),
     };
 

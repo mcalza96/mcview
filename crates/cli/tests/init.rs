@@ -323,8 +323,8 @@ fn typescript_convention_roots_count_as_real() {
         "product_dirs = [\"./\"]"
     );
     assert!(
-        text.contains("#   index.ts — declared in package.json"),
-        "entrypoint de package.json con procedencia: {text}"
+        !text.contains("declared in package.json"),
+        "un main que no existe no se propone ni como comentario: {text}"
     );
 }
 
@@ -392,6 +392,224 @@ fn astro_endpoint_verbs_become_decorator_roots() {
         !out.contains("NOTHING REAL WAS FOUND"),
         "los endpoints Astro son raíces reales: {out}"
     );
+}
+
+#[test]
+fn workspace_package_exports_become_entrypoints() {
+    // T-RUST-18H: cada paquete del workspace declara sus entradas
+    // (`exports`, más `main`/`module`/`bin`) y el init las propone como
+    // raíces de archivo con procedencia. Sin esto, un monorepo con todo
+    // bajo `packages/*` cae al fallback de todo el repo.
+    let dir = fixture("tsws");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"mono\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(&dir, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(
+        &dir,
+        "packages/runonweb/package.json",
+        "{\"name\": \"runonweb\", \"main\": \"./src/main.ts\", \"bin\": {\"cli\": \"./src/cli.ts\"}, \"exports\": {\".\": \"./src/index.ts\", \"./ocr\": {\"types\": \"./src/ocr/index.ts\", \"import\": \"./src/ocr/index.ts\", \"default\": \"./src/ocr/index.ts\"}}}",
+    );
+    write(&dir, "packages/runonweb/src/main.ts", "export const m = 1;\n");
+    write(&dir, "packages/runonweb/src/cli.ts", "export const c = 1;\n");
+    write(&dir, "packages/runonweb/src/index.ts", "export const i = 1;\n");
+    write(&dir, "packages/runonweb/src/ocr/index.ts", "export const o = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let entries = v.get("entrypoints").and_then(|e| e.as_array()).expect("entrypoints");
+    let rels: Vec<&str> = entries
+        .iter()
+        .map(|e| e[0].as_str().expect("rel"))
+        .collect();
+    assert_eq!(
+        rels,
+        vec![
+            "packages/runonweb/src/main.ts",
+            "packages/runonweb/src/cli.ts",
+            "packages/runonweb/src/index.ts",
+            "packages/runonweb/src/ocr/index.ts",
+        ],
+        "main+bin+exports (types/import/default colapsan en una): {out}"
+    );
+    assert!(
+        entries.iter().all(|e| e[1].as_str().unwrap_or("").contains("packages/runonweb/package.json")),
+        "procedencia por paquete: {out}"
+    );
+    assert!(
+        !out.contains("nothing real was found"),
+        "las entradas son raíces reales: {out}"
+    );
+
+    // Una entrada fantasma (no existe el archivo) no se propone.
+    let dir2 = fixture("tswsghost");
+    write(&dir2, "package.json", "{\"name\": \"x\"}\n");
+    write(&dir2, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(
+        &dir2,
+        "packages/p/package.json",
+        "{\"name\": \"p\", \"exports\": {\".\": \"./src/real.ts\", \"./otro\": \"./src/falta.ts\"}}",
+    );
+    write(&dir2, "packages/p/src/real.ts", "export const r = 1;\n");
+    let (code, out, _err) = run(&dir2, &["--init", "--json"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    let rels: Vec<&str> = v
+        .get("entrypoints")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e[0].as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    assert_eq!(rels, vec!["packages/p/src/real.ts"], "solo archivos reales: {out}");
+}
+
+#[test]
+fn duplicate_index_stems_get_unique_service_keys_and_valid_toml() {
+    // Retorno T-RUST-18H (falla 1): dos paquetes exportando `index.ts`
+    // escribían `index = ...` dos veces y el toml no parseaba (openship,
+    // línea 58: duplicate key). Las claves se califican por paquete.
+    let dir = fixture("tssvcdup");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/alfa/package.json",
+        "{\"name\": \"alfa\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/alfa/src/index.ts", "export const a = 1;\n");
+    write(
+        &dir,
+        "packages/beta/package.json",
+        "{\"name\": \"beta\", \"exports\": {\".\": \"./src/index.ts\", \"./cli\": \"./src/cli.ts\"}}",
+    );
+    write(&dir, "packages/beta/src/index.ts", "export const b = 1;\n");
+    write(&dir, "packages/beta/src/cli.ts", "export const c = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let table: toml::Table = text.parse().expect("el toml generado debe parsear");
+    let svc = table
+        .get("services")
+        .and_then(|s| s.as_table())
+        .expect("[services] presente");
+    assert_eq!(svc.len(), 3, "un servicio por entrypoint: {svc:?}");
+    for key in ["index", "beta-index", "cli"] {
+        assert!(svc.contains_key(key), "clave única {key}: {svc:?}");
+    }
+    assert!(
+        !line_starting(&text, "dirs = ").contains("\"./\""),
+        "sin fallback: {}",
+        line_starting(&text, "dirs = ")
+    );
+}
+
+#[test]
+fn workspace_apps_and_packages_keep_entrypoints_in_dirs_despite_convention() {
+    // Retorno T-RUST-18H (falla 2, forma openship en chico): con workspaces
+    // `apps/*` + `packages/*` y archivos de convención, `dirs` y
+    // `product_dirs` llevan las entradas detectadas, no `["./"]`, y no
+    // quedan solo como comentarios.
+    let dir = fixture("tswsconv");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"apps/*\", \"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"main\": \"./src/main.ts\"}",
+    );
+    write(&dir, "apps/web/src/main.ts", "export const m = 1;\n");
+    write(&dir, "apps/web/app/page.tsx", "export default 1;\n");
+    write(
+        &dir,
+        "packages/lib/package.json",
+        "{\"name\": \"lib\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/lib/src/index.ts", "export const i = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    for root in ["apps/web/src/main.ts", "packages/lib/src/index.ts"] {
+        assert!(dirs.contains(root), "dirs lleva {root}: {dirs}");
+    }
+    assert!(!dirs.contains("\"./\""), "nada de fallback: {dirs}");
+    let prod = line_starting(&text, "product_dirs = ");
+    for root in ["apps/web/src/main.ts", "packages/lib/src/index.ts"] {
+        assert!(prod.contains(root), "product lleva {root}: {prod}");
+    }
+}
+
+#[test]
+fn next_app_dir_is_a_product_root_and_page_is_not_dead() {
+    // M-466 (retorno 2 T-RUST-18H): el `--init` solo tomaba entradas de
+    // `package.json` y dejaba fuera lo que el framework carga por convención;
+    // en openship quedaban 238 DEAD en `apps/dashboard/src/app` y
+    // `apps/web/src/app`. Para cada paquete con `next` en dependencias, su
+    // `app/` (`src/app/`) y `pages/` van a `dirs` y a `product_dirs`.
+    let dir = fixture("tsnextconv");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"apps/*\", \"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "apps/web/src/app/page.tsx",
+        "export default function Page() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        dirs.contains("apps/web/src/app/"),
+        "dirs lleva el app router: {dirs}"
+    );
+    assert!(
+        dirs.contains("packages/x/src/index.ts"),
+        "dirs lleva el exports: {dirs}"
+    );
+    assert!(!dirs.contains("\"./\""), "nada de fallback: {dirs}");
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("apps/web/src/app/"),
+        "product lleva el app router: {prod}"
+    );
+
+    // …y page.tsx no es DEAD: con su directorio como raíz, el grafo lo ve vivo.
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(!out.contains("page.tsx"), "page.tsx vivo: {out}");
 }
 
 #[test]

@@ -86,6 +86,15 @@ pub struct Findings {
     pub rust_bins: Vec<(String, String)>,
     pub rust_libs: Vec<(String, String)>,
     pub rust_extra_dirs: Vec<(String, String)>,
+    /// Directorios que el framework JS carga por convención (M-466): el
+    /// `--init` contaba `page.tsx`/`route.ts` como «loaded by framework
+    /// CONVENTION» pero no los declaraba, y en openship quedaban 238 DEAD en
+    /// `apps/dashboard/src/app` y `apps/web/src/app`. Para cada paquete con el
+    /// framework en dependencias se agrega su directorio si existe: Next
+    /// `app/` (`src/app/`) y `pages/` (`src/pages/`), react-router
+    /// `app/routes`, astro `src/pages`, sveltekit `src/routes`. Van a `dirs` y
+    /// a `product_dirs`: sin ellos, las páginas quedan DEAD.
+    pub convention_dirs: Vec<(String, String)>,
     /// Archivos de código generado detectados (T-RUST-18K): cabecera
     /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
     /// en `.gitattributes`. `--init` solo lo informa: no se escribe en el
@@ -1044,10 +1053,305 @@ fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let pkg = root.join("package.json");
     if pkg.exists() {
         for entry in package_json_entrypoints(&read(&pkg)) {
-            out.entrypoints
-                .push((entry, "declared in package.json".to_string()));
+            // Solo archivos reales: un `main` que apunta a `dist/` (salida
+            // de build) o a un archivo que no existe no es una raíz
+            // (retorno 18H: con convención ya no se pisa con `./` y el
+            // fantasma quedaría en `dirs`).
+            if root.join(&entry).is_file() {
+                out.entrypoints
+                    .push((entry, "declared in package.json".to_string()));
+            }
         }
     }
+    // Paquetes del workspace (T-RUST-18H): cada package.json declara sus
+    // propias entradas (`exports`, además de `main`/`module`/`bin`). Sin
+    // esto, un monorepo como runonweb (19 entradas en
+    // `packages/runonweb`) no propone ninguna raíz y cae al fallback caro.
+    // La raíz keeps su escáner literal (paridad con el oráculo); los
+    // paquetes del workspace exigen que el archivo exista.
+    let legacy: BTreeSet<String> = package_json_entrypoints(&read(&pkg))
+        .into_iter()
+        .map(|s| {
+            s.strip_prefix("./")
+                .unwrap_or(&s)
+                .to_string()
+        })
+        .collect();
+    for pkg_dir in js_package_dirs(root) {
+        let manifest = if pkg_dir.is_empty() {
+            root.join("package.json")
+        } else {
+            root.join(&pkg_dir).join("package.json")
+        };
+        // La raíz ya aportó `main`/`module`/`bin` por el escáner literal
+        // (paridad con el oráculo); aquí solo suma sus `exports`, si tiene.
+        let skip_legacy = manifest == pkg;
+        let Ok(src) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let why = if pkg_dir.is_empty() {
+            "declared in package.json".to_string()
+        } else {
+            format!("declared in {pkg_dir}/package.json")
+        };
+        let mut seen_here: BTreeSet<String> = BTreeSet::new();
+        for target in js_package_entry_targets(&src) {
+            // En la raíz el escáner literal ya aportó main/module/bin.
+            if skip_legacy && legacy.contains(&target) {
+                continue;
+            }
+            let rel = normpath(&join_rel(&pkg_dir, &target));
+            if rel.starts_with("..") || rel == "." {
+                continue;
+            }
+            if !root.join(&rel).is_file() || !seen_here.insert(rel.clone()) {
+                continue;
+            }
+            if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
+                out.entrypoints.push((rel, why.clone()));
+            }
+        }
+    }
+    // Directorios de convención del framework (M-466, retorno 2 T-RUST-18H):
+    // lo que el framework carga por nombre (`app/` de Next, `app/routes` de
+    // react-router, `src/pages` de astro, `src/routes` de sveltekit) no sale
+    // de `package.json`, así que sin esto queda fuera de `dirs` y sus
+    // páginas se leen como DEAD.
+    out.convention_dirs = js_framework_convention_dirs(root);
+}
+
+// ------------------------------------------------- detect: js workspaces
+
+/// Directorios de paquetes JS/TS del repo (T-RUST-18H), relativos a la
+/// raíz (`""` = la raíz misma): la raíz más cada directorio que calce con
+/// `workspaces` del package.json raíz o con `packages:` de
+/// `pnpm-workspace.yaml`. Solo directorios con package.json propio.
+/// Ordenados para un `--init` determinista.
+fn js_package_dirs(root: &Path) -> Vec<String> {
+    let mut patterns: Vec<String> = Vec::new();
+    if let Ok(src) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&src) {
+            match v.get("workspaces") {
+                Some(serde_json::Value::Array(items)) => {
+                    for i in items {
+                        if let Some(s) = i.as_str() {
+                            patterns.push(s.to_string());
+                        }
+                    }
+                }
+                Some(serde_json::Value::Object(map)) => {
+                    if let Some(pkgs) = map.get("packages") {
+                        if let Some(items) = pkgs.as_array() {
+                            for i in items {
+                                if let Some(s) = i.as_str() {
+                                    patterns.push(s.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Ok(src) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+        patterns.extend(pnpm_workspace_patterns(&src));
+    }
+    let mut dirs: Vec<String> = vec![String::new()];
+    for pat in patterns {
+        let mut hits = glob_rel(root, &pat);
+        hits.sort();
+        for hit in hits {
+            if root.join(&hit).is_dir()
+                && root.join(&hit).join("package.json").is_file()
+                && !dirs.contains(&hit)
+            {
+                dirs.push(hit);
+            }
+        }
+    }
+    dirs.sort();
+    dirs
+}
+
+/// `packages:` de `pnpm-workspace.yaml`: la lista simple de primer nivel
+/// (`- 'patron'`). Para en la próxima clave sin indentar; el resto del
+/// archivo (builds permitidos, overrides) no se interpreta.
+fn pnpm_workspace_patterns(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_packages = false;
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            in_packages = trimmed == "packages:";
+            continue;
+        }
+        if in_packages {
+            let item = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("-\t"));
+            match item {
+                Some(pat) => out.push(
+                    pat.trim().trim_matches('\'').trim_matches('"').to_string(),
+                ),
+                None => break,
+            }
+        }
+    }
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// Entradas declaradas de un package.json (T-RUST-18H): `main`, `module`,
+/// `bin` (string o mapa nombre→ruta) y cada string bajo `exports` (sea
+/// ruta directa o mapa de condiciones `types`/`import`/`default`).
+/// Rutas relativas al directorio del paquete, con `./` inicial quitado.
+/// Solo código JS/TS: fuera quedan `package.json` (patrón
+/// `"./package.json": "./package.json"`), `.css` y `.d.ts` — existen en el
+/// árbol pero no son raíces del grafo (openship: `packages/ui` exporta
+/// `globals.css`, `packages/openship` expone su manifiesto).
+fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
+    fn code_ext_ok(target: &str) -> bool {
+        let base = target.rsplit('/').next().unwrap_or(target);
+        let lower = base.to_ascii_lowercase();
+        for d in [".d.ts", ".d.mts", ".d.cts"] {
+            if lower.ends_with(d) {
+                return false;
+            }
+        }
+        matches!(
+            lower.rsplit('.').next().unwrap_or(""),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+        )
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(pkg_src) else {
+        return Vec::new();
+    };
+    let Some(obj) = v.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in ["main", "module"] {
+        if let Some(s) = obj.get(key).and_then(|x| x.as_str()) {
+            out.push(s.to_string());
+        }
+    }
+    match obj.get("bin") {
+        Some(serde_json::Value::String(s)) => out.push(s.clone()),
+        Some(serde_json::Value::Object(map)) => {
+            let mut names: Vec<&String> = map.keys().collect();
+            names.sort();
+            for n in names {
+                if let Some(s) = map[n].as_str() {
+                    out.push(s.to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    fn walk_exports(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Object(map) => {
+                for (_, child) in map {
+                    walk_exports(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(exports) = obj.get("exports") {
+        walk_exports(exports, &mut out);
+    }
+    out.into_iter()
+        .filter_map(|s| {
+            let s = s.strip_prefix("./").unwrap_or(&s).to_string();
+            if s.is_empty() || s.starts_with('.') || s.starts_with('/') {
+                return None;
+            }
+            if !code_ext_ok(&s) {
+                return None;
+            }
+            Some(s)
+        })
+        .collect()
+}
+
+// ------------------------------------------------- detect: js conventions
+
+/// Directorios que el framework JS carga por convención (M-466, retorno 2
+/// T-RUST-18H), relativos a la raíz con `/` final: para cada paquete del
+/// workspace con el framework en dependencias (`dependencies`,
+/// `devDependencies` o `peerDependencies`), su directorio de convención si
+/// existe en el árbol. Next usa el App Router (`app/`, `src/app/`) y el Pages
+/// Router (`pages/`, `src/pages/`); react-router `app/routes`; astro
+/// `src/pages`; sveltekit `src/routes`. Solo directorios reales, ordenados
+/// para un `--init` determinista.
+fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
+    fn has_dep(manifest: &serde_json::Value, name: &str) -> bool {
+        ["dependencies", "devDependencies", "peerDependencies"]
+            .iter()
+            .any(|k| {
+                manifest
+                    .get(k)
+                    .and_then(|d| d.as_object())
+                    .is_some_and(|d| d.contains_key(name))
+            })
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for pkg_dir in js_package_dirs(root) {
+        let manifest_path = if pkg_dir.is_empty() {
+            root.join("package.json")
+        } else {
+            root.join(&pkg_dir).join("package.json")
+        };
+        let Ok(src) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&src) else {
+            continue;
+        };
+        let label = if pkg_dir.is_empty() {
+            "package.json".to_string()
+        } else {
+            format!("{pkg_dir}/package.json")
+        };
+        let mut cands: Vec<(&str, &str)> = Vec::new();
+        if has_dep(&manifest, "next") {
+            cands.extend(
+                ["app", "src/app", "pages", "src/pages"]
+                    .iter()
+                    .map(|d| (*d, "next")),
+            );
+        }
+        if has_dep(&manifest, "react-router") {
+            cands.push(("app/routes", "react-router"));
+        }
+        if has_dep(&manifest, "astro") {
+            cands.push(("src/pages", "astro"));
+        }
+        if has_dep(&manifest, "@sveltejs/kit") {
+            cands.push(("src/routes", "sveltekit"));
+        }
+        for (sub, fw) in cands {
+            let rel = normpath(&join_rel(&pkg_dir, sub));
+            if rel.starts_with("..") || rel == "." {
+                continue;
+            }
+            if !root.join(&rel).is_dir() {
+                continue;
+            }
+            let rel = format!("{rel}/");
+            if out.iter().any(|(d, _)| d == &rel) {
+                continue;
+            }
+            out.push((rel, format!("framework convention ({fw}) in {label}")));
+        }
+    }
+    out.sort();
+    out
 }
 
 // ------------------------------------------------- detect: astro endpoints
@@ -1459,6 +1763,71 @@ fn project_name(root: &Path) -> String {
         .unwrap_or_else(|| "project".to_string())
 }
 
+/// Clave única para `[services]` (T-RUST-18H retorno): el tallo del archivo
+/// (`index` de `index.ts`) colisiona en cuanto dos paquetes exportan un
+/// `index` — el toml repetía `index = ...` y no parseaba (openship, línea
+/// 58: duplicate key). Primer candidato el tallo; si está tomado, se califica
+/// subiendo por los directorios (saltando `src`/`lib`/`app`/`pages`, que no
+/// discriminan) hasta desempatar; último recurso, sufijo `-2`, `-3`.
+/// Solo `[A-Za-z0-9_-]` (clave TOML sin comillas); lo demás va a `_`.
+fn unique_service_key(rel: &str, used: &mut BTreeSet<String>) -> String {
+    fn clean(s: &str) -> String {
+        let c: String = s
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if c.is_empty() {
+            "_".to_string()
+        } else {
+            c
+        }
+    }
+    const SKIP: &[&str] = &["src", "lib", "app", "pages"];
+    let base = basename_posix(rel);
+    let stem = match base.rfind('.') {
+        Some(i) => &base[..i],
+        None => base,
+    };
+    let mut chain: Vec<&str> = vec![stem];
+    let mut cands: Vec<String> = vec![clean(stem)];
+    if let Some(i) = rel.rfind('/') {
+        for seg in rel[..i].rsplit('/') {
+            if SKIP.contains(&seg) {
+                continue;
+            }
+            chain.push(seg);
+            cands.push(
+                chain
+                    .iter()
+                    .rev()
+                    .map(|s| clean(s))
+                    .collect::<Vec<_>>()
+                    .join("-"),
+            );
+        }
+    }
+    for cand in &cands {
+        if used.insert(cand.clone()) {
+            return cand.clone();
+        }
+    }
+    let full = cands.last().cloned().unwrap_or_else(|| "_".to_string());
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{full}-{n}");
+        if used.insert(cand.clone()) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
 fn pad_to(s: &str, width: usize) -> String {
     let n = s.chars().count();
     if n >= width {
@@ -1592,6 +1961,12 @@ pub fn render(root: &Path, f: &Findings) -> String {
         for (rel, why) in f.entrypoints.iter().take(10) {
             l.push(format!("#   {} — {why}", in_config(rel)));
         }
+        if f.entrypoints.len() > 10 {
+            l.push(format!(
+                "#   … and {} more entrypoints, all listed in `dirs` and `[services]` below",
+                f.entrypoints.len() - 10
+            ));
+        }
     }
 
     if !f.rust_bins.is_empty() {
@@ -1611,11 +1986,11 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
 
-    // Los ARCHIVOS entrypoint, no su directorio padre.
+    // Los ARCHIVOS entrypoint, no su directorio padre — TODOS, no solo 10:
+    // en un monorepo (openship, 47) truncar dejaba raíces fuera de `dirs`.
     let mut dirs: Vec<String> = f
         .entrypoints
         .iter()
-        .take(10)
         .map(|(rel, _)| in_config(rel))
         .collect();
     if !f.rust_bins.is_empty() {
@@ -1637,6 +2012,23 @@ pub fn render(root: &Path, f: &Findings) -> String {
             dirs.push(d.clone());
         }
     }
+    // Convención del framework (M-466): los directorios que el framework
+    // carga por nombre son raíces y son producto. Sin ellos, `dirs` solo
+    // llevaría las entradas de `package.json` y las páginas quedarían DEAD.
+    for (d, _) in &f.convention_dirs {
+        let dir = in_config(d);
+        let dir = if dir.ends_with('/') {
+            dir
+        } else {
+            format!("{dir}/")
+        };
+        if !dirs.contains(&dir) {
+            dirs.push(dir.clone());
+        }
+        if !product.contains(&dir) {
+            product.push(dir);
+        }
+    }
 
     if let Some(conv) = &f.convention_roots {
         l.push("#".into());
@@ -1649,16 +2041,32 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push(
-            "#   are found by convention — nothing to declare. `dirs` below is the rest of the"
+            "#   are found by convention: each framework directory below declares one, so"
                 .into(),
         );
         l.push(
-            "#   source: it is a root so that what only it touches is not read as dead, and it"
+            "#   that what only it touches is not read as dead, and it is product so it is"
                 .into(),
         );
-        l.push("#   is product so it is not read as tests.".into());
-        dirs = vec!["./".to_string()];
-        product = dirs.clone();
+        l.push("#   not read as tests.".into());
+        for (rel, why) in f.convention_dirs.iter().take(10) {
+            l.push(format!("#   {} — {why}", in_config(rel)));
+        }
+        if f.convention_dirs.len() > 10 {
+            l.push(format!(
+                "#   … and {} more framework directories, all listed in `dirs` and `product_dirs` below",
+                f.convention_dirs.len() - 10
+            ));
+        }
+        // Con workspaces (`apps/*`, `packages/*`) las entradas declaradas
+        // YA están en `dirs`: pisarlas con `["./"]` borraba las 47 raíces y
+        // el candado «nada de fallback en un workspace» lo prohíbe. Solo sin
+        // entrypoints ni directorios de convención (Next.js puro sin
+        // dependencias declaradas) `dirs` sigue siendo todo el repo.
+        if f.entrypoints.is_empty() && f.convention_dirs.is_empty() {
+            dirs = vec!["./".to_string()];
+            product = dirs.clone();
+        }
     }
 
     if !has_real_root(f) {
@@ -1758,12 +2166,12 @@ pub fn render(root: &Path, f: &Findings) -> String {
         );
         l.push("# which is the truth about a shared `services/` directory.".into());
         l.push("[services]".into());
-        for (rel, why) in f.entrypoints.iter().take(10) {
-            let base = basename_posix(rel);
-            let svc = match base.rfind('.') {
-                Some(i) => &base[..i],
-                None => base,
-            };
+        // Claves únicas: el tallo solo (`index`) colisiona entre paquetes y
+        // el toml no parseaba (openship: `index` ×4). Se califica por
+        // paquete/directorio hasta desempatar.
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        for (rel, why) in &f.entrypoints {
+            let svc = unique_service_key(&in_config(rel), &mut used);
             let left = format!("{svc} = \"{}\"", in_config(rel));
             l.push(format!("{}# {why}", pad_to(&left, 46)));
         }
@@ -1927,6 +2335,7 @@ fn findings_json(f: &Findings) -> serde_json::Value {
         if let Some(conv) = &f.convention_roots {
             if !conv.is_empty() {
                 map.insert("convention_roots".into(), json!(conv));
+                map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
                 if let Some(doors) = &f.door_candidates {
                     map.insert("door_candidates".into(), pairs(doors));
                 }

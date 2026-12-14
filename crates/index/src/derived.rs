@@ -469,13 +469,22 @@ pub(crate) fn homonym_entries(
                     && sym.end <= o.end
                     && (o.line < sym.line || sym.end < o.end)
             });
-            // T-RUST-18Y: names referenced inside this copy's own
-            // range, innermost function wins (the `primitive_entries`
-            // rule): what the graph resolves into call edges.
+            // T-RUST-18Y retorno 1: delegation evidence rides on the
+            // entries so the chokepoint (`analyze`) can tell a layered
+            // call apart from a real divergence. `calls` is bare
+            // identifier uses in this copy's range (lexical sites:
+            // recursion and `every(f)` live here — the copy calling
+            // itself, never delegation); `member_calls` is member uses
+            // (`mod.f`, `m["f"]` — non-lexical sites, the outward
+            // edge). Both use the innermost-function rule (the
+            // `primitive_entries` rule): what the graph resolves into
+            // call edges. Only TypeScript emits non-lexical sites, so
+            // other languages keep `member_calls` empty (no behavior
+            // change there).
             let mut calls: Vec<String> = ff
                 .ref_sites
                 .iter()
-                .filter(|s| !s.name.is_empty())
+                .filter(|s| !s.name.is_empty() && s.lexico)
                 .filter(|s| sym.line <= s.line && s.line <= sym.end)
                 .filter(|s| {
                     !ff.symbols.iter().any(|o| {
@@ -490,6 +499,24 @@ pub(crate) fn homonym_entries(
                 .collect();
             calls.sort();
             calls.dedup();
+            let mut member_calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| !s.name.is_empty() && !s.lexico)
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .filter(|s| {
+                    !ff.symbols.iter().any(|o| {
+                        o.kind == "function"
+                            && (o.line, &o.name) != (sym.line, &sym.name)
+                            && o.line <= s.line
+                            && s.line <= o.end
+                            && (o.end - o.line) < (sym.end - sym.line)
+                    })
+                })
+                .map(|s| s.name.clone())
+                .collect();
+            member_calls.sort();
+            member_calls.dedup();
             out.push(HomonymEntry {
                 name: sym.name.clone(),
                 file: rel.clone(),
@@ -499,6 +526,7 @@ pub(crate) fn homonym_entries(
                 default_export: ff.default_exports.iter().any(|n| n == &sym.name),
                 skeleton: skel,
                 calls,
+                member_calls,
                 file_refs: file_refs.clone(),
             });
         }

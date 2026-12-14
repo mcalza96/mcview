@@ -405,7 +405,11 @@ impl Index {
             duplicates: &d.duplicates,
         };
         if let Ok(text) = serde_json::to_string(&blob) {
-            self.disk.put(&self.derived_key(&d.hash), &text);
+            // The new blob supersedes any older derived blob in the pack
+            // (same facts, new hash; or an older index version): keep only
+            // it, so the pack stays bounded.
+            self.disk
+                .put_unique_by_prefix("index-v", &self.derived_key(&d.hash), &text);
         }
     }
 

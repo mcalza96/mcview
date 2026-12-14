@@ -98,6 +98,18 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
+/// sha256 of raw bytes (pack signatures: detect a concurrent rewrite).
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().into()
+}
+
+/// Signature of pack bytes for the no-rewrite fast path.
+fn pack_sig(bytes: &[u8]) -> (u64, [u8; 32]) {
+    (bytes.len() as u64, sha256_bytes(bytes))
+}
+
 /// `<root>/.mcview/cache` — the ticket's declared location.
 pub fn cache_dir(root: &Path) -> PathBuf {
     root.join(".mcview").join("cache")
@@ -124,17 +136,50 @@ fn key_is_live(key: &str) -> bool {
     ) if mid == EXTRACTOR_CODE_HASH)
 }
 
-/// In-memory state: the pack as loaded (`map`), plus which keys this run
-/// actually saw (`live`). The sweep writes back only `live`.
+/// Derived blobs (`index-v<N>-<hash>`, owned by `crates/index`) share the
+/// pack. They are opaque here: the reader validates version and content,
+/// so carrying them is at worst a miss. The sweep never drops them — no
+/// file walk observes them, so they are never in any `live` set; dropping
+/// "unseen" keys would delete them on every run and force a rebuild of
+/// the derivations each time (the warm-run cost of T-RUST-19E).
+fn key_is_derived(key: &str) -> bool {
+    let mut parts = key.split('-');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("index"), Some(_), Some(_), None)
+    )
+}
+
+/// What the pack may hold: today's file keys plus derived blobs. Anything
+/// else is filtered at load and dies at the next write.
+fn key_is_kept(key: &str) -> bool {
+    key_is_live(key) || key_is_derived(key)
+}
+
+/// In-memory state: the pack as loaded (`map`), which of its keys were
+/// already there (`base`: the merge/sweep snapshot), which keys this run
+/// actually saw (`live`: the closing sweep only drops `base` keys outside
+/// it, so a concurrent writer's newcomers are carried, never deleted).
 #[derive(Default)]
 struct State {
     loaded: bool,
     map: BTreeMap<String, String>,
+    base: BTreeSet<String>,
     live: BTreeSet<String>,
-    /// Set by `put` only: this instance added entries that no explicit
-    /// `flush` has persisted yet. `get`-only instances (e.g. `reindex`,
-    /// disabled runs) never write on drop — they added nothing, so there
-    /// is nothing to persist.
+    /// Signature `(len, sha256)` of the pack bytes as loaded: when the
+    /// bytes on disk still match, no concurrent writer landed meanwhile
+    /// and the merge is a no-op.
+    loaded_sig: Option<(u64, [u8; 32])>,
+    /// Set by any `get`/`put`: the instance actually observed keys. A
+    /// `flush` from an instance that observed nothing (empty walk: the
+    /// driver over a tree with no `.rs`, a language filter matching
+    /// nothing) writes nothing — it saw a subset it cannot judge, and
+    /// sweeping would wipe another view's keys.
+    touched: bool,
+    /// Set by `put`/`put_unique_by_prefix` only: this instance added
+    /// entries that no explicit [`DiskCache::flush`] has persisted yet.
+    /// `get`-only instances (e.g. `reindex`, disabled runs) never write
+    /// on drop — they added nothing, so there is nothing to persist.
     dirty: bool,
 }
 
@@ -157,27 +202,44 @@ impl DiskCache {
     }
 
     /// Load the pack once (under the caller's lock). Garbage bytes, a
-    /// foreign shape, or entries from another extractor build all end up
-    /// as an empty map — a miss, never wrong facts.
+    /// foreign shape, and entries from another extractor build all end up
+    /// as an empty map — a miss, never wrong facts. Derived blobs
+    /// (`index-v<N>-<hash>`) are carried opaquely; their reader checks
+    /// version and content before trusting them.
     fn ensure_loaded_locked(state: &mut State, pack: &Path) {
         if state.loaded {
             return;
         }
         state.loaded = true;
+        let (bytes, map) = Self::read_pack_filtered(pack);
+        if !bytes.is_empty() {
+            state.loaded_sig = Some((bytes.len() as u64, sha256_bytes(&bytes)));
+        }
+        state.base = map.keys().cloned().collect();
+        state.map = map;
+    }
+
+    /// The pack as it is on disk RIGHT NOW: raw bytes plus the filtered
+    /// map. The merge source for every write, so a concurrent writer's
+    /// keys are never lost to an instance holding a stale snapshot.
+    fn read_pack_filtered(pack: &Path) -> (Vec<u8>, BTreeMap<String, String>) {
         let bytes = match std::fs::read(pack) {
             Ok(b) => b,
-            Err(_) => return,
+            Err(_) => return (Vec::new(), BTreeMap::new()),
         };
         let mut gz = GzDecoder::new(&bytes[..]);
         let mut text = String::new();
         if gz.read_to_string(&mut text).is_err() {
-            return;
+            return (bytes, BTreeMap::new());
         }
         let map: BTreeMap<String, String> = match serde_json::from_str(&text) {
             Ok(m) => m,
-            Err(_) => return,
+            Err(_) => return (bytes, BTreeMap::new()),
         };
-        state.map = map.into_iter().filter(|(k, _)| key_is_live(k)).collect();
+        (
+            bytes,
+            map.into_iter().filter(|(k, _)| key_is_kept(k)).collect(),
+        )
     }
 
     /// `Some(text)` on a hit — the empty string is a cached omission
@@ -186,6 +248,7 @@ impl DiskCache {
     pub fn get(&self, key: &str) -> Option<String> {
         let mut state = self.state.lock().ok()?;
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        state.touched = true;
         let hit = state.map.get(key).cloned();
         if hit.is_some() {
             state.live.insert(key.to_owned());
@@ -203,41 +266,98 @@ impl DiskCache {
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
         state.map.insert(key.to_owned(), text.to_owned());
         state.live.insert(key.to_owned());
+        state.touched = true;
         state.dirty = true;
     }
 
-    /// End-of-run sweep (T-RUST-19E T0): write back only the keys this run
-    /// saw, gzip-packed, rename-atomic; then delete the old per-file
-    /// `<key>.json` entries (previous format, never read anymore) and temp
-    /// leftovers. Keys from another extractor build, deleted files, and
-    /// changed-content keys were never marked live, so they vanish here.
+    /// Store one entry and drop every other entry under `prefix`
+    /// (currently the `index-v` derived blobs of `crates/index`): the new
+    /// blob supersedes its siblings, so the pack stays bounded instead of
+    /// accumulating one blob per facts-hash ever seen.
+    pub fn put_unique_by_prefix(&self, prefix: &str, key: &str, text: &str) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        state.map.insert(key.to_owned(), text.to_owned());
+        state.map.retain(|k, _| k == key || !k.starts_with(prefix));
+        state.live.insert(key.to_owned());
+        state.touched = true;
+        state.dirty = true;
+    }
+
+    /// End-of-run sweep (T-RUST-19E T0, fixed T-RUST-19E-retorno): merge
+    /// this run's puts over whatever the pack holds on disk NOW (a
+    /// concurrent writer's newcomers are carried, never deleted), then
+    /// drop only what THIS instance saw go stale — keys in its load
+    /// snapshot that it never observed live this run (another extractor
+    /// build is already gone: filtered at load; deleted files and
+    /// changed-content keys die here). Derived blobs are never dropped:
+    /// no walk observes them. An instance that observed nothing (empty
+    /// walk, no puts) with no stale keys and no concurrent change writes
+    /// nothing at all — a warm run leaves the pack byte-identical.
     /// Only valid for instances that observed the whole wanted set this
     /// run (the driver, `collect`): a partial instance must never sweep.
     /// Every failure is swallowed — the cache only ever costs time.
     pub fn flush(&self) {
-        match self.state.lock() {
+        let merged = match self.state.lock() {
             Ok(mut state) => {
                 Self::ensure_loaded_locked(&mut state, &self.pack_path());
-                let live = std::mem::take(&mut state.live);
-                state.map.retain(|k, _| live.contains(k));
-                state.live = live;
+                // Observed nothing (empty walk): not ours to judge — leave
+                // the pack alone, only sweep unread legacy files below.
+                if !state.touched {
+                    state.dirty = false;
+                    None
+                } else {
+                let (disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
+                let unchanged_disk = state
+                    .loaded_sig
+                    .is_some_and(|sig| !disk_bytes.is_empty() && pack_sig(&disk_bytes) == sig);
+                // Merge over the fresh pack; our puts win (same key always
+                // carries the same value — both sides derive it from the
+                // same bytes — so there is no real conflict to resolve).
+                let mut merged = fresh;
+                for (k, v) in state.map.iter() {
+                    merged.insert(k.clone(), v.clone());
+                }
+                // Sweep only our own stale keys; derived blobs are carried.
+                let stale: Vec<String> = state
+                    .base
+                    .difference(&state.live)
+                    .filter(|k| !key_is_derived(k))
+                    .cloned()
+                    .collect();
+                let mut swept = false;
+                for k in &stale {
+                    swept |= merged.remove(k).is_some();
+                }
+                // Skip the rewrite when nothing changed: no puts, nothing
+                // swept, and the pack on disk is still the bytes we loaded
+                // (no concurrent writer landed meanwhile). A warm run then
+                // leaves the pack — mtime included — untouched.
+                let skip = !state.dirty && !swept && unchanged_disk;
+                state.map = merged.clone();
+                state.base = merged.keys().cloned().collect();
                 state.dirty = false;
+                if skip {
+                    None
+                } else {
+                    Some(merged)
+                }
+                }
             }
             Err(_) => return,
         };
-        self.write_pack();
+        if let Some(merged) = merged {
+            self.write_pack_map(&merged);
+        }
         self.sweep_legacy();
     }
 
-    /// Serialize the live map (sorted → deterministic bytes), gzip it,
-    /// and rename it over the pack. Readers only ever see a whole old or
-    /// whole new pack.
-    fn write_pack(&self) {
-        let text = match self.state.lock() {
-            Ok(state) => match serde_json::to_string(&state.map) {
-                Ok(t) => t,
-                Err(_) => return,
-            },
+    /// Same as the flush write below, for an already-merged map.
+    fn write_pack_map(&self, map: &BTreeMap<String, String>) {
+        let text = match serde_json::to_string(map) {
+            Ok(t) => t,
             Err(_) => return,
         };
         if std::fs::create_dir_all(&self.dir).is_err() {
@@ -260,20 +380,56 @@ impl DiskCache {
         }
     }
 
-    /// Union-write without sweeping: load the pack, keep everything in it
-    /// plus this instance's puts, write back. No key is dropped and no
-    /// legacy file is deleted — safe for instances that saw only a subset
-    /// (a concurrent sweep may have removed stale keys meanwhile; they
-    /// come back here and die at the next sweep — misses, never wrong).
+    /// Union-write without sweeping: merge this instance's puts over the
+    /// pack as it stands on disk NOW and write back. No key this instance
+    /// saw is dropped, and keys a concurrent sweep deliberately removed
+    /// (in our snapshot, gone from disk, never observed live here) are not
+    /// resurrected. Safe for instances that saw only a subset — a
+    /// concurrent sweep may have removed stale keys meanwhile; they come
+    /// back here and die at the next sweep — misses, never wrong.
     fn persist_union(&self) {
-        match self.state.lock() {
+        let merged = match self.state.lock() {
             Ok(mut state) => {
                 Self::ensure_loaded_locked(&mut state, &self.pack_path());
+                let (disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
+                let fresh_keys: BTreeSet<String> = fresh.keys().cloned().collect();
+                // Keys the disk deliberately dropped after we loaded (a
+                // concurrent sweep): not ours to bring back — unless we
+                // observed them live this run.
+                let dropped: BTreeSet<String> = state
+                    .base
+                    .difference(&fresh_keys)
+                    .filter(|k| !state.live.contains(*k))
+                    .cloned()
+                    .collect();
+                let mut merged = fresh;
+                let mut changed = false;
+                for (k, v) in state.map.iter() {
+                    if dropped.contains(k) {
+                        continue;
+                    }
+                    match merged.get(k) {
+                        Some(ev) if ev == v => {}
+                        _ => {
+                            merged.insert(k.clone(), v.clone());
+                            changed = true;
+                        }
+                    }
+                }
+                state.base = merged.keys().cloned().collect();
                 state.dirty = false;
+                if !changed && state.loaded_sig.is_some_and(|sig| pack_sig(&disk_bytes) == sig) {
+                    None
+                } else {
+                    state.loaded_sig = Some(pack_sig(&disk_bytes));
+                    Some(merged)
+                }
             }
             Err(_) => return,
         };
-        self.write_pack();
+        if let Some(merged) = merged {
+            self.write_pack_map(&merged);
+        }
     }
 
     /// Delete the previous per-file format and temp leftovers. A
@@ -418,6 +574,108 @@ mod tests {
         let cache2 = DiskCache::new(&root);
         assert_eq!(cache2.get(&old), None, "sweep drops foreign keys");
         assert_eq!(cache2.get(&key).as_deref(), Some("{}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn flush_merges_instead_of_overwriting() {
+        // T-RUST-19E-retorno hipótesis A: dos instancias en un proceso.
+        // `b` vuelca primero (drop/union); el flush de `a` fusiona sobre
+        // el pack que ya está en disco en vez de pisarlo.
+        let root = temp_root("merge");
+        let a = DiskCache::new(&root);
+        let b = DiskCache::new(&root);
+        let k1 = cache_key(b"uno", "src/a.rs");
+        let k2 = cache_key(b"dos", "src/b.rs");
+        a.put(&k1, "{\"a\": 1}");
+        b.put(&k2, "{\"b\": 2}");
+        drop(b);
+        a.flush();
+        drop(a);
+        let c = DiskCache::new(&root);
+        assert_eq!(c.get(&k1).as_deref(), Some("{\"a\": 1}"));
+        assert_eq!(c.get(&k2).as_deref(), Some("{\"b\": 2}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn warm_flush_skips_the_rewrite() {
+        // Nada cambió ⇒ el pack ni siquiera se reescribe (mtime intacto).
+        let root = temp_root("skip");
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        let cache = DiskCache::new(&root);
+        cache.put(&key, "{}");
+        cache.flush();
+        let pack = cache_dir(&root).join(PACK_NAME);
+        let m1 = std::fs::metadata(&pack).expect("pack").modified().expect("mtime");
+        let bytes1 = std::fs::read(&pack).expect("pack bytes");
+        // Segunda "corrida": solo hits, sin puts.
+        let warm = DiskCache::new(&root);
+        assert_eq!(warm.get(&key).as_deref(), Some("{}"));
+        warm.flush();
+        let m2 = std::fs::metadata(&pack).expect("pack").modified().expect("mtime");
+        assert_eq!(m1, m2, "warm flush rewrote an unchanged pack");
+        assert_eq!(std::fs::read(&pack).expect("pack bytes"), bytes1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn derived_blobs_survive_the_sweep() {
+        // El barrido nunca toca `index-v*`: ningún walk los observa, así
+        // que nunca están en `live` y antes se perdían en cada corrida.
+        let root = temp_root("derived");
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        let cache = DiskCache::new(&root);
+        cache.put(&key, "{}");
+        cache.put_unique_by_prefix("index-v", "index-v1-abc", "{\"rank\": {}}");
+        cache.flush();
+        // Solo se observa la clave de archivo: el blob igual sobrevive.
+        let run2 = DiskCache::new(&root);
+        assert_eq!(run2.get(&key).as_deref(), Some("{}"));
+        run2.flush();
+        let run3 = DiskCache::new(&root);
+        assert_eq!(run3.get(&key).as_deref(), Some("{}"));
+        assert_eq!(
+            run3.get("index-v1-abc").as_deref(),
+            Some("{\"rank\": {}}"),
+            "el blob derivado sobrevive al barrido"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn put_unique_prunes_sibling_blobs() {
+        // Un blob nuevo reemplaza a sus hermanos: el pack no acumula un
+        // blob por cada hash de hechos jamás visto.
+        let root = temp_root("unique");
+        let cache = DiskCache::new(&root);
+        cache.put_unique_by_prefix("index-v", "index-v1-aaa", "{\"a\": 1}");
+        cache.put_unique_by_prefix("index-v", "index-v1-bbb", "{\"b\": 2}");
+        cache.flush();
+        let run2 = DiskCache::new(&root);
+        assert_eq!(run2.get("index-v1-aaa"), None, "el hermano viejo muere");
+        assert_eq!(run2.get("index-v1-bbb").as_deref(), Some("{\"b\": 2}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn empty_walk_flush_changes_nothing() {
+        // Walk vacío (driver sobre un árbol sin `.rs`): la instancia no
+        // observó nada y el flush no juzga nada — ni escribe ni barre.
+        let root = temp_root("empty");
+        let seed = DiskCache::new(&root);
+        let key = cache_key(b"x", "src/x.rs");
+        seed.put(&key, "{}");
+        seed.flush();
+        drop(seed);
+        let pack = cache_dir(&root).join(PACK_NAME);
+        let bytes = std::fs::read(&pack).expect("seed pack");
+        let barren = DiskCache::new(&root);
+        barren.flush();
+        drop(barren);
+        assert_eq!(std::fs::read(&pack).expect("pack bytes"), bytes);
+        let run2 = DiskCache::new(&root);
+        assert_eq!(run2.get(&key).as_deref(), Some("{}"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

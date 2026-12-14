@@ -463,3 +463,57 @@ fn reexport_ciclo_no_cuelga_y_no_revive() {
         dead(&g)
     );
 }
+
+// T-RUST-19C retorno 2: `app/x/loading.tsx` solo reexporta
+// `export { Sk as default } from '@/components/Sk'` y nadie lo importa:
+// la convención Next carga ese default por lugar, así que la reexportación
+// cuenta como uso de `Sk` desde la raíz (`Sk` vivo y de producto).
+#[test]
+fn reexport_default_convenio_con_alias_cuenta_como_uso_desde_raiz() {
+    let dir = std::env::temp_dir().join(format!(
+        "mcview-19c-ret2-convenio-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir tmp");
+    std::fs::write(
+        dir.join("tsconfig.json"),
+        "{\"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": [\"./*\"]}}}",
+    )
+    .expect("write tsconfig");
+    let mut cfg = config(Vec::new());
+    cfg.root = dir.clone();
+    let g = build(
+        &hechos(vec![
+            (
+                "components/Sk.tsx",
+                "export function Sk(): number {\n\treturn 1;\n}\n",
+            ),
+            (
+                "app/x/loading.tsx",
+                "export { Sk as default } from \"@/components/Sk\";\n",
+            ),
+        ]),
+        &cfg,
+    );
+    let sk = "components/Sk.tsx:1:Sk";
+    assert!(
+        g.module_refs
+            .get("app/x/loading.tsx")
+            .is_some_and(|v| v.contains(sk)),
+        "la convención usa a `Sk` desde la raíz, module_refs de loading: {:?}",
+        g.module_refs.get("app/x/loading.tsx")
+    );
+    assert!(
+        !dead(&g).contains(sk),
+        "`Sk` no muere tras el default de convención, DEAD trae {:?}",
+        dead(&g)
+    );
+    assert!(
+        g.levels()
+            .get("ALIVE_PRODUCT")
+            .is_some_and(|v| v.contains(sk)),
+        "`Sk` es de producto, ALIVE_PRODUCT trae {:?}",
+        g.levels().get("ALIVE_PRODUCT")
+    );
+}

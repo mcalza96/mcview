@@ -1048,6 +1048,42 @@ fn resolve(
             None,
         );
     }
+    // T-RUST-19C retorno 2: el archivo de convención (`loading`, `page`,
+    // `layout`, `route`, `error`, ...) que reexporta con alias a `default`
+    // (`export { Sk as default } from '...'`) usa a `Sk` desde la raíz: la
+    // convención carga ese default por lugar sin que nadie importe el
+    // archivo. Resuelve `@/...` con tsconfig (19B) y sigue la cadena del
+    // retorno 1 hasta la declaración. El destino entra a `module_refs`
+    // (línea 0: el archivo de convención no tiene dueño propio) y a raíces
+    // de producto con razón `convention` (la convención es raíz y es
+    // producto). Sin destinos no hay nada (fail-closed, como el import
+    // conocido).
+    if cfg.language == "typescript" && es_archivo_convenio(rel) {
+        for (exp, orig, spec) in &facts.reexports {
+            if exp != "default" {
+                continue;
+            }
+            let archivo = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut());
+            let Some(archivo) = archivo else {
+                continue;
+            };
+            let destinos =
+                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig);
+            if destinos.is_empty() {
+                continue;
+            }
+            emitir_ts_resuelto(g, rel, 0, 1.0, destinos.clone());
+            for d in destinos {
+                g.roots.insert(d.clone());
+                g.product_roots.insert(d.clone());
+                *g.reasons.entry("convention".to_owned()).or_insert(0) += 1;
+                g.roots_by_reason
+                    .entry("convention".to_owned())
+                    .or_default()
+                    .insert(d);
+            }
+        }
+    }
 }
 
 /// Métodos de traits externos sin sitio de llamada en el repo (T-RUST-18E):
@@ -1713,6 +1749,27 @@ fn es_exportado(g: &Graph, archivo: &str, nombre: &str) -> bool {
         return true;
     }
     exportada(g, archivo, nombre)
+}
+
+/// `true` cuando el archivo lo carga el framework por lugar (T-RUST-19C
+/// retorno 2): el stem (base sin extensión) decide, igual que
+/// `is_convention_file` (M-474) en `views/homonyms.rs` — `page`, `layout`,
+/// `loading`, `not-found`, `error`, `route`, `opengraph-image`,
+/// `twitter-image`, cualquier extensión.
+fn es_archivo_convenio(rel: &str) -> bool {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    let stem = base.split('.').next().unwrap_or(base);
+    matches!(
+        stem,
+        "page"
+            | "layout"
+            | "loading"
+            | "not-found"
+            | "error"
+            | "route"
+            | "opengraph-image"
+            | "twitter-image"
+    )
 }
 
 /// Sigue la cadena de reexports desde `primero` buscando `importado`

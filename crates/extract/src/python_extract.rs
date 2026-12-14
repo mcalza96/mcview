@@ -221,6 +221,41 @@ fn aliases_of(node: &PyNode) -> &[(String, Option<String>)] {
     }
 }
 
+/// Nombres que el intérprete despacha solo (PEP 562): un `__getattr__` o
+/// `__dir__` definido a nivel de módulo atiende los accesos a atributos
+/// del módulo sin que ningún texto lo nombre. T-RUST-18J los transcribe
+/// como un sitio a nivel de módulo (línea 0: fuera de todo span, sin
+/// dueño), que `graph::refer` lleva a `module_refs` y de ahí a la semilla
+/// viva — igual que una llamada `f()` suelta a nivel de módulo. Dentro de
+/// una clase o función la semántica es otra y no se emite nada.
+const PEP562_MODULO: [&str; 2] = ["__getattr__", "__dir__"];
+
+/// Nombres PEP 562 a nivel de módulo, en orden de fuente. Solo el alcance
+/// clase/función descalifica (`if`/`try` a nivel de módulo siguen siendo
+/// módulo).
+fn pep562_de_modulo(nodo: &PyNode, dentro: bool, salida: &mut Vec<String>) {
+    match &nodo.kind {
+        Kind::Function { name, .. } => {
+            if !dentro && PEP562_MODULO.contains(&name.as_str()) {
+                salida.push(name.clone());
+            }
+            for hijo in &nodo.children {
+                pep562_de_modulo(hijo, true, salida);
+            }
+        }
+        Kind::Class { .. } => {
+            for hijo in &nodo.children {
+                pep562_de_modulo(hijo, true, salida);
+            }
+        }
+        _ => {
+            for hijo in &nodo.children {
+                pep562_de_modulo(hijo, dentro, salida);
+            }
+        }
+    }
+}
+
 fn descend(node: &PyNode, mark: Option<String>, branches: &mut BTreeMap<u32, String>) {
     let mut marked: HashMap<usize, String> = HashMap::new();
     let ptr = |n: &PyNode| n as *const PyNode as usize;
@@ -389,6 +424,23 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 });
             }
         }
+    }
+
+    // T-RUST-18J: la llamada implícita del intérprete a la PEP 562 de
+    // módulo. Línea 0 a propósito: fuera de todo span no tiene dueño (el
+    // `def` se contendría a sí mismo y el auto-arco no alcanza la semilla)
+    // y `refer` la lleva a `module_refs`, de donde `levels` la siembra viva.
+    let mut pep562: Vec<String> = Vec::new();
+    pep562_de_modulo(tree, false, &mut pep562);
+    for nombre in pep562 {
+        ref_sites.push(RefSite {
+            line: 0,
+            name: nombre,
+            fuerza: 1.0,
+            lexico: true,
+            // T-RUST-04Q: solo la fila Rust resuelve rutas.
+            path: String::new(),
+        });
     }
 
     // T-RUST-02B: one skeleton per function symbol (walk order) and the

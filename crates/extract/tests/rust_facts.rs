@@ -152,6 +152,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         ],
         // T-RUST-18M: fila Rust, sin default-exports.
         default_exports: Vec::new(),
+        strings: Vec::new(),
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -171,6 +172,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         blocks: Vec::new(),
         // T-RUST-18M: fila Rust, sin default-exports.
         default_exports: Vec::new(),
+        strings: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

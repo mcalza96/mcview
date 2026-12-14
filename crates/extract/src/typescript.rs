@@ -13,15 +13,19 @@
 //! * reference sites for `identifier`, `type_identifier`,
 //!   `nested_type_identifier`, `property_identifier` (weight
 //!   `ATTRIBUTE_WEIGHT`, non-lexical), `shorthand_property_identifier` and
-//!   JSX element names, in walk order.
+//!   JSX element names, in walk order;
+//! * one skeleton per function symbol (`ts.py:skeleton` over the body's
+//!   top-level statements via `ts.py:_shape`), so `duplicates::analyze`
+//!   has shapes to queue (T-RUST-18L).
 //!
 //! Two fields are empty by construction on this side, exactly as in the
 //! oracle export: `alias` (the Python TS path never builds one; imports
 //! surface as ordinary identifier sites) and `branches`/`decorators`
-//! (`TSProject` computes neither). `skeleton` is not part of the
-//! `FileFacts` contract at all, so it stays out of this crate.
+//! (`TSProject` computes neither). `blocks` is likewise empty: the
+//! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
+//! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
-use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
+use mcview_facts::{FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -294,6 +298,69 @@ fn ts_bound(root: Node, src: &str) -> BTreeSet<String> {
     out
 }
 
+/// `ts.py:_shape`: nested node types down to a fixed depth. Only kinds —
+/// never text — so identifiers, literals and types are erased and two
+/// functions with the same shape produce the same string. Without the cap
+/// two long different functions share a prefix and the hash stops
+/// discriminating. Every named child counts (comments included): the
+/// oracle walks `n.children` with the same `is_named` filter, so a file
+/// that only adds a comment has a different skeleton on both sides.
+fn ts_shape(node: Node, depth: u8) -> String {
+    if depth >= 3 || !node.is_named() {
+        return node.kind().to_owned();
+    }
+    let kids: Vec<Node> = children_of(node)
+        .into_iter()
+        .filter(|c| c.is_named())
+        .collect();
+    if kids.is_empty() {
+        node.kind().to_owned()
+    } else {
+        format!(
+            "{}({})",
+            node.kind(),
+            kids.iter()
+                .map(|c| ts_shape(*c, depth + 1))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    }
+}
+
+/// The body holding a function symbol's statements: the `body` field
+/// itself, or — for `const f = () => …` — the arrow's body behind `value`
+/// (`ts.py:skeleton`'s `_VARIABLE_DECL` hop, the same one `_reach_of`
+/// takes for the scope).
+fn ts_body(node: Node) -> Option<Node> {
+    if let Some(body) = node.child_by_field_name("body") {
+        return Some(body);
+    }
+    if node.kind() == "variable_declarator" {
+        if let Some(value) = node.child_by_field_name("value") {
+            return value.child_by_field_name("body");
+        }
+    }
+    None
+}
+
+/// `ts.py:skeleton` (transport half): the `|`-joined shapes of the body's
+/// top-level statements. `None` without a body; `Some("")` for an empty
+/// body (falsy downstream, like the join of no pieces). The
+/// minimum-statements rule is the consumer's (`duplicate_entries`
+/// counts the same `|`-separated rows), so the transport carries no
+/// minimum — exactly like the Rust row (T-RUST-04S).
+fn ts_skeleton(node: Node) -> Option<String> {
+    let body = ts_body(node)?;
+    Some(
+        children_of(body)
+            .into_iter()
+            .filter(|c| c.is_named())
+            .map(|s| ts_shape(s, 0))
+            .collect::<Vec<_>>()
+            .join("|"),
+    )
+}
+
 /// Extract one TypeScript/TSX source text into [`FileFacts`].
 ///
 /// The TSX grammar parses every extension, mirroring
@@ -446,6 +513,81 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
         }
     }
 
+    // Skeletons, one per function symbol: the oracle's `TSProject`
+    // computes `skeleton` on demand from the same tree, so the transport
+    // carries it per symbol the way the Rust row does (T-RUST-04S) and
+    // `duplicate_entries` matches it back by `(line, name)`.
+    let skeletons: Vec<SkeletonEntry> = symbols
+        .iter()
+        .filter(|s| s.kind == "function")
+        .map(|s| {
+            let skeleton = por_nodo
+                .get(&(s.line, s.name.clone()))
+                .and_then(|n| ts_skeleton(*n));
+            SkeletonEntry {
+                line: s.line,
+                name: s.name.clone(),
+                skeleton,
+            }
+        })
+        .collect();
+
+    Some(FileFacts {
+        symbols,
+        locales,
+        alias: BTreeMap::new(),
+        branches: Vec::new(),
+        ref_sites,
+        decorators: Vec::new(),
+        skeletons,
+        blocks: Vec::new(),
+        default_exports,
+        strings: Vec::new(),
+    })
+}
+
+/// `.astro`: frontmatter + `<script>` blocks read as TypeScript (T-RUST-18A).
+///
+/// An Astro file is markup with TypeScript islands: the frontmatter fence
+/// (`---` … `---` at the top) and every `<script>` block. Each island goes
+/// through [`extract_typescript`] and the facts merge with their lines
+/// shifted back to file coordinates, so an import + call in `Layout.astro`
+/// reaches the graph exactly like the same code in a `.ts`.
+///
+/// What is NOT read: the markup itself (`<h1>{titulo}</h1>` binds nothing)
+/// and the `<script>` tag attributes. An `.astro` with no islands (or with
+/// islands that do not parse) yields empty facts, never `None`: the file
+/// counts for the graph like any other registered file.
+pub fn extract_astro(src: &str) -> Option<FileFacts> {
+    let mut symbols = Vec::new();
+    let mut locales = Vec::new();
+    let mut ref_sites = Vec::new();
+    for (code, base) in astro_chunks(src) {
+        if code.trim().is_empty() {
+            continue;
+        }
+        let Some(facts) = extract_typescript(&code) else {
+            continue;
+        };
+        symbols.extend(facts.symbols.into_iter().map(|mut s| {
+            s.line += base;
+            s.end += base;
+            s
+        }));
+        locales.extend(facts.locales.into_iter().map(|mut l| {
+            l.line += base;
+            l
+        }));
+        ref_sites.extend(facts.ref_sites.into_iter().map(|mut r| {
+            r.line += base;
+            r
+        }));
+    }
+    // Same invariants as one TypeScript extraction: symbols tightest-first
+    // (stable), locales by `(line, name)`, ref sites in file order (chunks
+    // never overlap and come out in file order).
+    symbols.sort_by_key(|s: &SymbolFact| s.end - s.line);
+    locales.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
     Some(FileFacts {
         symbols,
         locales,
@@ -455,6 +597,127 @@ pub fn extract_typescript(src: &str) -> Option<FileFacts> {
         decorators: Vec::new(),
         skeletons: Vec::new(),
         blocks: Vec::new(),
-        default_exports,
+        default_exports: Vec::new(),
+        strings: Vec::new(),
     })
+}
+
+/// TypeScript islands of an `.astro` source: `(code, base)` where
+/// `file_line = chunk_line + base` (chunk lines are 1-based).
+fn astro_chunks(src: &str) -> Vec<(String, u32)> {
+    // Byte offset where each 1-based line starts.
+    let mut starts: Vec<usize> = vec![0];
+    for (i, b) in src.bytes().enumerate() {
+        if b == b'\n' {
+            starts.push(i + 1);
+        }
+    }
+    let line_count = starts.len();
+    let end_of = |k: usize| -> usize {
+        if k < line_count {
+            starts[k]
+        } else {
+            src.len()
+        }
+    };
+
+    let mut out = Vec::new();
+    // Frontmatter: a `---` fence on line 1, closed by a later `---` line.
+    // Without a closing fence there is no frontmatter at all.
+    let mut markup_first_line = 1usize;
+    if src[starts[0]..end_of(1)].trim() == "---" {
+        let mut close = None;
+        for k in 2..=line_count {
+            if src[starts[k - 1]..end_of(k)].trim() == "---" {
+                close = Some(k);
+                break;
+            }
+        }
+        if let Some(k) = close {
+            // Chunk line 1 is file line 2.
+            out.push((src[starts[1]..starts[k - 1]].to_owned(), 1));
+            markup_first_line = k + 1;
+        }
+    }
+
+    // `<script>` blocks in the markup region (after the frontmatter).
+    let region_from = if markup_first_line <= line_count {
+        starts[markup_first_line - 1]
+    } else {
+        src.len()
+    };
+    let region = &src[region_from..];
+    let b = region.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'<'
+            && tag_at(b, i + 1, b"script")
+            && is_tag_end(b, i + 1 + 6)
+        {
+            // End of the opening tag, respecting quoted attributes.
+            let mut k = i + 1 + 6;
+            let mut quote = 0u8;
+            while k < b.len() && (quote != 0 || b[k] != b'>') {
+                if quote != 0 {
+                    if b[k] == quote {
+                        quote = 0;
+                    }
+                } else if b[k] == b'"' || b[k] == b'\'' {
+                    quote = b[k];
+                }
+                k += 1;
+            }
+            if k >= b.len() {
+                break;
+            }
+            if b[k - 1] == b'/' {
+                // Self-closing (`<script src="…"/>`): no inline code.
+                i = k + 1;
+                continue;
+            }
+            let content_from = region_from + k + 1;
+            // Matching `</script>`, case-insensitive like HTML.
+            let mut m = k + 1;
+            let mut after: Option<usize> = None;
+            while m < b.len() {
+                if b[m] == b'<'
+                    && m + 1 < b.len()
+                    && b[m + 1] == b'/'
+                    && tag_at(b, m + 2, b"script")
+                {
+                    let mut p = m + 2 + 6;
+                    while p < b.len() && b[p].is_ascii_whitespace() {
+                        p += 1;
+                    }
+                    if p < b.len() && b[p] == b'>' {
+                        after = Some(p + 1);
+                        break;
+                    }
+                }
+                m += 1;
+            }
+            let (content_end, next) = match after {
+                Some(nx) => (region_from + m, nx),
+                // Unterminated: the rest of the file is the script.
+                None => (src.len(), b.len()),
+            };
+            let base = src[..content_from].matches('\n').count() as u32;
+            out.push((src[content_from..content_end].to_owned(), base));
+            i = next;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// ASCII case-insensitive match of `tag` at `b[i..]`.
+fn tag_at(b: &[u8], i: usize, tag: &[u8]) -> bool {
+    b.len() >= i + tag.len() && b[i..i + tag.len()].eq_ignore_ascii_case(tag)
+}
+
+/// True if `i` can end a `<script…` tag name: whitespace, `>` or `/`
+/// (rules out `<scripts>` and `<scriptx>`).
+fn is_tag_end(b: &[u8], i: usize) -> bool {
+    i >= b.len() || b[i].is_ascii_whitespace() || b[i] == b'>' || b[i] == b'/'
 }

@@ -32,7 +32,10 @@ use std::path::{Path, PathBuf};
 
 /// Bump whenever `extract_for_path`'s output (shape or semantics) changes:
 /// cached entries under older versions are ignored by construction.
-pub const EXTRACTOR_VERSION: &str = "1";
+/// (T-RUST-18M va en 5: main trae 3 del #71 y el #78/18J lleva 4 en la
+/// cola de merge; la regla del PO pide un número distinto al de main al
+/// fusionar. Si el #78 no aterriza primero, avisar y se reajusta.)
+pub const EXTRACTOR_VERSION: &str = "5";
 
 /// Environment variable that turns the cache off (`=1`).
 pub const NO_CACHE_ENV: &str = "MCVIEW_EXTRACT_NO_CACHE";
@@ -132,19 +135,21 @@ mod tests {
 
     #[test]
     fn key_is_sha256_of_content_plus_version_and_path() {
-        // Known vectors (FIPS 180-4 examples) pin the hash itself.
+        // Known vectors (FIPS 180-4 examples) pin the hash itself; the
+        // version comes from the constant so a bump (T-RUST-17B: `strings`
+        // changes the facts shape) does not rewrite this lock.
         let empty = cache_key(b"", "src/lib.rs");
         assert!(
-            empty.starts_with(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855-v1-"
-            ),
+            empty.starts_with(&format!(
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855-v{EXTRACTOR_VERSION}-"
+            )),
             "content hash + version lead the key: {empty}"
         );
         let abc = cache_key(b"abc", "src/lib.rs");
         assert!(
-            abc.starts_with(
-                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-v1-"
-            ),
+            abc.starts_with(&format!(
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-v{EXTRACTOR_VERSION}-"
+            )),
             "content hash + version lead the key: {abc}"
         );
         assert_ne!(cache_key(b"abc", "a.rs"), cache_key(b"abd", "a.rs"), "one byte changes the key");

@@ -445,6 +445,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         blocks,
         // T-RUST-18M: solo la fila TypeScript registra default-exports.
         default_exports: Vec::new(),
+        strings: Vec::new(),
     }
 }
 

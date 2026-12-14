@@ -101,6 +101,18 @@ pub struct BlockEntry {
     pub skeleton: String,
 }
 
+/// One string literal inside a function. `line`/`name` key the enclosing
+/// function symbol (the T-RUST-04S precedent); `value` is the literal's
+/// inner text, quotes and prefixes stripped, escapes kept raw
+/// (T-RUST-17B: what `Command::new("kill")`-style raw markers match
+/// against). Sorted by walk order in the vector.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StringLit {
+    pub line: u32,
+    pub name: String,
+    pub value: String,
+}
+
 /// Everything derivable from ONE file's text — and nothing else.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FileFacts {
@@ -126,4 +138,8 @@ pub struct FileFacts {
     /// byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_exports: Vec<String>,
+    /// String literals per function in walk order (likewise skipped when
+    /// empty, so goldens without literals round-trip byte-identical).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strings: Vec<StringLit>,
 }

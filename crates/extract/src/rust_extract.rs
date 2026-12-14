@@ -64,7 +64,7 @@
 //! discarding was turning one bad binding into a file with no facts at
 //! all, absolute cross-crate calls included.
 
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -114,6 +114,28 @@ fn is_function_node(kind: &str) -> bool {
 /// Last `::` segment of a path text.
 fn last_segment(path: &str) -> String {
     path.rsplit("::").next().unwrap_or(path).trim().to_owned()
+}
+
+/// Inner text of a `string_literal` / `raw_string_literal` node: quotes
+/// and prefixes stripped, escapes kept raw (T-RUST-17B: matching reads
+/// the literal as written). `None` when the node is not a closed literal
+/// (error recovery). Byte strings (`b".."`, `br".."`) strip the `b` first.
+fn string_value(raw: &str) -> Option<String> {
+    let mut s = raw;
+    if let Some(rest) = s.strip_prefix('b') {
+        s = rest;
+    }
+    if let Some(rest) = s.strip_prefix('r') {
+        let hashes = rest.chars().take_while(|&c| c == '#').count();
+        let mut body = rest[hashes..].strip_prefix('"')?;
+        for _ in 0..hashes {
+            body = body.strip_suffix('#')?;
+        }
+        body = body.strip_suffix('"')?;
+        return Some(body.to_owned());
+    }
+    let body = s.strip_prefix('"')?.strip_suffix('"')?;
+    Some(body.to_owned())
 }
 
 /// Bound identifiers of one pattern subtree. Type/variant heads
@@ -1703,6 +1725,154 @@ fn macro_call_sites(token_text: &str) -> Vec<(usize, String, Vec<String>)> {
     out
 }
 
+/// Claves de `#[serde(...)]` cuyo string nombra una función o un módulo
+/// (T-RUST-18G): `default = "f"`, `skip_serializing_if = "Tipo::f"`,
+/// `serialize_with`, `deserialize_with`, `with` (módulo) y `getter`. Un
+/// `default` pelado (`#[serde(default)]`) no nombra nada y no emite.
+const SERDE_REF_KEYS: &[&str] = &[
+    "default",
+    "skip_serializing_if",
+    "serialize_with",
+    "deserialize_with",
+    "with",
+    "getter",
+];
+
+/// Whether `s` can be a written Rust path segment (`self`/`super`/`crate`
+/// included: `resolve_site` already knows them).
+fn is_serde_path_segment(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Skip whitespace and comments from `j` onward in `b`.
+fn serde_gap(b: &[u8], mut j: usize) -> usize {
+    let n = b.len();
+    loop {
+        while j < n && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j + 1 < n && b[j] == b'/' && b[j + 1] == b'/' {
+            while j < n && b[j] != b'\n' {
+                j += 1;
+            }
+            continue;
+        }
+        if j + 1 < n && b[j] == b'/' && b[j + 1] == b'*' {
+            j += 2;
+            while j + 1 < n && !(b[j] == b'*' && b[j + 1] == b'/') {
+                j += 1;
+            }
+            j = (j + 2).min(n);
+            continue;
+        }
+        break;
+    }
+    j
+}
+
+/// `(name, segments)` nombrados en los strings de las claves serde dentro
+/// del texto de un token tree `#[serde(...)]`, en orden de fuente. Solo
+/// valen formas `clave = "ruta"`: un `default` pelado, un valor sin
+/// string y todo lo que vive dentro de otro string, literal de char o
+/// comentario nunca emite (candado 2 del T-RUST-18G: un string cualquiera
+/// con el mismo nombre fuera de un atributo serde no revive).
+fn serde_attr_refs(token_text: &str) -> Vec<(String, Vec<String>)> {
+    let b = token_text.as_bytes();
+    let n = b.len();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let c = b[i];
+        // Strings, char literals/lifetimes and comments never hold a key.
+        if c == b'"' {
+            i += 1;
+            while i < n && b[i] != b'"' && b[i] != b'\n' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(n);
+            continue;
+        }
+        if c == b'\'' {
+            i += 1;
+            if i < n && b[i] == b'\\' {
+                i += 2;
+            }
+            while i < n && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            if i < n && b[i] == b'\'' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < n && (b[i + 1] == b'/' || b[i + 1] == b'*') {
+            i = serde_gap(b, i);
+            continue;
+        }
+        if !(c.is_ascii_alphabetic() || c == b'_')
+            || (i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < n && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+            j += 1;
+        }
+        let word = &token_text[i..j];
+        i = j;
+        if !SERDE_REF_KEYS.contains(&word) {
+            continue;
+        }
+        // `clave`, luego `=`, luego `"ruta"`.
+        let mut k = serde_gap(b, j);
+        if k >= n || b[k] != b'=' {
+            continue;
+        }
+        k = serde_gap(b, k + 1);
+        if k >= n || b[k] != b'"' {
+            continue;
+        }
+        let mut m = k + 1;
+        while m < n && b[m] != b'"' && b[m] != b'\n' {
+            m += if b[m] == b'\\' { 2 } else { 1 };
+        }
+        if m >= n || b[m] != b'"' {
+            continue;
+        }
+        let segs: Vec<String> = token_text[k + 1..m]
+            .split("::")
+            .map(str::to_owned)
+            .collect();
+        i = m + 1;
+        if segs.is_empty() || !segs.iter().all(|s| is_serde_path_segment(s)) {
+            continue;
+        }
+        if let Some(name) = segs.last().cloned() {
+            out.push((name, segs));
+        }
+    }
+    out
+}
+
+/// `(name, segments)` referenciados por un `attribute_item`
+/// `#[serde(...)]`: `None` cuando el atributo no es `serde` o no trae
+/// token tree. La cabeza puede venir calificada (`last_segment` la
+/// normaliza); el token tree trae los pares `clave = "ruta"`.
+fn serde_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
+    let attr = children_of(node)
+        .into_iter()
+        .find(|c| c.is_named() && c.kind() == "attribute")?;
+    let head = children_of(attr).into_iter().find(|c| c.is_named())?;
+    if last_segment(text(head, src)) != "serde" {
+        return None;
+    }
+    let token = children_of(attr)
+        .into_iter()
+        .find(|c| c.is_named() && c.kind() == "token_tree")?;
+    Some(serde_attr_refs(text(token, src)))
+}
+
 /// Whether `node` lives in test scope: itself or any enclosing inline
 /// `mod` carries `#[cfg(test)]`, or the file opens with `#![cfg(test)]`.
 fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
@@ -2363,6 +2533,28 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     }
                 }
             }
+            "attribute_item" => {
+                // T-RUST-18G: `#[serde(default = "f", ...)]` nombra una
+                // función (o `with` un módulo) en un string: la gramática
+                // no deja sitio ahí (el subárbol es `non_use`), así que el
+                // extractor lo emite con la ruta `Tipo::f` resuelta como
+                // cualquier ruta escrita. Solo atributos `serde`: otro
+                // string con el mismo nombre nunca revive (candado 2).
+                if !under_non_use(n, &non_use) {
+                    if let Some(refs) = serde_attr_sites(n, src) {
+                        for (name, segs) in refs {
+                            let path = resolve_site(n, Some(segs));
+                            ref_sites.push(RefSite {
+                                line: line_of(n),
+                                name,
+                                fuerza: 1.0,
+                                lexico: true,
+                                path,
+                            });
+                        }
+                    }
+                }
+            }
             "type_identifier" | "scoped_type_identifier" => {
                 // T-RUST-04Q3 (a): a type in type position (`-> Sesion`,
                 // `sabor: Sabor`, generic arguments, pattern heads) is a
@@ -2505,6 +2697,48 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
+    // String literals per enclosing function (T-RUST-17B): walk order,
+    // quotes/prefixes stripped, escapes kept raw. Macro token trees,
+    // attributes and `use` items contribute nothing (`non_use`, same as
+    // the site arms above); literals outside any function (const
+    // initializers) have no behaviour to match and are skipped.
+    let mut strings: Vec<StringLit> = Vec::new();
+    for &n in &nodes {
+        if n.kind() != "string_literal" && n.kind() != "raw_string_literal" {
+            continue;
+        }
+        if under_non_use(n, &non_use) {
+            continue;
+        }
+        let Some(value) = string_value(text(n, src)) else {
+            continue;
+        };
+        let mut cur = n;
+        let mut enclosing: Option<Node> = None;
+        while let Some(p) = parent_in(cur, &parents) {
+            if p.kind() == "function_item" {
+                enclosing = Some(p);
+                break;
+            }
+            cur = p;
+        }
+        let Some(f) = enclosing else {
+            continue;
+        };
+        let name = f
+            .child_by_field_name("name")
+            .map(|m| text(m, src).to_owned())
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        strings.push(StringLit {
+            line: line_of(f),
+            name,
+            value,
+        });
+    }
+
     Some(FileFacts {
         symbols,
         locales,
@@ -2516,6 +2750,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         blocks,
         // T-RUST-18M: solo la fila TypeScript registra default-exports.
         default_exports: Vec::new(),
+        strings,
     })
 }
 

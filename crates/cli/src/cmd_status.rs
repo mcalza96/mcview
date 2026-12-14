@@ -146,23 +146,54 @@ pub(crate) fn run(ctx: &mut Ctx) {
         ra.cmp(&rb).then_with(|| fa.cmp(fb)).then_with(|| a.cmp(b))
     });
     let limit = usize::try_from(args.limit.max(0)).unwrap_or(usize::MAX);
+    // T-RUST-19Q (M-656): procedencia histórica opt-in. Solo sobre las
+    // filas que se muestran (tras el límite): cada símbolo cuesta hasta
+    // ~24 pases de `git grep` y el camino por defecto queda intacto.
+    let t_proc = std::time::Instant::now();
+    let procedencia: BTreeMap<String, serde_json::Value> = if args.procedencia {
+        chosen
+            .iter()
+            .take(limit)
+            .filter_map(|sid| {
+                fichas.get(*sid).map(|s| {
+                    let p = crate::procedencia::dead_procedencia(&facts_cfg.root, &s.name);
+                    ((*sid).clone(), p)
+                })
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let costo_proc = t_proc.elapsed();
     if args.json {
         let rows: Vec<serde_json::Value> = chosen
             .iter()
             .take(limit)
             .filter_map(|sid| {
                 fichas.get(*sid).map(|s| {
-                    serde_json::json!({
-                        "name": s.name,
-                        "kind": s.kind,
-                        "loc": s.loc(),
-                        "status": if proven.contains(*sid) {
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("name".to_owned(), serde_json::json!(s.name));
+                    obj.insert("kind".to_owned(), serde_json::json!(s.kind));
+                    obj.insert("loc".to_owned(), serde_json::json!(s.loc()));
+                    obj.insert(
+                        "status".to_owned(),
+                        serde_json::json!(if proven.contains(*sid) {
                             "ALIVE_PROVEN"
                         } else {
                             status.as_str()
-                        },
-                        "señal": senal.get(*sid).map(|x| x.as_str()),
-                    })
+                        }),
+                    );
+                    obj.insert(
+                        "señal".to_owned(),
+                        serde_json::json!(senal.get(*sid).map(|x| x.as_str())),
+                    );
+                    if args.procedencia {
+                        obj.insert(
+                            "procedencia".to_owned(),
+                            procedencia.get(*sid).cloned().unwrap_or(serde_json::Value::Null),
+                        );
+                    }
+                    serde_json::Value::Object(obj)
                 })
             })
             .collect();
@@ -172,6 +203,14 @@ pub(crate) fn run(ctx: &mut Ctx) {
             eprintln!("  {omitidos_generado} en código generado (omitidos)");
         }
         println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+        if args.procedencia {
+            eprintln!(
+                "  procedencia: {:.1}s sobre {} símbolos",
+                costo_proc.as_secs_f64(),
+                procedencia.len()
+            );
+            eprintln!("  {}", crate::procedencia::AVISO);
+        }
     } else {
         println!("{status} — {}", glosa(status));
         println!("  {} symbols\n", chosen.len());
@@ -188,11 +227,44 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     None => "",
                 };
                 println!("  {:8} {:34} {}{}{}", s.kind, s.name, s.loc(), mark, tag);
+                if let Some(p) = procedencia.get(*sid) {
+                    println!("    procedencia: {}", resume_dead(p));
+                }
             }
         }
         if omitidos_generado > 0 {
             println!("  {omitidos_generado} en código generado (omitidos)");
         }
+        if args.procedencia {
+            println!(
+                "  procedencia: {:.1}s sobre {} símbolos",
+                costo_proc.as_secs_f64(),
+                procedencia.len()
+            );
+            println!("  {}", crate::procedencia::AVISO);
+        }
     }
     return;
+}
+
+/// Una línea legible de la procedencia de un muerto para la salida texto.
+fn resume_dead(p: &serde_json::Value) -> String {
+    let clase = p.get("clase").and_then(|c| c.as_str()).unwrap_or("?");
+    match clase {
+        "quedó huérfana" | "nació sin uso" => {
+            let commit = p.get("commit").and_then(|c| c.as_str()).unwrap_or("?");
+            let fecha = p.get("fecha").and_then(|c| c.as_str()).unwrap_or("?");
+            let asunto = p.get("asunto").and_then(|c| c.as_str()).unwrap_or("");
+            let confianza = p.get("confianza").and_then(|c| c.as_str()).unwrap_or("?");
+            format!("{clase} en {commit} ({fecha}) «{asunto}» [confianza {confianza}]")
+        }
+        _ => {
+            let detalle = p
+                .get("detalle")
+                .or_else(|| p.get("motivo"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("?");
+            format!("{clase}: {detalle}")
+        }
+    }
 }

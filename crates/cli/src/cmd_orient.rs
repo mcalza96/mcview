@@ -311,6 +311,44 @@ fn print_crossings_rows(c: &mcview_views::seams::Crossings) {
     }
 }
 
+/// Procedencia de los grupos homónimos divergentes en la salida texto
+/// (T-RUST-19Q): último commit por grupo y copias atrasadas que conserva
+/// cada variante vieja.
+fn print_procedencia(
+    grupos: &[mcview_views::homonyms::HomonymGroup],
+    procs: &[serde_json::Value],
+) {
+    let n = grupos.iter().filter(|g| g.divergent).count();
+    if n == 0 {
+        return;
+    }
+    println!("\n  ── PROCEDENCIA ── el historial explica el cómo, no juzga ──");
+    for (g, p) in grupos.iter().zip(procs.iter()) {
+        if !g.divergent || p.is_null() {
+            continue;
+        }
+        if let Some(motivo) = p.get("motivo").and_then(|m| m.as_str()) {
+            println!("    {}: no disponible: {motivo}", g.name);
+            continue;
+        }
+        if let Some(u) = p.get("ultimo") {
+            let archivo = u.get("archivo").and_then(|a| a.as_str()).unwrap_or("?");
+            let linea = u.get("linea").and_then(|l| l.as_u64()).unwrap_or(0);
+            let commit = u.get("commit").and_then(|c| c.as_str()).unwrap_or("?");
+            let fecha = u.get("fecha").and_then(|f| f.as_str()).unwrap_or("?");
+            let asunto = u.get("asunto").and_then(|a| a.as_str()).unwrap_or("");
+            println!("    {}: último {archivo}:{linea} {commit} ({fecha}) «{asunto}»", g.name);
+        }
+        if let Some(atras) = p.get("copia_atrasada").and_then(|a| a.as_array()) {
+            for a in atras {
+                let linea = a.get("linea").and_then(|l| l.as_str()).unwrap_or("?");
+                let conserva = a.get("conserva").and_then(|c| c.as_str()).unwrap_or("?");
+                println!("      copia atrasada: {conserva} conserva «{linea}»");
+            }
+        }
+    }
+}
+
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let Some(target) = &args.orient else { return };
@@ -346,6 +384,38 @@ pub(crate) fn run(ctx: &mut Ctx) {
             return;
         }
         Ok(brief) => {
+            // T-RUST-19Q (M-656): procedencia histórica opt-in sobre los
+            // grupos homónimos divergentes; fuera del camino por defecto
+            // por costo (blame/show/grep por variante).
+            let t_proc = std::time::Instant::now();
+            let proc_por_grupo: Vec<serde_json::Value> = if args.procedencia {
+                brief
+                    .homonyms
+                    .iter()
+                    .map(|g| {
+                        if g.divergent {
+                            let variantes: Vec<(String, u32)> = g
+                                .variants
+                                .iter()
+                                .flat_map(|v| {
+                                    v.symbols
+                                        .iter()
+                                        .map(|s| (s.file.clone(), s.line))
+                                })
+                                .collect();
+                            crate::procedencia::homonimo_procedencia(
+                                &ctx.facts_cfg.root,
+                                &variantes,
+                            )
+                        } else {
+                            serde_json::Value::Null
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let costo_proc = t_proc.elapsed();
             // --flow: la ruta del target (T-RUST-05C) con vecinos por
             // línea de trabajo y servicios, derivada por el índice;
             // aquí solo se presenta.
@@ -442,6 +512,27 @@ pub(crate) fn run(ctx: &mut Ctx) {
                         );
                     }
                 }
+                if args.procedencia {
+                    if let serde_json::Value::Object(obj) = &mut v {
+                        if let Some(serde_json::Value::Array(grupos)) =
+                            obj.get_mut("homonyms")
+                        {
+                            for (g, p) in grupos.iter_mut().zip(proc_por_grupo.iter()) {
+                                if !p.is_null() {
+                                    if let serde_json::Value::Object(gobj) = g {
+                                        gobj.insert("procedencia".to_owned(), p.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    eprintln!(
+                        "  procedencia: {:.1}s sobre {} grupos divergentes",
+                        costo_proc.as_secs_f64(),
+                        proc_por_grupo.iter().filter(|p| !p.is_null()).count()
+                    );
+                    eprintln!("  {}", crate::procedencia::AVISO);
+                }
                 println!("{}", serde_json::to_string_pretty(&v).unwrap());
             } else {
                 print_orient(&brief);
@@ -456,6 +547,15 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     if let Some(cr) = &crossings {
                         print_crossings_rows(cr);
                     }
+                }
+                if args.procedencia {
+                    print_procedencia(&brief.homonyms, &proc_por_grupo);
+                    println!(
+                        "  procedencia: {:.1}s sobre {} grupos divergentes",
+                        costo_proc.as_secs_f64(),
+                        proc_por_grupo.iter().filter(|p| !p.is_null()).count()
+                    );
+                    println!("  {}", crate::procedencia::AVISO);
                 }
             }
             return;

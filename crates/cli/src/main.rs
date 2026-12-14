@@ -38,6 +38,7 @@
 mod check_dead;
 mod init;
 mod mcp;
+mod procedencia;
 mod cmd_atlas;
 mod cmd_blueprint;
 mod cmd_common;
@@ -122,6 +123,9 @@ struct Args {
     pub(crate) primitives: bool,
     // T-RUST-14A: `--check-dead` (port of the skill's `check_dead.py`).
     pub(crate) check_dead: bool,
+    // T-RUST-19Q (procedencia histórica, M-656): opt-in para --status y
+    // --orient; fuera del camino por defecto por costo (pases de git).
+    pub(crate) procedencia: bool,
     // T-RUST-17A: `--duplicates [TARGET] [--all]` — lista TODOS los
     // duplicados del proyecto, o solo los que tocan TARGET. Sin target
     // es el proyecto entero; `--all` se acepta y no acota nada más.
@@ -133,7 +137,7 @@ struct Args {
     pub(crate) check_git: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -256,6 +260,7 @@ fn parse_args() -> Args {
             "--reach" => a.reach = true,
             "--cross" => a.cross = true,
             "--check-dead" => a.check_dead = true,
+            "--procedencia" => a.procedencia = true,
             "--root" => a.check_root = Some(next_value("--root")),
             "--symbols" => a.check_symbols = Some(next_value("--symbols")),
             "--json-stdin" => a.json_stdin = true,

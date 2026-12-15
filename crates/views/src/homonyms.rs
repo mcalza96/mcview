@@ -127,6 +127,22 @@
 //!    carry no condition and stay divergent. The conditions are
 //!    language machinery, never repo/folder/package names.
 //!
+//! 11. divergent variants carry their resemblance (T-RUST-19AI): every
+//!    divergent group reports its CLOSEST pair (the maximum over
+//!    variant pairs, never the minimum) with a 0-to-1 similarity over
+//!    the canonical skeletons plus at most 5 differences (rows or
+//!    calls in one and missing in the other, each with `file:line`).
+//!    `orient` orders divergent groups by that similarity, highest
+//!    first. The text reads `copias que difieren en (iguales salvo:
+//!    …)`, never a defect verdict — the caveat says shape is not equivalence.
+//! 12. copies across types (T-RUST-19AI): same-named methods of
+//!    DIFFERENT owners (what 19AH took out of the groups) are
+//!    compared with the same similarity and reported apart as
+//!    `copias entre tipos`, one entry per name, only when the closest
+//!    cross-owner pair is almost identical (high general threshold).
+//!    They never return to `divergent`; `impl Trait` and platform
+//!    conditioned copies stay out.
+//!
 //! After grouping, the 18N rules still hold: one file only is not a
 //! homonym; no/empty skeleton is not comparable; a single variant
 //! with every copy exactly 1 statement is trivial — but a DIVERGED
@@ -136,6 +152,7 @@
 //! convention; statement counts reuse `duplicates::statement_count`.
 
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One function definition entering the analysis: the exported facts
@@ -236,6 +253,53 @@ pub struct HomonymVariant {
     pub symbols: Vec<HomonymSymbol>,
 }
 
+/// The closest variant pair of a divergent group (T-RUST-19AI): the
+/// maximum similarity over variant pairs, never the minimum. `a` and
+/// `b` are `file:line` places (the first copy of each variant, in
+/// `(file, line)` order); `diffs` lists at most 5 differences (rows
+/// or calls in one and missing in the other, each with its own
+/// `file:line`). `None` on every non-divergent group, so existing
+/// JSON reads exactly as before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClosestPair {
+    pub similarity: f64,
+    pub a: String,
+    pub b: String,
+    #[serde(default)]
+    pub diffs: Vec<String>,
+}
+
+/// One almost-identical same-named method pair across owner types
+/// (T-RUST-19AI, `copias entre tipos`): what 19AH took out of the
+/// groups, compared with the same shape similarity and reported
+/// apart. One entry per name (its closest cross-owner pair), only
+/// when that pair reaches [`CROSS_TYPE_MIN_SIMILARITY`]. Never
+/// `divergent`; `impl Trait` and platform-conditioned copies never
+/// enter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CrossTypeCopy {
+    pub name: String,
+    pub owner_a: String,
+    pub owner_b: String,
+    pub similarity: f64,
+    pub a: HomonymSymbol,
+    pub b: HomonymSymbol,
+    #[serde(default)]
+    pub diffs: Vec<String>,
+}
+
+/// Minimum shape similarity for a cross-type pair to be reported
+/// (T-RUST-19AI): 0.85 of shared shape tokens (Dice) — a single extra
+/// branch in a typical multi-statement body stays above, unrelated
+/// bodies fall far below. A plain language-agnostic bar: no repo,
+/// folder, package or symbol name plays any role.
+pub const CROSS_TYPE_MIN_SIMILARITY: f64 = 0.85;
+
+/// How different two variants may read while still counting as near
+/// copies in the synthetic locks: kept next to the threshold so the
+/// story stays in one place (locks assert against these directly).
+pub const HIGH_SIMILARITY: f64 = 0.85;
+
 /// One homonym: a function name defined in 2+ files, its copies
 /// grouped by body shape. `divergent` marks more than one variant.
 /// `adapter_of` (T-RUST-19P rule 8): when the group stopped being
@@ -258,6 +322,12 @@ pub struct HomonymGroup {
     pub adapter_of: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// T-RUST-19AI: the closest variant pair and its differences.
+    /// Present on divergent groups only; `None` otherwise, so
+    /// non-divergent groups (and every pre-19AI consumer) read
+    /// exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closest: Option<ClosestPair>,
 }
 
 impl HomonymGroup {
@@ -377,6 +447,38 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         {
             continue;
         }
+        // T-RUST-19AI: the closest variant pair (maximum similarity,
+        // never the minimum) travels on divergent groups only.
+        let closest = if divergent {
+            let mut views: Vec<(String, String, BTreeSet<String>)> = Vec::new();
+            for fp in &order {
+                let mut members: Vec<&&HomonymEntry> = defs
+                    .iter()
+                    .filter(|e| fp_of.get(&(e.file.clone(), e.line)) == Some(fp))
+                    .collect();
+                members.sort_by(|a, b| {
+                    a.file.cmp(&b.file).then_with(|| a.line.cmp(&b.line))
+                });
+                let first = members.first().expect("variant just indexed");
+                let mut calls = BTreeSet::new();
+                for m in &members {
+                    calls.extend(call_names(m));
+                }
+                views.push((
+                    canonical_skeleton(&first.skeleton),
+                    format!("{}:{}", first.file, first.line),
+                    calls,
+                ));
+            }
+            best_pair(&views).map(|(similarity, a, b, diffs)| ClosestPair {
+                similarity,
+                a,
+                b,
+                diffs,
+            })
+        } else {
+            None
+        };
         out.push(HomonymGroup {
             name: name.to_owned(),
             files: files.into_iter().map(str::to_owned).collect(),
@@ -390,8 +492,320 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
             divergent,
             adapter_of,
             platform,
+            closest,
         });
     }
+    // T-RUST-19AI: divergent groups lead, ordered by closest-pair
+    // similarity (highest first, ties by name); the rest keep their
+    // name order. The sort is stable, so nothing else moves.
+    out.sort_by(|a, b| match (a.divergent, b.divergent) {
+        (true, true) => b
+            .closest_similarity()
+            .partial_cmp(&a.closest_similarity())
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name)),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => a.name.cmp(&b.name),
+    });
+    out
+}
+
+impl HomonymGroup {
+    /// Closest-pair similarity, or below zero when the group carries
+    /// none (never divergent then): only an ordering helper.
+    fn closest_similarity(&self) -> f64 {
+        self.closest.as_ref().map(|c| c.similarity).unwrap_or(-1.0)
+    }
+}
+
+/// The bare call names one copy uses (T-RUST-19AI diffs): plain,
+/// member and path calls together — what the copy reaches by name,
+/// whatever the spelling.
+fn call_names(e: &HomonymEntry) -> BTreeSet<String> {
+    e.calls
+        .iter()
+        .chain(e.member_calls.iter())
+        .chain(e.qualified_calls.iter())
+        .cloned()
+        .collect()
+}
+
+/// Shape tokens of one canonical skeleton (T-RUST-19AI measure):
+/// lowercase ASCII alphanumeric runs (`if_statement`, `block`,
+/// `x_gt_0`), sorted for multiset comparison. Only spelling is
+/// normalized (case is an extractor convention, never a shape
+/// difference); no repo, folder, package or symbol name plays any
+/// role — the tokens ARE the shape.
+fn shape_tokens(skel: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in skel.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            cur.push(ch.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out.sort();
+    out
+}
+
+/// Shape similarity between two canonical skeletons (T-RUST-19AI):
+/// Sørensen–Dice over the token multisets (0.0 disjoint, 1.0 same
+/// bag), rounded to 3 decimals. Deterministic, symmetric, general to
+/// the language: a one-row change in a typical body reads high, a
+/// rewrite with other code reads low (known limit, kept, not fixed).
+fn shape_similarity(a: &str, b: &str) -> f64 {
+    let ta = shape_tokens(a);
+    let tb = shape_tokens(b);
+    if ta.is_empty() && tb.is_empty() {
+        return 1.0;
+    }
+    if ta.is_empty() || tb.is_empty() {
+        return 0.0;
+    }
+    let (mut i, mut j, mut shared) = (0usize, 0usize, 0usize);
+    while i < ta.len() && j < tb.len() {
+        match ta[i].cmp(&tb[j]) {
+            Ordering::Less => i += 1,
+            Ordering::Greater => j += 1,
+            Ordering::Equal => {
+                shared += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    let raw = 2.0 * shared as f64 / (ta.len() + tb.len()) as f64;
+    (raw * 1000.0).round() / 1000.0
+}
+
+/// One shape row cut for display: at most 120 chars, so a deep nest
+/// never floods the line. Deterministic by construction.
+fn short_row(row: &str) -> String {
+    const MAX: usize = 120;
+    if row.chars().count() <= MAX {
+        return row.to_owned();
+    }
+    let cut: String = row.chars().take(MAX).collect();
+    format!("{cut}…")
+}
+
+/// Differences between two variants (T-RUST-19AI): canonical rows in
+/// one and missing in the other (multiset), then call names in one
+/// and missing in the other — each with its own `file:line`, rows
+/// first, sorted, at most 5. What names a condition, a constant, a
+/// branch or a call is the row (or call) text itself.
+fn pair_diffs(
+    canon_a: &str,
+    canon_b: &str,
+    calls_a: &BTreeSet<String>,
+    calls_b: &BTreeSet<String>,
+    loc_a: &str,
+    loc_b: &str,
+) -> Vec<String> {
+    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for r in canon_a.split('|') {
+        counts.entry(r).or_default().0 += 1;
+    }
+    for r in canon_b.split('|') {
+        counts.entry(r).or_default().1 += 1;
+    }
+    let mut rows: Vec<String> = Vec::new();
+    for (row, (na, nb)) in &counts {
+        for _ in *nb..*na {
+            rows.push(format!("solo en {loc_a}: {}", short_row(row)));
+        }
+        for _ in *na..*nb {
+            rows.push(format!("solo en {loc_b}: {}", short_row(row)));
+        }
+    }
+    rows.sort();
+    let mut calls: Vec<String> = Vec::new();
+    for c in calls_a.difference(calls_b) {
+        calls.push(format!("solo en {loc_a}: llamada a '{c}'"));
+    }
+    for c in calls_b.difference(calls_a) {
+        calls.push(format!("solo en {loc_b}: llamada a '{c}'"));
+    }
+    calls.sort();
+    rows.into_iter()
+        .chain(calls)
+        .take(5)
+        .collect()
+}
+
+/// The closest pair among variant views
+/// (`(canonical skeleton, loc, call names)`): maximum similarity,
+/// ties broken by place so the winner is deterministic. Places come
+/// out ordered (`a <= b`). `None` with fewer than two views.
+fn best_pair(
+    views: &[(String, String, BTreeSet<String>)],
+) -> Option<(f64, String, String, Vec<String>)> {
+    let mut best: Option<(f64, String, String)> = None;
+    let mut best_diffs: Vec<String> = Vec::new();
+    for (i, (ca, la, na)) in views.iter().enumerate() {
+        for (cb, lb, nb) in &views[i + 1..] {
+            let s = shape_similarity(ca, cb);
+            let (a, b) = if la <= lb {
+                (la.clone(), lb.clone())
+            } else {
+                (lb.clone(), la.clone())
+            };
+            let better = match &best {
+                None => true,
+                Some((bs, ba, bb)) => {
+                    s > *bs || (s == *bs && (&a, &b) < (ba, bb))
+                }
+            };
+            if better {
+                let (fa, fb, cxa, cxb) = if la <= lb {
+                    (la.as_str(), lb.as_str(), na, nb)
+                } else {
+                    (lb.as_str(), la.as_str(), nb, na)
+                };
+                best_diffs = pair_diffs(ca, cb, cxa, cxb, fa, fb);
+                best = Some((s, a, b));
+            }
+        }
+    }
+    best.map(|(s, a, b)| (s, a, b, best_diffs))
+}
+
+/// Same-named methods of different owner types, compared with the
+/// same shape similarity and reported apart (T-RUST-19AI, `copias
+/// entre tipos`): one entry per name holding its closest cross-owner
+/// pair, only when that pair reaches [`CROSS_TYPE_MIN_SIMILARITY`].
+/// Entry filters mirror `analyze` (tests, nesting, exports,
+/// conventions, single-word names); free functions never enter (this
+/// is between types), `impl Trait` methods never enter, and
+/// platform-conditioned copies never enter. Candidate pairs span
+/// owners AND files (same-file siblings are not copies). Never
+/// `divergent`: this list only grows beside the groups. Sorted by
+/// similarity, highest first, ties by name — deterministic.
+pub fn cross_type_copies(entries: &[HomonymEntry]) -> Vec<CrossTypeCopy> {
+    let mut by_name: BTreeMap<&str, Vec<&HomonymEntry>> = BTreeMap::new();
+    for e in entries {
+        if e.trait_impl {
+            continue;
+        }
+        if e.owner.is_empty() {
+            continue;
+        }
+        if e.skeleton.is_empty() {
+            continue;
+        }
+        if is_test_file(&e.file) {
+            continue;
+        }
+        if !e.top_level {
+            continue;
+        }
+        if e.default_export {
+            continue;
+        }
+        if !e.exported && is_local_component(&e.name) {
+            continue;
+        }
+        if is_single_lowercase_word(&e.name) {
+            continue;
+        }
+        if is_convention_file(&e.file) {
+            continue;
+        }
+        if is_framework_convention(e) {
+            continue;
+        }
+        if !platform_key(e).is_empty() {
+            continue;
+        }
+        by_name.entry(e.name.as_str()).or_default().push(e);
+    }
+    let mut out = Vec::new();
+    for (name, defs) in by_name {
+        let mut ordered: Vec<&HomonymEntry> = defs;
+        ordered.sort_by(|a, b| {
+            a.file
+                .cmp(&b.file)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.owner.cmp(&b.owner))
+        });
+        let canons: Vec<String> =
+            ordered.iter().map(|e| canonical_skeleton(&e.skeleton)).collect();
+        let mut best: Option<(f64, usize, usize)> = None;
+        for i in 0..ordered.len() {
+            for j in i + 1..ordered.len() {
+                if ordered[i].owner == ordered[j].owner {
+                    continue;
+                }
+                if ordered[i].file == ordered[j].file {
+                    continue;
+                }
+                let s = shape_similarity(&canons[i], &canons[j]);
+                let better = match best {
+                    None => true,
+                    Some((bs, bi, bj)) => {
+                        let (la, lb) = (
+                            format!("{}:{}", ordered[i].file, ordered[i].line),
+                            format!("{}:{}", ordered[j].file, ordered[j].line),
+                        );
+                        let (oa, ob) = (
+                            format!("{}:{}", ordered[bi].file, ordered[bi].line),
+                            format!("{}:{}", ordered[bj].file, ordered[bj].line),
+                        );
+                        s > bs || (s == bs && (la, lb) < (oa, ob))
+                    }
+                };
+                if better {
+                    best = Some((s, i, j));
+                }
+            }
+        }
+        if let Some((s, i, j)) = best {
+            if s >= CROSS_TYPE_MIN_SIMILARITY {
+                let (a, b) = (ordered[i], ordered[j]);
+                let (la, lb) = (
+                    format!("{}:{}", a.file, a.line),
+                    format!("{}:{}", b.file, b.line),
+                );
+                let diffs = pair_diffs(
+                    &canons[i],
+                    &canons[j],
+                    &call_names(a),
+                    &call_names(b),
+                    &la,
+                    &lb,
+                );
+                out.push(CrossTypeCopy {
+                    name: name.to_owned(),
+                    owner_a: a.owner.clone(),
+                    owner_b: b.owner.clone(),
+                    similarity: s,
+                    a: HomonymSymbol {
+                        name: a.name.clone(),
+                        file: a.file.clone(),
+                        line: a.line,
+                    },
+                    b: HomonymSymbol {
+                        name: b.name.clone(),
+                        file: b.file.clone(),
+                        line: b.line,
+                    },
+                    diffs,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        b.similarity
+            .partial_cmp(&a.similarity)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     out
 }
 

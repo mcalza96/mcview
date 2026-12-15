@@ -89,8 +89,9 @@ pub use heatmap::{
     DeletionRisk, FileMass, ModuleMass, AMORTIGUACION, ITERACIONES, TOLERANCIA,
 };
 pub use homonyms::{
-    analyze as homonyms_analyze, homonyms_of_target, HomonymEntry, HomonymGroup, HomonymSymbol,
-    HomonymVariant,
+    analyze as homonyms_analyze, cross_type_copies, homonyms_of_target, ClosestPair,
+    CrossTypeCopy, HomonymEntry, HomonymGroup, HomonymSymbol, HomonymVariant,
+    CROSS_TYPE_MIN_SIMILARITY, HIGH_SIMILARITY,
 };
 pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,

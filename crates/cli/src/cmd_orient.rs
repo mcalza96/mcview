@@ -101,6 +101,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     }
     if !r.homonyms.is_empty() {
         println!("\n  ── HOMONYMS — same name in 2+ files, grouped by body ──");
+        println!("    (caveat: la similitud mide FORMA del esqueleto, no equivalencia: dos copias con similitud baja pueden hacer lo mismo con otro código, y «copias que difieren en…» describe forma, nunca dictamina)");
         for g in &r.homonyms {
             // T-RUST-19P: adapters of one shared third function read
             // as `adaptadores de X`, never as divergentes. T-RUST-19AH:
@@ -129,6 +130,43 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 for s in &v.symbols {
                     println!("        {}", s.loc());
                 }
+            }
+            // T-RUST-19AI: el par más cercano y en qué difieren sus
+            // copias (forma, nunca un dictamen).
+            if let Some(c) = &g.closest {
+                println!(
+                    "      par más cercano: {} ↔ {} (similitud {:.2})",
+                    c.a, c.b, c.similarity
+                );
+                if c.diffs.is_empty() {
+                    println!(
+                        "      copias que difieren en (iguales salvo: nada — misma forma)"
+                    );
+                } else {
+                    println!(
+                        "      copias que difieren en (iguales salvo: {})",
+                        c.diffs.join("; ")
+                    );
+                }
+            }
+        }
+    }
+    if !r.cross_type.is_empty() {
+        println!("\n  ── COPIAS ENTRE TIPOS — mismo nombre en tipos distintos, casi idénticas ──");
+        println!("    (caveat: misma medida de forma que los homónimos — describe copias, nunca dictamina; las `impl Trait` y las variantes por plataforma no entran)");
+        for c in &r.cross_type {
+            println!(
+                "    {}  {} ↔ {}  {} ↔ {} (similitud {:.2})",
+                c.name, c.owner_a, c.owner_b,
+                c.a.loc(), c.b.loc(), c.similarity
+            );
+            if c.diffs.is_empty() {
+                println!("      copias que difieren en (iguales salvo: nada — misma forma)");
+            } else {
+                println!(
+                    "      copias que difieren en (iguales salvo: {})",
+                    c.diffs.join("; ")
+                );
             }
         }
     }

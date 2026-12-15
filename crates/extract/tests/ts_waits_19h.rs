@@ -216,6 +216,52 @@ fn suspense_envuelve_componente_con_linea_y_nombre() {
 }
 
 #[test]
+fn suspense_con_hijo_autocerrado_registra_nombre_del_hijo() {
+    // Candado T-RUST-19X: el hijo autocerrado `<Hijo/>` de un `<Suspense>`
+    // se registra por nombre, y un `<Suspense/>` autocerrado también es
+    // borde (vacío). Antes del fix el segundo caso no llegaba a
+    // `limites_suspense` (brazo inalcanzable): 0 bordes en vez de 1.
+    let v = json(
+        "function Panel(): JSX.Element {\n\
+         \u{20} return (\n\
+         \u{20}\u{20} <Suspense fallback=\"cargando\">\n\
+         \u{20}\u{20}\u{20} <Hijo />\n\
+         \u{20}\u{20} </Suspense>\n\
+         \u{20} );\n\
+         }\n",
+    );
+    let bordes = v.get("suspense").and_then(|s| s.as_array());
+    assert!(bordes.is_some(), "sin suspense en {v}");
+    let bordes = bordes.unwrap();
+    assert_eq!(bordes.len(), 1, "un Suspense ⇒ un límite, fue: {bordes:?}");
+    assert_eq!(
+        bordes[0]["children"],
+        Value::Array(vec!["Hijo".into()]),
+        "el hijo autocerrado, fue: {:?}",
+        bordes[0]
+    );
+    let solo = json(
+        "function Panel(): JSX.Element {\n\
+         \u{20} return <Suspense />;\n\
+         }\n",
+    );
+    let bordes_solo = solo.get("suspense").and_then(|s| s.as_array());
+    assert!(bordes_solo.is_some(), "sin suspense en {solo}");
+    let bordes_solo = bordes_solo.unwrap();
+    assert_eq!(
+        bordes_solo.len(),
+        1,
+        "un Suspense autocerrado ⇒ un límite vacío, fue: {bordes_solo:?}"
+    );
+    assert_eq!(
+        bordes_solo[0]["children"],
+        Value::Array(vec![]),
+        "sin hijos, fue: {:?}",
+        bordes_solo[0]
+    );
+}
+
+#[test]
 fn directiva_use_client_presente_y_ausente_no_inventada() {
     // Candado 6: con `'use client'` ⇒ directiva registrada; sin ella ⇒ la
     // clave ausente, no inventada. El caso presente va primero: en main cae

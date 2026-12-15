@@ -1560,16 +1560,23 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 if let Some(nm) = n.child_by_field_name("name") {
                     add_estatico(nm, 1.0, true, &mut ref_sites);
                 }
+                // T-RUST-19X: un autocerrado también es candidato a borde
+                // `<Suspense/>` (lo filtra `limites_suspense`); antes este
+                // caso caía solo en esta rama y la segunda era inalcanzable.
+                if n.kind() == "jsx_self_closing_element" {
+                    candidatos_suspense.push(n);
+                }
             }
             // T-RUST-18M: `import("<relativa>")` counts as a use of the module
             // and of its default export. The literal travels in `path` (the
             // only row that fills it besides Rust); the graph resolves it
             // against the caller. The name stays empty: no bare name is read
             // here, so the generic by-name pass finds nothing for this site.
-            "jsx_element" | "jsx_self_closing_element" => {
-                // T-RUST-19H: candidatos a borde `<Suspense>` (el filtro
-                // va abajo, en `limites_suspense`); se recoge aquí para no
-                // sumar otro walk completo por archivo.
+            // T-RUST-19H: candidatos a borde `<Suspense>` (el filtro
+            // va abajo, en `limites_suspense`); se recoge aquí para no
+            // sumar otro walk completo por archivo. El autocerrado ya
+            // se recoge arriba (T-RUST-19X): aquí solo queda `jsx_element`.
+            "jsx_element" => {
                 candidatos_suspense.push(n);
             }
             "call_expression" => {

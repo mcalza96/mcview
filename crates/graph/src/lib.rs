@@ -2163,10 +2163,10 @@ fn emitir_ts_resuelto(
     }
 }
 
-/// Arista de `import()` dinámico (T-RUST-18M): `import("<relativa>")` cuenta
-/// como uso del módulo y de su export default. Sin literal relativo, sin
-/// archivo destino o sin default con nombre no hay arista: `import(nombre)`
-/// no revive nada. El destino único da evidencia firme, con la misma cola
+/// Arista de `import()` dinámico (T-RUST-18M): `import("<literal>")` cuenta
+/// como uso del módulo y de su export default. Sin literal, sin archivo
+/// destino o sin default con nombre no hay arista: `import(nombre)` no
+/// revive nada. El destino único da evidencia firme, con la misma cola
 /// que `refer` (arista del dueño o `module_refs` a nivel de archivo).
 ///
 /// T-RUST-18V: con `name` no vacío el sitio es un literal de texto en un
@@ -2179,6 +2179,12 @@ fn emitir_ts_resuelto(
 /// que acota el ruido.
 /// T-RUST-19C retorno 1: el nombre (o el default con `name` vacío) se
 /// busca por la cadena de reexports del módulo.
+/// T-RUST-19J retorno 3, punto D: el `spec` no relativo (`@/…`, pelado)
+/// resuelve por tsconfig, como el estático no relativo de 19B; sin
+/// tsconfig aplicable o sin calce no hay arista (fail-closed). Así
+/// `const { f } = await import("spec")` es arista a `f` del módulo
+/// resuelto, y lo que `f` alcanza (sus costuras) entra a la cadena que
+/// lo nombra.
 fn refer_ts_dinamico(
     g: &mut Graph,
     rel: &str,
@@ -2188,10 +2194,15 @@ fn refer_ts_dinamico(
     literal: &str,
     ts: &mut Option<&mut TsCtx>,
 ) {
-    if !(literal.starts_with("./") || literal.starts_with("../")) {
+    if literal.is_empty() {
         return;
     }
-    let Some(archivo) = resolver_ts_relativo(rel, literal, &g.by_file) else {
+    let archivo = if literal.starts_with("./") || literal.starts_with("../") {
+        resolver_ts_relativo(rel, literal, &g.by_file)
+    } else {
+        (*ts).as_deref_mut().and_then(|t| t.resolver(rel, literal, &g.by_file))
+    };
+    let Some(archivo) = archivo else {
         return;
     };
     let buscado = if name.is_empty() { "default" } else { name };

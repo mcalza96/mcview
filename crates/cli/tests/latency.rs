@@ -958,3 +958,280 @@ fn sin_envoltorio_sigue_igual_y_sin_sitios_llamantes() {
         "sin sitios llamantes en (3): {blocking:?}"
     );
 }
+
+// --- Retorno 3 (T-RUST-19J): alcance de (1), dependencia transitiva e
+// import dinámico ---
+
+/// App del punto B: `servicio` vive en un módulo que solo importa la hoja
+/// de otra ruta (`/otra`); la ruta `/panel` nunca lo alcanza, aunque sus
+/// dos `await carga()` sí propagan costura (carga sí la alcanza `/panel`).
+fn fixture_fuera_de_cadena(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-lat-r3b-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let app = dir.join("app");
+    fs::create_dir_all(app.join("panel")).unwrap();
+    fs::create_dir_all(app.join("otra")).unwrap();
+    fs::write(dir.join("mcview.toml"), toml()).unwrap();
+    fs::write(
+        dir.join("proxy.ts"),
+        "export const config = { matcher: [\"/panel\"] };\n\
+         import { supabase } from \"./app/lib\";\n\
+         export default async function proxy(): Promise<void> {\n\
+         \u{20} await supabase.auth.getUser();\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("lib.ts"),
+        "export const supabase = { auth: { getUser: async () => ({}) } };\n\
+         export async function carga(): Promise<unknown> {\n\
+         \u{20} await fetch(\"/api/x\");\n\
+         \u{20} return \"c\";\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("servicio.ts"),
+        "import { carga } from \"./lib\";\n\
+         export async function servicio(): Promise<unknown> {\n\
+         \u{20} await carga();\n\
+         \u{20} await carga();\n\
+         \u{20} return \"s\";\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("layout.tsx"),
+        "export default function RootLayout({ children }: { children: unknown }): unknown {\n\
+         \u{20} return children;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("panel").join("page.tsx"),
+        "import { carga } from \"../lib\";\n\
+         export default async function Page(): Promise<unknown> {\n\
+         \u{20} await carga();\n\
+         \u{20} const r = await fetch(\"/api/panel\");\n\
+         \u{20} void r;\n\
+         \u{20} return \"panel\";\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("otra").join("page.tsx"),
+        "import { servicio } from \"../servicio\";\n\
+         export default async function Otra(): Promise<unknown> {\n\
+         \u{20} await servicio();\n\
+         \u{20} return \"otra\";\n\
+         }\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn serie_fuera_de_la_cadena_no_sale_y_par_lleva_desde() {
+    // Candado B: `servicio` (dos `await carga()` en serie) solo lo importa
+    // `/otra`: en (1) de `/panel` no sale, aunque sus llamados sí los
+    // alcance esta ruta. Y cada par listado lleva `desde`.
+    let dir = fixture_fuera_de_cadena("b");
+    let v = json_of(&dir, "/panel");
+    let serial = v["serial"].as_array().expect("serial");
+    assert!(
+        !serial.iter().any(|s| s["func"] == "servicio"),
+        "el par del servicio de otra ruta no sale en (1): {serial:?}"
+    );
+    let hoja = "app/panel/page.tsx";
+    let par = serial.iter().find(|s| {
+        s["primero"] == format!("{hoja}:3") && s["segundo"] == format!("{hoja}:4")
+    });
+    assert!(par.is_some(), "el par propio de la hoja sí sale: {serial:?}");
+    for s in serial {
+        let desde = s.get("desde").and_then(|d| d.as_array()).cloned().unwrap_or_default();
+        assert!(
+            !desde.is_empty(),
+            "cada par lleva `desde`: {s:?}"
+        );
+    }
+    assert_eq!(
+        par.unwrap()["desde"],
+        serde_json::json!([hoja]),
+        "el par entra por la hoja: {par:?}"
+    );
+}
+
+/// App del punto C: `payload` deriva de `base` por un `const` intermedio
+/// (dependencia transitiva, no directa); `ok1`/`ok2` son independientes.
+fn fixture_transitiva(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-lat-r3c-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let panel = dir.join("app").join("panel");
+    fs::create_dir_all(&panel).unwrap();
+    fs::write(dir.join("mcview.toml"), toml()).unwrap();
+    fs::write(
+        dir.join("app").join("layout.tsx"),
+        "export default function RootLayout({ children }: { children: unknown }): unknown {\n\
+         \u{20} return children;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        panel.join("page.tsx"),
+        "export function build(base: unknown, _m: string): unknown {\n\
+         \u{20} return { base, _m };\n\
+         }\n\
+         export default async function Page(): Promise<unknown> {\n\
+         \u{20} const base = await fetch(\"/api/a\");\n\
+         \u{20} const payload = build(base, \"y\");\n\
+         \u{20} const r = await fetch(\"/api/b\", payload);\n\
+         \u{20} void r;\n\
+         \u{20} const ok1 = await fetch(\"/api/1\");\n\
+         \u{20} const ok2 = await fetch(\"/api/2\");\n\
+         \u{20} void ok1; void ok2;\n\
+         \u{20} return \"panel\";\n\
+         }\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn par_con_dato_derivado_no_sale_e_independiente_si() {
+    // Candado C: el segundo `await` usa `payload`, derivado de `base` por
+    // un `const` intermedio ⇒ el par 5+7 no sale en (1). El par 9+10
+    // (`const ok1 = await …; const ok2 = await …`, sin uso) sí sale.
+    let dir = fixture_transitiva("c");
+    let v = json_of(&dir, "/panel");
+    let serial = v["serial"].as_array().expect("serial");
+    let hoja = "app/panel/page.tsx";
+    assert!(
+        !serial.iter().any(|s| {
+            s["primero"] == format!("{hoja}:5") && s["segundo"] == format!("{hoja}:7")
+        }),
+        "el par con dato derivado no sale en (1): {serial:?}"
+    );
+    assert!(
+        serial.iter().any(|s| {
+            s["primero"] == format!("{hoja}:9") && s["segundo"] == format!("{hoja}:10")
+        }),
+        "el par independiente sí sale en (1): {serial:?}"
+    );
+}
+
+/// App del punto D: la page envuelve en `cache` una función que trae `h`
+/// por `await import("spec")` y la espera; `h` hace `auth.getUser`. El
+/// proxy también llama `auth.getUser`.
+fn fixture_dinamico(name: &str, spec: &str, con_tsconfig: bool) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-lat-r3d-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let panel = dir.join("app").join("panel");
+    fs::create_dir_all(&panel).unwrap();
+    fs::write(dir.join("mcview.toml"), toml()).unwrap();
+    if con_tsconfig {
+        fs::write(
+            dir.join("tsconfig.json"),
+            "{\"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": [\"./*\"]}}}\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("proxy.ts"),
+        "export const config = { matcher: [\"/panel\"] };\n\
+         const sb = { auth: { getUser: async (): Promise<unknown> => ({}) } };\n\
+         export default async function proxy(): Promise<void> {\n\
+         \u{20} await sb.auth.getUser();\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("layout.tsx"),
+        "export default function RootLayout({ children }: { children: unknown }): unknown {\n\
+         \u{20} return children;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        panel.join("m.ts"),
+        "const sb = { auth: { getUser: async (): Promise<unknown> => ({}) }, from: async (_t: string): Promise<unknown> => ({}) };\n\
+         export async function h(): Promise<unknown> {\n\
+         \u{20} await sb.auth.getUser();\n\
+         \u{20} await sb.from(\"sesion\");\n\
+         \u{20} return \"h\";\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        panel.join("page.tsx"),
+        format!(
+            "import {{ cache }} from \"react\";\n\
+             export const g = cache(async (): Promise<unknown> => {{\n\
+             \u{20} const {{ h }} = await import(\"{spec}\");\n\
+             \u{20} await h();\n\
+             }});\n\
+             export default async function Page(): Promise<unknown> {{\n\
+             \u{20} await g();\n\
+             \u{20} return \"panel\";\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn import_dinamico_alcanza_costuras_de_la_page() {
+    // Candado D: `g = cache(… const { h } = await import("./m") …)` con `h`
+    // haciendo `auth.getUser`, y el proxy también ⇒ (2) lista ambos
+    // sitios y (3) trae las costuras de `h` desde la page.
+    let dir = fixture_dinamico("relativo", "./m", false);
+    let v = json_of(&dir, "/panel");
+    let repeated = v["repeated"].as_array().expect("repeated");
+    let grupo = repeated.iter().find(|g| {
+        g["patron"] == "*.auth.getUser" && g["clase"] == "auth"
+    });
+    assert!(grupo.is_some(), "getUser proxy+page por import dinámico: {repeated:?}");
+    let hits = grupo.unwrap()["hits"].as_array().unwrap().clone();
+    assert_eq!(hits.len(), 2, "proxy + page: {hits:?}");
+    let locs: Vec<&str> = hits.iter().map(|h| h["loc"].as_str().unwrap_or("")).collect();
+    assert!(locs.contains(&"app/panel/m.ts:3"), "sitio de h: {locs:?}");
+    assert!(locs.contains(&"proxy.ts:4"), "sitio del proxy: {locs:?}");
+    let eslabones: Vec<&str> = hits
+        .iter()
+        .map(|h| h["eslabon"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        eslabones.contains(&"app/panel/page.tsx") && eslabones.contains(&"proxy.ts"),
+        "cada sitio con su eslabón: {eslabones:?}"
+    );
+    let blocking = v["blocking"].as_array().expect("blocking");
+    assert!(
+        blocking.iter().any(|b| b["loc"] == "app/panel/m.ts:3"
+            && b["eslabon"] == "app/panel/page.tsx"),
+        "las costuras de h bloquean desde la page: {blocking:?}"
+    );
+}
+
+#[test]
+fn import_dinamico_con_alias_alcanza_costuras_de_la_page() {
+    // Misma costura con spec `@/…` (la forma del repo de referencia):
+    // resuelve por tsconfig.
+    let dir = fixture_dinamico("alias", "@/app/panel/m", true);
+    let v = json_of(&dir, "/panel");
+    let repeated = v["repeated"].as_array().expect("repeated");
+    let grupo = repeated.iter().find(|g| {
+        g["patron"] == "*.auth.getUser" && g["clase"] == "auth"
+    });
+    assert!(grupo.is_some(), "getUser proxy+page por import dinámico @/: {repeated:?}");
+    assert_eq!(
+        grupo.unwrap()["hits"].as_array().map(|h| h.len()),
+        Some(2),
+        "proxy + page: {repeated:?}"
+    );
+    let blocking = v["blocking"].as_array().expect("blocking");
+    assert!(
+        blocking.iter().any(|b| b["loc"] == "app/panel/m.ts:3"
+            && b["eslabon"] == "app/panel/page.tsx"),
+        "las costuras de h bloquean desde la page: {blocking:?}"
+    );
+}

@@ -138,6 +138,7 @@ table below](#what-each-number-does-not-claim).
 | Draw how this works, for someone who will not read the code | `--blueprint` | `mcview_blueprint` |
 | The JOURNEY as a figure, from a spec you write | `--walkthrough <spec.toml>` | — |
 | What can a request traverse, across repos? | `--route "<name>"` | `mcview_route` |
+| What waits in series before this route paints? | `--latency <route> [--depth N]` | `mcview_latency` |
 | Does this already exist? | `--exists <file>` | `mcview_exists` |
 | Where does the system go? | `--map` | `mcview_map` |
 | What code is unused? | `--status DEAD_CANDIDATE` | `mcview_status` |
@@ -149,6 +150,15 @@ table below](#what-each-number-does-not-claim).
 | What actually runs? | `--runtime` | — |
 
 Everything accepts `--json`.
+
+`--latency <route>` follows a single navigation — the proxy/middleware whose matcher covers
+the route, then the layouts down to the leaf page or route handler — and reports three
+sections over the seams declared in `[latency]`: (1) waits in series, consecutive `await`s in
+a function the chain reaches that could run in parallel, each with the link that brings it
+in; (2) repeated seams, the same seam reached more than once; (3) before the first boundary,
+waits no `loading.tsx` or `<Suspense>` covers. Client modules (`"use client"`) are listed
+apart: they run after paint. Structure, not execution: there are no timings, a conditional
+wait shows up even when it never runs, and only unambiguous edges descend.
 
 **The two surfaces are not two products.** The MCP server is started as `mcview --mcp` — the
 same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.

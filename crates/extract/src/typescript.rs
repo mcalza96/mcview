@@ -659,10 +659,12 @@ fn reexportaciones(nodes: &[Node], src: &str) -> Vec<Reexport> {
 }
 
 /// T-RUST-18M: `import("<literal>")` call? Returns the literal when the call
-/// has exactly one argument and it is a plain relative string literal.
-/// Anything else — an identifier, a template, concatenation, a bare or
-/// absolute specifier — is not a resolvable module use: no site, fail closed
-/// (a non-literal `import()` revives nothing).
+/// has exactly one argument and it is a plain string literal.
+/// T-RUST-19J retorno 3, punto D: también valen los no relativos (`@/…`,
+/// pelados): el grafo los resuelve por tsconfig y sin calce no hay arista
+/// (fail-closed, como el estático no relativo de 19B). Un identificador,
+/// una plantilla o la concatenación no son un uso resoluble de módulo:
+/// sin literal no hay sitio (un `import()` no literal no revive nada).
 fn dynamic_import_literal(node: Node, src: &str) -> Option<String> {
     if node.kind() != "call_expression" {
         return None;
@@ -686,10 +688,10 @@ fn dynamic_import_literal(node: Node, src: &str) -> Option<String> {
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
-    if lit.starts_with("./") || lit.starts_with("../") {
-        Some(lit.to_owned())
-    } else {
+    if lit.is_empty() {
         None
+    } else {
+        Some(lit.to_owned())
     }
 }
 
@@ -1662,12 +1664,19 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         name: String::new(),
                         fuerza: 1.0,
                         lexico: true,
-                        path: lit,
+                        path: lit.clone(),
                     });
                     // …and the simply-destructured names count as uses of the
                     // module's named exports. Non-lexical: the names ARE bound
                     // in the caller's scope, and a lexical site would die to
                     // the scope trim (imports bind through, like statics).
+                    // T-RUST-19J retorno 3, punto D: con el `path` del módulo
+                    // resuelto (no el pase global por nombre): `const { f } =
+                    // await import("spec")` es arista a `f` del módulo que
+                    // `spec` nombra (relativo léxico o por tsconfig, como el
+                    // estático). El `import()` con plantilla o sin literal
+                    // sigue sin sitio, y el `.then(m => m.f())` queda fuera
+                    // (ligar el parámetro del `then` no es barato).
                     if let Some(pat) = import_result_pattern(n) {
                         for h in children_of(pat) {
                             if h.kind() == "shorthand_property_identifier_pattern" {
@@ -1676,7 +1685,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                     name: text(h, src).to_owned(),
                                     fuerza: 1.0,
                                     lexico: false,
-                                    path: String::new(),
+                                    path: lit.clone(),
                                 });
                             }
                         }

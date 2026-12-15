@@ -11,8 +11,11 @@
 //! Tres secciones (el peso en el cliente es fase 2 y NO va):
 //!
 //! * (1) **esperas en serie**: pares de `await` consecutivos de un mismo
-//!   cuerpo donde el segundo no usa lo definido por el primero y ambos
-//!   alcanzan alguna costura ⇒ candidatos a paralelizar.
+//!   cuerpo de una función que la cadena alcanza, donde el segundo no usa
+//!   (ni directa ni transitivamente por awaits previos; lo indecidible no
+//!   se lista) lo definido por el primero y ambos alcanzan alguna costura
+//!   ⇒ candidatos a paralelizar, cada uno con el eslabón que lo trae
+//!   (`desde`).
 //! * (2) **costuras repetidas**: la misma costura (patrón + mismos
 //!   argumentos literales si los hay) alcanzada más de una vez en la
 //!   cadena.
@@ -163,7 +166,9 @@ pub struct SeamHit {
     pub func: String,
 }
 
-/// (1) Un par en serie candidato a paralelizar.
+/// (1) Un par en serie candidato a paralelizar, con el eslabón de la
+/// cadena que lo trae (`desde`): la función dueña solo cuenta cuando
+/// la cadena la alcanza (mismo alcance que (2) y (3)).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SerialPair {
     #[serde(default)]
@@ -180,6 +185,10 @@ pub struct SerialPair {
     pub segundo_patron: String,
     #[serde(default)]
     pub segundo_clase: String,
+    /// Eslabones de la cadena que alcanzan a la función dueña (archivos,
+    /// ordenados): por cuál eslabón entra este par a la navegación.
+    #[serde(default)]
+    pub desde: Vec<String>,
 }
 
 /// (2) Una costura alcanzada más de una vez en la cadena.
@@ -830,6 +839,36 @@ fn seam_efectiva(
     })
 }
 
+/// Cierre de los usos del segundo `await` a través de los awaits
+/// previos de la misma función (T-RUST-19J retorno 3, punto C): cada
+/// nombre que define un await previo aporta los usos de ese paso
+/// (`payload` definido por un await previo trae lo que ese await leyó).
+/// `None` cuando un uso no lo define ningún await previo (parámetro,
+/// global o `const`/`let` intermedio como `payload = build(base, …)`):
+/// no se puede decidir si es independiente del primero y el par no se
+/// lista (conservador: un par solo es paralelizable cuando se demuestra
+/// que el segundo no toca lo del primero).
+fn usos_cerrados<'a>(pasos: &[&'a AwaitRef], segundo: usize) -> Option<BTreeSet<&'a str>> {
+    let mut define: BTreeMap<&str, &[String]> = BTreeMap::new();
+    for p in &pasos[..segundo] {
+        for d in &p.defines {
+            define.entry(d.as_str()).or_insert(&p.uses);
+        }
+    }
+    let mut vistos: BTreeSet<&'a str> = BTreeSet::new();
+    let mut pila: Vec<&'a str> = pasos[segundo].uses.iter().map(|s| s.as_str()).collect();
+    while let Some(n) = pila.pop() {
+        if !vistos.insert(n) {
+            continue;
+        }
+        match define.get(n) {
+            Some(usos) => pila.extend(usos.iter().map(|s| s.as_str())),
+            None => return None,
+        }
+    }
+    Some(vistos)
+}
+
 /// Primer (patrón, clase) que el paso alcanza, en orden declarado.
 fn seam_of(
     step: &AwaitRef,
@@ -882,6 +921,9 @@ pub fn analyze(
     // Símbolos alcanzados desde la cadena (unión de los BFS): la
     // propagación de (1) solo pisa estos (retorno 2).
     let mut alcanzados: BTreeSet<String> = BTreeSet::new();
+    // Por qué eslabón entra cada símbolo (`desde` de (1)): el mismo
+    // alcance que (2) y (3) (retorno 3, punto B).
+    let mut alcanza_por: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     // Semillas por eslabón: todos los símbolos del archivo más los que la
     // cadena nombra por alias (B).
     for link in links {
@@ -954,7 +996,13 @@ pub fn analyze(
                 }
             }
         }
-        alcanzados.extend(visitados);
+        alcanzados.extend(visitados.iter().cloned());
+        for id in visitados {
+            alcanza_por
+                .entry(id)
+                .or_default()
+                .insert(link.file.clone());
+        }
     }
     // Pasos por función para la sección (1).
     let mut por_funcion: BTreeMap<(&str, u32, &str), Vec<&AwaitRef>> = BTreeMap::new();
@@ -965,15 +1013,25 @@ pub fn analyze(
             .push(a);
     }
     // (1) Pares en serie por función: consecutivos por línea, ambos con
-    // costura, y el segundo NO usa lo que define el primero. La costura
-    // del paso es la propia o, si el paso llama a un símbolo alcanzado
-    // desde la cadena, la que ese símbolo alcanza (retorno 2: el
-    // `await h(…)` ve el cuerpo envuelto de `h`).
+    // costura, y el segundo NO usa lo que define el primero (ni directa
+    // ni transitivamente a través de awaits previos; lo indecidible no
+    // se lista). La costura del paso es la propia o, si el paso llama a
+    // un símbolo alcanzado desde la cadena, la que ese símbolo alcanza
+    // (retorno 2: el `await h(…)` ve el cuerpo envuelto de `h`).
+    // La función dueña tiene que estar alcanzada desde la cadena
+    // (retorno 3, punto B): un par de un servicio que solo importa otra
+    // ruta es ruido de otra navegación, aunque sus llamados sí los
+    // alcance esta ruta. Cada par lleva `desde`: por qué eslabón entra.
     let mut serial: Vec<SerialPair> = Vec::new();
     for ((_, _, _), pasos) in por_funcion.iter_mut() {
         pasos.sort_by_key(|a| a.line);
-        for par in pasos.windows(2) {
+        for (i, par) in pasos.windows(2).enumerate() {
             let (primero, segundo) = (par[0], par[1]);
+            // Dueña fuera de la cadena: otra navegación, no esta.
+            let dueno = format!("{}:{}:{}", primero.file, primero.func_line, primero.func);
+            let Some(desde) = alcanza_por.get(&dueno) else {
+                continue;
+            };
             // Solo pasos alcanzados desde la cadena (ver `con_costura`),
             // por costura propia o por la del llamado.
             let en_cadena =
@@ -1000,7 +1058,13 @@ pub fn analyze(
             ) else {
                 continue;
             };
-            let usa = segundo.uses.iter().any(|u| primero.defines.contains(u));
+            let usa = match usos_cerrados(&pasos[..], i + 1) {
+                // Un uso sin await previo que lo defina no se puede
+                // decidir (parámetro, global o `const` intermedio): el
+                // par no se lista.
+                None => true,
+                Some(cierre) => primero.defines.iter().any(|d| cierre.contains(d.as_str())),
+            };
             if usa {
                 continue;
             }
@@ -1012,6 +1076,7 @@ pub fn analyze(
                 segundo: segundo.loc(),
                 segundo_patron: h2.0,
                 segundo_clase: h2.1,
+                desde: desde.iter().cloned().collect(),
             });
         }
     }
@@ -1134,7 +1199,12 @@ pub fn report(r: &LatencyReport) -> String {
         f.push("    none. Ningún par consecutivo independiente alcanza costuras.".to_owned());
     }
     for s in &r.serial {
-        f.push(format!("    {}  {} + {}", s.func, s.primero, s.segundo));
+        let desde = if s.desde.is_empty() {
+            String::new()
+        } else {
+            format!("  (desde {})", s.desde.join(", "))
+        };
+        f.push(format!("    {}  {} + {}{}", s.func, s.primero, s.segundo, desde));
         f.push(format!(
             "      {} [{}]  →  {} [{}]",
             s.primero_patron, s.primero_clase, s.segundo_patron, s.segundo_clase

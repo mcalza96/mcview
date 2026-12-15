@@ -205,7 +205,7 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     // de build) y el pase de arriba las calla; aquí se traducen vía tsconfig
     // (`outDir`/`rootDir`, con `extends`) o `src/` paralelo y se declaran
     // como raíces; lo irresoluble queda dicho en el toml.
-    detect_compiled_entries(root, out);
+    detect_compiled_entries(root, walked, out);
     // Directorios de convención del framework (M-466, retorno 2 T-RUST-18H):
     // lo que el framework carga por nombre (`app/` de Next, `app/routes` de
     // react-router, `src/pages` de astro, `src/routes` de sveltekit) no sale
@@ -356,6 +356,9 @@ fn detect_latency_sinks(root: &Path, out: &mut Findings) {
 /// fuera de `dirs` y salen DEAD. Vale cualquier extensión de código JS/TS;
 /// fuera queda `.d.ts`. Se revisa cada paquete del workspace (`""` = la
 /// raíz): en un monorepo el middleware vive en `apps/web/`, no en `/`.
+/// (T-RUST-19AC): solo valen si el `package.json` más cercano al archivo
+/// declara `next` en `dependencies`/`devDependencies`/`peerDependencies`;
+/// sin `next` cercano no es proxy Next y no se declara (falso positivo).
 fn is_next_special_root(name: &str) -> bool {
     const NAMES: &[&str] = &["middleware", "proxy", "instrumentation"];
     const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
@@ -406,12 +409,63 @@ fn detect_next_special_roots(root: &Path, walked: &[WalkDir], out: &mut Findings
     }
     hits.sort();
     for rel in hits {
+        // T-RUST-19AC: sin `next` en el `package.json` más cercano no es
+        // middleware Next (un `middleware.ts` genérico no es proxy).
+        if !nearest_pkg_declares_next(root, &rel) {
+            continue;
+        }
         if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
             out.entrypoints.push((
                 rel,
                 "Next.js proxy/middleware/instrumentation — called by the framework by location, not imported".to_string(),
             ));
         }
+    }
+}
+
+/// ¿Declara `next` este manifiesto ya leído (T-RUST-19AC)? Vale en
+/// `dependencies`, `devDependencies` o `peerDependencies`; la comparación
+/// es por nombre exacto de dependencia, nunca por repo, carpeta o paquete.
+fn manifest_src_declares_next(src: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(src) else {
+        return false;
+    };
+    ["dependencies", "devDependencies", "peerDependencies"]
+        .iter()
+        .any(|k| {
+            v.get(k)
+                .and_then(|d| d.as_object())
+                .is_some_and(|d| d.contains_key("next"))
+        })
+}
+
+/// ¿Declara `next` el `package.json` más cercano al archivo (T-RUST-19AC)?
+/// Sube desde el directorio del archivo hasta la raíz: el primer
+/// `package.json` que exista decide. Sin manifiesto cercano no hay Next.
+fn nearest_pkg_declares_next(root: &Path, rel: &str) -> bool {
+    let mut dir: String = match rel.rsplit_once('/') {
+        Some((d, _)) => d.to_string(),
+        None => ".".to_string(),
+    };
+    loop {
+        let manifest = if dir == "." {
+            root.join("package.json")
+        } else {
+            root.join(&dir).join("package.json")
+        };
+        if manifest.is_file() {
+            let Ok(src) = std::fs::read_to_string(&manifest) else {
+                return false;
+            };
+            return manifest_src_declares_next(&src);
+        }
+        if dir == "." {
+            return false;
+        }
+        dir = match dir.rsplit_once('/') {
+            Some((p, _)) => p.to_string(),
+            None => ".".to_string(),
+        };
     }
 }
 
@@ -911,18 +965,24 @@ fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>)
     (norm_opt(out), norm_opt(rootd))
 }
 
-/// Traduce una entrada compilada a su fuente (T-RUST-19N). Devuelve
-/// (rel_fuente, vía): primero `outDir`/`rootDir` del tsconfig (el resto
-/// tras quitar el `outDir` vive bajo el `rootDir` con la extensión
+/// Traduce una entrada compilada a su fuente (T-RUST-19N + T-RUST-19AC).
+/// Devuelve (rel_fuente, vía): primero `outDir`/`rootDir` del tsconfig (el
+/// resto tras quitar el `outDir` vive bajo el `rootDir` con la extensión
 /// cambiada); si no hay tsconfig o no cuadra, `src/` paralelo (quitando un
 /// primer segmento típico de salida — `dist`, `lib`, … — o con la ruta
-/// entera). La primera candidata que exista en el árbol gana.
+/// entera); si tampoco cuadra, búsqueda por nombre de archivo en el árbol
+/// fuente bajo el paquete (mismo tallo con extensión de fuente, sin suponer
+/// nombres de directorios: vale `distribution`/`source`, `lib/`, `build/`,
+/// `out/`). La primera candidata que exista en el árbol gana; la búsqueda
+/// por nombre prefiere el mayor calce de sufijo y es determinista.
 fn resolve_compiled_entry(
     root: &Path,
+    walked: &[WalkDir],
     pkg_dir: &str,
     target: &str,
     out_dir: Option<&str>,
     root_dir: Option<&str>,
+    src_root: &str,
 ) -> Option<(String, &'static str)> {
     const KNOWN_OUT: &[&str] = &[
         "dist", "lib", "build", "out", "esm", "cjs", "es", "umd", "types",
@@ -990,16 +1050,272 @@ fn resolve_compiled_entry(
             }
         }
     }
+    // 3) Búsqueda por nombre en el árbol fuente (T-RUST-19AC): mismo tallo
+    // de archivo con extensión de fuente, bajo el paquete y fuera de
+    // auxiliares (tests/ejemplos). Sin suponer nombres de directorios.
+    if let Some(found) = search_source_by_stem(walked, pkg_dir, &base, &exts, src_root) {
+        return Some((found, "por nombre"));
+    }
     None
 }
 
-/// Entradas de librería compilada → fuentes (T-RUST-19N): `main`/`types`/
-/// `bin`/`exports` que apuntan a `dist/` no existen en el árbol (es salida
-/// de build) y el pase de existentes las calla; aquí se traducen vía
-/// `outDir`/`rootDir` del tsconfig (con `extends`) o `src/` paralelo y se
-/// declaran como raíces de producto con su procedencia. Lo irresoluble va
-/// a `notes` (sale como comentario en el toml) en vez de callarse.
-fn detect_compiled_entries(root: &Path, out: &mut Findings) {
+/// Búsqueda por nombre de archivo en el árbol fuente (T-RUST-19AC): todos
+/// los archivos bajo `pkg_dir` (según `walked`, que ya poda ignorados como
+/// `node_modules`) cuyo tallo coincide con el de la entrada compilada y
+/// cuya extensión es una de fuente, fuera de auxiliares. Gana el mayor
+/// calce de sufijo de ruta (p. ej. `distribution/sub/x` prefiere
+/// `source/sub/x.ts` sobre `source/x.ts`); empates por ruta más corta y
+/// luego alfabético. Determinista y general: no nombra directorios.
+fn search_source_by_stem(
+    walked: &[WalkDir],
+    pkg_dir: &str,
+    base_sin_ext: &str,
+    exts: &[&str],
+    src_root: &str,
+) -> Option<String> {
+    let stem = base_sin_ext.rsplit('/').next().unwrap_or(base_sin_ext);
+    if stem.is_empty() {
+        return None;
+    }
+    let target_parts: Vec<&str> = base_sin_ext.split('/').collect();
+    let mut cands: Vec<(String, usize, usize)> = Vec::new();
+    for d in walked {
+        let under = if pkg_dir.is_empty() {
+            true
+        } else {
+            d.rel == pkg_dir || d.rel.starts_with(&format!("{pkg_dir}/"))
+        };
+        if !under {
+            continue;
+        }
+        for f in &d.files {
+            let lower = f.to_ascii_lowercase();
+            if lower.ends_with(".d.ts") || lower.ends_with(".d.mts") || lower.ends_with(".d.cts") {
+                continue;
+            }
+            let Some((fst, fext)) = f.rsplit_once('.') else {
+                continue;
+            };
+            if fst != stem {
+                continue;
+            }
+            if !exts.iter().any(|e| fext.eq_ignore_ascii_case(e)) {
+                continue;
+            }
+            let rel = if d.rel == "." {
+                f.clone()
+            } else {
+                format!("{}/{}", d.rel, f)
+            };
+            if is_aux(&rel, src_root) {
+                continue;
+            }
+            // Calce de sufijo entre la base compilada y la candidata sin
+            // extensión (tallos ya iguales): cuenta segmentos iguales desde
+            // el final.
+            let (score, nparts) = {
+                let cand_no_ext = rel.rsplit_once('.').map(|(b, _)| b).unwrap_or(rel.as_str());
+                let cand_parts: Vec<&str> = cand_no_ext.split('/').collect();
+                let mut score = 0usize;
+                let mut ti = target_parts.len();
+                let mut ci = cand_parts.len();
+                while ti > 0 && ci > 0 && target_parts[ti - 1] == cand_parts[ci - 1] {
+                    score += 1;
+                    ti -= 1;
+                    ci -= 1;
+                }
+                (score, cand_parts.len())
+            };
+            cands.push((rel, score, nparts));
+        }
+    }
+    if cands.is_empty() {
+        return None;
+    }
+    cands.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)).then(a.0.cmp(&b.0)));
+    Some(cands.remove(0).0)
+}
+
+/// Patrones del comodín de subruta `"./*"` de `exports` (retorno M-571 de
+/// T-RUST-19AC): todos los strings bajo esa clave, sea string, arreglo de
+/// alternativas o mapa de condiciones. Vacío si no hay objeto `exports` o
+/// no trae `"./*"`. Ordenado y sin duplicados para un `--init`
+/// determinista.
+fn js_exports_wildcard_patterns(pkg_src: &str) -> Vec<String> {
+    fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Array(items) => {
+                for i in items {
+                    strings(i, out);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (_, child) in map {
+                    strings(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(pkg_src) else {
+        return Vec::new();
+    };
+    let Some(wild) = v
+        .get("exports")
+        .and_then(|e| e.as_object())
+        .and_then(|m| m.get("./*"))
+    else {
+        return Vec::new();
+    };
+    let mut pats = Vec::new();
+    strings(wild, &mut pats);
+    pats.sort();
+    pats.dedup();
+    pats
+}
+
+/// Extensiones de código fuente en orden canónico (retorno M-571).
+const SOURCE_EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Extensiones fuente que publica el comodín (retorno M-571): las que salen
+/// de mapear cada patrón con `*` igual que la entrada principal (p. ej.
+/// `./esm/*.mjs` → `mts`, `ts`; `./*.js` → `ts`, `tsx`); si ningún patrón
+/// trae extensión conocida, todas. Sin suponer nombres de directorios.
+fn wildcard_source_exts(patterns: &[String]) -> Vec<&'static str> {
+    let mut got: Vec<&'static str> = Vec::new();
+    for p in patterns {
+        let file = p.rsplit('/').next().unwrap_or(p);
+        if !file.contains('*') {
+            continue;
+        }
+        let probe = file.replace('*', "probe");
+        if !probe.contains('.') {
+            return SOURCE_EXTS.to_vec();
+        }
+        if let Some((_, exts)) = split_compiled(&probe) {
+            for e in exts {
+                if !got.contains(&e) {
+                    got.push(e);
+                }
+            }
+        }
+    }
+    if got.is_empty() {
+        return SOURCE_EXTS.to_vec();
+    }
+    SOURCE_EXTS
+        .iter()
+        .copied()
+        .filter(|e| got.contains(e))
+        .collect()
+}
+
+/// Directorio fuente que publica el comodín `./*` (retorno M-571): el mismo
+/// que la entrada principal —el padre de la fuente a la que resuelven `.`/
+/// `main`/`module`/`bin`—, si no el `rootDir` del tsconfig, si no `src/`
+/// paralelo. Devuelve (rel_dir, vía). General por lenguaje: nunca por
+/// nombre de repo, carpeta o paquete conocido.
+fn wildcard_source_dir(
+    root: &Path,
+    walked: &[WalkDir],
+    pkg_dir: &str,
+    declared: &[(String, String)],
+    out_dir: Option<&str>,
+    root_dir: Option<&str>,
+    src_root: &str,
+) -> Option<(String, &'static str)> {
+    fn parent(rel: &str, pkg_dir: &str) -> String {
+        match rel.rsplit_once('/') {
+            Some((d, _)) => d.to_string(),
+            None if pkg_dir.is_empty() => ".".to_string(),
+            None => pkg_dir.to_string(),
+        }
+    }
+    for (target, origin) in declared {
+        let main = origin == "package.json main"
+            || origin == "package.json module"
+            || origin.starts_with("package.json bin")
+            || origin == "package.json exports"
+            || origin == "package.json exports ."
+            || origin.starts_with("package.json exports . ");
+        if !main || target.contains('*') {
+            continue;
+        }
+        let rel = normpath(&join_rel(pkg_dir, target));
+        if rel.starts_with("..") || rel == "." {
+            continue;
+        }
+        if root.join(&rel).is_file() {
+            return Some((parent(&rel, pkg_dir), "entrada principal"));
+        }
+        if let Some((src_rel, _)) =
+            resolve_compiled_entry(root, walked, pkg_dir, target, out_dir, root_dir, src_root)
+        {
+            return Some((parent(&src_rel, pkg_dir), "entrada principal"));
+        }
+    }
+    if let Some(rd) = root_dir {
+        let d = normpath(&join_rel(pkg_dir, rd));
+        if !d.starts_with("..") && root.join(&d).is_dir() {
+            return Some((d, "rootDir"));
+        }
+    }
+    let src = normpath(&join_rel(pkg_dir, "src"));
+    if root.join(&src).is_dir() {
+        return Some((src, "src/"));
+    }
+    None
+}
+
+/// Módulos de primer nivel del directorio fuente (retorno M-571): archivos
+/// de código hijos DIRECTOS de `src_dir` con extensión publicada, fuera de
+/// auxiliares (tests/ejemplos) y de `.d.*`. Lo anidado (`src/nested/x.ts`)
+/// no lo publica `./*` (`*` no cruza `/`). Ordenados para un `--init`
+/// determinista.
+fn wildcard_top_modules(
+    walked: &[WalkDir],
+    src_dir: &str,
+    exts: &[&str],
+    src_root: &str,
+) -> Vec<String> {
+    let Some(wd) = walked.iter().find(|d| d.rel == src_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in &wd.files {
+        let lower = f.to_ascii_lowercase();
+        if lower.ends_with(".d.ts") || lower.ends_with(".d.mts") || lower.ends_with(".d.cts") {
+            continue;
+        }
+        let Some((_, ext)) = f.rsplit_once('.') else {
+            continue;
+        };
+        if !exts.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+            continue;
+        }
+        let rel = if src_dir == "." {
+            f.clone()
+        } else {
+            format!("{src_dir}/{f}")
+        };
+        if is_aux(&rel, src_root) {
+            continue;
+        }
+        out.push(rel);
+    }
+    out.sort();
+    out
+}
+
+/// Entradas de librería compilada → fuentes (T-RUST-19N + T-RUST-19AC):
+/// `main`/`types`/`bin`/`exports` que apuntan a salida de build no existen
+/// en el árbol y el pase de existentes las calla; aquí se traducen vía
+/// `outDir`/`rootDir` del tsconfig (con `extends`), `src/` paralelo o
+/// búsqueda por nombre en el árbol fuente y se declaran como raíces de
+/// producto con su procedencia. Lo irresoluble va a `notes` (sale como
+/// comentario en el toml) en vez de callarse.
+fn detect_compiled_entries(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let mut missing: BTreeSet<(String, String)> = BTreeSet::new();
     let extra_pkg = out.js_extra_pkg.clone();
     for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
@@ -1016,8 +1332,14 @@ fn detect_compiled_entries(root: &Path, out: &mut Findings) {
             continue;
         }
         let (out_dir, root_dir) = tsconfig_dirs(root, &pkg_dir);
-        for (target, origin) in declared {
-            if !entry_like_code(&target) {
+        for (target, origin) in &declared {
+            if !entry_like_code(target) {
+                continue;
+            }
+            // El comodín `./*` no nombra archivos sino un patrón de subruta:
+            // lo expande el pase de abajo; aquí solo metería ruido en
+            // `notes` (retorno M-571 de T-RUST-19AC).
+            if target.contains('*') {
                 continue;
             }
             let rel = normpath(&join_rel(&pkg_dir, &target));
@@ -1030,10 +1352,12 @@ fn detect_compiled_entries(root: &Path, out: &mut Findings) {
             }
             match resolve_compiled_entry(
                 root,
+                walked,
                 &pkg_dir,
                 &target,
                 out_dir.as_deref(),
                 root_dir.as_deref(),
+                &out.src_root,
             ) {
                 Some((src_rel, via)) => {
                     if !out.entrypoints.iter().any(|(e, _)| e == &src_rel) {
@@ -1044,8 +1368,41 @@ fn detect_compiled_entries(root: &Path, out: &mut Findings) {
                     }
                 }
                 None => {
-                    missing.insert((origin, target));
+                    missing.insert((origin.clone(), target.clone()));
                 }
+            }
+        }
+        // Comodín `./*` (retorno M-571): publica cada módulo de primer
+        // nivel del directorio fuente (`import 'pkg/middleware'` vale por
+        // él); sin esto, al dejar de ser raíz Next, `src/middleware.ts` no
+        // es raíz de ninguna forma y lo que solo él reexporta sale DEAD.
+        let wild = js_exports_wildcard_patterns(&src);
+        if !wild.is_empty() {
+            let src_root = out.src_root.clone();
+            let exts = wildcard_source_exts(&wild);
+            let dir = wildcard_source_dir(
+                root,
+                walked,
+                &pkg_dir,
+                &declared,
+                out_dir.as_deref(),
+                root_dir.as_deref(),
+                &src_root,
+            );
+            let mut any = false;
+            if let Some((d, via)) = dir {
+                for rel in wildcard_top_modules(walked, &d, &exts, &src_root) {
+                    any = true;
+                    if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
+                        out.entrypoints.push((
+                            rel.clone(),
+                            format!("package.json exports ./* -> {rel} vía {via}"),
+                        ));
+                    }
+                }
+            }
+            if !any {
+                missing.insert(("package.json exports ./*".to_string(), wild.join(" ")));
             }
         }
     }
@@ -1053,7 +1410,7 @@ fn detect_compiled_entries(root: &Path, out: &mut Findings) {
     // (`notes` sale como comentarios arriba del toml propuesto).
     for (origin, target) in missing {
         out.notes.push(format!(
-            "{origin}: \"{target}\" no resolvió a ninguna fuente (ni vía tsconfig ni en src/) — no se declara raíz"
+            "{origin}: \"{target}\" no resolvió a ninguna fuente (ni vía tsconfig ni por nombre en el árbol) — no se declara raíz"
         ));
     }
 }
@@ -1741,6 +2098,129 @@ mod tests_19n {
         assert!(out.notes.iter().any(|n| n.contains("dist/ghost.js")), "el aviso nombra la entrada: {:?}", out.notes);
         let text = super::super::render::render(&dir, &out);
         assert!(text.contains("dist/ghost.js"), "el toml dice lo irresoluble:\n{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_19ac {
+    //! Candados de T-RUST-19AC (entrada general de librería TS + `next`
+    //! cercano para middleware): árboles sintéticos, sin red. Regla general
+    //! por lenguaje/framework, nunca por nombre de repo, carpeta o paquete.
+    use super::super::common::{walk, Findings};
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mktree(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19ac-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn w(dir: &Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn detect(dir: &Path) -> Findings {
+        let walked = walk(dir);
+        let mut out = Findings::default();
+        detect_ts(dir, &walked, &mut out);
+        out
+    }
+
+    fn has(entries: &[(String, String)], file: &str) -> bool {
+        entries.iter().any(|(e, _)| e == file)
+    }
+
+    /// T-RUST-19AC.1: `exports ./distribution/index.js` + `source/index.ts`
+    /// (sin tsconfig) ⇒ raíz `source/index.ts` por búsqueda por nombre.
+    #[test]
+    fn exports_distribution_con_source_por_nombre() {
+        let dir = mktree("dist-source");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","exports":{".":"./distribution/index.js"}}"#);
+        w(&dir, "source/index.ts", "export const x = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "source/index.ts"), "entrypoints: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AC.2: tsconfig con `outDir build` y `rootDir lib` ⇒ raíz
+    /// `lib/...` vía tsconfig, sin suponer `dist/`/`src/`.
+    #[test]
+    fn tsconfig_build_lib_da_lib() {
+        let dir = mktree("build-lib");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","main":"./build/index.js"}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"build","rootDir":"lib"}}"#);
+        w(&dir, "lib/index.ts", "export const x = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "lib/index.ts"), "entrypoints: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AC.3: paquete sin `next` con `src/middleware.ts` ⇒ no se
+    /// declara como proxy Next.
+    #[test]
+    fn sin_next_middleware_no_es_proxy() {
+        let dir = mktree("sin-next");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"react":"18.0.0"}}"#);
+        w(&dir, "src/middleware.ts", "export function middleware() {}\n");
+        let out = detect(&dir);
+        assert!(!has(&out.entrypoints, "src/middleware.ts"), "no es proxy sin next: {:?}", out.entrypoints);
+        assert!(!has(&out.entrypoints, "middleware.ts"), "no es proxy sin next: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Retorno M-571.1: `exports` con comodín `./*` publica cada módulo de
+    /// primer nivel de la fuente: `src/a.ts` y `src/b.ts` son raíz, con la
+    /// misma resolución que la entrada principal. La otra mitad del candado
+    /// (lo que solo `src/b.ts` reexporta vive por ser raíz) está en
+    /// `crates/graph/tests/ts_wildcard_19ac.rs`.
+    #[test]
+    fn exports_comodin_publica_modulos_de_primer_nivel() {
+        let dir = mktree("comodin");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","exports":{"./*":{"import":{"types":"./esm/*.d.mts","default":"./esm/*.mjs"},"default":"./*.js"}}}"#);
+        w(&dir, "src/a.ts", "export const a = 1;\n");
+        w(&dir, "src/b.ts", "export { hola } from \"./nested/impl.ts\";\n");
+        w(&dir, "src/nested/impl.ts", "export function hola(): number {\n\treturn 1;\n}\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/a.ts"), "a.ts raíz por ./*: {:?}", out.entrypoints);
+        assert!(has(&out.entrypoints, "src/b.ts"), "b.ts raíz por ./*: {:?}", out.entrypoints);
+        assert!(out.entrypoints.iter().any(|(e, w)| e == "src/a.ts" && w.contains("exports ./*")), "procedencia ./*: {:?}", out.entrypoints);
+        assert!(!has(&out.entrypoints, "src/nested/impl.ts"), "lo anidado no lo publica ./*: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Retorno M-571.2: subruta explícita `./shallow` resuelve a su fuente
+    /// igual que la entrada principal.
+    #[test]
+    fn exports_subruta_explicita_resuelve_a_fuente() {
+        let dir = mktree("shallow");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","exports":{".":"./dist/index.js","./shallow":"./dist/shallow.js"}}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/index.ts", "export const x = 1;\n");
+        w(&dir, "src/shallow.ts", "export const s = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/shallow.ts"), "entrypoints: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Retorno M-571.3: el comodín no publica lo anidado ni tests: solo el
+    /// primer nivel del directorio fuente es raíz.
+    #[test]
+    fn exports_comodin_no_publica_anidados_ni_tests() {
+        let dir = mktree("comodin-fondo");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","exports":{"./*":"./dist/*.js"}}"#);
+        w(&dir, "tsconfig.json", r#"{"compilerOptions":{"outDir":"dist","rootDir":"src"}}"#);
+        w(&dir, "src/a.ts", "export const a = 1;\n");
+        w(&dir, "src/nested/x.ts", "export const x = 1;\n");
+        w(&dir, "src/a.test.ts", "export const t = 1;\n");
+        let out = detect(&dir);
+        assert!(has(&out.entrypoints, "src/a.ts"), "entrypoints: {:?}", out.entrypoints);
+        assert!(!has(&out.entrypoints, "src/nested/x.ts"), "anidado no raíz: {:?}", out.entrypoints);
+        assert!(!has(&out.entrypoints, "src/a.test.ts"), "test no raíz: {:?}", out.entrypoints);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

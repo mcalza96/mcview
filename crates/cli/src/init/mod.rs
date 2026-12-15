@@ -530,6 +530,24 @@ pub fn run(json: bool, force: bool) -> i32 {
                         .map(|s| (s.patron, s.clase))
                         .collect();
                 }
+                // T-RUST-19AR: `--init --force` conserva los puntos de carga
+                // declarados a mano (`[roots] plugin_entrypoints`): la lista
+                // del dueño manda sobre la detección, igual que `[latency]`.
+                if let Some(vals) = doc.get("roots").and_then(|r| r.get("plugin_entrypoints")) {
+                    let mut v: Vec<String> = Vec::new();
+                    match vals {
+                        toml::Value::Array(items) => {
+                            for i in items {
+                                if let Some(s) = i.as_str() {
+                                    v.push(s.to_owned());
+                                }
+                            }
+                        }
+                        toml::Value::String(s) => v.push(s.clone()),
+                        _ => {}
+                    }
+                    findings.plugin_entrypoints = v;
+                }
             }
         }
     }

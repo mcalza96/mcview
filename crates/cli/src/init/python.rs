@@ -492,6 +492,145 @@ fn qualify_entrypoint(
     None
 }
 
+// ------------------------------------------------- plugin entry points
+
+/// Nombre de una `def` a columna 0 (`def f(`, `def\tf(`, `async def f(`):
+/// `None` si no es una definición nombrable.
+fn nombre_def_col0(linea: &str) -> Option<String> {
+    let resto = linea
+        .strip_prefix("async ")
+        .or_else(|| linea.strip_prefix("async\t"))
+        .unwrap_or(linea);
+    let resto = resto
+        .strip_prefix("def ")
+        .or_else(|| resto.strip_prefix("def\t"))?;
+    let nombre: String = resto
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if nombre.is_empty() {
+        None
+    } else {
+        Some(nombre)
+    }
+}
+
+/// Nombre de una `class` a columna 0 con alguna base punteada
+/// (`class P(host.Base)`): la base viene de fuera del archivo y la clase
+/// es una subclase de algo externo. `None` sin bases, con bases propias
+/// (`class Q(Base)`) o en definición multilínea (fail-closed).
+fn clase_con_base_externa(linea: &str) -> Option<String> {
+    let resto = linea
+        .strip_prefix("class ")
+        .or_else(|| linea.strip_prefix("class\t"))?;
+    let nombre: String = resto
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if nombre.is_empty() {
+        return None;
+    }
+    let resto = &resto[nombre.len()..];
+    let abre = resto.find('(')?;
+    let cierra = resto.rfind(')')?;
+    if cierra <= abre || !resto[cierra..].contains(':') {
+        return None;
+    }
+    if alguna_base_punteada(&resto[abre + 1..cierra]) {
+        Some(nombre)
+    } else {
+        None
+    }
+}
+
+/// Alguna base con `.` a profundidad 0 (`host.Base`, `a.b.C`): las partes
+/// con `=` (`metaclass=`, `keyword=`) no son bases.
+fn alguna_base_punteada(bases: &str) -> bool {
+    let mut prof: i32 = 0;
+    let mut actual = String::new();
+    let mut partes: Vec<String> = Vec::new();
+    for c in bases.chars() {
+        match c {
+            '(' | '[' | '{' => {
+                prof += 1;
+                actual.push(c);
+            }
+            ')' | ']' | '}' => {
+                prof -= 1;
+                actual.push(c);
+            }
+            ',' if prof == 0 => partes.push(std::mem::take(&mut actual)),
+            _ => actual.push(c),
+        }
+    }
+    partes.push(actual);
+    partes.iter().any(|p| {
+        let p = p.trim();
+        !p.is_empty() && !p.contains('=') && p.contains('.')
+    })
+}
+
+/// T-RUST-19AR: candidatas a punto de carga de plugin. Una función de nivel
+/// de módulo cuyo cuerpo devuelve `Clase(...)` con la clase definida en el
+/// mismo archivo y con base punteada es la forma que un anfitrión externo
+/// carga por nombre (`PLUGIN_ENTRY` en el ticket): nadie del proyecto la
+/// llama. Sin lista fija de nombres: lo que cuenta es la forma (fábrica de
+/// una clase con base externa), no el nombre. Escáner de líneas como el
+/// resto del archivo (sin tree-sitter): lo multilínea no se detecta.
+pub(crate) fn plugin_entry_candidates(src: &str) -> Vec<(String, String)> {
+    let lineas: Vec<&str> = src.lines().collect();
+    let mut externas: BTreeSet<String> = BTreeSet::new();
+    let mut defs: Vec<(String, usize)> = Vec::new();
+    for (i, linea) in lineas.iter().enumerate() {
+        if linea.starts_with(' ') || linea.starts_with('\t') {
+            continue;
+        }
+        let t = linea.trim_start();
+        if t.is_empty() || t.starts_with('#') || t.starts_with('@') {
+            continue;
+        }
+        if let Some(n) = clase_con_base_externa(linea) {
+            externas.insert(n);
+        } else if let Some(n) = nombre_def_col0(linea) {
+            defs.push((n, i));
+        }
+    }
+    if externas.is_empty() || defs.is_empty() {
+        return Vec::new();
+    }
+    let mut fuera: Vec<(String, String)> = Vec::new();
+    for (f, inicio) in &defs {
+        let mut j = inicio + 1;
+        while j < lineas.len() {
+            let cuerpo = lineas[j];
+            if !cuerpo.starts_with(' ') && !cuerpo.starts_with('\t') {
+                let t = cuerpo.trim_start();
+                if t.is_empty() || t.starts_with('#') || t.starts_with('@') {
+                    j += 1;
+                    continue;
+                }
+                break;
+            }
+            let t = cuerpo.trim_start();
+            let es_retorno = t
+                .strip_prefix("return")
+                .is_some_and(|r| r.is_empty() || r.starts_with(|c: char| c.is_whitespace() || c == '('));
+            if es_retorno {
+                let ret = &t["return".len()..];
+                for c in &externas {
+                    if ret.contains(&format!("{c}("))
+                        && !fuera.iter().any(|(x, y)| x == f && y == c)
+                    {
+                        fuera.push((f.clone(), c.clone()));
+                    }
+                }
+            }
+            j += 1;
+        }
+    }
+    fuera
+}
+
 // -------------------------------------------------------------- detect: py
 
 pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
@@ -657,6 +796,22 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
                     );
                 }
             }
+        }
+    }
+
+    // T-RUST-19AR: fábricas de clases con base externa (posibles puntos de
+    // carga del anfitrión): sugerencia comentada en el toml, nunca raíz
+    // automática y nunca por nombre fijo.
+    for p in py {
+        if is_aux(p, &src_root) {
+            continue;
+        }
+        let src = read(&root.join(p));
+        for (func, clase) in plugin_entry_candidates(&src) {
+            out.plugin_candidates.push((
+                format!("{p}:{func}"),
+                format!("returns {clase}() (class with external base)"),
+            ));
         }
     }
 
@@ -2335,5 +2490,63 @@ mod tests_19af {
                 "semilla {n} en {f}: {r:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_19ar {
+    use super::*;
+
+    const ENCHUFE: &str = "import host\nclass P(host.Base):\n    def init(self):\n        return 1\ndef PLUGIN_ENTRY():\n    return P()\n";
+
+    #[test]
+    fn fabrica_de_clase_externa_es_candidata() {
+        assert_eq!(
+            plugin_entry_candidates(ENCHUFE),
+            vec![("PLUGIN_ENTRY".to_owned(), "P".to_owned())],
+            "forma PLUGIN_ENTRY sin nombres fijos"
+        );
+    }
+
+    #[test]
+    fn fabrica_de_clase_interna_no_es_candidata() {
+        let src = "from paq.base import Base\nclass Q(Base):\n    def init(self):\n        return 2\ndef fabrica():\n    return Q()\n";
+        assert!(
+            plugin_entry_candidates(src).is_empty(),
+            "base propia: sin cambio"
+        );
+    }
+
+    #[test]
+    fn metodo_que_devuelve_no_es_candidato() {
+        let src = "import host\nclass P(host.Base):\n    def fabrica(self):\n        return P()\n";
+        assert!(
+            plugin_entry_candidates(src).is_empty(),
+            "el punto de carga es función de módulo, no método"
+        );
+    }
+
+    #[test]
+    fn sin_fabrica_no_hay_candidatas() {
+        let src = "import host\nclass P(host.Base):\n    def init(self):\n        return 1\n";
+        assert!(plugin_entry_candidates(src).is_empty());
+    }
+
+    #[test]
+    fn varias_bases_con_una_punteada_cuenta() {
+        let src = "class P(Mezcla, host.Base):\n    pass\ndef arranca():\n    return P()\n";
+        assert_eq!(
+            plugin_entry_candidates(src),
+            vec![("arranca".to_owned(), "P".to_owned())]
+        );
+    }
+
+    #[test]
+    fn metaclass_no_es_base_externa() {
+        let src = "class P(metaclass=Meta):\n    pass\ndef arranca():\n    return P()\n";
+        assert!(
+            plugin_entry_candidates(src).is_empty(),
+            "metaclass no es herencia externa"
+        );
     }
 }

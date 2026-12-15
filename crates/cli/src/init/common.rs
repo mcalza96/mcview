@@ -117,6 +117,11 @@ pub struct Findings {
     /// dependencias del `package.json` (raíz + paquetes del workspace).
     /// Vacío cuando no hay `package.json` en la raíz: nada de donde derivar.
     pub latency_sinks: Vec<(String, String)>,
+    /// Paquete JS anidado que ES el proyecto (T-RUST-19AB): cuando la raíz
+    /// donde se corre `--init` no agrega paquetes y todo el código vive bajo
+    /// un único subpaquete con framework, los pases por paquete lo incluyen
+    /// para que sus convenciones y entradas no queden invisibles.
+    pub js_extra_pkg: Option<String>,
 }
 
 /// Una definición, compartida por el fallback de `render` y el resumen: cada

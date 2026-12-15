@@ -354,5 +354,115 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
             ),
         );
     }
+    // T-RUST-19F: filas que el caché tibio perdía (caían a `[]` al
+    // parsear la proyección) y que leen el puente de homónimos, el
+    // grafo y las primitivas (`default_exports`/`named_exports`,
+    // `strings`, `impl_methods`, `method_owners`, `cfg_conds`). Solo
+    // se emiten con contenido (como `waits`): sin ellos los bytes son
+    // los de antes y los cachés viejos leen con el defecto; cualquier
+    // cambio aquí mueve `EXTRACTOR_CODE_HASH` y los viejos fallan.
+    if !f.default_exports.is_empty() {
+        o.insert(
+            "default_exports".to_owned(),
+            serde_json::Value::Array(
+                f.default_exports
+                    .iter()
+                    .map(|s| serde_json::Value::String(s.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    if !f.named_exports.is_empty() {
+        o.insert(
+            "named_exports".to_owned(),
+            serde_json::Value::Array(
+                f.named_exports
+                    .iter()
+                    .map(|s| serde_json::Value::String(s.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    if !f.strings.is_empty() {
+        o.insert(
+            "strings".to_owned(),
+            serde_json::Value::Array(
+                f.strings
+                    .iter()
+                    .map(|s| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(s.line));
+                        e.insert("name".to_owned(), serde_json::Value::String(s.name.clone()));
+                        e.insert(
+                            "value".to_owned(),
+                            serde_json::Value::String(s.value.clone()),
+                        );
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !f.impl_methods.is_empty() {
+        o.insert(
+            "impl_methods".to_owned(),
+            serde_json::Value::Array(
+                f.impl_methods
+                    .iter()
+                    .map(|m| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(m.line));
+                        e.insert("name".to_owned(), serde_json::Value::String(m.name.clone()));
+                        e.insert(
+                            "trait_name".to_owned(),
+                            serde_json::Value::String(m.trait_name.clone()),
+                        );
+                        e.insert(
+                            "trait_path".to_owned(),
+                            serde_json::Value::String(m.trait_path.clone()),
+                        );
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !f.method_owners.is_empty() {
+        o.insert(
+            "method_owners".to_owned(),
+            serde_json::Value::Array(
+                f.method_owners
+                    .iter()
+                    .map(|m| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(m.line));
+                        e.insert("name".to_owned(), serde_json::Value::String(m.name.clone()));
+                        e.insert(
+                            "owner".to_owned(),
+                            serde_json::Value::String(m.owner.clone()),
+                        );
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !f.cfg_conds.is_empty() {
+        o.insert(
+            "cfg_conds".to_owned(),
+            serde_json::Value::Array(
+                f.cfg_conds
+                    .iter()
+                    .map(|c| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(c.line));
+                        e.insert("name".to_owned(), serde_json::Value::String(c.name.clone()));
+                        e.insert("cfg".to_owned(), serde_json::Value::String(c.cfg.clone()));
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
     serde_json::Value::Object(o)
 }

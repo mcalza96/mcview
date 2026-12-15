@@ -83,6 +83,11 @@ struct Facts {
     /// Invocaciones `nombre!` de macros que define otro archivo
     /// (T-RUST-19AE retorno M-722): (`line`, `name`) en orden de walk.
     macro_uses: Vec<(i64, String)>,
+    /// Dueños de métodos Go (`MethodOwner` de T-RUST-19AL): (`line`,
+    /// `name`, `owner` con `*` y calificación ya recortados). Solo las
+    /// filas con dueño viajan; la resolución Go (T-RUST-19AM) los usa
+    /// para interfaces implícitas y embedding.
+    method_owners: Vec<(i64, String, String)>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -171,6 +176,11 @@ impl From<&mcview_facts::FileFacts> for Facts {
                 .iter()
                 .map(|u| (u.line as i64, u.name.clone()))
                 .collect(),
+            method_owners: f
+                .method_owners
+                .iter()
+                .map(|m| (m.line as i64, m.name.clone(), m.owner.clone()))
+                .collect(),
         }
     }
 }
@@ -217,6 +227,9 @@ pub struct Graph {
     /// símbolo del archivo los contiene. Solo un tope (o un exportado)
     /// puede ser destino cross-file por nombre.
     pub top_level: BTreeSet<String>,
+    /// Dueño del método Go por id de símbolo (T-RUST-19AM): el receptor
+    /// base (`Server` en `func (s *Server) Start()`). Solo métodos.
+    pub dueno: BTreeMap<String, String>,
     /// archivo → re-exports (`exportado`, `importado`, `spec`) (fila
     /// TypeScript, T-RUST-19C retorno 1): la cadena que un import que
     /// llega al archivo debe seguir hasta la declaración.
@@ -720,6 +733,24 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         for (ln, mark) in &facts.branches {
             g.branches.insert(format!("{rel}:{ln}"), mark.clone());
         }
+        // T-RUST-19AM: dueños de métodos Go por id de símbolo (el
+        // receptor base). Se resuelve por (línea, nombre) contra el
+        // inventario ya compuesto del archivo.
+        for (ln, nm, dueno) in &facts.method_owners {
+            if dueno.is_empty() {
+                continue;
+            }
+            let sid = g.by_file.get(rel).and_then(|lst| {
+                lst.iter().find_map(|sid| {
+                    g.symbols.get(sid).and_then(|s| {
+                        (s.line == *ln && s.name == *nm).then(|| sid.clone())
+                    })
+                })
+            });
+            if let Some(sid) = sid {
+                g.dueno.insert(sid, dueno.clone());
+            }
+        }
         // T-RUST-19C retorno 1: el barrel solo reexporta (sin símbolos);
         // igual cuenta como archivo conocido para que el spec resuelva a
         // él y la cadena siga hasta la declaración.
@@ -768,6 +799,13 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     } else {
         None
     };
+    // T-RUST-19AM: en Go la resolución lee el `go.mod` bajo `cfg.root`
+    // (perezoso con memo, como `RsCtx`/`TsCtx`); en los demás, `None`.
+    let mut go_ctx = if cfg.language == "go" {
+        Some(GoCtx::load(&cfg.root))
+    } else {
+        None
+    };
     for (rel, facts) in facts_by_file {
         resolve(
             &mut g,
@@ -777,7 +815,17 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             &alias_by_file,
             rs_ctx.as_ref(),
             ts_ctx.as_mut(),
+            go_ctx.as_mut(),
         );
+    }
+    // T-RUST-19AM (solo Go): los campos y métodos promovidos por
+    // embedding viven mientras el tipo exterior viva (arista del
+    // exterior al embebido y a sus métodos, como 18E). Después de la
+    // resolución, antes de sembrar: solo agrega aristas.
+    if cfg.language == "go" {
+        if let Some(go) = go_ctx.as_mut() {
+            enlazar_embebidos_go(&mut g, go);
+        }
     }
     // T-RUST-18E (solo Rust): los métodos de `impl <TraitExterno> for T`
     // viven mientras su tipo viva. Después de la resolución, antes de
@@ -871,6 +919,7 @@ fn resolve(
     alias_by_file: &BTreeMap<String, BTreeMap<String, String>>,
     rs_ctx: Option<&RsCtx>,
     mut ts_ctx: Option<&mut TsCtx>,
+    mut go_ctx: Option<&mut GoCtx>,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -953,6 +1002,12 @@ fn resolve(
                 g.product_roots.insert(sid);
             }
         }
+    }
+
+    // T-RUST-19AM: raíces de vivacidad Go (main/init/tests/API
+    // exportada/interfaces implícitas/generado), con su etiqueta.
+    if let Some(go) = go_ctx.as_mut() {
+        sembrar_go(g, rel, facts, cfg, &index, go);
     }
 
     let alias = alias_by_file.get(rel);
@@ -1106,20 +1161,26 @@ fn resolve(
             );
             continue;
         }
-        refer(
-            g,
-            rel,
-            *line,
-            name,
-            *fuerza,
-            *lexico,
-            path,
-            alias,
-            rs_ctx,
-            &rs_uses,
-            rs_glob,
-            None,
-        );
+        // T-RUST-19AM: la fila Go no usa el pase global genérico;
+        // resuelve por paquete (directorio) e imports del `go.mod`.
+        if let Some(go) = go_ctx.as_mut() {
+            refer_go(g, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
+        } else {
+            refer(
+                g,
+                rel,
+                *line,
+                name,
+                *fuerza,
+                *lexico,
+                path,
+                alias,
+                rs_ctx,
+                &rs_uses,
+                rs_glob,
+                None,
+            );
+        }
     }
     // T-RUST-19C retorno 2: el archivo de convención (`loading`, `page`,
     // `layout`, `route`, `error`, ...) que reexporta con alias a `default`
@@ -2746,6 +2807,657 @@ fn refer(
                     .extend(targets.iter().cloned());
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------- Go
+// T-RUST-19AM: resolución y vivacidad Go. Un paquete es un directorio;
+// los imports se resuelven por la ruta del módulo del `go.mod` más el
+// directorio. Todo general para el lenguaje, sin nombres de repos.
+
+/// Métodos de la biblioteca estándar que cuentan como vivos cuando un
+/// método los implementa (interfaces implícitas, T-RUST-19AM): la misma
+/// forma de lista mínima que `METODOS_TRAIT_EXTERNO` en Rust — nombres,
+/// sin firmas ni repos—; la coincidencia con interfaces del propio
+/// módulo sale del escaneo de `interface` del paquete.
+const METODOS_GO_IMPLICITOS: &[&str] = &[
+    "Close",
+    "Error",
+    "Len",
+    "Less",
+    "MarshalJSON",
+    "Read",
+    "ServeHTTP",
+    "String",
+    "Swap",
+    "UnmarshalJSON",
+    "Write",
+];
+
+/// Prefijos de test Go (`_test.go`): `TestXxx`, `BenchmarkXxx`,
+/// `ExampleXxx` y `FuzzXxx` son raíces, como el `#[test]` de Rust.
+const PREFIJOS_GO_TEST: &[&str] = &["Test", "Benchmark", "Example", "Fuzz"];
+
+/// Exportado en Go: el nombre empieza con mayúscula (misma regla que
+/// el extractor, T-RUST-19AL).
+fn es_exportado_go(nombre: &str) -> bool {
+    nombre.chars().next().is_some_and(|c| c.is_uppercase())
+}
+
+/// `TestFoo` sí, `Test` pelado o `Testing` no: prefijo + algo más.
+fn es_raiz_test_go(nombre: &str) -> bool {
+    PREFIJOS_GO_TEST
+        .iter()
+        .any(|p| nombre.len() > p.len() && nombre.starts_with(p))
+}
+
+fn es_ident_go(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn es_borde(b: u8) -> bool {
+    !(b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Cuerpos `{ … }` tras una palabra clave (`struct`, `interface`) con
+/// su previo de línea: `(previo, cuerpo)`. La llave abre en la misma
+/// línea; el cierre se aparea por profundidad. Aproximación léxica sin
+/// árbol: basta para bloques de tipo en código con formato estándar.
+fn cuerpos_tras(src: &str, palabra: &str) -> Vec<(String, String)> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + palabra.len() <= bytes.len() {
+        if &src[i..i + palabra.len()] == palabra
+            && (i == 0 || es_borde(bytes[i - 1]))
+            && (i + palabra.len() == bytes.len() || es_borde(bytes[i + palabra.len()]))
+        {
+            let mut j = i + palabra.len();
+            while j < bytes.len() && bytes[j] != b'{' {
+                if bytes[j] == b'\n' {
+                    break;
+                }
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'{' {
+                let mut prof = 0usize;
+                let mut k = j;
+                while k < bytes.len() {
+                    match bytes[k] {
+                        b'{' => prof += 1,
+                        b'}' => {
+                            prof -= 1;
+                            if prof == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if prof == 0 {
+                    let ini = src[..i].rfind('\n').map(|p| p + 1).unwrap_or(0);
+                    out.push((src[ini..i].to_owned(), src[j + 1..k].to_owned()));
+                    i = k + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn sin_comentario_linea(ln: &str) -> &str {
+    match ln.find("//") {
+        Some(p) => &ln[..p],
+        None => ln,
+    }
+}
+
+/// Nombres de métodos declarados en los bloques `interface` de una
+/// fuente. Una entrada con `(` es método (`Serve()` → `Serve`); las
+/// embebidas (`io.Closer`) y restricciones (`~int`, `a | b`) no nombran
+/// métodos y se ignoran: lo que implementa un tipo es el conjunto
+/// declarado, resuelto por nombre en el mismo paquete (T-RUST-19AM).
+fn metodos_de_interfaces(src: &str) -> BTreeSet<String> {
+    let mut metodos = BTreeSet::new();
+    for (_previo, cuerpo) in cuerpos_tras(src, "interface") {
+        for ln in cuerpo.lines() {
+            let ln = sin_comentario_linea(ln).trim();
+            if ln.is_empty() {
+                continue;
+            }
+            if !ln.contains('(') {
+                continue;
+            }
+            let paren = ln.find('(').unwrap_or(ln.len());
+            let nombre = ln[..paren].trim();
+            if es_ident_go(nombre) {
+                metodos.insert(nombre.to_owned());
+            }
+        }
+    }
+    metodos
+}
+
+/// `(exterior, embebido)` de los bloques `struct` de una fuente:
+/// `type Outer struct { Inner }` → `("Outer", "Inner")`. Solo campos
+/// anónimos a profundidad 1 (una línea, un token, sin tag): lo nombrado
+/// (`X Inner`) no promueve. El nombre exterior sale del `type` previo.
+fn embeds_de_structs(src: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (previo, cuerpo) in cuerpos_tras(src, "struct") {
+        let previo = previo.trim();
+        let resto = previo.strip_prefix("type").unwrap_or("");
+        if !resto.starts_with(|c: char| c == ' ' || c == '\t') {
+            continue;
+        }
+        let exterior = resto.split_whitespace().next().unwrap_or("");
+        if !es_ident_go(exterior) {
+            continue;
+        }
+        // Solo profundidad 1: lo anidado (`X struct { … }`) no es campo.
+        let mut prof = 0usize;
+        for ln in cuerpo.split_inclusive('\n') {
+            let mut linea = String::new();
+            for c in ln.chars() {
+                match c {
+                    '{' => prof += 1,
+                    '}' => prof = prof.saturating_sub(1),
+                    _ => {
+                        if prof <= 1 {
+                            linea.push(c);
+                        }
+                    }
+                }
+            }
+            if prof > 1 {
+                continue;
+            }
+            let ln = sin_comentario_linea(&linea).trim();
+            if ln.is_empty() {
+                continue;
+            }
+            let sin_tag = match ln.find('`') {
+                Some(p) => ln[..p].trim(),
+                None => ln,
+            };
+            // Un campo anónimo es un solo token (`Inner`, `*Inner`,
+            // `pkg.Inner`); con tag sigue valiendo (`Inner \`json:…\``).
+            let toks: Vec<&str> = sin_tag.split_whitespace().collect();
+            if toks.len() != 1 {
+                continue;
+            }
+            let mut base = toks[0].trim_start_matches('*').trim();
+            if let Some(idx) = base.find('[') {
+                base = base[..idx].trim();
+            }
+            base = base.rsplit('.').next().unwrap_or("").trim();
+            if es_ident_go(base) {
+                out.push((exterior.to_owned(), base.to_owned()));
+            }
+        }
+    }
+    out
+}
+
+/// Contexto de resolución Go (T-RUST-19AM): espejo de `RsCtx`/`TsCtx`.
+/// El `go.mod` de la raíz da la ruta del módulo; los escaneos por
+/// directorio (interfaces, embeddings, generado) son perezosos con memo.
+#[derive(Debug, Clone, Default)]
+struct GoCtx {
+    root: std::path::PathBuf,
+    /// Ruta del módulo (`module example.com/m`), `None` sin `go.mod`.
+    modulo: Option<String>,
+    /// dir → métodos declarados en sus `interface` (nombres).
+    specs: BTreeMap<String, BTreeSet<String>>,
+    /// dir → `(exterior, embebido)` de sus `struct`.
+    embeds: BTreeMap<String, Vec<(String, String)>>,
+    /// rel → generado por marca de cabecera (memo).
+    generado: BTreeMap<String, bool>,
+}
+
+impl GoCtx {
+    fn load(root: &std::path::Path) -> Self {
+        let modulo = std::fs::read_to_string(root.join("go.mod"))
+            .ok()
+            .and_then(|txt| {
+                txt.lines().find_map(|ln| {
+                    let ln = ln.trim();
+                    let resto = ln.strip_prefix("module")?;
+                    if !resto.starts_with(|c: char| c == ' ' || c == '\t') {
+                        return None;
+                    }
+                    match resto.split_whitespace().next()? {
+                        "(" => None,
+                        ruta => Some(ruta.to_owned()),
+                    }
+                })
+            });
+        GoCtx {
+            root: root.to_path_buf(),
+            modulo,
+            ..Default::default()
+        }
+    }
+
+    /// Directorio del paquete que un import nombra (`example.com/m/pkg`
+    /// → `pkg`; la raíz del módulo → `""`). `None` fuera del módulo
+    /// (estándar o terceros: sin símbolos en el árbol).
+    fn dir_de_spec(&self, spec: &str) -> Option<String> {
+        let modulo = self.modulo.as_deref()?;
+        if spec == modulo {
+            return Some(String::new());
+        }
+        spec
+            .strip_prefix(&format!("{modulo}/"))
+            .map(|s| s.to_owned())
+    }
+
+    /// Escanea los `.go` de un dir (una vez): interfaces, embebidas y
+    /// embeddings de structs. Sin disco legible queda vacío (fail-open).
+    fn escanear_dir(&mut self, dir: &str) {
+        if self.specs.contains_key(dir) {
+            return;
+        }
+        let mut metodos = BTreeSet::new();
+        let mut embeds = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(self.root.join(dir)) {
+            let mut rutas: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+            rutas.sort();
+            for ruta in rutas {
+                if ruta.extension().and_then(|e| e.to_str()) != Some("go") {
+                    continue;
+                }
+                if let Ok(src) = std::fs::read_to_string(&ruta) {
+                    metodos.extend(metodos_de_interfaces(&src));
+                    embeds.extend(embeds_de_structs(&src));
+                }
+            }
+        }
+        self.specs.insert(dir.to_owned(), metodos);
+        self.embeds.insert(dir.to_owned(), embeds);
+    }
+
+    fn embeds_de(&mut self, dir: &str) -> Vec<(String, String)> {
+        self.escanear_dir(dir);
+        self.embeds.get(dir).cloned().unwrap_or_default()
+    }
+
+    /// Nombres vivos por interfaz en un dir: los declarados en sus
+    /// bloques `interface` (misma regla general para el módulo y para
+    /// la estándar: el método que coincide por nombre cuenta como vivo).
+    fn vivos_de_interfaces(&mut self, dir: &str) -> BTreeSet<String> {
+        self.escanear_dir(dir);
+        self.specs.get(dir).cloned().unwrap_or_default()
+    }
+
+    /// Marca de generado en la cabecera (reusa la regla general de
+    /// `mcview-facts`: `// Code generated … DO NOT EDIT.` la trae).
+    fn es_generado(&mut self, rel: &str) -> bool {
+        if let Some(hit) = self.generado.get(rel) {
+            return *hit;
+        }
+        let marca = std::fs::read_to_string(self.root.join(rel))
+            .ok()
+            .map(|txt| {
+                let head: String = txt
+                    .lines()
+                    .take(mcview_facts::generated::HEAD_LINES)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                mcview_facts::generated::head_is_generated(&head)
+            })
+            .unwrap_or(false);
+        self.generado.insert(rel.to_owned(), marca);
+        marca
+    }
+}
+
+/// Símbolos de un nombre en los archivos de un dir (T-RUST-19AM): el
+/// paquete del llamante. `solo_exportado` para imports y punto-imports
+/// (fuera del paquete solo lo exportado es visible); el llamante test
+/// (`_test.go`) también ve los archivos test del dir.
+fn destinos_en_dir(
+    g: &Graph,
+    dir: &str,
+    nombre: &str,
+    solo_exportado: bool,
+    llamante_es_test: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(nombres) = g.by_name.get(nombre) {
+        for sid in nombres {
+            let Some(s) = g.symbols.get(sid) else {
+                continue;
+            };
+            if dir_de(&s.file) != dir {
+                continue;
+            }
+            if !llamante_es_test && s.file.ends_with("_test.go") {
+                continue;
+            }
+            if solo_exportado && !es_exportado_go(&s.name) {
+                continue;
+            }
+            out.push(sid.clone());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Emite la arista Go ya resuelta (dueño u `module_refs` a nivel de
+/// archivo), con la misma cola que `refer`: destino único ⇒ firme y
+/// orden de llamada, salvo método nativo.
+fn emitir_go(
+    g: &mut Graph,
+    rel: &str,
+    linea: i64,
+    fuerza: f64,
+    destinos: Vec<String>,
+    nativo: bool,
+) {
+    if destinos.is_empty() {
+        return;
+    }
+    let cuota = fuerza / destinos.len() as f64;
+    match &g.owner(rel, linea) {
+        Some(src) => {
+            let src = src.clone();
+            g.edges
+                .entry(src.clone())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 && !nativo {
+                g.strong_edges
+                    .entry(src.clone())
+                    .or_default()
+                    .extend(destinos.iter().cloned());
+                g.call_order
+                    .entry(src)
+                    .or_default()
+                    .push((linea, destinos[0].clone()));
+            }
+        }
+        None => {
+            g.module_refs
+                .entry(rel.to_string())
+                .or_default()
+                .extend(destinos.iter().cloned());
+            for t in &destinos {
+                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
+            }
+            if destinos.len() == 1 {
+                g.strong_module_refs
+                    .entry(rel.to_string())
+                    .or_default()
+                    .insert(destinos[0].clone());
+            }
+        }
+    }
+}
+
+/// Resolución Go acotada por paquete (T-RUST-19AM):
+/// * `pkg.F` con `pkg` importado resuelve al paquete del import
+///   (ruta del módulo + directorio) y solo a lo exportado; sin dir
+///   conocido cae al pase por nombre (fail-open, como hoy).
+/// * `x.M` con receptor no importado resuelve por tipo obvio cuando el
+///   mismo paquete lo desambigua y si no por nombre, como los otros
+///   lenguajes (aproximación documentada: sin hechos de tipos de
+///   variables, el paquete propio manda y el resto es global).
+/// * `F` pelada resuelve al mismo paquete, luego a los punto-imports;
+///   con `go.mod` no cae al pase global (un import que falta no existe
+///   en Go); sin `go.mod`, fail-open como hoy.
+/// Lo ligado en scope siempre sombrea la lectura simple.
+#[allow(clippy::too_many_arguments)]
+fn refer_go(
+    g: &mut Graph,
+    rel: &str,
+    facts: &Facts,
+    _cfg: &Config,
+    go: &mut GoCtx,
+    linea: i64,
+    nombre: &str,
+    fuerza: f64,
+    lexico: bool,
+    camino: &str,
+) {
+    if lexico {
+        if let Some(src) = g.owner(rel, linea) {
+            if let Some(ligado) = g.locales.get(&src) {
+                if ligado.contains(nombre) {
+                    return;
+                }
+            }
+        }
+    }
+    let dir = dir_de(rel).to_owned();
+    let llamante_es_test = rel.ends_with("_test.go");
+    let mut import_dir: BTreeMap<&str, String> = BTreeMap::new();
+    let mut punto: Vec<String> = Vec::new();
+    for (local, (_importado, spec)) in &facts.imports {
+        if local == "_" {
+            continue;
+        }
+        let Some(d) = go.dir_de_spec(spec) else {
+            continue;
+        };
+        if local == "." {
+            punto.push(d);
+        } else {
+            import_dir.insert(local.as_str(), d);
+        }
+    }
+    let destinos: Vec<String> = if camino.is_empty() {
+        let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
+        if !mismos.is_empty() {
+            mismos
+        } else {
+            let mut pts = Vec::new();
+            for d in &punto {
+                pts.extend(destinos_en_dir(g, d, nombre, true, llamante_es_test));
+            }
+            if !pts.is_empty() {
+                pts.sort();
+                pts
+            } else if go.modulo.is_none() {
+                g.by_name.get(nombre).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        }
+    } else {
+        let operando = camino
+            .strip_suffix(nombre)
+            .and_then(|p| p.strip_suffix('.'));
+        match operando {
+            Some(op) if !op.is_empty() && !op.contains('.') => {
+                if let Some(d) = import_dir.get(op) {
+                    destinos_en_dir(g, d, nombre, true, llamante_es_test)
+                } else {
+                    // Receptor con tipo no obvio: por nombre con el
+                    // paquete propio primero (como los otros lenguajes).
+                    let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
+                    if !mismos.is_empty() {
+                        mismos
+                    } else {
+                        g.by_name.get(nombre).cloned().unwrap_or_default()
+                    }
+                }
+            }
+            _ => {
+                let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
+                if !mismos.is_empty() {
+                    mismos
+                } else {
+                    g.by_name.get(nombre).cloned().unwrap_or_default()
+                }
+            }
+        }
+    };
+    emitir_go(
+        g,
+        rel,
+        linea,
+        fuerza,
+        destinos,
+        !lexico && is_builtin_method(nombre),
+    );
+}
+
+/// Raíces de vivacidad Go (T-RUST-19AM), cada una con su etiqueta:
+/// `func main` en `package main`, `func init` en cualquier paquete,
+/// `Test/Benchmark/Example/Fuzz` en `_test.go`, lo exportado de un
+/// paquete que no es `main` ni `internal` (la API pública, misma lógica
+/// de raíces de API que T-RUST-19O sin inventar otra), métodos que
+/// satisfacen interfaces del módulo o de la lista estándar (implícitas)
+/// y archivos generados (fuera de DEAD). El test nunca productiza
+/// (espejo de la regla Rust `es_test`).
+fn sembrar_go(
+    g: &mut Graph,
+    rel: &str,
+    facts: &Facts,
+    cfg: &Config,
+    indice: &BTreeMap<String, String>,
+    go: &mut GoCtx,
+) {
+    let paquete = facts
+        .symbols
+        .iter()
+        .find_map(|(_, _, _, _, m)| (!m.is_empty()).then(|| m.clone()))
+        .unwrap_or_default();
+    let dir = dir_de(rel).to_owned();
+    let es_test = rel.ends_with("_test.go");
+    let interno = dir.split('/').any(|seg| seg == "internal");
+    let mut por_sitio: BTreeMap<(i64, String), String> = BTreeMap::new();
+    if let Some(lst) = g.by_file.get(rel) {
+        for sid in lst {
+            if let Some(s) = g.symbols.get(sid) {
+                por_sitio.insert((s.line, s.name.clone()), sid.clone());
+            }
+        }
+    }
+    let generado = go.es_generado(rel);
+    let vivos_iface = if generado {
+        BTreeSet::new()
+    } else {
+        go.vivos_de_interfaces(&dir)
+    };
+    let en_producto = cfg.is_product_dir(rel);
+    let mut sembrar = |razon: &str, sid: &str, producto: bool| {
+        // Un símbolo puede tener varias procedencias (exportado + interfaz
+        // implícita): cada etiqueta cuenta, la raíz se siembra una vez.
+        g.roots.insert(sid.to_string());
+        *g.reasons.entry(razon.to_owned()).or_insert(0) += 1;
+        g.roots_by_reason
+            .entry(razon.to_owned())
+            .or_default()
+            .insert(sid.to_string());
+        if producto && en_producto {
+            g.product_roots.insert(sid.to_string());
+        }
+    };
+    for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
+        let sid = por_sitio
+            .get(&(*linea, nombre.clone()))
+            .or_else(|| indice.get(nombre))
+            .cloned();
+        let Some(sid) = sid else {
+            continue;
+        };
+        if generado {
+            sembrar("generated", &sid, true);
+            continue;
+        }
+        if *clase == "function" && nombre == "main" && paquete == "main" {
+            sembrar("go_main", &sid, true);
+        }
+        if *clase == "function" && nombre == "init" {
+            sembrar("go_init", &sid, true);
+        }
+        if es_test && *clase == "function" && es_raiz_test_go(nombre) {
+            sembrar("go_test", &sid, false);
+        }
+        // La API vive en archivos de build: el `_test.go` no se
+        // compila al paquete (sus exportados son solo raíz de test).
+        if !es_test && paquete != "main" && !interno && es_exportado_go(nombre) {
+            sembrar("go_api", &sid, true);
+        }
+        if *clase == "function"
+            && g.dueno.contains_key(&sid)
+            && (METODOS_GO_IMPLICITOS.binary_search(&nombre.as_str()).is_ok()
+                || vivos_iface.contains(nombre))
+        {
+            sembrar("go_interface", &sid, true);
+        }
+    }
+}
+
+/// Campos y métodos promovidos por embedding (T-RUST-19AM): el tipo
+/// exterior apunta al embebido y a sus métodos del mismo paquete —el
+/// exterior vivo mantiene vivo lo promovido—. Como 18E: arista firme
+/// con orden de llamada. Solo mismo directorio (aproximación
+/// documentada: el embebido importado ya vive por su propio paquete).
+fn enlazar_embebidos_go(g: &mut Graph, go: &mut GoCtx) {
+    let mut dirs: BTreeSet<String> = BTreeSet::new();
+    for rel in g.by_file.keys() {
+        dirs.insert(dir_de(rel).to_owned());
+    }
+    // (dir, nombre de tipo) → sid; (dir, dueño) → métodos.
+    let mut tipos: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut metodos: BTreeMap<(String, String), Vec<(i64, String)>> = BTreeMap::new();
+    for (sid, s) in &g.symbols {
+        let dir = dir_de(&s.file).to_owned();
+        if s.kind == "type" {
+            tipos.insert((dir, s.name.clone()), sid.clone());
+        }
+    }
+    for (sid, dueno) in &g.dueno {
+        if let Some(s) = g.symbols.get(sid) {
+            metodos
+                .entry((dir_de(&s.file).to_owned(), dueno.clone()))
+                .or_default()
+                .push((s.line, sid.clone()));
+        }
+    }
+    let mut enlaces: Vec<(String, i64, String)> = Vec::new();
+    for dir in &dirs {
+        for (exterior, embebido) in go.embeds_de(dir) {
+            let Some(fuera) = tipos.get(&(dir.clone(), exterior.clone())).cloned() else {
+                continue;
+            };
+            let linea_fuera = g.symbols.get(&fuera).map(|s| s.line).unwrap_or(0);
+            if let Some(dentro) = tipos.get(&(dir.clone(), embebido.clone())).cloned() {
+                enlaces.push((fuera.clone(), linea_fuera, dentro));
+            }
+            if let Some(mets) = metodos.get(&(dir.clone(), embebido.clone())).cloned() {
+                for (linea, mid) in mets {
+                    enlaces.push((fuera.clone(), linea, mid));
+                }
+            }
+        }
+    }
+    for (src, linea, dst) in enlaces {
+        g.edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        g.strong_edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
+        g.call_order.entry(src).or_default().push((linea, dst));
     }
 }
 

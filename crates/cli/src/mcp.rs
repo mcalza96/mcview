@@ -39,6 +39,7 @@ const CAVEAT_TWINS: &str = "Same shape is not the same responsibility. Two funct
 const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, not a deletion order: sharing a raw marker (a call path, a call with its literal) means it reimplements the primitive, not that it is wrong. Without [primitives] in the .toml the answer is empty — nothing is declared.";
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
+const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
 const ORDEN: [&str; 5] = [
@@ -1100,6 +1101,43 @@ fn tool_primitives(server: &mut Project) -> Result<Value, CallErr> {
     ]))
 }
 
+/// Latencia de navegación Next.js (T-RUST-19J): la cadena que Next ejecuta
+/// en una navegación (proxy/middleware, layouts, page o route) y, desde
+/// cada eslabón por aristas INEQUÍVOCAS, las costuras de `[latency]` en
+/// tres secciones (esperas en serie, costuras repetidas, antes del primer
+/// límite). Misma tubería que el CLI (`cmd_latency::latency_payload`).
+fn tool_latency(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let target = arg_string(args, "target")?;
+    let depth = py_int(args, "depth", 4)?.max(0) as usize;
+    let (vgraph, _rank, _pcfg) = server.snapshot();
+    let facts = server.index.facts().clone();
+    let cfg = server.index.config().clone();
+    match crate::cmd_latency::latency_payload(
+        &cfg.root,
+        &facts,
+        &cfg.latency_sinks,
+        &vgraph,
+        &target,
+        depth,
+    ) {
+        Err(e) => Ok(obj(vec![
+            ("error", Value::String(e)),
+            ("caveat", Value::String(CAVEAT_LATENCY.to_owned())),
+        ])),
+        Ok(informe) => {
+            let mut m: Map<String, Value> =
+                serde_json::from_value(serde_json::to_value(&informe).unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            m.insert(
+                "project".to_owned(),
+                Value::String(server.index.config().name.clone()),
+            );
+            m.insert("caveat".to_owned(), Value::String(CAVEAT_LATENCY.to_owned()));
+            Ok(Value::Object(m))
+        }
+    }
+}
+
 fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let from_v = args.get("from").cloned();
     let to_v = args.get("to").cloned();
@@ -1539,6 +1577,7 @@ fn call_inner(
         "mcview_primitives" => tool_primitives(project),
         "mcview_route" => tool_route(project, args, &cfg_path),
         "mcview_duplicates" => tool_duplicates(project, args),
+        "mcview_latency" => tool_latency(project, args),
         "mcview_exists" | "mcview_diff" => Ok(stub(name)),
         _ => Ok(obj(vec![(
             "error",

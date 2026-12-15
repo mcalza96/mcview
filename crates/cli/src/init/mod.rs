@@ -221,14 +221,17 @@ pub fn detect(root: &Path) -> Findings {
 // objetivos calificados de `[surfaces]` (`a.py:main`, `build.rs:main`):
 // archivos de convención (19V), entradas de proceso y API pública (19O
 // Python, 19N librería TS compilada), bins/libs y `build.rs` de Rust
-// (19S), directorios de convención del framework (19AQ: `render` los
-// escribe en `dirs` aunque no tengan archivos de convención —un `app/`
-// vacío sigue siendo raíz declarada—), tests sueltos, directorios de
+// (19S), directorios de convención del framework que no cubre ningún
+// archivo contado (19AQ: `render` los escribe en `dirs` aunque un `app/`
+// vacío no tenga archivos de convención), tests sueltos, directorios de
 // test y de ejemplos y scripts de CI (19Y).
 //
-// Los directorios de convención se cuentan con el mismo formato que
-// `render` escribe (`/` final): si la comparación usara otra fuente que
-// `render`, una config recién generada avisaría desfasada (19AQ).
+// La comparación usa la misma fuente que `render`: cada raíz contada es
+// una que la config recién generada declara, con granularidad de archivo
+// (19V: una config que declara 1 de 3 archivos avisa 1/3). Un directorio
+// de convención con archivos ya contados es redundante y no se suma: si
+// la comparación usara otra fuente que `render`, una config recién
+// generada avisaría desfasada (19AQ).
 //
 // El comando sugerido es `mcview --init --json`: `--init` no tiene
 // `--diff` (`--diff` compara índices entre refs git, no configs) y
@@ -266,18 +269,6 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
             push(c);
         }
     }
-    // T-RUST-19AQ: `render` escribe los directorios de convención en
-    // `dirs` (con `/` final); si no se contaran aquí, borrar a mano uno de
-    // esos directorios —o generarlo vacío, sin archivos de convención—
-    // no avisaría y se perdería 19AA.
-    for (d, _) in &f.convention_dirs {
-        let dir = if d.ends_with('/') {
-            d.clone()
-        } else {
-            format!("{d}/")
-        };
-        push(&dir);
-    }
     for (rel, _) in &f.entrypoints {
         push(rel);
     }
@@ -299,6 +290,25 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
     }
     for t in &f.example_dirs {
         push(&format!("{t}/"));
+    }
+    // T-RUST-19AQ: `render` escribe los directorios de convención en
+    // `dirs` (con `/` final); cuentan aquí cuando ninguna otra raíz ya
+    // vive bajo ellos (p. ej. un `app/` vacío, sin archivos de
+    // convención). Si sus archivos ya están contados, el directorio es
+    // redundante y no se suma: la granularidad del aviso sigue siendo por
+    // archivo (19V: una config que declara 1 de 3 archivos avisa 1/3).
+    // Sin contarlos nunca, borrar a mano un directorio de convención
+    // vacío no avisaría y se perdería 19AA; contándolos siempre, una
+    // config recién generada avisaría desfasada.
+    for (d, _) in &f.convention_dirs {
+        let dir = if d.ends_with('/') {
+            d.clone()
+        } else {
+            format!("{d}/")
+        };
+        if !v.iter().any(|r| r.starts_with(dir.as_str())) {
+            v.push(dir);
+        }
     }
     v
 }

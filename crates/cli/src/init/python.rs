@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
+use super::common::{Findings, read, is_aux, workflow_roots, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
 
 
 
@@ -609,6 +609,16 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
                 add_entrypoint(&rel, &why, out, &mut seen, &mut by_file);
             }
         }
+    }
+
+    // T-RUST-19Y, punto 3: lo que CI invoca en `.github/workflows/*.yml`
+    // es raíz con comentario de origen. Entra el archivo entero: si
+    // además tiene `__main__` con llamada nombrable, el pase de abajo lo
+    // califica (la calificada desplaza al archivo en `add_entrypoint`).
+    // Sin excepciones por área: si CI lo corre, es una entrada (aunque
+    // viva bajo `scripts/` o `tests/`).
+    for (rel, why) in workflow_roots(root) {
+        add_entrypoint(&rel, &why, out, &mut seen, &mut by_file);
     }
 
     for p in py {

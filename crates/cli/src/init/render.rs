@@ -276,6 +276,20 @@ pub fn render(root: &Path, f: &Findings) -> String {
     if !f.rust_libs.is_empty() {
         dirs.extend(f.rust_libs.iter().map(|(rel, _)| in_config(rel)));
     }
+    // T-RUST-19Y: ejemplos y archivos de test sueltos son raíces (van a
+    // `dirs`) pero no producto. Los duplicados se evitan como en el resto.
+    for t in &f.example_dirs {
+        let dir = format!("{t}/");
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    for t in &f.test_files {
+        let rel = in_config(t);
+        if !dirs.contains(&rel) {
+            dirs.push(rel);
+        }
+    }
     for t in &f.test_dirs {
         if !dirs.contains(&format!("{t}/")) {
             dirs.push(format!("{t}/"));
@@ -398,7 +412,11 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push(format!("patterns = [{}]", ps.join(", ")));
     }
 
-    if !f.test_dirs.is_empty() || !f.aux_dirs.is_empty() {
+    if !f.test_dirs.is_empty()
+        || !f.test_files.is_empty()
+        || !f.aux_dirs.is_empty()
+        || !f.example_dirs.is_empty()
+    {
         l.push("".into());
         l.push(
             "# An auxiliary directory is cold BY DESIGN: tooling, benchmarks, evaluation.".into(),
@@ -409,24 +427,49 @@ pub fn render(root: &Path, f: &Findings) -> String {
             let ps: Vec<String> = f.aux_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
             l.push(format!("auxiliary = [{}]", ps.join(", ")));
         }
-        if !f.test_dirs.is_empty() {
+        if !f.example_dirs.is_empty() {
+            // T-RUST-19Y: área propia de ejemplos, fuera de producto. Cada
+            // archivo bajo estos directorios es raíz (está en `dirs`), así
+            // que lo que solo un ejemplo toca no sale DEAD.
+            let ps: Vec<String> = f.example_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
+            l.push(format!("examples = [{}]", ps.join(", ")));
+        }
+        if !f.test_dirs.is_empty() || !f.test_files.is_empty() {
             // T-RUST-19D: los tests de Next.js viven junto al código
             // (`*.test.*`, `*.spec.*`) o en `__tests__/` a cualquier
             // profundidad: enumerar cada directorio a mano rota en cuanto
             // aparece uno nuevo. Se declara el patrón, no la lista.
+            //
+            // T-RUST-19Y: además, cada archivo de test fuera de un
+            // directorio de test (`test_*.py`, `conftest.py`,
+            // `*.test.ts`…) se nombra uno por uno: un patrón `**` no casa
+            // con el `startswith` de `area_of` y el archivo quedaría en
+            // `core`.
             if f.language == "typescript" {
-                l.push(
-                    "test = [\"**/__tests__/**\", \"**/*.test.*\", \"**/*.spec.*\"]".to_string(),
-                );
+                let mut ps: Vec<String> = vec![
+                    "\"**/__tests__/**\"".to_string(),
+                    "\"**/*.test.*\"".to_string(),
+                    "\"**/*.spec.*\"".to_string(),
+                ];
+                for t in &f.test_files {
+                    ps.push(format!("\"{}\"", in_config(t)));
+                }
+                l.push(format!("test = [{}]", ps.join(", ")));
             } else {
-                let ps: Vec<String> =
+                let mut ps: Vec<String> =
                     f.test_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
+                for t in &f.test_files {
+                    let rel = format!("\"{}\"", in_config(t));
+                    if !ps.contains(&rel) {
+                        ps.push(rel);
+                    }
+                }
                 l.push(format!("test = [{}]", ps.join(", ")));
             }
         }
     }
 
-    if !f.test_dirs.is_empty() {
+    if !f.test_dirs.is_empty() || !f.test_files.is_empty() {
         l.push("".into());
         l.push("[duplicates]".into());
         l.push(
@@ -437,7 +480,13 @@ pub fn render(root: &Path, f: &Findings) -> String {
             "# internal duplication is noise: two near-identical tests are normal, not debt."
                 .into(),
         );
-        let ps: Vec<String> = f.test_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
+        let mut ps: Vec<String> = f.test_dirs.iter().map(|d| format!("\"{d}/\"")).collect();
+        for t in &f.test_files {
+            let rel = format!("\"{}\"", in_config(t));
+            if !ps.contains(&rel) {
+                ps.push(rel);
+            }
+        }
         l.push(format!("exclude = [{}]", ps.join(", ")));
     }
 
@@ -672,6 +721,8 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     map.insert("maybe_route_objects".into(), pairs(&f.maybe_route_objects));
     map.insert("entrypoints".into(), pairs_s(&f.entrypoints));
     map.insert("test_dirs".into(), json!(f.test_dirs));
+    map.insert("test_files".into(), json!(f.test_files));
+    map.insert("example_dirs".into(), json!(f.example_dirs));
     map.insert("aux_dirs".into(), json!(f.aux_dirs));
     map.insert("scratch_dirs".into(), json!(f.scratch_dirs));
     map.insert("src_root".into(), json!(f.src_root));

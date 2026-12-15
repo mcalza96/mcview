@@ -1248,8 +1248,16 @@ fn typescript_test_areas_use_patterns_not_dir_lists() {
     );
     assert_eq!(
         line_starting(&text, "test = "),
-        "test = [\"**/__tests__/**\", \"**/*.test.*\", \"**/*.spec.*\"]",
-        "patrones, no directorios: {text}"
+        "test = [\"**/__tests__/**\", \"**/*.test.*\", \"**/*.spec.*\", \"sub/c.test.ts\"]",
+        "patrones más el suelto con nombre propio: {text}"
+    );
+    // T-RUST-19Y: el suelto (`sub/c.test.ts`, junto al código y fuera de
+    // `__tests__/`) también es raíz: lo que solo él toca no sale DEAD.
+    // Un patrón `**` no casa con el `startswith` de `area_of`, así que el
+    // archivo se nombra uno por uno.
+    assert!(
+        line_starting(&text, "dirs = ").contains("sub/c.test.ts"),
+        "el test suelto es raíz: {text}"
     );
 }
 
@@ -1589,4 +1597,222 @@ fn init_rust_targets_con_path_propio_son_bins() {
     assert!(dirs.contains("tools/cli.rs"), "dirs: {dirs}");
     assert!(dirs.contains("tools/demo.rs"), "dirs: {dirs}");
     assert!(dirs.contains("benches/"), "el directorio sigue: {dirs}");
+}
+
+#[test]
+fn init_tests_under_hidden_dirs_are_test_area() {
+    // T-RUST-19Y candado 1: tests bajo carpetas ocultas (`.github/x/tests`)
+    // van al área test, como en la raíz. Lo que solo el test toca vive.
+    let dir = fixture("hidden19y");
+    write(&dir, "lib/nucleo.py", "def muerta():\n    return 1\n");
+    write(
+        &dir,
+        ".github/x/tests/t_prueba.py",
+        "def ayuda_test():\n    return 2\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    assert!(
+        line_starting(&text, "dirs = ").contains(".github/x/tests/"),
+        "el dir de tests oculto es raíz: {text}"
+    );
+    assert!(
+        line_starting(&text, "test = ").contains(".github/x/tests/"),
+        "el dir de tests oculto es área test: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("muerta"), "lo sin uso sale DEAD: {out}");
+    assert!(
+        !out.contains("ayuda_test"),
+        "lo que solo el test toca vive: {out}"
+    );
+}
+
+#[test]
+fn init_scattered_test_files_are_test_roots() {
+    // T-RUST-19Y candado 1 (archivos): `test_*.py`, `*_test.py` y
+    // `conftest.py` fuera de un directorio de test también son área test.
+    let dir = fixture("loose19y");
+    write(&dir, "lib/nucleo.py", "def muerta():\n    return 1\n");
+    write(&dir, "conftest.py", "def ayuda_conf():\n    return 1\n");
+    write(&dir, "test_suelto.py", "def ayuda_suelto():\n    return 1\n");
+    write(&dir, "otro_test.py", "def ayuda_otro():\n    return 1\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    for f in ["conftest.py", "test_suelto.py", "otro_test.py"] {
+        assert!(dirs.contains(f), "el test suelto {f} es raíz: {dirs}");
+    }
+    let area = line_starting(&text, "test = ");
+    for f in ["conftest.py", "test_suelto.py", "otro_test.py"] {
+        assert!(area.contains(f), "el test suelto {f} es área test: {area}");
+    }
+    assert!(
+        !text.contains("product_dirs"),
+        "los tests no son producto: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("muerta"), "lo sin uso sale DEAD: {out}");
+    for vivo in ["ayuda_conf", "ayuda_suelto", "ayuda_otro"] {
+        assert!(!out.contains(vivo), "el test suelto {vivo} vive: {out}");
+    }
+}
+
+#[test]
+fn init_examples_are_roots_outside_product() {
+    // T-RUST-19Y candado 2: `examples/a.py` con una función usada solo
+    // ahí queda viva, en su área propia y fuera de producto.
+    let dir = fixture("ejemplos19y");
+    write(&dir, "lib/nucleo.py", "def muerta():\n    return 1\n");
+    write(
+        &dir,
+        "examples/a.py",
+        "def solo_ejemplo():\n    return 3\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        line_starting(&text, "dirs = ").contains("examples/"),
+        "examples/ es raíz: {text}"
+    );
+    assert!(
+        line_starting(&text, "examples = ").contains("examples/"),
+        "examples/ tiene área propia: {text}"
+    );
+    assert!(
+        !text.contains("product_dirs"),
+        "los ejemplos no son producto: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("muerta"), "lo sin uso sale DEAD: {out}");
+    assert!(
+        !out.contains("solo_ejemplo"),
+        "lo usado solo en el ejemplo vive: {out}"
+    );
+}
+
+#[test]
+fn init_workflow_run_declares_repo_file_as_root() {
+    // T-RUST-19Y candado 3: un `run: uv run .github/flows/f.py` declara
+    // `f.py` raíz con comentario de origen.
+    let dir = fixture("workflow19y");
+    write(&dir, "lib/nucleo.py", "def muerta():\n    return 1\n");
+    write(&dir, ".github/flows/f.py", "def flujo():\n    return 5\n");
+    write(
+        &dir,
+        ".github/workflows/ci.yml",
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: uv run .github/flows/f.py\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        line_starting(&text, "dirs = ").contains(".github/flows/f.py"),
+        "el script de CI es raíz: {text}"
+    );
+    assert!(
+        text.contains("runs in .github/workflows/ci.yml"),
+        "con comentario de origen: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("muerta"), "lo sin uso sale DEAD: {out}");
+    assert!(!out.contains("flujo"), "el script de CI vive: {out}");
+}
+
+#[test]
+fn init_workflow_run_block_and_python_module_forms() {
+    // T-RUST-19Y candado 3 (formas): bloque `run: |` con `&&`, `python -m`
+    // y `bash x.sh` también declaran su archivo.
+    let dir = fixture("workflowbloque19y");
+    write(&dir, "jobs/__init__.py", "");
+    write(&dir, "jobs/lanza.py", "def corre():\n    return 1\n");
+    write(&dir, "herramientas/genera.sh", "#!/bin/bash\necho hola\n");
+    write(&dir, "scripts/paso.py", "def paso():\n    return 1\n");
+    write(
+        &dir,
+        ".github/workflows/ci.yml",
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          python -m jobs.lanza && bash herramientas/genera.sh\n      - run: python scripts/paso.py\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    for f in ["jobs/lanza.py", "herramientas/genera.sh", "scripts/paso.py"] {
+        assert!(dirs.contains(f), "el script {f} es raíz: {dirs}");
+    }
+}
+
+#[test]
+fn init_script_without_workflow_nor_example_stays_dead() {
+    // T-RUST-19Y candado 4: un script sin workflow ni ejemplo sigue DEAD.
+    let dir = fixture("suelto19y");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "scripts/herramienta.py", "def suelta():\n    return 4\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        !line_starting(&text, "dirs = ").contains("herramienta.py"),
+        "el script suelto no es raíz: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("suelta"), "el script suelto sigue DEAD: {out}");
+}
+
+#[test]
+fn init_dead_library_function_stays_dead() {
+    // T-RUST-19Y candado 5: una función muerta de la librería sigue DEAD
+    // aunque el resto del proyecto tenga raíces reales.
+    let dir = fixture("libmuerta19y");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"x\"\nversion = \"0.1.0\"\n\n[project.scripts]\nrun = \"c:main\"\n",
+    );
+    write(
+        &dir,
+        "c.py",
+        "from lib.nucleo import usada\n\ndef main():\n    usada()\n",
+    );
+    write(
+        &dir,
+        "lib/nucleo.py",
+        "def usada():\n    return 1\n\ndef muerta():\n    return 2\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("muerta"), "la función muerta sigue DEAD: {out}");
+    assert!(!out.contains("usada"), "la usada desde la raíz vive: {out}");
+    assert!(!out.contains("c.py:1:main"), "la raíz vive: {out}");
 }

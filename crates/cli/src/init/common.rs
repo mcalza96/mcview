@@ -46,6 +46,12 @@ pub(crate) const HTTP_METHODS: &[&str] = &[
 
 pub(crate) const TEST_DIRS: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "e2e"];
 
+/// Directorios de ejemplos (T-RUST-19Y): `examples/` y sus alias
+/// `example/` y `samples/`, a cualquier profundidad. Ya no van en
+/// `AUX_DIRS`: cada archivo ejecutable bajo ellos es raíz, en un área
+/// propia `examples` que no cuenta como producto.
+pub(crate) const EXAMPLE_DIRS: &[&str] = &["examples", "example", "samples"];
+
 pub(crate) const AUX_DIRS: &[&str] = &[
     "scripts",
     "tools",
@@ -53,7 +59,6 @@ pub(crate) const AUX_DIRS: &[&str] = &[
     "benchmarks",
     "eval",
     "evals",
-    "examples",
 ];
 
 pub(crate) const SRC_DIRS: &[&str] = &["src", "app", "lib", "source"];
@@ -72,6 +77,15 @@ pub struct Findings {
     pub maybe_route_objects: Vec<(String, usize)>,
     pub entrypoints: Vec<(String, String)>,
     pub test_dirs: Vec<String>,
+    /// Archivos de test fuera de un directorio de test (T-RUST-19Y):
+    /// `test_*.py`, `*_test.py`, `conftest.py`, `*.test.ts`, `*.spec.ts`
+    /// a cualquier profundidad. Van a `dirs` y al área `test` como los
+    /// directorios, pero el toml los nombra uno por uno: un patrón `**`
+    /// no casa con el `startswith` de `area_of`.
+    pub test_files: Vec<String>,
+    /// Directorios de ejemplos (T-RUST-19Y): van a `dirs` y al área
+    /// `examples`, nunca a `product_dirs`.
+    pub example_dirs: Vec<String>,
     pub aux_dirs: Vec<String>,
     pub scratch_dirs: Vec<String>,
     pub src_root: String,
@@ -108,6 +122,11 @@ pub struct Findings {
 /// Una definición, compartida por el fallback de `render` y el resumen: cada
 /// copia que olvidaba un finder (`rust_bins`) le decía a un proyecto con
 /// raíces reales que no había encontrado nada.
+///
+/// T-RUST-19Y: los directorios de test y de ejemplos y los archivos de test
+/// sueltos también son raíces reales: sin esto, el fallback a `./` los
+/// borraba de `dirs` y los marcaba como producto, que es justo la
+/// clasificación que el ticket quita.
 pub fn has_real_root(f: &Findings) -> bool {
     !f.decorators.is_empty()
         || !f.route_methods.is_empty()
@@ -115,6 +134,9 @@ pub fn has_real_root(f: &Findings) -> bool {
         || f.convention_roots.as_ref().is_some_and(|v| !v.is_empty())
         || !f.rust_bins.is_empty()
         || !f.rust_libs.is_empty()
+        || !f.example_dirs.is_empty()
+        || !f.test_dirs.is_empty()
+        || !f.test_files.is_empty()
 }
 
 // ------------------------------------------------------------------- utils
@@ -132,10 +154,35 @@ pub(crate) fn under_src_root(rel: &str, src_root: &str) -> bool {
     src_root != "." && (rel == src_root || rel.starts_with(&format!("{src_root}/")))
 }
 
+/// Un archivo de test por su nombre (T-RUST-19Y, punto 1): `test_*.py`,
+/// `*_test.py`, `conftest.py` en Python; `*.test.ts`, `*.spec.ts` (y sus
+/// variantes `.tsx`) en TypeScript. Vale a cualquier profundidad, también
+/// bajo carpetas ocultas como `.github/`.
+pub(crate) fn is_test_file(rel: &str) -> bool {
+    let base = basename_posix(rel);
+    if base == "conftest.py" {
+        return true;
+    }
+    if base.ends_with(".py") {
+        let stem = &base[..base.len() - 3];
+        return stem.starts_with("test_") || stem.ends_with("_test");
+    }
+    for ext in [".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"] {
+        if base.ends_with(ext) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn is_aux(rel: &str, src_root: &str) -> bool {
+    if is_test_file(rel) {
+        return true;
+    }
     let under = under_src_root(rel, src_root);
     rel.split('/').any(|p| {
         TEST_DIRS.contains(&p)
+            || EXAMPLE_DIRS.contains(&p)
             || p.starts_with("scratch")
             || (AUX_DIRS.contains(&p) && !(under && p == "scripts"))
     })
@@ -187,9 +234,14 @@ pub(crate) struct WalkDir {
     pub(crate) files: Vec<String>,
 }
 
-/// Como `os.walk` con el filtro de `_walk`: no desciende a ignorados ni a
-/// ocultos; orden de `scandir` conservado (directorios y archivos por
-/// separado, como hace `os.walk`).
+/// Como `os.walk` con el filtro de `_walk`: no desciende a ignorados;
+/// orden de `scandir` conservado (directorios y archivos por separado,
+/// como hace `os.walk`).
+///
+/// T-RUST-19Y: a diferencia del oráculo (que salta todo lo oculto), se
+/// desciende a carpetas ocultas como `.github/`: ahí viven tests
+/// (`.github/agentic/tests`) y scripts que invocan los workflows. Solo
+/// `DEFAULT_IGNORED` (`.git`, `.venv`, …) poda el recorrido.
 pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
     fn rec(dir: &Path, rel: &str, name: &str, out: &mut Vec<WalkDir>) {
         let rd = match std::fs::read_dir(dir) {
@@ -202,7 +254,7 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
             let fname = entry.file_name().to_string_lossy().into_owned();
             let ft = entry.file_type().ok();
             if ft.is_some_and(|t| t.is_dir()) {
-                if DEFAULT_IGNORED.contains(&fname.as_str()) || fname.starts_with('.') {
+                if DEFAULT_IGNORED.contains(&fname.as_str()) {
                     continue;
                 }
                 let child_rel = if rel == "." {
@@ -392,4 +444,233 @@ pub(crate) fn glob_rel(root: &Path, pattern: &str) -> Vec<String> {
         }
     }
     cur
+}
+
+// --------------------------------------------- detect: workflow scripts
+//
+// T-RUST-19Y, punto 3: scripts que invoca CI. Se lee
+// `.github/workflows/*.yml|*.yaml` y de cada `run:` (una línea o bloque
+// `|`) se extraen los archivos del repo que aparecen: `python x.py`,
+// `uv run x.py`, `node x.js`, `tsx x.ts`, `bash x.sh` y módulos
+// `python -m paquete.mod`. Cada archivo existente se declara raíz con
+// comentario de origen. Sin YAML ni red: escáner de líneas, sin
+// dependencias.
+
+/// Archivos del repo que invocan los workflows (rel, porqué), ordenados.
+pub(crate) fn workflow_roots(root: &Path) -> Vec<(String, String)> {
+    let dir = root.join(".github/workflows");
+    let mut manifests: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(n) = p.file_name().and_then(|s| s.to_str()) {
+                    if n.ends_with(".yml") || n.ends_with(".yaml") {
+                        manifests.push(p);
+                    }
+                }
+            }
+        }
+    }
+    manifests.sort();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for m in &manifests {
+        let wf = m
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let src = read(m);
+        for script in run_scripts(&src) {
+            for rel in script_files(root, &script) {
+                let why = format!("runs in .github/workflows/{wf}");
+                if !out.iter().any(|(r, _)| r == &rel) {
+                    out.push((rel, why));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Textos de cada `run:` del workflow: el resto de su línea más las
+/// líneas del bloque más indentadas que el `run:` (forma `run: |`).
+fn run_scripts(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let indent = line.len() - line.trim_start().len();
+        // `run:` llega como paso (`run: x`, `run: |`) o como ítem de
+        // lista (`- run: x`); el `- ` no es parte del script.
+        let mut head = line.trim_start();
+        if let Some(rest) = head.strip_prefix("- ") {
+            head = rest.trim_start();
+        } else if head.starts_with('-') && !head.starts_with("--") {
+            head = head[1..].trim_start();
+        }
+        let rest = match head.strip_prefix("run:") {
+            Some(r) => r,
+            None => {
+                i += 1;
+                continue;
+            }
+        };
+        let mut script = rest.trim().to_string();
+        // `run: |` (o `>`): el script son las líneas más indentadas.
+        if script == "|" || script == ">" || script == "|-" || script == ">-" {
+            script.clear();
+            let mut j = i + 1;
+            while j < lines.len() {
+                let l = lines[j];
+                if l.trim().is_empty() {
+                    j += 1;
+                    continue;
+                }
+                let ind = l.len() - l.trim_start().len();
+                if ind <= indent {
+                    break;
+                }
+                if !script.is_empty() {
+                    script.push('\n');
+                }
+                script.push_str(l.trim());
+                j += 1;
+            }
+            i = j;
+        } else {
+            // `run: x` en una línea: los `|`/`&&` separan comandos igual.
+            i += 1;
+        }
+        if !script.is_empty() {
+            out.push(script);
+        }
+    }
+    out
+}
+
+/// Candidatos a archivo del repo dentro de un script: tras `python`,
+/// `uv run`, `node`, `tsx`, `bash`/`sh`, o tras `python -m` (módulo
+/// punteado). Solo existen y son código (`.py`/`.js`/`.ts`/`.tsx`/`.sh`).
+fn script_files(root: &Path, script: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for chunk in script.split(['\n', '|', ';']) {
+        // `cmd1 && cmd2`: cada lado nombra su propio archivo.
+        for part in chunk.split("&&") {
+            let toks: Vec<&str> = part.split_whitespace().collect();
+            let mut k = 0;
+            while k < toks.len() {
+                let t = toks[k].trim_matches(|c| c == '\'' || c == '"');
+                if t == "python" || t == "python3" {
+                    if toks.get(k + 1).is_some_and(|n| *n == "-m") {
+                        if let Some(m) = toks.get(k + 2) {
+                            if let Some(rel) = module_file(root, m) {
+                                push_new(&mut out, rel);
+                            }
+                        }
+                        k += 3;
+                        continue;
+                    }
+                    if let Some(f) = toks.get(k + 1) {
+                        if let Some(rel) = repo_file(root, f) {
+                            push_new(&mut out, rel);
+                        }
+                    }
+                    k += 2;
+                    continue;
+                }
+                // `uv run [--flag]* [-m mod | archivo]`.
+                if t == "uv" && toks.get(k + 1).is_some_and(|n| *n == "run") {
+                    let mut j = k + 2;
+                    while j < toks.len() && toks[j].starts_with('-') {
+                        // Flags con valor (`--package foo`): el valor no es
+                        // el archivo que corre.
+                        if [
+                            "--package",
+                            "--project",
+                            "--directory",
+                            "--manifest-path",
+                            "--with",
+                            "--python",
+                        ]
+                        .contains(&toks[j])
+                        {
+                            j += 2;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    if toks.get(j).is_some_and(|n| *n == "-m") {
+                        if let Some(m) = toks.get(j + 1) {
+                            if let Some(rel) = module_file(root, m) {
+                                push_new(&mut out, rel);
+                            }
+                        }
+                    } else if let Some(f) = toks.get(j) {
+                        if let Some(rel) = repo_file(root, f) {
+                            push_new(&mut out, rel);
+                        }
+                    }
+                    k = j + 1;
+                    continue;
+                }
+                if t == "node" || t == "tsx" || t == "bash" || t == "sh" {
+                    if let Some(f) = toks.get(k + 1) {
+                        if let Some(rel) = repo_file(root, f) {
+                            push_new(&mut out, rel);
+                        }
+                    }
+                    k += 2;
+                    continue;
+                }
+                k += 1;
+            }
+        }
+    }
+    out
+}
+
+fn push_new(out: &mut Vec<String>, rel: String) {
+    if !out.contains(&rel) {
+        out.push(rel);
+    }
+}
+
+/// `x.py` (o `dir/x.js`, `x.sh`…) tal cual si existe en el repo.
+fn repo_file(root: &Path, tok: &str) -> Option<String> {
+    let t = tok.trim_matches(|c| c == '\'' || c == '"');
+    if !t.ends_with(".py")
+        && !t.ends_with(".js")
+        && !t.ends_with(".ts")
+        && !t.ends_with(".tsx")
+        && !t.ends_with(".sh")
+    {
+        return None;
+    }
+    let clean = t.trim_start_matches("./");
+    if clean.contains("..") || clean.starts_with('/') {
+        return None;
+    }
+    root.join(clean).is_file().then(|| clean.to_string())
+}
+
+/// `python -m paquete.mod` → `paquete/mod.py` si existe en el repo
+/// (también bajo `src/`/`app`/… si el layout lo usa).
+fn module_file(root: &Path, tok: &str) -> Option<String> {
+    let m = tok.trim_matches(|c| c == '\'' || c == '"').trim_end_matches(':');
+    if m.is_empty() || m.starts_with('-') || m.contains('/') || m.contains("..") {
+        return None;
+    }
+    let rel = format!("{}.py", m.replace('.', "/"));
+    if root.join(&rel).is_file() {
+        return Some(rel);
+    }
+    for cand in SRC_DIRS {
+        let pref = format!("{cand}/{rel}");
+        if root.join(&pref).is_file() {
+            return Some(pref);
+        }
+    }
+    None
 }

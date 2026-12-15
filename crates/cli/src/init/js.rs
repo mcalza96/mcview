@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, join_rel, normpath, basename_posix, WalkDir, glob_rel};
+use super::common::{Findings, read, is_aux, workflow_roots, join_rel, normpath, basename_posix, WalkDir, glob_rel};
 
 
 
@@ -197,6 +197,14 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     // de `package.json`, así que sin esto queda fuera de `dirs` y sus
     // páginas se leen como DEAD.
     out.convention_dirs = js_framework_convention_dirs(root);
+    // T-RUST-19Y, punto 3 (lado TS): `node x.js`, `tsx x.ts`, `bash x.sh`
+    // en `.github/workflows/*.yml` son raíces con comentario de origen.
+    // Sin excepciones por área: si CI lo corre, es una entrada.
+    for (rel, why) in workflow_roots(root) {
+        if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
+            out.entrypoints.push((rel, why));
+        }
+    }
     // Costuras de red por defecto (T-RUST-19I, vista latency 2/3, M-468).
     detect_latency_sinks(root, out);
 }

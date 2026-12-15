@@ -15,7 +15,7 @@ mod render;
 mod rust;
 
 use std::path::{Path, PathBuf};
-use self::common::{Findings, has_real_root, under_src_root, walk, TEST_DIRS, AUX_DIRS, SRC_DIRS};
+use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
 use self::js::{detect_ts};
 use self::rust::{detect_rs, rust_root_counts};
@@ -87,12 +87,48 @@ pub fn detect(root: &Path) -> Findings {
             out.scratch_dirs.push(rel);
         } else if TEST_DIRS.contains(&d.name.as_str()) && !out.test_dirs.contains(&rel) {
             out.test_dirs.push(rel);
+        } else if EXAMPLE_DIRS.contains(&d.name.as_str()) && !out.example_dirs.contains(&rel) {
+            // T-RUST-19Y: los ejemplos van a su área propia, no a auxiliary.
+            out.example_dirs.push(rel);
         } else if AUX_DIRS.contains(&d.name.as_str())
             && !(d.name == "scripts" && under_src_root(&d.rel, &out.src_root))
             && !out.aux_dirs.contains(&rel)
         {
             out.aux_dirs.push(rel);
         }
+    }
+
+    // T-RUST-19Y, punto 1: archivos de test fuera de un directorio de
+    // test (`test_*.py`, `conftest.py`, `*.test.ts`…), a cualquier
+    // profundidad —el recorrido ya baja a carpetas ocultas como `.github/`.
+    {
+        let mut files: Vec<String> = Vec::new();
+        files.extend(py.iter().cloned());
+        files.extend(ts.iter().cloned());
+        let mut vistos = std::collections::BTreeSet::new();
+        for f in &files {
+            if !is_test_file(f) || !vistos.insert(f.clone()) {
+                continue;
+            }
+            // Como `classify_rel`: la comparación es contra la raíz del
+            // config, no contra la raíz del repo.
+            let rel = if out.src_root != "." {
+                match f.strip_prefix(&format!("{}/", out.src_root)) {
+                    Some(r) => r,
+                    None => f.as_str(),
+                }
+            } else {
+                f.as_str()
+            };
+            let bajo_test = out.test_dirs.iter().any(|t| {
+                let pref = format!("{t}/");
+                rel == t || rel.starts_with(&pref)
+            });
+            if !bajo_test {
+                out.test_files.push(f.clone());
+            }
+        }
+        out.test_files.sort();
     }
 
     // Un workspace Rust se declara solo: `Cargo.toml` en el árbol + más `.rs`
@@ -216,6 +252,15 @@ pub fn run(json: bool, force: bool) -> i32 {
                 String::new()
             }
         );
+        // T-RUST-19Y: cuántos directorios de ejemplos y archivos de test
+        // sueltos declaró (informativo; las raíces ya están en el toml).
+        if !findings.example_dirs.is_empty() || !findings.test_files.is_empty() {
+            println!(
+                "  {} example dir(s) · {} loose test file(s)",
+                findings.example_dirs.len(),
+                findings.test_files.len()
+            );
+        }
     }
     if !has_real_root(&findings) {
         println!("\n  ⚠ nothing real was found: it fell back to whole directories, which is");

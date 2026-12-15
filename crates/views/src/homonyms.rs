@@ -134,7 +134,7 @@
 //!    calls in one and missing in the other, each with `file:line`).
 //!    `orient` orders divergent groups by that similarity, highest
 //!    first. The text reads `copias que difieren en (iguales salvo:
-//!    …)`, never `bug` — the caveat says shape is not equivalence.
+//!    …)`, never a defect verdict — the caveat says shape is not equivalence.
 //! 12. copies across types (T-RUST-19AI): same-named methods of
 //!    DIFFERENT owners (what 19AH took out of the groups) are
 //!    compared with the same similarity and reported apart as

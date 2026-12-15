@@ -1661,6 +1661,27 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // then do same-file text literals count as uses of that module's
     // exports; without dynamic indexing no text revives anything.
     let importados = modulos_importados(&nodes, src);
+    // T-RUST-19AG espejo (`import { X }` + `type X` local): la sombra local
+    // de tipo gana el nombre en posición de tipo. El enlace de valor no
+    // existe (fuera del mapa: ningún sitio de tipo lo sigue) y los sitios
+    // de valor llevan el spec en `path` (el grafo resuelve por módulo,
+    // nunca por el enlace). Regla estructural: decide la coincidencia
+    // valor-importado + tipo-local, nunca el nombre.
+    let tipos_locales: BTreeSet<String> = symbols
+        .iter()
+        .filter(|s| s.kind == "type")
+        .map(|s| s.name.clone())
+        .collect();
+    let mut valor_importado = importes_valor(&nodes, src);
+    let mut especs_sombra: BTreeMap<String, String> = BTreeMap::new();
+    valor_importado.retain(|local, (_, spec)| {
+        if tipos_locales.contains(local) {
+            especs_sombra.insert(local.clone(), spec.clone());
+            false
+        } else {
+            true
+        }
+    });
     // T-RUST-19B: imports estáticos no relativos (`@/…`, `react`): el
     // especificador crudo viaja en `path` (lo resuelve el grafo contra el
     // tsconfig) y el renombre/default en `alias` (el nombre importado, no
@@ -1725,9 +1746,13 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // atributo (`m.x`) no se anotan: nombran al receptor, no al import.
     let add_estatico = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
         let nombre = text(node, src).to_owned();
+        // T-RUST-19AG espejo: bajo sombra el valor también lleva spec
+        // (relativo incluido): el enlace no existe y el grafo resuelve el
+        // uso de valor por módulo.
         let path = estaticos
             .get(&nombre)
             .map(|(_, spec)| spec.clone())
+            .or_else(|| especs_sombra.get(&nombre).cloned())
             .unwrap_or_default();
         sites.push(RefSite {
             line: (node.start_position().row + 1) as u32,
@@ -1745,11 +1770,18 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // local por el tipo.
     let add_tipo = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
         let nombre = text(node, src).to_owned();
-        let path = tipos
-            .get(&nombre)
-            .map(|(_, spec)| spec.clone())
-            .or_else(|| estaticos.get(&nombre).map(|(_, spec)| spec.clone()))
-            .unwrap_or_default();
+        // T-RUST-19AG espejo: bajo sombra local de tipo el sitio no lleva
+        // spec (ni el de valor: el enlace tampoco existe) y el grafo lo
+        // resuelve local por el pase global.
+        let path = if especs_sombra.contains_key(&nombre) {
+            String::new()
+        } else {
+            tipos
+                .get(&nombre)
+                .map(|(_, spec)| spec.clone())
+                .or_else(|| estaticos.get(&nombre).map(|(_, spec)| spec.clone()))
+                .unwrap_or_default()
+        };
         sites.push(RefSite {
             line: (node.start_position().row + 1) as u32,
             name: nombre,
@@ -1936,7 +1968,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
 
     // T-RUST-19C: módulo ES, enlaces de valor y nombres ambientales.
     let modulo = es_modulo(&nodes);
-    let valor_importado = importes_valor(&nodes, src);
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     for (local, (importado, spec)) in &valor_importado {
         importes.insert(

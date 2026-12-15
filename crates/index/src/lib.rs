@@ -1293,4 +1293,217 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// Dos carpetas del worktree temporal con su toml mínimo.
+    fn dos_lados(root: &std::path::Path, nombre: &str, lang: &str) {
+        std::fs::create_dir_all(root.join("lado_a")).expect("lado_a");
+        std::fs::create_dir_all(root.join("lado_b")).expect("lado_b");
+        std::fs::write(
+            root.join("mcview.toml"),
+            format!(
+                "[project]\nname = \"{nombre}\"\nlanguage = \"{lang}\"\n\n\
+                 [roots]\ndirs = [\"lado_a\", \"lado_b\"]\nproduct_dirs = [\"lado_a\", \"lado_b\"]\n"
+            ),
+        )
+        .expect("write toml");
+    }
+
+    /// Candados T-RUST-19AH (P-19, extremo a extremo): qué pares se
+    /// comparan. Solo usan la API pública (`Index::open`, `orient`),
+    /// así compilan en main y fallan allí por aserción (el grupo que
+    /// sobra o la divergencia que falta), no por import.
+    #[test]
+    fn homonimo_metodos_tipos_distintos_no_agrupa() {
+        let root = temp_root("ah-duenos");
+        dos_lados(&root, "idx-ah-duenos", "rust");
+        let metodo = |tipo: &str, cuerpo: &str| {
+            format!("pub struct {tipo};\nimpl {tipo} {{\n{cuerpo}}}\n")
+        };
+        std::fs::write(
+            root.join("lado_a/a.rs"),
+            metodo(
+                "Lexer",
+                "pub fn next_is(&self) -> bool {\nlet a = 1;\nif a > 0 { true } else { false }\n}\n",
+            ),
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("lado_b/b.rs"),
+            metodo(
+                "Parser",
+                "pub fn next_is(&self) -> bool {\nlet mut c = 2;\nwhile c > 0 { c -= 1; }\nc == 0\n}\n",
+            ),
+        )
+        .expect("write b.rs");
+        let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        assert_eq!(idx.file_count(), 2);
+        let brief = idx.orient(".").expect("orient .");
+        assert!(
+            brief.homonyms.iter().all(|g| g.name != "next_is"),
+            "Lexer::next_is vs Parser::next_is no agrupa, fue: {:?}",
+            brief.homonyms
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19AH (b): `impl FromStr for A` y `for B` no forman grupo.
+    #[test]
+    fn homonimo_impl_trait_no_agrupa() {
+        let root = temp_root("ah-trait");
+        dos_lados(&root, "idx-ah-trait", "rust");
+        let impl_trait = |tipo: &str, cuerpo: &str| {
+            format!(
+                "pub struct {tipo};\nimpl std::str::FromStr for {tipo} {{\ntype Err = String;\n{cuerpo}}}\n"
+            )
+        };
+        std::fs::write(
+            root.join("lado_a/a.rs"),
+            impl_trait(
+                "CajaA",
+                "fn from_str(_s: &str) -> Result<Self, Self::Err> {\nlet a = 1;\nif a > 0 { Ok(CajaA) } else { Err(\"x\".to_owned()) }\n}\n",
+            ),
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("lado_b/b.rs"),
+            impl_trait(
+                "CajaB",
+                "fn from_str(_s: &str) -> Result<Self, Self::Err> {\nlet mut c = 2;\nwhile c > 0 { c -= 1; }\nOk(CajaB)\n}\n",
+            ),
+        )
+        .expect("write b.rs");
+        let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        let brief = idx.orient(".").expect("orient .");
+        assert!(
+            brief.homonyms.iter().all(|g| g.name != "from_str"),
+            "FromStr para A y para B no agrupa, fue: {:?}",
+            brief.homonyms
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19AH (c): `#[cfg(unix)]` frente a `#[cfg(windows)]` sale
+    /// como `por plataforma`, no divergente.
+    #[test]
+    fn homonimo_cfg_unix_windows_es_plataforma() {
+        let root = temp_root("ah-cfg");
+        dos_lados(&root, "idx-ah-cfg", "rust");
+        std::fs::write(
+            root.join("lado_a/a.rs"),
+            "#[cfg(unix)]\npub fn carga_cfg() -> i32 {\nlet a = 1;\nif a > 0 { a } else { 0 }\n}\n",
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("lado_b/b.rs"),
+            "#[cfg(windows)]\npub fn carga_cfg() -> i32 {\nlet mut c = 2;\nwhile c > 0 { c -= 1; }\nc\n}\n",
+        )
+        .expect("write b.rs");
+        let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        let brief = idx.orient(".").expect("orient .");
+        let grupo = brief
+            .homonyms
+            .iter()
+            .find(|g| g.name == "carga_cfg")
+            .expect("el grupo por plataforma sale");
+        assert!(
+            !grupo.divergent,
+            "cfg excluyentes no divergen, fue: {grupo:?}"
+        );
+        let v = serde_json::to_value(grupo).expect("grupo serializa");
+        assert_eq!(
+            v.get("platform").and_then(serde_json::Value::as_str),
+            Some("unix/windows"),
+            "la condición viaja en platform, fue: {v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19AH: el mismo dueño en dos archivos sí se compara.
+    #[test]
+    fn homonimo_mismo_dueno_diverge() {
+        let root = temp_root("ah-mismo");
+        dos_lados(&root, "idx-ah-mismo", "rust");
+        let metodo =
+            |cuerpo: &str| format!("pub struct Lexer;\nimpl Lexer {{\n{cuerpo}}}\n");
+        std::fs::write(
+            root.join("lado_a/a.rs"),
+            metodo("pub fn next_is(&self) -> bool {\nlet a = 1;\nif a > 0 { true } else { false }\n}\n"),
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("lado_b/b.rs"),
+            metodo("pub fn next_is(&self) -> bool {\nlet mut c = 2;\nwhile c > 0 { c -= 1; }\nc == 0\n}\n"),
+        )
+        .expect("write b.rs");
+        let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        let brief = idx.orient(".").expect("orient .");
+        let grupo = brief
+            .homonyms
+            .iter()
+            .find(|g| g.name == "next_is")
+            .expect("mismo dueño homonima");
+        assert!(grupo.divergent, "fue: {grupo:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19AH (d): libres con guardas distintas siguen divergentes.
+    #[test]
+    fn homonimo_libres_guardas_distintas_divergen() {
+        let root = temp_root("ah-guardas");
+        dos_lados(&root, "idx-ah-guardas", "rust");
+        std::fs::write(
+            root.join("lado_a/a.rs"),
+            "pub fn formateaTiempo() -> i64 {\nlet a = 1;\nif a > 0 { a } else { 0 }\n}\n",
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("lado_b/b.rs"),
+            "pub fn formateaTiempo() -> i64 {\nlet mut c = 2;\nwhile c > 0 { c -= 1; }\nc\n}\n",
+        )
+        .expect("write b.rs");
+        let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        let brief = idx.orient(".").expect("orient .");
+        let grupo = brief
+            .homonyms
+            .iter()
+            .find(|g| g.name == "formateaTiempo")
+            .expect("libres con guardas homoniman");
+        assert!(grupo.divergent, "fue: {grupo:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19AH: ramas de `sys.platform` salen como `por plataforma`.
+    #[test]
+    fn homonimo_sys_platform_es_plataforma() {
+        let root = temp_root("ah-py");
+        dos_lados(&root, "idx-ah-py", "python");
+        std::fs::write(
+            root.join("lado_a/a.py"),
+            "import sys\n\n\ndef f_impl():\n    if sys.platform == \"linux\":\n        return 1\n    return 2\n",
+        )
+        .expect("write a.py");
+        std::fs::write(
+            root.join("lado_b/b.py"),
+            "import sys\n\n\ndef f_impl():\n    if sys.platform == \"win32\":\n        x = 1\n        return x\n    return 3\n",
+        )
+        .expect("write b.py");
+        let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        let brief = idx.orient(".").expect("orient .");
+        let grupo = brief
+            .homonyms
+            .iter()
+            .find(|g| g.name == "f_impl")
+            .expect("el grupo por plataforma sale");
+        assert!(
+            !grupo.divergent,
+            "ramas de sys.platform no divergen, fue: {grupo:?}"
+        );
+        let v = serde_json::to_value(grupo).expect("grupo serializa");
+        assert_eq!(
+            v.get("platform").and_then(serde_json::Value::as_str),
+            Some("sys.platform"),
+            "fue: {v}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

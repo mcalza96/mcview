@@ -24,6 +24,10 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         subtree_calls: Vec::new(),
         subtree_member_calls: Vec::new(),
         import_specs: std::collections::BTreeMap::new(),
+        // T-RUST-19AH: libres por defecto (dueño vacío, sin trait, sin cfg).
+        owner: String::new(),
+        trait_impl: false,
+        cfgs: Vec::new(),
     }
 }
 
@@ -1104,4 +1108,274 @@ fn llamada_propia_con_guardas_distintas_sigue_divergente() {
         grupos[0]
     );
     assert_eq!(grupos[0].adapter_of, None);
+}
+
+// Candados T-RUST-19AH (P-19): qué pares se comparan. Cada caso afirma
+// sobre el RESULTADO (grupos, divergencia, `platform`), no sobre
+// «corrió sin romper».
+
+// (a) dos `impl` de tipos distintos con `fn mismo_nombre` distinta
+// ⇒ no divergen: ni siquiera forman grupo.
+#[test]
+fn metodos_de_tipos_distintos_no_forman_grupo() {
+    let metodo = |owner: &str, file: &str, skel: &str| HomonymEntry {
+        owner: owner.to_owned(),
+        ..entry("next_is", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        metodo("Lexer", "src/lexer.rs", CUERPO_A),
+        metodo("Parser", "src/parser.rs", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "dueños distintos no se comparan, fue: {grupos:?}"
+    );
+}
+
+// (a) el mismo dueño en dos archivos sí se compara (copias de clase):
+// cuerpos distintos ⇒ divergente.
+#[test]
+fn metodos_del_mismo_dueno_divergen() {
+    let metodo = |file: &str, skel: &str| HomonymEntry {
+        owner: "Lexer".to_owned(),
+        ..entry("next_is", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        metodo("src/a/lexer.rs", CUERPO_A),
+        metodo("src/b/lexer.rs", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "mismo dueño homonima, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "cuerpos distintos divergen");
+    assert_eq!(grupos[0].platform, None);
+}
+
+// Libre contra método con el mismo nombre: no se comparan.
+#[test]
+fn libre_y_metodo_no_se_comparan() {
+    let grupos = analyze(&[
+        entry("next_is", "src/lib.rs", 1, CUERPO_A),
+        HomonymEntry {
+            owner: "Lexer".to_owned(),
+            ..entry("next_is", "src/lexer.rs", 1, CUERPO_B)
+        },
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "libre y método no forman grupo, fue: {grupos:?}"
+    );
+}
+
+// (b) `impl FromStr for A` y `impl FromStr for B` no forman grupo por
+// nombre, ni siquiera con el mismo dueño.
+#[test]
+fn metodos_de_impl_trait_no_forman_grupo() {
+    let rasgo = |file: &str, skel: &str| HomonymEntry {
+        trait_impl: true,
+        ..entry("from_str", file, 1, skel)
+    };
+    let grupos = analyze(&[rasgo("src/a.rs", CUERPO_A), rasgo("src/b.rs", CUERPO_B)]);
+    assert!(
+        grupos.is_empty(),
+        "impl Trait nunca agrupa por nombre, fue: {grupos:?}"
+    );
+    let mismo_dueno = |file: &str, skel: &str| HomonymEntry {
+        owner: "A".to_owned(),
+        trait_impl: true,
+        ..entry("from_str", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        mismo_dueno("src/a.rs", CUERPO_A),
+        mismo_dueno("src/b.rs", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "impl Trait ni con el mismo dueño, fue: {grupos:?}"
+    );
+}
+
+// (c) `#[cfg(unix)] fn f` y `#[cfg(windows)] fn f` distintas ⇒ no
+// divergentes: salen como `por plataforma`.
+#[test]
+fn variantes_cfg_unix_windows_salen_por_plataforma() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("f_cfg", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/a.rs", "unix", CUERPO_A),
+        cond("src/b.rs", "windows", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "plataformas excluyentes no divergen, fue: {grupos:?}"
+    );
+    assert_eq!(
+        grupos[0].platform,
+        Some("unix/windows".to_owned()),
+        "la condición viaja en platform, fue: {grupos:?}"
+    );
+}
+
+// (c) general: `target_os` con valores distintos también excluye.
+#[test]
+fn variantes_cfg_target_os_distinto_salen_por_plataforma() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("g_cfg", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/a.rs", "target_os = \"linux\"", CUERPO_A),
+        cond("src/b.rs", "target_os = \"windows\"", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert_eq!(
+        grupos[0].platform,
+        Some("os:linux/os:windows".to_owned()),
+        "fue: {grupos:?}"
+    );
+}
+
+// `not(windows)` frente a `windows`: excluyentes por polaridad.
+#[test]
+fn cfg_negado_frente_a_directo_sale_por_plataforma() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("h_cfg", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/a.rs", "not(windows)", CUERPO_A),
+        cond("src/b.rs", "windows", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert!(grupos[0].platform.is_some(), "fue: {grupos:?}");
+}
+
+// `any(unix, windows)` solapa con `windows`: no excluye ⇒ divergente.
+#[test]
+fn cfg_any_que_solapa_sigue_divergente() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("i_cfg", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/a.rs", "any(unix, windows)", CUERPO_A),
+        cond("src/b.rs", "windows", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "el solape no excluye, fue: {grupos:?}"
+    );
+    assert_eq!(grupos[0].platform, None);
+}
+
+// Una copia sin condición junto a una con `cfg(unix)`: la libre solapa
+// ⇒ sigue divergente.
+#[test]
+fn copia_sin_cfg_junto_a_cfg_sigue_divergente() {
+    let grupos = analyze(&[
+        entry("j_cfg", "src/a.rs", 1, CUERPO_A),
+        HomonymEntry {
+            cfgs: vec!["unix".to_owned()],
+            ..entry("j_cfg", "src/b.rs", 1, CUERPO_B)
+        },
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "la libre solapa, fue: {grupos:?}");
+    assert_eq!(grupos[0].platform, None);
+}
+
+// `feature = "x"` no es dimensión de plataforma: no excluye.
+#[test]
+fn cfg_feature_no_excluye_y_sigue_divergente() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("k_cfg", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/a.rs", "feature = \"a\"", CUERPO_A),
+        cond("src/b.rs", "feature = \"b\"", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "features conviven, fue: {grupos:?}");
+    assert_eq!(grupos[0].platform, None);
+}
+
+// (d) dos funciones libres con guardas distintas SIGUEN divergentes:
+// las guardas ordinarias no son condición de plataforma.
+#[test]
+fn libres_con_guardas_distintas_siguen_divergentes() {
+    let grupos = analyze(&[
+        entry(
+            "formateaTiempo",
+            "app/a.rs",
+            1,
+            "Call|If|Return|Assign",
+        ),
+        entry(
+            "formateaTiempo",
+            "app/b.rs",
+            1,
+            "Call|While|Return|Assign",
+        ),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "guardas distintas divergen, fue: {grupos:?}");
+    assert_eq!(grupos[0].platform, None, "sin condición no hay plataforma");
+}
+
+// Ramas de `sys.platform`: copias condicionadas con cuerpos
+// distintos ⇒ `por plataforma`, no divergentes.
+#[test]
+fn ramas_sys_platform_salen_por_plataforma() {
+    let rama = |file: &str, skel: &str| HomonymEntry {
+        calls: vec!["sys".to_owned()],
+        member_calls: vec!["platform".to_owned()],
+        ..entry("f_impl", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        rama("pkg/a.py", "Module([If, Return])"),
+        rama("pkg/b.py", "Module([While, Return])"),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert_eq!(
+        grupos[0].platform,
+        Some("sys.platform".to_owned()),
+        "fue: {grupos:?}"
+    );
+}
+
+// Sin la señal de plataforma el mismo par diverge.
+#[test]
+fn sin_senal_de_plataforma_el_par_diverge() {
+    let grupos = analyze(&[
+        entry("f_impl", "pkg/a.py", 1, "Module([If, Return])"),
+        entry("f_impl", "pkg/b.py", 1, "Module([While, Return])"),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "fue: {grupos:?}");
+    assert_eq!(grupos[0].platform, None);
+}
+
+// Esquemas mezclados (cfg contra sys.platform) no prueban exclusión.
+#[test]
+fn plataforma_mixta_rust_python_sigue_divergente() {
+    let grupos = analyze(&[
+        HomonymEntry {
+            cfgs: vec!["unix".to_owned()],
+            ..entry("m_mx", "src/a.rs", 1, CUERPO_A)
+        },
+        HomonymEntry {
+            calls: vec!["sys".to_owned()],
+            member_calls: vec!["platform".to_owned()],
+            ..entry("m_mx", "pkg/b.py", 1, "Module([While, Return])")
+        },
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(grupos[0].divergent, "fue: {grupos:?}");
+    assert_eq!(grupos[0].platform, None);
 }

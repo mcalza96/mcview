@@ -588,6 +588,25 @@ pub(crate) fn homonym_entries(
                 member_calls,
                 qualified_calls,
                 file_refs: file_refs.clone(),
+                // T-RUST-19AH: el tipo dueño decide qué pares se comparan
+                // (libres con libres; métodos con el mismo dueño) y el
+                // `impl Trait` nunca forma grupo por nombre.
+                owner: ff
+                    .method_owners
+                    .iter()
+                    .find(|m| m.line == sym.line && m.name == sym.name)
+                    .map(|m| m.owner.clone())
+                    .unwrap_or_default(),
+                trait_impl: ff
+                    .impl_methods
+                    .iter()
+                    .any(|m| m.line == sym.line && m.name == sym.name),
+                cfgs: ff
+                    .cfg_conds
+                    .iter()
+                    .filter(|c| c.line == sym.line && c.name == sym.name)
+                    .map(|c| c.cfg.clone())
+                    .collect(),
                 // T-RUST-19P rule 8: a bare call to a function defined
                 // in the same file reaches another project function
                 // even though it was never imported.

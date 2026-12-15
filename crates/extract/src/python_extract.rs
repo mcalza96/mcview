@@ -481,6 +481,9 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods: Vec::new(),
+        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
+        method_owners: Vec::new(),
+        cfg_conds: Vec::new(),
         // T-RUST-19H: solo la fila TypeScript registra esperas, Suspense
         // y directiva.
         waits: Vec::new(),

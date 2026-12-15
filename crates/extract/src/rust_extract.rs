@@ -64,7 +64,7 @@
 //! discarding was turning one bad binding into a file with no facts at
 //! all, absolute cross-crate calls included.
 
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -1534,6 +1534,75 @@ fn has_cfg_test(node: Node, src: &str) -> bool {
         .any(|a| is_cfg_test_attr(*a, src))
 }
 
+/// The raw inner text of a `cfg(…)` attribute (`unix` in
+/// `#[cfg(unix)]`, `target_os = "linux"` with quotes kept): the head
+/// must be `cfg`, so `#[cfg_attr(…)]` never matches. `None` for any
+/// other attribute. Data only (T-RUST-19AH): the platform rule lives
+/// in `views::homonyms`, never on names of repos or folders.
+fn cfg_inner_text(attr: Node, src: &str) -> Option<String> {
+    let mut inner = None;
+    for c in children_of(attr) {
+        if c.kind() == "attribute" {
+            inner = Some(c);
+            break;
+        }
+    }
+    let inner = inner?;
+    let mut head_ok = false;
+    let mut pred = None;
+    for c in children_of(inner) {
+        if !c.is_named() {
+            continue;
+        }
+        if c.kind() == "identifier" && text(c, src) == "cfg" {
+            head_ok = true;
+        } else if c.kind() == "token_tree" {
+            pred = Some(text(c, src).to_owned());
+        }
+    }
+    if !head_ok {
+        return None;
+    }
+    let pred = pred?;
+    let t = pred.trim();
+    let t = t.strip_prefix('(').unwrap_or(t);
+    let t = t.strip_suffix(')').unwrap_or(t);
+    let t = t.trim().to_owned();
+    if t.is_empty() {
+        return None;
+    }
+    Some(t)
+}
+
+/// The `cfg(…)` predicates conditioning `node` (T-RUST-19AH): its own
+/// preceding attributes plus the ones on every enclosing `impl`/`mod`
+/// (`#[cfg(unix)] mod imp { … }` conditions the functions inside).
+/// Sorted and deduplicated; empty when unconditional.
+fn fn_cfg_conds<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = preceding_attr_items(node)
+        .iter()
+        .filter_map(|a| cfg_inner_text(*a, src))
+        .collect();
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        if matches!(p.kind(), "impl_item" | "mod_item") {
+            out.extend(
+                preceding_attr_items(p)
+                    .iter()
+                    .filter_map(|a| cfg_inner_text(*a, src)),
+            );
+        }
+        cur = p;
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Blank strings and comments out of macro token text, length-preserving
 /// (every dropped char becomes a space, newlines stay): match offsets on
 /// the cleaned text are offsets in the original. Lifetimes (`'a`) have no
@@ -2649,6 +2718,41 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
+    // T-RUST-19AH: tipo dueño y condiciones `cfg` por función, en
+    // orden de walk. El dueño es el `type` del `impl` que la contiene
+    // (`Lexer` en `impl Lexer { … }`, también en `impl Trait for T`);
+    // las libres no dejan registro. Las condiciones cubren atributos
+    // propios y de `impl`/`mod` envolventes. Solo filas no vacías.
+    let mut method_owners: Vec<MethodOwner> = Vec::new();
+    let mut cfg_conds: Vec<CfgCond> = Vec::new();
+    for ((&n, sym), _test) in symbol_nodes
+        .iter()
+        .zip(symbols.iter())
+        .zip(symbol_test.iter())
+    {
+        if !is_function_node(n.kind()) {
+            continue;
+        }
+        if let Some(owner) = enclosing_impl_type(n, src, &parents) {
+            if !owner.is_empty() {
+                method_owners.push(MethodOwner {
+                    line: sym.line,
+                    name: sym.name.clone(),
+                    owner,
+                });
+            }
+        }
+        for cfg in fn_cfg_conds(n, src, &parents) {
+            cfg_conds.push(CfgCond {
+                line: sym.line,
+                name: sym.name.clone(),
+                cfg,
+            });
+        }
+    }
+    method_owners.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    cfg_conds.sort_by(|a, b| (a.line, &a.name, &a.cfg).cmp(&(b.line, &b.name, &b.cfg)));
+
     // Lexical scope: one entry per function symbol, even when the set is
     // empty (the ticket's fixture expects `nuevo → {}`), sorted by
     // `(line, name)` through the map.
@@ -3227,6 +3331,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods,
+        // T-RUST-19AH: dueño del `impl` y condiciones `cfg` por función.
+        method_owners,
+        cfg_conds,
         // T-RUST-19H: solo la fila TypeScript registra esperas, Suspense
         // y directiva.
         waits: Vec::new(),

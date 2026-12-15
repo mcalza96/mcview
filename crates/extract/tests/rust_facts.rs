@@ -4,7 +4,7 @@
 //! the `rust_workspace` example over the repo's own `crates/`.
 
 use mcview_extract::{extract_file, extract_rust, FileFacts, LocaleScope};
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -162,6 +162,21 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         reexports: Vec::new(),
         // T-RUST-19M: el fixture solo tiene `impl` inherente (sin trait).
         impl_methods: Vec::new(),
+        // T-RUST-19AH: `nuevo` e `incrementar` viven en `impl Contador`.
+        method_owners: vec![
+            MethodOwner {
+                line: 16,
+                name: "nuevo".to_owned(),
+                owner: "Contador".to_owned(),
+            },
+            MethodOwner {
+                line: 19,
+                name: "incrementar".to_owned(),
+                owner: "Contador".to_owned(),
+            },
+        ],
+        // T-RUST-19AH: el fixture no usa `cfg`.
+        cfg_conds: Vec::new(),
         // T-RUST-19H: fila Rust, sin esperas, Suspense ni directiva.
         waits: Vec::new(),
         suspense: Vec::new(),
@@ -195,6 +210,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         reexports: Vec::new(),
         // T-RUST-19M: sin `impl Trait` en el fixture.
         impl_methods: Vec::new(),
+        // T-RUST-19AH: `doble` es función libre; sin `cfg`.
+        method_owners: Vec::new(),
+        cfg_conds: Vec::new(),
         // T-RUST-19H: fila Rust, sin esperas, Suspense ni directiva.
         waits: Vec::new(),
         suspense: Vec::new(),

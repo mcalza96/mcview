@@ -1590,4 +1590,3 @@ fn init_rust_targets_con_path_propio_son_bins() {
     assert!(dirs.contains("tools/demo.rs"), "dirs: {dirs}");
     assert!(dirs.contains("benches/"), "el directorio sigue: {dirs}");
 }
-}

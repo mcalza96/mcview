@@ -517,6 +517,28 @@ pub(crate) fn homonym_entries(
                 .collect();
             member_calls.sort();
             member_calls.dedup();
+            // T-RUST-19P rule 8: the same evidence over the copy's
+            // WHOLE range, nested closures included (factories return
+            // an arrow and the shared call lives inside it) — no
+            // innermost-function filter here; rule 7 keeps `calls`.
+            let mut subtree_calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| !s.name.is_empty() && s.lexico)
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .map(|s| s.name.clone())
+                .collect();
+            subtree_calls.sort();
+            subtree_calls.dedup();
+            let mut subtree_member_calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| !s.name.is_empty() && !s.lexico)
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .map(|s| s.name.clone())
+                .collect();
+            subtree_member_calls.sort();
+            subtree_member_calls.dedup();
             out.push(HomonymEntry {
                 name: sym.name.clone(),
                 file: rel.clone(),
@@ -528,6 +550,30 @@ pub(crate) fn homonym_entries(
                 calls,
                 member_calls,
                 file_refs: file_refs.clone(),
+                // T-RUST-19P rule 8: a bare call to a function defined
+                // in the same file reaches another project function
+                // even though it was never imported.
+                file_defs: {
+                    let mut ds: Vec<String> = ff
+                        .symbols
+                        .iter()
+                        .filter(|s| s.kind == "function")
+                        .map(|s| s.name.clone())
+                        .collect();
+                    ds.sort();
+                    ds.dedup();
+                    ds
+                },
+                subtree_calls,
+                subtree_member_calls,
+                // T-RUST-19P rule 8: local name → raw specifier, to
+                // tell project calls (relative specs) apart from
+                // framework/platform glue (bare specs).
+                import_specs: ff
+                    .imports
+                    .iter()
+                    .map(|(local, b)| (local.clone(), b.spec.clone()))
+                    .collect(),
             });
         }
     }

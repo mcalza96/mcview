@@ -907,6 +907,18 @@ fn resolve(
         if reason.is_none() && cfg.language == "rust" && decs.iter().any(|d| d == "test") {
             reason = Some("root_module".to_string());
         }
+        // T-RUST-19S: el `main` de `build.rs` es raíz implícita — Cargo lo
+        // ejecuta aunque ningún `dirs` lo declare — pero SOLO `main`: una
+        // suelta sin uso en el mismo archivo sigue DEAD. Las rutas propias
+        // (`[package] build = "otro.rs"`) llegan por `[surfaces]` desde
+        // `--init`, que las declara calificadas (`otro.rs:main`).
+        if reason.is_none()
+            && cfg.language == "rust"
+            && name == "main"
+            && rel.rsplit('/').next() == Some("build.rs")
+        {
+            reason = Some("build_script".to_string());
+        }
         if let (Some(reason), Some(sid)) = (reason, index.get(name)) {
             let sid = sid.clone();
             g.roots.insert(sid.clone());

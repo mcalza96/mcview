@@ -147,8 +147,15 @@ table below](#what-each-number-does-not-claim).
 | What do I have to restart? | `--services` | — |
 | Is this well modularized? | `--k` · `--hierarchy` · `--islands` | — |
 | What actually runs? | `--runtime` | — |
+| Where did this dead finding come from — which commit orphaned it, which copy of a diverged homonym fell behind? | `--status DEAD_CANDIDATE --procedencia` · `--orient <target> --procedencia` | — |
 
 Everything accepts `--json`.
+
+`--procedencia` is history, not verdict: it names the commit that left a
+`DEAD_CANDIDATE` orphaned (or born unused) and, per diverged homonym group,
+the last commit per variant plus which copy fell behind. On a shallow clone
+— or with no git at all — the field says why it is missing: any git failure
+degrades to `no disponible`, never to a nonzero exit.
 
 **The two surfaces are not two products.** The MCP server is started as `mcview --mcp` — the
 same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.
@@ -158,7 +165,7 @@ So the question is never "CLI or MCP": it is which shape the answer has to take.
 |---|---|---|
 | who asks | an agent, mid-task | a person, or a hook, or a script |
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
-| the cost that matters | the warm query — ~0.03 s for `--orient` on this workspace, facts cached per file (measured, see below) | the cold build — ~0.45 s for `--orient` here, paid per invocation unless the cache is used |
+| the cost that matters | the warm query — ~0.1 s for `--orient` on this workspace, facts packed in one file (measured, see below) | the cold build — ~0.9 s for `--orient` here, paid per invocation unless the cache is used |
 
 `--walkthrough`, `--atlas --html`, `--workshop` and `--cross` are CLI-only because an SVG or
 an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`
@@ -209,10 +216,10 @@ work goes.
 persistent graph so a large repository does not pay the parse on every call — that is a core of
 its own and it will be written. It is not written yet because the measurement does not ask for
 it. Measured on this workspace with the release binary built from this tree
-(`mcview --orient crates/cli --no-twins`; census: 2,224 symbols in 208 files): **~0.45 s cold**
-(empty `.mcview` cache; two runs 0.45 s and 0.48 s) and **~0.03 s warm** (per-file facts
-cached on disk under `.mcview/cache/`, keyed by content hash + extractor version, so a changed
-file simply misses and re-extracts). The floor of a warm query is not re-parsing — it is the
+(`mcview --orient crates/cli --no-twins`; census: 2,224 symbols in 208 files): **~0.9 s cold**
+(empty `.mcview` cache; two runs 0.90 s and 1.03 s) and **~0.1 s warm** (two runs 0.10 s and
+0.12 s; per-file facts packed on disk into the single file `.mcview/cache/pack.frm`, keyed
+by content hash + extractor code hash, so a changed file simply misses and re-extracts). The floor of a warm query is not re-parsing — it is the
 work that is global by definition: resolving names against the whole project and refilling the
 dictionaries. That is also why the cache holds *per-file facts*, never the resolved graph: add
 a homonym in another file and the cached file's facts stay valid, yet its strong edge must
@@ -249,7 +256,7 @@ The deeper reason mcview cannot borrow the index: **its views need what an index
 store.** A `nodes` row holds name, line, docstring, signature, decorators — metadata *about* a
 symbol, never its body. Without the body there is no lexical scope (the fix that removed 502
 fabricated strong edges), no anonymised skeleton (no duplicate detection at all) and no branch
-marks (no proven forks). So the cold construction (~0.45 s for `--orient` on this workspace,
+marks (no proven forks). So the cold construction (~0.9 s for `--orient` on this workspace,
 measured above) is not a tax an index could refund: it is the price of holding the tree those
 three things come out of.
 
@@ -371,6 +378,16 @@ once, that inference landed on the OUTPUT formatter. The views say so when it ha
 you the candidate list so you can ask instead of guess.
 
 `mcview --init` proposes the candidates commented out. Naming and grouping them is yours.
+
+What `--init` also derives, and why the counts move when you re-derive: a
+Python library's public API — each package's `__init__.py` plus what it
+re-exports (`__all__` when defined, the imported names otherwise); Rust
+`build.rs` (seeded as `build_script`), `src/bin/` binaries and `examples/`;
+and Rust constants used in expressions, which count as use sites even when
+coarse parse recovery wraps the file. After upgrading the binary, regenerate
+the config (`mcview --init --json` previews without overwriting): `--status`
+warns on stderr when the config declares fewer convention roots than `--init`
+detects today.
 
 ---
 
@@ -708,6 +725,18 @@ three are the Rust selfchecks in `xtask/` (`check_dead_names`, `check_portabilit
 labels keep the historic `selfcheck/check_*.py` names so relay reads the same payload), and a
 rule that no generator lives in `crates/`. It exits nonzero if any of them does.
 
+To contribute, also run the regression corpus — real repositories pinned by
+commit, with hand-fixed truth:
+
+```bash
+cargo run -p xtask -- regresion --mcview-bin <bin>
+```
+
+It derives each repo's config with `mcview --init`, then checks homonym
+divergence, alive and dead symbols against `xtask/regresion.toml`, plus
+cold/warm/`NO_CACHE` determinism per repo. It exits 1 on any mismatch and is
+a measurement apart, not part of the gate — everything must come back green.
+
 Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
 since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
 produced, exercised by `cargo test` — every view, figures included, is parity-locked against
@@ -750,8 +779,8 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
   skeleton, the report says `0 blocks` — not "no duplication inside functions", but "not looked
   for there".
 - **No external validation** against bugs or maintainability.
-- **Cost:** measured on this workspace (2,224 symbols, release binary): `--orient` ~0.45 s cold
-  and ~0.03 s warm over the per-file cache; `--views` ~11 s warm. Cold cost grows with the
+- **Cost:** measured on this workspace (2,224 symbols, release binary): `--orient` ~0.9 s cold
+  and ~0.1 s warm over the single-file pack; `--views` ~11 s warm. Cold cost grows with the
   graph — extraction plus global resolution — which is why the warm path is the one an agent's
   edit-ask loop lives on.
 

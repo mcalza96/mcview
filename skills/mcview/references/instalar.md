@@ -2,7 +2,7 @@
 
 The tool is the Rust binary pair `mcview` / `mcview-extract`. Building them
 needs a Rust toolchain (`cargo`); running them needs no interpreter and no
-package-manager modules: the Python, TypeScript and Rust parsers are compiled
+package-manager modules: the Python, TypeScript, Rust and Go parsers are compiled
 into `mcview-extract`, including for TypeScript projects.
 
 ## The binaries

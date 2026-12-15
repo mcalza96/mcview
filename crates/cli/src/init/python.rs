@@ -762,6 +762,19 @@ fn init_imports(src: &str) -> Vec<InitImport> {
                 if names_s.starts_with('(') && names_s.ends_with(')') {
                     names_s = names_s[1..names_s.len() - 1].to_string();
                 }
+                // T-RUST-19AF: `from x import *` no liga un nombre local,
+                // pero sí reexporta (se resuelve contra el módulo citado en
+                // `declare_pkg_tree`); viaja como `"*"` para distinguirlo
+                // del import nombrado. (`from x import a, *` no es Python
+                // válido, así que la estrella nunca convive con nombres.)
+                if names_s.trim() == "*" {
+                    out.push(InitImport {
+                        spec,
+                        level,
+                        names: vec!["*".to_string()],
+                    });
+                    continue;
+                }
                 for item in split_top_commas(&names_s) {
                     let b = bound_name(&item);
                     if b.is_empty() || b == "*" {
@@ -852,6 +865,100 @@ fn resolve_import_file(
         return Some(normpath(&join_rel(&base, "__init__.py")));
     }
     None
+}
+
+/// `def f`, `async def f` o `class C` a columna 0 (nada indentado).
+/// Devuelve el nombre o `None` si la línea no abre una definición.
+fn nombre_def_clase(linea: &str) -> Option<String> {
+    let resto = linea
+        .strip_prefix("def ")
+        .or_else(|| linea.strip_prefix("class "))
+        .or_else(|| {
+            let r = linea.strip_prefix("async")?;
+            let r = r.strip_prefix(|c: char| c.is_whitespace())?;
+            r.strip_prefix("def ")
+        })?;
+    let nombre: String = resto
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let ok = matches!(nombre.chars().next(), Some(c) if c.is_ascii_alphabetic() || c == '_');
+    if ok {
+        Some(nombre)
+    } else {
+        None
+    }
+}
+
+/// Definidos a nivel de módulo (T-RUST-19AF): `class`/`def` a columna 0,
+/// con o sin decoradores encima. Solo la forma general del lenguaje: nada
+/// indentado (ni bajo `if`, ni métodos, ni anidados) cuenta — fail-closed.
+/// El escaneo salta strings triple-comilladas (con escapes y comillas
+/// simples de una línea) para no leer ejemplos dentro de docstrings.
+fn top_level_defined(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut triple: Option<char> = None;
+    for linea in src.split('\n') {
+        if triple.is_none() {
+            if let Some(nombre) = nombre_def_clase(linea) {
+                if is_public_name(&nombre) && !out.contains(&nombre) {
+                    out.push(nombre);
+                }
+            }
+        }
+        // Avanza el estado de strings para la próxima línea.
+        let cs: Vec<char> = linea.chars().collect();
+        let mut i = 0;
+        let mut simple: Option<char> = None;
+        while i < cs.len() {
+            let c = cs[i];
+            if triple.is_none() && simple.is_none() && c == '#' {
+                break; // comentario: nada más abre strings en esta línea
+            }
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if (c == '"' || c == '\'') && simple.is_none() {
+                if i + 2 < cs.len() && cs[i + 1] == c && cs[i + 2] == c {
+                    if triple == Some(c) {
+                        triple = None;
+                    } else if triple.is_none() {
+                        triple = Some(c);
+                    }
+                    i += 3;
+                    continue;
+                }
+                if triple.is_none() {
+                    if simple == Some(c) {
+                        simple = None;
+                    } else {
+                        simple = Some(c);
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Nombres que aporta el fuente de un módulo citado por estrella
+/// (T-RUST-19AF): su `__all__` si lo define; si no, sus públicos
+/// (definidos a nivel de módulo más importados, sin `_` inicial).
+fn star_names_from_src(src: &str) -> Vec<String> {
+    let (all, importados) = init_public_names(src);
+    if !all.is_empty() {
+        return all;
+    }
+    let mut nombres = importados;
+    for n in top_level_defined(src) {
+        if !nombres.contains(&n) {
+            nombres.push(n);
+        }
+    }
+    nombres.sort();
+    nombres
 }
 
 /// Un paquete publicado: dir relativo a la raíz, nombre para el `why`,
@@ -1548,16 +1655,45 @@ fn declare_pkg_tree(
     } else {
         (all, true)
     };
-    let shown = if public.len() <= 10 {
-        public.join(", ")
+    // T-RUST-19AF: estrellas del propio init (`from .x import *`): lo del
+    // módulo citado (`__all__` si lo define; si no, los públicos). Cada una
+    // guarda su archivo resuelto para la semilla `archivo:Nombre` de abajo.
+    // La semilla se guarda AUNQUE el nombre ya esté en `public` (el `__all__`
+    // propio del init declara la superficie pero no siembra dónde está
+    // definido; sin semilla el símbolo sigue DEAD — M-710). Solo se
+    // desduplica entre estrellas. `from . import *` (spec vacío) no resuelve
+    // y se calla, igual que el import irresoluble.
+    let mut estrellas: Vec<(String, String, String)> = Vec::new();
+    for imp in init_imports(&src) {
+        if imp.spec.is_empty() || !imp.names.iter().any(|n| n == "*") {
+            continue;
+        }
+        let Some(archivo) =
+            resolve_import_file(root, pkg_rel, top, known_tops, &imp.spec, imp.level)
+        else {
+            continue;
+        };
+        let nombres = star_names_from_src(&read(&root.join(&archivo)));
+        for n in nombres {
+            if !estrellas.iter().any(|(x, _, _)| x == &n) {
+                estrellas.push((n, archivo.clone(), imp.spec.clone()));
+            }
+        }
+    }
+    let mut mostrados = public.clone();
+    for (n, _, _) in &estrellas {
+        mostrados.push(n.clone());
+    }
+    let shown = if mostrados.len() <= 10 {
+        mostrados.join(", ")
     } else {
         format!(
             "{} … and {} more",
-            public[..10].join(", "),
-            public.len() - 10
+            mostrados[..10].join(", "),
+            mostrados.len() - 10
         )
     };
-    let why_init = if public.is_empty() {
+    let why_init = if mostrados.is_empty() {
         format!("public API of published package '{dotted}' ({origin}): no public re-exports found")
     } else {
         format!("public API of published package '{dotted}' ({origin}): re-exports {shown}")
@@ -1595,6 +1731,27 @@ fn declare_pkg_tree(
                 by_file,
             );
         }
+    }
+    // T-RUST-19AF: lo traído por estrella, declarado y sembrado igual que el
+    // import nombrado: superficie `__init__:Nombre` (no-op si el `__all__`
+    // propio ya la declaró) más semilla `archivo:Nombre` donde está definido
+    // (la que revive el símbolo — M-710). Sin estrellas el bloque es vacío
+    // y la salida no se mueve.
+    for (n, archivo, spec) in &estrellas {
+        add_lib_entrypoint(
+            &format!("{init_rel}:{n}"),
+            &format!("re-exported by {init_rel} (star import from '{spec}')"),
+            out,
+            seen,
+            by_file,
+        );
+        add_lib_entrypoint(
+            &format!("{archivo}:{n}"),
+            &format!("provides re-exported '{n}' to {init_rel} (star import from '{spec}')"),
+            out,
+            seen,
+            by_file,
+        );
     }
     let mut names: Vec<String> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(root.join(pkg_rel)) {
@@ -1967,5 +2124,216 @@ mod tests_19o {
         // `+=`, alias, `*` fuera, `_` fuera.
         let (all3, _) = init_public_names("__all__ = [\"A\"]\n__all__ += ['B', \"_c\"]\nfrom x import *\n");
         assert_eq!(all3, vec!["A".to_string(), "B".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod tests_19af {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mktree(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19af-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn wfile(dir: &Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn lib_entries(dir: &Path) -> Vec<String> {
+        let mut out = Findings::default();
+        let mut seen = BTreeSet::new();
+        let mut by_file: HashMap<String, Vec<usize>> = HashMap::new();
+        detect_lib_entries(dir, &mut out, &mut seen, &mut by_file);
+        out.entrypoints.into_iter().map(|(r, _)| r).collect()
+    }
+
+    #[test]
+    fn estrella_con_all_trae_lo_listado() {
+        // `from ._exc import *` trae el `__all__` del citado (relativo);
+        // superficie en el init más semilla donde está definido.
+        let dir = mktree("all");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        );
+        wfile(&dir, "demo/__init__.py", "from ._exc import *\n");
+        wfile(
+            &dir,
+            "demo/_exc.py",
+            "class FallaCritica:\n    pass\n\ndef _secreta():\n    return 1\n\n__all__ = [\"FallaCritica\", \"_secreta\"]\n",
+        );
+        let r = lib_entries(&dir);
+        assert!(
+            r.contains(&"demo/__init__.py:FallaCritica".to_string()),
+            "superficie de la estrella: {r:?}"
+        );
+        assert!(
+            r.contains(&"demo/_exc.py:FallaCritica".to_string()),
+            "semilla donde está definido: {r:?}"
+        );
+        assert!(
+            !r.iter().any(|x| x.contains("_secreta")),
+            "ni siquiera vía __all__ va lo con `_`: {r:?}"
+        );
+    }
+
+    #[test]
+    fn estrella_sin_all_trae_solo_publicos() {
+        // Sin `__all__`: definidos a nivel de módulo más importados, sin
+        // `_`; nada anidado ni de docstrings; la estrella a lo inexistente
+        // se calla (fail-open).
+        let dir = mktree("sinall");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        );
+        wfile(
+            &dir,
+            "demo/__init__.py",
+            "from demo._otro import *\nfrom demo._nada import *\n",
+        );
+        wfile(
+            &dir,
+            "demo/_otro.py",
+            "\"\"\"Doc con ejemplo:\n\ndef falso():\n    pass\n\"\"\"\nfrom demo.base import Ayuda as Ayuda\n\nclass ServicioPublico:\n    def metodo(self):\n        def anidado():\n            return 1\n        return anidado()\n\nasync def atiende():\n    return 2\n\ndef _ayuda():\n    return 3\n\n@deco\ndef con_deco():\n    return 4\n\nif True:\n    def condicional():\n        return 5\n",
+        );
+        wfile(&dir, "demo/base.py", "class Ayuda:\n    pass\n");
+        let r = lib_entries(&dir);
+        for n in ["ServicioPublico", "atiende", "con_deco", "Ayuda"] {
+            assert!(
+                r.contains(&format!("demo/__init__.py:{n}")),
+                "superficie {n}: {r:?}"
+            );
+            assert!(
+                r.contains(&format!("demo/_otro.py:{n}")),
+                "semilla {n}: {r:?}"
+            );
+        }
+        for n in ["_ayuda", "falso", "anidado", "condicional", "metodo"] {
+            assert!(
+                !r.iter().any(|x| x.ends_with(&format!(":{n}"))),
+                "{n} fuera: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn definidos_nivel_modulo_formas() {
+        // Formas generales del lenguaje: `async def`, decoradores,
+        // herencia; fuera: indentados, comentarios y strings.
+        let src = "import os\n\n@deco(arg=1)\nclass C(Base):\n    pass\n\nasync def f():\n    pass\n\n# def fantasma():\n    pass\n\nx = \"\"\"def fantasma2():\"\"\"\n";
+        assert_eq!(
+            top_level_defined(src),
+            vec!["C".to_string(), "f".to_string()]
+        );
+        assert!(top_level_defined("").is_empty());
+    }
+
+    #[test]
+    fn estrella_doble_all_con_base_externa() {
+        // M-710 candado 1: el init declara su propio `__all__` con X y el
+        // citado también; X hereda de una base externa. La semilla debe
+        // existir aunque la superficie ya la cubra el `__all__` propio.
+        let dir = mktree("dobleall");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        );
+        wfile(
+            &dir,
+            "demo/__init__.py",
+            "from ._m import *\n__all__ = [\"X\"]\n",
+        );
+        wfile(
+            &dir,
+            "demo/_m.py",
+            "from demo.base import Base\n__all__ = [\"X\"]\nclass X(Base):\n    pass\n",
+        );
+        wfile(&dir, "demo/base.py", "class Base:\n    pass\n");
+        let r = lib_entries(&dir);
+        assert!(
+            r.contains(&"demo/__init__.py:X".to_string()),
+            "superficie: {r:?}"
+        );
+        assert!(
+            r.contains(&"demo/_m.py:X".to_string()),
+            "semilla aunque el __all__ propio ya cubre: {r:?}"
+        );
+    }
+
+    #[test]
+    fn estrella_doble_all_herencia_mismo_modulo() {
+        // M-710 candado 2: X subclase de otra clase del mismo `_m`.
+        let dir = mktree("herencia");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        );
+        wfile(
+            &dir,
+            "demo/__init__.py",
+            "from ._m import *\n__all__ = [\"X\"]\n",
+        );
+        wfile(
+            &dir,
+            "demo/_m.py",
+            "__all__ = [\"X\"]\nclass Base:\n    pass\nclass X(Base):\n    pass\n",
+        );
+        let r = lib_entries(&dir);
+        assert!(
+            r.contains(&"demo/__init__.py:X".to_string()),
+            "superficie: {r:?}"
+        );
+        assert!(
+            r.contains(&"demo/_m.py:X".to_string()),
+            "semilla con herencia en el mismo módulo: {r:?}"
+        );
+    }
+
+    #[test]
+    fn estrella_varias_lineas_cada_una_reexporta() {
+        // M-710 candado 3: varias estrellas seguidas, cada una lo suyo.
+        let dir = mktree("multiestrella");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        );
+        wfile(
+            &dir,
+            "demo/__init__.py",
+            "from ._a import *\nfrom ._b import *\n",
+        );
+        wfile(
+            &dir,
+            "demo/_a.py",
+            "__all__ = [\"A\"]\nclass A:\n    pass\n",
+        );
+        wfile(
+            &dir,
+            "demo/_b.py",
+            "__all__ = [\"B\"]\nclass B:\n    pass\n",
+        );
+        let r = lib_entries(&dir);
+        for (f, n) in [("demo/_a.py", "A"), ("demo/_b.py", "B")] {
+            assert!(
+                r.contains(&format!("demo/__init__.py:{n}")),
+                "superficie {n}: {r:?}"
+            );
+            assert!(
+                r.contains(&format!("{f}:{n}")),
+                "semilla {n} en {f}: {r:?}"
+            );
+        }
     }
 }

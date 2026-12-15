@@ -24,6 +24,92 @@ use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_pack
 use self::rust::{detect_rs, rust_root_counts};
 use self::render::{render, findings_json};
 
+// ------------------------------- T-RUST-19AL retorno (h/i, M-758)
+
+/// El manifiesto de la RAÍZ manda sobre el conteo: `Cargo.toml` ⇒ rust,
+/// `go.mod` ⇒ go, `pyproject.toml`/`setup.py` ⇒ python, `package.json` ⇒
+/// typescript. El conteo solo desempata entre varios reclamantes del mismo
+/// nivel o ninguno (entonces decide la lógica de siempre).
+///
+/// Un manifiesto reclama el árbol solo con presencia real del lenguaje
+/// (más de un archivo suelto): un `Cargo.toml` huérfano con un `.rs`
+/// suelto no vuelve rust el árbol (candado
+/// `stray_cargo_without_rs_majority_stays_python`).
+///
+/// Con un reclamante gana ese; con varios, un compilado (`Cargo.toml`,
+/// `go.mod`) declara el proyecto principal y el resto puede ser tooling
+/// (h/i: `go.mod` + `package.json` de herramientas ⇒ go aunque haya más
+/// `.ts`); entre varios del mismo nivel no hay reclamo y decide el conteo.
+fn reclamo_por_manifiesto(root: &Path, py: usize, ts: usize, rs: usize, go: usize) -> Option<String> {
+    let mut c: Vec<&str> = Vec::new();
+    if root.join("Cargo.toml").is_file() && rs > 1 {
+        c.push("rust");
+    }
+    if root.join("go.mod").is_file() && go > 1 {
+        c.push("go");
+    }
+    if (root.join("pyproject.toml").is_file() || root.join("setup.py").is_file()) && py > 1 {
+        c.push("python");
+    }
+    if root.join("package.json").is_file() && ts > 1 {
+        c.push("typescript");
+    }
+    if c.len() == 1 {
+        return Some(c[0].to_string());
+    }
+    if c.len() > 1 {
+        let comp: Vec<&str> = c
+            .iter()
+            .copied()
+            .filter(|l| *l == "rust" || *l == "go")
+            .collect();
+        if comp.len() == 1 {
+            return Some(comp[0].to_string());
+        }
+    }
+    None
+}
+
+/// Si el manifiesto eligió el lenguaje y queda una carpeta de otro
+/// lenguaje, el resumen la nombra para que no quede invisible («web/:
+/// 1406 .ts sin medir; corre --init dentro»). Vale para cualquier
+/// lenguaje, sin nombres propios: agrupa por directorio de primer nivel
+/// y nombra hasta tres con dos o más archivos.
+fn notas_sin_medir(
+    elegido: &str,
+    py: &[String],
+    ts: &[String],
+    rs: &[String],
+    go: &[String],
+) -> Vec<String> {
+    let otros: Vec<(&[String], &str)> = match elegido {
+        "rust" => vec![(py, ".py"), (ts, ".ts"), (go, ".go")],
+        "go" => vec![(py, ".py"), (ts, ".ts"), (rs, ".rs")],
+        "python" => vec![(ts, ".ts"), (rs, ".rs"), (go, ".go")],
+        _ => vec![(py, ".py"), (rs, ".rs"), (go, ".go")],
+    };
+    let mut notas = Vec::new();
+    for (archivos, ext) in otros {
+        if archivos.is_empty() {
+            continue;
+        }
+        let mut por_dir: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for f in archivos {
+            if let Some((top, _)) = f.split_once('/') {
+                *por_dir.entry(top.to_string()).or_default() += 1;
+            }
+        }
+        let mut dirs: Vec<(String, usize)> =
+            por_dir.into_iter().filter(|(_, n)| *n >= 2).collect();
+        dirs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (d, n) in dirs.into_iter().take(3) {
+            notas.push(format!("{d}/: {n} {ext} sin medir; corre --init dentro"));
+        }
+    }
+    notas
+}
+
 // ------------------------------------------------------------------ detect
 
 pub fn detect(root: &Path) -> Findings {
@@ -68,6 +154,19 @@ pub fn detect(root: &Path) -> Findings {
         src_root: ".".to_string(),
         ..Findings::default()
     };
+    // T-RUST-19AL retorno (h/i, M-758): el manifiesto de la RAÍZ manda
+    // sobre el conteo (ver `reclamo_por_manifiesto`); el conteo solo
+    // desempata entre varios reclamantes del mismo nivel o ninguno.
+    let reclamo = reclamo_por_manifiesto(root, py.len(), ts.len(), rs.len(), go.len());
+    if let Some(leng) = reclamo.as_deref() {
+        out.language = leng.to_string();
+        out.notes
+            .extend(notas_sin_medir(leng, &py, &ts, &rs, &go));
+    }
+    // Un manifiesto compilado que reclama deja fuera el estrechamiento al
+    // paquete anidado: la raíz del proyecto es donde está el `Cargo.toml`
+    // o el `go.mod`, no un `package.json` anidado con framework.
+    let frena_extra = matches!(reclamo.as_deref(), Some("rust") | Some("go"));
     // T-RUST-19AB: el proyecto anidado único con framework es su propio
     // paquete (solo con TypeScript dominante y sin dominio Rust: la regla es
     // por manifiesto con dependencia de framework, y estrechar la raíz solo
@@ -83,7 +182,7 @@ pub fn detect(root: &Path) -> Findings {
     // (incluido Rust: un dominio doble no decide solo).
     let domina_go =
         has_go_mod && !go.is_empty() && go.len() > py.len() && go.len() > ts.len() && go.len() > rs.len();
-    out.js_extra_pkg = if domina_ts && !domina_rs && !domina_go {
+    out.js_extra_pkg = if domina_ts && !domina_rs && !domina_go && !frena_extra {
         js_nested_framework_package(root, &walked, &todas)
     } else {
         None
@@ -187,17 +286,20 @@ pub fn detect(root: &Path) -> Findings {
         out.test_files.sort();
     }
 
-    // Un workspace Rust se declara solo: `Cargo.toml` en el árbol + más `.rs`
-    // que `.py` y que `.ts` (lógica 04I).
-    if has_cargo && !rs.is_empty() && rs.len() > py.len() && rs.len() > ts.len() {
-        out.language = "rust".to_string();
-    }
+    // Sin reclamo del manifiesto decide el conteo de siempre: un workspace
+    // Rust se declara solo con `Cargo.toml` en el árbol + más `.rs` que
+    // `.py` y que `.ts` (lógica 04I); igual para Go con `go.mod`.
+    if reclamo.is_none() {
+        if has_cargo && !rs.is_empty() && rs.len() > py.len() && rs.len() > ts.len() {
+            out.language = "rust".to_string();
+        }
 
-    // T-RUST-19AL: un módulo Go se declara solo: `go.mod` en la raíz +
-    // más `.go` que de cualquier otro lenguaje. En un repo con `go.mod`
-    // y frontend TS informa los dos lenguajes y elige Go.
-    if has_go_mod && !go.is_empty() && go.len() > py.len() && go.len() > ts.len() && go.len() > rs.len() {
-        out.language = "go".to_string();
+        // T-RUST-19AL: un módulo Go se declara solo: `go.mod` en la raíz +
+        // más `.go` que de cualquier otro lenguaje. En un repo con `go.mod`
+        // y frontend TS informa los dos lenguajes y elige Go.
+        if has_go_mod && !go.is_empty() && go.len() > py.len() && go.len() > ts.len() && go.len() > rs.len() {
+            out.language = "go".to_string();
+        }
     }
 
     // Código generado (T-RUST-18K): se informa, no se excluye. El índice
@@ -420,12 +522,20 @@ pub fn run(json: bool, force: bool) -> i32 {
             "  declared roots: {} product · {} test",
             rc.product, rc.test
         );
+        // T-RUST-19AL retorno (h): si el manifiesto eligió y quedó una
+        // carpeta de otro lenguaje, el resumen la nombra.
+        for n in findings.notes.iter().filter(|n| n.contains("sin medir")) {
+            println!("  {n}");
+        }
     } else if findings.language == "go" {
         // T-RUST-19AL: el resumen informa los dos lenguajes (cuenta TS)
         // y la ruta del módulo como raíz de la decisión.
         println!("  go · {} .go files · {} .ts/.tsx", findings.n_go, findings.n_ts);
         if !findings.go_module.is_empty() {
             println!("  module {}", findings.go_module);
+        }
+        for n in findings.notes.iter().filter(|n| n.contains("sin medir")) {
+            println!("  {n}");
         }
     } else {
         let n_dec = findings.decorators.len();

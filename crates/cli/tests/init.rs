@@ -1991,3 +1991,181 @@ fn next_nested_package_is_project_root() {
         assert!(!out.contains(f), "{f} vivo: {out}");
     }
 }
+
+#[test]
+fn python_lib_star_reexport_all_keeps_listed_class_alive() {
+    // T-RUST-19AF candado 1: `from ._exc import *` en el `__init__.py`
+    // público reexporta el `__all__` de `_exc`: la clase listada vive;
+    // lo público no listado no lo trae la estrella y sigue DEAD.
+    let dir = fixture("pylib19af");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "demo/__init__.py", "from ._exc import *\n");
+    write(
+        &dir,
+        "demo/_exc.py",
+        "class FallaCritica:\n    pass\n\nclass AyudaInterna:\n    pass\n\n__all__ = [\"FallaCritica\"]\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("demo/__init__.py:FallaCritica"),
+        "la estrella con __all__ va a surfaces: {text}"
+    );
+    assert!(
+        !text.contains("AyudaInterna"),
+        "lo no listado no se declara: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        !out.contains("FallaCritica"),
+        "la API reexportada vive: {out}"
+    );
+    assert!(
+        out.contains("AyudaInterna"),
+        "lo no listado sigue DEAD: {out}"
+    );
+}
+
+#[test]
+fn python_lib_star_reexport_sin_all_solo_publicos_viven() {
+    // T-RUST-19AF candado 2: sin `__all__`, la estrella reexporta los
+    // públicos sin `_` (viven); el nombre con `_` no se reexporta (DEAD).
+    let dir = fixture("pylib19af2");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "demo/__init__.py", "from demo._otro import *\n");
+    write(
+        &dir,
+        "demo/_otro.py",
+        "class ServicioPublico:\n    pass\n\ndef _ayuda():\n    return 1\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("demo/__init__.py:ServicioPublico"),
+        "el público sin __all__ va a surfaces: {text}"
+    );
+    assert!(!text.contains("_ayuda"), "el `_` no se declara: {text}");
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        !out.contains("ServicioPublico"),
+        "el público reexportado vive: {out}"
+    );
+    assert!(out.contains("_ayuda"), "el `_` sigue DEAD: {out}");
+}
+
+#[test]
+fn python_lib_star_doble_all_con_base_vive() {
+    // M-710: init con 7 estrellas + `__all__` propio con el nombre; el citado
+    // también declara `__all__` y define `class CloseError(NetworkError)`.
+    // La semilla debe existir aunque el `__all__` propio ya cubra la
+    // superficie; si no, CloseError sigue DEAD (devolución M-710).
+    // Cubre además que el `__init__` plano (sin `src/`) es raíz 19O.
+    let dir = fixture("pylib19af710");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        &dir,
+        "demo/__init__.py",
+        "from ._exceptions import *\nfrom ._a import *\nfrom ._b import *\nfrom ._c import *\nfrom ._d import *\nfrom ._e import *\nfrom ._f import *\n__all__ = [\"CloseError\"]\n",
+    );
+    write(
+        &dir,
+        "demo/_exceptions.py",
+        "__all__ = [\"CloseError\"]\nclass NetworkError(Exception):\n    pass\nclass CloseError(NetworkError):\n    pass\n",
+    );
+    for m in ["a", "b", "c", "d", "e", "f"] {
+        write(
+            &dir,
+            &format!("demo/_{m}.py"),
+            &format!("__all__ = [\"Dummy{m}\"]\nclass Dummy{m}:\n    pass\n"),
+        );
+    }
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("demo/__init__.py:CloseError"),
+        "superficie del doble __all__: {text}"
+    );
+    assert!(
+        text.contains("demo/_exceptions.py:CloseError"),
+        "semilla donde está definida: {text}"
+    );
+    assert!(
+        line_starting(&text, "dirs = ").contains("demo/__init__.py"),
+        "el init plano es raíz 19O: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        !out.contains("CloseError"),
+        "CloseError vive con doble __all__ y base: {out}"
+    );
+}
+
+#[test]
+fn python_lib_star_multiples_estrellas_viven() {
+    // M-710 candado 3: varias estrellas seguidas, cada una reexporta lo suyo;
+    // la herencia en el mismo módulo no pierde el nombre.
+    let dir = fixture("pylib19afmulti");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        &dir,
+        "demo/__init__.py",
+        "from ._a import *\nfrom ._b import *\n",
+    );
+    write(
+        &dir,
+        "demo/_a.py",
+        "__all__ = [\"A\"]\nclass A:\n    pass\n",
+    );
+    write(
+        &dir,
+        "demo/_b.py",
+        "__all__ = [\"B\"]\nclass Base:\n    pass\nclass B(Base):\n    pass\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    for (f, n) in [("demo/_a.py", "A"), ("demo/_b.py", "B")] {
+        assert!(
+            text.contains(&format!("demo/__init__.py:{n}")),
+            "superficie {n}: {text}"
+        );
+        assert!(
+            text.contains(&format!("{f}:{n}")),
+            "semilla {n} en {f}: {text}"
+        );
+    }
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(!out.contains("class    A "), "A vive: {out}");
+    assert!(!out.contains("class    B "), "B vive: {out}");
+}

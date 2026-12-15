@@ -1003,18 +1003,39 @@ fn reach_of<'a>(node: Node<'a>) -> Node<'a> {
     node
 }
 
-/// `ts.py:_names_of_pattern`.
+/// `ts.py:_names_of_pattern`, sin los valores por defecto: un
+/// identificador en la parte derecha de un valor por defecto (`{ g = h }`,
+/// `[p = q]`, `(x = y)`, `mk({ a })`) es un USO, no un nombre ligado.
+/// El árbol lo marca con `assignment_pattern` / `object_assignment_pattern`
+/// (`left` ligado, `right` valor): aquí solo se desciende al `left` y la
+/// `right` nunca aporta ligados. T-RUST-19AP: antes la `right` entraba al
+/// `walk` y `h`/`mk` salían como locales, así que el recorte por alcance
+/// del grafo tragaba la arista y el símbolo moría en falso.
 fn names_of_pattern(node: Node, src: &str) -> BTreeSet<String> {
-    walk(node)
-        .into_iter()
-        .filter(|x| {
-            matches!(
-                x.kind(),
-                "identifier" | "shorthand_property_identifier_pattern"
-            )
-        })
-        .map(|x| text(x, src).to_owned())
-        .collect()
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    nombres_patron(node, src, &mut out);
+    out
+}
+
+/// Recolector de `names_of_pattern`: como el `walk` plano pero podando la
+/// `right` de los patrones de asignación.
+fn nombres_patron(node: Node, src: &str, out: &mut BTreeSet<String>) {
+    match node.kind() {
+        "assignment_pattern" | "object_assignment_pattern" => {
+            if let Some(izq) = node.child_by_field_name("left") {
+                nombres_patron(izq, src, out);
+            }
+            return;
+        }
+        "identifier" | "shorthand_property_identifier_pattern" => {
+            out.insert(text(node, src).to_owned());
+            return;
+        }
+        _ => {}
+    }
+    for h in children_of(node) {
+        nombres_patron(h, src, out);
+    }
 }
 
 /// `ts.py:_ts_bound`.

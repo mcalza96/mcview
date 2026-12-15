@@ -28,6 +28,7 @@ pub mod graph;
 pub mod heatmap;
 pub mod homonyms;
 pub mod journey;
+pub mod latency;
 pub mod locks;
 pub mod orient;
 pub mod page;
@@ -94,6 +95,15 @@ pub use homonyms::{
 pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,
     ALTO_CARRIL, ANCHO_PASO, MARGEN_IZQ, MARGEN_SUP, RADIO,
+};
+pub use latency::{
+    analyze as latency_analyze, callee_head as latency_callee_head,
+    matcher_covers as latency_matcher_covers, matcher_covers_opt as latency_matcher_covers_opt,
+    patron_match as latency_patron_match,
+    report as latency_report, AwaitRef as LatencyAwait, BlockingWait as LatencyBlocking,
+    ChainLink as LatencyLink, ClientWait as LatencyClient, HitRef as LatencyHitRef, LatencyReport, LatencySink,
+    LinkKind as LatencyLinkKind, RepeatedSeam as LatencyRepeated, SerialPair as LatencySerial,
+    SeamHit as LatencyHit, CAVEAT as LATENCY_CAVEAT,
 };
 pub use locks::{propose, read_rows, resolve_target, verify as locks_verify, KINDS as LOCK_KINDS};
 pub use orient::{

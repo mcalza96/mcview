@@ -48,6 +48,7 @@ mod cmd_exists;
 mod cmd_hierarchy;
 mod cmd_islands;
 mod cmd_k;
+mod cmd_latency;
 mod cmd_locks;
 mod cmd_map;
 mod cmd_modules;
@@ -112,6 +113,8 @@ struct Args {
     pub(crate) walkthrough: Option<String>,
     pub(crate) png: Option<String>,
     pub(crate) route: Option<String>,
+    // T-RUST-19J: `--latency RUTA` — vista de latencia de navegación.
+    pub(crate) latency: Option<String>,
     pub(crate) workshop: bool,
     pub(crate) origin: Option<String>,
     pub(crate) atlas: bool,
@@ -137,7 +140,7 @@ struct Args {
     pub(crate) check_git: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -250,6 +253,7 @@ fn parse_args() -> Args {
             "--walkthrough" => a.walkthrough = Some(next_value("--walkthrough")),
             "--png" => a.png = Some(next_value("--png")),
             "--route" => a.route = Some(next_value("--route")),
+            "--latency" => a.latency = Some(next_value("--latency")),
             "--workshop" => a.workshop = true,
             "--from" => a.origin = Some(next_value("--from")),
             "--atlas" => a.atlas = true,
@@ -426,6 +430,7 @@ fn main() {
             && !args.blueprint
             && !args.seams
             && args.sequence.is_none()
+            && args.latency.is_none()
             && !args.map
         {
             Some(index.duplicates().clone())
@@ -548,6 +553,12 @@ fn main() {
 
     if ctx.args.route.is_some() {
         cmd_route::run(&mut ctx);
+        return;
+    }
+
+    // T-RUST-19J: `--latency RUTA` — cadena de navegación y sus costuras.
+    if ctx.args.latency.is_some() {
+        cmd_latency::run(&mut ctx);
         return;
     }
 

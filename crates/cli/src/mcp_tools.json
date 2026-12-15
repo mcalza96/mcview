@@ -341,5 +341,34 @@
       },
       "required": []
     }
+  },
+  {
+    "name": "mcview_latency",
+    "description": "Which awaits block a Next.js navigation and where: the chain Next runs (proxy/middleware, layouts, page or route) and, from each link over UNAMBIGUOUS edges, the `[latency]` seams in three sections — serial awaits that could be parallelized, seams reached more than once, and awaits before the first boundary (no loading.tsx, no Suspense). Structure, not execution: no timings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "A Next route (/portal/planta/[id]) or a page.tsx/route.ts file."
+        },
+        "depth": {
+          "type": "number",
+          "default": 4,
+          "description": "How deep to descend over unambiguous edges from each chain link."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
   }
 ]

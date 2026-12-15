@@ -193,12 +193,15 @@ fn ligan_field(kind: &str) -> Option<&'static str> {
 }
 
 /// `ts.py:_WRAP_FUNCTION`: calls that wrap a function and return a function.
+/// T-RUST-19J retorno 2: entra `unstable_cache` (el `cache` de datos de
+/// Next; el `cfg = buildConfig(…)` de paridad sigue fuera a propósito).
 const WRAP_FUNCTION: &[&str] = &[
     "memo",
     "forwardRef",
     "lazy",
     "dynamic",
     "cache",
+    "unstable_cache",
     "useCallback",
     "styled",
     "observer",
@@ -912,14 +915,32 @@ fn ts_shape(node: Node, depth: u8) -> String {
 /// The body holding a function symbol's statements: the `body` field
 /// itself, or — for `const f = () => …` — the arrow's body behind `value`
 /// (`ts.py:skeleton`'s `_VARIABLE_DECL` hop, the same one `_reach_of`
-/// takes for the scope).
+/// takes for the scope). T-RUST-19J retorno 2: para
+/// `const f = envoltorio(async () => …)` (React `cache`, `unstable_cache`
+/// u otro envoltorio de `_WRAP_FUNCTION`) el cuerpo que cuenta es el de
+/// la función pasada como primer argumento: el `call_expression` no trae
+/// `body` y sin este salto la vista no entra a la función.
 fn ts_body(node: Node) -> Option<Node> {
     if let Some(body) = node.child_by_field_name("body") {
         return Some(body);
     }
     if node.kind() == "variable_declarator" {
         if let Some(value) = node.child_by_field_name("value") {
-            return value.child_by_field_name("body");
+            if let Some(body) = value.child_by_field_name("body") {
+                return Some(body);
+            }
+            if value.kind() == "call_expression" {
+                if let Some(args) = value.child_by_field_name("arguments") {
+                    if let Some(primero) = args.named_child(0) {
+                        if matches!(
+                            primero.kind(),
+                            "arrow_function" | "function_expression" | "function"
+                        ) {
+                            return primero.child_by_field_name("body");
+                        }
+                    }
+                }
+            }
         }
     }
     None
@@ -1018,6 +1039,64 @@ fn hijas_paralelo(llamada: Node, src: &str) -> Vec<String> {
         })
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// T-RUST-19J: literales de cadena bajo el operando del `await` (los
+/// argumentos con los que la costura se alcanza), en orden de aparición
+/// y sin duplicados. Solo `string` planas (`"x"`, `'x'`); plantillas
+/// aportan su prefijo estático (el texto antes del primer `${}`, como
+/// `/api/a?f=` en `` `/api/a?f=${f}` ``) para que dos URLs distintas no se
+/// junten en la misma costura (retorno 1, punto D). Números e
+/// identificadores no cuentan. Las rutas de `import` tampoco
+/// (`await import("./x")` nombra un archivo, no una costura).
+fn literales_de(operando: Node, src: &str) -> Vec<String> {
+    let mut vistos = BTreeSet::new();
+    let mut out = Vec::new();
+    for n in walk(operando) {
+        // La plantilla se lee una vez (su prefijo); sus fragmentos no
+        // cuentan por separado y la fuente de `import()` tampoco.
+        if n.kind() == "template_string" {
+            if es_ruta_import(n) {
+                continue;
+            }
+            if let Some(pref) = prefijo_plantilla(n, src) {
+                if !pref.is_empty() && vistos.insert(pref.clone()) {
+                    out.push(pref);
+                }
+            }
+            continue;
+        }
+        if n.kind() == "string_fragment" {
+            continue;
+        }
+        if n.kind() != "string" || es_ruta_import(n) {
+            continue;
+        }
+        if let Some(v) = string_value(n, src) {
+            if !v.is_empty() && vistos.insert(v.clone()) {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+/// Prefijo estático de una plantilla: el texto antes del primer `${}`
+/// (el primer `string_fragment` hijo). `None` si empieza interpolando.
+fn prefijo_plantilla(nodo: Node, src: &str) -> Option<String> {
+    let mut paseo = nodo.walk();
+    for h in nodo.named_children(&mut paseo) {
+        if h.kind() == "string_fragment" {
+            let t: String = src[h.byte_range()].to_owned();
+            return Some(t);
+        }
+        // Solo el primer fragmento cuenta: lo que sigue al primer
+        // `${…}` ya no distingue la URL.
+        if h.kind() == "template_substitution" {
+            return None;
+        }
+    }
+    None
 }
 
 /// T-RUST-19H: `true` cuando el identificador está en posición de ligado
@@ -1159,6 +1238,9 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                 ),
             };
             let (condicional, en_bucle) = marcas_control(a, cuerpo);
+            // T-RUST-19J: literales del operando completo (incluye la
+            // cadena intermedia `supabase.from("t").select(…)`).
+            let literales = operando.map(|o| literales_de(o, src)).unwrap_or_default();
             AwaitStep {
                 line: linea,
                 callee,
@@ -1168,6 +1250,7 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                 conditional: condicional,
                 in_loop: en_bucle,
                 parallel: hijas,
+                literals: literales,
             }
         })
         .collect();

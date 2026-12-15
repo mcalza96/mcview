@@ -81,16 +81,18 @@ packages = [
     "mcview.selfcheck",
 ]
 
-# The skills and the diagram renderer are DATA, not modules: `skills/mcview-repo/` is not a
-# valid package name and `vendor/mermaid.min.js.gz` is a blob. They travel anyway — leaving
-# them out would ship the engine without the manual, which is the half that keeps somebody
-# from reading a ranking as a conclusion.
+# The skill and the diagram renderer are DATA, not modules: `skills/mcview/`
+# is not a valid package name and `vendor/mermaid.min.js.gz` is a blob. They
+# travel anyway — leaving them out would ship the engine without the manual,
+# which is the half that keeps somebody from reading a ranking as a
+# conclusion. There are no `scripts/` or `evals/` left under `skills/` (the
+# five old skills carrying them were retired in T-RUST-19AJ), so package-data
+# names only what exists: SKILL.md plus references.
 [tool.setuptools.package-data]
 mcview = [
     "vendor/*",
     "docs/*",
     "skills/*/SKILL.md",
-    "skills/*/scripts/*",
-    "skills/*/evals/*",
+    "skills/*/references/*",
     "LICENSE",
 ]

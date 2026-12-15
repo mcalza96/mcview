@@ -1,80 +1,87 @@
 ---
 name: mcview
 description: >-
-  Para medir un repositorio y orientarte antes de tocarlo con el binario
-  `mcview` (paquete `mcview-cli`) y su servidor MCP (`mcview --mcp`): dónde
-  va el sistema, qué está vivo, frío o duplicado, qué pasa en qué orden y si
-  algo ya existe. Úsalo al partir en un área que no tienes fresca, antes de
-  escribir código nuevo, al preguntar qué está muerto o duplicado, o qué tocó
-  un cambio. Mide; no decide por ti y no autoriza borrados.
+  Measure a repository and orient yourself before touching it, with the
+  `mcview` binary (package `mcview-cli`) and its MCP server (`mcview --mcp`):
+  where the system goes, what is alive, cold or duplicated, what happens in
+  what order, and whether something already exists. Reach for it when starting
+  in an area you do not have fresh, before writing new code, when asking what
+  is dead or duplicated, or what a change touched. It measures; it does not
+  decide for you and it never authorises deletions.
 ---
 
-# mcview: el binario y el MCP actuales
+# mcview: the binary and the MCP as they are today
 
-Trabajas contra el binario `mcview` del paquete `mcview-cli` (Rust), o contra
-su servidor MCP por stdio con `mcview --mcp`. La configuración se descubre
-caminando hacia arriba desde donde corres; `--config` fija el archivo y
-`--project` elige el proyecto. Todo comando, flag y herramienta que nombro
-aquí existe de verdad: los comandos y flags salen de `mcview -h` y las
-herramientas de `tools/list`. El detalle vive en `references/`:
-`references/cli.md` (comandos y flags) y `references/mcp.md` (herramientas).
+You work against the `mcview` binary of the `mcview-cli` package (Rust), or
+against its MCP server over stdio with `mcview --mcp`. Configuration is
+discovered by walking up from where you run; `--config` pins the file and
+`--project` picks the project. Every command, flag and tool named here really
+exists: commands and flags come from `mcview -h` and tools from `tools/list`.
+Detail lives in `references/`: `references/cli.md` (commands and flags),
+`references/mcp.md` (tools), `references/instalar.md` (install the binary,
+derive the config, register the MCP server, verify it answers),
+`references/procesos.md` (what happens and in what order),
+`references/diagramas.md` (diagrams for someone who will not read the code)
+and `references/copias-que-derivaron.md` (duplicates and copies that drifted
+apart).
 
-## Las tres puertas
+## The three doors
 
-1. **Orientarte en un área** (lo primero, casi siempre):
+1. **Orient yourself in an area** (first, almost always):
    `mcview --orient TARGET --no-twins --flow` · MCP `mcview_orient`.
-   TARGET resuelve en este orden: módulo declarado, ruta, símbolo o literal
-   de seam (tabla, RPC, ruta, nombre de herramienta). Si no resuelve, el
-   comando lista los módulos y no adivina.
-2. **Un proceso, en orden**:
-   `mcview --sequence TARGET [--to DESTINO] [--all] [--runtime] [--decisions]`
-   · MCP `mcview_process`. Sin `--to` la narrativa poda por masa y lo dice;
-   con `--to` no poda nada en ruta al destino. `--all` responde la otra
-   pregunta: el SET completo que el punto alcanza.
-3. **Salud del repo**: `mcview --map` (masa por archivo),
-   `mcview --status NIVEL --limit N` (grados de vida),
-   `mcview --diff REF` (qué tocó un cambio),
-   `mcview --exists FILE` (¿esto ya existe?).
+   TARGET resolves in this order: declared module, path, symbol, or seam
+   literal (table, RPC, route, tool name). If it does not resolve, the command
+   lists the modules instead of guessing.
+2. **A process, in order**:
+   `mcview --sequence TARGET [--to DEST] [--all] [--runtime] [--decisions]`
+   · MCP `mcview_process`. Without `--to` the narrative prunes by mass and
+   says so; with `--to` nothing on the way to the destination is pruned.
+   `--all` answers the other question: the full SET the entry reaches.
+3. **Repo health**: `mcview --map` (mass per file),
+   `mcview --status LEVEL --limit N` (liveness grades),
+   `mcview --diff REF` (what a change touched),
+   `mcview --exists FILE` (does this already exist?).
 
-Si no hay configuración: `mcview --init` propone una desde lo que el proyecto
-ya declara (scripts, Dockerfile, decoradores que registran); la revisas tú
-antes de creer un número. `--force` la reescribe.
+With no configuration: `mcview --init` proposes one from what the project
+already declares (scripts, Dockerfile, registering decorators); you review it
+before believing a number. `--force` rewrites it.
 
-## Cómo lees cada número, y lo que NO afirma
+## How to read each number, and what it does NOT claim
 
-- **masa**: centralidad estructural (PageRank desde las raíces), no
-  importancia y no frecuencia. Está medido que no predice ejecución.
-- **cohesión**: bajo `0.15` no dice "divídelo", dice que no es una unidad:
-  es infraestructura transversal.
-- **temperatura**: los grados de vida (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`,
-  `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). Lo débil y lo no
-  producto es donde vive la entropía: nómbralo, no lo escondas en el total.
-- **`DEAD_CANDIDATE` es una hipótesis, nunca una orden de borrar.** La cadena
-  es fail-open: ante la duda, vivo.
-- **`--sequence` es el orden escrito, no el ejecutado.** Un llamado dentro de
-  un `if` aparece aunque nunca corra; uno despachado por nombre no aparece
-  aunque siempre corra. Repetición colapsada con su contador (`×20`): ahí hay
-  un ciclo.
-- **`--runtime` confirma, nunca descarta.** Visto (`✓`) corrió; no visto
-  (`·`) puede estar tras un `if`, fuera de la ventana o en un proceso sin
-  sonda. Antes de creer un censo vacío verifica que midió.
-- **Una arista `unambiguous: 0` no es una conexión**: se resolvió solo por un
-  nombre que varios símbolos comparten. Dibújala punteada o déjala fuera.
-- **Donde hay un cut (dispatch, seam), el destino se elige por nombre y
-  ninguna arista lo cruza.** Una narrativa que lo puentea inventa un llamado.
+- **mass**: structural centrality (PageRank from the roots), not importance
+  and not frequency. Measured not to predict execution.
+- **cohesion**: below `0.15` it does not say "split it", it says this is not
+  a unit: crosscutting infrastructure.
+- **temperature**: the liveness grades (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`,
+  `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). The weak and the
+  non-product is where entropy lives: name it, do not hide it in the total.
+- **`DEAD_CANDIDATE` is a hypothesis, never a deletion order.** The chain is
+  fail-open: when in doubt, alive.
+- **`--sequence` is the written order, not the executed one.** A call inside
+  an `if` shows up even when it never runs; one dispatched by name never shows
+  up even when it always runs. Collapsed repetition with its counter (`x20`):
+  there is a loop.
+- **`--runtime` confirms, never discards.** Seen (`✓`) ran; not observed
+  (`·`) may sit behind an `if`, outside the window, or in a process with no
+  probe. Before believing an empty census, check it measured anything.
+- **An `unambiguous: 0` edge is not a connection**: it resolved on a name
+  several symbols share. Draw it dashed or leave it out.
+- **Where there is a cut (dispatch, seam), the target is picked by name and
+  no edge crosses it.** A narrative bridging it invents a call.
 
-## Antes de escribir código
+## Before writing code
 
-1. `mcview --orient TARGET --flow`: qué cruza primero (los guardias van
-   ANTES, como hermanos con retorno temprano, no sobre la ruta).
-2. `mcview --exists FILE`: ¿ya existe con otro nombre?
-3. Los twins del `--orient` completo (sin `--no-twins`): ¿ya existe con otra
-   forma? Es lo que entregas para no duplicar, no lo que omites por apuro.
+1. `mcview --orient TARGET --flow`: what it crosses first (guards go FIRST,
+   as early-return siblings, not on the path).
+2. `mcview --exists FILE`: does it already exist under another name?
+3. The twins from the full `--orient` (without `--no-twins`): does it already
+   exist in another shape? That is what you deliver to avoid duplicating, not
+   what you skip in a hurry.
 
-## Al reportar
+## When reporting
 
-Cita cada número con su caveat, da la cadena concreta `archivo:línea` para
-verificar leyendo tres funciones, y agrega lo que el dibujo o el número NO
-afirma (qué cruces son declarados, qué pasos solo prueba el runtime, qué parte
-del repo no aparece). Un número sin caveat es el modo de falla que esta
-herramienta existe para evitar.
+Cite each number with its caveat, give the concrete `file:line` chain to
+verify by reading three functions, and add what the drawing or the number
+does NOT claim (which crossings are declared, which steps only the runtime
+proves, which part of the repo does not appear). A number without a caveat is
+the failure mode this tool exists to prevent.

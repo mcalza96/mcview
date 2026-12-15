@@ -1,84 +1,84 @@
-# `mcview -h`: comandos y flags del binario `mcview`
+# `mcview -h`: binary commands and flags
 
-Fuente: la salida de `mcview -h` (paquete `mcview-cli`). Todo flag que
-aparece aquí existe; si necesitas uno que no está, no lo inventes: corre
-`mcview -h` y revisa.
+Source: the output of `mcview -h` (package `mcview-cli`). Every flag listed
+here exists; if you need one that is not here, do not invent it: run
+`mcview -h` and check.
 
-## Salida y selección de proyecto
+## Output and project selection
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--json` | Respuesta en JSON en todas las vistas que lo aceptan. |
-| `--config PATH` | Fija el archivo de configuración (si no, se descubre caminando hacia arriba). |
-| `--project NAME` | Elige el proyecto (`mcview.<name>.toml`) en un workspace. |
-| `--mcp` | Sirve el MCP por stdio (JSON-RPC: `initialize`, `tools/list`, `tools/call`). |
-| `--init [--force]` | Propone un `mcview.toml` desde lo que el proyecto ya declara; `--force` reescribe uno existente. |
+| `--json` | JSON answer in every view that accepts it. |
+| `--config PATH` | Pins the configuration file (otherwise discovered walking up). |
+| `--project NAME` | Picks the project (`mcview.<name>.toml`) in a workspace. |
+| `--mcp` | Serves the MCP over stdio (JSON-RPC: `initialize`, `tools/list`, `tools/call`). |
+| `--init [--force]` | Proposes an `mcview.toml` from what the project already declares; `--force` rewrites an existing one. |
 
-## Censo y salud
+## Census and health
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--map` | Masa por archivo: dónde va el sistema. |
-| `--status STATUS [--limit N] [--procedencia]` | Símbolos en un grado de vida (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). `--procedencia` suma historial git (opt-in, con costo). |
-| `--risk` | Candidatos a muerte, del más seguro al más riesgoso. |
-| `--no-duplicates` | Salta el análisis de duplicados de la vista base. |
-| `--duplicates [TARGET] [--all]` | Todos los duplicados del proyecto, o solo los que tocan TARGET. `--all` se acepta y no acota más. |
+| `--map` | Mass per file: where the system goes. |
+| `--status STATUS [--limit N] [--procedencia]` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). `--procedencia` adds git history (opt-in, with cost). |
+| `--risk` | Death candidates, from safest to riskiest. |
+| `--no-duplicates` | Skips the duplicate analysis of the base view. |
+| `--duplicates [TARGET] [--all]` | Every duplicate in the project, or only the ones touching TARGET. `--all` is accepted and narrows nothing further. |
 
-## Orientación
+## Orientation
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--orient TARGET` | Ficha de un área: masa, cohesión, temperatura, quién la usa, de qué depende, cómo se entra. |
-| `--no-twins` | Ficha censal rápida, sin la sección de gemelos estructurales (¿ya existe?). |
-| `--flow [--cross]` | Agrega la ruta: cómo se entra, qué cruza primero, a dónde alcanza. `--cross` suma los otros proyectos. |
-| `--procedencia` | Con `--orient`: historial git de la ficha (opt-in, con costo). |
-| `--html` | Página autocontenida en vez de texto. |
-| `--mermaid [sequence\|map]` | La secuencia de la ruta, o el vecindario de líneas de trabajo. |
+| `--orient TARGET` | Card of an area: mass, cohesion, temperature, who uses it, what it depends on, how to enter. |
+| `--no-twins` | Fast census card, without the structural-twins section (does it already exist?). |
+| `--flow [--cross]` | Adds the route: how to enter, what it crosses first, what it reaches. `--cross` adds the other projects. |
+| `--procedencia` | With `--orient`: git history of the card (opt-in, with cost). |
+| `--html` | Self-contained page instead of text. |
+| `--mermaid [sequence\|map]` | The sequence of the route, or the neighbourhood of working lines. |
 
-## Secuencia (qué pasa y en qué orden)
+## Sequence (what happens and in what order)
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--sequence TARGET` | La narrativa del turno, paso a paso, podada por masa (lo dice). |
-| `--depth N` | Qué tan hondo desciende (por defecto `4`). |
-| `--to TARGET` | Sin poda: todo lo que lleva al destino y nada más. |
-| `--all` | El SET completo que el punto alcanza, con su peso por línea de trabajo (incompatible con `--to`). |
-| `--runtime` | Marca lo visto ejecutando (`✓`) contra lo no observado (`·`). |
-| `--decisions` | Bifurcaciones probadas (llamados en ramas distintas del mismo condicional) separadas del ranking por reparto de referencias. |
-| `--no-collapse` | Con `--to` y `--decisions`: no colapsa la salida. |
+| `--sequence TARGET` | The turn narrative, step by step, pruned by mass (it says so). |
+| `--depth N` | How deep it descends (default `4`). |
+| `--to TARGET` | No pruning: everything leading to the destination and nothing else. |
+| `--all` | The full SET the entry reaches, with its weight per working line (incompatible with `--to`). |
+| `--runtime` | Marks what was seen running (`✓`) against what was not observed (`·`). |
+| `--decisions` | Tested forks (calls in different branches of the same conditional) apart from the reference-share ranking. |
+| `--no-collapse` | With `--to` and `--decisions`: does not collapse the output. |
 
-## Contratos y comunidades
+## Contracts and communities
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--locks` | Contratos declarados en el `.toml`. |
-| `--propose FROM TO` | Propone dónde vale poner un candado y emite el bloque TOML. |
-| `--views [--weights W]` | Todas las vistas de comunidad con sus pesos. |
-| `--k` | k natural (modularidad de Newman). |
-| `--islands` | Qué archivo partir y por dónde. |
-| `--hierarchy` | Partir (cohesión) / fusionar (delta Q). |
-| `--modules [--inflation F]` | Líneas de trabajo declaradas contra descubiertas (MCL). |
+| `--locks` | Contracts declared in the `.toml`. |
+| `--propose FROM TO` | Proposes where a lock is worth placing and emits the TOML block. |
+| `--views [--weights W]` | Every community view with its weights. |
+| `--k` | Natural k (Newman modularity). |
+| `--islands` | Which file to split and where. |
+| `--hierarchy` | Split (cohesion) / merge (delta Q). |
+| `--modules [--inflation F]` | Declared working lines against discovered ones (MCL). |
 
-## Workspace, procesos y esqueleto
+## Workspace, processes and skeleton
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--blueprint` | Nodos, aristas con sus dos conteos, puertas y cortes: el esqueleto de un diagrama conceptual. |
-| `--seams` | Los literales que unen este proyecto con otros. |
-| `--bridges` | Cómo se unen los proyectos del workspace. |
-| `--route NAME` | Lo que un mensaje atraviesa entre dos puntos del workspace (ruta declarada). |
-| `--services [--no-consumer]` | Qué corre en cada proceso (qué reiniciar). |
-| `--primitives` | Funciones que reimplementan una primitiva declarada. |
-| `--reach` | Alcance hacia adelante. |
-| `--atlas [--workshop\|--from SURFACE]` | Mapa interactivo; `--from` lo acota a una puerta, `--workshop` a todo el taller. |
+| `--blueprint` | Nodes, edges with both counts, doors and cuts: the skeleton of a conceptual diagram. |
+| `--seams` | The literals joining this project to others. |
+| `--bridges` | How the workspace projects join. |
+| `--route NAME` | What a message crosses between two workspace points (declared route). |
+| `--services [--no-consumer]` | What runs in each process (what to restart). |
+| `--primitives` | Functions reimplementing a declared primitive. |
+| `--reach` | Forward reach. |
+| `--atlas [--workshop\|--from SURFACE]` | Interactive map; `--from` narrows it to one door, `--workshop` to the whole workshop. |
 
-## Cambio, verificación y resto
+## Change, check and the rest
 
-| Flag | Para qué |
+| Flag | What for |
 |---|---|
-| `--diff REF` | Qué le hizo un cambio al repo, contra un ref git. |
-| `--exists FILE` | ¿Esto ya existe, por nombre y por forma? La pregunta anti-duplicación, la más barata. |
-| `--reindex` | Reconstruye la caché. |
-| `--check-dead --root DIR [--symbols LIST\|--json-stdin] [--git]` | Verifica candidatos a muerte en una pasada, clasificando cada match (`code`, `str`, `doc`, `hom`). `--git` fecha cada símbolo. |
-| `--walkthrough SPEC [--png FILE]` | Recorrido declarado; `--png` lo vuelca a imagen. |
-| `--latency RUTA [--depth N]` | Qué awaits bloquean una navegación Next y desde dónde. |
+| `--diff REF` | What a change did to the repo, against a git ref. |
+| `--exists FILE` | Does this already exist, by name and by shape? The anti-duplication question, the cheapest one. |
+| `--reindex` | Rebuilds the cache. |
+| `--check-dead --root DIR [--symbols LIST\|--json-stdin] [--git]` | Checks death candidates in one pass, classifying each match (`code`, `str`, `doc`, `hom`). `--git` dates each symbol. |
+| `--walkthrough SPEC [--png FILE]` | Declared walkthrough; `--png` dumps it to an image. |
+| `--latency RUTA [--depth N]` | Which awaits block a Next navigation and from where. |

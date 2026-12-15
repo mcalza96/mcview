@@ -1,36 +1,36 @@
-# MCP (`mcview --mcp`): las herramientas reales
+# MCP (`mcview --mcp`): the real tools
 
-Fuente: `tools/list` del servidor (stdio JSON-RPC con `initialize`,
-`tools/list` y `tools/call`). Toda herramienta nombrada aquí aparece en esa
-lista; si necesitas una que no está, no la inventes: pregunta `tools/list`.
+Source: the server `tools/list` (stdio JSON-RPC with `initialize`,
+`tools/list` and `tools/call`). Every tool named here shows up in that
+list; if you need one that is not here, do not invent it: ask `tools/list`.
 
-Pasa `projectPath` con la ruta absoluta del repo cuando el servidor atiende
-más de un proyecto; si no, trabaja sobre el directorio donde partió.
+Pass `projectPath` with the absolute repo path when the server attends more
+than one project; otherwise it works on the directory where it started.
 
-## Portadas (responden con cómputo real)
+## Covered (answer with real computation)
 
-| Herramienta | Argumentos | Responde |
+| Tool | Arguments | Answers |
 |---|---|---|
-| `mcview_orient` | `target` (requerido), `flow`, `twins`, `project`, `projectPath` | Ficha del área: masa, cohesión, vida, quién usa, dependencias, entradas, guardias, alcance y un camino concreto. Es la PRIMERA que llamas. `twins` cuesta un orden de magnitud: actívalo al escribir. |
-| `mcview_process` | `target` (requerido; `proyecto▸punto` cruza repos), `to`, `all`, `runtime`, `depth`, `project`, `projectPath` | Qué pasa y en qué orden. `to` no poda; `all` da el SET (incompatible con `to`); `runtime` marca lo visto; `depth` por defecto `4`. |
-| `mcview_route` | `name`, `projectPath` | El DAG que contiene todo camino entre dos puntos del workspace, chokepoints exactos y cruces entre repos. Sin `name` lista las declaradas. |
-| `mcview_blueprint` | `project`, `projectPath` | Nodos, aristas con sus dos conteos, puertas y cortes, con `responsibility` vacío: ese campo es tu trabajo. Contrato: no agregues nodo ni arista que no esté aquí. |
-| `mcview_map` | `limit`, `project`, `projectPath` | Masa por archivo. Léela con su caveat: centralidad, no importancia. |
-| `mcview_status` | `level`, `limit`, `project`, `projectPath` | Símbolos en un grado de vida (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). Sin `level`, el censo resumido. |
-| `mcview_locks` | `from`, `to`, `project`, `projectPath` | Contratos declarados; con `from` y `to` propone dónde poner uno y emite el TOML. |
-| `mcview_primitives` | `project`, `projectPath` | Funciones que reimplementan una primitiva declarada fuera de su implementación canónica. |
-| `mcview_seams` | `workspace`, `limit`, `project`, `projectPath` | Literales que unen proyectos; con `workspace` agrega estado compartido (misma tabla tocada sin llamarse). |
-| `mcview_duplicates` | `target`, `all`, `project`, `projectPath` | TODOS los duplicados (grupos Type-1/2 y pares Type-3), o solo los que tocan `target`. |
-| `mcview_latency` | `target` (requerido), `depth`, `project`, `projectPath` | Qué awaits bloquean una navegación Next: seriales paralelizables, seams alcanzados más de una vez y awaits antes de la primera frontera. Estructura, no tiempos. |
+| `mcview_orient` | `target` (required), `flow`, `twins`, `project`, `projectPath` | Card of the area: mass, cohesion, life, who uses it, dependencies, entries, guards, reach and one concrete path. It is the FIRST one you call. `twins` costs an order of magnitude: turn it on when writing. |
+| `mcview_process` | `target` (required; `project▸point` crosses repos), `to`, `all`, `runtime`, `depth`, `project`, `projectPath` | What happens and in what order. `to` does not prune; `all` gives the SET (incompatible with `to`); `runtime` marks what was seen; `depth` defaults to `4`. |
+| `mcview_route` | `name`, `projectPath` | The DAG holding every path between two workspace points, exact chokepoints and crossings between repos. Without `name` it lists the declared ones. |
+| `mcview_blueprint` | `project`, `projectPath` | Nodes, edges with both counts, doors and cuts, with `responsibility` empty: that field is your work. Contract: do not add a node or an edge that is not here. |
+| `mcview_map` | `limit`, `project`, `projectPath` | Mass per file. Read it with its caveat: centrality, not importance. |
+| `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). Without `level`, the summary census. |
+| `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. |
+| `mcview_primitives` | `project`, `projectPath` | Functions reimplementing a primitive declared outside its canonical implementation. |
+| `mcview_seams` | `workspace`, `limit`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds shared state (same table touched without calling each other). |
+| `mcview_duplicates` | `target`, `all`, `project`, `projectPath` | EVERY duplicate (Type-1/2 groups and Type-3 pairs), or only the ones touching `target`. |
+| `mcview_latency` | `target` (required), `depth`, `project`, `projectPath` | Which awaits block a Next navigation: parallelisable serials, seams reached more than once, and awaits before the first boundary. Structure, not timings. |
 
-## En la lista pero no portadas: usa el CLI
+## Listed but not covered: use the CLI
 
-`mcview_exists`, `mcview_diff` y `mcview_init` aparecen en `tools/list`,
-pero el servidor Rust responde que no están portadas. Para esos casos usa el
-binario: `--exists FILE` (¿ya existe?), `--diff REF` (qué tocó un cambio) y
-`--init [--force]` (proponer configuración).
+`mcview_exists`, `mcview_diff` and `mcview_init` show up in `tools/list`,
+but the Rust server answers they are not covered. For those cases use the
+binary: `--exists FILE` (does it already exist?), `--diff REF` (what did a
+change touch?) and `--init [--force]` (propose configuration).
 
-## Forma de una llamada
+## Shape of a call
 
 ```json
 {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -38,6 +38,7 @@ binario: `--exists FILE` (¿ya existe?), `--diff REF` (qué tocó un cambio) y
             "arguments": {"target": "CLI", "twins": false}}}
 ```
 
-Una herramienta desconocida responde `unknown tool: ...`; un `arguments` con
-el tipo wrong responde como el Python (`'...' object has no attribute
-'get'`). Lee esos errores como lo que son: la llamada estaba mal, no el repo.
+An unknown tool answers `unknown tool: ...`; an `arguments` object of the
+wrong type answers as the Python one did (`'...' object has no attribute
+'get'`). Read those errors for what they are: the call was wrong, not the
+repo.

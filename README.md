@@ -171,7 +171,7 @@ degrades to `no disponible`, never to a nonzero exit.
 same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.
 So the question is never "CLI or MCP": it is which shape the answer has to take.
 
-|  | MCP (11 tools) | CLI (views with no MCP twin) |
+|  | MCP (14 tools) | CLI (views with no MCP twin) |
 |---|---|---|
 | who asks | an agent, mid-task | a person, or a hook, or a script |
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
@@ -304,11 +304,58 @@ additionally installs `mcview-extract` and verifies the MCP tool list against th
 
 ### As an MCP server
 
+The server is the same `mcview` binary over stdio (`mcview --mcp`), so any
+agent registers it the same way: one local server, then `projectPath` per
+call when it serves more than one repository.
+
 ```bash
 claude mcp add --scope user mcview -- mcview --mcp
 ```
 
-Eleven tools, listed above, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
+The same registration in each agent's own config file. Claude Code
+(`.mcp.json`):
+
+```json
+{"mcpServers": {"mcview": {"command": "mcview", "args": ["--mcp"]}}}
+```
+
+opencode (`opencode.json`):
+
+```json
+{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.mcview]
+command = "mcview"
+args = ["--mcp"]
+```
+
+Verify it answers (one line over stdio returns the tool list):
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp
+```
+
+### The `mcview` skill: `skills/mcview/`
+
+The repo ships one skill, in English, for users of any agent: `SKILL.md`
+(the three doors, how to read each number and what it does not claim) plus
+seven references (`references/cli.md` commands and flags, `references/mcp.md`
+tools, `references/instalar.md` install and per-agent MCP setup,
+`references/procesos.md` processes in order, `references/diagramas.md`
+diagrams, `references/copias-que-derivaron.md` duplicates and drifted
+copies). Install it per agent by copying the directory:
+
+| agent | personal | project |
+|---|---|---|
+| Claude Code | `~/.claude/skills/mcview/` | `<project>/.claude/skills/mcview/` |
+| Codex | `~/.codex/skills/mcview/` | `<project>/.codex/skills/mcview/` |
+| opencode | alongside `opencode.json`, under `skills/mcview/` | `<project>/.opencode/skills/mcview/` |
+
+Fourteen tools, listed above, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
 server is global, pass `projectPath`: one process serves many repositories, and without it the
 answer depends on the directory the client launched it from.
 
@@ -719,7 +766,7 @@ becomes invisible.
 | **One Rust binary, no interpreter on the main path** | `scripts/install.sh` / `cargo install --path crates/cli` build `mcview` (+ `mcview-extract`) from the workspace; a measured Python or TypeScript project needs no package installed for the tool to read it. Locked by `cargo test --workspace` against the frozen goldens, not by reading imports. |
 | **Config lives outside the tool** | While `mcview.toml` sat inside the tool directory, extracting it carried the previous project's roots along. It now lives at the measured project's root (this repo's maps its Rust crates) and is discovered by walking up from the current directory. |
 | **Crates are the layers, one dependency direction** | `facts` is the leaf contract; `extract` and `graph` build on it, `views` on `graph`, `index` on all of them, `cli` on top. No layer reaches back up, so a defect is fixed in the step that owns it (facts, extraction or resolution), never patched into the view that showed it. |
-| **The skills travel inside** | `orient-session`, `mcview-repo`, `mcview-process`, `mcview-install`, `diagram-system`. Shipping the engine without the manual is what lets somebody read a ranking as a conclusion. |
+| **The skill travels inside** | `skills/mcview/` (one skill, in English, with its references). Shipping the engine without the manual is what lets somebody read a ranking as a conclusion. |
 | **Expensive views are not MCP tools** | `--views` and the community views can cost seconds or more on a larger graph (measured `--views` on this workspace: ~11 s warm, see Limits). A call that blocks is one nobody makes twice mid-task. |
 
 The gate that ships with the workspace is the Rust `xtask` binary — tooling, not product:

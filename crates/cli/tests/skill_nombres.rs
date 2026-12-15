@@ -12,6 +12,7 @@
 //! (b) skill con una herramienta MCP inventada ⇒ el gate falla;
 //! (c) la skill entregada con nombres reales ⇒ el gate pasa;
 //! (d) dos corridas dan la misma salida byte a byte.
+//! (e) el README nombra la skill y su conteo MCP coincide con tools/list.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -263,4 +264,34 @@ fn chequeo_determinista_byte_a_byte() {
     let b = informe(&dir);
     assert_eq!(a.as_bytes(), b.as_bytes(), "el informe es byte a byte igual");
     assert!(a.contains("errores: 0"), "y además pasa: {a}");
+}
+
+// (e) el README nombra la skill y su conteo MCP coincide con tools/list:
+// si el conteo real deriva, el README miente y el gate falla.
+#[test]
+fn readme_nombra_skill_y_conteo_mcp() {
+    let readme = fs::read_to_string(raiz_skill().join("../../README.md"))
+        .expect("el README existe en la raíz");
+    assert!(
+        readme.contains("skills/mcview"),
+        "el README nombra la skill entregada"
+    );
+    let marca = "MCP (";
+    let mut conteo_readme: Option<usize> = None;
+    let mut resto = readme.as_str();
+    while let Some(i) = resto.find(marca) {
+        let tras = &resto[i + marca.len()..];
+        let digitos: String = tras.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digitos.is_empty() && tras[digitos.len()..].starts_with(" tools)") {
+            conteo_readme = Some(digitos.parse().expect("conteo numérico"));
+            break;
+        }
+        resto = tras;
+    }
+    let conteo = conteo_readme.expect("el README declara `MCP (N tools)`");
+    assert_eq!(
+        conteo,
+        herramientas_reales().len(),
+        "el conteo MCP del README sigue al tools/list real"
+    );
 }

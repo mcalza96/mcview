@@ -156,9 +156,9 @@ pub fn render(root: &Path, f: &Findings) -> String {
         "# judgement cannot, and in six months nobody knows whether a line is there for a reason."
             .into(),
         "#".into(),
-        "# Before believing any number this produces, run the four checks in the `mcview-install`"
+        "# Before believing any number this produces, run the four checks in the `mcview`"
             .into(),
-        "# skill — above all the first: if the root count approaches the file count, the roots"
+        "# skill (skills/mcview, references/instalar.md) — above all the first: if the root count approaches the file count, the roots"
             .into(),
         "# are wrong and every later measurement is noise wearing the shape of data.".into(),
         "".into(),
@@ -377,7 +377,7 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push(
-            "#   Find what really starts this project and replace this line. See `mcview-install`."
+            "#   Find what really starts this project and replace this line. See the `mcview` skill (skills/mcview, references/instalar.md)."
                 .into(),
         );
         dirs = vec!["./".to_string()];
@@ -689,7 +689,7 @@ pub fn render(root: &Path, f: &Findings) -> String {
     );
     l.push("#               this project joins others.".into());
     l.push("#   [[locks]]   the contracts over connections.".into());
-    l.push("# See the `mcview-install` skill.".into());
+    l.push("# See the `mcview` skill (skills/mcview, references/instalar.md).".into());
     l.push("".into());
 
     l.join("\n")

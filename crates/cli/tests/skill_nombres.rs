@@ -295,3 +295,111 @@ fn readme_nombra_skill_y_conteo_mcp() {
         "el conteo MCP del README sigue al tools/list real"
     );
 }
+
+/// Raíz del repo (el crate vive en `crates/cli`).
+fn raiz_repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Skills mencionadas en un texto: `mcview` o `mcview-algo` entre acentos
+/// graves, más rutas `skills/<nombre>`. `mcview --init`, `mcview --modules`
+/// o `mcview.toml` no son skills: llevan espacios o puntos.
+fn skills_mencionadas(texto: &str) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    let mut resto = texto;
+    while let Some(i) = resto.find('`') {
+        let tras = &resto[i + 1..];
+        match tras.find('`') {
+            Some(j) => {
+                let dentro = &tras[..j];
+                let es_skill = dentro == "mcview"
+                    || (dentro.starts_with("mcview-")
+                        && !dentro["mcview-".len()..].is_empty()
+                        && dentro["mcview-".len()..]
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+                if es_skill {
+                    set.insert(dentro.to_string());
+                }
+                resto = &tras[j + 1..];
+            }
+            None => break,
+        }
+    }
+    let marca = "skills/";
+    let mut r = texto;
+    while let Some(i) = r.find(marca) {
+        let tras = &r[i + marca.len()..];
+        let nombre: String = tras
+            .chars()
+            .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+            .collect();
+        if !nombre.is_empty() {
+            set.insert(nombre);
+        }
+        r = tras;
+    }
+    set
+}
+
+/// Skills mencionadas sin directorio propio en `skills/`, ordenadas.
+fn skills_inexistentes(texto: &str) -> Vec<String> {
+    let raiz = raiz_repo().join("skills");
+    skills_mencionadas(texto)
+        .into_iter()
+        .filter(|n| !raiz.join(n).is_dir())
+        .collect()
+}
+
+/// Lo que genera `--init`: el `mcview.toml` recién escrito en un dir vacío.
+fn texto_init_generado() -> String {
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_mcview"));
+    let cuna = std::env::temp_dir().join(format!("mcview-skill19aj-init-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&cuna);
+    fs::create_dir_all(&cuna).expect("cuna temporal");
+    let salida = Command::new(&bin)
+        .arg("--init")
+        .current_dir(&cuna)
+        .output()
+        .expect("mcview --init corre");
+    assert!(
+        salida.status.success(),
+        "mcview --init sale 0 en un dir vacío"
+    );
+    let texto =
+        fs::read_to_string(cuna.join("mcview.toml")).expect("mcview --init escribe mcview.toml");
+    let _ = fs::remove_dir_all(&cuna);
+    texto
+}
+
+// (f) M-698: lo que genera `--init` solo nombra skills que existen. Si el
+// `mcview.toml` generado remite a una skill borrada, el gate falla.
+#[test]
+fn init_generado_solo_nombra_skills_existentes() {
+    let texto = texto_init_generado();
+    // La prueba no es vacua: la extracción sí ve la skill en lo generado.
+    assert!(
+        skills_mencionadas(&texto).contains("mcview"),
+        "lo generado por --init menciona la skill mcview"
+    );
+    assert_eq!(
+        skills_inexistentes(&texto),
+        Vec::<String>::new(),
+        "el mcview.toml de --init nombra una skill que no existe"
+    );
+}
+
+// (g) candado del candado: una skill inventada en ese mismo texto sí se detecta.
+#[test]
+fn detector_de_skills_ve_una_inventada() {
+    let falsas =
+        skills_inexistentes("See the `mcview-skill-que-no-existe-xyz` skill (skills/mcview-falta).");
+    assert_eq!(
+        falsas,
+        vec![
+            "mcview-falta".to_string(),
+            "mcview-skill-que-no-existe-xyz".to_string()
+        ],
+        "toda skill sin directorio se reporta"
+    );
+}

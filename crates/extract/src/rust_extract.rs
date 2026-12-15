@@ -3,14 +3,15 @@
 //! map is fixed by the ticket and lives here, as extractor data:
 //!
 //! * `function_item` / `function_signature_item` (free functions, `impl`
-//!   methods, trait method declarations, `extern` signatures) → `function`,
+//!   methods, trait method declarations, `extern` signatures) and
+//!   `macro_definition` (`macro_rules!` definitions, invocable by name) → `function`,
 //!   plain name, unqualified by the impl type;
 //! * `struct_item` / `enum_item` / `trait_item` / `type_item` (type alias
 //!   and associated types) / `union_item` → `type`;
 //! * `const_item` / `static_item` → `type` (the ticket's map, verbatim).
 //!
-//! `impl` blocks and `mod` items are not symbols, nor are struct fields,
-//! enum variants or macro definitions. Reference sites are calls (free,
+//! `impl` blocks and `mod` items are not symbols, nor are struct fields
+//! or enum variants. Reference sites are calls (free,
 //! path-qualified and method calls — the field name), constructions of
 //! named types (`struct_expression`, plus tuple-struct constructions,
 //! which parse as calls), every binding a `use`/`pub use` introduces
@@ -21,10 +22,14 @@
 //! expressions), every bare identifier the same macro bodies mention
 //! (T-RUST-04Q2 T1: noisier than parsed code, so carried weak at 0.25 and
 //! left to the 04P cascade — same-file resolves firm, the ambiguous rest
-//! never becomes a firm edge), and every name in expression position
+//! never becomes a firm edge), a macro invocation (`nombre!{...}`) is
+//! itself a use of the defined macro (T-RUST-19AE (b)), the qualified
+//! `a::b::f(` calls in the invoked `macro_rules!` body count as use at
+//! the invocation site (T-RUST-19AE (a): a defined-never-invoked macro
+//! revives nothing), and every name in expression position
 //! (T-RUST-04Q2 T0: `for x in CONST`, `.unwrap_or(CONST)` — definitions,
-//! bindings, type annotations, `use` paths, attributes, macro names and
-//! macro interiors never are). Method calls through the trait the
+//! bindings, type annotations, `use` paths, attributes and macro interiors
+//! never are). Method calls through the trait the
 //! receiver indicates (T-RUST-04Q2 T2: `self` in `impl Trait` / `trait`,
 //! a generic- or `dyn Trait`-typed parameter) carry the trait-qualified
 //! path, consumed like any path. Type annotations and `impl` headers are
@@ -64,7 +69,7 @@
 //! discarding was turning one bad binding into a file with no facts at
 //! all, absolute cross-crate calls included.
 
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
@@ -101,6 +106,7 @@ fn end_of(node: Node) -> u32 {
 fn symbol_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "function_item" | "function_signature_item" => "function",
+        "macro_definition" => "function",
         "struct_item" | "enum_item" | "trait_item" | "type_item" | "union_item" => "type",
         "const_item" | "static_item" => "type",
         _ => return None,
@@ -2577,6 +2583,38 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
+    // T-RUST-19AE (a/b): `macro_rules!` definitions by name, each with
+    // its rules' expansion texts (`right:`). The qualified calls in an
+    // expansion only become sites when the macro is invoked (below), so a
+    // defined-never-invoked macro revives nothing. Matching is by plain
+    // macro name (the language has no qualified `macro_rules!` definition
+    // paths); a path-shaped invocation (`m::nombre!`) matches on its last
+    // segment.
+    let mut macro_bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for &n in &nodes {
+        if n.kind() != "macro_definition" {
+            continue;
+        }
+        let Some(name_node) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let name = text(name_node, src).to_owned();
+        if name.is_empty() {
+            continue;
+        }
+        for sub in walk(n) {
+            if sub.kind() != "macro_rule" {
+                continue;
+            }
+            if let Some(right) = sub.child_by_field_name("right") {
+                let body = text(right, src).to_owned();
+                if !body.is_empty() {
+                    macro_bodies.entry(name.clone()).or_default().push(body);
+                }
+            }
+        }
+    }
+
     // Inventory, walk order, with the qualified defining module and the
     // test scope of each symbol.
     let mut symbols: Vec<SymbolFact> = Vec::new();
@@ -2618,19 +2656,19 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     }
 
     // T-RUST-19M: métodos dentro de `impl Trait for Tipo`, en orden de
-    // walk. `enclosing_trait` da el trait del `impl` (o del `trait`); el
-    // inherente (sin trait) no emite. Solo funciones: el trait propio se
-    // distingue en el grafo por si el nombre del trait se define en el
-    // workspace.
+    // walk. T-RUST-19AE (d): también los tipos y consts asociados
+    // (`type Item`, `const N`) del mismo `impl`: el grafo los mantiene
+    // vivos mientras el impl lo esté, y sin este registro ni siquiera
+    // sabría que pertenecen a un impl. `enclosing_trait` da el trait del
+    // `impl` (o del `trait`); el inherente (sin trait) no emite. Las
+    // declaraciones del propio `trait` caen aquí igual que antes (arista
+    // del trait a sí mismo, inofensiva).
     let mut impl_methods: Vec<ImplMethod> = Vec::new();
     for ((&n, sym), _test) in symbol_nodes
         .iter()
         .zip(symbols.iter())
         .zip(symbol_test.iter())
     {
-        if !is_function_node(n.kind()) {
-            continue;
-        }
         if let Some(segs) = enclosing_trait(n, src, &parents) {
             if segs.is_empty() {
                 continue;
@@ -2748,6 +2786,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // resolved paths), every `use` binding, and qualified calls inside
     // macro bodies — all in walk order.
     let mut ref_sites: Vec<RefSite> = Vec::new();
+    // T-RUST-19AE retorno (M-722): invocations of macros defined in
+    // ANOTHER file of the crate, in walk order (same-file invocations
+    // travel as firm `ref_sites` above and are never recorded here).
+    let mut usos_macro: Vec<MacroUse> = Vec::new();
     for &n in &nodes {
         match n.kind() {
             "call_expression" => {
@@ -2864,6 +2906,101 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 }
             }
             "macro_invocation" => {
+                // T-RUST-19AE retorno (M-722): an invocation of a macro
+                // the SAME file does not define is recorded for
+                // crate-wide resolution (the graph resolves the bare name
+                // like any other site: same file, `use`/glob, or weak
+                // evidence — enough to live). Delimiter-agnostic: `!()`,
+                // `!{}` and `![]` all parse as `macro_invocation`, and a
+                // path-shaped callee (`m::nombre!`) matches on its last
+                // segment, like the same-file arm below. Undefined names
+                // (`format!`, `vec!`) only ever land here, never in
+                // `ref_sites` (the `rust_q2` lock pins that): with no
+                // `macro_rules! nombre` in the crate the graph links them
+                // to nothing.
+                if !under_non_use(n, &non_use) {
+                    if let Some(macro_node) = n.child_by_field_name("macro") {
+                        if let Some(segs) = path_segments(macro_node, src) {
+                            if let Some(name) = segs.last().cloned() {
+                                if !name.is_empty() && !macro_bodies.contains_key(&name) {
+                                    usos_macro.push(MacroUse {
+                                        line: line_of(n),
+                                        name,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                // T-RUST-19AE (b): the invoked macro's own name is a use of
+                // its definition (same-file resolves firm, the rest falls
+                // back to the bare name in the graph like any other site).
+                // Only when the macro is defined in this file: undefined
+                // names (`format!`, `json_bloque!`) stay noise, never a
+                // site (the `rust_q2` lock pins that). The `identifier`
+                // arm never emits it (role `macro`), and macro interiors
+                // already had their own scanners — without this a
+                // defined-and-invoked macro linked to nothing.
+                if !under_non_use(n, &non_use) {
+                    if let Some(macro_node) = n.child_by_field_name("macro") {
+                        if let Some(segs) = path_segments(macro_node, src) {
+                            if let Some(name) = segs.last().cloned() {
+                                if !name.is_empty() && macro_bodies.contains_key(&name) {
+                                    let path = resolve_site(n, Some(segs.clone()));
+                                    ref_sites.push(RefSite {
+                                        line: line_of(n),
+                                        name: name.clone(),
+                                        fuerza: 1.0,
+                                        lexico: true,
+                                        path,
+                                    });
+                                    // T-RUST-19AE (a): the invoked macro's
+                                    // body paths count as use at the
+                                    // invocation site, resolved like any
+                                    // written path there (plus the type
+                                    // qualifier, as in the call arm).
+                                    if let Some(bodies) = macro_bodies.get(&name) {
+                                        let bodies = bodies.clone();
+                                        for body in &bodies {
+                                            for (_, bname, bsegs) in
+                                                macro_call_sites(body)
+                                            {
+                                                let qualifier =
+                                                    qualifier_of(&bsegs);
+                                                let path = resolve_site(
+                                                    n,
+                                                    Some(bsegs),
+                                                );
+                                                ref_sites.push(RefSite {
+                                                    line: line_of(n),
+                                                    name: bname,
+                                                    fuerza: 1.0,
+                                                    lexico: true,
+                                                    path,
+                                                });
+                                                if let Some((qname, qsegs)) =
+                                                    qualifier
+                                                {
+                                                    let qpath = resolve_site(
+                                                        n,
+                                                        Some(qsegs),
+                                                    );
+                                                    ref_sites.push(RefSite {
+                                                        line: line_of(n),
+                                                        name: qname,
+                                                        fuerza: 1.0,
+                                                        lexico: true,
+                                                        path: qpath,
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let token = children_of(n)
                     .into_iter()
                     .find(|c| c.is_named() && c.kind() == "token_tree");
@@ -3227,6 +3364,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods,
+        macro_uses: usos_macro,
         // T-RUST-19H: solo la fila TypeScript registra esperas, Suspense
         // y directiva.
         waits: Vec::new(),

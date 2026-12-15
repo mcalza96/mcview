@@ -481,6 +481,9 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods: Vec::new(),
+        // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
+        // macro de otro archivo.
+        macro_uses: Vec::new(),
         // T-RUST-19H: solo la fila TypeScript registra esperas, Suspense
         // y directiva.
         waits: Vec::new(),

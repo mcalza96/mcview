@@ -1228,4 +1228,69 @@ mod tests {
         assert_eq!(idx.census().symbols, before);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// Candado T-RUST-19R: dos carpetas con un homónimo divergente
+    /// entre ellas; visible con `--orient .` y con `--orient` de
+    /// cada carpeta, sin recortar los lugares.
+    #[test]
+    fn orient_punto_cubre_homonimo_entre_carpetas() {
+        let root = temp_root("punto");
+        std::fs::create_dir_all(root.join("lado_a")).expect("lado_a");
+        std::fs::create_dir_all(root.join("lado_b")).expect("lado_b");
+        std::fs::write(
+            root.join("lado_a/a.rs"),
+            "pub fn fichaGemela() -> i64 {\n\
+             let a = 1;\n\
+             let b = a + 1;\n\
+             if b > 1 {\n\
+             b + 1\n\
+             } else {\n\
+             a + 2\n\
+             }\n\
+             }\n",
+        )
+        .expect("write a.rs");
+        std::fs::write(
+            root.join("lado_b/b.rs"),
+            "pub fn fichaGemela() -> i64 {\n\
+             let a = 1;\n\
+             let b = a + 1;\n\
+             let mut c = b;\n\
+             while c > 1 {\n\
+             c -= 1;\n\
+             }\n\
+             c + 3\n\
+             }\n",
+        )
+        .expect("write b.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-punto\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"lado_a\", \"lado_b\"]\nproduct_dirs = [\"lado_a\", \"lado_b\"]\n",
+        )
+        .expect("write toml");
+        let mut idx = Index::open(&toml).expect("open");
+        assert_eq!(idx.file_count(), 2);
+        let punto = idx.orient(".").expect("orient . resuelve la raíz");
+        assert_eq!(punto.files.len(), 2, "la raíz cubre ambas carpetas");
+        let grupo = punto
+            .homonyms
+            .iter()
+            .find(|g| g.name == "fichaGemela")
+            .expect("el homónimo divergente sale con .");
+        assert!(grupo.divergent, "las dos copias difieren, fue: {grupo:?}");
+        assert_eq!(grupo.variants.len(), 2);
+        for lado in ["lado_a", "lado_b"] {
+            let brief = idx.orient(lado).expect("cada carpeta resuelve");
+            let g = brief
+                .homonyms
+                .iter()
+                .find(|g| g.name == "fichaGemela")
+                .unwrap_or_else(|| panic!("el homónimo sale con {lado}"));
+            assert!(g.divergent, "diverge también con {lado}, fue: {g:?}");
+            assert_eq!(g.copies(), 2, "los lugares no se recortan con {lado}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

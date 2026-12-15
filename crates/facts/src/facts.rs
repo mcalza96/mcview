@@ -129,6 +129,33 @@ pub struct Reexport {
     pub spec: String,
 }
 
+/// Un método y el tipo dueño de su `impl` (T-RUST-19AH): `line`/`name`
+/// localizan el símbolo función; `owner` es el primer identificador de
+/// tipo del `type` del `impl` que lo contiene (`Lexer` en
+/// `impl Lexer { … }`, `Parser` en `impl Parser { … }`), vacío cuando la
+/// función es libre. Solo filas con dueño viajan (las libres no dejan
+/// registro); se omite cuando está vacío para que los dorados sin la
+/// clave lean como antes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MethodOwner {
+    pub line: u32,
+    pub name: String,
+    pub owner: String,
+}
+
+/// Una condición `#[cfg(…)]` sobre una función (T-RUST-19AH):
+/// `line`/`name` localizan el símbolo; `cfg` es el texto interior crudo
+/// del predicado (`unix`, `windows`, `target_os = "linux"`,
+/// `not(windows)`, `any(unix, target_os = "macos")`), propia o heredada
+/// del `impl`/`mod` que la contiene. El extractor guarda datos, la
+/// regla de plataforma vive en `views::homonyms`. Solo filas con
+/// condición viajan; se omite cuando está vacío.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CfgCond {
+    pub line: u32,
+    pub name: String,
+    pub cfg: String,
+}
 /// `skip_serializing_if` for `is_module`: the oracle goldens predate the
 /// key, so an absent key reads as "not a module", like before.
 fn is_false(v: &bool) -> bool {
@@ -326,6 +353,15 @@ pub struct FileFacts {
     /// omite cuando está vacía para que los dorados lean como antes.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub directive: String,
+    /// Tipo dueño de cada método (T-RUST-19AH), en orden de walk. Vacío
+    /// en las demás filas; se omite cuando está vacío para que los
+    /// dorados y los cachés viejos lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_owners: Vec<MethodOwner>,
+    /// Condiciones `#[cfg(…)]` por función (T-RUST-19AH), en orden de
+    /// walk. Vacío en las demás filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cfg_conds: Vec<CfgCond>,
 }
 
 #[cfg(test)]

@@ -175,6 +175,21 @@ pub struct ImplMethod {
     #[serde(default)]
     pub trait_path: String,
 }
+
+/// Una invocación `nombre!(...)` / `nombre!{...}` / `nombre![...]` cuya
+/// macro define OTRO archivo del crate (T-RUST-19AE retorno M-722):
+/// `line`/`name` localizan la invocación. La invocación cuya macro define
+/// el mismo archivo nunca se registra aquí (ya viaja como sitio firme en
+/// `ref_sites`). El grafo resuelve `name` por nombre en el crate —la
+/// sombra de std no importa: si el crate la invoca, vive—. Orden de walk
+/// en el vector. Vacío en las demás filas; se omite cuando está vacío
+/// para que los dorados sin la clave lean como antes y el round-trip sea
+/// byte-idéntico.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MacroUse {
+    pub line: u32,
+    pub name: String,
+}
 /// function symbol (the T-RUST-04S precedent); `value` is the literal's
 /// inner text, quotes and prefixes stripped, escapes kept raw
 /// (T-RUST-17B: what `Command::new("kill")`-style raw markers match
@@ -317,6 +332,12 @@ pub struct FileFacts {
     /// los dorados sin la clave lean como antes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub impl_methods: Vec<ImplMethod>,
+    /// Invocaciones de macro definidas en otro archivo (T-RUST-19AE
+    /// retorno M-722), en orden de walk. Vacío en las demás filas; se
+    /// omite cuando está vacío para que los dorados sin la clave lean
+    /// como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macro_uses: Vec<MacroUse>,
     /// Esperas por función/componente TS/TSX (T-RUST-19H): pasos de
     /// `await` en orden de aparición, solo funciones con al menos uno.
     /// Vacío en las demás filas; se omite cuando está vacío para que los

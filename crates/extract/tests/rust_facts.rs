@@ -177,6 +177,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         ],
         // T-RUST-19AH: el fixture no usa `cfg`.
         cfg_conds: Vec::new(),
+        // T-RUST-19AE retorno M-722: el fixture no invoca macros de otro
+        // archivo.
+        macro_uses: Vec::new(),
         // T-RUST-19H: fila Rust, sin esperas, Suspense ni directiva.
         waits: Vec::new(),
         suspense: Vec::new(),
@@ -213,6 +216,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         // T-RUST-19AH: `doble` es función libre; sin `cfg`.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
+        // T-RUST-19AE retorno M-722: el fixture no invoca macros de otro
+        // archivo.
+        macro_uses: Vec::new(),
         // T-RUST-19H: fila Rust, sin esperas, Suspense ni directiva.
         waits: Vec::new(),
         suspense: Vec::new(),

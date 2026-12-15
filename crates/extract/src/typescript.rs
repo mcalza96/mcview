@@ -2004,6 +2004,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
+        // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
+        // macro de otro archivo.
+        macro_uses: Vec::new(),
         waits: esperas,
         suspense: bordes,
         directive: directriz,
@@ -2107,6 +2110,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
+        // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
+        // macro de otro archivo.
+        macro_uses: Vec::new(),
         waits: esperas,
         suspense: bordes,
         directive: String::new(),

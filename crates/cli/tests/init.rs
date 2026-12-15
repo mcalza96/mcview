@@ -2173,19 +2173,34 @@ fn python_lib_star_multiples_estrellas_viven() {
 #[test]
 fn init_go_mod_elige_go_e_informa_modulo() {
     // T-RUST-19AL candado (d): `--init` en un árbol con `go.mod` ⇒
-    // `language = "go"` y la ruta del módulo. Con frontend TS e informa
-    // los dos lenguajes y elige Go por tener más archivos.
+    // `language = "go"` y la ruta del módulo.
+    // REESCRITURA retorno h/i (M-758, 2026-12-15): la versión anterior
+    // codificaba que el conteo manda («elige Go por tener más archivos»,
+    // 2 .go contra 1 .ts). Ahora el manifiesto de la raíz manda: con
+    // `go.mod` + `package.json` de herramientas y MÁS `.ts` que `.go`,
+    // sigue eligiendo Go (candado i), e informa los dos lenguajes.
     let dir = fixture("go");
     write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"devDependencies\": {\"typescript\": \"5.0.0\"}}\n",
+    );
     write(&dir, "main.go", "package main\n\nfunc main() {}\n");
     write(&dir, "srv/srv.go", "package srv\n\nfunc Run() {}\n");
     write(&dir, "web/app.ts", "export const x = 1\n");
+    write(&dir, "web/a.ts", "export const a = 1\n");
+    write(&dir, "web/b.ts", "export const b = 1\n");
 
     let (code, out, _err) = run(&dir, &["--init"]);
     assert_eq!(code, 0, "init sale 0: {out}");
     assert!(out.contains("go · 2 .go files"), "resumen go: {out}");
-    assert!(out.contains("1 .ts/.tsx"), "informa el frontend: {out}");
+    assert!(out.contains("3 .ts/.tsx"), "informa el frontend: {out}");
     assert!(out.contains("module example.com/m"), "módulo: {out}");
+    assert!(
+        out.contains("web/: 3 .ts sin medir; corre --init dentro"),
+        "el resumen nombra la carpeta sin medir: {out}"
+    );
     let text = toml(&dir);
     assert!(text.contains("language = \"go\""), "language go:\n{text}");
 
@@ -2195,6 +2210,40 @@ fn init_go_mod_elige_go_e_informa_modulo() {
     let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
     assert_eq!(v["language"], "go", "json language");
     assert_eq!(v["n_go"], 2, "json n_go");
-    assert_eq!(v["n_ts"], 1, "json n_ts");
+    assert_eq!(v["n_ts"], 3, "json n_ts");
     assert_eq!(v["go_module"], "example.com/m", "json go_module");
+}
+
+#[test]
+fn init_cargo_manda_sobre_conteo_y_nombra_subcarpeta() {
+    // T-RUST-19AL retorno candado (h, M-758): raíz con `Cargo.toml` y una
+    // subcarpeta con más `.ts` que `.rs` ⇒ `language = "rust"` y el
+    // resumen nombra la subcarpeta sin medirla.
+    let dir = fixture("manifestomanda");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "src/main.rs", "fn main() {}\n");
+    write(&dir, "src/lib.rs", "pub fn f() {}\n");
+    write(&dir, "src/extra.rs", "pub fn g() {}\n");
+    for (i, name) in ["a", "b", "c", "d", "e"].iter().enumerate() {
+        write(&dir, &format!("web/{name}.ts"), &format!("export const v{i} = 1\n"));
+    }
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(out.contains("rust · 3 .rs"), "resumen rust: {out}");
+    assert!(
+        out.contains("web/: 5 .ts sin medir; corre --init dentro"),
+        "el resumen nombra la subcarpeta: {out}"
+    );
+    let text = toml(&dir);
+    assert!(
+        text.contains("language = \"rust\""),
+        "language rust:\n{text}"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(dirs.contains("src/main.rs"), "dirs con el main: {dirs}");
 }

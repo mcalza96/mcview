@@ -28,6 +28,7 @@ fn config() -> Config {
         route_object_prefixes: Vec::new(),
         root_dirs: Vec::new(),
         product_dirs: vec!["vivo.rs".to_owned(), "bin.rs".to_owned()],
+        external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),
         areas: BTreeMap::new(),

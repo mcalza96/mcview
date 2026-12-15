@@ -20,6 +20,7 @@ fn config(root_dirs: Vec<&str>, product_dirs: Vec<&str>) -> Config {
         route_object_prefixes: Vec::new(),
         root_dirs: root_dirs.into_iter().map(|s| s.to_owned()).collect(),
         product_dirs: product_dirs.into_iter().map(|s| s.to_owned()).collect(),
+        external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),
         areas: BTreeMap::from([("test".to_owned(), vec!["tests/".to_owned()])]),

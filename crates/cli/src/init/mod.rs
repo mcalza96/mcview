@@ -221,10 +221,14 @@ pub fn detect(root: &Path) -> Findings {
 // objetivos calificados de `[surfaces]` (`a.py:main`, `build.rs:main`):
 // archivos de convención (19V), entradas de proceso y API pública (19O
 // Python, 19N librería TS compilada), bins/libs y `build.rs` de Rust
-// (19S), tests sueltos, directorios de test y de ejemplos y scripts de
-// CI (19Y). Los directorios de convención del framework no se cuentan
-// aparte: sus archivos ya están en `convention_roots` con la granularidad
-// de 19V (una config que declara 1 de 3 archivos avisa 1/3).
+// (19S), directorios de convención del framework (19AQ: `render` los
+// escribe en `dirs` aunque no tengan archivos de convención —un `app/`
+// vacío sigue siendo raíz declarada—), tests sueltos, directorios de
+// test y de ejemplos y scripts de CI (19Y).
+//
+// Los directorios de convención se cuentan con el mismo formato que
+// `render` escribe (`/` final): si la comparación usara otra fuente que
+// `render`, una config recién generada avisaría desfasada (19AQ).
 //
 // El comando sugerido es `mcview --init --json`: `--init` no tiene
 // `--diff` (`--diff` compara índices entre refs git, no configs) y
@@ -261,6 +265,18 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
         for c in conv {
             push(c);
         }
+    }
+    // T-RUST-19AQ: `render` escribe los directorios de convención en
+    // `dirs` (con `/` final); si no se contaran aquí, borrar a mano uno de
+    // esos directorios —o generarlo vacío, sin archivos de convención—
+    // no avisaría y se perdería 19AA.
+    for (d, _) in &f.convention_dirs {
+        let dir = if d.ends_with('/') {
+            d.clone()
+        } else {
+            format!("{d}/")
+        };
+        push(&dir);
     }
     for (rel, _) in &f.entrypoints {
         push(rel);
@@ -631,5 +647,81 @@ def inside_string(): pass
             &"[!a-c]x".chars().collect::<Vec<_>>(),
             &"bx".chars().collect::<Vec<_>>()
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests_19aq {
+    //! Candados (d)(e) de T-RUST-19AQ: una config recién generada cuadra con
+    //! lo que `--status` detecta (misma fuente que `render`); quitar una
+    //! raíz a mano mantiene el aviso (19AA intacto).
+    use super::{aviso_desfasada, detect};
+    use super::render::render;
+
+    fn mktree(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19aq-init-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn w(dir: &std::path::Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn genera(dir: &std::path::Path) -> String {
+        let f = detect(dir);
+        let t = render(dir, &f);
+        std::fs::write(dir.join("mcview.toml"), &t).unwrap();
+        t
+    }
+
+    fn aviso(dir: &std::path::Path) -> Option<String> {
+        let cfg = mcview_facts::Config::load(&dir.join("mcview.toml")).expect("el toml generado parsea");
+        aviso_desfasada(&cfg)
+    }
+
+    /// T-RUST-19AQ (d): `--init` en un árbol limpio y luego `--status` ⇒
+    /// sin aviso de raíces.
+    #[test]
+    fn recien_generado_no_avisa() {
+        let dir = mktree("limpio");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"next":"14.0.0"}}"#);
+        w(&dir, "app/dashboard/page.tsx", "export default function P() {}\n");
+        w(&dir, "src/index.ts", "export const y = 2;\n");
+        genera(&dir);
+        assert_eq!(aviso(&dir), None, "recién generado no avisa");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AQ (d2): un `app/` vacío (sin archivos de convención) tampoco
+    /// avisa recién generado: el directorio de convención es raíz declarada.
+    #[test]
+    fn app_vacio_recien_generado_no_avisa() {
+        let dir = mktree("vacio");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"next":"14.0.0"}}"#);
+        w(&dir, "app/.gitkeep", "");
+        w(&dir, "src/index.ts", "export const y = 2;\n");
+        genera(&dir);
+        assert_eq!(aviso(&dir), None, "app vacío no avisa: {:?}", std::fs::read_to_string(dir.join("mcview.toml")).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AQ (e): la misma config con una raíz menos ⇒ el aviso sigue
+    /// saliendo (no se pierde 19AA).
+    #[test]
+    fn config_con_una_raiz_menos_avisa() {
+        let dir = mktree("editada");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"next":"14.0.0"}}"#);
+        w(&dir, "app/dashboard/page.tsx", "export default function P() {}\n");
+        w(&dir, "src/index.ts", "export const y = 2;\n");
+        let t = genera(&dir);
+        assert!(t.contains("\"app/\""), "el toml declara app/: {t}");
+        let editada = t.replace("\"app/\"", "\"otra/\"");
+        std::fs::write(dir.join("mcview.toml"), &editada).unwrap();
+        assert!(aviso(&dir).is_some(), "quitar una raíz avisa (19AA)");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -296,6 +296,22 @@ pub fn resolve_with_seams(
         return ResolveOutcome::Target(by_module(graph, cfg, &coincidencias[0]));
     }
 
+    // T-RUST-19R: la raíz (`.`) es el alcance de todo el árbol:
+    // cuenta los homónimos de todos los archivos sin cambiar lo que
+    // cada subcarpeta reporta por sí sola.
+    if obj == "." || obj.is_empty() {
+        let all: Vec<String> = files_all.iter().map(|s| s.to_string()).collect();
+        if !all.is_empty() {
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "path".to_owned(),
+                name: ".".to_owned(),
+                files: all,
+                symbol_ids: None,
+                seam: None,
+            });
+        }
+    }
+
     // 2 — path: file or directory, relative to the project root.
     let path_files: Vec<String> = files_all
         .iter()

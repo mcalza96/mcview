@@ -1406,6 +1406,60 @@ fn latency_hand_edited_table_survives_force() {
 }
 
 #[test]
+fn python_lib_api_roots_keep_public_alive() {
+    // T-RUST-19O: la API publicada es raíz (su `__init__.py` + superficies
+    // `archivo:Nombre` donde está definido lo que el `__init__` importa);
+    // `_privada` sin uso en un módulo privado sigue DEAD.
+    let dir = fixture("pylib19o");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        &dir,
+        "demo/__init__.py",
+        "from demo.mod import Cosa\n\n__all__ = [\"Cosa\"]\n",
+    );
+    write(
+        &dir,
+        "demo/mod.py",
+        "class Cosa:\n    pass\n\ndef ayuda(c):\n    return c\n",
+    );
+    write(&dir, "demo/_secreto.py", "def _privada():\n    return 1\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        !out.contains("nothing real was found"),
+        "la API publicada es raíz real: {out}"
+    );
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado debe parsear"
+    );
+    assert!(
+        line_starting(&text, "dirs = ").contains("demo/__init__.py"),
+        "el init es raíz: {text}"
+    );
+    assert!(
+        !line_starting(&text, "dirs = ").contains("demo/mod.py"),
+        "el módulo plano no es raíz entera: {text}"
+    );
+    assert!(
+        text.contains("= [\"demo/__init__.py:Cosa\"]"),
+        "el reexport va a surfaces: {text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("_privada"), "lo privado sin uso sale DEAD: {out}");
+    assert!(out.contains("ayuda"), "lo no importado sale DEAD: {out}");
+    assert!(!out.contains("Cosa"), "la API vive: {out}");
+}
+
+#[test]
 fn init_rust_build_por_defecto_es_entrypoint_calificado() {
     // T-RUST-19S candado 1 (lado init): `build.rs` por defecto se declara
     // como lo que Cargo ejecuta —su `main`— vía entrypoint calificado

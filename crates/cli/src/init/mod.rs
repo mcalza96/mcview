@@ -128,6 +128,70 @@ pub fn detect(root: &Path) -> Findings {
     out
 }
 
+// ------------------------------------------------- T-RUST-19V: aviso de config
+// desfasada.
+//
+// Un `mcview.toml` desfasado degrada DEAD en silencio (caso Next: 38
+// raíces declaradas contra 139 detectadas, DEAD 288 contra 63).
+// `--status` compara barato lo que `--init` detectaría hoy (un paseo por
+// el árbol, sin reindexar) contra lo declarado y, si faltan raíces de
+// convención, devuelve la línea para stderr. Solo la convención de
+// framework llena `convention_roots` (hoy: Next.js en TypeScript): fuera
+// de ahí no hay nada que avisar y vuelve `None` sin costo extra.
+//
+// El comando sugerido es `mcview --init --json`: `--init` no tiene
+// `--diff` (`--diff` compara índices entre refs git, no configs) y
+// `--json` es su vista previa no destructiva («or --json to see what it
+// would derive»).
+pub(crate) fn aviso_convencion(cfg: &mcview_facts::Config) -> Option<String> {
+    let conv = detect(&cfg.root).convention_roots.filter(|v| !v.is_empty())?;
+    let m = conv.len();
+    let n = conv.iter().filter(|f| raiz_declarada(cfg, f)).count();
+    if n < m {
+        Some(format!(
+            "mcview.toml declara {n} raíces de convención, hoy se detectan {m}: corre mcview --init --json y compara"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Si el archivo de convención ya es raíz con la config cargada: bajo un
+/// `dirs` declarado, o nombrado en `[surfaces]` / `[services]`.
+fn raiz_declarada(cfg: &mcview_facts::Config, rel: &str) -> bool {
+    // `dirs = ["./"]` (fallback de `--init` sin entradas) y `dirs = ["/"]`
+    // (lo que `--init` escribe cuando la raíz de convención ES la raíz del
+    // proyecto: `root = "app"` con `in_config("app/") = ""` + `"/"`)
+    // declaran todo el árbol bajo la raíz de la config.
+    if cfg
+        .root_dirs
+        .iter()
+        .any(|d| d == "." || d == "./" || d == "/" || d.is_empty())
+    {
+        return true;
+    }
+    if cfg.is_root_dir(rel) {
+        return true;
+    }
+    for objetivos in cfg.surfaces.values() {
+        for t in objetivos {
+            let (archivo, _) = mcview_facts::split_surface_target(t);
+            let f = if archivo.is_empty() { t.as_str() } else { archivo.as_str() };
+            if f == rel {
+                return true;
+            }
+        }
+    }
+    if let toml::Value::Table(servicios) = &cfg.services {
+        for v in servicios.values() {
+            if v.as_str() == Some(rel) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn classify_rel(dir_rel: &str, src_root: &str) -> String {
     if src_root == "." {
         return dir_rel.to_string();

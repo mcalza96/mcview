@@ -18,6 +18,7 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         skeleton: skeleton.to_owned(),
         calls: Vec::new(),
         member_calls: Vec::new(),
+        qualified_calls: Vec::new(),
         file_refs: Vec::new(),
         file_defs: Vec::new(),
         subtree_calls: Vec::new(),
@@ -681,6 +682,87 @@ fn tercer_cuerpo_limpio_diverge_aunque_un_par_delegue() {
     assert!(
         grupos[0].divergent,
         "par limpio sin arista diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Una copia que delega por ruta completa Rust (T-RUST-19T):
+/// su cuerpo llama al nombre compartido con calificador
+/// (`crate::m::f`, `super::f`, `Tipo::f`).
+fn llama_ruta(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
+    HomonymEntry {
+        calls: vec![name.to_owned()],
+        qualified_calls: vec![name.to_owned()],
+        ..entry(name, file, line, skeleton)
+    }
+}
+
+// Candados T-RUST-19T (delegación por ruta completa Rust): cada
+// caso afirma sobre el RESULTADO (divergencia), no sobre «corrió
+// sin romper».
+
+// Candado del pedido (caso agent-relay M-566): un método que solo
+// hace `crate::efectos_motor::sesion_viva(&self.inbox, datos)` no
+// diverge frente a la otra variante en otro archivo.
+#[test]
+fn delegacion_por_crate_no_diverge() {
+    let grupos = analyze(&[
+        llama_ruta("sesion_viva", "crates/relay-engine/src/motor_real.rs", 394, CUERPO_A),
+        entry("sesion_viva", "crates/relay-engine/src/efectos_motor.rs", 12, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert_eq!(g.variants.len(), 2, "dos variantes, fue: {g:?}");
+    assert!(
+        !g.divergent,
+        "delegación por crate:: no diverge, fue: {g:?}"
+    );
+}
+
+/// Delegación por `super::f` ⇒ no divergente.
+#[test]
+fn delegacion_por_super_no_diverge() {
+    let grupos = analyze(&[
+        llama_ruta("registrarCita", "src/svc/real.rs", 30, CUERPO_A),
+        entry("registrarCita", "src/svc.rs", 8, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "delegación por super:: no diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Delegación por `Tipo::metodo` ⇒ no divergente.
+#[test]
+fn delegacion_por_tipo_no_diverge() {
+    let grupos = analyze(&[
+        llama_ruta("nuevaCita", "src/motor.rs", 50, CUERPO_A),
+        entry("nuevaCita", "src/efectos.rs", 5, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "delegación por Tipo:: no diverge, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// La exención por ruta también es por par: una llamada calificada
+/// cuya única compañía fuera de su archivo comparte su mismo cuerpo
+/// no es una capa delegando en otra — el grupo sigue divergente.
+#[test]
+fn llamada_ruta_solo_a_la_misma_variante_no_delega() {
+    let grupos = analyze(&[
+        llama_ruta("checkDns", "src/a.rs", 10, CUERPO_A),
+        entry("checkDns", "src/b.rs", 10, CUERPO_A),
+        entry("checkDns", "src/a.rs", 40, CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "sin variante distinta fuera no delega, fue: {:?}",
         grupos[0]
     );
 }

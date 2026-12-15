@@ -15,7 +15,7 @@ mod render;
 mod rust;
 
 use std::path::{Path, PathBuf};
-use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
+use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
 use self::js::{detect_ts};
 use self::rust::{detect_rs, rust_root_counts};
@@ -164,36 +164,90 @@ pub fn detect(root: &Path) -> Findings {
     out
 }
 
-// ------------------------------------------------- T-RUST-19V: aviso de config
-// desfasada.
+// ------------------------------------------------- T-RUST-19AA: aviso de config
+// desfasada sobre TODAS las raíces (sigue a 19V, M-544).
 //
-// Un `mcview.toml` desfasado degrada DEAD en silencio (caso Next: 38
-// raíces declaradas contra 139 detectadas, DEAD 288 contra 63).
+// 19V solo miraba `convention_roots` de Next: en Python, Rust o
+// librerías TS no había nada que avisar y una config vieja degradaba
+// DEAD en silencio (fastmcp: 1 raíz declarada contra 45 derivadas).
 // `--status` compara barato lo que `--init` detectaría hoy (un paseo por
-// el árbol, sin reindexar) contra lo declarado y, si faltan raíces de
-// convención, devuelve la línea para stderr. Solo la convención de
-// framework llena `convention_roots` (hoy: Next.js en TypeScript): fuera
-// de ahí no hay nada que avisar y vuelve `None` sin costo extra.
+// el árbol, sin reindexar) contra lo declarado y, si faltan raíces,
+// devuelve la línea para stderr. El JSON de stdout queda intacto.
+//
+// Lo comparado es todo lo que `render` escribiría en `dirs` más los
+// objetivos calificados de `[surfaces]` (`a.py:main`, `build.rs:main`):
+// archivos de convención (19V), entradas de proceso y API pública (19O
+// Python, 19N librería TS compilada), bins/libs y `build.rs` de Rust
+// (19S), tests sueltos, directorios de test y de ejemplos y scripts de
+// CI (19Y). Los directorios de convención del framework no se cuentan
+// aparte: sus archivos ya están en `convention_roots` con la granularidad
+// de 19V (una config que declara 1 de 3 archivos avisa 1/3).
 //
 // El comando sugerido es `mcview --init --json`: `--init` no tiene
 // `--diff` (`--diff` compara índices entre refs git, no configs) y
 // `--json` es su vista previa no destructiva («or --json to see what it
 // would derive»).
-pub(crate) fn aviso_convencion(cfg: &mcview_facts::Config) -> Option<String> {
-    let conv = detect(&cfg.root).convention_roots.filter(|v| !v.is_empty())?;
-    let m = conv.len();
-    let n = conv.iter().filter(|f| raiz_declarada(cfg, f)).count();
+pub(crate) fn aviso_desfasada(cfg: &mcview_facts::Config) -> Option<String> {
+    let derivadas = raices_derivadas(&detect(&cfg.root));
+    if derivadas.is_empty() {
+        return None;
+    }
+    let m = derivadas.len();
+    let n = derivadas.iter().filter(|r| raiz_declarada(cfg, r)).count();
     if n < m {
         Some(format!(
-            "mcview.toml declara {n} raíces de convención, hoy se detectan {m}: corre mcview --init --json y compara"
+            "mcview.toml declara {n} raíces, hoy se detectan {m}: corre mcview --init --json y compara"
         ))
     } else {
         None
     }
 }
 
-/// Si el archivo de convención ya es raíz con la config cargada: bajo un
-/// `dirs` declarado, o nombrado en `[surfaces]` / `[services]`.
+/// Todas las raíces que `--init` derivaría hoy. Espeja lo que `render`
+/// pone en `dirs` más los objetivos calificados de `[surfaces]`; sin
+/// `in_config` porque aquí ya se detecta bajo la raíz de la config
+/// (`cfg.root`), no bajo el cwd de `--init`.
+fn raices_derivadas(f: &Findings) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        if !v.iter().any(|x| x == s) {
+            v.push(s.to_string());
+        }
+    };
+    if let Some(conv) = &f.convention_roots {
+        for c in conv {
+            push(c);
+        }
+    }
+    for (rel, _) in &f.entrypoints {
+        push(rel);
+    }
+    for (rel, _) in &f.rust_bins {
+        push(rel);
+    }
+    for (rel, _) in &f.rust_libs {
+        push(rel);
+    }
+    for (rel, _) in &f.rust_extra_dirs {
+        push(rel);
+    }
+    // T-RUST-19Y: `render` escribe los directorios con `/` final.
+    for t in &f.test_dirs {
+        push(&format!("{t}/"));
+    }
+    for t in &f.test_files {
+        push(t);
+    }
+    for t in &f.example_dirs {
+        push(&format!("{t}/"));
+    }
+    v
+}
+
+/// Si la raíz derivada ya es raíz con la config cargada: bajo un `dirs`
+/// declarado, como objetivo exacto en `[surfaces]`, o como archivo en
+/// `[services]`. Para objetivos calificados (`a.py:main`) vale el
+/// objetivo exacto o que su archivo ya sea raíz.
 fn raiz_declarada(cfg: &mcview_facts::Config, rel: &str) -> bool {
     // `dirs = ["./"]` (fallback de `--init` sin entradas) y `dirs = ["/"]`
     // (lo que `--init` escribe cuando la raíz de convención ES la raíz del
@@ -209,18 +263,23 @@ fn raiz_declarada(cfg: &mcview_facts::Config, rel: &str) -> bool {
     if cfg.is_root_dir(rel) {
         return true;
     }
+    // Objetivo calificado (`a.py:main`): su archivo ya puede ser raíz.
+    let archivo = entry_file(rel);
     for objetivos in cfg.surfaces.values() {
         for t in objetivos {
-            let (archivo, _) = mcview_facts::split_surface_target(t);
-            let f = if archivo.is_empty() { t.as_str() } else { archivo.as_str() };
-            if f == rel {
+            if t == rel {
+                return true;
+            }
+            let (f, _) = mcview_facts::split_surface_target(t);
+            let f = if f.is_empty() { t.as_str() } else { f.as_str() };
+            if f == rel || f == archivo {
                 return true;
             }
         }
     }
     if let toml::Value::Table(servicios) = &cfg.services {
         for v in servicios.values() {
-            if v.as_str() == Some(rel) {
+            if v.as_str().is_some_and(|s| s == rel || s == archivo) {
                 return true;
             }
         }

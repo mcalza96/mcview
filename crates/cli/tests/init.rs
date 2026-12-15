@@ -1404,3 +1404,135 @@ fn latency_hand_edited_table_survives_force() {
         "no mezcló los derivados de supabase sobre la edición: {text}"
     );
 }
+
+#[test]
+fn init_rust_build_por_defecto_es_entrypoint_calificado() {
+    // T-RUST-19S candado 1 (lado init): `build.rs` por defecto se declara
+    // como lo que Cargo ejecuta —su `main`— vía entrypoint calificado
+    // (`build.rs:main`), que render lleva a `[services]` (archivo) y a
+    // `[surfaces]` (ese solo símbolo), nunca a `dirs` de archivo entero.
+    let dir = fixture("builddefecto");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "build.rs", "fn main() {}\n");
+    write(&dir, "src/main.rs", "fn main() {}\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "--init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    let eps: Vec<&str> = v["entrypoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e[0].as_str().unwrap())
+        .collect();
+    assert!(
+        eps.contains(&"build.rs:main"),
+        "el build por defecto es entrypoint calificado: {eps:?}"
+    );
+
+    let (code, _out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "--init sale 0");
+    let text = toml(&dir);
+    assert!(
+        text.contains("build.rs:main"),
+        "surfaces siembra ese solo símbolo: {text}"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        !dirs.contains("build.rs"),
+        "el archivo entero no es raíz: {dirs}"
+    );
+}
+
+#[test]
+fn init_rust_build_propio_reemplaza_al_defecto() {
+    // T-RUST-19S candado 2: `[package] build = "otro.rs"` declara ese
+    // archivo (su `main`) y apaga el `build.rs` por defecto aunque exista.
+    let dir = fixture("buildpropio");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nbuild = \"otro.rs\"\n",
+    );
+    write(&dir, "build.rs", "fn main() {}\n");
+    write(&dir, "otro.rs", "fn main() {}\n");
+    write(&dir, "src/main.rs", "fn main() {}\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "--init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    let eps: Vec<&str> = v["entrypoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e[0].as_str().unwrap())
+        .collect();
+    assert!(
+        eps.contains(&"otro.rs:main"),
+        "la ruta propia es entrypoint: {eps:?}"
+    );
+    assert!(
+        !eps.iter().any(|e| e.starts_with("build.rs")),
+        "el defecto queda apagado: {eps:?}"
+    );
+
+    let (code, _out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "--init sale 0");
+    let text = toml(&dir);
+    assert!(text.contains("otro.rs:main"), "surfaces: {text}");
+    assert!(!text.contains("build.rs"), "ni dirs ni surfaces: {text}");
+}
+
+#[test]
+fn init_rust_targets_con_path_propio_son_bins() {
+    // T-RUST-19S candado 3: `[[bin]]`, `[[example]]` y `[[bench]]` con
+    // `path` propio son raíces. La ruta bajo el directorio convencional
+    // ya la cubre `examples/` / `benches/`; la de fuera entra a `rust_bins`.
+    let dir = fixture("targetspath");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n\n\
+         [[bin]]\nname = \"cli\"\npath = \"tools/cli.rs\"\n\n\
+         [[example]]\nname = \"demo\"\npath = \"tools/demo.rs\"\n\n\
+         [[bench]]\nname = \"conv\"\npath = \"benches/conv.rs\"\n",
+    );
+    write(&dir, "tools/cli.rs", "fn main() {}\n");
+    write(&dir, "tools/demo.rs", "fn main() {}\n");
+    write(&dir, "benches/conv.rs", "fn main() {}\n");
+    write(&dir, "src/main.rs", "fn main() {}\n");
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "--init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    let bins: Vec<&str> = v["rust_bins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e[0].as_str().unwrap())
+        .collect();
+    assert!(
+        bins.contains(&"tools/cli.rs"),
+        "[[bin]] con path propio es bin: {bins:?}"
+    );
+    assert!(
+        bins.contains(&"tools/demo.rs"),
+        "[[example]] fuera de examples/ es bin: {bins:?}"
+    );
+    assert!(
+        !bins.contains(&"benches/conv.rs"),
+        "la ruta convencional ya la cubre benches/: {bins:?}"
+    );
+
+    let (code, _out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "--init sale 0");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(dirs.contains("tools/cli.rs"), "dirs: {dirs}");
+    assert!(dirs.contains("tools/demo.rs"), "dirs: {dirs}");
+    assert!(dirs.contains("benches/"), "el directorio sigue: {dirs}");
+}

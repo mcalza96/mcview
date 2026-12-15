@@ -111,6 +111,30 @@ fn is_function_node(kind: &str) -> bool {
     matches!(kind, "function_item" | "function_signature_item")
 }
 
+/// T-RUST-19W: un ítem bien formado cuyo subárbol no contiene errores
+/// (`!has_error`) sigue contando como uso aunque un `ERROR` grueso de
+/// recuperación lo envuelva (la gramática fija a veces traga el archivo
+/// entero bajo la raíz `ERROR`, como el `raw` de `markov.rs`): solo lo
+/// roto alrededor sigue suprimido. Contenedores incluidos (`impl`/`mod`
+/// intactos cobijan ítems intactos); `use`/atributos/token-trees nunca
+/// resetean (sus sitios vienen de sus propios brazos).
+fn is_intact_item(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "function_item"
+            | "function_signature_item"
+            | "const_item"
+            | "static_item"
+            | "struct_item"
+            | "enum_item"
+            | "trait_item"
+            | "type_item"
+            | "union_item"
+            | "impl_item"
+            | "mod_item"
+    ) && !node.has_error()
+}
+
 /// Last `::` segment of a path text.
 fn last_segment(path: &str) -> String {
     path.rsplit("::").next().unwrap_or(path).trim().to_owned()
@@ -2200,7 +2224,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // `use_declaration | attribute_item | token_tree | visibility_modifier`
     // — plus `ERROR`, so a grammar-error subtree of a partly-parsed
     // file (T-RUST-04Q3 (d)) contributes no sites while the intact
-    // items around it still do.
+    // items around it still do. T-RUST-19W: la recuperación a veces es
+    // gruesa (raíz `ERROR` por el `raw` de `markov.rs`) y el `ERROR`
+    // solo suprime lo roto: un ítem intacto (`is_intact_item`)
+    // resetea la marca para su subárbol.
     let mut nodes: Vec<Node> = Vec::new();
     let mut parents: HashMap<usize, Node> = HashMap::new();
     let mut non_use: HashSet<usize> = HashSet::new();
@@ -2220,6 +2247,14 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         | "visibility_modifier"
                         | "ERROR"
                 );
+            // T-RUST-19W: el reseteo vive aquí (no arriba): el `ERROR`
+            // marca, el ítem intacto desmarca; `use`/atributos nunca
+            // desmarcan (el brazo de arriba ya los marca primero).
+            let child_under = if child_under && is_intact_item(n) {
+                false
+            } else {
+                child_under
+            };
             for i in (0..n.child_count()).rev() {
                 let Some(c) = n.child(i) else {
                     continue;

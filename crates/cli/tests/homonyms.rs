@@ -663,3 +663,114 @@ fn ts19p_adaptadores_de_validate_no_divergen_y_se_etiquetan() {
         .unwrap_or(0);
     assert_eq!(copias, 3, "las tres copias cuentan, fue: {g}");
 }
+
+/// Fixture Rust mínimo para T-RUST-19T: `motor_real::sesion_viva`
+/// delega por ruta completa (`crate::efectos_motor::sesion_viva`)
+/// en `efectos_motor::sesion_viva` con otro cuerpo; `es_valido` vive
+/// en dos archivos sin llamarse (control divergente).
+fn write_rs19t(dir: &Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"motor\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("app").join("src")).unwrap();
+    fs::write(
+        dir.join("app").join("Cargo.toml"),
+        "[package]\nname = \"motor\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("src").join("main.rs"),
+        "mod efectos_motor;\nmod motor_real;\nmod limpia_a;\nmod limpia_b;\nfn main() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("src").join("efectos_motor.rs"),
+        "pub fn sesion_viva(inbox: &str, datos: &str) -> bool {\n\
+        \u{20}   let viva = !inbox.is_empty();\n\
+        \u{20}   if !viva {\n\
+        \u{20}       return false;\n\
+        \u{20}   }\n\
+        \u{20}   !datos.is_empty()\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("src").join("motor_real.rs"),
+        "pub fn sesion_viva(inbox: &str, datos: &str) -> bool {\n\
+        \u{20}   let lista = String::from(inbox);\n\
+        \u{20}   if lista.is_empty() {\n\
+        \u{20}       return false;\n\
+        \u{20}   }\n\
+        \u{20}   crate::efectos_motor::sesion_viva(&lista, datos)\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("src").join("limpia_a.rs"),
+        "pub fn es_valido(x: i32) -> bool {\n\
+        \u{20}   let doble = x * 2;\n\
+        \u{20}   if doble > 10 {\n\
+        \u{20}       return true;\n\
+        \u{20}   }\n\
+        \u{20}   false\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("src").join("limpia_b.rs"),
+        "pub fn es_valido(x: i32) -> bool {\n\
+        \u{20}   let triple = x * 3;\n\
+        \u{20}   while triple > 100 {\n\
+        \u{20}       return false;\n\
+        \u{20}   }\n\
+        \u{20}   triple > 0\n\
+         }\n",
+    )
+    .unwrap();
+}
+
+/// Candado T-RUST-19T de punta a punta con Rust real: `sesion_viva`
+/// que delega por `crate::` rinde un grupo PRESENTE pero no
+/// divergente (dos variantes: la delegación no borra); `es_valido`
+/// sin llamada entre copias sigue divergente. En main (sin rutas
+/// completas) el grupo sale divergente, así que cada `assert` cae
+/// como aserción sobre el resultado — nunca como excepción ni
+/// error de import (patrón T-RUST-18L).
+#[test]
+fn rs19t_ruta_crate_no_diverge_control_si() {
+    let dir = fixture("homonyms-19t");
+    write_rs19t(&dir);
+    let v = orient_json(&dir);
+    let grupos = v
+        .get("homonyms")
+        .and_then(|g| g.as_array())
+        .unwrap_or_else(|| panic!("orient --json trae homonyms, fue: {v}"));
+    let g = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("sesion_viva"))
+        .unwrap_or_else(|| panic!("sesion_viva agrupa, fue: {grupos:?}"))
+        .clone();
+    assert_eq!(
+        g.get("variants").and_then(|x| x.as_array()).map(Vec::len),
+        Some(2),
+        "sesion_viva dos variantes, fue: {g}"
+    );
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(false),
+        "delegación por crate:: no diverge, fue: {g}"
+    );
+    let c = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("es_valido"))
+        .unwrap_or_else(|| panic!("es_valido agrupa, fue: {grupos:?}"));
+    assert_eq!(
+        c.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "sin llamada diverge, fue: {c}"
+    );
+}

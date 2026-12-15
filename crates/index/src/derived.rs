@@ -404,6 +404,18 @@ fn homonym_exported(
     true
 }
 
+/// Whether a call site was written with a Rust path qualifier
+/// (T-RUST-19T): `crate::m::f`, `super::f`, `self::f` and `Tipo::f`
+/// all resolve to a `::`-joined path ending in the called name,
+/// while a bare call (`f()`, recursion) resolves to nothing (`""`).
+/// TypeScript type refs carry a module specifier in `path`
+/// (`./x`, `express` — never `::`), so they stay out; only the
+/// Rust row resolves paths (T-RUST-04Q), so other languages keep
+/// `qualified_calls` empty and never change behavior.
+fn is_qualified_path(path: &str, name: &str) -> bool {
+    path.contains("::") && path.rsplit("::").next() == Some(name)
+}
+
 /// Build the `homonyms::HomonymEntry` list from per-file facts
 /// (T-RUST-18N, noise rules T-RUST-18T): every function with a body
 /// skeleton, WITHOUT the duplicates minimum-statements filter — the
@@ -517,6 +529,31 @@ pub(crate) fn homonym_entries(
                 .collect();
             member_calls.sort();
             member_calls.dedup();
+            // T-RUST-19T: the same innermost-function evidence, but
+            // only for calls written with a Rust path qualifier
+            // (`crate::m::f`, `super::f`, `self::f`, `Tipo::f`): a
+            // bare call is the copy calling itself (recursion), a
+            // path call is delegation through another layer. Rule 7
+            // reads these as delegation; `calls` stays untouched.
+            let mut qualified_calls: Vec<String> = ff
+                .ref_sites
+                .iter()
+                .filter(|s| !s.name.is_empty() && s.lexico)
+                .filter(|s| sym.line <= s.line && s.line <= sym.end)
+                .filter(|s| {
+                    !ff.symbols.iter().any(|o| {
+                        o.kind == "function"
+                            && (o.line, &o.name) != (sym.line, &sym.name)
+                            && o.line <= s.line
+                            && s.line <= o.end
+                            && (o.end - o.line) < (sym.end - sym.line)
+                    })
+                })
+                .filter(|s| is_qualified_path(&s.path, &s.name))
+                .map(|s| s.name.clone())
+                .collect();
+            qualified_calls.sort();
+            qualified_calls.dedup();
             // T-RUST-19P rule 8: the same evidence over the copy's
             // WHOLE range, nested closures included (factories return
             // an arrow and the shared call lives inside it) — no
@@ -549,6 +586,7 @@ pub(crate) fn homonym_entries(
                 skeleton: skel,
                 calls,
                 member_calls,
+                qualified_calls,
                 file_refs: file_refs.clone(),
                 // T-RUST-19P rule 8: a bare call to a function defined
                 // in the same file reaches another project function

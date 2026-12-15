@@ -61,7 +61,12 @@
 //!    qualified edge the graph resolves by name) or its file imports
 //!    that symbol (`import { f }`, `import { f as g }`, `mod.f` at
 //!    module scope: `file_refs`, what the graph files under
-//!    `module_refs`). A bare self-reference is the copy calling
+//!    `module_refs`) or its body calls it through a written Rust
+//!    path (`crate::m::f`, `super::f`, `self::f`, `Tipo::f`:
+//!    `qualified_calls`, T-RUST-19T — the extractor resolves the
+//!    path to a `::` name while a bare call resolves to nothing, so
+//!    a path call is delegation, never recursion). A bare
+//!    self-reference is the copy calling
 //!    itself (recursion, `every(isRecord)`), never another layer;
 //!    importing the module for another name (`import { otraCosa }`)
 //!    leaves another name, so it never fires. The exemption is per
@@ -135,6 +140,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// (`file_refs` — what the graph files under `module_refs`:
 /// `import { f }`, `import { f as g }`, `mod.f` at module scope).
 /// All travel as bare names (the graph's by-name pass).
+/// `qualified_calls` (T-RUST-19T) are the bare names this copy
+/// calls through a written Rust path (`crate::m::f`, `super::f`,
+/// `self::f`, `Tipo::f`): the extractor resolves them to a
+/// `::`-joined path ending in the called name, while a bare call
+/// resolves to nothing — so a path call is delegation through
+/// another layer, never recursion. TypeScript/Python paths stay
+/// empty (only the Rust row resolves paths), so their behavior
+/// never changes.
 /// `file_defs` (T-RUST-19P rule 8) lists the function names defined
 /// in the same file: a bare call to one of them reaches another
 /// project function even though it was never imported.
@@ -158,6 +171,12 @@ pub struct HomonymEntry {
     pub calls: Vec<String>,
     pub member_calls: Vec<String>,
     pub file_refs: Vec<String>,
+    /// Bare names called through a written Rust path (T-RUST-19T):
+    /// `crate::m::f`, `super::f`, `self::f`, `Tipo::f`. Subset of
+    /// `calls` by name (lexico sites whose resolved path is
+    /// `::`-joined and ends in the called name); rule 7 reads them
+    /// as delegation, `calls` alone stays recursion.
+    pub qualified_calls: Vec<String>,
     pub file_defs: Vec<String>,
     pub subtree_calls: Vec<String>,
     pub subtree_member_calls: Vec<String>,
@@ -317,20 +336,25 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
 }
 
 /// Whether a copy reaches the shared name through another layer
-/// (rule 7, T-RUST-18Y retorno 1): its body references the name as a
-/// module member (`member_calls`: `svc.f()`, `m["f"]` — the call
-/// edge the graph resolves by name) or its file imports THAT symbol
-/// (`file_refs`: `import { f }`, `import { f as g }`, `mod.f` at
-/// module scope — what the graph files under `module_refs`). A bare
-/// in-body reference (`calls`: recursion, `every(f)`) is the copy
-/// calling itself, never delegation; a file importing the module
-/// for another name leaves that other name, so it never fires
-/// either. Bare names on both sides (the graph's by-name pass):
+/// (rule 7, T-RUST-18Y retorno 1 + T-RUST-19T): its body references
+/// the name as a module member (`member_calls`: `svc.f()`,
+/// `m["f"]` — the call edge the graph resolves by name), through a
+/// written Rust path (`qualified_calls`: `crate::m::f`, `super::f`,
+/// `self::f`, `Tipo::f` — resolved to a `::` path, so never a bare
+/// self-reference), or its file imports THAT symbol (`file_refs`:
+/// `import { f }`, `import { f as g }`, `mod.f` at module scope —
+/// what the graph files under `module_refs`). A bare in-body
+/// reference (`calls`: recursion, `every(f)`) is the copy calling
+/// itself, never delegation; a file importing the module for
+/// another name leaves that other name, so it never fires either.
+/// Bare names on both sides (the graph's by-name pass):
 /// `this.f` on a local receiver and a module-scope stray use of the
 /// name (top-level call, annotation, re-export) can still
 /// over-fire — same documented approximation as before.
 fn reaches_shared(e: &HomonymEntry, name: &str) -> bool {
-    e.member_calls.iter().any(|c| c == name) || e.file_refs.iter().any(|r| r == name)
+    e.member_calls.iter().any(|c| c == name)
+        || e.qualified_calls.iter().any(|c| c == name)
+        || e.file_refs.iter().any(|r| r == name)
 }
 
 /// Whether the variant pair (`a`, `b`: fingerprints) is delegated:

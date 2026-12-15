@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS};
+use super::common::{Findings, read, is_aux, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
 
 
 
@@ -460,15 +460,20 @@ pub(crate) fn server_starter_func(src: &str) -> Option<String> {
 
 /// Entrada calificada (`archivo:func`, con su procedencia) cuando el archivo
 /// declara a qué llama, o `None` para archivo entero como antes. Orden: lo que
-/// `[project.scripts]` nombra (si está definido aquí) > la única llamada del
+/// `[project.scripts]` (o `[project.entry-points]`, vía `origin`) nombra (si está definido aquí) > la única llamada del
 /// bloque `__main__` a este archivo > la función que arranca el servidor.
-fn qualify_entrypoint(rel: &str, src: &str, script_func: Option<&str>) -> Option<(String, String)> {
+fn qualify_entrypoint(
+    rel: &str,
+    src: &str,
+    script_func: Option<&str>,
+    origin: &str,
+) -> Option<(String, String)> {
     let defs = module_level_defs(src);
     if let Some(f) = script_func {
         if defs.contains(f) {
             return Some((
                 format!("{rel}:{f}"),
-                format!("declared in [project.scripts] (calls `{f}()`)"),
+                format!("{origin} (calls `{f}()`)"),
             ));
         }
     }
@@ -564,41 +569,6 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
     // llamada lo alcanza. Sin llamada nombrable, archivo entero como antes.
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut by_file: HashMap<String, Vec<usize>> = HashMap::new();
-    let add = |rel: &str,
-               why: &str,
-               out: &mut Findings,
-               seen: &mut BTreeSet<String>,
-               by_file: &mut HashMap<String, Vec<usize>>| {
-        if !seen.insert(rel.to_string()) {
-            return;
-        }
-        let file = entry_file(rel).to_string();
-        let qualified = rel.contains(':');
-        match by_file.get(&file) {
-            None => {
-                by_file.insert(file, vec![out.entrypoints.len()]);
-                out.entrypoints.push((rel.to_string(), why.to_string()));
-            }
-            Some(pos) => {
-                if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
-                    return;
-                }
-                if !qualified {
-                    // El archivo entero nunca desplaza a una llamada
-                    // calificada del mismo archivo.
-                    return;
-                }
-                if let Some(&i) = pos.iter().find(|&&i| !out.entrypoints[i].0.contains(':')) {
-                    out.entrypoints[i] = (rel.to_string(), why.to_string());
-                } else {
-                    let mut v = pos.clone();
-                    v.push(out.entrypoints.len());
-                    by_file.insert(file, v);
-                    out.entrypoints.push((rel.to_string(), why.to_string()));
-                }
-            }
-        }
-    };
 
     let pyproject = root.join("pyproject.toml");
     if pyproject.exists() {
@@ -608,10 +578,10 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
                 continue;
             }
             let src = read(&root.join(&rel));
-            match qualify_entrypoint(&rel, &src, func.as_deref()) {
-                Some((q, why)) => add(&q, &why, out, &mut seen, &mut by_file),
+            match qualify_entrypoint(&rel, &src, func.as_deref(), "declared in [project.scripts]") {
+                Some((q, why)) => add_entrypoint(&q, &why, out, &mut seen, &mut by_file),
                 None => {
-                    add(
+                    add_entrypoint(
                         &rel,
                         "declared in [project.scripts]",
                         out,
@@ -636,7 +606,7 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         for rel in find_py_refs(&read(&p)) {
             if root.join(&rel).exists() {
                 let why = format!("runs in {name}");
-                add(&rel, &why, out, &mut seen, &mut by_file);
+                add_entrypoint(&rel, &why, out, &mut seen, &mut by_file);
             }
         }
     }
@@ -654,13 +624,13 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         if !has_server && !has_main {
             continue;
         }
-        match qualify_entrypoint(p, &src, None) {
+        match qualify_entrypoint(p, &src, None, "declared in [project.scripts]") {
             Some((q, why)) => {
-                add(&q, &why, out, &mut seen, &mut by_file);
+                add_entrypoint(&q, &why, out, &mut seen, &mut by_file);
             }
             None => {
                 if has_server {
-                    add(
+                    add_entrypoint(
                         p,
                         "starts a server (uvicorn.run / serve_forever)",
                         out,
@@ -668,7 +638,7 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
                         &mut by_file,
                     );
                 } else {
-                    add(
+                    add_entrypoint(
                         p,
                         "has an `if __name__ == \"__main__\"` block",
                         out,
@@ -678,5 +648,1314 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
                 }
             }
         }
+    }
+
+    // T-RUST-19O: la API pública de las librerías que publica el repo.
+    detect_lib_entries(root, out, &mut seen, &mut by_file);
+}
+
+/// Una entrada de proceso/archivo, con la regla 18I: el archivo entero nunca
+/// desplaza a una llamada calificada del mismo archivo (una calificada sí
+/// mejora un archivo entero).
+fn add_entrypoint(
+    rel: &str,
+    why: &str,
+    out: &mut Findings,
+    seen: &mut BTreeSet<String>,
+    by_file: &mut HashMap<String, Vec<usize>>,
+) {
+    if !seen.insert(rel.to_string()) {
+        return;
+    }
+    let file = entry_file(rel).to_string();
+    let qualified = rel.contains(':');
+    match by_file.get(&file) {
+        None => {
+            by_file.insert(file, vec![out.entrypoints.len()]);
+            out.entrypoints.push((rel.to_string(), why.to_string()));
+        }
+        Some(pos) => {
+            if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
+                return;
+            }
+            if !qualified {
+                // El archivo entero nunca desplaza a una llamada
+                // calificada del mismo archivo.
+                return;
+            }
+            if let Some(&i) = pos.iter().find(|&&i| !out.entrypoints[i].0.contains(':')) {
+                out.entrypoints[i] = (rel.to_string(), why.to_string());
+            } else {
+                let mut v = pos.clone();
+                v.push(out.entrypoints.len());
+                by_file.insert(file, v);
+                out.entrypoints.push((rel.to_string(), why.to_string()));
+            }
+        }
+    }
+}
+
+// ------------------------------------------- detect: published library API
+//
+// T-RUST-19O, gemelo Python de T-RUST-19N (librería TS compilada): `--init`
+// en librerías Python no declaraba la API pública como raíz. Caso:
+// `github.com/PrefectHQ/fastmcp`: solo los archivos del CLI eran raíces y
+// la librería salía DEAD.
+//
+// Punto 1: se leen de `pyproject.toml` los paquetes que se publican:
+// `[project] name` (layout `src/` o plano), `hatch ... wheel.packages`,
+// `setuptools` (`packages` o `packages.find`), `poetry.packages`,
+// `uv.workspace.members` (cada miembro con su pyproject), y
+// `[project.entry-points]` además de `[project.scripts]` (los scripts de los
+// miembros también: la raíz ya leía solo los suyos).
+// Punto 2: por paquete, raíz su `__init__.py` (y el de cada subpaquete con
+// `__init__.py` propio) y lo que reexporta (`__all__` si lo define; si no,
+// los nombres importados que no empiezan con `_`), con comentario. Los
+// módulos planos no se declaran enteros (ver `declare_pkg_tree`).
+// Punto 3: nombres (y archivos/dirs) con `_` inicial nunca son raíz.
+// Punto 4: lo irresoluble va a `notes` (sale como comentario en el toml).
+//
+// El `__init__.py` como raíz de archivo alcanza por las aristas de import
+// normales (medido en fixture: `from demo.mod import Cosa` + `__getattr__`
+// perezoso + `TYPE_CHECKING` mantienen viva a `Cosa` y `huerfana` sigue
+// DEAD). Las superficies `__init__.py:Nombre` siembran además los nombres
+// definidos ahí; para los solo importados no siembran nada (el seed busca el
+// símbolo en ese archivo) pero documentan la API en el toml.
+
+/// Un import en un `__init__.py`: `spec` punteado (`""` = `from . import`),
+/// `level` puntos (`0` = absoluto), nombres ligados.
+struct InitImport {
+    spec: String,
+    level: usize,
+    names: Vec<String>,
+}
+
+/// Imports de un `__init__.py` con su spec (`from .x import n`, `from .
+/// import m`, `import a.b`). Sin `__future__` (directiva, no API).
+fn init_imports(src: &str) -> Vec<InitImport> {
+    let mut out = Vec::new();
+    for st in init_statements(src) {
+        if let Some(rest) = st.strip_prefix("from ") {
+            if let Some((module, names)) = rest.split_once(" import ") {
+                let module = module.trim();
+                if module == "__future__" {
+                    continue;
+                }
+                let dots = module.chars().take_while(|&c| c == '.').count();
+                let (level, spec) = if dots > 0 {
+                    (dots, module[dots..].to_string())
+                } else {
+                    (0, module.to_string())
+                };
+                let mut names_vec = Vec::new();
+                let mut names_s = names.trim().to_string();
+                if names_s.starts_with('(') && names_s.ends_with(')') {
+                    names_s = names_s[1..names_s.len() - 1].to_string();
+                }
+                for item in split_top_commas(&names_s) {
+                    let b = bound_name(&item);
+                    if b.is_empty() || b == "*" {
+                        continue;
+                    }
+                    names_vec.push(b);
+                }
+                if names_vec.is_empty() {
+                    continue;
+                }
+                out.push(InitImport { spec, level, names: names_vec });
+            }
+            continue;
+        }
+        if let Some(rest) = st.strip_prefix("import ") {
+            for item in split_top_commas(rest) {
+                let parts: Vec<&str> = item.split_whitespace().collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                // `import a.b [as c]`: el spec es la ruta; el ligado no es
+                // un reexport nombrable (es el módulo): no da superficie.
+                let spec = parts[0].to_string();
+                if spec == "__future__" || spec.is_empty() {
+                    continue;
+                }
+                out.push(InitImport { spec, level: 0, names: Vec::new() });
+            }
+            continue;
+        }
+    }
+    out
+}
+
+/// Resuelve el spec de un import de `__init__.py` a archivo relativo:
+/// relativo contra el paquete (`level` puntos), absoluto contra el propio
+/// tope o contra otro paquete publicado conocido. `None` si no existe
+/// (externo o namespace): se calla, no es raíz.
+fn resolve_import_file(
+    root: &Path,
+    pkg_rel: &str,
+    top: &str,
+    known_tops: &std::collections::HashMap<String, String>,
+    spec: &str,
+    level: usize,
+) -> Option<String> {
+    let base: String = if level > 0 {
+        let mut dir = pkg_rel.to_string();
+        for _ in 1..level {
+            dir = match dir.rfind('/') {
+                Some(i) => dir[..i].to_string(),
+                None => String::new(),
+            };
+        }
+        if spec.is_empty() {
+            return None;
+        }
+        normpath(&join_rel(&dir, &spec.replace('.', "/")))
+    } else {
+        let mut parts: Vec<&str> = spec.split('.').collect();
+        if parts.is_empty() || parts[0].is_empty() {
+            return None;
+        }
+        let dir = if parts[0] == top {
+            parts.remove(0);
+            // `from <top> import x`: x vive bajo el propio paquete (o es su
+            // `__init__` cuando no queda resto).
+            let pkg_top: String = pkg_rel.to_string();
+            if parts.is_empty() {
+                return Some(normpath(&join_rel(&pkg_top, "__init__.py")));
+            }
+            normpath(&join_rel(&pkg_top, &parts.join("/")))
+        } else if let Some(known) = known_tops.get(parts[0]) {
+            parts.remove(0);
+            if parts.is_empty() {
+                return Some(normpath(&join_rel(known, "__init__.py")));
+            }
+            normpath(&join_rel(known, &parts.join("/")))
+        } else {
+            return None;
+        };
+        dir
+    };
+    if root.join(format!("{base}.py")).is_file() {
+        return Some(format!("{base}.py"));
+    }
+    if root.join(&base).join("__init__.py").is_file() {
+        return Some(normpath(&join_rel(&base, "__init__.py")));
+    }
+    None
+}
+
+/// Un paquete publicado: dir relativo a la raíz, nombre para el `why`,
+/// procedencia (`pyproject…` / `miembro/pyproject…`).
+struct LibPkg {
+    dir: String,
+    dotted: String,
+    origin: String,
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut cs = s.chars();
+    match cs.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Punto 3: `_` inicial nunca es raíz por esto.
+fn is_public_name(name: &str) -> bool {
+    is_ident(name) && !name.starts_with('_')
+}
+
+/// Sentencias lógicas de un `__init__.py`: une continuaciones (`\` y
+/// paréntesis/corchetes/llaves) y quita comentarios respetando strings
+/// (incluso triples multilínea); `;` a profundidad 0 separa. El indentado
+/// NO se filtra a propósito: el `__getattr__` perezoso (fastmcp, Scrapling)
+/// y los bloques `if TYPE_CHECKING:` declaran la API con imports
+/// indentados, y un `__init__.py` es declarativo (un import local a función
+/// fuera de esos dos idiomas es ruido, fail-open documentado).
+fn init_statements(src: &str) -> Vec<String> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth: usize = 0;
+    let mut i = 0;
+    let push = |cur: &mut String, out: &mut Vec<String>| {
+        let s = cur.trim().to_string();
+        if !s.is_empty() {
+            out.push(s);
+        }
+        cur.clear();
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '#' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let triple = i + 2 < chars.len() && chars[i + 1] == c && chars[i + 2] == c;
+            if triple {
+                cur.push(c);
+                cur.push(c);
+                cur.push(c);
+                i += 3;
+                while i < chars.len() {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        cur.push(chars[i]);
+                        cur.push(chars[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    cur.push(chars[i]);
+                    if chars[i] == c
+                        && i + 2 < chars.len()
+                        && chars[i + 1] == c
+                        && chars[i + 2] == c
+                    {
+                        cur.push(c);
+                        cur.push(c);
+                        i += 3;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            cur.push(c);
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] != '\n' {
+                    cur.push(chars[i]);
+                    cur.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == c {
+                    cur.push(c);
+                    i += 1;
+                    break;
+                }
+                if chars[i] == '\n' {
+                    // String simple cortado por salto: se cierra y el salto
+                    // separa (como el escáner de decoradores).
+                    push(&mut cur, &mut out);
+                    i += 1;
+                    break;
+                }
+                cur.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+        if c == '\\' && i + 1 < chars.len() && chars[i + 1] == '\n' {
+            i += 2;
+            continue;
+        }
+        match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                cur.push(c);
+            }
+            ';' if depth == 0 => push(&mut cur, &mut out),
+            '\n' if depth == 0 => push(&mut cur, &mut out),
+            _ => cur.push(c),
+        }
+        i += 1;
+    }
+    push(&mut cur, &mut out);
+    out
+}
+
+/// Strings literales de un fragmento (`__all__ = [...]`): comilla simple o
+/// doble, con escapes.
+fn quoted_strings(s: &str) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' || c == '\'' {
+            let mut v = String::new();
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    v.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == c {
+                    i += 1;
+                    break;
+                }
+                v.push(chars[i]);
+                i += 1;
+            }
+            out.push(v);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Parte por comas a profundidad 0 (los statements ya vienen balanceados).
+fn split_top_commas(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth: usize = 0;
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if let Some(q) = quote {
+            cur.push(c);
+            if c == '\\' {
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                }
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                cur.push(c);
+            }
+            ',' if depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// El nombre ligado por un item de import (`a` / `a as b`).
+fn bound_name(item: &str) -> String {
+    let parts: Vec<&str> = item.split_whitespace().collect();
+    if parts.len() >= 3 && parts[parts.len() - 2] == "as" {
+        parts[parts.len() - 1].to_string()
+    } else if parts.len() == 1 && parts[0].contains('.') && !parts[0].contains('(') {
+        // `import a.b` liga `a` (sin `as`).
+        parts[0].split('.').next().unwrap_or("").to_string()
+    } else {
+        parts.first().unwrap_or(&"").to_string()
+    }
+}
+
+/// `(nombres __all__, nombres importados)` de un `__init__.py`, ya sin `_`
+/// inicial (punto 3). `__all__` manda cuando existe (con `=` o `+=`); si no,
+/// los nombres ligados por `from…import` / `import` (con `as`, sin `*`).
+pub(crate) fn init_public_names(src: &str) -> (Vec<String>, Vec<String>) {
+    let mut all: Vec<String> = Vec::new();
+    let mut imported: Vec<String> = Vec::new();
+    let push = |v: &mut Vec<String>, n: String| {
+        let n = n.trim().trim_matches(',').to_string();
+        if is_public_name(&n) && !v.contains(&n) {
+            v.push(n);
+        }
+    };
+    for st in init_statements(src) {
+        if let Some(rest) = st.strip_prefix("__all__") {
+            let rest = rest.trim_start();
+            let body = rest
+                .strip_prefix("+=")
+                .or_else(|| rest.strip_prefix('='));
+            if let Some(list) = body {
+                for n in quoted_strings(list) {
+                    push(&mut all, n);
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = st.strip_prefix("from ") {
+            if let Some((module, names)) = rest.split_once(" import ") {
+                // `from __future__ import …` es directiva del compilador,
+                // nunca API pública.
+                if module.trim() == "__future__" {
+                    continue;
+                }
+                let mut names = names.trim().to_string();
+                if names.starts_with('(') && names.ends_with(')') {
+                    names = names[1..names.len() - 1].to_string();
+                }
+                for item in split_top_commas(&names) {
+                    let b = bound_name(&item);
+                    if b.is_empty() || b == "*" {
+                        continue;
+                    }
+                    push(&mut imported, b);
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = st.strip_prefix("import ") {
+            for item in split_top_commas(rest) {
+                let b = bound_name(&item);
+                if !b.is_empty() {
+                    push(&mut imported, b);
+                }
+            }
+            continue;
+        }
+    }
+    (all, imported)
+}
+
+// ------------------------------------------------- pyproject: qué se publica
+
+fn toml_table<'a>(doc: &'a toml::Value, keys: &[&str]) -> Option<&'a toml::Table> {
+    let mut v = doc;
+    for k in keys {
+        v = v.get(*k)?;
+    }
+    v.as_table()
+}
+
+fn toml_strs(v: &toml::Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn has_init(root: &Path, dir_rel: &str) -> bool {
+    root.join(dir_rel).join("__init__.py").is_file()
+}
+
+/// Nombre de proyecto → nombre de módulo (`-` a `_`, más variante en
+/// minúsculas): `fastmcp-slim` → `fastmcp_slim`.
+fn project_name_candidates(name: &str) -> Vec<String> {
+    let norm = name.replace('-', "_");
+    let lower = norm.to_lowercase();
+    if lower == norm { vec![norm] } else { vec![norm, lower] }
+}
+
+fn seg_hit(patterns: &[String], dotted: &str) -> bool {
+    let text: Vec<char> = dotted.chars().collect();
+    patterns.iter().any(|p| {
+        seg_match(
+            &p.chars().collect::<Vec<_>>(),
+            &text,
+        )
+    })
+}
+
+/// Paquetes que un pyproject publica con base en `base_rel` (`""` = raíz).
+/// Lo irresoluble va a `missing` (punto 4), no se calla.
+fn base_published_pkgs(
+    root: &Path,
+    base_rel: &str,
+    doc: &toml::Value,
+    origin_base: &str,
+    missing: &mut Vec<String>,
+) -> Vec<LibPkg> {
+    let mut out: Vec<LibPkg> = Vec::new();
+    let mut seen_dir: BTreeSet<String> = BTreeSet::new();
+    let mut emit = |dir: String, dotted: String, origin: String, out: &mut Vec<LibPkg>| {
+        let dir = normpath(&dir);
+        if seen_dir.insert(dir.clone()) {
+            out.push(LibPkg { dir, dotted, origin });
+        }
+    };
+    // [project] name, layout src/ o plano.
+    if let Some(name) = doc
+        .get("project")
+        .and_then(|p| p.get("name"))
+        .and_then(|n| n.as_str())
+    {
+        let mut ok = false;
+        for cand in project_name_candidates(name) {
+            for layout in [format!("src/{cand}"), cand.clone()] {
+                let dir = normpath(&join_rel(base_rel, &layout));
+                if has_init(root, &dir) {
+                    let how = if layout.starts_with("src/") {
+                        "src layout"
+                    } else {
+                        "flat layout"
+                    };
+                    emit(
+                        dir,
+                        cand.clone(),
+                        format!("{origin_base} [project] name '{name}' ({how})"),
+                        &mut out,
+                    );
+                    ok = true;
+                    break;
+                }
+            }
+            if ok {
+                break;
+            }
+        }
+        if !ok {
+            missing.push(format!(
+                "{origin_base} [project] name '{name}': no `__init__.py` under it (src/ nor flat): not declared"
+            ));
+        }
+    }
+    // [tool.hatch.build.targets.wheel] packages (rutas: `fastmcp`, `src/x`).
+    if let Some(pkgs) = toml_table(doc, &["tool", "hatch", "build", "targets", "wheel"])
+        .and_then(|t| t.get("packages"))
+    {
+        for entry in toml_strs(pkgs) {
+            let dir = normpath(&join_rel(base_rel, &entry));
+            if has_init(root, &dir) {
+                emit(
+                    dir,
+                    entry.replace('/', "."),
+                    format!("{origin_base} [tool.hatch.build.targets.wheel] packages"),
+                    &mut out,
+                );
+            } else {
+                missing.push(format!(
+                    "{origin_base} [tool.hatch.build.targets.wheel] packages: '{entry}' has no `__init__.py`: not declared"
+                ));
+            }
+        }
+    }
+    // [tool.setuptools] packages (punteados) o packages.find.
+    if let Some(pkgs) = toml_table(doc, &["tool", "setuptools"]).and_then(|t| t.get("packages")) {
+        if pkgs.is_array() {
+            for dotted in toml_strs(pkgs) {
+                let dir = normpath(&join_rel(base_rel, &dotted.replace('.', "/")));
+                if has_init(root, &dir) {
+                    emit(
+                        dir,
+                        dotted.clone(),
+                        format!("{origin_base} [tool.setuptools] packages"),
+                        &mut out,
+                    );
+                } else {
+                    missing.push(format!(
+                        "{origin_base} [tool.setuptools] packages: '{dotted}' has no `__init__.py`: not declared"
+                    ));
+                }
+            }
+        } else if let Some(find) = pkgs.as_table().and_then(|t| t.get("find")) {
+            let map = find.as_table();
+            let wheres = map
+                .and_then(|t| t.get("where"))
+                .map(toml_strs)
+                .unwrap_or_else(|| vec![".".to_string()]);
+            let include = map
+                .and_then(|t| t.get("include"))
+                .map(toml_strs)
+                .unwrap_or_else(|| vec!["*".to_string()]);
+            let exclude = map
+                .and_then(|t| t.get("exclude"))
+                .map(toml_strs)
+                .unwrap_or_default();
+            for w in wheres {
+                let wrel = normpath(&join_rel(base_rel, &w));
+                for (dir, dotted) in find_subpackages(root, &wrel) {
+                    if seg_hit(&include, &dotted) && !seg_hit(&exclude, &dotted) {
+                        emit(
+                            dir,
+                            dotted.clone(),
+                            format!("{origin_base} [tool.setuptools] packages.find"),
+                            &mut out,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // [tool.poetry] packages ({include, from} o string).
+    if let Some(arr) = toml_table(doc, &["tool", "poetry"])
+        .and_then(|t| t.get("packages"))
+        .and_then(|v| v.as_array())
+    {
+        for item in arr {
+            let (include, from) = match item {
+                toml::Value::String(s) => (s.clone(), String::new()),
+                toml::Value::Table(t) => (
+                    t.get("include")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    t.get("from")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+                _ => continue,
+            };
+            if include.is_empty() {
+                continue;
+            }
+            let dir = normpath(&join_rel(base_rel, &join_rel(&from, &include)));
+            if has_init(root, &dir) {
+                emit(
+                    dir,
+                    include.replace('/', "."),
+                    format!("{origin_base} [tool.poetry] packages"),
+                    &mut out,
+                );
+            } else {
+                missing.push(format!(
+                    "{origin_base} [tool.poetry] packages: '{include}' has no `__init__.py`: not declared"
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Subpaquetes bajo `wrel`: dirs con `__init__.py` (recursivo, ordenado),
+/// con su nombre punteado relativo a `wrel`. Los dirs sin `__init__` se
+/// atraviesan (namespaces), como `find_packages`.
+fn find_subpackages(root: &Path, wrel: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![wrel.to_string()];
+    while let Some(dir) = stack.pop() {
+        let abs = if dir.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(&dir)
+        };
+        let mut names: Vec<String> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&abs) {
+            for e in rd.flatten() {
+                names.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+        names.sort();
+        for n in names {
+            if n.starts_with('.') {
+                continue;
+            }
+            let rel = normpath(&join_rel(&dir, &n));
+            if !root.join(&rel).is_dir() {
+                continue;
+            }
+            if root.join(&rel).join("__init__.py").is_file() {
+                let dotted = if wrel.is_empty() || wrel == "." {
+                    rel.replace('/', ".")
+                } else {
+                    rel.strip_prefix(&format!("{wrel}/"))
+                        .unwrap_or(&rel)
+                        .replace('/', ".")
+                };
+                out.push((rel.clone(), dotted));
+            }
+            stack.push(rel);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Miembros del workspace uv con pyproject propio (ordenados).
+fn workspace_member_dirs(root: &Path, doc: &toml::Value) -> Vec<String> {
+    let mut patterns: Vec<String> = Vec::new();
+    if let Some(arr) = doc
+        .get("tool")
+        .and_then(|t| t.get("uv"))
+        .and_then(|u| u.get("workspace"))
+        .and_then(|w| w.get("members"))
+        .and_then(|m| m.as_array())
+    {
+        for i in arr {
+            if let Some(s) = i.as_str() {
+                patterns.push(s.to_string());
+            }
+        }
+    }
+    let mut dirs: Vec<String> = Vec::new();
+    for pat in patterns {
+        let mut hits = glob_rel(root, &pat);
+        hits.sort();
+        for hit in hits {
+            if root.join(&hit).is_dir()
+                && root.join(&hit).join("pyproject.toml").is_file()
+                && !dirs.contains(&hit)
+            {
+                dirs.push(hit);
+            }
+        }
+    }
+    dirs.sort();
+    dirs
+}
+
+/// `mod:func` de consola: `None` si malformado; sin `:` solo vale para
+/// entry-points (los scripts exigen callable, como antes).
+fn parse_console_target(s: &str, colon_optional: bool) -> Option<(String, Option<String>)> {
+    match s.split_once(':') {
+        Some((m, f)) => {
+            if m.is_empty()
+                || !m
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                || f.is_empty()
+                || !f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return None;
+            }
+            Some((m.to_string(), Some(f.to_string())))
+        }
+        None => {
+            if !colon_optional
+                || s.is_empty()
+                || !s
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+            {
+                return None;
+            }
+            Some((s.to_string(), None))
+        }
+    }
+}
+
+/// Objetivos de consola de un pyproject vía TOML: `[project.scripts]` más
+/// cada grupo de `[project.entry-points]`. (Los scripts de la raíz los sigue
+/// leyendo el escáner textual de antes, sin cambios.)
+fn toml_console_targets(doc: &toml::Value) -> Vec<(String, Option<String>, String)> {
+    let mut out = Vec::new();
+    if let Some(scripts) = doc
+        .get("project")
+        .and_then(|p| p.get("scripts"))
+        .and_then(|v| v.as_table())
+    {
+        let mut names: Vec<&String> = scripts.keys().collect();
+        names.sort();
+        for n in names {
+            if let Some(s) = scripts[n].as_str() {
+                if let Some((m, f)) = parse_console_target(s, false) {
+                    out.push((m, f, "declared in [project.scripts]".to_string()));
+                }
+            }
+        }
+    }
+    if let Some(groups) = doc
+        .get("project")
+        .and_then(|p| p.get("entry-points"))
+        .and_then(|v| v.as_table())
+    {
+        let mut gnames: Vec<&String> = groups.keys().collect();
+        gnames.sort();
+        for g in gnames {
+            if let Some(table) = groups[g].as_table() {
+                let mut names: Vec<&String> = table.keys().collect();
+                names.sort();
+                for n in names {
+                    if let Some(s) = table[n].as_str() {
+                        if let Some((m, f)) = parse_console_target(s, true) {
+                            out.push((m, f, format!("declared in [project.entry-points] '{g}'")));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Inserción de la fase lib (T-RUST-19O): solo agrega, nunca desplaza. La
+/// raíz archivo (`__init__.py`, módulos) convive con los nombres
+/// reexportados (`__init__.py:Nombre`); y una raíz archivo de lib nunca
+/// pisa una entrada de proceso (la precisión 18I manda).
+fn add_lib_entrypoint(
+    rel: &str,
+    why: &str,
+    out: &mut Findings,
+    seen: &mut BTreeSet<String>,
+    by_file: &mut HashMap<String, Vec<usize>>,
+) {
+    if !seen.insert(rel.to_string()) {
+        return;
+    }
+    let file = entry_file(rel).to_string();
+    match by_file.get(&file) {
+        None => {
+            by_file.insert(file, vec![out.entrypoints.len()]);
+            out.entrypoints.push((rel.to_string(), why.to_string()));
+        }
+        Some(pos) => {
+            if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
+                return;
+            }
+            if rel.contains(':') {
+                let mut v = pos.clone();
+                v.push(out.entrypoints.len());
+                by_file.insert(file, v);
+                out.entrypoints.push((rel.to_string(), why.to_string()));
+            }
+        }
+    }
+}
+
+/// Declara el `__init__.py` de un paquete y lo que reexporta:
+/// `__init__.py:Nombre` a `[surfaces]` más `archivo:Nombre` donde el
+/// `__init__` lo importa (el seed siembra el símbolo donde está definido;
+/// el `__init__:Nombre` solo documenta cuando es puro import). Recursa en
+/// subpaquetes con `__init__.py` propio. Los módulos planos no se declaran
+/// enteros: medido en FreeHand, declarar `tui.py` entero revive `confirm`
+/// y rompe la aceptación 3 (19G); si el módulo provee lo reexportado, sus
+/// nombres igual quedan como raíz vía la superficie. Nada con `_` inicial
+/// (punto 3).
+#[allow(clippy::too_many_arguments)]
+fn declare_pkg_tree(
+    root: &Path,
+    pkg_rel: &str,
+    dotted: &str,
+    origin: &str,
+    top: &str,
+    known_tops: &std::collections::HashMap<String, String>,
+    out: &mut Findings,
+    seen: &mut BTreeSet<String>,
+    by_file: &mut HashMap<String, Vec<usize>>,
+) {
+    let init_rel = join_rel(pkg_rel, "__init__.py");
+    let src = read(&root.join(&init_rel));
+    let (all, imported) = init_public_names(&src);
+    let (public, via_all) = if all.is_empty() {
+        (imported, false)
+    } else {
+        (all, true)
+    };
+    let shown = if public.len() <= 10 {
+        public.join(", ")
+    } else {
+        format!(
+            "{} … and {} more",
+            public[..10].join(", "),
+            public.len() - 10
+        )
+    };
+    let why_init = if public.is_empty() {
+        format!("public API of published package '{dotted}' ({origin}): no public re-exports found")
+    } else {
+        format!("public API of published package '{dotted}' ({origin}): re-exports {shown}")
+    };
+    add_lib_entrypoint(&init_rel, &why_init, out, seen, by_file);
+    for n in &public {
+        let why = if via_all {
+            format!("re-exported by {init_rel} (__all__ of published package '{dotted}')")
+        } else {
+            format!("re-exported by {init_rel} (imported name: no __all__ in {init_rel})")
+        };
+        add_lib_entrypoint(&format!("{init_rel}:{n}"), &why, out, seen, by_file);
+    }
+    // Lo importado por el `__init__`, sembrado donde está definido: el seed
+    // `archivo:Nombre` revive el símbolo aunque la arista de import no
+    // resuelva (cadenas perezosas, namespaces). Sin `_` inicial (punto 3);
+    // lo irresoluble (externo) se calla.
+    for imp in init_imports(&src) {
+        if imp.spec.is_empty() {
+            continue;
+        }
+        let Some(file) = resolve_import_file(root, pkg_rel, top, known_tops, &imp.spec, imp.level)
+        else {
+            continue;
+        };
+        for n in &imp.names {
+            if !is_public_name(n) {
+                continue;
+            }
+            add_lib_entrypoint(
+                &format!("{file}:{n}"),
+                &format!("provides re-exported '{n}' to {init_rel} (imported from '{}')", imp.spec),
+                out,
+                seen,
+                by_file,
+            );
+        }
+    }
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root.join(pkg_rel)) {
+        for e in rd.flatten() {
+            names.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    for n in names {
+        if n.starts_with('_') || n.starts_with('.') {
+            continue;
+        }
+        let rel = join_rel(pkg_rel, &n);
+        // Solo subpaquetes con `__init__.py` propio (su `__init__` es la
+        // raíz, no sus módulos): el resto del árbol no es API declarada.
+        if root.join(&rel).is_dir() && root.join(&rel).join("__init__.py").is_file() {
+            declare_pkg_tree(
+                root,
+                &normpath(&rel),
+                &format!("{dotted}.{n}"),
+                origin,
+                top,
+                known_tops,
+                out,
+                seen,
+                by_file,
+            );
+        }
+    }
+}
+
+/// Punto 1+2 del ticket: paquetes publicados (raíz + miembros uv) y sus
+/// puntos de consola; punto 4: lo irresoluble a `notes`.
+pub(crate) fn detect_lib_entries(
+    root: &Path,
+    out: &mut Findings,
+    seen: &mut BTreeSet<String>,
+    by_file: &mut HashMap<String, Vec<usize>>,
+) {
+    let read_doc = |base_rel: &str| -> Option<toml::Value> {
+        let p = if base_rel.is_empty() {
+            root.join("pyproject.toml")
+        } else {
+            root.join(base_rel).join("pyproject.toml")
+        };
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|s| toml::from_str(&s).ok())
+    };
+    let Some(root_doc) = read_doc("") else {
+        return;
+    };
+    let mut bases = vec![String::new()];
+    for m in workspace_member_dirs(root, &root_doc) {
+        if !bases.contains(&m) {
+            bases.push(m);
+        }
+    }
+    // Pre-pase: paquetes de todas las bases, para que los imports absolutos
+    // cruzados entre miembros resuelvan (`known_tops` global).
+    let mut per_base: Vec<(String, toml::Value, String, Vec<LibPkg>, Vec<String>)> = Vec::new();
+    let mut known_tops: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for base in &bases {
+        let doc = if base.is_empty() {
+            root_doc.clone()
+        } else {
+            match read_doc(base) {
+                Some(d) => d,
+                None => continue,
+            }
+        };
+        let origin_base = if base.is_empty() {
+            "pyproject".to_string()
+        } else {
+            format!("{base}/pyproject")
+        };
+        let mut missing: Vec<String> = Vec::new();
+        let pkgs = base_published_pkgs(root, base, &doc, &origin_base, &mut missing);
+        for pkg in &pkgs {
+            let top_name = pkg.dotted.split('.').next().unwrap_or("").to_string();
+            if !top_name.is_empty() {
+                known_tops.entry(top_name).or_insert_with(|| pkg.dir.clone());
+            }
+        }
+        per_base.push((base.clone(), doc, origin_base, pkgs, missing));
+    }
+    for (base, doc, origin_base, pkgs, missing) in &per_base {
+        for (module, func, origin) in toml_console_targets(&doc) {
+            if base.is_empty() && origin == "declared in [project.scripts]" {
+                // Los scripts de la raíz ya los leyó el escáner textual.
+                continue;
+            }
+            let origin = if base.is_empty() {
+                origin
+            } else {
+                origin.replacen("[project.", &format!("{base}/pyproject [project."), 1)
+            };
+            let rel = normpath(&join_rel(base, &format!("{}.py", module.replace('.', "/"))));
+            if !root.join(&rel).is_file() {
+                continue;
+            }
+            let src = read(&root.join(&rel));
+            match qualify_entrypoint(&rel, &src, func.as_deref(), &origin) {
+                Some((q, why)) => add_entrypoint(&q, &why, out, seen, by_file),
+                None => add_entrypoint(&rel, &origin, out, seen, by_file),
+            }
+        }
+        for pkg in pkgs {
+            let top_name = pkg.dotted.split('.').next().unwrap_or("");
+            declare_pkg_tree(
+                root,
+                &pkg.dir,
+                &pkg.dotted,
+                &pkg.origin,
+                top_name,
+                &known_tops,
+                out,
+                seen,
+                by_file,
+            );
+        }
+        out.notes.extend(missing.iter().cloned());
+    }
+}
+
+#[cfg(test)]
+mod tests_19o {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mktree(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19o-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn wfile(dir: &Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn lib_entries(dir: &Path) -> (Vec<(String, String)>, Vec<String>) {
+        let mut out = Findings::default();
+        let mut seen = BTreeSet::new();
+        let mut by_file: HashMap<String, Vec<usize>> = HashMap::new();
+        detect_lib_entries(dir, &mut out, &mut seen, &mut by_file);
+        (out.entrypoints, out.notes)
+    }
+
+    fn rels(entries: &[(String, String)]) -> Vec<&str> {
+        entries.iter().map(|(r, _)| r.as_str()).collect()
+    }
+
+    fn why_of<'a>(entries: &'a [(String, String)], rel: &str) -> &'a str {
+        entries
+            .iter()
+            .find(|(r, _)| r == rel)
+            .map(|(_, w)| w.as_str())
+            .unwrap_or_else(|| panic!("falta {rel} en {entries:?}"))
+    }
+
+    #[test]
+    fn src_layout_con_all() {
+        // Candado 1: paquete `src/` con `__all__`.
+        let dir = mktree("srcall");
+        wfile(&dir, "pyproject.toml", "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+        wfile(
+            &dir,
+            "src/demo/__init__.py",
+            "from demo.mod import Cosa\n\n__all__ = [\"Cosa\"]\n\ndef _priv():\n    return 1\n",
+        );
+        wfile(&dir, "src/demo/mod.py", "class Cosa:\n    pass\n");
+        wfile(&dir, "src/demo/_oculto.py", "X = 1\n");
+        wfile(&dir, "src/demo/sub/__init__.py", "__all__ = [\"S\"]\n");
+        let (entries, _) = lib_entries(&dir);
+        let r = rels(&entries);
+        assert!(r.contains(&"src/demo/__init__.py"), "init raíz: {r:?}");
+        assert!(
+            r.contains(&"src/demo/__init__.py:Cosa"),
+            "reexport con __all__: {r:?}"
+        );
+        assert!(
+            why_of(&entries, "src/demo/__init__.py:Cosa").contains("__all__"),
+            "procedencia __all__"
+        );
+        assert!(
+            !r.contains(&"src/demo/mod.py"),
+            "el módulo plano no es raíz entera: {r:?}"
+        );
+        assert!(
+            r.contains(&"src/demo/sub/__init__.py"),
+            "el subpaquete declara su init: {r:?}"
+        );
+        assert!(
+            r.contains(&"src/demo/sub/__init__.py:S"),
+            "reexport del subpaquete: {r:?}"
+        );
+        assert!(
+            why_of(&entries, "src/demo/sub/__init__.py").contains("[project] name"),
+            "procedencia en el subpaquete"
+        );
+        assert!(
+            !r.iter().any(|x| x.contains("_priv") || x.contains("_oculto")),
+            "nada con _ inicial: {r:?}"
+        );
+    }
+
+    #[test]
+    fn plano_sin_all_con_reexports() {
+        // Candado 2: paquete plano sin `__all__`, con reexports.
+        let dir = mktree("flat");
+        wfile(&dir, "pyproject.toml", "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+        wfile(
+            &dir,
+            "demo/__init__.py",
+            "from demo.sub import Cosa as Cosa\nfrom demo import _oculto\nimport demo.otro\n",
+        );
+        wfile(&dir, "demo/sub.py", "class Cosa:\n    pass\n");
+        wfile(&dir, "demo/otro.py", "Y = 2\n");
+        wfile(&dir, "demo/_oculto.py", "X = 1\n");
+        let (entries, _) = lib_entries(&dir);
+        let r = rels(&entries);
+        assert!(r.contains(&"demo/__init__.py"), "init raíz: {r:?}");
+        assert!(
+            r.contains(&"demo/__init__.py:Cosa"),
+            "importado sin __all__: {r:?}"
+        );
+        assert!(
+            why_of(&entries, "demo/__init__.py:Cosa").contains("no __all__"),
+            "procedencia sin __all__"
+        );
+        assert!(
+            !r.contains(&"demo/sub.py"),
+            "el módulo plano no es raíz entera: {r:?}"
+        );
+        assert!(
+            !r.contains(&"demo/otro.py"),
+            "otro tampoco: {r:?}"
+        );
+        assert!(
+            !r.iter().any(|x| x.contains("_oculto")),
+            "módulo _oculto fuera: {r:?}"
+        );
+    }
+
+    #[test]
+    fn hatch_packages() {
+        // Candado 3: `[tool.hatch.build.targets.wheel] packages`.
+        let dir = mktree("hatch");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"otro\"\nversion = \"0.1.0\"\n\n[tool.hatch.build.targets.wheel]\npackages = [\"libq\"]\n",
+        );
+        wfile(&dir, "libq/__init__.py", "from libq.mod import Cosa\n");
+        wfile(&dir, "libq/mod.py", "class Cosa:\n    pass\n");
+        let (entries, notes) = lib_entries(&dir);
+        let r = rels(&entries);
+        assert!(r.contains(&"libq/__init__.py"), "hatch resuelve: {r:?}");
+        assert!(
+            why_of(&entries, "libq/__init__.py").contains("hatch"),
+            "procedencia hatch"
+        );
+        assert!(
+            r.contains(&"libq/__init__.py:Cosa"),
+            "reexport sin __all__: {r:?}"
+        );
+        assert!(
+            notes.iter().any(|n| n.contains("'otro'")),
+            "el nombre que no resuelve se dice: {notes:?}"
+        );
+    }
+
+    #[test]
+    fn uv_workspace_dos_miembros() {
+        // Candado 4: workspace uv con 2 miembros, cada uno con su pyproject.
+        let dir = mktree("uvws");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"meta\"\nversion = \"0.1.0\"\n\n[tool.uv.workspace]\nmembers = [\"a\", \"b\"]\n",
+        );
+        wfile(&dir, "a/pyproject.toml", "[project]\nname = \"pa\"\nversion = \"0.1.0\"\n");
+        wfile(&dir, "a/pa/__init__.py", "__all__ = [\"A\"]\n");
+        wfile(&dir, "b/pyproject.toml", "[project]\nname = \"pb\"\nversion = \"0.1.0\"\n");
+        wfile(&dir, "b/pb/__init__.py", "__all__ = [\"B\"]\n");
+        let (entries, notes) = lib_entries(&dir);
+        let r = rels(&entries);
+        assert!(r.contains(&"a/pa/__init__.py"), "miembro a: {r:?}");
+        assert!(r.contains(&"b/pb/__init__.py"), "miembro b: {r:?}");
+        assert!(r.contains(&"a/pa/__init__.py:A"), "API de a: {r:?}");
+        assert!(r.contains(&"b/pb/__init__.py:B"), "API de b: {r:?}");
+        assert!(
+            why_of(&entries, "a/pa/__init__.py").contains("a/pyproject"),
+            "procedencia del miembro"
+        );
+        assert!(
+            notes.iter().any(|n| n.contains("'meta'")),
+            "la raíz meta sin paquete se dice: {notes:?}"
+        );
+    }
+
+    #[test]
+    fn privada_nunca_es_raiz() {
+        // Candado 5 (unidad): `_` inicial nunca se declara, ni el nombre ni
+        // el módulo. El DEAD de verdad se afirma en crates/cli/tests/init.rs.
+        let dir = mktree("priv");
+        wfile(&dir, "pyproject.toml", "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+        wfile(
+            &dir,
+            "demo/__init__.py",
+            "from demo._priv import _cosa\nfrom demo.mod import Cosa\n__all__ = [\"Cosa\", \"_cosa\"]\n",
+        );
+        wfile(&dir, "demo/mod.py", "class Cosa:\n    pass\n");
+        wfile(&dir, "demo/_priv.py", "def _cosa():\n    return 1\n");
+        let (entries, _) = lib_entries(&dir);
+        let r = rels(&entries);
+        let has_private = r.iter().any(|x| {
+            let file = x.rsplit_once(':').map(|(f, _)| f).unwrap_or(x);
+            if file
+                .split('/')
+                .any(|seg| seg.starts_with('_') && seg != "__init__.py")
+            {
+                return true;
+            }
+            x.rsplit(':').next().unwrap_or("").starts_with('_')
+        });
+        assert!(!has_private, "nada con _ inicial: {r:?}");
+        assert!(
+            !r.contains(&"demo/__init__.py:_cosa"),
+            "ni siquiera vía __all__: {r:?}"
+        );
+    }
+
+    #[test]
+    fn entry_points() {
+        // Candado 6: `[project.entry-points]` califica como `[project.scripts]`.
+        let dir = mktree("entrypoints");
+        wfile(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[project.entry-points.grupo]\nhook = \"pkg.mod:arranca\"\n",
+        );
+        wfile(&dir, "demo/__init__.py", "X = 1\n");
+        wfile(&dir, "pkg/mod.py", "def arranca():\n    return 1\n");
+        let (entries, _) = lib_entries(&dir);
+        let r = rels(&entries);
+        assert!(r.contains(&"pkg/mod.py:arranca"), "entry-point califica: {r:?}");
+        assert!(
+            why_of(&entries, "pkg/mod.py:arranca").contains("[project.entry-points] 'grupo'"),
+            "procedencia del grupo"
+        );
+    }
+
+    #[test]
+    fn all_manda_sobre_type_checking_y_getattr() {
+        // El idioma real (fastmcp/Scrapling): `__all__` + imports en
+        // `TYPE_CHECKING` y en `__getattr__` perezoso.
+        let src = "from demo.base import Base as Base\n\nif TYPE_CHECKING:\n    from demo.mod import Cosa as Cosa\n\ndef __getattr__(name):\n    if name == \"Cosa\":\n        from demo.mod import Cosa\n        return Cosa\n\n__all__ = [\"Base\", \"Cosa\"]\n";
+        let (all, _) = init_public_names(src);
+        assert_eq!(all, vec!["Base".to_string(), "Cosa".to_string()]);
+        // Sin `__all__`: cuentan los tres idiomas (incluido el indentado).
+        let src2 = "from demo.base import Base as Base\n\nif TYPE_CHECKING:\n    from demo.mod import Cosa as Cosa\n";
+        let (all2, imported) = init_public_names(src2);
+        assert!(all2.is_empty());
+        assert_eq!(imported, vec!["Base".to_string(), "Cosa".to_string()]);
+        // `+=`, alias, `*` fuera, `_` fuera.
+        let (all3, _) = init_public_names("__all__ = [\"A\"]\n__all__ += ['B', \"_c\"]\nfrom x import *\n");
+        assert_eq!(all3, vec!["A".to_string(), "B".to_string()]);
     }
 }

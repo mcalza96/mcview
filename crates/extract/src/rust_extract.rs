@@ -1956,6 +1956,293 @@ fn clap_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> 
     Some(attr_string_refs(text(token, src), CLAP_REF_KEYS))
 }
 
+/// Paths en posición de valor dentro de un token tree de atributo
+/// (T-RUST-19AD): `(name, segments)` de cada `clave = ruta` donde `ruta`
+/// es un path Rust pelado (no string), a cualquier profundidad. Regla
+/// general del lenguaje —cualquier atributo, cualquier clave— que deja
+/// vivos `#[arg(value_parser = parse_x)]`, `#[arg(add =
+/// Completer::new(Tipo::metodo))]` y `#[command(help_heading =
+/// Self::HEADING)]` sin listas por framework.
+///
+/// Solo la forma `clave = path` emite. Quedan fuera a propósito los
+/// flags pelados (`short`, `derive(..)`, `allow(..)`, `cfg(test)`,
+/// `#[serde(default)]`: sin `=` no hay valor que citar), los strings
+/// (`doc`, `feature`, `rename`: los cubren las listas serde/clap y aquí
+/// el borrado los vuelve espacios) y los literales (`true`, números, `_`:
+/// nunca nombran un símbolo).
+/// Tras el path de cabeza se camina dentro de sus grupos (`(...)`,
+/// `[...]`, `{...}`) y su turbofish: el interior aporta todo path pelado
+/// que no sea clave (`=`), campo (`:`), acceso (`.`), macro (`!`),
+/// lifetime (`'a`) ni `r#`/meta (`#`, `$`).
+fn attr_value_paths(token_text: &str) -> Vec<(String, Vec<String>)> {
+    let clean = blank_strings_and_comments(token_text);
+    let bytes = clean.as_bytes();
+    let mut out = Vec::new();
+    scan_attr_expr(bytes, &clean, 0, bytes.len(), true, &mut out);
+    out
+}
+
+fn attr_is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn attr_is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn attr_gap(bytes: &[u8], mut i: usize, end: usize) -> usize {
+    while i < end && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// `=` simple en `i`: ni `==`, `=>`, `!=`, `<=`, `>=` ni compuestas.
+/// Solo ese separa `clave = valor`.
+fn attr_is_plain_eq(bytes: &[u8], i: usize) -> bool {
+    if bytes[i] != b'=' {
+        return false;
+    }
+    let prev = if i == 0 { b'\0' } else { bytes[i - 1] };
+    if matches!(
+        prev,
+        b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'&' | b'|' | b'^' | b'%'
+    ) {
+        return false;
+    }
+    let next = if i + 1 >= bytes.len() {
+        b'\0'
+    } else {
+        bytes[i + 1]
+    };
+    next != b'=' && next != b'>'
+}
+
+/// Un path de una sola pieza nunca es uso cuando es literal o hueco.
+fn attr_path_is_noise(segs: &[String]) -> bool {
+    segs.len() == 1 && matches!(segs[0].as_str(), "_" | "true" | "false")
+}
+
+/// Un path parseado en un atributo: segmentos, fin del path y spans de
+/// turbofish para el barrido anidado.
+type AttrPath = (Vec<String>, usize, Vec<(usize, usize)>);
+
+/// `seg (:: seg)*` desde `i` (tolera `::` inicial, espacios y turbofish
+/// `::<..>` entre segmentos): `AttrPath`. `None` si no abre un path
+/// (literal, cierre, operador…).
+fn parse_attr_path(bytes: &[u8], clean: &str, i: usize, end: usize) -> Option<AttrPath> {
+    let mut k = attr_gap(bytes, i, end);
+    if k + 1 < end && bytes[k] == b':' && bytes[k + 1] == b':' {
+        k = attr_gap(bytes, k + 2, end);
+    }
+    if k >= end || !attr_is_ident_start(bytes[k]) {
+        return None;
+    }
+    let mut segs: Vec<String> = Vec::new();
+    let mut fishes: Vec<(usize, usize)> = Vec::new();
+    loop {
+        if k >= end || !attr_is_ident_start(bytes[k]) {
+            break;
+        }
+        let mut j = k;
+        while j < end && attr_is_ident_char(bytes[j]) {
+            j += 1;
+        }
+        segs.push(clean[k..j].to_owned());
+        k = attr_gap(bytes, j, end);
+        if k + 1 < end && bytes[k] == b':' && bytes[k + 1] == b':' {
+            let mut t = attr_gap(bytes, k + 2, end);
+            if t < end && bytes[t] == b'<' {
+                let mut depth = 0usize;
+                let mut u = t;
+                while u < end {
+                    if bytes[u] == b'<' {
+                        depth += 1;
+                    } else if bytes[u] == b'>' {
+                        depth -= 1;
+                        if depth == 0 {
+                            u += 1;
+                            break;
+                        }
+                    } else if matches!(bytes[u], b'(' | b';') {
+                        break;
+                    }
+                    u += 1;
+                }
+                if depth != 0 {
+                    break;
+                }
+                fishes.push((t + 1, u - 1));
+                t = attr_gap(bytes, u, end);
+            }
+            if t < end && attr_is_ident_start(bytes[t]) {
+                k = t;
+                continue;
+            }
+        }
+        break;
+    }
+    if segs.is_empty() {
+        return None;
+    }
+    Some((segs, k, fishes))
+}
+
+/// Cierre del grupo que abre en `i` (`(`/`[`/`{`): índice tras el cierre
+/// o `None` si no cierra o se cruza.
+fn attr_group_end(bytes: &[u8], i: usize, end: usize) -> Option<usize> {
+    let mut stack: Vec<u8> = vec![bytes[i]];
+    let mut k = i + 1;
+    while k < end {
+        match bytes[k] {
+            b'(' | b'[' | b'{' => stack.push(bytes[k]),
+            b')' | b']' | b'}' => {
+                let o = stack.pop()?;
+                if !matches!(
+                    (o, bytes[k]),
+                    (b'(', b')') | (b'[', b']') | (b'{', b'}')
+                ) {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some(k + 1);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Emite `(last, segs)` y camina lo pegado al path: turbofish y grupos
+/// (`(...)`/`[...]`/`{...}`) en modo interior. Tras `!` (`m!(..)`) el
+/// nombre no se emite pero el interior sí se camina. Devuelve dónde
+/// seguir el barrido exterior.
+fn emit_attr_path(
+    bytes: &[u8],
+    clean: &str,
+    segs: Vec<String>,
+    after: usize,
+    fishes: Vec<(usize, usize)>,
+    end: usize,
+    out: &mut Vec<(String, Vec<String>)>,
+) -> usize {
+    let mut k = attr_gap(bytes, after, end);
+    let macro_call = k < end && bytes[k] == b'!';
+    if macro_call {
+        k = attr_gap(bytes, k + 1, end);
+    }
+    if !macro_call
+        && !attr_path_is_noise(&segs)
+        && segs.iter().all(|s| is_serde_path_segment(s))
+    {
+        if let Some(name) = segs.last().cloned() {
+            out.push((name, segs));
+        }
+    }
+    for (fs, fe) in fishes {
+        scan_attr_expr(bytes, clean, fs, fe.min(end), false, out);
+    }
+    while k < end && matches!(bytes[k], b'(' | b'[' | b'{') {
+        let Some(gend) = attr_group_end(bytes, k, end) else {
+            break;
+        };
+        scan_attr_expr(bytes, clean, k + 1, gend - 1, false, out);
+        k = attr_gap(bytes, gend, end);
+    }
+    k
+}
+
+/// Barrido de una expresión de atributo sobre texto ya sin strings ni
+/// comentarios. Con `top` solo `clave = path` emite (el nivel exterior:
+/// flags pelados como `short` o `derive(..)` no citan); sin `top`
+/// (interior de un valor) todo path pelado es argumento real salvo
+/// claves, campos, accesos, macros, lifetimes y `r#`/metas.
+fn scan_attr_expr(
+    bytes: &[u8],
+    clean: &str,
+    start: usize,
+    end: usize,
+    top: bool,
+    out: &mut Vec<(String, Vec<String>)>,
+) {
+    let mut i = start;
+    while i < end {
+        let b = bytes[i];
+        // `clave = valor`: el `=` manda aunque la clave no sea ident.
+        if b == b'=' && attr_is_plain_eq(bytes, i) {
+            if let Some((segs, after, fishes)) = parse_attr_path(bytes, clean, i + 1, end) {
+                i = emit_attr_path(bytes, clean, segs, after, fishes, end, out);
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if !attr_is_ident_start(b) || (i > 0 && attr_is_ident_char(bytes[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let Some((segs, after, fishes)) = parse_attr_path(bytes, clean, i, end) else {
+            i += 1;
+            continue;
+        };
+        let t = attr_gap(bytes, after, end);
+        // Clave (`k = v`): la procesa el brazo del `=`; salta solo la clave.
+        if t < end && bytes[t] == b'=' && attr_is_plain_eq(bytes, t) {
+            i = after;
+            continue;
+        }
+        // Lifetime (`'a`), metavariable (`$x`), `r#x`: nunca emiten.
+        let prev = if i == 0 { b'\0' } else { bytes[i - 1] };
+        if matches!(prev, b'\'' | b'$' | b'#') {
+            i = after;
+            continue;
+        }
+        // `r#`, macro (`m!`), campo/etiqueta (`f:`) y acceso (`.f`): el
+        // nombre a la izquierda no se emite. El interior de `m!(..)` sí
+        // se camina; el resto se salta.
+        if t < end && bytes[t] == b'#' {
+            i = after;
+            continue;
+        }
+        if t < end && bytes[t] == b'!' {
+            // Macro `m!(..)`: el nombre no se emite pero el interior sí
+            // cuenta (mismo trato que en `emit_attr_path`).
+            for (fs, fe) in fishes {
+                scan_attr_expr(bytes, clean, fs, fe.min(end), false, out);
+            }
+            let mut k = attr_gap(bytes, t + 1, end);
+            while k < end && matches!(bytes[k], b'(' | b'[' | b'{') {
+                let Some(gend) = attr_group_end(bytes, k, end) else {
+                    break;
+                };
+                scan_attr_expr(bytes, clean, k + 1, gend - 1, false, out);
+                k = attr_gap(bytes, gend, end);
+            }
+            i = k;
+            continue;
+        }
+        if t < end && bytes[t] == b':' && (t + 1 >= end || bytes[t + 1] != b':') {
+            i = after;
+            continue;
+        }
+        if prev == b'.' {
+            i = after;
+            continue;
+        }
+        if top {
+            i = after;
+            continue;
+        }
+        if segs.iter().all(|s| is_serde_path_segment(s)) && !attr_path_is_noise(&segs) {
+            i = emit_attr_path(bytes, clean, segs, after, fishes, end, out);
+            continue;
+        }
+        i = after;
+    }
+}
+
 /// Whether `node` lives in test scope: itself or any enclosing inline
 /// `mod` carries `#[cfg(test)]`, or the file opens with `#![cfg(test)]`.
 fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
@@ -2691,6 +2978,45 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 lexico: true,
                                 path,
                             });
+                        }
+                    }
+                    // T-RUST-19AD: paths pelados en posición de valor
+                    // (`clave = ruta`, a cualquier profundidad) en
+                    // cualquier atributo: `value_parser = parse_x`,
+                    // `add = Completer::new(Tipo::metodo)`,
+                    // `help_heading = Self::HEADING`. Misma resolución
+                    // que una ruta escrita, con su calificador cuando la
+                    // penúltima nombra un tipo (igual que los brazos de
+                    // llamada y de tipo).
+                    if let Some(token) = children_of(n)
+                        .into_iter()
+                        .find(|c| c.is_named() && c.kind() == "attribute")
+                        .and_then(|a| {
+                            children_of(a)
+                                .into_iter()
+                                .find(|c| c.is_named() && c.kind() == "token_tree")
+                        })
+                    {
+                        for (name, segs) in attr_value_paths(text(token, src)) {
+                            let qualifier = qualifier_of(&segs);
+                            let path = resolve_site(n, Some(segs));
+                            ref_sites.push(RefSite {
+                                line: line_of(n),
+                                name,
+                                fuerza: 1.0,
+                                lexico: true,
+                                path,
+                            });
+                            if let Some((qname, qsegs)) = qualifier {
+                                let qpath = resolve_site(n, Some(qsegs));
+                                ref_sites.push(RefSite {
+                                    line: line_of(n),
+                                    name: qname,
+                                    fuerza: 1.0,
+                                    lexico: true,
+                                    path: qpath,
+                                });
+                            }
                         }
                     }
                 }

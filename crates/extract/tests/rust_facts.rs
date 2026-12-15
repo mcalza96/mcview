@@ -162,6 +162,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         reexports: Vec::new(),
         // T-RUST-19M: el fixture solo tiene `impl` inherente (sin trait).
         impl_methods: Vec::new(),
+        // T-RUST-19AE retorno M-722: el fixture no invoca macros de otro
+        // archivo.
+        macro_uses: Vec::new(),
         // T-RUST-19H: fila Rust, sin esperas, Suspense ni directiva.
         waits: Vec::new(),
         suspense: Vec::new(),
@@ -195,6 +198,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         reexports: Vec::new(),
         // T-RUST-19M: sin `impl Trait` en el fixture.
         impl_methods: Vec::new(),
+        // T-RUST-19AE retorno M-722: el fixture no invoca macros de otro
+        // archivo.
+        macro_uses: Vec::new(),
         // T-RUST-19H: fila Rust, sin esperas, Suspense ni directiva.
         waits: Vec::new(),
         suspense: Vec::new(),

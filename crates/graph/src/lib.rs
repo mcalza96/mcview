@@ -80,6 +80,9 @@ struct Facts {
     /// Métodos dentro de `impl Trait for Tipo` (T-RUST-19M):
     /// (`line`, `name`, `trait_name`, `trait_path`).
     impl_methods: Vec<(i64, String, String, String)>,
+    /// Invocaciones `nombre!` de macros que define otro archivo
+    /// (T-RUST-19AE retorno M-722): (`line`, `name`) en orden de walk.
+    macro_uses: Vec<(i64, String)>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -162,6 +165,11 @@ impl From<&mcview_facts::FileFacts> for Facts {
                         m.trait_path.clone(),
                     )
                 })
+                .collect(),
+            macro_uses: f
+                .macro_uses
+                .iter()
+                .map(|u| (u.line as i64, u.name.clone()))
                 .collect(),
         }
     }
@@ -927,11 +935,21 @@ fn resolve(
                 .entry(reason.clone())
                 .or_default()
                 .insert(sid.clone());
-            // `test` se comporta como `root_module` para el producto
+            // `test` se comporta como `root_module` para el alcance
             // (T-RUST-04Q4): paridad con el puente `rs.py`, que mapeaba el
-            // marcador de test a `root_module` —producto solo en dirs de
-            // producto—. Las demás razones sí productizan siempre.
-            if (reason != "root_module" && reason != "test") || cfg.is_product_dir(rel) {
+            // marcador de test a `root_module`. T-RUST-19AE (c): el código
+            // test (`#[test]`/`#[cfg(test)]`, propio o heredado del `mod`)
+            // es área test aunque viva bajo `product_dirs`: siembra raíz
+            // (nunca DEAD) pero nunca productiza — sin esto un `#[test]` en
+            // `src/` salía ALIVE_PRODUCT. Solo fila Rust (el `es_test` lleva
+            // el gate del lenguaje: en Python la razón `test` de
+            // `root_decorators` productiza como siempre).
+            let es_test =
+                cfg.language == "rust" && decs.iter().any(|d| d == "test");
+            // Las demás razones sí productizan siempre.
+            if (reason != "root_module" && reason != "test")
+                || (cfg.is_product_dir(rel) && !es_test)
+            {
                 g.product_roots.insert(sid);
             }
         }
@@ -972,7 +990,25 @@ fn resolve(
     } else {
         (BTreeSet::new(), false)
     };
-    for (line, name, fuerza, lexico, path) in &facts.ref_sites {
+    // T-RUST-19AE retorno (M-722): las invocaciones `nombre!` de macros
+    // que define otro archivo viajan en `macro_uses`, nunca en
+    // `ref_sites` (el candado `macro_noise_is_never_a_site` del 04Q2 lo
+    // exige: `format!`/`json_bloque!` sin definición en el crate no son
+    // sitios). Aquí se resuelven con el mismo despacho que cualquier
+    // sitio: mismo archivo, ruta calificada, `use`/glob, o evidencia
+    // débil —que alcanza para vivir—. Un nombre sin `macro_rules!`
+    // en el crate no enlaza a nada, como antes.
+    let sitios: Vec<(i64, String, f64, bool, String)> = facts
+        .ref_sites
+        .iter()
+        .map(|(line, name, fuerza, lexico, path)| {
+            (*line, name.clone(), *fuerza, *lexico, path.clone())
+        })
+        .chain(facts.macro_uses.iter().map(|(line, name)| {
+            (*line, name.clone(), 1.0, true, name.clone())
+        }))
+        .collect();
+    for (line, name, fuerza, lexico, path) in &sitios {
         // T-RUST-18M/18V: fuera de Rust solo la fila TypeScript llena `path`:
         // con nombre vacío es el literal de un `import()` dinámico (18M); con
         // nombre es un literal de texto en un archivo que indexa
@@ -1214,13 +1250,20 @@ fn enlazar_impl_externa(g: &mut Graph) {
 /// Para traits del propio workspace el método vive solo si el trait tiene
 /// algún uso vivo: arista trait → método (el trait se vuelve vivo por sus
 /// usos `dyn`/`impl Trait`/cotas, T-RUST-18F (b), y arrastra a sus impls).
-/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2).
+/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2 del
+/// 19M: ahí no hay tipo vivo que los salve).
+/// T-RUST-19AE (d): todo item asociado del `impl` (fns y tipos: `next`,
+/// `type Item`) vive si el impl lo está —arista del tipo implementado a
+/// cada item más destino compartido entre los items del mismo bloque—,
+/// valga para trait propio o externo.
 ///
 /// El trait se considera propio cuando su último segmento coincide con un
 /// símbolo `type` del workspace (los `trait_item` se extraen como `type`);
 /// si no, es externo. La decisión es por nombre, documentada como
 /// aproximación: un homónimo tipo/trait externo colisiona a favor de
 /// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
+/// El tipo dueño también es aproximación por posición (T-RUST-18E): el
+/// `type` más cercano que precede a cada item en el mismo archivo.
 fn enlazar_impl_trait_19m(
     g: &mut Graph,
     impl_por_archivo: &BTreeMap<String, Vec<(i64, String, String, String)>>,
@@ -1234,27 +1277,30 @@ fn enlazar_impl_trait_19m(
             tipos_definidos.insert(s.name.clone());
         }
     }
-    // id de método por (archivo, línea, nombre) para resolver cada entrada.
+    // id de item por (archivo, línea, nombre) para resolver cada entrada:
+    // fns y tipos asociados (T-RUST-19AE (d) registra ambos).
     let mut por_sitio: BTreeMap<(String, i64, String), String> = BTreeMap::new();
     for (rel, lst) in &g.by_file {
         for sid in lst {
             if let Some(s) = g.symbols.get(sid) {
-                if s.kind == "function" {
-                    por_sitio.insert((rel.clone(), s.line, s.name.clone()), sid.clone());
-                }
+                por_sitio.insert((rel.clone(), s.line, s.name.clone()), sid.clone());
             }
         }
     }
     let mut raices: Vec<(String, String)> = Vec::new();
     let mut aristas_trait: Vec<(String, i64, String)> = Vec::new();
+    // T-RUST-19AE (d): entradas resueltas por (archivo, trait, línea) para
+    // los grupos de destino compartido de cada bloque `impl`.
+    let mut resueltos: Vec<(String, String, i64, String)> = Vec::new();
     for (rel, metodos) in impl_por_archivo {
-        for (linea, nombre, trait_nombre, _trait_path) in metodos {
+        for (linea, nombre, trait_nombre, trait_path) in metodos {
             let Some(mid) = por_sitio
                 .get(&(rel.clone(), *linea, nombre.clone()))
                 .cloned()
             else {
                 continue;
             };
+            resueltos.push((rel.clone(), trait_path.clone(), *linea, mid.clone()));
             if tipos_definidos.contains(trait_nombre) {
                 // Trait propio: cada definición homónima apunta al método.
                 if let Some(defs) = g.by_name.get(trait_nombre) {
@@ -1287,6 +1333,72 @@ fn enlazar_impl_trait_19m(
         }
     }
     for (src, linea, dst) in aristas_trait {
+        g.edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        g.strong_edges
+            .entry(src.clone())
+            .or_default()
+            .insert(dst.clone());
+        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
+        g.call_order.entry(src).or_default().push((linea, dst));
+    }
+    // T-RUST-19AE (d): destino compartido por bloque `impl Trait for T`.
+    // El dueño se calcula por item (el `type` más cercano que lo precede,
+    // aproximación 18E) y el grupo es (archivo, trait, dueño): dos bloques
+    // `impl Rasgo for A` / `impl Rasgo for B` del mismo archivo comparten
+    // (archivo, trait) pero no dueño —agrupar solo por (archivo, trait)
+    // cruzaría sus estrellas y reviviría al impl muerto—. Dentro del mismo
+    // bloque el dueño no cambia, así que el grupo sigue siendo el bloque:
+    // el dueño apunta a cada item, y los items comparten estrella (el
+    // primero es el centro): si el impl está vivo por donde sea —tipo
+    // usado, trait usado, item invocado—, todos sus asociados viven.
+    resueltos.sort();
+    let dueno_de_item = |rel: &str, linea: i64| -> Option<String> {
+        g.by_file
+            .get(rel)
+            .and_then(|lst| {
+                lst.iter()
+                    .filter_map(|sid| g.symbols.get(sid))
+                    .filter(|s| s.kind == "type" && s.line < linea)
+                    .max_by_key(|s| s.line)
+            })
+            .map(|s| s.id())
+    };
+    let mut grupo: Vec<(i64, String)> = Vec::new();
+    let mut dueno_de: Vec<(Option<String>, Vec<(i64, String)>)> = Vec::new();
+    let mut clave_prev: Option<(String, String, Option<String>)> = None;
+    for (rel, trait_path, linea, mid) in &resueltos {
+        let clave = (rel.clone(), trait_path.clone(), dueno_de_item(rel, *linea));
+        if clave_prev.as_ref() != Some(&clave) {
+            if let Some((_, _, dueno_prev)) = clave_prev.take() {
+                dueno_de.push((dueno_prev, std::mem::take(&mut grupo)));
+            }
+            clave_prev = Some(clave);
+        }
+        grupo.push((*linea, mid.clone()));
+    }
+    if let Some((_, _, dueno_prev)) = clave_prev.take() {
+        dueno_de.push((dueno_prev, grupo));
+    }
+    let mut enlaces_impl: Vec<(String, i64, String)> = Vec::new();
+    for (dueno, items) in &dueno_de {
+        if let Some(did) = dueno {
+            for (linea, mid) in items {
+                enlaces_impl.push((did.clone(), *linea, mid.clone()));
+            }
+        }
+        // Estrella: el primer item es el centro.
+        if items.len() > 1 {
+            let centro = &items[0].1;
+            for (linea, mid) in items.iter().skip(1) {
+                enlaces_impl.push((centro.clone(), *linea, mid.clone()));
+                enlaces_impl.push((mid.clone(), items[0].0, centro.clone()));
+            }
+        }
+    }
+    for (src, linea, dst) in enlaces_impl {
         g.edges
             .entry(src.clone())
             .or_default()

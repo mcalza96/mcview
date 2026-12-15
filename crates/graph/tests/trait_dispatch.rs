@@ -232,7 +232,12 @@ fn impl_via_dyn_vive_aunque_la_declaracion_este_en_el_archivo_llamante() {
 }
 
 #[test]
-fn test_siembra_raiz_y_es_producto_solo_en_producto() {
+fn test_siembra_raiz_test_nunca_producto_19ae() {
+    // T-RUST-19AE (c): el `#[test]` en `src/` es área test, nunca producto.
+    // Antes (T-RUST-04Q4) sembraba raíz de producto (ALIVE_PRODUCT) cuando
+    // el archivo estaba en `product_dirs`; ahora es raíz test viva pero
+    // ALIVE_NOT_PRODUCT, con `root_decorators = ["test"]` explícito o sin
+    // él. El `test` en `tests/` sigue igual: raíz sin producto.
     let mut cfg = config();
     cfg.root_decorators = ["test".to_owned()].into_iter().collect();
     cfg.product_dirs = vec!["src/".to_owned()];
@@ -260,8 +265,14 @@ fn test_siembra_raiz_y_es_producto_solo_en_producto() {
     map.insert("tests/integracion.rs".to_owned(), en_tests);
     let g = build(&map, &cfg);
     assert!(
-        nivel(&g, "src/modulo.rs:1:prueba_src").contains(&"ALIVE_PRODUCT"),
-        "test en src es raíz de producto: {:?}",
+        nivel(&g, "src/modulo.rs:1:prueba_src").contains(&"ALIVE_NOT_PRODUCT"),
+        "test en src es área test viva: {:?}",
+        nivel(&g, "src/modulo.rs:1:prueba_src")
+    );
+    assert!(
+        !nivel(&g, "src/modulo.rs:1:prueba_src").contains(&"ALIVE_PRODUCT")
+            && !nivel(&g, "src/modulo.rs:1:prueba_src").contains(&"ALIVE_PRODUCT_WEAK"),
+        "test en src nunca es producto: {:?}",
         nivel(&g, "src/modulo.rs:1:prueba_src")
     );
     assert!(

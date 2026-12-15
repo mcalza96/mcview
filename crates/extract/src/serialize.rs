@@ -331,5 +331,28 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
             serde_json::Value::String(f.directive.clone()),
         );
     }
+    // T-RUST-19AE retorno M-722: usos de macro de otro archivo. Solo se
+    // emiten con contenido (como `waits`): sin ellos los bytes son los de
+    // antes y los cachés viejos leen con el defecto. Sin esta clave el
+    // caché tibio perdería la arista invocación→macro y el DEAD volvería.
+    if !f.macro_uses.is_empty() {
+        o.insert(
+            "macro_uses".to_owned(),
+            serde_json::Value::Array(
+                f.macro_uses
+                    .iter()
+                    .map(|u| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(u.line));
+                        e.insert(
+                            "name".to_owned(),
+                            serde_json::Value::String(u.name.clone()),
+                        );
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
     serde_json::Value::Object(o)
 }

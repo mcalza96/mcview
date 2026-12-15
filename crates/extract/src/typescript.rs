@@ -320,6 +320,11 @@ fn modulos_importados(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
     };
     for &n in nodes {
         if n.kind() == "import_statement" {
+            // T-RUST-19AG: el `import type` tampoco trae objetos módulo de
+            // valor (`import type * as m` es espacio de tipos).
+            if es_import_tipo(n) {
+                continue;
+            }
             let Some(spec) = n
                 .child_by_field_name("source")
                 .and_then(|s| string_value(s, src))
@@ -391,6 +396,63 @@ fn clausula_import(n: Node) -> Option<Node> {
     })
 }
 
+/// T-RUST-19AG: `true` cuando el `import_statement` es solo-tipo (`import
+/// type …`, con o sin cláusula con nombre): el hijo anónimo `type` entre
+/// `import` y la cláusula lo marca. Decide el modificador `type`, nunca el
+/// especificador: vale para relativos, bares y `@/…` por igual.
+fn es_import_tipo(n: Node) -> bool {
+    if n.kind() != "import_statement" {
+        return false;
+    }
+    children_of(n)
+        .iter()
+        .any(|h| !h.is_named() && h.kind() == "type")
+}
+
+/// T-RUST-19AG: `true` cuando el `import_specifier` trae su propio `type`
+/// (`import { type X, Y }`): el hijo anónimo `type` junto al nombre. La
+/// misma idea que `es_import_tipo` pero por especificador, para la forma
+/// mixta donde el resto de la cláusula sí enlaza valores.
+fn es_spec_tipo(n: Node) -> bool {
+    if n.kind() != "import_specifier" {
+        return false;
+    }
+    children_of(n)
+        .iter()
+        .any(|h| !h.is_named() && h.kind() == "type")
+}
+
+/// T-RUST-19AG: `true` cuando el nodo `module` nombra un módulo ajeno por
+/// literal (`declare module "pkg"`): su hijo nombre es un `string`, no un
+/// `identifier`. La forma con identificador (`declare module Foo`) declara
+/// un espacio local; la citada aumenta el módulo citado y sus miembros
+/// pertenecen a él, nunca al archivo.
+fn es_modulo_ajeno(n: Node) -> bool {
+    if n.kind() != "module" {
+        return false;
+    }
+    children_of(n).iter().any(|h| h.kind() == "string")
+}
+
+/// T-RUST-19AG: `true` cuando `n` vive bajo un `declare module "spec"`
+/// (augmentación de un tipo ajeno): algún ancestro es un `module` citado
+/// colgado de un `ambient_declaration`. Sus símbolos, ambientes y exports
+/// no son del archivo: los declara el módulo aumentado.
+fn bajo_augmentacion(n: Node) -> bool {
+    let mut cur = n.parent();
+    while let Some(p) = cur {
+        if p.kind() == "module"
+            && es_modulo_ajeno(p)
+            && p.parent()
+                .is_some_and(|g| g.kind() == "ambient_declaration")
+        {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
+
 /// T-RUST-19C: los enlaces de valor de una cláusula de import (`import D`,
 /// `import {a, b as c}`): `local` → (`importado`, `especificador`). El
 /// namespace (`* as m`) enlaza el objeto módulo, no valores, y `import "x"`
@@ -413,6 +475,12 @@ fn enlaces_de_import(
             "named_imports" => {
                 for esp in children_of(h) {
                     if esp.kind() != "import_specifier" {
+                        continue;
+                    }
+                    // T-RUST-19AG: el especificador solo-tipo
+                    // (`import { type X }`) no enlaza valor: vive en
+                    // `importes_tipo`, nunca aquí.
+                    if es_spec_tipo(esp) {
                         continue;
                     }
                     let (Some(orig), local) = (
@@ -451,6 +519,11 @@ fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, St
         if n.kind() != "import_statement" {
             continue;
         }
+        // T-RUST-19AG: el `import type` no enlaza valores (el espacio de
+        // tipos vive en `importes_tipo`); aquí no anota nada.
+        if es_import_tipo(n) {
+            continue;
+        }
         let Some(spec) = n
             .child_by_field_name("source")
             .and_then(|s| string_value(s, src))
@@ -479,6 +552,10 @@ fn importes_valor(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String
         if n.kind() != "import_statement" {
             continue;
         }
+        // T-RUST-19AG: el `import type` no enlaza valores (ver arriba).
+        if es_import_tipo(n) {
+            continue;
+        }
         let Some(spec) = n
             .child_by_field_name("source")
             .and_then(|s| string_value(s, src))
@@ -492,6 +569,75 @@ fn importes_valor(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String
             continue;
         };
         enlaces_de_import(clause, src, &spec, &mut mapa);
+    }
+    mapa
+}
+
+/// T-RUST-19AG: `local` → (`importado`, `especificador`) para los imports
+/// solo-tipo (`import type …` por sentencia o `import { type X }` por
+/// especificador). El espacio de tipos: un uso de valor nunca resuelve por
+/// estos enlaces (un `import type` no trae valores) y un uso en posición de
+/// tipo sí (lleva el spec en `path`, relativo o bare como el de valor). El
+/// namespace (`* as m`) no anota: el objeto módulo solo-tipo no se usa por
+/// nombre pelado en posición de tipo.
+fn importes_tipo(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
+    let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "import_statement" {
+            continue;
+        }
+        let Some(spec) = n
+            .child_by_field_name("source")
+            .and_then(|s| string_value(s, src))
+        else {
+            continue;
+        };
+        if spec.is_empty() {
+            continue;
+        }
+        let sentencia_tipo = es_import_tipo(n);
+        let Some(clause) = clausula_import(n) else {
+            continue;
+        };
+        for h in children_of(clause) {
+            match h.kind() {
+                // `import type D …`: el default viaja como `default`, igual
+                // que en la fila de valor.
+                "identifier" => {
+                    if sentencia_tipo {
+                        mapa.entry(text(h, src).to_owned())
+                            .or_insert((String::from("default"), spec.clone()));
+                    }
+                }
+                "named_imports" => {
+                    for esp in children_of(h) {
+                        if esp.kind() != "import_specifier" {
+                            continue;
+                        }
+                        // Con `import type` toda la cláusula es tipo; sin
+                        // él, solo el especificador marcado (`type X`).
+                        if !sentencia_tipo && !es_spec_tipo(esp) {
+                            continue;
+                        }
+                        let (Some(orig), local) = (
+                            esp.child_by_field_name("name"),
+                            esp.child_by_field_name("alias"),
+                        ) else {
+                            continue;
+                        };
+                        let importado = text(orig, src).to_owned();
+                        let local = local
+                            .map(|a| text(a, src).to_owned())
+                            .unwrap_or_else(|| importado.clone());
+                        if local.is_empty() || importado.is_empty() {
+                            continue;
+                        }
+                        mapa.entry(local).or_insert((importado, spec.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     mapa
 }
@@ -537,6 +683,14 @@ fn ambientales(nodes: &[Node], src: &str) -> Vec<String> {
                     }
                 }
                 "module" => {
+                    // T-RUST-19AG: `declare module "pkg"` aumenta el módulo
+                    // citado: sus miembros los declara él, nunca el archivo
+                    // (ni símbolo ni ambiente ni export). La forma con
+                    // identificador (`declare module Foo`) sí es espacio
+                    // local y sigue como hoy.
+                    if es_modulo_ajeno(h) {
+                        continue;
+                    }
                     for b in children_of(h) {
                         if b.kind() != "statement_block" {
                             continue;
@@ -1435,6 +1589,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
     let mut por_nodo: BTreeMap<(u32, String), Node> = BTreeMap::new();
     for &n in &nodes {
+        // T-RUST-19AG: la augmentación (`declare module "pkg"`) no declara
+        // nada del archivo: el módulo citado es el dueño.
+        if bajo_augmentacion(n) {
+            continue;
+        }
         let kind = if let Some(k) = declares_kind(n.kind()) {
             k
         } else if n.kind() == "variable_declarator" && is_functional(n, src) {
@@ -1502,14 +1661,52 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // then do same-file text literals count as uses of that module's
     // exports; without dynamic indexing no text revives anything.
     let importados = modulos_importados(&nodes, src);
+    // T-RUST-19AG espejo (`import { X }` + `type X` local): la sombra local
+    // de tipo gana el nombre en posición de tipo. El enlace de valor no
+    // existe (fuera del mapa: ningún sitio de tipo lo sigue) y los sitios
+    // de valor llevan el spec en `path` (el grafo resuelve por módulo,
+    // nunca por el enlace). Regla estructural: decide la coincidencia
+    // valor-importado + tipo-local, nunca el nombre.
+    let tipos_locales: BTreeSet<String> = symbols
+        .iter()
+        .filter(|s| s.kind == "type")
+        .map(|s| s.name.clone())
+        .collect();
+    let mut valor_importado = importes_valor(&nodes, src);
+    let mut especs_sombra: BTreeMap<String, String> = BTreeMap::new();
+    valor_importado.retain(|local, (_, spec)| {
+        if tipos_locales.contains(local) {
+            especs_sombra.insert(local.clone(), spec.clone());
+            false
+        } else {
+            true
+        }
+    });
     // T-RUST-19B: imports estáticos no relativos (`@/…`, `react`): el
     // especificador crudo viaja en `path` (lo resuelve el grafo contra el
     // tsconfig) y el renombre/default en `alias` (el nombre importado, no
     // el local, es el que se busca en el archivo destino).
     let estaticos = importes_estaticos(&nodes, src);
+    // T-RUST-19AG: enlaces solo-tipo (`import type …`): el espacio de
+    // tipos del archivo. Los sitios en posición de tipo llevan su spec en
+    // `path` (relativo o bare, como el de valor); los de valor nunca.
+    let tipos = importes_tipo(&nodes, src);
     let mut alias: BTreeMap<String, String> = BTreeMap::new();
     for (local, (importado, _)) in &estaticos {
         if local != importado {
+            alias.insert(local.clone(), importado.clone());
+        }
+    }
+    // T-RUST-19AG: el rename solo-tipo no relativo también viaja en
+    // `alias` (el grafo lo usa para buscar el importado en el destino);
+    // el relativo no (fiel a la fila de valor: la verdad etiquetada solo
+    // cubre relativos y no se toca).
+    for (local, (importado, spec)) in &tipos {
+        if local != importado
+            && !spec.starts_with("./")
+            && !spec.starts_with("../")
+            && !alias.contains_key(local)
+        {
             alias.insert(local.clone(), importado.clone());
         }
     }
@@ -1549,10 +1746,42 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // atributo (`m.x`) no se anotan: nombran al receptor, no al import.
     let add_estatico = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
         let nombre = text(node, src).to_owned();
+        // T-RUST-19AG espejo: bajo sombra el valor también lleva spec
+        // (relativo incluido): el enlace no existe y el grafo resuelve el
+        // uso de valor por módulo.
         let path = estaticos
             .get(&nombre)
             .map(|(_, spec)| spec.clone())
+            .or_else(|| especs_sombra.get(&nombre).cloned())
             .unwrap_or_default();
+        sites.push(RefSite {
+            line: (node.start_position().row + 1) as u32,
+            name: nombre,
+            fuerza,
+            lexico,
+            path,
+        });
+    };
+    // T-RUST-19AG: como `add_estatico`, pero por el espacio de tipos: el
+    // sitio en posición de tipo lleva el spec del enlace solo-tipo y, si
+    // no lo hay, el del estático de valor (un `import { X }` también trae
+    // el significado tipo). Un uso de valor nunca lleva el spec de un
+    // `import type`: el tipo importado no revive por el valor, ni el valor
+    // local por el tipo.
+    let add_tipo = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
+        let nombre = text(node, src).to_owned();
+        // T-RUST-19AG espejo: bajo sombra local de tipo el sitio no lleva
+        // spec (ni el de valor: el enlace tampoco existe) y el grafo lo
+        // resuelve local por el pase global.
+        let path = if especs_sombra.contains_key(&nombre) {
+            String::new()
+        } else {
+            tipos
+                .get(&nombre)
+                .map(|(_, spec)| spec.clone())
+                .or_else(|| estaticos.get(&nombre).map(|(_, spec)| spec.clone()))
+                .unwrap_or_default()
+        };
         sites.push(RefSite {
             line: (node.start_position().row + 1) as u32,
             name: nombre,
@@ -1576,7 +1805,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !in_declaration {
-                    add_estatico(n, 1.0, true, &mut ref_sites);
+                    add_tipo(n, 1.0, true, &mut ref_sites);
                 }
             }
             "nested_type_identifier" => {
@@ -1584,7 +1813,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !in_declaration {
-                    add(n, 1.0, true, &mut ref_sites);
+                    add_tipo(n, 1.0, true, &mut ref_sites);
                 }
             }
             "property_identifier" => add(n, ATTRIBUTE_WEIGHT, false, &mut ref_sites),
@@ -1700,6 +1929,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 }
             }
             "export_statement" => {
+                // T-RUST-19AG: el `export` bajo `declare module "pkg"` es
+                // del módulo citado, no superficie del archivo.
+                if bajo_augmentacion(n) {
+                    continue;
+                }
                 if let Some(nm) = default_exported_name(n, src) {
                     default_exports.push(nm);
                 }
@@ -1734,7 +1968,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
 
     // T-RUST-19C: módulo ES, enlaces de valor y nombres ambientales.
     let modulo = es_modulo(&nodes);
-    let valor_importado = importes_valor(&nodes, src);
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     for (local, (importado, spec)) in &valor_importado {
         importes.insert(

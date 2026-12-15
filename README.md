@@ -822,6 +822,47 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
   cached file's facts stay valid, yet its strong edge must degrade. The extract cache parity
   tests lock that behaviour; a cache that held the resolved graph instead could not.
 
+## Measured results
+
+What the tool measures is described above; how well it currently does is measured here. Each
+figure below comes from an actual run, with its date and commit, and these figures are updated
+when they change.
+
+### Held-out validation
+
+A set of 10 public repositories (Python, TypeScript and Rust, across libraries, CLIs and web
+apps) is kept out of tuning: no change is designed against them, and every PR is measured
+against them before merging. Their names are not published, precisely so nothing gets tuned to
+them. Figures (2026-12-15, main after T-RUST-19AH):
+
+- `DEAD_CANDIDATE`: when measurement started, 2 of 75 classified candidates were real dead
+  code. Today it is 6 of 21 (29%). False positives went down from 73 to 15, and no known true
+  finding was lost (6 of 6).
+- Divergent homonyms: groups that are not copies went down from 21 to 4.
+- Honest reading: `DEAD_CANDIDATE` precision is still low. That is why it is a hypothesis to
+  read, never a deletion order, as the caveats section already says.
+
+### Regression corpus
+
+`cargo run -p xtask -- regresion` runs 19 checks over the 5 repositories of the versioned corpus
+and compares against the expected results. Today it passes 19/19, and every PR runs it before
+merging.
+
+### Confirmed by maintainers
+
+mcview findings that external maintainers reviewed in public:
+
+- [agentrail-co/software-factory#148](https://github.com/agentrail-co/software-factory/pull/148):
+  the hardened git environment was copied in four places and the copies had drifted. The PR
+  unifying them was approved with green CI.
+- [JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685): an `isRecord`
+  helper copied across many files, with two different behaviours. A maintainer confirmed the
+  difference, noting it is an in-memory edge case (not reachable over the network), and agreed
+  on a scoped fix with regression tests.
+
+These are cited with a link and without exaggeration: they are findings of copies that
+drifted, not vulnerabilities.
+
 ---
 
 ## Limits

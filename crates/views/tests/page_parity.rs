@@ -159,6 +159,7 @@ fn brief_full() -> OrientBrief {
             generado: false,
         }],
         homonyms: vec![],
+        cross_type: vec![],
     }
 }
 
@@ -183,6 +184,7 @@ fn brief_min() -> OrientBrief {
         outgoing_ambiguous: 0,
         duplicates: vec![],
         homonyms: vec![],
+        cross_type: vec![],
     }
 }
 

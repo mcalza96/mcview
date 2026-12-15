@@ -4,7 +4,9 @@
 //! marca de divergencia. Cada caso afirma sobre el RESULTADO (grupos,
 //! variantes, divergencia), no sobre «corrió sin romper».
 
-use mcview_views::homonyms::{analyze, homonyms_of_target, HomonymEntry};
+use mcview_views::homonyms::{
+    analyze, cross_type_copies, homonyms_of_target, HomonymEntry, HIGH_SIMILARITY,
+};
 use std::collections::BTreeSet;
 
 fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
@@ -1378,4 +1380,232 @@ fn plataforma_mixta_rust_python_sigue_divergente() {
     assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
     assert!(grupos[0].divergent, "fue: {grupos:?}");
     assert_eq!(grupos[0].platform, None);
+}
+
+// Candados T-RUST-19AI: cuánto difieren las variantes. Cada caso afirma
+// sobre el RESULTADO (similitud, par más cercano, diferencias, orden),
+// no sobre «corrió sin romper». Sintéticos: esqueletos de juguete con
+// la forma justa para fijar la medida, sin nombres de repo ni de
+// paquete (la medida no los mira).
+
+/// (a) dos funciones libres iguales salvo una condición (`x_gt_0`
+/// frente a `x_ge_0`) ⇒ similitud alta, y la diferencia nombra esa
+/// condición con su línea.
+const COND_A: &str = "expression_statement(call_expression(valida,arguments(x)))|if_statement(x_gt_0,block)|expression_statement(return_statement(x))";
+const COND_B: &str = "expression_statement(call_expression(valida,arguments(x)))|if_statement(x_ge_0,block)|expression_statement(return_statement(x))";
+
+#[test]
+fn condicion_distinta_da_similitud_alta_y_nombra_la_condicion() {
+    let grupos = analyze(&[
+        entry("validaCond", "src/cond_a.rs", 3, COND_A),
+        entry("validaCond", "src/cond_b.rs", 9, COND_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert!(g.divergent, "cuerpos distintos divergen, fue: {g:?}");
+    let c = g.closest.as_ref().expect("divergente trae par, fue: {g:?}");
+    assert!(
+        c.similarity >= HIGH_SIMILARITY,
+        "una condición difiere ⇒ alta, fue: {c:?}"
+    );
+    assert!(c.similarity <= 1.0, "cota superior, fue: {c:?}");
+    assert_eq!(c.a, "src/cond_a.rs:3");
+    assert_eq!(c.b, "src/cond_b.rs:9");
+    assert!(
+        c.diffs.iter().any(|d| d.contains("x_gt_0") && d.contains("src/cond_a.rs:3")),
+        "nombra la condición con su línea, fue: {:?}",
+        c.diffs
+    );
+    assert!(
+        c.diffs.iter().any(|d| d.contains("x_ge_0") && d.contains("src/cond_b.rs:9")),
+        "nombra la otra condición con su línea, fue: {:?}",
+        c.diffs
+    );
+    assert!(c.diffs.len() <= 5, "a lo más 5, fue: {:?}", c.diffs);
+}
+
+/// (b) dos funciones libres del mismo nombre con cuerpos sin relación
+/// ⇒ similitud baja.
+const LIBRE_A: &str = "bucle(gira)|suma(total,acumulado)|cierra(mango)";
+const LIBRE_B: &str = "abre(archivo,lectura)|lee(linea,registro)|guarda(salida)";
+
+#[test]
+fn cuerpos_sin_relacion_dan_similitud_baja() {
+    let grupos = analyze(&[
+        entry("mezclaLibre", "src/libre_a.rs", 1, LIBRE_A),
+        entry("mezclaLibre", "src/libre_b.rs", 1, LIBRE_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert!(g.divergent, "fue: {g:?}");
+    let c = g.closest.as_ref().expect("divergente trae par, fue: {g:?}");
+    assert!(
+        c.similarity < 0.5,
+        "sin relación ⇒ baja, fue: {c:?}"
+    );
+}
+
+/// (c) grupo de tres, dos casi iguales y una distinta ⇒ el par más
+/// cercano son las dos casi iguales, y el grupo queda arriba (sobre
+/// los de (a) y (b) juntos en un mismo análisis).
+const TRIO_A: &str = "expression_statement(call_expression(valida,arguments(x)))|if_statement(x_gt_0,block)|expression_statement(return_statement(x))|expression_statement(cierra(mango))|expression_statement(suma(total))";
+const TRIO_B: &str = "expression_statement(call_expression(valida,arguments(x)))|if_statement(x_ge_0,block)|expression_statement(return_statement(x))|expression_statement(cierra(mango))|expression_statement(suma(total))";
+
+#[test]
+fn trio_casi_igual_elige_el_par_cercano_y_queda_arriba() {
+    let grupos = analyze(&[
+        entry("validaCond", "src/cond_a.rs", 3, COND_A),
+        entry("validaCond", "src/cond_b.rs", 9, COND_B),
+        entry("mezclaLibre", "src/libre_a.rs", 1, LIBRE_A),
+        entry("mezclaLibre", "src/libre_b.rs", 1, LIBRE_B),
+        entry("mezclaTrio", "src/trio_a.rs", 2, TRIO_A),
+        entry("mezclaTrio", "src/trio_b.rs", 4, TRIO_B),
+        entry("mezclaTrio", "src/trio_c.rs", 6, LIBRE_B),
+    ]);
+    assert_eq!(grupos.len(), 3, "tres grupos, fue: {grupos:?}");
+    assert_eq!(grupos[0].name, "mezclaTrio", "el trío queda arriba, fue: {grupos:?}");
+    assert_eq!(grupos[1].name, "validaCond", "la condición va segunda, fue: {grupos:?}");
+    assert_eq!(grupos[2].name, "mezclaLibre", "lo sin relación va último, fue: {grupos:?}");
+    let c = grupos[0].closest.as_ref().expect("divergente trae par");
+    assert_eq!(c.a, "src/trio_a.rs:2", "el par cercano, fue: {c:?}");
+    assert_eq!(c.b, "src/trio_b.rs:4", "el par cercano, fue: {c:?}");
+    assert!(
+        c.similarity > grupos[1].closest.as_ref().expect("par").similarity,
+        "el trío supera a la condición, fue: {c:?}"
+    );
+}
+
+/// (d) dos corridas dan la misma salida byte a byte.
+#[test]
+fn dos_corridas_dan_la_misma_salida_byte_a_byte() {
+    let entradas = vec![
+        entry("validaCond", "src/cond_a.rs", 3, COND_A),
+        entry("validaCond", "src/cond_b.rs", 9, COND_B),
+        entry("mezclaLibre", "src/libre_a.rs", 1, LIBRE_A),
+        entry("mezclaLibre", "src/libre_b.rs", 1, LIBRE_B),
+        entry("mezclaTrio", "src/trio_a.rs", 2, TRIO_A),
+        entry("mezclaTrio", "src/trio_b.rs", 4, TRIO_B),
+        entry("mezclaTrio", "src/trio_c.rs", 6, LIBRE_B),
+    ];
+    let una = serde_json::to_string(&analyze(&entradas)).expect("serializa");
+    let otra = serde_json::to_string(&analyze(&entradas)).expect("serializa");
+    assert_eq!(una, otra, "determinista byte a byte");
+    let metodo = |owner: &str, file: &str, line: u32, skel: &str| HomonymEntry {
+        owner: owner.to_owned(),
+        ..entry("cargaDatos", file, line, skel)
+    };
+    let metodos = vec![
+        metodo(
+            "TipoA",
+            "src/m_a.rs",
+            3,
+            "expression_statement(call_expression(carga,arguments(ruta)))|if_statement(hay_datos,block)|expression_statement(return_statement(datos))|expression_statement(cierra(mango))",
+        ),
+        metodo(
+            "TipoB",
+            "src/m_b.rs",
+            9,
+            "expression_statement(call_expression(carga,arguments(ruta)))|if_statement(hay_datos,block)|expression_statement(return_statement(datos))|expression_statement(cierra(mango))|unless_statement(falta_permiso,block)",
+        ),
+    ];
+    let c1 = serde_json::to_string(&cross_type_copies(&metodos)).expect("serializa");
+    let c2 = serde_json::to_string(&cross_type_copies(&metodos)).expect("serializa");
+    assert_eq!(c1, c2, "entre tipos también determinista");
+}
+
+/// (e) grupos no divergentes intactos: sin `closest`, y las claves
+/// existentes (`divergent`, `variants`, `files`, `adapter_of`,
+/// `platform`) como antes.
+#[test]
+fn no_divergentes_sin_closest_y_claves_intactas() {
+    // Idéntico no trivial: dos copias del mismo cuerpo largo.
+    let grupos = analyze(&[
+        entry("validaCond", "src/cond_a.rs", 3, TRIO_A),
+        entry("validaCond", "src/cond_b.rs", 9, TRIO_A),
+    ]);
+    assert_eq!(grupos.len(), 1, "fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert!(grupos[0].closest.is_none(), "sin par, fue: {grupos:?}");
+    let v = serde_json::to_value(&grupos[0]).expect("serializa");
+    let o = v.as_object().expect("objeto");
+    for k in ["name", "files", "variants", "divergent"] {
+        assert!(o.contains_key(k), "clave {k} intacta, fue: {v}");
+    }
+    assert!(!o.contains_key("closest"), "opcional ausente, fue: {v}");
+    // Por plataforma: divergencia apagada por 19AH, sin par 19AI.
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("fundaPlata", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/p_a.rs", "unix", TRIO_A),
+        cond("src/p_b.rs", "windows", TRIO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert!(grupos[0].platform.is_some(), "fue: {grupos:?}");
+    assert!(grupos[0].closest.is_none(), "fue: {grupos:?}");
+    assert!(grupos[0].adapter_of.is_none(), "fue: {grupos:?}");
+}
+
+/// (f) dos métodos de tipos distintos casi idénticos salvo una rama
+/// ⇒ `copias entre tipos`, con esa rama como diferencia. Nunca
+/// vuelven a `divergent`.
+#[test]
+fn metodos_distintos_casi_identicos_son_copias_entre_tipos() {
+    let metodo = |owner: &str, file: &str, line: u32, skel: &str| HomonymEntry {
+        owner: owner.to_owned(),
+        ..entry("cargaDatos", file, line, skel)
+    };
+    let a = "expression_statement(call_expression(carga,arguments(ruta)))|if_statement(hay_datos,block)|expression_statement(return_statement(datos))|expression_statement(cierra(mango))";
+    let b = "expression_statement(call_expression(carga,arguments(ruta)))|if_statement(hay_datos,block)|expression_statement(return_statement(datos))|expression_statement(cierra(mango))|unless_statement(falta_permiso,block)";
+    let entradas = vec![metodo("TipoA", "src/m_a.rs", 3, a), metodo("TipoB", "src/m_b.rs", 9, b)];
+    let grupos = analyze(&entradas);
+    assert!(
+        grupos.is_empty(),
+        "distintos dueños nunca divergen, fue: {grupos:?}"
+    );
+    let copias = cross_type_copies(&entradas);
+    assert_eq!(copias.len(), 1, "una copia entre tipos, fue: {copias:?}");
+    let c = &copias[0];
+    assert_eq!(c.name, "cargaDatos");
+    assert_eq!((c.owner_a.as_str(), c.owner_b.as_str()), ("TipoA", "TipoB"));
+    assert!(
+        c.similarity >= HIGH_SIMILARITY,
+        "casi idénticas ⇒ alta, fue: {c:?}"
+    );
+    assert_eq!(c.a.loc(), "src/m_a.rs:3");
+    assert_eq!(c.b.loc(), "src/m_b.rs:9");
+    assert!(
+        c.diffs.iter().any(|d| d.contains("falta_permiso") && d.contains("src/m_b.rs:9")),
+        "la rama como diferencia, fue: {:?}",
+        c.diffs
+    );
+}
+
+/// (g) dos métodos de tipos distintos sin relación ⇒ no aparecen.
+#[test]
+fn metodos_distintos_sin_relacion_no_aparecen() {
+    let metodo = |owner: &str, file: &str, skel: &str| HomonymEntry {
+        owner: owner.to_owned(),
+        ..entry("mezclaTipos", file, 1, skel)
+    };
+    let copias = cross_type_copies(&[
+        metodo("TipoA", "src/g_a.rs", LIBRE_A),
+        metodo("TipoB", "src/g_b.rs", LIBRE_B),
+    ]);
+    assert!(copias.is_empty(), "sin relación no hay copia, fue: {copias:?}");
+}
+
+/// (h) `impl FromStr` para A y para B con cuerpos parecidos ⇒ no
+/// aparecen (rasgo fuera, aunque la forma coincida).
+#[test]
+fn impl_trait_parecidos_no_son_copias_entre_tipos() {
+    let rasgo = |file: &str| HomonymEntry {
+        trait_impl: true,
+        owner: "A".to_owned(),
+        ..entry("from_str", file, 1, TRIO_A)
+    };
+    let copias = cross_type_copies(&[rasgo("src/h_a.rs"), rasgo("src/h_b.rs")]);
+    assert!(copias.is_empty(), "rasgo fuera, fue: {copias:?}");
 }

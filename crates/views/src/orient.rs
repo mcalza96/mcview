@@ -701,6 +701,14 @@ pub struct OrientBrief {
     /// without homonyms serialize exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub homonyms: Vec<crate::homonyms::HomonymGroup>,
+    /// Almost-identical same-named methods of different owner types
+    /// touching the target (T-RUST-19AI, `copias entre tipos`): what
+    /// 19AH took out of the groups, compared with the same shape
+    /// similarity and reported apart. Empty (and omitted from JSON)
+    /// when none reaches the bar, so briefs without them serialize
+    /// exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cross_type: Vec<crate::homonyms::CrossTypeCopy>,
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -824,5 +832,6 @@ pub fn orient(
         // facts after resolving the target's files); `orient` itself
         // stays a pure composition over the exported graph.
         homonyms: Vec::new(),
+        cross_type: Vec::new(),
     })
 }

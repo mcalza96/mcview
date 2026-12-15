@@ -546,6 +546,22 @@ impl Index {
         mcview_views::homonyms::homonyms_of_target(&groups, files)
     }
 
+    /// Almost-identical same-named methods of different owner types
+    /// touching `files` (T-RUST-19AI, `copias entre tipos`): same
+    /// shape similarity as the groups, reported apart, only above
+    /// the high general bar. `impl Trait` and platform-conditioned
+    /// copies never enter.
+    pub fn cross_type_for(
+        &self,
+        files: &BTreeSet<String>,
+    ) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
+        let entries = derived::homonym_entries(&self.facts, &self.cfg);
+        mcview_views::homonyms::cross_type_copies(&entries)
+            .into_iter()
+            .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
+            .collect()
+    }
+
     /// Orientation brief for one target (the `--orient` query, without
     /// twins: the duplicates section stays empty here — ask
     /// [`Index::duplicates`] for the report itself, as the CLI's
@@ -590,6 +606,7 @@ impl Index {
         )?;
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
         brief.homonyms = self.homonyms_for(&files);
+        brief.cross_type = self.cross_type_for(&files);
         Ok(brief)
     }
 

@@ -69,6 +69,9 @@ pub struct Findings {
     pub n_py: usize,
     pub n_ts: usize,
     pub n_rs: usize,
+    pub n_go: usize,
+    /// Ruta del módulo del `go.mod` raíz (`""` sin `go.mod`, T-RUST-19AL).
+    pub go_module: String,
     /// (name, uses, nfiles, example)
     pub decorators: Vec<(String, usize, usize, String)>,
     pub maybe_decorators: Vec<(String, usize, usize, String)>,
@@ -161,8 +164,8 @@ pub(crate) fn under_src_root(rel: &str, src_root: &str) -> bool {
 
 /// Un archivo de test por su nombre (T-RUST-19Y, punto 1): `test_*.py`,
 /// `*_test.py`, `conftest.py` en Python; `*.test.ts`, `*.spec.ts` (y sus
-/// variantes `.tsx`) en TypeScript. Vale a cualquier profundidad, también
-/// bajo carpetas ocultas como `.github/`.
+/// variantes `.tsx`) en TypeScript; `*_test.go` en Go. Vale a cualquier
+/// profundidad, también bajo carpetas ocultas como `.github/`.
 pub(crate) fn is_test_file(rel: &str) -> bool {
     let base = basename_posix(rel);
     if base == "conftest.py" {
@@ -171,6 +174,10 @@ pub(crate) fn is_test_file(rel: &str) -> bool {
     if base.ends_with(".py") {
         let stem = &base[..base.len() - 3];
         return stem.starts_with("test_") || stem.ends_with("_test");
+    }
+    if base.ends_with(".go") {
+        let stem = &base[..base.len() - 3];
+        return stem.ends_with("_test");
     }
     for ext in [".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"] {
         if base.ends_with(ext) {

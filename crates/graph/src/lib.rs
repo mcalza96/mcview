@@ -1713,6 +1713,57 @@ struct TsCtx {
     root: std::path::PathBuf,
     aplicable: BTreeMap<String, Option<String>>,
     archivos: BTreeMap<String, Option<TsConf>>,
+    /// T-RUST-19AP: memo del `package.json` de ámbito (el ancestro más
+    /// cercano con `package.json`) y de sus `imports` ya parseados.
+    paquete: BTreeMap<String, Option<String>>,
+    importaciones: BTreeMap<String, Option<PaqueteImports>>,
+}
+
+/// T-RUST-19AP: los `imports` (`#…`) de un `package.json` ya parseados —
+/// el dir del paquete más los patrones en (prefijo, sufijo, con `*`,
+/// destinos en orden de condición). Solo lo que la resolución necesita.
+#[derive(Debug, Clone, Default)]
+struct PaqueteImports {
+    base: String,
+    patrones: Vec<(String, String, bool, Vec<String>)>,
+}
+
+/// Prioridad de condiciones de un destino `imports` (T-RUST-19AP): la que
+/// apunta a fuente primero (`source`, luego tipos y las de Node), `default`
+/// al final; el resto en orden alfabético. Fija el caso del ticket
+/// `{ "source": "./server/*.ts", "default": "./dist/*.js" }` → `src`.
+fn aplanar_destino(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => {
+            if !s.is_empty() && !out.contains(s) {
+                out.push(s.clone());
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for it in items {
+                aplanar_destino(it, out);
+            }
+        }
+        serde_json::Value::Object(mapa) => {
+            const ORDEN: &[&str] = &["source", "types", "import", "node", "default"];
+            for clave in ORDEN {
+                if let Some(sub) = mapa.get(*clave) {
+                    aplanar_destino(sub, out);
+                }
+            }
+            let mut resto: Vec<&String> = mapa
+                .keys()
+                .filter(|k| !ORDEN.contains(&k.as_str()))
+                .collect();
+            resto.sort();
+            for clave in resto {
+                if let Some(sub) = mapa.get(clave) {
+                    aplanar_destino(sub, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Une `base` (dir relativo a root) con `rel` y normaliza `.`/`..`
@@ -1750,7 +1801,144 @@ impl TsCtx {
             root: root.to_path_buf(),
             aplicable: BTreeMap::new(),
             archivos: BTreeMap::new(),
+            paquete: BTreeMap::new(),
+            importaciones: BTreeMap::new(),
         }
+    }
+
+    /// T-RUST-19AP: el `package.json` de ámbito del llamante (el ancestro
+    /// más cercano con `package.json`, rel a root). Sin él no hay `imports`
+    /// que valgan (`None`: el llamante sigue por tsconfig, como hoy).
+    fn paquete_de(&mut self, llamante: &str) -> Option<String> {
+        if let Some(hit) = self.paquete.get(llamante) {
+            return hit.clone();
+        }
+        let mut d = dir_de(llamante);
+        let hallado: Option<String> = loop {
+            let pj = if d.is_empty() {
+                "package.json".to_owned()
+            } else {
+                format!("{d}/package.json")
+            };
+            if self.root.join(&pj).is_file() {
+                break Some(pj);
+            }
+            if d.is_empty() {
+                break None;
+            }
+            d = padre_de(d);
+        };
+        self.paquete
+            .insert(llamante.to_owned(), hallado.clone());
+        hallado
+    }
+
+    /// T-RUST-19AP: los `imports` (`#…`) del `package.json` de ámbito, ya
+    /// parseados. Claves sin `#` inicial no cuentan (Node las exige); cada
+    /// destino se aplana con `aplanar_destino` (condiciones con prioridad a
+    /// fuente). Sin `imports` objeto o sin entradas útiles: `None`.
+    fn importaciones_de(&mut self, pkg_rel: &str) -> Option<PaqueteImports> {
+        if let Some(hit) = self.importaciones.get(pkg_rel) {
+            return hit.clone();
+        }
+        let base = dir_de(pkg_rel).to_owned();
+        let parsed: Option<PaqueteImports> = std::fs::read_to_string(self.root.join(pkg_rel))
+            .ok()
+            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
+            .and_then(|v| v.get("imports").cloned())
+            .and_then(|imps| imps.as_object().cloned())
+            .map(|mapa| {
+                let mut patrones = Vec::new();
+                for (clave, destino) in &mapa {
+                    if !clave.starts_with('#') || clave.is_empty() {
+                        continue;
+                    }
+                    let mut metas: Vec<String> = Vec::new();
+                    aplanar_destino(destino, &mut metas);
+                    if metas.is_empty() {
+                        continue;
+                    }
+                    match clave.split_once('*') {
+                        Some((pre, suf)) => patrones.push((
+                            pre.to_owned(),
+                            suf.to_owned(),
+                            true,
+                            metas,
+                        )),
+                        None => patrones.push((
+                            clave.clone(),
+                            String::new(),
+                            false,
+                            metas,
+                        )),
+                    }
+                }
+                PaqueteImports { base, patrones }
+            })
+            .filter(|p| !p.patrones.is_empty());
+        self.importaciones
+            .insert(pkg_rel.to_owned(), parsed.clone());
+        parsed
+    }
+
+    /// T-RUST-19AP: resuelve un especificador `#…` contra los `imports` del
+    /// `package.json` de ámbito al archivo conocido (rel a root). Coincidencia
+    /// exacta primero, luego patrones `*` por prefijo más largo (Node); por
+    /// patrón, los destinos van en orden de condición (`source` primero) y
+    /// solo valen los relativos (`./…`: un bare es paquete externo, nunca un
+    /// archivo del árbol). Sondeo con extensiones e `index.*`, igual que el
+    /// relativo. Sin paquete, sin calce o sin archivo: `None` (el llamante
+    /// sigue por tsconfig/pase por nombre, como hoy).
+    fn resolver_imports(
+        &mut self,
+        llamante: &str,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        if !spec.starts_with('#') {
+            return None;
+        }
+        let pkg = self.paquete_de(llamante)?;
+        let pats = self.importaciones_de(&pkg)?;
+        let mut exactos: Vec<(String, Vec<String>)> = Vec::new();
+        let mut estrellas: Vec<(String, String, Vec<String>)> = Vec::new();
+        for (pre, suf, estrella, metas) in &pats.patrones {
+            if *estrella {
+                if spec.len() >= pre.len() + suf.len()
+                    && spec.starts_with(pre.as_str())
+                    && spec.ends_with(suf.as_str())
+                {
+                    estrellas.push((pre.clone(), suf.clone(), metas.clone()));
+                }
+            } else if spec == pre {
+                exactos.push((pre.clone(), metas.clone()));
+            }
+        }
+        // El `*` más específico (prefijo+sufijo más largos) gana, como Node.
+        estrellas.sort_by(|a, b| {
+            (b.0.len() + b.1.len()).cmp(&(a.0.len() + a.1.len()))
+        });
+        for (pre, suf, metas) in exactos
+            .into_iter()
+            .map(|(_, m)| (String::new(), String::new(), m))
+            .chain(estrellas.into_iter().map(|(pre, suf, m)| (pre, suf, m)))
+        {
+            let medio = if pre.is_empty() && suf.is_empty() {
+                String::new()
+            } else {
+                spec[pre.len()..spec.len() - suf.len()].to_owned()
+            };
+            for meta in &metas {
+                if !meta.starts_with("./") {
+                    continue;
+                }
+                let cand = unir_rel(&pats.base, &meta.replace('*', &medio));
+                if let Some(hit) = sondear_ts(&cand, archivos) {
+                    return Some(hit);
+                }
+            }
+        }
+        None
     }
 
     /// El tsconfig/jsconfig aplicable al llamante (rel a root): el más
@@ -1942,6 +2130,15 @@ impl TsCtx {
         spec: &str,
         archivos: &BTreeMap<String, Vec<String>>,
     ) -> Option<String> {
+        // T-RUST-19AP: el alias `#` resuelve por los `imports` del
+        // `package.json` de ámbito ANTES que por tsconfig (Node lo define
+        // así; un `paths` que también mapee `#` solo vale si `imports` no
+        // acierta).
+        if spec.starts_with('#') {
+            if let Some(hit) = self.resolver_imports(llamante, spec, archivos) {
+                return Some(hit);
+            }
+        }
         let ef = self.efectiva(llamante)?;
         for (pre, suf, estrella, substs) in &ef.patrones {
             let (ok, medio) = if *estrella {

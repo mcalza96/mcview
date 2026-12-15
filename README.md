@@ -844,7 +844,7 @@ them. Figures (2026-12-15, main after T-RUST-19AH):
 
 ### Regression corpus
 
-`cargo run -p xtask -- regresion` runs mcview over the 19 repositories of the versioned corpus
+`cargo run -p xtask -- regresion` runs 19 checks over the 5 repositories of the versioned corpus
 and compares against the expected results. Today it passes 19/19, and every PR runs it before
 merging.
 
@@ -857,7 +857,8 @@ mcview findings that external maintainers reviewed in public:
   unifying them was approved with green CI.
 - [JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685): an `isRecord`
   helper copied across many files, with two different behaviours. A maintainer confirmed the
-  difference and is fixing it.
+  difference, noting it is an in-memory edge case (not reachable over the network), and agreed
+  on a scoped fix with regression tests.
 
 These are cited with a link and without exaggeration: they are findings of copies that
 drifted, not vulnerabilities.

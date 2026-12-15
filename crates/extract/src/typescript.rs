@@ -1573,9 +1573,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             // against the caller. The name stays empty: no bare name is read
             // here, so the generic by-name pass finds nothing for this site.
             // T-RUST-19H: candidatos a borde `<Suspense>` (el filtro
-                // va abajo, en `limites_suspense`); se recoge aquí para no
-                // sumar otro walk completo por archivo. El autocerrado ya
-                // se recoge arriba (T-RUST-19X): aquí solo queda `jsx_element`.
+            // va abajo, en `limites_suspense`); se recoge aquí para no
+            // sumar otro walk completo por archivo. El autocerrado ya
+            // se recoge arriba (T-RUST-19X): aquí solo queda `jsx_element`.
             "jsx_element" => {
                 candidatos_suspense.push(n);
             }

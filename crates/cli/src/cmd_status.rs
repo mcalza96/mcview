@@ -5,6 +5,12 @@ use std::collections::BTreeSet;
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
+    // T-RUST-19V: una config desfasada degrada DEAD en silencio. Si lo que
+    // `--init` detectaría hoy trae más raíces de convención que las
+    // declaradas, una línea por stderr; el JSON de stdout queda intacto.
+    if let Some(aviso) = super::init::aviso_convencion(&ctx.facts_cfg) {
+        eprintln!("  {aviso}");
+    }
     let Some(status) = &args.status else { return };
     let index = &mut ctx.index;
     let vgraph = index.views_graph();

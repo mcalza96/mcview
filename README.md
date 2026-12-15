@@ -1,5 +1,7 @@
 # mcview
 
+[![CI](https://github.com/mcalza96/mcview/actions/workflows/ci.yml/badge.svg)](https://github.com/mcalza96/mcview/actions/workflows/ci.yml)
+
 You have to change code you have not read. Documentation describes the system as it was when
 somebody wrote it down, and reading your way in does not scale — five files to answer one
 question, and the answer is only as good as which five you happened to open.
@@ -276,10 +278,35 @@ So: use both, and do not cross the wires.
 
 ## Install
 
-The tool is the Rust binary pair `mcview` / `mcview-extract`. Building them needs a Rust
-toolchain (`cargo`); running them needs no interpreter and no package-manager modules — the
-Python, TypeScript and Rust parsers are compiled into `mcview-extract`, including for
+The tool is the Rust binary pair `mcview` / `mcview-extract`. Running them
+needs no interpreter and no package-manager modules — the Python, TypeScript
+and Rust parsers are compiled into `mcview-extract`, including for
 TypeScript projects.
+
+### From a release binary (no Rust toolchain needed)
+
+Each `v*` tag publishes one `.tar.gz` per supported target with its `sha256`
+(see the [releases page](https://github.com/mcalza96/mcview/releases)):
+
+```bash
+VERSION=0.2.0
+# pick your target: aarch64-apple-darwin (macOS ARM), x86_64-apple-darwin
+# (macOS Intel), x86_64-unknown-linux-gnu (Linux x86_64)
+TRIPLE=aarch64-apple-darwin
+
+curl -LO "https://github.com/mcalza96/mcview/releases/download/v${VERSION}/mcview-${VERSION}-${TRIPLE}.tar.gz"
+curl -LO "https://github.com/mcalza96/mcview/releases/download/v${VERSION}/mcview-${VERSION}-${TRIPLE}.tar.gz.sha256"
+sha256sum -c "mcview-${VERSION}-${TRIPLE}.tar.gz.sha256" \
+  || shasum -a 256 -c "mcview-${VERSION}-${TRIPLE}.tar.gz.sha256"
+tar -xzf "mcview-${VERSION}-${TRIPLE}.tar.gz"
+./mcview-${VERSION}-${TRIPLE}/mcview --version   # prints the VERSION above
+```
+
+Move the two binaries somewhere on your `PATH` (e.g. `~/.local/bin`).
+
+### From source
+
+Building them needs a Rust toolchain (`cargo`):
 
 ```bash
 git clone https://github.com/mcalza96/mcview

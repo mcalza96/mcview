@@ -7,9 +7,9 @@
 //! through it. Adding a language is one new entry plus its extractor
 //! function — it touches neither the facts contract nor the dispatch hook
 //! nor any other extractor. This crate ships the Python entry
-//! (tree-sitter-python), the TypeScript entry (tree-sitter-typescript)
-//! and the Rust entry (tree-sitter-rust); other lanes add theirs as
-//! further rows. The Astro row (`.astro`, T-RUST-18A) has no grammar of its
+//! (tree-sitter-python), the TypeScript entry (tree-sitter-typescript),
+//! the Rust entry (tree-sitter-rust) and the Go entry (tree-sitter-go);
+//! other lanes add theirs as further rows. The Astro row (`.astro`, T-RUST-18A) has no grammar of its
 //! own: it slices frontmatter + `<script>` blocks and reuses the TypeScript
 //! extractor island by island (see `typescript::extract_astro`).
 //!
@@ -21,12 +21,13 @@
 //!
 //! One tree-sitter core (0.23) serves every row: cargo allows a single
 //! `links = "tree-sitter"` package, and the published TypeScript grammar
-//! targets 0.23, so the Python grammar pins 0.23 too (see `Cargo.toml`).
+//! targets 0.23, so the Python, Rust and Go grammars pin 0.23 too (see `Cargo.toml`).
 
 use std::path::Path;
 
 pub mod builtins;
 pub mod cache;
+pub mod go_extract;
 pub mod py_ast;
 pub mod serialize;
 pub mod py_skeleton;
@@ -37,6 +38,7 @@ pub mod typescript;
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use serialize::facts_json;
 pub use python_extract::extract_python;
+pub use go_extract::extract_go;
 pub use rust_extract::{extract_rust, extract_rust_for_path};
 pub use typescript::{extract_astro, extract_typescript};
 
@@ -60,6 +62,9 @@ pub const ASTRO_EXTENSIONS: &[&str] = &[".astro"];
 
 /// Extensions of the Rust row.
 pub const RUST_EXTENSIONS: &[&str] = &[".rs"];
+
+/// Extensions of the Go row (T-RUST-19AL).
+pub const GO_EXTENSIONS: &[&str] = &[".go"];
 
 fn extract_python_entry(src: &str) -> Option<FileFacts> {
     // The Python extractor already maps an unparseable file to empty
@@ -89,6 +94,11 @@ pub const LANGUAGES: &[LanguageEntry] = &[
         id: "rust",
         extensions: RUST_EXTENSIONS,
         extract: extract_rust,
+    },
+    LanguageEntry {
+        id: "go",
+        extensions: GO_EXTENSIONS,
+        extract: extract_go,
     },
 ];
 

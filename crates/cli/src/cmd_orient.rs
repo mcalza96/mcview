@@ -102,7 +102,15 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     if !r.homonyms.is_empty() {
         println!("\n  ── HOMONYMS — same name in 2+ files, grouped by body ──");
         for g in &r.homonyms {
-            let marca = if g.divergent { "DIVERGED " } else { "identical" };
+            // T-RUST-19P: adapters of one shared third function read
+            // as `adaptadores de X`, never as divergentes.
+            let marca = if g.divergent {
+                "DIVERGED ".to_owned()
+            } else if let Some(x) = &g.adapter_of {
+                format!("adaptadores de {x} ")
+            } else {
+                "identical".to_owned()
+            };
             println!(
                 "    {marca}  {}  ×{} copies · {} variant{} · {} files",
                 g.name,

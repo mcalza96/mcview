@@ -19,6 +19,10 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         calls: Vec::new(),
         member_calls: Vec::new(),
         file_refs: Vec::new(),
+        file_defs: Vec::new(),
+        subtree_calls: Vec::new(),
+        subtree_member_calls: Vec::new(),
+        import_specs: std::collections::BTreeMap::new(),
     }
 }
 
@@ -679,4 +683,181 @@ fn tercer_cuerpo_limpio_diverge_aunque_un_par_delegue() {
         "par limpio sin arista diverge, fue: {:?}",
         grupos[0]
     );
+}
+
+// Candados T-RUST-19P (adaptadores de una tercera función común):
+// cada caso afirma sobre el RESULTADO (divergencia y `adapter_of`),
+// no sobre «corrió sin romper».
+
+/// Tres copias cortas que llaman a `validate` con distinto pegamento
+/// de framework ⇒ no divergen y se etiquetan como adaptadores. El
+/// pegamento vive en aristas miembro (como `res.status`/`reply.code`);
+/// la llamada compartida va pelada e importada desde un spec bare
+/// (paquete externo, como `@modelcontextprotocol/server`).
+fn adaptador(file: &str, esqueleto: &str) -> HomonymEntry {
+    HomonymEntry {
+        calls: vec!["validate".to_owned()],
+        file_refs: vec!["validate".to_owned()],
+        file_defs: vec!["originValidation".to_owned()],
+        subtree_calls: vec!["validate".to_owned(), "next".to_owned()],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [("validate".to_owned(), "some-package".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry("originValidation", file, 1, esqueleto)
+    }
+}
+
+const PEGAMENTO_A: &str = "call_expression(validate)|member_expression(res,status)|arguments(int)";
+const PEGAMENTO_B: &str = "call_expression(validate)|member_expression(reply,code)|arguments(int,int)";
+const PEGAMENTO_C: &str = "call_expression(validate)|member_expression(context,json)|arguments(int)";
+
+#[test]
+fn tres_adaptadores_de_validate_no_divergen_y_se_etiquetan() {
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        adaptador("packages/middleware/hono/mw.ts", PEGAMENTO_C),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert_eq!(g.variants.len(), 3, "tres pegamentos, fue: {g:?}");
+    assert_eq!(g.copies(), 3);
+    assert!(
+        !g.divergent,
+        "adaptadores de la misma función no divergen, fue: {g:?}"
+    );
+    assert_eq!(
+        g.adapter_of,
+        Some("validate".to_owned()),
+        "el adaptado viaja en adapter_of, fue: {g:?}"
+    );
+}
+
+/// Uno de los 3 agrega un `if` extra antes de llamar ⇒ el grupo
+/// sigue divergente (la validación propia cambia la forma de
+/// control).
+#[test]
+fn adaptador_con_if_extra_sigue_divergente() {
+    let con_if = HomonymEntry {
+        calls: vec!["validate".to_owned()],
+        file_refs: vec!["validate".to_owned()],
+        file_defs: vec!["originValidation".to_owned()],
+        subtree_calls: vec!["validate".to_owned(), "next".to_owned()],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [("validate".to_owned(), "some-package".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry(
+            "originValidation",
+            "packages/middleware/hono/mw.ts",
+            1,
+            "call_expression(validate)|member_expression(context,json)|arguments(int)|If",
+        )
+    };
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        con_if,
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "el if propio diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(
+        grupos[0].adapter_of, None,
+        "sin etiqueta de adaptador, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Una variante que además llama a otra función del proyecto
+/// (importada) ⇒ el grupo sigue divergente.
+#[test]
+fn adaptador_que_llama_a_otro_import_sigue_divergente() {
+    let con_otro = HomonymEntry {
+        calls: vec!["validate".to_owned(), "otraCosa".to_owned()],
+        file_refs: vec!["validate".to_owned(), "otraCosa".to_owned()],
+        file_defs: vec!["originValidation".to_owned()],
+        subtree_calls: vec![
+            "validate".to_owned(),
+            "next".to_owned(),
+            "otraCosa".to_owned(),
+        ],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [
+            ("validate".to_owned(), "some-package".to_owned()),
+            ("otraCosa".to_owned(), "./otra".to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+        ..entry("originValidation", "packages/middleware/hono/mw.ts", 1, PEGAMENTO_C)
+    };
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        con_otro,
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "otra llamada de proyecto diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Una variante que además llama a un ayudante del mismo archivo ⇒
+/// el grupo sigue divergente (el ayudante es proyecto aunque no se
+/// importe).
+#[test]
+fn adaptador_que_llama_a_ayudante_del_archivo_sigue_divergente() {
+    let con_ayudante = HomonymEntry {
+        calls: vec!["validate".to_owned(), "checkOrigin".to_owned()],
+        file_refs: vec!["validate".to_owned()],
+        file_defs: vec!["originValidation".to_owned(), "checkOrigin".to_owned()],
+        subtree_calls: vec![
+            "validate".to_owned(),
+            "next".to_owned(),
+            "checkOrigin".to_owned(),
+        ],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [("validate".to_owned(), "some-package".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry("originValidation", "packages/middleware/hono/mw.ts", 1, PEGAMENTO_C)
+    };
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        con_ayudante,
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "el ayudante del archivo diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Copias largas que comparten llamada ⇒ siguen divergentes (la
+/// regla 8 es para pegamento corto).
+#[test]
+fn adaptadores_largos_siguen_divergentes() {
+    let largo_a: String = (0..26).map(|i| format!("Llamada{i}")).collect::<Vec<_>>().join("|");
+    let largo_b: String = (0..26).map(|i| format!("Otra{i}")).collect::<Vec<_>>().join("|");
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", &largo_a),
+        adaptador("packages/middleware/fastify/mw.ts", &largo_b),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "26 sentencias no es pegamento, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
 }

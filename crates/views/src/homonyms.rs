@@ -110,6 +110,23 @@
 //!    namespace import) never trip it (a missed adapter, never a
 //!    hidden clone).
 //!
+//! 9. homonyms only compare like with like (T-RUST-19AH): free
+//!    functions with free functions, methods with methods of the same
+//!    owner type (`Lexer::next_is` vs `Parser::next_is` never meet —
+//!    the group key is `(name, owner)`); `impl Trait` methods never
+//!    enter a group by name (`FromStr for A` vs `FromStr for B` is not
+//!    a clone). Class/object methods of other languages keep their
+//!    older rule (not top-level, out);
+//! 10. variants under mutually exclusive platform conditions are not
+//!    divergence (T-RUST-19AH): `#[cfg(unix)] f` vs `#[cfg(windows)]
+//!    f` (own or enclosing `impl`/`mod` attributes, `target_os` /
+//!    `target_family` included, `not`/`any`/`all` nesting understood)
+//!    and Python `sys.platform` / `os.name` / `platform.system`
+//!    branches show as `por plataforma` (`platform`), never as
+//!    divergentes. Two free functions with different ordinary guards
+//!    carry no condition and stay divergent. The conditions are
+//!    language machinery, never repo/folder/package names.
+//!
 //! After grouping, the 18N rules still hold: one file only is not a
 //! homonym; no/empty skeleton is not comparable; a single variant
 //! with every copy exactly 1 statement is trivial — but a DIVERGED
@@ -181,6 +198,18 @@ pub struct HomonymEntry {
     pub subtree_calls: Vec<String>,
     pub subtree_member_calls: Vec<String>,
     pub import_specs: BTreeMap<String, String>,
+    /// T-RUST-19AH: tipo dueño del `impl` que contiene la función
+    /// (`Lexer` en `impl Lexer { … }`); `""` en funciones libres. Los
+    /// grupos solo comparan libres con libres o métodos con el mismo
+    /// dueño.
+    pub owner: String,
+    /// T-RUST-19AH: método dentro de `impl Trait for T`. Nunca forma
+    /// grupo por nombre (ni siquiera con el mismo dueño).
+    pub trait_impl: bool,
+    /// T-RUST-19AH: predicados `cfg(…)` crudos que condicionan la copia
+    /// (`unix`, `target_os = "linux"`, propios o del `impl`/`mod`
+    /// envolvente). La normalización a plataforma vive aquí abajo.
+    pub cfgs: Vec<String>,
 }
 
 /// One definition site of a homonym group, in the exported shape
@@ -214,6 +243,11 @@ pub struct HomonymVariant {
 /// that function's name travels here (`adaptadores de X`); `None`
 /// otherwise. It serializes only when present, so groups without
 /// adapters read exactly as before.
+/// `platform` (T-RUST-19AH rule 10): when the group stopped being
+/// divergent because every copy lives under a mutually exclusive
+/// platform condition, the differing conditions travel here (`por
+/// plataforma`); `None` otherwise. Same `skip_serializing_if`
+/// contract: existing JSON keys read exactly as before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HomonymGroup {
     pub name: String,
@@ -222,6 +256,8 @@ pub struct HomonymGroup {
     pub divergent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapter_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 impl HomonymGroup {
@@ -235,9 +271,17 @@ impl HomonymGroup {
 /// noise rules T-RUST-18T). Entries arrive in deterministic caller
 /// order (walk order from the index); groups come out sorted by name,
 /// variants in first-seen order, symbols in `(file, line)` order.
+/// T-RUST-19AH: the group key is `(name, owner)` — free functions only
+/// compare with free functions, methods only with methods of the same
+/// owner type (`Lexer::next_is` vs `Parser::next_is` never meet);
+/// `impl Trait` methods never enter at all.
 pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
-    let mut by_name: BTreeMap<&str, Vec<&HomonymEntry>> = BTreeMap::new();
+    let mut by_key: BTreeMap<(&str, &str), Vec<&HomonymEntry>> = BTreeMap::new();
     for e in entries {
+        // (19AH-a/b): los métodos de `impl Trait` nunca forman grupo.
+        if e.trait_impl {
+            continue;
+        }
         if e.skeleton.is_empty() {
             continue;
         }
@@ -266,10 +310,13 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         if is_framework_convention(e) {
             continue;
         }
-        by_name.entry(e.name.as_str()).or_default().push(e);
+        by_key
+            .entry((e.name.as_str(), e.owner.as_str()))
+            .or_default()
+            .push(e);
     }
     let mut out = Vec::new();
-    for (name, defs) in by_name {
+    for ((name, _owner), defs) in by_key {
         let files: BTreeSet<&str> = defs.iter().map(|e| e.file.as_str()).collect();
         if files.len() < 2 {
             continue;
@@ -300,6 +347,18 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         // pair of distinct bodies has no delegation edge between
         // them.
         let mut divergent = has_undelegated_pair(name, &defs, &fp_of, &order);
+        // Rule 10 (T-RUST-19AH): variants under mutually exclusive
+        // platform conditions are not divergence (`#[cfg(unix)]` vs
+        // `#[cfg(windows)]`, `sys.platform` branches) — they show as
+        // `por plataforma`. Checked before rule 8: an explicit
+        // condition beats shape inference.
+        let mut platform = None;
+        if divergent {
+            if let Some(p) = platform_of(&defs, &fp_of) {
+                divergent = false;
+                platform = Some(p);
+            }
+        }
         // Rule 8 (T-RUST-19P): adapters of one shared third function
         // stop being divergent and carry its name instead.
         let mut adapter_of = None;
@@ -330,6 +389,7 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
                 .collect(),
             divergent,
             adapter_of,
+            platform,
         });
     }
     out
@@ -416,6 +476,284 @@ fn has_undelegated_pair(
 /// control-shape and call guards below still constrain).
 pub const ADAPTER_MAX_STATEMENTS: usize = 25;
 
+/// Rule 10 (T-RUST-19AH): variants under mutually exclusive
+/// platform conditions are not divergence — they show as `por
+/// plataforma`. Every copy must carry a platform condition, and every
+/// pair of copies in different variants must be mutually exclusive.
+/// Conditions are language-general, never repo/folder/package names:
+/// Rust `cfg` predicates over the platform dimensions (`unix` /
+/// `windows`, `target_os`, `target_family`, with `not`/`any`/`all`
+/// nesting) and Python platform-query APIs (`sys.platform`,
+/// `os.name`, `platform.system`). Two free functions with different
+/// ordinary guards carry no condition and stay divergent (lock d).
+/// Returns the display label (`unix/windows`, `os:linux/os:windows`,
+/// `sys.platform`), or `None`.
+fn platform_of(
+    defs: &[&HomonymEntry],
+    fp_of: &BTreeMap<(String, u32), String>,
+) -> Option<String> {
+    let mut key_of: BTreeMap<(String, u32), PlatformKey> = BTreeMap::new();
+    for e in defs {
+        let k = platform_key(e);
+        if k.is_empty() {
+            return None;
+        }
+        key_of.insert((e.file.clone(), e.line), k);
+    }
+    let copies: Vec<(&&HomonymEntry, &PlatformKey)> = defs
+        .iter()
+        .map(|e| (e, &key_of[&(e.file.clone(), e.line)]))
+        .collect();
+    let all_python = copies.iter().all(|(_, k)| matches!(k, PlatformKey::Python(_)));
+    if all_python {
+        // Los esqueletos borran los literales comparados: dos copias
+        // condicionadas a la API de plataforma con cuerpos distintos
+        // son variantes por plataforma.
+        let mut labels: BTreeSet<String> = BTreeSet::new();
+        for (_, k) in &copies {
+            labels.insert(k.display());
+        }
+        return Some(labels.into_iter().collect::<Vec<_>>().join("/"));
+    }
+    let all_rust = copies.iter().all(|(_, k)| matches!(k, PlatformKey::Rust { .. }));
+    if !all_rust {
+        // Esquemas mezclados (un `cfg` contra un `sys.platform`) no
+        // prueban exclusión.
+        return None;
+    }
+    for (i, (a, ka)) in copies.iter().enumerate() {
+        for (b, kb) in &copies[i + 1..] {
+            let fa = &fp_of[&(a.file.clone(), a.line)];
+            let fb = &fp_of[&(b.file.clone(), b.line)];
+            if fa == fb {
+                continue;
+            }
+            if !platform_exclusive(ka, kb) {
+                return None;
+            }
+        }
+    }
+    let mut labels: BTreeSet<String> = BTreeSet::new();
+    for (_, k) in &copies {
+        labels.insert(k.display());
+    }
+    if labels.len() < 2 {
+        return None;
+    }
+    Some(labels.into_iter().collect::<Vec<_>>().join("/"))
+}
+
+/// One copy's platform condition: Rust `cfg` evidence (positive and
+/// negated canonical tokens) or Python platform-API evidence (the
+/// matched query APIs). Anything else carries nothing.
+#[derive(Clone, Debug, PartialEq)]
+enum PlatformKey {
+    Rust {
+        pos: BTreeSet<String>,
+        neg: BTreeSet<String>,
+    },
+    Python(Vec<String>),
+}
+
+impl PlatformKey {
+    fn is_empty(&self) -> bool {
+        match self {
+            PlatformKey::Rust { pos, neg } => pos.is_empty() && neg.is_empty(),
+            PlatformKey::Python(apis) => apis.is_empty(),
+        }
+    }
+
+    fn display(&self) -> String {
+        match self {
+            PlatformKey::Rust { pos, neg } => {
+                let mut parts: Vec<String> = pos.iter().cloned().collect();
+                parts.extend(neg.iter().map(|t| format!("not:{t}")));
+                parts.join("+")
+            }
+            PlatformKey::Python(apis) => apis.join("+"),
+        }
+    }
+}
+
+/// The platform condition on one copy (rule 10): Rust reads `cfgs`,
+/// Python reads platform-query API use in the body. Other languages
+/// carry no signal and never count as conditioned.
+fn platform_key(e: &HomonymEntry) -> PlatformKey {
+    let lower = e.file.to_ascii_lowercase();
+    if lower.ends_with(".rs") {
+        let mut pos = BTreeSet::new();
+        let mut neg = BTreeSet::new();
+        for pred in &e.cfgs {
+            let (p, n) = cfg_atoms(pred, false);
+            pos.extend(p);
+            neg.extend(n);
+        }
+        return PlatformKey::Rust { pos, neg };
+    }
+    if lower.ends_with(".py") || lower.ends_with(".pyi") {
+        return PlatformKey::Python(python_platform_apis(e));
+    }
+    PlatformKey::Python(Vec::new())
+}
+
+/// Whether two conditioned copies are mutually exclusive (rule 10).
+/// Rust compares `cfg` tokens; Python, whose skeletons erase the
+/// compared literals, treats two platform-conditioned copies with
+/// different bodies as exclusive variants. Mixed schemes (a Rust
+/// `cfg` against a Python `sys.platform`) never prove exclusivity.
+fn platform_exclusive(a: &PlatformKey, b: &PlatformKey) -> bool {
+    match (a, b) {
+        (
+            PlatformKey::Rust { pos: pa, neg: na },
+            PlatformKey::Rust { pos: pb, neg: nb },
+        ) => {
+            if pa.intersection(nb).next().is_some() || pb.intersection(na).next().is_some() {
+                return true;
+            }
+            // Un mundo positivo compartido (`windows` en ambos) deja
+            // convivir a las copias: no hay exclusión.
+            if pa.intersection(pb).next().is_some() {
+                return false;
+            }
+            pa.iter().any(|t| pb.iter().any(|u| plat_incompatible(t, u)))
+        }
+        (PlatformKey::Python(_), PlatformKey::Python(_)) => true,
+        _ => false,
+    }
+}
+
+/// The Python platform-query APIs one copy uses (rule 10): the
+/// language's own introspection surface (`sys.platform`, `os.name`,
+/// `platform.system`), read off the body's bare and member calls. No
+/// repo, folder or package name plays any role.
+fn python_platform_apis(e: &HomonymEntry) -> Vec<String> {
+    let mut out = Vec::new();
+    let has = |n: &str| e.calls.iter().any(|c| c == n);
+    let has_member = |n: &str| e.member_calls.iter().any(|c| c == n);
+    if has("sys") && has_member("platform") {
+        out.push("sys.platform".to_owned());
+    }
+    if has("os") && has_member("name") {
+        out.push("os.name".to_owned());
+    }
+    if has("platform") && has_member("system") {
+        out.push("platform.system".to_owned());
+    }
+    out
+}
+
+/// The positive and negated canonical platform tokens of one `cfg`
+/// predicate (rule 10): `unix`/`windows` bare, `target_os = "…"` and
+/// `target_family = "…"` with quotes stripped, through `not`/`any`/`all`
+/// nesting. Every other key (`feature`, `test`, `target_arch`, …) is
+/// not platform evidence and drops out.
+fn cfg_atoms(pred: &str, neg: bool) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut pos = BTreeSet::new();
+    let mut negated = BTreeSet::new();
+    let mut put = |tok: String, n: bool| {
+        if n {
+            negated.insert(tok);
+        } else {
+            pos.insert(tok);
+        }
+    };
+    let t = pred.trim();
+    for (head, rest) in [("any(", "any"), ("all(", "all"), ("not(", "not")] {
+        if t.starts_with(head) && t.ends_with(')') {
+            let inner = &t[head.len()..t.len() - 1];
+            if rest == "not" {
+                let (p, n) = cfg_atoms(inner, !neg);
+                pos.extend(p);
+                negated.extend(n);
+            } else {
+                for part in split_top_level(inner) {
+                    let (p, n) = cfg_atoms(part, neg);
+                    pos.extend(p);
+                    negated.extend(n);
+                }
+            }
+            return (pos, negated);
+        }
+    }
+    if let Some((k, v)) = t.split_once('=') {
+        let key = k.trim();
+        let val = v.trim().trim_matches('"').trim().to_owned();
+        if val.is_empty() {
+            return (pos, negated);
+        }
+        match key {
+            "target_os" => put(format!("os:{val}"), neg),
+            "target_family" => put(format!("fam:{val}"), neg),
+            _ => {}
+        }
+        return (pos, negated);
+    }
+    match t {
+        "unix" => put("unix".to_owned(), neg),
+        "windows" => put("windows".to_owned(), neg),
+        _ => {}
+    }
+    (pos, negated)
+}
+
+/// Whether two canonical platform tokens cannot hold together (rule
+/// 10): same dimension with different values (`unix` vs `windows`,
+/// `os:linux` vs `os:windows`), or the cross pairs rustc itself
+/// guarantees (`unix` vs `os:windows`, `windows` vs `os:linux`,
+/// `windows` vs `fam:unix`, `os:windows` vs `fam:unix`, and their
+/// mirrors). Anything unprovable stays compatible — a missed platform
+/// mark, never a hidden clone.
+fn plat_incompatible(t: &str, u: &str) -> bool {
+    if t == u {
+        return false;
+    }
+    let (dt, _) = plat_dim(t);
+    let (du, _) = plat_dim(u);
+    if dt == du {
+        return true;
+    }
+    plat_cross(t, u) || plat_cross(u, t)
+}
+
+/// The dimension of a canonical platform token: `os:…` → OS,
+/// `fam:…` → family, bare (`unix`/`windows`) → its own lane.
+fn plat_dim(tok: &str) -> (&str, &str) {
+    if let Some(v) = tok.strip_prefix("os:") {
+        ("os", v)
+    } else if let Some(v) = tok.strip_prefix("fam:") {
+        ("fam", v)
+    } else {
+        ("plat", tok)
+    }
+}
+
+/// One direction of the cross-dimension pairs (`unix` excludes the
+/// Windows OS and family; `windows` excludes anything non-Windows).
+fn plat_cross(t: &str, u: &str) -> bool {
+    match t {
+        "unix" => u == "windows" || u == "os:windows" || u == "fam:windows",
+        "windows" => {
+            u == "unix"
+                || u.starts_with("os:") && u != "os:windows"
+                || u.starts_with("fam:") && u != "fam:windows"
+        }
+        _ => {
+            if let Some(v) = t.strip_prefix("os:") {
+                if v == "windows" {
+                    return u == "unix" || u == "fam:unix";
+                }
+                return u == "windows" || u == "fam:windows";
+            }
+            if let Some(v) = t.strip_prefix("fam:") {
+                if v == "windows" {
+                    return u == "windows" || u == "os:windows";
+                }
+                return u == "windows" || u == "os:windows";
+            }
+            false
+        }
+    }
+}
 /// Whether a skeleton node name carries substantive control flow
 /// (`if`/`throw`/loops — never `return`: emitting the answer IS the
 /// framework glue of an adapter, `res.status(...); return` vs

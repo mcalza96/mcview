@@ -2001,6 +2001,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
+        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
+        method_owners: Vec::new(),
+        cfg_conds: Vec::new(),
         waits: esperas,
         suspense: bordes,
         directive: directriz,
@@ -2101,6 +2104,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
+        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
+        method_owners: Vec::new(),
+        cfg_conds: Vec::new(),
         waits: esperas,
         suspense: bordes,
         directive: String::new(),

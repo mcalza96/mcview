@@ -425,7 +425,7 @@ fn typescript_convention_roots_count_as_real() {
     write(
         &dir,
         "package.json",
-        "{\"name\": \"x\", \"main\": \"index.ts\"}\n",
+        "{\"name\": \"x\", \"main\": \"index.ts\", \"dependencies\": {\"next\": \"14.0.0\"}}\n",
     );
     write(&dir, "a.ts", "export const a = 1;\n");
     write(&dir, "b.ts", "export const b = 1;\n");
@@ -448,15 +448,46 @@ fn typescript_convention_roots_count_as_real() {
         text.contains("language = \"typescript\""),
         "language typescript: {text}"
     );
-    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"app/\"]");
     assert_eq!(
         line_starting(&text, "product_dirs = "),
-        "product_dirs = [\"./\"]"
+        "product_dirs = [\"app/\"]"
     );
     assert!(
         !text.contains("declared in package.json"),
         "un main que no existe no se propone ni como comentario: {text}"
     );
+}
+
+#[test]
+fn convention_without_framework_is_not_a_root() {
+    // T-RUST-19AQ: la misma convención SIN `next` declarado no es raíz del
+    // framework: los `page`/`route`/`layout` son módulos comunes y, sin
+    // otra entrada real, cae al fallback con su advertencia.
+    let dir = fixture("tsconvsin");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"main\": \"index.ts\"}\n",
+    );
+    write(&dir, "a.ts", "export const a = 1;\n");
+    write(&dir, "b.ts", "export const b = 1;\n");
+    write(&dir, "app/page.tsx", "export default 1;\n");
+    write(&dir, "app/route.ts", "export const r = 1;\n");
+    write(&dir, "app/layout.tsx", "export const m = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        !out.contains("loaded by framework CONVENTION"),
+        "sin next no hay convención: {out}"
+    );
+    assert!(
+        out.contains("nothing real was found"),
+        "sin entradas reales avisa el fallback: {out}"
+    );
+    let text = toml(&dir);
+    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
 }
 
 #[test]

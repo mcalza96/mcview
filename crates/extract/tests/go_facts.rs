@@ -1,0 +1,157 @@
+//! Go extraction (T-RUST-19AL): the ticket's synthetic locks.
+
+use mcview_extract::{extract_file, extract_go, language_for_path};
+use std::path::Path;
+
+const METODOS: &str = r#"package server
+
+func Serve(addr string) error {
+	return nil
+}
+
+func (s *Server) Start() error {
+	return nil
+}
+
+func (s Server) Addr() string {
+	return ""
+}
+"#;
+
+const TIPOS: &str = r#"package server
+
+type Server struct {
+	Name string
+}
+
+type Handler interface {
+	Serve()
+}
+
+type ID = string
+
+const DefaultPort = 8080
+
+var Count int
+"#;
+
+const IMPORTS: &str = r#"package server
+
+import (
+	f "fmt"
+	. "strings"
+	_ "embed"
+	"os"
+)
+
+func Show() string {
+	f.Println(ToUpper(os.Getenv("X")))
+	return ""
+}
+"#;
+
+#[test]
+fn go_funcion_y_metodos_con_dueno() {
+    // Candado (a): función, método con receptor puntero y método con
+    // receptor por valor ⇒ los tres símbolos salen con su tipo dueño.
+    let facts = extract_go(METODOS).expect("go extrae");
+    let nombres: Vec<&str> = facts.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(nombres, vec!["Serve", "Start", "Addr"], "símbolos: {nombres:?}");
+    assert!(
+        facts.symbols.iter().all(|s| s.kind == "function"),
+        "todo es function"
+    );
+    let duenos: Vec<(&str, &str)> = facts
+        .method_owners
+        .iter()
+        .map(|m| (m.name.as_str(), m.owner.as_str()))
+        .collect();
+    assert_eq!(
+        duenos,
+        vec![("Start", "Server"), ("Addr", "Server")],
+        "dueños: {duenos:?}"
+    );
+    // Exportado en Go: empieza con mayúscula.
+    assert!(facts.named_exports.contains(&"Serve".to_string()));
+    assert!(facts.named_exports.contains(&"Start".to_string()));
+    assert!(!facts.named_exports.contains(&"go".to_string()));
+}
+
+#[test]
+fn go_tipos_constantes_y_variables() {
+    let facts = extract_go(TIPOS).expect("go extrae");
+    let tipos: Vec<(&str, &str)> = facts
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.kind.as_str()))
+        .collect();
+    assert_eq!(
+        tipos,
+        vec![
+            ("Server", "type"),
+            ("Handler", "type"),
+            ("ID", "type"),
+            ("DefaultPort", "type"),
+            ("Count", "type"),
+        ],
+        "tipos: {tipos:?}"
+    );
+    for n in ["Server", "Handler", "ID", "DefaultPort", "Count"] {
+        assert!(facts.named_exports.contains(&n.to_string()), "exporta {n}");
+    }
+}
+
+#[test]
+fn go_imports_con_alias_punto_y_guion() {
+    // Candado (b): alias, punto y guion bajo bien registrados.
+    let facts = extract_go(IMPORTS).expect("go extrae");
+    assert_eq!(facts.alias.get("f"), Some(&"fmt".to_string()), "alias: {:?}", facts.alias);
+    assert!(!facts.alias.contains_key("."), "el punto no es rename");
+    assert!(!facts.alias.contains_key("_"), "el guion no es rename");
+    let enlace = |l: &str| facts.imports.get(l).map(|e| (e.imported.as_str(), e.spec.as_str()));
+    assert_eq!(enlace("f"), Some(("fmt", "fmt")), "alias f");
+    assert_eq!(enlace("."), Some((".", "strings")), "punto");
+    assert_eq!(enlace("_"), Some(("_", "embed")), "guion");
+    assert_eq!(enlace("os"), Some(("os", "os")), "directo");
+    // Llamadas: `f.Println` y `os.Args` son selector con ruta escrita;
+    // `ToUpper` (punto-import) es léxica.
+    let sitios: Vec<(&str, &str)> = facts
+        .ref_sites
+        .iter()
+        .map(|r| (r.name.as_str(), r.path.as_str()))
+        .collect();
+    assert!(
+        sitios.contains(&("Println", "f.Println")),
+        "pkg.F: {sitios:?}"
+    );
+    assert!(sitios.contains(&("Getenv", "os.Getenv")), "x.M: {sitios:?}");
+    assert!(
+        sitios.iter().any(|(n, p)| *n == "ToUpper" && p.is_empty()),
+        "punto-import léxico: {sitios:?}"
+    );
+    // Esqueleto del cuerpo para duplicados/homónimos, como los otros.
+    let show = facts.skeletons.iter().find(|s| s.name == "Show").expect("skeleton Show");
+    assert!(show.skeleton.as_ref().is_some_and(|s| !s.is_empty()), "skeleton con cuerpo");
+}
+
+#[test]
+fn go_irrompible_no_aborta() {
+    // Candado (c): un archivo que no parsea no aborta la corrida.
+    let facts = extract_go("package broken\nfunc (\n").expect("siempre Some");
+    assert!(facts.symbols.is_empty(), "sin símbolos, sin pánico");
+    let via_path = extract_file(Path::new("roto.go"), "package broken\nfunc (\n")
+        .expect("la fila go despacha");
+    assert!(via_path.symbols.is_empty());
+}
+
+#[test]
+fn go_fila_registrada() {
+    let lang = language_for_path(Path::new("srv/main.go")).expect("go registrado");
+    assert_eq!(lang.id, "go");
+    assert_eq!(lang.extensions, &[".go"]);
+    assert_eq!(
+        mcview_extract::GO_EXTENSIONS,
+        &[".go"],
+        "const de extensiones"
+    );
+}

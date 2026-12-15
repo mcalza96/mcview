@@ -9,6 +9,7 @@
 //! aparición, como `Counter.most_common`.
 
 mod common;
+mod go;
 mod js;
 mod python;
 mod render;
@@ -18,6 +19,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
+use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
 use self::render::{render, findings_json};
@@ -29,7 +31,9 @@ pub fn detect(root: &Path) -> Findings {
     let mut py: Vec<String> = Vec::new();
     let mut ts: Vec<String> = Vec::new();
     let mut rs: Vec<String> = Vec::new();
+    let mut go: Vec<String> = Vec::new();
     let mut has_cargo = root.join("Cargo.toml").is_file();
+    let has_go_mod = root.join("go.mod").is_file();
     for d in &walked {
         for f in &d.files {
             let rel = if d.rel == "." {
@@ -43,6 +47,8 @@ pub fn detect(root: &Path) -> Findings {
                 ts.push(rel);
             } else if f.ends_with(".rs") {
                 rs.push(rel);
+            } else if f.ends_with(".go") {
+                go.push(rel);
             } else if f == "Cargo.toml" {
                 has_cargo = true;
             }
@@ -58,6 +64,7 @@ pub fn detect(root: &Path) -> Findings {
         n_py: py.len(),
         n_ts: ts.len(),
         n_rs: rs.len(),
+        n_go: go.len(),
         src_root: ".".to_string(),
         ..Findings::default()
     };
@@ -69,9 +76,14 @@ pub fn detect(root: &Path) -> Findings {
     todas.extend(py.iter().cloned());
     todas.extend(ts.iter().cloned());
     todas.extend(rs.iter().cloned());
+    todas.extend(go.iter().cloned());
     let domina_ts = ts.len() > py.len();
     let domina_rs = has_cargo && !rs.is_empty() && rs.len() > py.len() && rs.len() > ts.len();
-    out.js_extra_pkg = if domina_ts && !domina_rs {
+    // T-RUST-19AL: Go domina con `go.mod` y más `.go` que el resto
+    // (incluido Rust: un dominio doble no decide solo).
+    let domina_go =
+        has_go_mod && !go.is_empty() && go.len() > py.len() && go.len() > ts.len() && go.len() > rs.len();
+    out.js_extra_pkg = if domina_ts && !domina_rs && !domina_go {
         js_nested_framework_package(root, &walked, &todas)
     } else {
         None
@@ -148,6 +160,7 @@ pub fn detect(root: &Path) -> Findings {
         let mut files: Vec<String> = Vec::new();
         files.extend(py.iter().cloned());
         files.extend(ts.iter().cloned());
+        files.extend(go.iter().cloned());
         let mut vistos = std::collections::BTreeSet::new();
         for f in &files {
             if !is_test_file(f) || !vistos.insert(f.clone()) {
@@ -180,6 +193,13 @@ pub fn detect(root: &Path) -> Findings {
         out.language = "rust".to_string();
     }
 
+    // T-RUST-19AL: un módulo Go se declara solo: `go.mod` en la raíz +
+    // más `.go` que de cualquier otro lenguaje. En un repo con `go.mod`
+    // y frontend TS informa los dos lenguajes y elige Go.
+    if has_go_mod && !go.is_empty() && go.len() > py.len() && go.len() > ts.len() && go.len() > rs.len() {
+        out.language = "go".to_string();
+    }
+
     // Código generado (T-RUST-18K): se informa, no se excluye. El índice
     // los conserva (área `generated`); `--status` y duplicados los apartan
     // al presentar.
@@ -188,6 +208,7 @@ pub fn detect(root: &Path) -> Findings {
         fuentes.extend(py.iter().cloned());
         fuentes.extend(ts.iter().cloned());
         fuentes.extend(rs.iter().cloned());
+        fuentes.extend(go.iter().cloned());
         let mut gen: Vec<String> = mcview_facts::generated::scan(root, &fuentes)
             .into_iter()
             .collect();
@@ -197,6 +218,10 @@ pub fn detect(root: &Path) -> Findings {
 
     if out.language == "rust" {
         detect_rs(root, &walked, &mut out);
+        return out;
+    }
+    if out.language == "go" {
+        detect_go(root, &walked, &mut out);
         return out;
     }
     if out.language == "typescript" {
@@ -395,6 +420,13 @@ pub fn run(json: bool, force: bool) -> i32 {
             "  declared roots: {} product · {} test",
             rc.product, rc.test
         );
+    } else if findings.language == "go" {
+        // T-RUST-19AL: el resumen informa los dos lenguajes (cuenta TS)
+        // y la ruta del módulo como raíz de la decisión.
+        println!("  go · {} .go files · {} .ts/.tsx", findings.n_go, findings.n_ts);
+        if !findings.go_module.is_empty() {
+            println!("  module {}", findings.go_module);
+        }
     } else {
         let n_dec = findings.decorators.len();
         let n_ent = findings.entrypoints.len();

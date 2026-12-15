@@ -2169,3 +2169,32 @@ fn python_lib_star_multiples_estrellas_viven() {
     assert!(!out.contains("class    A "), "A vive: {out}");
     assert!(!out.contains("class    B "), "B vive: {out}");
 }
+
+#[test]
+fn init_go_mod_elige_go_e_informa_modulo() {
+    // T-RUST-19AL candado (d): `--init` en un árbol con `go.mod` ⇒
+    // `language = "go"` y la ruta del módulo. Con frontend TS e informa
+    // los dos lenguajes y elige Go por tener más archivos.
+    let dir = fixture("go");
+    write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(&dir, "main.go", "package main\n\nfunc main() {}\n");
+    write(&dir, "srv/srv.go", "package srv\n\nfunc Run() {}\n");
+    write(&dir, "web/app.ts", "export const x = 1\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(out.contains("go · 2 .go files"), "resumen go: {out}");
+    assert!(out.contains("1 .ts/.tsx"), "informa el frontend: {out}");
+    assert!(out.contains("module example.com/m"), "módulo: {out}");
+    let text = toml(&dir);
+    assert!(text.contains("language = \"go\""), "language go:\n{text}");
+
+    // --json inspecciona sin el guard de escritura.
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "--init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    assert_eq!(v["language"], "go", "json language");
+    assert_eq!(v["n_go"], 2, "json n_go");
+    assert_eq!(v["n_ts"], 1, "json n_ts");
+    assert_eq!(v["go_module"], "example.com/m", "json go_module");
+}

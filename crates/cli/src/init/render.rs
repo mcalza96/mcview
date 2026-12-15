@@ -714,6 +714,7 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     map.insert("n_py".into(), json!(f.n_py));
     map.insert("n_ts".into(), json!(f.n_ts));
     map.insert("n_rs".into(), json!(f.n_rs));
+    map.insert("n_go".into(), json!(f.n_go));
     map.insert("decorators".into(), dec(&f.decorators));
     map.insert("maybe_decorators".into(), dec(&f.maybe_decorators));
     map.insert("route_methods".into(), json!(f.route_methods));
@@ -735,6 +736,13 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
         map.insert("rust_bins".into(), pairs_s(&f.rust_bins));
         map.insert("rust_libs".into(), pairs_s(&f.rust_libs));
         map.insert("rust_extra_dirs".into(), pairs_s(&f.rust_extra_dirs));
+    }
+    if f.language == "go" {
+        // T-RUST-19AL: la ruta del módulo viaja en el JSON, como las
+        // claves por lenguaje del resto (solo cuando Go corrió).
+        if !f.go_module.is_empty() {
+            map.insert("go_module".into(), json!(f.go_module));
+        }
     } else if f.language == "typescript" {
         if let Some(conv) = &f.convention_roots {
             if !conv.is_empty() {

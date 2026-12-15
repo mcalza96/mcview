@@ -19,6 +19,10 @@ fn entry(name: &str, file: &str, line: u32, skeleton: &str) -> HomonymEntry {
         calls: Vec::new(),
         member_calls: Vec::new(),
         file_refs: Vec::new(),
+        file_defs: Vec::new(),
+        subtree_calls: Vec::new(),
+        subtree_member_calls: Vec::new(),
+        import_specs: std::collections::BTreeMap::new(),
     }
 }
 
@@ -679,4 +683,343 @@ fn tercer_cuerpo_limpio_diverge_aunque_un_par_delegue() {
         "par limpio sin arista diverge, fue: {:?}",
         grupos[0]
     );
+}
+
+// Candados T-RUST-19P (adaptadores de una tercera función común):
+// cada caso afirma sobre el RESULTADO (divergencia y `adapter_of`),
+// no sobre «corrió sin romper».
+
+/// Tres copias cortas que llaman a `validate` con distinto pegamento
+/// de framework ⇒ no divergen y se etiquetan como adaptadores. El
+/// pegamento vive en aristas miembro (como `res.status`/`reply.code`);
+/// la llamada compartida va pelada e importada desde un spec relativo
+/// (`../shared`: definición propia del repo — un spec bare como
+/// `@modelcontextprotocol/server` nombra un paquete y nunca adapta).
+fn adaptador(file: &str, esqueleto: &str) -> HomonymEntry {
+    HomonymEntry {
+        calls: vec!["validate".to_owned()],
+        file_refs: vec!["validate".to_owned()],
+        file_defs: vec!["originValidation".to_owned()],
+        subtree_calls: vec!["validate".to_owned(), "next".to_owned()],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [("validate".to_owned(), "../shared".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry("originValidation", file, 1, esqueleto)
+    }
+}
+
+const PEGAMENTO_A: &str = "call_expression(validate)|member_expression(res,status)|arguments(int)";
+const PEGAMENTO_B: &str = "call_expression(validate)|member_expression(reply,code)|arguments(int,int)";
+const PEGAMENTO_C: &str = "call_expression(validate)|member_expression(context,json)|arguments(int)";
+
+#[test]
+fn tres_adaptadores_de_validate_no_divergen_y_se_etiquetan() {
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        adaptador("packages/middleware/hono/mw.ts", PEGAMENTO_C),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    let g = &grupos[0];
+    assert_eq!(g.variants.len(), 3, "tres pegamentos, fue: {g:?}");
+    assert_eq!(g.copies(), 3);
+    assert!(
+        !g.divergent,
+        "adaptadores de la misma función no divergen, fue: {g:?}"
+    );
+    assert_eq!(
+        g.adapter_of,
+        Some("validate".to_owned()),
+        "el adaptado viaja en adapter_of, fue: {g:?}"
+    );
+}
+
+/// Uno de los 3 agrega un `if` extra antes de llamar ⇒ el grupo
+/// sigue divergente (la validación propia cambia la forma de
+/// control).
+#[test]
+fn adaptador_con_if_extra_sigue_divergente() {
+    let con_if = HomonymEntry {
+        calls: vec!["validate".to_owned()],
+        file_refs: vec!["validate".to_owned()],
+        file_defs: vec!["originValidation".to_owned()],
+        subtree_calls: vec!["validate".to_owned(), "next".to_owned()],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [("validate".to_owned(), "../shared".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry(
+            "originValidation",
+            "packages/middleware/hono/mw.ts",
+            1,
+            "call_expression(validate)|member_expression(context,json)|arguments(int)|If",
+        )
+    };
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        con_if,
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "el if propio diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(
+        grupos[0].adapter_of, None,
+        "sin etiqueta de adaptador, fue: {:?}",
+        grupos[0]
+    );
+}
+
+/// Una variante que además llama a otra función del proyecto
+/// (importada) ⇒ el grupo sigue divergente.
+#[test]
+fn adaptador_que_llama_a_otro_import_sigue_divergente() {
+    let con_otro = HomonymEntry {
+        calls: vec!["validate".to_owned(), "otraCosa".to_owned()],
+        file_refs: vec!["validate".to_owned(), "otraCosa".to_owned()],
+        file_defs: vec!["originValidation".to_owned()],
+        subtree_calls: vec![
+            "validate".to_owned(),
+            "next".to_owned(),
+            "otraCosa".to_owned(),
+        ],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [
+            ("validate".to_owned(), "../shared".to_owned()),
+            ("otraCosa".to_owned(), "./otra".to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+        ..entry("originValidation", "packages/middleware/hono/mw.ts", 1, PEGAMENTO_C)
+    };
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        con_otro,
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "otra llamada de proyecto diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Una variante que además llama a un ayudante del mismo archivo ⇒
+/// el grupo sigue divergente (el ayudante es proyecto aunque no se
+/// importe).
+#[test]
+fn adaptador_que_llama_a_ayudante_del_archivo_sigue_divergente() {
+    let con_ayudante = HomonymEntry {
+        calls: vec!["validate".to_owned(), "checkOrigin".to_owned()],
+        file_refs: vec!["validate".to_owned()],
+        file_defs: vec!["originValidation".to_owned(), "checkOrigin".to_owned()],
+        subtree_calls: vec![
+            "validate".to_owned(),
+            "next".to_owned(),
+            "checkOrigin".to_owned(),
+        ],
+        subtree_member_calls: vec!["status".to_owned()],
+        import_specs: [("validate".to_owned(), "../shared".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry("originValidation", "packages/middleware/hono/mw.ts", 1, PEGAMENTO_C)
+    };
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", PEGAMENTO_A),
+        adaptador("packages/middleware/fastify/mw.ts", PEGAMENTO_B),
+        con_ayudante,
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "el ayudante del archivo diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Copias largas que comparten llamada ⇒ siguen divergentes (la
+/// regla 8 es para pegamento corto).
+#[test]
+fn adaptadores_largos_siguen_divergentes() {
+    let largo_a: String = (0..26).map(|i| format!("Llamada{i}")).collect::<Vec<_>>().join("|");
+    let largo_b: String = (0..26).map(|i| format!("Otra{i}")).collect::<Vec<_>>().join("|");
+    let grupos = analyze(&[
+        adaptador("packages/middleware/express/mw.ts", &largo_a),
+        adaptador("packages/middleware/fastify/mw.ts", &largo_b),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "26 sentencias no es pegamento, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Nativa compartida no adapta (retorno 1, candado 1): dos copias que
+/// usan `Math.floor` (arista miembro sobre un global: no liga a nada
+/// propio) con guardas distintas ⇒ divergen.
+#[test]
+fn nativa_compartida_con_guardas_distintas_sigue_divergente() {
+    let a = HomonymEntry {
+        file_refs: Vec::new(),
+        file_defs: vec!["redondeaPrecio".to_owned()],
+        subtree_calls: vec!["devuelve".to_owned()],
+        subtree_member_calls: vec!["floor".to_owned(), "status".to_owned()],
+        import_specs: std::collections::BTreeMap::new(),
+        ..entry(
+            "redondeaPrecio",
+            "app/a.ts",
+            1,
+            "call_expression(member_expression(Math,floor))|if_statement(prefix_expression(!,identifier),block)|member_expression(res,status)",
+        )
+    };
+    let b = HomonymEntry {
+        file_refs: Vec::new(),
+        file_defs: vec!["redondeaPrecio".to_owned()],
+        subtree_calls: vec!["devuelve".to_owned()],
+        subtree_member_calls: vec!["floor".to_owned(), "status".to_owned()],
+        import_specs: std::collections::BTreeMap::new(),
+        ..entry(
+            "redondeaPrecio",
+            "app/b.ts",
+            1,
+            "call_expression(member_expression(Math,floor))|if_statement(logical_expression(or,binary_expression),block)|member_expression(res,status)",
+        )
+    };
+    let grupos = analyze(&[a, b]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "la nativa con guardas distintas diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Ni con las mismas guardas la nativa adapta (retorno 1, candado 1):
+/// mismo `if`, distinto pegamento miembro, `Math.floor` en común ⇒
+/// divergen igual porque el global no es definición del repo.
+#[test]
+fn nativa_compartida_con_mismas_guardas_sigue_divergente() {
+    let esqueleto =
+        "call_expression(member_expression(Math,floor))|if_statement(prefix_expression(!,identifier),block)";
+    let a = HomonymEntry {
+        file_refs: Vec::new(),
+        file_defs: vec!["redondeaPrecio".to_owned()],
+        subtree_calls: vec!["devuelve".to_owned()],
+        subtree_member_calls: vec!["floor".to_owned(), "status".to_owned()],
+        import_specs: std::collections::BTreeMap::new(),
+        ..entry(
+            "redondeaPrecio",
+            "app/a.ts",
+            1,
+            &format!("{esqueleto}|member_expression(res,status)"),
+        )
+    };
+    let b = HomonymEntry {
+        file_refs: Vec::new(),
+        file_defs: vec!["redondeaPrecio".to_owned()],
+        subtree_calls: vec!["devuelve".to_owned()],
+        subtree_member_calls: vec!["floor".to_owned(), "code".to_owned()],
+        import_specs: std::collections::BTreeMap::new(),
+        ..entry(
+            "redondeaPrecio",
+            "app/b.ts",
+            1,
+            &format!("{esqueleto}|member_expression(reply,code)"),
+        )
+    };
+    let grupos = analyze(&[a, b]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "la nativa nunca posa como adaptada, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Llamadas de plataforma no adaptan (retorno 1, candado 2): dos
+/// `copyDirRecursive` que comparten `statSync`/`join` de `node:*`
+/// (specs bare: runtime, no repo) con cuerpos distintos tras el
+/// `statSync` ⇒ divergen.
+#[test]
+fn plataforma_compartida_con_cuerpos_distintos_sigue_divergente() {
+    let comun = |file: &str, esqueleto: &str| HomonymEntry {
+        file_refs: vec!["statSync".to_owned(), "join".to_owned()],
+        file_defs: vec!["copyDirRecursive".to_owned()],
+        subtree_calls: vec![
+            "statSync".to_owned(),
+            "join".to_owned(),
+            "readdir".to_owned(),
+        ],
+        subtree_member_calls: vec!["stat".to_owned()],
+        import_specs: [
+            ("statSync".to_owned(), "node:fs".to_owned()),
+            ("join".to_owned(), "node:path".to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+        ..entry("copyDirRecursive", file, 1, esqueleto)
+    };
+    let grupos = analyze(&[
+        comun(
+            "packages/cli/src/heal.ts",
+            "call_expression(statSync)|call_expression(join)|member_expression(fs,readdir)",
+        ),
+        comun(
+            "packages/db/scripts/heal.ts",
+            "call_expression(statSync)|call_expression(join)|member_expression(fs,mkdir)",
+        ),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "la plataforma con cuerpos distintos diverge, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
+}
+
+/// Misma llamada propia con guardas distintas no adapta (retorno 1):
+/// `if (!seconds)` frente a `if (seconds === null || …)` — la
+/// consecuencia (`null` vs `0s`) se emite distinta porque la guarda
+/// ya es otra lógica. Caso `formatBuildTime` de openship.
+#[test]
+fn llamada_propia_con_guardas_distintas_sigue_divergente() {
+    let comun = |file: &str, esqueleto: &str| HomonymEntry {
+        file_refs: vec!["valida".to_owned()],
+        file_defs: vec!["formateaTiempo".to_owned()],
+        subtree_calls: vec!["valida".to_owned()],
+        subtree_member_calls: Vec::new(),
+        import_specs: [("valida".to_owned(), "../shared".to_owned())]
+            .into_iter()
+            .collect(),
+        ..entry("formateaTiempo", file, 1, esqueleto)
+    };
+    let grupos = analyze(&[
+        comun(
+            "app/a.ts",
+            "call_expression(valida)|if_statement(prefix_expression(!,identifier),block)|return_statement(null)",
+        ),
+        comun(
+            "app/b.ts",
+            "call_expression(valida)|if_statement(logical_expression(or,binary_expression),block)|return_statement(string)",
+        ),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        grupos[0].divergent,
+        "la guarda propia diverge aunque X sea del repo, fue: {:?}",
+        grupos[0]
+    );
+    assert_eq!(grupos[0].adapter_of, None);
 }

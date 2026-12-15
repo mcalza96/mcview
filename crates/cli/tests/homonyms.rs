@@ -538,8 +538,7 @@ fn write_ts18yr1(dir: &Path) {
 /// recursión pelada tampoco — `isRecord` en 4 archivos con
 /// cuerpos distintos sigue divergente.
 #[test]
-fn ts18yr1_import_otra_cosa_y_recursion_divergen() {
-    let dir = fixture("homonyms-18yr1");
+fn ts18yr1_import_otra_cosa_y_recursion_divergen() {    let dir = fixture("homonyms-18yr1");
     write_ts18yr1(&dir);
     let v = orient_json(&dir);
     let grupos = v.get("homonyms").and_then(|g| g.as_array()).unwrap();
@@ -565,4 +564,102 @@ fn ts18yr1_import_otra_cosa_y_recursion_divergen() {
         Some(true),
         "isRecord diverge, fue: {g}"
     );
+}
+
+fn write_ts19p(dir: &Path) {
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    for sub in ["express", "fastify", "hono"] {
+        fs::create_dir_all(dir.join("app").join(sub)).unwrap();
+    }
+    fs::write(
+        dir.join("app").join("shared.ts"),
+        "export function validateOriginHeader(req: unknown): boolean {\n  return req !== null;\n}\n",
+    )
+    .unwrap();
+    // Pegamento express: una sola cadena con un argumento.
+    fs::write(
+        dir.join("app").join("express").join("mw.ts"),
+        "import { validateOriginHeader } from \"../shared\";\n\
+         export function originValidation(req: any, res: any, next: any) {\n\
+         \u{20} const ok = validateOriginHeader(req);\n\
+         \u{20} if (!ok) {\n\
+         \u{20}\u{20}\u{20} res.status(403).json({ error: \"forbidden\" });\n\
+         \u{20}\u{20}\u{20} return;\n\
+         \u{20} }\n\
+         \u{20} next();\n\
+         }\n",
+    )
+    .unwrap();
+    // Pegamento fastify: misma forma de árbol, otros nombres.
+    fs::write(
+        dir.join("app").join("fastify").join("mw.ts"),
+        "import { validateOriginHeader } from \"../shared\";\n\
+         export function originValidation(req: any, reply: any, done: any) {\n\
+         \u{20} const ok = validateOriginHeader(req);\n\
+         \u{20} if (!ok) {\n\
+         \u{20}\u{20}\u{20} reply.code(403).send({ error: \"forbidden\" });\n\
+         \u{20}\u{20}\u{20} return;\n\
+         \u{20} }\n\
+         \u{20} done();\n\
+         }\n",
+    )
+    .unwrap();
+    // Pegamento hono: dos argumentos y `await next()` (misma forma de
+    // control: un `if` con un `return`).
+    fs::write(
+        dir.join("app").join("hono").join("mw.ts"),
+        "import { validateOriginHeader } from \"../shared\";\n\
+         export async function originValidation(c: any, next: any) {\n\
+         \u{20} const ok = validateOriginHeader(c.req);\n\
+         \u{20} if (!ok) {\n\
+         \u{20}\u{20}\u{20} return c.json({ error: \"forbidden\" }, 403);\n\
+         \u{20} }\n\
+         \u{20} await next();\n\
+         }\n",
+    )
+    .unwrap();
+}
+
+/// Candado T-RUST-19P de punta a punta con TypeScript real: tres
+/// `originValidation` que delegan en `validateOriginHeader` con
+/// distinto pegamento de framework no divergen y se etiquetan como
+/// `adaptadores de validateOriginHeader`. En main (sin la regla 8)
+/// el grupo sale divergente, así que cada `assert` cae como
+/// aserción sobre el resultado — nunca como excepción ni error de
+/// import (patrón T-RUST-18L).
+#[test]
+fn ts19p_adaptadores_de_validate_no_divergen_y_se_etiquetan() {
+    let dir = fixture("homonyms-19p");
+    write_ts19p(&dir);
+    let v = orient_json(&dir);
+    let g = v
+        .get("homonyms")
+        .and_then(|g| g.as_array())
+        .unwrap()
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("originValidation"))
+        .unwrap_or_else(|| panic!("originValidation agrupa, fue: {v}"))
+        .clone();
+    assert_eq!(
+        g.get("divergent").and_then(|x| x.as_bool()),
+        Some(false),
+        "adaptadores no divergen, fue: {g}"
+    );
+    assert_eq!(
+        g.get("adapter_of").and_then(|x| x.as_str()),
+        Some("validateOriginHeader"),
+        "el adaptado viaja en adapter_of, fue: {g}"
+    );
+    let copias: usize = g
+        .get("variants")
+        .and_then(|x| x.as_array())
+        .map(|vs| vs.iter().filter_map(|w| w.get("symbols")).filter_map(|s| s.as_array()).map(Vec::len).sum())
+        .unwrap_or(0);
+    assert_eq!(copias, 3, "las tres copias cuentan, fue: {g}");
 }

@@ -1816,3 +1816,178 @@ fn init_dead_library_function_stays_dead() {
     assert!(!out.contains("usada"), "la usada desde la raíz vive: {out}");
     assert!(!out.contains("c.py:1:main"), "la raíz vive: {out}");
 }
+
+#[test]
+fn next_app_router_at_repo_root_is_project_root() {
+    // T-RUST-19AB candado 1: Next con `app/` en la raíz del repo. La raíz
+    // del proyecto es la carpeta del `package.json` que declara `next`
+    // (la raíz donde se corre), no `app/`; las convenciones van relativas
+    // a esa raíz y ninguna sale DEAD.
+    let dir = fixture("tsnextrootab");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "app/(grupo)/x/page.tsx",
+        "export default function Page() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/api/y/route.ts",
+        "export async function GET() { return Response.json({}); }\nexport async function POST() { return Response.json({}); }\n",
+    );
+    write(
+        &dir,
+        "app/layout.tsx",
+        "export default function Layout({children}: any) { return children; }\n",
+    );
+    write(
+        &dir,
+        "app/loading.tsx",
+        "export default function Loading() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "app/not-found.tsx",
+        "export default function NotFound() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "middleware.ts",
+        "import { NextResponse } from 'next/server';\nexport function middleware() { return NextResponse.next(); }\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("root = \".\""),
+        "la raíz es la del package.json con next, no app/: {text}"
+    );
+    assert!(
+        !text.contains("root = \"app\""),
+        "app/ no es la raíz del proyecto: {text}"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(dirs.contains("app/"), "dirs lleva el app router: {dirs}");
+    assert!(
+        !dirs.contains("\"/\""),
+        "sin raíz que no casa con ningún archivo: {dirs}"
+    );
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("app/"),
+        "product lleva el app router: {prod}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    assert_eq!(
+        v.get("src_root").and_then(|s| s.as_str()),
+        Some("."),
+        "src_root es la raíz: {v:?}"
+    );
+    let conv: Vec<&str> = v
+        .get("convention_roots")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e.as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    for f in ["app/(grupo)/x/page.tsx", "app/api/y/route.ts"] {
+        assert!(conv.contains(&f), "{f} relativa a la raíz: {conv:?}");
+    }
+
+    // …y nada de la app sale DEAD: páginas, layouts, route handlers con
+    // GET/POST y el middleware están bajo raíces.
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    for f in [
+        "page.tsx",
+        "route.ts",
+        "layout.tsx",
+        "loading.tsx",
+        "not-found.tsx",
+        "middleware.ts",
+    ] {
+        assert!(!out.contains(f), "{f} vivo: {out}");
+    }
+}
+
+#[test]
+fn next_nested_package_is_project_root() {
+    // T-RUST-19AB candado 2: monorepo sin agregación con el proyecto Next
+    // en `apps/web/app`. La raíz del proyecto es `apps/web` (la carpeta
+    // del `package.json` que declara `next`) y las convenciones van
+    // relativas a ella.
+    let dir = fixture("tsnextnestab");
+    write(
+        &dir,
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"dependencies\": {\"next\": \"15.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "apps/web/app/page.tsx",
+        "export default function Page() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "apps/web/app/api/y/route.ts",
+        "export async function GET() { return Response.json({}); }\n",
+    );
+    write(
+        &dir,
+        "apps/web/app/layout.tsx",
+        "export default function Layout({children}: any) { return children; }\n",
+    );
+    write(
+        &dir,
+        "apps/web/middleware.ts",
+        "import { NextResponse } from 'next/server';\nexport function middleware() { return NextResponse.next(); }\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("root = \"apps/web\""),
+        "la raíz es el paquete con next: {text}"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(dirs.contains("app/"), "dirs lleva el app router: {dirs}");
+    assert!(
+        !dirs.contains("apps/web"),
+        "las raíces van relativas al proyecto: {dirs}"
+    );
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("app/"),
+        "product lleva el app router: {prod}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "init --json sale 0: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json de init");
+    assert_eq!(
+        v.get("src_root").and_then(|s| s.as_str()),
+        Some("apps/web"),
+        "src_root es el paquete: {v:?}"
+    );
+    let conv: Vec<&str> = v
+        .get("convention_roots")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().map(|e| e.as_str().expect("rel")).collect())
+        .unwrap_or_default();
+    for f in ["app/page.tsx", "app/api/y/route.ts", "app/layout.tsx"] {
+        assert!(conv.contains(&f), "{f} relativa a la raíz: {conv:?}");
+    }
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    for f in ["page.tsx", "route.ts", "layout.tsx", "middleware.ts"] {
+        assert!(!out.contains(f), "{f} vivo: {out}");
+    }
+}

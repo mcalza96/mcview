@@ -14,10 +14,11 @@ mod python;
 mod render;
 mod rust;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
-use self::js::{detect_ts};
+use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
 use self::render::{render, findings_json};
 
@@ -60,8 +61,32 @@ pub fn detect(root: &Path) -> Findings {
         src_root: ".".to_string(),
         ..Findings::default()
     };
+    // T-RUST-19AB: el proyecto anidado único con framework es su propio
+    // paquete (solo con TypeScript dominante y sin dominio Rust: la regla es
+    // por manifiesto con dependencia de framework, y estrechar la raíz solo
+    // vale cuando todo el código vive bajo ese paquete).
+    let mut todas: Vec<String> = Vec::new();
+    todas.extend(py.iter().cloned());
+    todas.extend(ts.iter().cloned());
+    todas.extend(rs.iter().cloned());
+    let domina_ts = ts.len() > py.len();
+    let domina_rs = has_cargo && !rs.is_empty() && rs.len() > py.len() && rs.len() > ts.len();
+    out.js_extra_pkg = if domina_ts && !domina_rs {
+        js_nested_framework_package(root, &walked, &todas)
+    } else {
+        None
+    };
 
     // -- dónde vive el código fuente: solo si `src/` es un contenedor real.
+    // T-RUST-19AB: un directorio que el framework carga por convención
+    // (`app/` de Next con `next` en el manifiesto, `src/pages` de astro…)
+    // nunca es la raíz del proyecto: es donde el framework busca, no donde
+    // vive el proyecto. Sin esto, `root = "app"` + `dirs = ["/"]` no casa
+    // con ningún archivo y toda la app sale DEAD.
+    let conv_dirs: BTreeSet<String> = js_framework_convention_dirs(root)
+        .into_iter()
+        .map(|(d, _)| d)
+        .collect();
     let files: &[String] = if !py.is_empty() { &py } else { &ts };
     for cand in SRC_DIRS {
         let d = root.join(cand);
@@ -70,6 +95,13 @@ pub fn detect(root: &Path) -> Findings {
         }
         let pref = format!("{cand}/");
         let inside = files.iter().filter(|f| f.starts_with(&pref)).count();
+        if conv_dirs.contains(&pref) {
+            out.notes.push(format!(
+                "`{cand}/` holds {inside} of {} source files but is a framework convention directory, not the project root",
+                files.len()
+            ));
+            continue;
+        }
         if (inside as f64) >= (files.len() as f64 * 0.5).max(3.0) {
             out.src_root = cand.to_string();
             out.notes.push(format!(
@@ -77,6 +109,17 @@ pub fn detect(root: &Path) -> Findings {
                 files.len()
             ));
             break;
+        }
+    }
+    // T-RUST-19AB: proyecto anidado único con framework (p. ej. el `apps/web`
+    // de un monorepo sin agregación): la raíz del proyecto es el paquete cuyo
+    // manifiesto declara la dependencia, no el directorio actual.
+    if out.src_root == "." {
+        if let Some(d) = out.js_extra_pkg.clone() {
+            out.src_root = d.clone();
+            out.notes.push(format!(
+                "`{d}/` is the framework project (its manifest declares the dependency): the project root, not `.`"
+            ));
         }
     }
 

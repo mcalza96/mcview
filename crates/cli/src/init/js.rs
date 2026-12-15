@@ -106,6 +106,20 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         }
     }
     if !conv.is_empty() {
+        // T-RUST-19AB: las convenciones se declaran relativas a la raíz del
+        // proyecto (el paquete con el framework), no al directorio donde se
+        // corrió `--init`. Con raíz `.` es identidad.
+        let base = out.src_root.clone();
+        let conv: Vec<String> = conv
+            .into_iter()
+            .map(|r| {
+                if base != "." {
+                    r.strip_prefix(&format!("{base}/")).unwrap_or(&r).to_string()
+                } else {
+                    r
+                }
+            })
+            .collect();
         out.door_candidates = Some(
             conv.iter()
                 .filter(|f| is_next_door_file(f))
@@ -150,7 +164,8 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
                 .to_string()
         })
         .collect();
-    for pkg_dir in js_package_dirs(root) {
+    let extra_pkg = out.js_extra_pkg.clone();
+    for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
         let manifest = if pkg_dir.is_empty() {
             root.join("package.json")
         } else {
@@ -196,7 +211,7 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     // react-router, `src/pages` de astro, `src/routes` de sveltekit) no sale
     // de `package.json`, así que sin esto queda fuera de `dirs` y sus
     // páginas se leen como DEAD.
-    out.convention_dirs = js_framework_convention_dirs(root);
+    out.convention_dirs = js_framework_convention_dirs_extra(root, out.js_extra_pkg.as_deref());
     // T-RUST-19Y, punto 3 (lado TS): `node x.js`, `tsx x.ts`, `bash x.sh`
     // en `.github/workflows/*.yml` son raíces con comentario de origen.
     // Sin excepciones por área: si CI lo corre, es una entrada.
@@ -211,9 +226,33 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
 
 // -------------------------------------------- detect: next special roots
 
+/// Dependencia de framework → sus directorios de convención (T-RUST-19AB):
+/// la misma tabla que `js_framework_convention_dirs` deriva por manifiesto;
+/// también decide qué directorios nunca son la raíz del proyecto y qué
+/// paquete anidado sí lo es. General por framework, nunca por nombre de
+/// repo, carpeta o paquete conocido.
+pub(crate) const JS_FRAMEWORK_CONVENTIONS: &[(&str, &[&str])] = &[
+    ("next", &["app", "src/app", "pages", "src/pages"]),
+    ("react-router", &["app/routes"]),
+    ("astro", &["src/pages"]),
+    ("sveltekit", &["src/routes"]),
+];
+
 /// Nombres de dependencia declarados en un manifiesto (`dependencies`,
-/// `devDependencies` o `peerDependencies`, como `has_dep` de
-/// `js_framework_convention_dirs`).
+/// `devDependencies` o `peerDependencies`).
+fn js_has_dep(manifest: &serde_json::Value, name: &str) -> bool {
+    ["dependencies", "devDependencies", "peerDependencies"]
+        .iter()
+        .any(|k| {
+            manifest
+                .get(k)
+                .and_then(|d| d.as_object())
+                .is_some_and(|d| d.contains_key(name))
+        })
+}
+
+/// Nombres de dependencia declarados en un manifiesto (`dependencies`,
+/// `devDependencies` o `peerDependencies`).
 fn js_dep_names(manifest: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
     for k in ["dependencies", "devDependencies", "peerDependencies"] {
@@ -292,7 +331,8 @@ fn detect_latency_sinks(root: &Path, out: &mut Findings) {
         return;
     }
     let mut deps: BTreeSet<String> = BTreeSet::new();
-    for pkg_dir in js_package_dirs(root) {
+    let extra_pkg = out.js_extra_pkg.clone();
+    for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
         let manifest_path = if pkg_dir.is_empty() {
             root.join("package.json")
         } else {
@@ -332,7 +372,8 @@ fn is_next_special_root(name: &str) -> bool {
 
 fn detect_next_special_roots(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let mut hits: Vec<String> = Vec::new();
-    for pkg_dir in js_package_dirs(root) {
+    let extra_pkg = out.js_extra_pkg.clone();
+    for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
         for sub in ["", "src"] {
             let dir_rel = if pkg_dir.is_empty() {
                 if sub.is_empty() {
@@ -456,7 +497,7 @@ fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
 /// `workspaces` del package.json raíz o con `packages:` de
 /// `pnpm-workspace.yaml`. Solo directorios con package.json propio.
 /// Ordenados para un `--init` determinista.
-fn js_package_dirs(root: &Path) -> Vec<String> {
+pub(crate) fn js_package_dirs(root: &Path) -> Vec<String> {
     let mut patterns: Vec<String> = Vec::new();
     if let Ok(src) = std::fs::read_to_string(root.join("package.json")) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&src) {
@@ -501,6 +542,81 @@ fn js_package_dirs(root: &Path) -> Vec<String> {
     }
     dirs.sort();
     dirs
+}
+
+/// `js_package_dirs` más el paquete anidado que es el proyecto (T-RUST-19AB):
+/// sin él, las convenciones y entradas de ese paquete serían invisibles para
+/// los pases por paquete.
+pub(crate) fn js_package_dirs_extra(root: &Path, extra_pkg: Option<&str>) -> Vec<String> {
+    let mut dirs = js_package_dirs(root);
+    if let Some(d) = extra_pkg {
+        if !d.is_empty() && !dirs.contains(&d.to_string()) {
+            dirs.push(d.to_string());
+            dirs.sort();
+        }
+    }
+    dirs
+}
+
+/// Paquete anidado único que ES el proyecto (T-RUST-19AB): si la raíz donde
+/// se corre `--init` no agrega paquetes (sin `workspaces` efectivos) y TODO
+/// el código fuente vive bajo un único subpaquete cuyo manifiesto declara
+/// una dependencia de framework con su directorio de convención presente, la
+/// raíz del proyecto es ese subpaquete, no el directorio actual. General por
+/// manifiesto y dependencia, nunca por nombre de repo, carpeta o paquete.
+pub(crate) fn js_nested_framework_package(
+    root: &Path,
+    walked: &[WalkDir],
+    sources: &[String],
+) -> Option<String> {
+    if sources.is_empty() {
+        return None;
+    }
+    // Modo agregado: la raíz ya cubre los paquetes vía `workspaces`.
+    if js_package_dirs(root).len() > 1 {
+        return None;
+    }
+    let mut owners: Vec<String> = Vec::new();
+    for d in walked {
+        if d.rel == "." {
+            continue;
+        }
+        if !root.join(&d.rel).join("package.json").is_file() {
+            continue;
+        }
+        let Ok(src) = std::fs::read_to_string(root.join(&d.rel).join("package.json")) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&src) else {
+            continue;
+        };
+        let mut is_owner = false;
+        for (dep, subs) in JS_FRAMEWORK_CONVENTIONS {
+            if !js_has_dep(&manifest, dep) {
+                continue;
+            }
+            if subs
+                .iter()
+                .any(|s| root.join(&d.rel).join(s).is_dir())
+            {
+                is_owner = true;
+                break;
+            }
+        }
+        if is_owner && !owners.contains(&d.rel) {
+            owners.push(d.rel.clone());
+        }
+    }
+    if owners.len() != 1 {
+        return None;
+    }
+    let d = owners.pop().unwrap_or_default();
+    // Nada fuera: estrechar la raíz no puede esconder código del mapa.
+    let pref = format!("{d}/");
+    if !sources.iter().all(|f| f == &d || f.starts_with(&pref)) {
+        return None;
+    }
+    Some(d)
 }
 
 /// `packages:` de `pnpm-workspace.yaml`: la lista simple de primer nivel
@@ -885,7 +1001,8 @@ fn resolve_compiled_entry(
 /// a `notes` (sale como comentario en el toml) en vez de callarse.
 fn detect_compiled_entries(root: &Path, out: &mut Findings) {
     let mut missing: BTreeSet<(String, String)> = BTreeSet::new();
-    for pkg_dir in js_package_dirs(root) {
+    let extra_pkg = out.js_extra_pkg.clone();
+    for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
         let manifest = if pkg_dir.is_empty() {
             root.join("package.json")
         } else {
@@ -951,23 +1068,27 @@ fn detect_compiled_entries(root: &Path, out: &mut Findings) {
 /// Router (`pages/`, `src/pages/`); react-router `app/routes`; astro
 /// `src/pages`; sveltekit `src/routes`. Solo directorios reales, ordenados
 /// para un `--init` determinista.
-fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
-    fn has_dep(manifest: &serde_json::Value, name: &str) -> bool {
-        ["dependencies", "devDependencies", "peerDependencies"]
-            .iter()
-            .any(|k| {
-                manifest
-                    .get(k)
-                    .and_then(|d| d.as_object())
-                    .is_some_and(|d| d.contains_key(name))
-            })
-    }
+pub(crate) fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
+    js_framework_convention_dirs_extra(root, None)
+}
+
+/// Directorios de convención incluyendo el paquete anidado que es el
+/// proyecto (T-RUST-19AB): sin él, sus `app/` o `src/app/` quedarían fuera
+/// de `dirs` y sus páginas saldrían DEAD.
+pub(crate) fn js_framework_convention_dirs_extra(
+    root: &Path,
+    extra_pkg: Option<&str>,
+) -> Vec<(String, String)> {
+    js_framework_convention_dirs_in(root, &js_package_dirs_extra(root, extra_pkg))
+}
+
+fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for pkg_dir in js_package_dirs(root) {
+    for pkg_dir in pkg_dirs {
         let manifest_path = if pkg_dir.is_empty() {
             root.join("package.json")
         } else {
-            root.join(&pkg_dir).join("package.json")
+            root.join(pkg_dir).join("package.json")
         };
         let Ok(src) = std::fs::read_to_string(&manifest_path) else {
             continue;
@@ -981,21 +1102,10 @@ fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
             format!("{pkg_dir}/package.json")
         };
         let mut cands: Vec<(&str, &str)> = Vec::new();
-        if has_dep(&manifest, "next") {
-            cands.extend(
-                ["app", "src/app", "pages", "src/pages"]
-                    .iter()
-                    .map(|d| (*d, "next")),
-            );
-        }
-        if has_dep(&manifest, "react-router") {
-            cands.push(("app/routes", "react-router"));
-        }
-        if has_dep(&manifest, "astro") {
-            cands.push(("src/pages", "astro"));
-        }
-        if has_dep(&manifest, "@sveltejs/kit") {
-            cands.push(("src/routes", "sveltekit"));
+        for (dep, subs) in JS_FRAMEWORK_CONVENTIONS {
+            if js_has_dep(&manifest, dep) {
+                cands.extend(subs.iter().map(|d| (*d, *dep)));
+            }
         }
         for (sub, fw) in cands {
             let rel = normpath(&join_rel(&pkg_dir, sub));

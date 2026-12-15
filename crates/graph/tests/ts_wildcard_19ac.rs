@@ -18,6 +18,7 @@ fn config(root_dirs: Vec<&str>, product_dirs: Vec<&str>) -> Config {
         route_methods: BTreeSet::new(),
         route_objects: BTreeSet::new(),
         route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
         root_dirs: root_dirs.into_iter().map(|s| s.to_owned()).collect(),
         product_dirs: product_dirs.into_iter().map(|s| s.to_owned()).collect(),
         excluded_patterns: Vec::new(),

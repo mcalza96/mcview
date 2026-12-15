@@ -23,6 +23,7 @@ fn config() -> Config {
         route_methods: BTreeSet::new(),
         route_objects: BTreeSet::new(),
         route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
         // Vacío a propósito: la raíz NO viene de la config.
         root_dirs: Vec::new(),
         product_dirs: Vec::new(),

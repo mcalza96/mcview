@@ -96,12 +96,21 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let mut conv: Vec<String> = Vec::new();
     for d in walked {
         for f in &d.files {
-            if is_next_convention_file(f) {
-                conv.push(if d.rel == "." {
-                    f.clone()
-                } else {
-                    format!("{}/{}", d.rel, f)
-                });
+            if !is_next_convention_file(f) {
+                continue;
+            }
+            let rel = if d.rel == "." {
+                f.clone()
+            } else {
+                format!("{}/{}", d.rel, f)
+            };
+            // T-RUST-19AQ: la convención de Next solo vale con `next`
+            // declarado en el `package.json` más cercano y bajo uno de sus
+            // directorios de convención (`app/`, `src/app/`, `pages/`,
+            // `src/pages/`). Sin framework o fuera de sitio es un módulo
+            // común, no una raíz por convención.
+            if next_convention_cover(root, &rel) {
+                conv.push(rel);
             }
         }
     }
@@ -437,6 +446,59 @@ fn manifest_src_declares_next(src: &str) -> bool {
                 .and_then(|d| d.as_object())
                 .is_some_and(|d| d.contains_key("next"))
         })
+}
+
+/// La convención de Next solo vale con Next declarado y en su sitio
+/// (T-RUST-19AQ): el archivo cuenta como raíz por convención si el
+/// `package.json` más cercano al archivo declara `next` Y el archivo vive
+/// bajo uno de sus directorios de convención (`app/`, `src/app/`, `pages/`,
+/// `src/pages/`). Sin el framework no hay convención (`src/store/loading.ts`
+/// en un repo sin `next` es un módulo común), y fuera de `app/` o `pages/`
+/// un `page.ts` es solo un nombre (`lib/page.ts` no es una ruta). General
+/// por framework (la tabla `JS_FRAMEWORK_CONVENTIONS`), nunca por nombre de
+/// repo, carpeta o paquete conocido.
+fn next_convention_cover(root: &Path, rel: &str) -> bool {
+    let subs: &[&str] = JS_FRAMEWORK_CONVENTIONS
+        .iter()
+        .find(|(dep, _)| *dep == "next")
+        .map(|(_, s)| *s)
+        .unwrap_or(&[]);
+    let mut dir: String = match rel.rsplit_once('/') {
+        Some((d, _)) => d.to_string(),
+        None => ".".to_string(),
+    };
+    loop {
+        let manifest = if dir == "." {
+            root.join("package.json")
+        } else {
+            root.join(&dir).join("package.json")
+        };
+        if manifest.is_file() {
+            let Ok(src) = std::fs::read_to_string(&manifest) else {
+                return false;
+            };
+            if !manifest_src_declares_next(&src) {
+                return false;
+            }
+            let resto = if dir == "." {
+                rel
+            } else {
+                let pref = format!("{dir}/");
+                let Some(r) = rel.strip_prefix(&pref) else {
+                    return false;
+                };
+                r
+            };
+            return subs.iter().any(|s| resto.starts_with(&format!("{s}/")));
+        }
+        if dir == "." {
+            return false;
+        }
+        dir = match dir.rsplit_once('/') {
+            Some((p, _)) => p.to_string(),
+            None => ".".to_string(),
+        };
+    }
 }
 
 /// ¿Declara `next` el `package.json` más cercano al archivo (T-RUST-19AC)?
@@ -2221,6 +2283,94 @@ mod tests_19ac {
         assert!(has(&out.entrypoints, "src/a.ts"), "entrypoints: {:?}", out.entrypoints);
         assert!(!has(&out.entrypoints, "src/nested/x.ts"), "anidado no raíz: {:?}", out.entrypoints);
         assert!(!has(&out.entrypoints, "src/a.test.ts"), "test no raíz: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_19aq {
+    //! Candados de T-RUST-19AQ (convención de framework solo con el
+    //! framework declarado y en su sitio): árboles sintéticos, sin red.
+    //! Regla general por framework y ubicación, nunca por nombre de repo,
+    //! carpeta o paquete conocido.
+    use super::super::common::{walk, Findings};
+    use super::*;
+    use std::path::PathBuf;
+
+    fn mktree(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19aq-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn w(dir: &Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn detect(dir: &Path) -> Findings {
+        let walked = walk(dir);
+        let mut out = Findings::default();
+        detect_ts(dir, &walked, &mut out);
+        out
+    }
+
+    fn conv(out: &Findings) -> &[String] {
+        out.convention_roots.as_deref().unwrap_or(&[])
+    }
+
+    /// T-RUST-19AQ (a): repo TS sin `next` en `package.json`, con
+    /// `src/store/loading.ts` ⇒ no es raíz por convención.
+    #[test]
+    fn sin_next_loading_no_es_convencion() {
+        let dir = mktree("sin-next");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"react":"18.0.0"}}"#);
+        w(&dir, "src/store/loading.ts", "export const x = 1;\n");
+        w(&dir, "src/index.ts", "export const y = 2;\n");
+        let out = detect(&dir);
+        assert!(conv(&out).is_empty(), "sin next no hay convención: {:?}", conv(&out));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AQ (b): repo con `next` y `app/dashboard/page.tsx` ⇒ sí
+    /// es raíz por convención.
+    #[test]
+    fn con_next_page_en_app_si_es_convencion() {
+        let dir = mktree("con-next");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"next":"14.0.0"}}"#);
+        w(&dir, "app/dashboard/page.tsx", "export default function P() {}\n");
+        let out = detect(&dir);
+        assert!(conv(&out).iter().any(|c| c == "app/dashboard/page.tsx"), "conv: {:?}", conv(&out));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AQ (c): con `next`, pero un `page.ts` fuera de `app/` y de
+    /// `pages/` ⇒ no es raíz por convención.
+    #[test]
+    fn con_next_page_fuera_de_app_no_es_convencion() {
+        let dir = mktree("fuera-de-app");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0","dependencies":{"next":"14.0.0"}}"#);
+        w(&dir, "lib/page.ts", "export const z = 3;\n");
+        let out = detect(&dir);
+        assert!(!conv(&out).iter().any(|c| c == "lib/page.ts"), "fuera de app/pages no es convención: {:?}", conv(&out));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19AQ (paquete anidado): con `next` en `apps/web/package.json`
+    /// y `apps/web/app/page.tsx` ⇒ sí es convención; `apps/web/lib/page.ts`
+    /// ⇒ no lo es.
+    #[test]
+    fn paquete_anidado_solo_su_app_es_convencion() {
+        let dir = mktree("anidado");
+        w(&dir, "package.json", r#"{"name":"root","version":"1.0.0","private":true}"#);
+        w(&dir, "apps/web/package.json", r#"{"name":"web","version":"1.0.0","dependencies":{"next":"14.0.0"}}"#);
+        w(&dir, "apps/web/app/page.tsx", "export default function P() {}\n");
+        w(&dir, "apps/web/lib/page.ts", "export const z = 3;\n");
+        let out = detect(&dir);
+        assert!(conv(&out).iter().any(|c| c == "apps/web/app/page.tsx"), "conv: {:?}", conv(&out));
+        assert!(!conv(&out).iter().any(|c| c == "apps/web/lib/page.ts"), "lib fuera de app no es convención: {:?}", conv(&out));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -133,6 +133,11 @@ pub struct Findings {
     /// un único subpaquete con framework, los pases por paquete lo incluyen
     /// para que sus convenciones y entradas no queden invisibles.
     pub js_extra_pkg: Option<String>,
+    /// Código externo (vendorizado, T-RUST-19AS): `(directorio, porqué)`,
+    /// con `/` final. Se sigue leyendo para resolver llamadas, pero no da
+    /// raíces ni hallazgos; `render` lo escribe como `external = [...]`
+    /// para que el usuario pueda quitar entradas a mano.
+    pub external: Vec<(String, String)>,
 }
 
 /// Una definición, compartida por el fallback de `render` y el resumen: cada
@@ -358,6 +363,174 @@ pub(crate) fn entry_file(rel: &str) -> &str {
         Some((file, _)) if !file.is_empty() => file,
         _ => rel,
     }
+}
+
+// ----------------------------------------------- T-RUST-19AS: código externo
+
+/// Nombres de carpeta que marcan código de terceros (T-RUST-19AS): en
+/// cualquier nivel del árbol, con `/` posix.
+pub(crate) const EXTERNAL_DIR_NAMES: &[&str] = &["vendor", "vendored", "third_party", "third-party"];
+
+/// Manifiestos que acreditan origen ajeno dentro de la carpeta externa o
+/// de sus hijas directas (T-RUST-19AS).
+pub(crate) const EXTERNAL_MANIFESTS: &[&str] = &[
+    "Cargo.toml",
+    "go.mod",
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+];
+
+/// Si `rel` (archivo o directorio, posix relativo a la raíz) vive bajo una
+/// de las entradas externas `(directorio, porqué)`, que llevan `/` final.
+pub(crate) fn under_external(rel: &str, external: &[(String, String)]) -> bool {
+    external.iter().any(|(d, _)| {
+        let p = d.trim_end_matches('/');
+        !p.is_empty() && (rel == p || rel.starts_with(&format!("{p}/")))
+    })
+}
+
+/// Hija directa de `parent` en el paseo (T-RUST-19AS: la señal de
+/// manifiesto vale en la carpeta o en sus hijas directas, no más abajo).
+fn es_hija_directa(parent: &str, rel: &str) -> bool {
+    match rel.strip_prefix(&format!("{parent}/")) {
+        Some(rest) => !rest.is_empty() && !rest.contains('/'),
+        None => false,
+    }
+}
+
+/// Valores `path = "..."` de un `Cargo.toml` (T-RUST-19AS): la forma en que
+/// el proyecto usa código ajeno como dependencia por ruta (también dentro
+/// de `[patch]`). Solo la clave exacta `path` con cadena.
+fn cargo_path_deps(texto: &str) -> Vec<String> {
+    let doc: toml::Value = match toml::from_str(texto) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let mut rutas = Vec::new();
+    fn visita(v: &toml::Value, rutas: &mut Vec<String>) {
+        match v {
+            toml::Value::Table(t) => {
+                for (k, val) in t {
+                    if k == "path" {
+                        if let toml::Value::String(s) = val {
+                            rutas.push(s.clone());
+                        }
+                    } else {
+                        visita(val, rutas);
+                    }
+                }
+            }
+            toml::Value::Array(items) => {
+                for item in items {
+                    visita(item, rutas);
+                }
+            }
+            _ => {}
+        }
+    }
+    visita(&doc, &mut rutas);
+    rutas
+}
+
+/// Carpetas de código externo (T-RUST-19AS): se llaman `vendor/`,
+/// `vendored/`, `third_party/` o `third-party/` (cualquier nivel) Y tienen
+/// al menos una señal de origen ajeno: manifiesto propio dentro (o en sus
+/// hijas directas), `modules.txt` (Go) o `composer/installed.json` (PHP),
+/// o el proyecto la usa como dependencia por ruta (`path = "..."` en un
+/// `Cargo.toml`, también bajo `[patch]`). Sin señal es un módulo propio
+/// con ese nombre y sigue contando como código del proyecto.
+pub(crate) fn detect_external(root: &Path, walked: &[WalkDir]) -> Vec<(String, String)> {
+    let mut candidatas: Vec<String> = walked
+        .iter()
+        .filter(|d| d.rel != "." && EXTERNAL_DIR_NAMES.contains(&d.name.as_str()))
+        .map(|d| d.rel.clone())
+        .collect();
+    candidatas.sort();
+    candidatas.dedup();
+    // Solo las más externas: una `vendor/` dentro de otra no duplica.
+    let mut fuera: Vec<String> = Vec::new();
+    for c in candidatas {
+        if !fuera
+            .iter()
+            .any(|o| c == *o || c.starts_with(&format!("{o}/")))
+        {
+            fuera.push(c);
+        }
+    }
+    let bajo_fuera = |rel: &str| {
+        fuera
+            .iter()
+            .any(|o| rel == o || rel.starts_with(&format!("{o}/")))
+    };
+    // Manifiestos propios (fuera de las candidatas): los `path` que
+    // apuntan bajo una candidata la acreditan como dependencia por ruta.
+    let mut propios: Vec<String> = Vec::new();
+    for d in walked {
+        if d.files.iter().any(|f| f == "Cargo.toml") && !bajo_fuera(&d.rel) {
+            propios.push(d.rel.clone());
+        }
+    }
+    let mut rutas_por_manifiesto: Vec<(String, String)> = Vec::new();
+    for dir in &propios {
+        let rel_manifiesto = if dir == "." {
+            "Cargo.toml".to_string()
+        } else {
+            format!("{dir}/Cargo.toml")
+        };
+        let texto = read(&root.join(&rel_manifiesto));
+        if texto.is_empty() {
+            continue;
+        }
+        let base = if dir == "." { String::new() } else { dir.clone() };
+        for p in cargo_path_deps(&texto) {
+            rutas_por_manifiesto.push((normpath(&join_rel(&base, &p)), rel_manifiesto.clone()));
+        }
+    }
+
+    let mut resultado: Vec<(String, String)> = Vec::new();
+    for dir in &fuera {
+        let mut porques: Vec<String> = Vec::new();
+        for m in EXTERNAL_MANIFESTS {
+            if root.join(dir).join(m).is_file() {
+                porques.push(format!("trae {m}"));
+                continue;
+            }
+            let mut hijas: Vec<String> = walked
+                .iter()
+                .filter(|d| es_hija_directa(dir, &d.rel))
+                .filter(|d| root.join(&d.rel).join(m).is_file())
+                .map(|d| d.rel.clone())
+                .collect();
+            hijas.sort();
+            for h in hijas {
+                porques.push(format!("trae {m} en {h}/"));
+            }
+        }
+        if root.join(dir).join("modules.txt").is_file() {
+            porques.push("trae modules.txt (vendored Go)".to_string());
+        }
+        if root.join(dir).join("composer/installed.json").is_file() {
+            porques.push("trae composer/installed.json (vendored PHP)".to_string());
+        }
+        let mut usos: Vec<String> = rutas_por_manifiesto
+            .iter()
+            .filter(|(resuelta, _)| resuelta == dir || resuelta.starts_with(&format!("{dir}/")))
+            .map(|(_, manifiesto)| manifiesto.clone())
+            .collect();
+        usos.sort();
+        usos.dedup();
+        for manifiesto in usos {
+            porques.push(format!("usado como dependencia por ruta en {manifiesto}"));
+        }
+        if !porques.is_empty() {
+            porques.sort();
+            porques.dedup();
+            resultado.push((format!("{dir}/"), porques.join("; ")));
+        }
+    }
+    resultado.sort();
+    resultado
 }
 
 // -------------------------------------------------------------------- glob

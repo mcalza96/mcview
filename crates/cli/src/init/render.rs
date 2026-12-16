@@ -173,6 +173,27 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push(format!("# {n}"));
     }
 
+    // T-RUST-19AS: código externo (vendorizado). Se sigue leyendo para
+    // resolver llamadas —lo que el proyecto llama de ahí cuenta como
+    // uso—, pero no produce hallazgos: ni DEAD_CANDIDATE, ni homónimos,
+    // ni copias entre tipos. Cada entrada dice por qué; borra una línea
+    // para volver a contar esa carpeta como código propio.
+    //
+    // OJO TOML: va aquí, dentro de `[project]` (antes de `[roots]`). Tras
+    // cualquier otra cabecera caería en esa tabla y el lector no la vería.
+    if !f.external.is_empty() {
+        l.push("".into());
+        l.push("# External (vendored) code: still read to resolve calls — what the".into());
+        l.push("# project calls from here counts as use — but it produces no".into());
+        l.push("# findings: no DEAD_CANDIDATE, no homonyms, no cross-type copies.".into());
+        l.push("# Delete a line to count that folder as your own code again.".into());
+        for (dir, why) in &f.external {
+            l.push(format!("#   {dir} — {why}"));
+        }
+        let ps: Vec<String> = f.external.iter().map(|(d, _)| format!("\"{d}\"")).collect();
+        l.push(format!("external = [{}]", ps.join(", ")));
+    }
+
     l.push("".into());
     l.push("[roots]".into());
 
@@ -792,6 +813,14 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     map.insert("src_root".into(), json!(f.src_root));
     map.insert("generated".into(), json!(f.generated));
     map.insert("notes".into(), json!(f.notes));
+    map.insert(
+        "external".into(),
+        json!(f
+            .external
+            .iter()
+            .map(|(a, b)| json!([a, b]))
+            .collect::<Vec<_>>()),
+    );
     // Orden de inserción como en el dict del oráculo: la clave de cada camino
     // aparece solo cuando ese camino corrió.
     if f.language == "rust" {

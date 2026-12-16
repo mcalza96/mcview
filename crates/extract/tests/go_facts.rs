@@ -155,3 +155,37 @@ fn go_fila_registrada() {
         "const de extensiones"
     );
 }
+
+#[test]
+fn go_paquete_viaja_en_module() {
+    // T-RUST-19AM: el paquete del archivo viaja en `module` para que el
+    // grafo resuelva por paquete sin releer la fuente.
+    let facts = extract_go(METODOS).expect("go extrae");
+    assert!(
+        facts.symbols.iter().all(|s| s.module == "server"),
+        "todo símbolo con su paquete: {:?}",
+        facts.symbols.iter().map(|s| &s.module).collect::<Vec<_>>()
+    );
+    let facts = extract_go("package main\n\nfunc main() {}\n").expect("go extrae");
+    assert_eq!(facts.symbols[0].module, "main");
+}
+
+#[test]
+fn go_funcion_como_valor_es_sitio() {
+    // T-RUST-19AM: `h` y `less` pasadas como valor cuentan como uso.
+    let src = "package server\n\nimport \"net/http\"\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n\nfunc less(a, b int) bool { return a < b }\n\nfunc Setup(mux *http.ServeMux, xs []int) {\n\thttp.HandleFunc(\"/\", h)\n\t_ = xs\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    let nombres: Vec<&str> = facts
+        .ref_sites
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert!(nombres.contains(&"h"), "h como valor: {nombres:?}");
+    assert!(
+        facts
+            .ref_sites
+            .iter()
+            .any(|r| r.name == "h" && r.lexico && r.path.is_empty()),
+        "h viaja léxica: {nombres:?}"
+    );
+}

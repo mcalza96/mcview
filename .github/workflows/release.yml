@@ -1,0 +1,82 @@
+# T-RUST-19AO: build `mcview` + `mcview-extract` in release for the three
+# supported targets and publish them on a GitHub Release when a `v*` tag is
+# pushed. Creating the tag and publishing is the owner's call, after merge —
+# this workflow only runs once the tag exists. Uses only GITHUB_TOKEN, with
+# `contents: write` solely on the release job.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: build release binaries
+        run: cargo build --release --target ${{ matrix.target }} -p mcview-cli -p mcview-extract
+      - name: pack with checksums
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          DIST="mcview-${VERSION}-${{ matrix.target }}"
+          mkdir -p "dist/${DIST}"
+          cp "target/${{ matrix.target }}/release/mcview" "dist/${DIST}/"
+          cp "target/${{ matrix.target }}/release/mcview-extract" "dist/${DIST}/"
+          tar -czf "dist/${DIST}.tar.gz" -C dist "${DIST}"
+          (cd dist && shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+
+  release:
+    name: publish GitHub Release
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist/
+      - name: release notes from CHANGELOG
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            index($0, "## [" ver "]") == 1 { dentro = 1; next }
+            /^## \[/ { dentro = 0 }
+            dentro { print }
+          ' CHANGELOG.md > dist/NOTES.md
+          test -s dist/NOTES.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: dist/NOTES.md
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256

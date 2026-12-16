@@ -1,6 +1,6 @@
 [package]
 name = "mcview-index"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "In-memory incremental index over mcview-facts/graph/views (T-RUST-10B): open from config, per-file updates, cached derivations"
 

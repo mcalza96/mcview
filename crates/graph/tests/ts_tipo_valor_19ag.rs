@@ -23,6 +23,7 @@ fn config() -> Config {
         plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: Vec::new(),
+        external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),
         areas: BTreeMap::from([("test".to_owned(), vec!["tests/".to_owned()])]),

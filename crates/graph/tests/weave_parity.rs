@@ -267,6 +267,7 @@ fn build_cfg(c: &CfgGolden) -> Config {
         plugin_entrypoints: Default::default(),
         root_dirs: c.root_dirs.clone(),
         product_dirs: c.product_dirs.clone(),
+        external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),
         areas: c.areas.clone(),

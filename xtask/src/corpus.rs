@@ -24,6 +24,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::util;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const AYUDA: &str = "\
@@ -246,11 +248,19 @@ fn dir_temporal() -> Result<PathBuf, String> {
     Err("no se pudo crear un dir temporal exclusivo".to_owned())
 }
 
+/// Arma el `Command` para el binario de mcview en `tmp`: fija
+/// `RAYON_NUM_THREADS` al valor del entorno o al defecto (2) para no
+/// saturar la máquina compartida. Un valor explícito siempre manda.
+fn comando_mcview(bin: &str, tmp: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.args(args).current_dir(tmp);
+    util::aplica_hilos(&mut cmd, "RAYON_NUM_THREADS");
+    cmd
+}
+
 /// Corre el binario de mcview en `tmp` y devuelve su stdout como JSON.
 fn corre_mcview(bin: &str, tmp: &Path, args: &[&str]) -> Result<serde_json::Value, String> {
-    let salida = Command::new(bin)
-        .args(args)
-        .current_dir(tmp)
+    let salida = comando_mcview(bin, tmp, args)
         .output()
         .map_err(|e| format!("mcview falló: no se pudo lanzar {bin}: {e}"))?;
     if !salida.status.success() {
@@ -609,5 +619,42 @@ mod tests {
         ]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(codigo, 1);
+    }
+
+    fn valor_env(cmd: &Command, nombre: &str) -> Option<String> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == nombre)
+            .and_then(|(_, v)| v)
+            .map(|v| v.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn hijo_sin_rayon_en_entorno_recibe_dos() {
+        let _candado = util::candado_env();
+        let guardado = std::env::var("RAYON_NUM_THREADS").ok();
+        std::env::remove_var("RAYON_NUM_THREADS");
+        let cmd = comando_mcview("mcview", Path::new("/tmp"), &["--version"]);
+        let (hilos, origen) = util::hilos_hijo("RAYON_NUM_THREADS");
+        assert_eq!(valor_env(&cmd, "RAYON_NUM_THREADS").as_deref(), Some("2"));
+        assert_eq!((hilos.as_str(), origen), ("2", "por defecto"));
+        match guardado {
+            Some(v) => std::env::set_var("RAYON_NUM_THREADS", v),
+            None => std::env::remove_var("RAYON_NUM_THREADS"),
+        }
+    }
+
+    #[test]
+    fn hijo_con_rayon_en_entorno_respeta_valor() {
+        let _candado = util::candado_env();
+        let guardado = std::env::var("RAYON_NUM_THREADS").ok();
+        std::env::set_var("RAYON_NUM_THREADS", "6");
+        let cmd = comando_mcview("mcview", Path::new("/tmp"), &["--version"]);
+        let (hilos, origen) = util::hilos_hijo("RAYON_NUM_THREADS");
+        assert_eq!(valor_env(&cmd, "RAYON_NUM_THREADS").as_deref(), Some("6"));
+        assert_eq!((hilos.as_str(), origen), ("6", "del entorno"));
+        match guardado {
+            Some(v) => std::env::set_var("RAYON_NUM_THREADS", v),
+            None => std::env::remove_var("RAYON_NUM_THREADS"),
+        }
     }
 }

@@ -27,6 +27,7 @@ fn config() -> Config {
         // Vacío a propósito: la raíz NO viene de la config.
         root_dirs: Vec::new(),
         product_dirs: Vec::new(),
+        external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),
         areas: BTreeMap::new(),

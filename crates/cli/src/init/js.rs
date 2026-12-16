@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, join_rel, normpath, basename_posix, WalkDir, glob_rel};
+use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, glob_rel};
 
 
 
@@ -225,6 +225,10 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     // en `.github/workflows/*.yml` son raíces con comentario de origen.
     // Sin excepciones por área: si CI lo corre, es una entrada.
     for (rel, why) in workflow_roots(root) {
+        // T-RUST-19AS: lo externo no da raíces aunque CI lo invoque.
+        if under_external(&rel, &out.external) {
+            continue;
+        }
         if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
             out.entrypoints.push((rel, why));
         }

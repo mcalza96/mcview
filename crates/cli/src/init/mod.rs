@@ -17,7 +17,7 @@ mod rust;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
+use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, detect_external, under_external, WalkDir, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
@@ -114,6 +114,14 @@ fn notas_sin_medir(
 
 pub fn detect(root: &Path) -> Findings {
     let walked = walk(root);
+    // T-RUST-19AS: el código externo se aparta ANTES de contar: ni los
+    // conteos por lenguaje, ni los crates/bins/libs, ni las raíces lo
+    // llevan. Se sigue leyendo del disco para resolver llamadas.
+    let external = detect_external(root, &walked);
+    let walked: Vec<WalkDir> = walked
+        .into_iter()
+        .filter(|d| !under_external(&d.rel, &external))
+        .collect();
     let mut py: Vec<String> = Vec::new();
     let mut ts: Vec<String> = Vec::new();
     let mut rs: Vec<String> = Vec::new();
@@ -152,6 +160,7 @@ pub fn detect(root: &Path) -> Findings {
         n_rs: rs.len(),
         n_go: go.len(),
         src_root: ".".to_string(),
+        external,
         ..Findings::default()
     };
     // T-RUST-19AL retorno (h/i, M-758): el manifiesto de la RAÍZ manda
@@ -641,6 +650,30 @@ pub fn run(json: bool, force: bool) -> i32 {
         println!(
             "  generated: {} file(s) ({}{}) — informative only, still indexed",
             findings.generated.len(),
+            muestra.join(", "),
+            cola
+        );
+    }
+    // T-RUST-19AS: el resumen nombra lo externo (con el porqué de cada
+    // entrada); sin entradas dice que no hay, como el generado.
+    if findings.external.is_empty() {
+        println!("  external: none detected");
+    } else {
+        let muestra: Vec<&str> = findings
+            .external
+            .iter()
+            .take(12)
+            .map(|(d, _)| d.as_str())
+            .collect();
+        let resto = findings.external.len().saturating_sub(muestra.len());
+        let cola = if resto > 0 {
+            format!(" … and {resto} more")
+        } else {
+            String::new()
+        };
+        println!(
+            "  external: {} dir(s) ({}{}) — read for calls, no findings",
+            findings.external.len(),
             muestra.join(", "),
             cola
         );

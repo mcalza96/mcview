@@ -1,6 +1,6 @@
 [package]
 name = "mcview-facts"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "Contract types (per-file facts) and mcview.toml reader for the Rust port"
 

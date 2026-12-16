@@ -2278,3 +2278,353 @@ fn init_cargo_manda_sobre_conteo_y_nombra_subcarpeta() {
     let dirs = line_starting(&text, "dirs = ");
     assert!(dirs.contains("src/main.rs"), "dirs con el main: {dirs}");
 }
+
+// ==================== T-RUST-19AS: código vendorizado como externo ===
+//
+// Una carpeta `vendor/` (o `vendored/`, `third_party/`, `third-party/`)
+// con señal de origen ajeno se declara en `external = [...]` (con el
+// porqué comentado): se sigue leyendo para resolver llamadas, pero no da
+// raíces ni hallazgos (DEAD_CANDIDATE, homónimos, copias entre tipos).
+// Cada test falla en main por ASERCIÓN sobre el resultado (la clave
+// `external` no existe ahí), nunca por excepción ni error de import.
+
+/// Proyecto Rust con una biblioteca copiada bajo `vendor/` (con su propio
+/// `Cargo.toml`) y usada como dependencia por ruta desde `app/`.
+fn write_vendor_app(dir: &Path) {
+    write(
+        dir,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"app\"]\n",
+    );
+    write(
+        dir,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlibx = { path = \"../vendor/libx\" }\n",
+    );
+    write(
+        dir,
+        "app/src/main.rs",
+        "fn main() {\n    let _ = libx::usada();\n    let _ = llamadora();\n}\n\nfn llamadora() -> i32 {\n    libx::usada() + 1\n}\n",
+    );
+    // Lo propio sin uso vive en OTRO archivo: la raíz cubre su propio
+    // archivo y todo lo de `main.rs` está vivo por construcción.
+    write(
+        dir,
+        "app/src/ayuda.rs",
+        "pub fn resto() -> i32 {\n    3\n}\n",
+    );
+    write(
+        dir,
+        "vendor/libx/Cargo.toml",
+        "[package]\nname = \"libx\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        dir,
+        "vendor/libx/src/lib.rs",
+        "pub fn usada() -> i32 {\n    1\n}\n\npub fn huerfana() -> i32 {\n    2\n}\n",
+    );
+}
+
+#[test]
+fn vendor_con_manifiesto_es_external_y_no_da_raices() {
+    let dir = fixture("vendor19as");
+    write_vendor_app(&dir);
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    assert!(
+        out.contains("external:"),
+        "el resumen nombra lo externo: {out}"
+    );
+    assert!(
+        out.contains("vendor/"),
+        "el resumen dice qué carpeta: {out}"
+    );
+    assert!(
+        out.contains("rust · 2 .rs"),
+        "el conteo lleva solo lo propio: {out}"
+    );
+    let text = toml(&dir);
+    assert!(
+        text.parse::<toml::Table>().is_ok(),
+        "el toml generado parsea"
+    );
+    assert!(
+        text.contains("external = [\"vendor/\"]"),
+        "external declarado:\n{text}"
+    );
+    assert!(
+        text.contains("trae Cargo.toml en vendor/libx/"),
+        "el porqué de cada entrada viaja comentado:\n{text}"
+    );
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(!dirs.contains("vendor"), "nada de vendor en raíces: {dirs}");
+    assert!(
+        dirs.contains("app/src/main.rs"),
+        "la raíz propia sigue: {dirs}"
+    );
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        !prod.contains("vendor"),
+        "nada de vendor en producto: {prod}"
+    );
+}
+
+#[test]
+fn vendor_sin_uso_no_sale_en_dead_y_la_llamada_resuelve() {
+    let dir = fixture("vendordead19as");
+    write_vendor_app(&dir);
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(out.contains("resto"), "lo propio sin uso sale DEAD: {out}");
+    assert!(
+        !out.contains("huerfana"),
+        "(a) lo externo sin uso no sale en DEAD: {out}"
+    );
+    assert!(
+        !out.contains("usada"),
+        "(b) la llamada al vendor resuelve igual que hoy: usada viva: {out}"
+    );
+    assert!(
+        !out.contains("llamadora"),
+        "(b) la función del proyecto que llama al vendor sigue viva: {out}"
+    );
+}
+
+#[test]
+fn src_vendor_sin_manifiesto_sigue_siendo_propio() {
+    // Contrapeso (c): un módulo propio que se llama `vendor` sin ninguna
+    // señal de origen ajeno sigue siendo código del proyecto.
+    let dir = fixture("srcvendor19as");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"app\"]\n",
+    );
+    write(
+        &dir,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "app/src/main.rs", "fn main() {}\n");
+    write(
+        &dir,
+        "app/src/vendor/mod.rs",
+        "pub fn dentro() -> i32 {\n    1\n}\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        !text.contains("external = "),
+        "sin señal no hay external:\n{text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        out.contains("dentro"),
+        "(c) el módulo propio llamado vendor sigue muerto: {out}"
+    );
+}
+
+#[test]
+fn third_party_con_manifiesto_es_external() {
+    let dir = fixture("tparty19as");
+    write(&dir, "package.json", "{\"name\": \"x\"}\n");
+    write(&dir, "src/a.ts", "export const a = 1;\n");
+    write(
+        &dir,
+        "third_party/liby/package.json",
+        "{\"name\": \"liby\"}\n",
+    );
+    write(
+        &dir,
+        "third_party/liby/index.ts",
+        "export const y = 2;\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("external = [\"third_party/\"]"),
+        "third_party declarado:\n{text}"
+    );
+    assert!(
+        text.contains("trae package.json en third_party/liby/"),
+        "el porqué de cada entrada viaja comentado:\n{text}"
+    );
+}
+
+#[test]
+fn homonima_entre_third_party_y_proyecto_no_forma_grupo() {
+    // (d) Tres copias divergentes de `isRecord`: dos propias y una en
+    // third_party/ (con package.json). En main el grupo trae las tres
+    // variantes; con el filtro, la externa no entra: el grupo queda con
+    // las dos propias. El grupo presente es el control positivo de que
+    // el pipeline agrupa.
+    let dir = fixture("homonima19as");
+    write(
+        &dir,
+        "third_party/liby/package.json",
+        "{\"name\": \"liby\"}\n",
+    );
+    write(
+        &dir,
+        "third_party/liby/helper.py",
+        "def isRecord(x):\n    try:\n        return isinstance(x, dict)\n    except Exception:\n        return False\n",
+    );
+    write(
+        &dir,
+        "app/a.py",
+        "def isRecord(x):\n    if x is None:\n        return False\n    return isinstance(x, dict)\n",
+    );
+    write(
+        &dir,
+        "app/b.py",
+        "def isRecord(x):\n    return type(x) is dict\n",
+    );
+    // `external` a nivel top-level ANTES de [roots]: dentro de [roots]
+    // TOML la leería como roots.external y el lector no la vería.
+    write(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"x\"\nroot = \".\"\n\nexternal = [\"third_party/\"]\n\n[roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n[modules]\n\"App\" = [\"app/\", \"third_party/\"]\n",
+    );
+
+    let (code, out, err) = run(&dir, &["--orient", "App", "--json"]);
+    assert_eq!(code, 0, "orient sale 0: {out} {err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("stdout es JSON");
+    let grupos = v
+        .get("homonyms")
+        .unwrap_or_else(|| panic!("orient --json trae homonyms, fue: {v}"));
+    let g = grupos
+        .as_array()
+        .expect("homonyms es lista")
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("isRecord"))
+        .unwrap_or_else(|| panic!("isRecord agrupa (control positivo), fue: {grupos}"));
+    let variantes = g
+        .get("variants")
+        .and_then(|x| x.as_array())
+        .map(Vec::len)
+        .unwrap_or(0);
+    let archivos: Vec<&str> = g
+        .get("files")
+        .and_then(|x| x.as_array())
+        .map(|fs| {
+            fs.iter()
+                .filter_map(|f| f.as_str())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        variantes, 2,
+        "(d) la copia externa no forma grupo: solo las dos propias: {g}"
+    );
+    assert!(
+        archivos.iter().all(|f| !f.contains("third_party")),
+        "(d) ningún símbolo externo en el grupo: {archivos:?}"
+    );
+}
+
+#[test]
+fn borrar_external_a_mano_devuelve_el_codigo_a_propio() {
+    let dir = fixture("borrarext19as");
+    write_vendor_app(&dir);
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("external = [\"vendor/\"]"),
+        "init declara external:\n{text}"
+    );
+    // (e) la entrada borrada a mano vuelve a contar como propia: se quita
+    // la línea `external = ...` (los comentarios no mandan).
+    let sin: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.contains("external = ") && !l.starts_with("#   vendor/"))
+        .collect();
+    fs::write(dir.join("mcview.toml"), sin.join("\n")).unwrap();
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        out.contains("huerfana"),
+        "(e) sin la entrada, lo externo vuelve a contar: {out}"
+    );
+}
+
+#[test]
+fn vendor_usado_por_ruta_es_external_sin_manifiesto() {
+    // Sin `Cargo.toml` propio: solo el uso como dependencia por ruta lo
+    // acredita como externo.
+    let dir = fixture("vendorpath19as");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"app\"]\n",
+    );
+    write(
+        &dir,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlibx = { path = \"../vendor/libx\" }\n",
+    );
+    write(&dir, "app/src/main.rs", "fn main() {}\n");
+    write(
+        &dir,
+        "vendor/libx/src/lib.rs",
+        "pub fn ayuda() -> i32 {\n    1\n}\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("external = [\"vendor/\"]"),
+        "el uso por ruta acredita:\n{text}"
+    );
+    assert!(
+        text.contains("usado como dependencia por ruta en app/Cargo.toml"),
+        "el porqué de cada entrada viaja comentado:\n{text}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        !out.contains("ayuda"),
+        "lo externo por ruta no sale en DEAD: {out}"
+    );
+}
+
+#[test]
+fn vendor_con_modules_txt_es_external() {
+    let dir = fixture("vendormod19as");
+    write(&dir, "go.mod", "module ejemplo\n\ngo 1.21\n");
+    write(&dir, "main.go", "package main\n\nfunc main() {}\n");
+    write(&dir, "vendor/modules.txt", "# explicit\n");
+    write(
+        &dir,
+        "vendor/libx/x.go",
+        "package libx\n\nfunc Ayuda() int {\n    return 1\n}\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert!(
+        text.contains("external = [\"vendor/\"]"),
+        "modules.txt acredita:\n{text}"
+    );
+    assert!(
+        text.contains("trae modules.txt (vendored Go)"),
+        "el porqué de cada entrada viaja comentado:\n{text}"
+    );
+}

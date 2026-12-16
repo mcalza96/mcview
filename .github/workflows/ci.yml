@@ -1,0 +1,27 @@
+# T-RUST-19AO: visible CI on every PR and push to main (Linux + macOS).
+# Runs the same strict gate the project declares in
+# `.agent-relay/proyecto.toml`. No secrets. Minimal permissions.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: strict gate
+        run: cargo run --quiet -p xtask -- .

@@ -95,3 +95,36 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
     }
     -1
 }
+
+/// Paralelismo por defecto para los procesos hijos (T-RUST-19AT): la
+/// máquina es compartida con gates y devs, así que el arnés limita los
+/// hilos salvo que el entorno traiga un valor explícito.
+pub const HILOS_DEFECTO: &str = "2";
+
+/// Valor efectivo de la variable `nombre` para un proceso hijo: el del
+/// entorno si trae uno no vacío, si no el defecto. Devuelve también el
+/// origen para el resumen (`del entorno` o `por defecto`). Vale para
+/// cualquier variable de hilos/puestos, sin nombres atados a un repo.
+pub fn hilos_hijo(nombre: &str) -> (String, &'static str) {
+    match std::env::var(nombre).ok().filter(|v| !v.is_empty()) {
+        Some(v) => (v, "del entorno"),
+        None => (HILOS_DEFECTO.to_owned(), "por defecto"),
+    }
+}
+
+/// Fija en `cmd` el valor efectivo de la variable `nombre` (el explícito
+/// manda, si no el defecto), para que el hijo siempre lo reciba.
+pub fn aplica_hilos(cmd: &mut Command, nombre: &str) {
+    let (valor, _) = hilos_hijo(nombre);
+    cmd.env(nombre, valor);
+}
+
+#[cfg(test)]
+static CANDADO_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Candado compartido para los tests que mutan variables de entorno
+/// (el entorno es global al proceso y los tests corren en hilos).
+#[cfg(test)]
+pub fn candado_env() -> std::sync::MutexGuard<'static, ()> {
+    CANDADO_ENV.lock().unwrap_or_else(|e| e.into_inner())
+}

@@ -1,0 +1,158 @@
+//! `mcview hook` after a shell command: files changed outside the edit
+//! tools (sed, heredocs, scripts) get their orientation afterwards.
+
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
+}
+
+fn run(dir: &Path, prog: &Path, args: &[&str]) {
+    let st = Command::new(prog)
+        .args(args)
+        .current_dir(dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success(), "{prog:?} {args:?}");
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+    all.extend_from_slice(args);
+    run(dir, Path::new("git"), &all);
+}
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn project(name: &str) -> Dir {
+    let d = std::env::temp_dir().join(format!("mcview-hooksh-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("app")).unwrap();
+    std::fs::write(
+        d.join("app/util.py"),
+        "def normalize_rows(rows, key):\n    return [r for r in rows if key in r]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("app/main.py"),
+        "from app.util import normalize_rows\n\ndef run(rows):\n    return normalize_rows(rows, 'id')\n",
+    )
+    .unwrap();
+    std::fs::write(d.join(".gitignore"), ".mcview/\n").unwrap();
+    git(&d, &["init", "-q", "."]);
+    run(&d, &bin(), &["--init"]);
+    git(&d, &["add", "-A"]);
+    git(&d, &["commit", "-q", "-m", "base"]);
+    run(&d, &bin(), &["--reindex"]);
+    Dir(d)
+}
+
+fn hook(dir: &Path, event: &str, tool: Option<&str>) -> String {
+    let mut ev = json!({"hook_event_name": event, "session_id": "s1", "source": "startup",
+                        "cwd": dir.to_str().unwrap()});
+    if let Some(t) = tool {
+        ev["tool_name"] = Value::from(t);
+        ev["tool_input"] = json!({"command": "sed -i '' s/x/y/ app/util.py"});
+    }
+    let mut child = Command::new(bin())
+        .arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(ev.to_string().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    let v: Value = serde_json::from_str(&text).unwrap();
+    v["hookSpecificOutput"]["additionalContext"].as_str().unwrap_or("").to_owned()
+}
+
+#[test]
+fn a_file_changed_by_a_shell_command_gets_its_orientation_once() {
+    let p = project("a");
+    hook(&p.0, "SessionStart", None);
+    std::fs::write(
+        p.0.join("app/util.py"),
+        "def normalize_rows(rows, key):\n    return list(rows)\n",
+    )
+    .unwrap();
+    let out = hook(&p.0, "PostToolUse", Some("Bash"));
+    assert!(out.contains("app/util.py was changed by a shell command"), "{out}");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(hook(&p.0, "PostToolUse", Some("Bash")).is_empty());
+}
+
+#[test]
+fn b_files_changed_before_the_session_are_ignored() {
+    let p = project("b");
+    std::fs::write(p.0.join("app/util.py"), "def normalize_rows(rows, key):\n    return rows\n")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    hook(&p.0, "SessionStart", None);
+    assert!(hook(&p.0, "PostToolUse", Some("Bash")).is_empty());
+}
+
+#[test]
+fn c_a_file_already_shown_before_its_edit_is_not_repeated() {
+    let p = project("c");
+    hook(&p.0, "SessionStart", None);
+    let f = p.0.join("app/util.py");
+    let ev = json!({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Edit",
+                        "cwd": p.0.to_str().unwrap(), "tool_input": {"file_path": f.to_str().unwrap()}});
+    let mut child = Command::new(bin())
+        .arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(ev.to_string().as_bytes()).unwrap();
+    child.wait().unwrap();
+    std::fs::write(&f, "def normalize_rows(rows, key):\n    return list(rows)\n").unwrap();
+    assert!(hook(&p.0, "PostToolUse", Some("Bash")).is_empty());
+}
+
+#[test]
+fn d_other_tools_after_use_are_ignored() {
+    let p = project("d");
+    hook(&p.0, "SessionStart", None);
+    std::fs::write(p.0.join("app/util.py"), "def normalize_rows(rows, key):\n    return 1\n")
+        .unwrap();
+    assert!(hook(&p.0, "PostToolUse", Some("Read")).is_empty());
+    assert!(!hook(&p.0, "PostToolUse", Some("run_terminal_command")).is_empty());
+}
+
+#[test]
+fn e_setup_wires_post_tool_use_on_bash() {
+    for who in ["claude", "grok"] {
+        let out = Command::new(bin()).args(["hook", "--setup", who]).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("PostToolUse") && text.contains("\"Bash\""), "{who}: {text}");
+    }
+}
+
+#[test]
+fn f_files_mcview_cannot_orient_give_way_to_the_next() {
+    let p = project("f");
+    hook(&p.0, "SessionStart", None);
+    std::fs::write(p.0.join("app/util.py"), "def normalize_rows(rows, key):\n    return 2\n")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(p.0.join("notes.txt"), "not code\n").unwrap();
+    let out = hook(&p.0, "PostToolUse", Some("Bash"));
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}

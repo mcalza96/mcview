@@ -31,6 +31,11 @@ use std::time::Duration;
 /// Most characters one reply adds to the agent's context.
 pub(crate) const CAP: usize = 1500;
 
+/// Most already-oriented files named back after a compaction.
+const RECENT_MAX: usize = 10;
+
+const REMINDER_HEAD: &str = "Already oriented in this session, shown again on their next edit: ";
+
 /// Default budget for the view a hook runs, in milliseconds
 /// (`MCVIEW_HOOK_TIMEOUT_MS` overrides it).
 const DEFAULT_BUDGET_MS: u64 = 3000;
@@ -95,14 +100,16 @@ const HELP: &str =
     "usage: mcview hook [EVENT]          read a hook event (JSON) on stdin, print the reply
        mcview hook --setup claude|grok|opencode   print the config to install the hooks
 
-Events: SessionStart (short guide; a compaction or /clear resets what was shown),
-PreToolUse on an edit (orientation of the file, once per session; for a new
+Events: SessionStart (short guide; a compaction or /clear resets what was shown,
+and after a compaction it also names the files already oriented), PreToolUse
+on an edit (orientation of the file, once per session; for a new
 Python file, what already exists with that shape), PreCompact/PostCompact
-(reset; Claude Code also resets on SessionStart after a compaction, so its
-setup does not install PreCompact). PostToolUse on a shell command: the most
-recent file it changed (found with git, changed after the session started and
-not shown yet) gets its orientation, since a shell edit skips the pre-edit
-hook. In a git worktree without its own index,
+(reset: PreCompact cannot add context to the model, so the reminder rides on
+the next SessionStart; Claude Code also resets on SessionStart after a
+compaction, so its setup does not install PreCompact). PostToolUse on a shell
+command: the most recent file it changed (found with git, changed after the
+session started and not shown yet) gets its orientation, since a shell edit
+skips the pre-edit hook. In a git worktree without its own index,
 the hook reads the main checkout's index and says when your copy differs.
 Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
 (default 3000) prints nothing and lets the agent go on.
@@ -156,6 +163,13 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
     match event.as_str() {
         "SessionStart" | "sessionStart" => {
             let source = input["source"].as_str().unwrap_or("");
+            // Read before the reset below: after a compaction the files are
+            // named back, then forgotten so their next edit orients them again.
+            let reminder = if source == "compact" {
+                compact_reminder(&state.recent(RECENT_MAX))
+            } else {
+                None
+            };
             if matches!(source, "compact" | "clear") {
                 state.reset();
             }
@@ -166,7 +180,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
                 refresh_in_background(ix);
             }
             let text = if let Some(ix) = &index {
-                let mut g = session_guide();
+                let mut g = with_reminder(&session_guide(), reminder);
                 if ix.borrowed {
                     g.push_str(BORROWED_NOTE);
                 }
@@ -277,6 +291,29 @@ fn session_guide() -> String {
          `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
          {CAVEAT}"
     )
+}
+
+/// One line naming the files a session was already shown, or `None` when it
+/// saw none.
+fn compact_reminder(files: &[String]) -> Option<String> {
+    (!files.is_empty()).then(|| format!("{REMINDER_HEAD}{}.", files.join(", ")))
+}
+
+/// `guide` plus the reminder line, cut so the whole text stays within
+/// [`CAP`].
+fn with_reminder(guide: &str, reminder: Option<String>) -> String {
+    let Some(line) = reminder else {
+        return guide.to_owned();
+    };
+    let room = CAP.saturating_sub(guide.chars().count() + 1);
+    if line.chars().count() <= room {
+        return format!("{guide}\n{line}");
+    }
+    if room < 2 {
+        return guide.to_owned();
+    }
+    let cut: String = line.chars().take(room - 1).collect();
+    format!("{guide}\n{cut}…")
 }
 
 /// Orientation for the file an edit tool is about to write.
@@ -975,6 +1012,18 @@ impl State {
         std::time::UNIX_EPOCH + Duration::from_secs(secs)
     }
 
+    /// The last `max` files this session was shown, in the order it saw them.
+    fn recent(&self, max: usize) -> Vec<String> {
+        let Ok(text) = std::fs::read_to_string(&self.file) else {
+            return Vec::new();
+        };
+        let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+        lines[lines.len().saturating_sub(max)..]
+            .iter()
+            .map(|l| (*l).to_owned())
+            .collect()
+    }
+
     fn reset(&self) {
         let _ = std::fs::remove_file(&self.file);
     }
@@ -1114,5 +1163,73 @@ mod tests {
     fn respond_ignores_bad_json_and_unknown_events() {
         assert!(respond(None, "not json").is_none());
         assert!(respond(Some("Stop"), "{}").is_none());
+    }
+
+    /// A scratch project with a config and an index, so `respond` reaches the
+    /// session guide; removed by the caller.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mcview-19bp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".mcview").join("cache")).unwrap();
+        std::fs::write(dir.join("mcview.toml"), "").unwrap();
+        dir
+    }
+
+    fn mark(root: &Path, files: &[String]) {
+        let state = State::new(root, "s1");
+        for f in files {
+            state.mark(f);
+        }
+    }
+
+    /// The `additionalContext` of a `SessionStart` reply in `root`.
+    fn session_start(root: &Path, source: &str) -> String {
+        let input = json!({
+            "hook_event_name": "SessionStart",
+            "cwd": root.to_string_lossy(),
+            "session_id": "s1",
+            "source": source,
+        });
+        let reply = respond(Some("SessionStart"), &input.to_string()).unwrap();
+        let v: Value = serde_json::from_str(&reply).unwrap();
+        v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn session_start_after_compact_names_the_files_and_clears_the_state() {
+        let root = scratch("compact");
+        let files = vec!["crates/a.rs".to_string(), "crates/b.rs".to_string()];
+        mark(&root, &files);
+        let text = session_start(&root, "compact");
+        assert!(text.contains("crates/a.rs"), "{text}");
+        assert!(text.contains("crates/b.rs"), "{text}");
+        assert!(!State::new(&root, "s1").file.exists(), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn session_start_without_files_is_the_plain_guide() {
+        let root = scratch("plain");
+        assert_eq!(session_start(&root, "compact"), session_guide());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compact_reminder_respects_the_cap_with_fifty_files() {
+        let root = scratch("cap");
+        let files: Vec<String> = (0..50)
+            .map(|i| {
+                format!("crates/very/deep/module/number-{i:02}/file-with-a-long-name-{i:02}.rs")
+            })
+            .collect();
+        mark(&root, &files);
+        let text = session_start(&root, "compact");
+        assert!(text.chars().count() <= CAP, "{}", text.chars().count());
+        assert!(text.contains("file-with-a-long-name-49.rs"), "{text}");
+        assert!(!text.contains("file-with-a-long-name-00.rs"), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

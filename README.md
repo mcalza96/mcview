@@ -817,8 +817,11 @@ change a file.
 | session start | a short guide: the index exists, which commands to use before writing code |
 | first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness, the caveat |
 | writing a new Python file | what already exists with that name or shape (`--exists`) |
-| after a compaction | the files are shown again on their next edit, since the earlier context is gone |
+| after a compaction | one line naming the files already oriented (at most 10, the latest), then they are shown again on their next edit, since the earlier context is gone |
 | after a shell command that changed a file (`sed -i`, a heredoc, a script) | the orientation of the most recent file it changed, found with git (shell edits skip the edit tools, so the pre-edit hook never sees them) |
+
+`PreCompact` prints nothing: it cannot add context to the model, so the reminder is delivered by
+the `SessionStart` that follows the compaction.
 
 The rules that keep it out of the way:
 

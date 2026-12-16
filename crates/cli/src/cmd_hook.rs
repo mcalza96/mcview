@@ -75,7 +75,10 @@ const HELP: &str =
 Events: SessionStart (short guide; a compaction or /clear resets what was shown),
 PreToolUse on an edit (orientation of the file, once per session; for a new
 Python file, what already exists with that shape), PreCompact/PostCompact
-(reset). Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
+(reset; Claude Code also resets on SessionStart after a compaction, so its
+setup does not install PreCompact). In a git worktree without its own index,
+the hook reads the main checkout's index and says when your copy differs.
+Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
 (default 3000) prints nothing and lets the agent go on.";
 
 pub(crate) fn run(args: &[String]) -> i32 {
@@ -117,7 +120,8 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
         .or_else(|| std::env::current_dir().ok())?;
     let cfg_path = mcview_facts::discover(None, Some(&cwd))?;
     let root = mcview_facts::Config::load(&cfg_path).ok()?.root;
-    let indexed = root.join(".mcview").join("cache").is_dir();
+    let index = Index::locate(&cfg_path, &root);
+    let indexed = index.is_some();
     let state = State::new(&root, input["session_id"].as_str().unwrap_or("default"));
 
     match event.as_str() {
@@ -127,8 +131,12 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
                 state.reset();
             }
             state.prune();
-            let text = if indexed {
-                session_guide()
+            let text = if let Some(ix) = &index {
+                let mut g = session_guide();
+                if ix.borrowed {
+                    g.push_str(BORROWED_NOTE);
+                }
+                g
             } else {
                 "This repository has an mcview.toml but no index yet. Run `mcview --reindex` once \
                  so mcview can orient you before each edit."
@@ -141,14 +149,79 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             None
         }
         "PreToolUse" | "preToolUse" => {
-            if !indexed {
-                return None;
-            }
-            let text = before_edit(&input, &cwd, &root, &cfg_path, &state)?;
+            let text = before_edit(&input, &cwd, &root, index.as_ref()?, &state)?;
             Some(context_reply("PreToolUse", &text))
         }
         _ => None,
     }
+}
+
+const BORROWED_NOTE: &str = "\nThis is a git worktree without its own index: mcview uses the \
+index of the main checkout, so it describes the code there, not your uncommitted changes.";
+
+/// Where the index a hook reads lives: next to this config, or, in a git
+/// worktree that has none (`.mcview/` is ignored, so a new worktree never
+/// has one), in the main checkout of the same repository.
+pub(crate) struct Index {
+    cfg: PathBuf,
+    root: PathBuf,
+    borrowed: bool,
+}
+
+impl Index {
+    pub(crate) fn locate(cfg_path: &Path, root: &Path) -> Option<Index> {
+        if has_cache(root) {
+            return Some(Index {
+                cfg: cfg_path.to_path_buf(),
+                root: root.to_path_buf(),
+                borrowed: false,
+            });
+        }
+        let (top, main_top) = worktree_tops(root)?;
+        let cfg_c = std::fs::canonicalize(cfg_path).ok()?;
+        let cfg_rel = cfg_c.strip_prefix(&top).ok()?;
+        let main_cfg = main_top.join(cfg_rel);
+        let main_root = mcview_facts::Config::load(&main_cfg).ok()?.root;
+        has_cache(&main_root).then_some(Index {
+            cfg: main_cfg,
+            root: main_root,
+            borrowed: true,
+        })
+    }
+}
+
+fn has_cache(root: &Path) -> bool {
+    root.join(".mcview").join("cache").is_dir()
+}
+
+/// For a linked git worktree: its top folder and the main checkout's, both
+/// canonical. `None` outside git or in the main checkout itself.
+fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let out = Command::new("git")
+        .args(["rev-parse", "--show-toplevel", "--git-common-dir"])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let mut lines = text.lines();
+    let top = std::fs::canonicalize(lines.next()?.trim()).ok()?;
+    let common = Path::new(lines.next()?.trim());
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        dir.join(common)
+    };
+    let common = std::fs::canonicalize(common).ok()?;
+    if common.file_name()? != ".git" {
+        return None;
+    }
+    let main_top = common.parent()?.to_path_buf();
+    (main_top != top).then_some((top, main_top))
 }
 
 fn context_reply(event: &str, text: &str) -> String {
@@ -172,7 +245,7 @@ fn before_edit(
     input: &Value,
     cwd: &Path,
     root: &Path,
-    cfg_path: &Path,
+    index: &Index,
     state: &State,
 ) -> Option<String> {
     let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
@@ -185,8 +258,11 @@ fn before_edit(
         .find_map(|k| tool_input[*k].as_str().filter(|s| !s.is_empty()))?;
     let abs = absolute_under(cwd, target);
     let rel = relative_to(root, &abs)?;
-    let cfg = cfg_path.to_string_lossy().into_owned();
+    let cfg = index.cfg.to_string_lossy().into_owned();
     let budget = budget();
+    // In a worktree that borrows the main checkout's index, the same
+    // relative path names the file there.
+    let indexed_copy = index.root.join(&rel);
 
     if abs.is_file() {
         if state.seen(&rel) {
@@ -195,13 +271,24 @@ fn before_edit(
         // Marked before the view runs: a slow view is not paid again on the
         // next edit of the same file.
         state.mark(&rel);
+        if index.borrowed && !indexed_copy.is_file() {
+            return Some(format!(
+                "mcview: {rel} exists only in this worktree; the index it uses (the main \
+                 checkout's) does not know it yet, so there is no orientation for it."
+            ));
+        }
         let view = run_view(
             &["--config", &cfg, "--orient", &rel, "--no-twins", "--json"],
             None,
-            root,
+            &index.root,
             budget,
         )?;
-        return render_orient(&view);
+        let differs =
+            index.borrowed && std::fs::read(&abs).ok() != std::fs::read(&indexed_copy).ok();
+        let note = differs.then_some(
+            "Note: from the main checkout's index; your worktree copy of this file differs from it.",
+        );
+        return render_orient(&view, note);
     }
     // A new file: only Python has an `--exists` query today.
     if !rel.ends_with(".py") {
@@ -213,7 +300,7 @@ fn before_edit(
     let view = run_view(
         &["--config", &cfg, "--exists", "-", "--json"],
         Some(content),
-        root,
+        &index.root,
         budget,
     )?;
     render_exists(&rel, &view)
@@ -325,17 +412,18 @@ fn pct(v: &Value) -> String {
 
 /// The orientation of one file, cut to [`CAP`] characters: required lines
 /// first, optional ones dropped from the end when they do not fit.
-pub(crate) fn render_orient(v: &Value) -> Option<String> {
+pub(crate) fn render_orient(v: &Value, note: Option<&str>) -> Option<String> {
     let target = v["target"].as_str()?;
     let symbols = v["symbols"].as_u64().unwrap_or(0);
     if symbols == 0 {
         return None;
     }
     let noun = if symbols == 1 { "symbol" } else { "symbols" };
-    let mut lines = vec![format!(
+    let mut lines: Vec<String> = note.map(str::to_owned).into_iter().collect();
+    lines.push(format!(
         "mcview orientation for {target}: {symbols} {noun}, {} of the project's mass.",
         pct(&v["mass_pct"])
-    )];
+    ));
 
     let files = |key: &str, total: &str, ambiguous: &str, label: &str| -> Option<String> {
         let list = v[key].as_array()?;
@@ -558,7 +646,6 @@ fn setup(target: Option<&str>) -> i32 {
         Some("claude") => {
             let cfg = json!({"hooks": {
                 "SessionStart": [{"hooks": entry(10)}],
-                "PreCompact": [{"hooks": entry(10)}],
                 "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": entry(10)}],
             }});
             println!(
@@ -620,7 +707,7 @@ mod tests {
             "homonyms": [{"name": "helper", "files": ["src/a.rs", "src/c.rs"]}],
             "calientes": []
         });
-        let out = render_orient(&v).unwrap();
+        let out = render_orient(&v, None).unwrap();
         assert!(out.contains("Used by (1 file,"), "{out}");
         assert!(out.contains("src/b.rs"), "{out}");
         assert!(
@@ -634,7 +721,7 @@ mod tests {
 
     #[test]
     fn render_orient_is_silent_on_an_empty_target() {
-        assert!(render_orient(&json!({"target": "x", "symbols": 0})).is_none());
+        assert!(render_orient(&json!({"target": "x", "symbols": 0}), None).is_none());
     }
 
     #[test]

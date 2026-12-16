@@ -118,14 +118,19 @@
 //!    a clone). Class/object methods of other languages keep their
 //!    older rule (not top-level, out);
 //! 10. variants under mutually exclusive platform conditions are not
-//!    divergence (T-RUST-19AH): `#[cfg(unix)] f` vs `#[cfg(windows)]
-//!    f` (own or enclosing `impl`/`mod` attributes, `target_os` /
-//!    `target_family` included, `not`/`any`/`all` nesting understood)
-//!    and Python `sys.platform` / `os.name` / `platform.system`
-//!    branches show as `por plataforma` (`platform`), never as
-//!    divergentes. Two free functions with different ordinary guards
-//!    carry no condition and stay divergent. The conditions are
-//!    language machinery, never repo/folder/package names.
+//!    divergence (T-RUST-19AH, extended to Go in T-RUST-19AN):
+//!    `#[cfg(unix)] f` vs `#[cfg(windows)] f` (own or enclosing
+//!    `impl`/`mod` attributes, `target_os` / `target_family` /
+//!    `target_arch` included, `not`/`any`/`all` nesting understood)
+//!    and Go files carrying the same conditions in `cfgs` (the
+//!    extractor puts the `_linux`/`_windows` filename suffix and the
+//!    `//go:build` / `// +build` constraints there as `target_os` /
+//!    `target_arch` / `unix` predicates) and Python `sys.platform` /
+//!    `os.name` / `platform.system` branches show as `por plataforma`
+//!    (`platform`), never as divergentes. Two free functions with
+//!    different ordinary guards carry no condition and stay divergent.
+//!    The conditions are language machinery, never repo/folder/package
+//!    names.
 //!
 //! 11. divergent variants carry their resemblance (T-RUST-19AI): every
 //!    divergent group reports its CLOSEST pair (the maximum over
@@ -890,18 +895,18 @@ fn has_undelegated_pair(
 /// control-shape and call guards below still constrain).
 pub const ADAPTER_MAX_STATEMENTS: usize = 25;
 
-/// Rule 10 (T-RUST-19AH): variants under mutually exclusive
-/// platform conditions are not divergence — they show as `por
+/// Rule 10 (T-RUST-19AH, Go in T-RUST-19AN): variants under mutually
+/// exclusive platform conditions are not divergence — they show as `por
 /// plataforma`. Every copy must carry a platform condition, and every
 /// pair of copies in different variants must be mutually exclusive.
 /// Conditions are language-general, never repo/folder/package names:
-/// Rust `cfg` predicates over the platform dimensions (`unix` /
-/// `windows`, `target_os`, `target_family`, with `not`/`any`/`all`
-/// nesting) and Python platform-query APIs (`sys.platform`,
-/// `os.name`, `platform.system`). Two free functions with different
-/// ordinary guards carry no condition and stay divergent (lock d).
-/// Returns the display label (`unix/windows`, `os:linux/os:windows`,
-/// `sys.platform`), or `None`.
+/// Rust and Go `cfg`-style predicates over the platform dimensions
+/// (`unix` / `windows`, `target_os`, `target_family`, `target_arch`,
+/// with `not`/`any`/`all` nesting) and Python platform-query APIs
+/// (`sys.platform`, `os.name`, `platform.system`). Two free functions
+/// with different ordinary guards carry no condition and stay
+/// divergent (lock d). Returns the display label (`unix/windows`,
+/// `os:linux/os:windows`, `sys.platform`), or `None`.
 fn platform_of(
     defs: &[&HomonymEntry],
     fp_of: &BTreeMap<(String, u32), String>,
@@ -957,9 +962,9 @@ fn platform_of(
     Some(labels.into_iter().collect::<Vec<_>>().join("/"))
 }
 
-/// One copy's platform condition: Rust `cfg` evidence (positive and
-/// negated canonical tokens) or Python platform-API evidence (the
-/// matched query APIs). Anything else carries nothing.
+/// One copy's platform condition: Rust and Go `cfg`-style evidence
+/// (positive and negated canonical tokens) or Python platform-API
+/// evidence (the matched query APIs). Anything else carries nothing.
 #[derive(Clone, Debug, PartialEq)]
 enum PlatformKey {
     Rust {
@@ -990,11 +995,15 @@ impl PlatformKey {
 }
 
 /// The platform condition on one copy (rule 10): Rust reads `cfgs`,
+/// Go reads the same `cfgs` (T-RUST-19AN: the extractor translates
+/// the `_goos`/`_goarch` filename suffix and the `//go:build` /
+/// `// +build` constraints into `target_os` / `target_arch` /
+/// `unix` predicates, so both languages share the token scheme),
 /// Python reads platform-query API use in the body. Other languages
 /// carry no signal and never count as conditioned.
 fn platform_key(e: &HomonymEntry) -> PlatformKey {
     let lower = e.file.to_ascii_lowercase();
-    if lower.ends_with(".rs") {
+    if lower.ends_with(".rs") || lower.ends_with(".go") {
         let mut pos = BTreeSet::new();
         let mut neg = BTreeSet::new();
         for pred in &e.cfgs {
@@ -1057,10 +1066,10 @@ fn python_platform_apis(e: &HomonymEntry) -> Vec<String> {
 }
 
 /// The positive and negated canonical platform tokens of one `cfg`
-/// predicate (rule 10): `unix`/`windows` bare, `target_os = "…"` and
-/// `target_family = "…"` with quotes stripped, through `not`/`any`/`all`
-/// nesting. Every other key (`feature`, `test`, `target_arch`, …) is
-/// not platform evidence and drops out.
+/// predicate (rule 10): `unix`/`windows` bare, `target_os = "…"`,
+/// `target_family = "…"` and `target_arch = "…"` with quotes stripped,
+/// through `not`/`any`/`all` nesting. Every other key (`feature`,
+/// `test`, `go1.21`, `cgo`, …) is not platform evidence and drops out.
 fn cfg_atoms(pred: &str, neg: bool) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut pos = BTreeSet::new();
     let mut negated = BTreeSet::new();
@@ -1098,6 +1107,7 @@ fn cfg_atoms(pred: &str, neg: bool) -> (BTreeSet<String>, BTreeSet<String>) {
         match key {
             "target_os" => put(format!("os:{val}"), neg),
             "target_family" => put(format!("fam:{val}"), neg),
+            "target_arch" => put(format!("arch:{val}"), neg),
             _ => {}
         }
         return (pos, negated);
@@ -1130,12 +1140,17 @@ fn plat_incompatible(t: &str, u: &str) -> bool {
 }
 
 /// The dimension of a canonical platform token: `os:…` → OS,
-/// `fam:…` → family, bare (`unix`/`windows`) → its own lane.
+/// `fam:…` → family, `arch:…` → architecture, bare (`unix` /
+/// `windows`) → its own lane. Same dimension with different values
+/// never holds together; `arch` never excludes another dimension (a
+/// `linux/amd64` file still excludes a `windows` one through `os`).
 fn plat_dim(tok: &str) -> (&str, &str) {
     if let Some(v) = tok.strip_prefix("os:") {
         ("os", v)
     } else if let Some(v) = tok.strip_prefix("fam:") {
         ("fam", v)
+    } else if let Some(v) = tok.strip_prefix("arch:") {
+        ("arch", v)
     } else {
         ("plat", tok)
     }

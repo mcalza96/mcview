@@ -14,6 +14,13 @@
 //! A `method_declaration` additionally leaves a `MethodOwner` row
 //! (`line`/`name` locate the symbol, `owner` is the receiver's base
 //! type with `*` and qualification stripped: `*Server` → `Server`).
+//! Platform conditions (T-RUST-19AN) travel as `CfgCond` rows, one
+//! per function of the file, in the same `cfg` transport as the Rust
+//! row: the `_goos`/`_goarch` filename suffix (`f_linux.go`,
+//! `f_windows_amd64.go`, before `_test` when present) and the
+//! `//go:build` / `// +build` header constraints, translated to
+//! `target_os` / `target_arch` / `unix` predicates. The homonym
+//! platform rule reads them with no per-language code.
 //! Exported in Go means the name starts with an uppercase letter: every
 //! exported top-level name travels in `named_exports` (the TypeScript
 //! row's signal, reused so the homonym view counts exported Go functions
@@ -46,8 +53,8 @@
 //! row's shape.
 
 use mcview_facts::{
-    BranchMark, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite, SkeletonEntry,
-    SymbolFact,
+    BranchMark, CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
+    SkeletonEntry, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -247,9 +254,334 @@ fn package_of(root: Node, src: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Valores GOOS (carril de sistema operativo del `go tool dist list`):
+/// el lenguaje, no un repo — el sufijo `_linux.go` y la restricción
+/// `//go:build linux` nombran estos.
+const GO_OS: &[&str] = &[
+    "aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js",
+    "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos",
+];
+
+/// Valores GOARCH (carril de arquitectura): el sufijo
+/// `_linux_amd64.go` y la restricción `//go:build amd64` nombran estos.
+const GO_ARCH: &[&str] = &[
+    "386", "amd64", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle",
+    "ppc64", "ppc64le", "riscv64", "s390x", "sparc64", "wasm",
+];
+
+/// Un GOOS como predicado `cfg` (`linux` → `target_os = "linux"`, el
+/// mismo transporte que la fila Rust para que la regla de plataforma
+/// los compare sin código por lenguaje). `android` implica `linux` e
+/// `ios` implica `darwin` (el toolchain satisface ambas): viajan las
+/// dos para que un `_android` nunca se declare excluyente de un
+/// `_linux` con el que convive.
+fn go_os_pred(os: &str) -> Vec<String> {
+    let mut out = vec![format!("target_os = \"{os}\"")];
+    match os {
+        "android" => out.push("target_os = \"linux\"".to_owned()),
+        "ios" => out.push("target_os = \"darwin\"".to_owned()),
+        _ => {}
+    }
+    out
+}
+
+/// Un término de restricción (`linux`, `amd64`, `unix`) como
+/// predicado `cfg`. Lo que no es plataforma (`go1.21`, `cgo`, …)
+/// da `None`: se ignora en una conjunción y anula una disyunción.
+fn go_build_term(term: &str) -> Option<String> {
+    if term == "unix" {
+        return Some("unix".to_owned());
+    }
+    if GO_OS.contains(&term) {
+        let ps = go_os_pred(term);
+        if ps.len() == 1 {
+            return Some(ps.into_iter().next().expect("uno"));
+        }
+        return Some(format!("all({})", ps.join(", ")));
+    }
+    if GO_ARCH.contains(&term) {
+        return Some(format!("target_arch = \"{term}\""));
+    }
+    None
+}
+
+/// Las condiciones de plataforma del sufijo del archivo (T-RUST-19AN):
+/// `f_linux.go`, `f_windows_amd64.go` (antes de `_test` cuando lo
+/// hay: `f_linux_test.go` también condiciona). Cada una viaja como
+/// predicado `cfg` (`target_os` / `target_arch`).
+fn go_file_conds(rel: &str) -> Vec<String> {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    let stem = base.strip_suffix(".go").unwrap_or(base);
+    let stem = stem.strip_suffix("_test").unwrap_or(stem);
+    let parts: Vec<&str> = stem.split('_').collect();
+    let mut oss: Vec<&str> = Vec::new();
+    let mut archs: Vec<&str> = Vec::new();
+    if parts.len() >= 2 {
+        let (a, b) = (parts[parts.len() - 2], parts[parts.len() - 1]);
+        if GO_OS.contains(&a) && GO_ARCH.contains(&b) {
+            oss.push(a);
+            archs.push(b);
+        }
+    }
+    if oss.is_empty() && archs.is_empty() {
+        if let Some(last) = parts.last() {
+            if GO_OS.contains(last) {
+                oss.push(last);
+            } else if GO_ARCH.contains(last) {
+                archs.push(last);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for o in oss {
+        out.extend(go_os_pred(o));
+    }
+    for a in archs {
+        out.push(format!("target_arch = \"{a}\""));
+    }
+    out
+}
+
+/// Tokens de una expresión `//go:build` (`&&`, `||`, `!`, paréntesis,
+/// identificadores con `.` como `go1.21`). Basura ⇒ sin tokens (la
+/// expresión no demuestra nada).
+fn go_build_tokens(src: &str) -> Vec<String> {
+    let mut toks = Vec::new();
+    let b = src.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i] as char;
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '&' && b.get(i + 1) == Some(&b'&') {
+            toks.push("&&".to_owned());
+            i += 2;
+            continue;
+        }
+        if c == '|' && b.get(i + 1) == Some(&b'|') {
+            toks.push("||".to_owned());
+            i += 2;
+            continue;
+        }
+        if c == '!' || c == '(' || c == ')' {
+            toks.push(c.to_string());
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < b.len() && ((b[j] as char).is_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
+            j += 1;
+        }
+        if j == i {
+            return Vec::new();
+        }
+        toks.push(src[i..j].to_owned());
+        i = j;
+    }
+    toks
+}
+
+/// Traductor `//go:build` → predicado `cfg` (`any`/`all`/`not` sobre
+/// `target_os` / `target_arch` / `unix`). `None` no demuestra
+/// plataforma: un término desconocido en OR anula la rama (podría
+/// cubrirlo todo), en AND se ignora (lo que queda sigue necesario),
+/// y una expresión rota o vacía no condiciona.
+struct GoBuildParser<'a> {
+    toks: &'a [String],
+    i: usize,
+}
+
+impl GoBuildParser<'_> {
+    fn peek(&self) -> Option<&str> {
+        self.toks.get(self.i).map(String::as_str)
+    }
+
+    fn next(&mut self) -> Option<String> {
+        let t = self.toks.get(self.i).cloned()?;
+        self.i += 1;
+        Some(t)
+    }
+
+    fn parse_or(&mut self) -> Option<String> {
+        let first = self.parse_and()?;
+        let mut parts = vec![first];
+        while self.peek() == Some("||") {
+            self.i += 1;
+            parts.push(self.parse_and()?);
+        }
+        if parts.len() == 1 {
+            return Some(parts.into_iter().next().expect("uno"));
+        }
+        Some(format!("any({})", parts.join(", ")))
+    }
+
+    fn parse_and(&mut self) -> Option<String> {
+        let mut parts = Vec::new();
+        match self.parse_unary() {
+            Some(p) => parts.push(p),
+            None => {}
+        }
+        while self.peek() == Some("&&") {
+            self.i += 1;
+            if let Some(p) = self.parse_unary() {
+                parts.push(p);
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        if parts.len() == 1 {
+            return Some(parts.into_iter().next().expect("uno"));
+        }
+        Some(format!("all({})", parts.join(", ")))
+    }
+
+    fn parse_unary(&mut self) -> Option<String> {
+        if self.peek() == Some("!") {
+            self.i += 1;
+            return Some(format!("not({})", self.parse_unary()?));
+        }
+        if self.peek() == Some("(") {
+            self.i += 1;
+            let e = self.parse_or()?;
+            if self.peek() != Some(")") {
+                return None;
+            }
+            self.i += 1;
+            return Some(e);
+        }
+        go_build_term(&self.next()?)
+    }
+}
+
+/// Una expresión `//go:build` como predicado `cfg`, o `None` cuando
+/// no demuestra plataforma.
+fn go_build_expr(src: &str) -> Option<String> {
+    let toks = go_build_tokens(src);
+    let mut p = GoBuildParser { toks: &toks, i: 0 };
+    let out = p.parse_or()?;
+    if p.i != toks.len() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Una línea `// +build` como predicado `cfg`: espacios en AND,
+/// comas en OR. Un término desconocido en un grupo OR anula la
+/// línea entera (el grupo podría cubrirlo todo); una línea vacía
+/// tampoco demuestra nada.
+fn go_plus_line(line: &str) -> Option<String> {
+    let mut groups: Vec<String> = Vec::new();
+    for g in line.split_whitespace() {
+        let mut opts: Vec<String> = Vec::new();
+        for t in g.split(',') {
+            let t = t.trim();
+            if t.is_empty() {
+                return None;
+            }
+            let (neg, base) = match t.strip_prefix('!') {
+                Some(b) => (true, b),
+                None => (false, t),
+            };
+            let Some(p) = go_build_term(base) else {
+                return None;
+            };
+            opts.push(if neg { format!("not({p})") } else { p });
+        }
+        if opts.is_empty() {
+            return None;
+        }
+        groups.push(if opts.len() == 1 {
+            opts.into_iter().next().expect("uno")
+        } else {
+            format!("any({})", opts.join(", "))
+        });
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    if groups.len() == 1 {
+        return Some(groups.into_iter().next().expect("uno"));
+    }
+    Some(format!("all({})", groups.join(", ")))
+}
+
+/// Las condiciones de plataforma del encabezado del archivo
+/// (T-RUST-19AN): expresiones `//go:build` y líneas `// +build`
+/// antes de la primera línea de código. Varias líneas `+build`
+/// van en OR; una línea anulada anula solo su aporte cuando hay
+/// una `//go:build` que sí demuestra, pero dos líneas `+build`
+/// con una anulada no demuestran nada juntas.
+fn go_build_conds(src: &str) -> Vec<String> {
+    let mut build_exprs: Vec<String> = Vec::new();
+    let mut plus_lines: Vec<String> = Vec::new();
+    for line in src.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("//go:build") {
+            build_exprs.push(rest.trim().to_owned());
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("//") {
+            let rest = rest.trim();
+            if let Some(body) = rest.strip_prefix("+build") {
+                plus_lines.push(body.trim().to_owned());
+            }
+            continue;
+        }
+        break;
+    }
+    let mut out = Vec::new();
+    for e in &build_exprs {
+        if let Some(p) = go_build_expr(e) {
+            out.push(p);
+        }
+    }
+    if !plus_lines.is_empty() {
+        let mut lines: Vec<String> = Vec::new();
+        let mut ok = true;
+        for l in &plus_lines {
+            match go_plus_line(l) {
+                Some(p) => lines.push(p),
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            if lines.len() == 1 {
+                out.push(lines.into_iter().next().expect("una"));
+            } else if !lines.is_empty() {
+                out.push(format!("any({})", lines.join(", ")));
+            }
+        }
+    }
+    out
+}
+
 /// Extract one Go source text into [`FileFacts`]. A text the grammar
 /// does not parse yields empty facts, never a panic.
 pub fn extract_go(src: &str) -> Option<FileFacts> {
+    extract_go_inner(src, &[])
+}
+
+/// Extract one Go source with its path (T-RUST-19AN): suma a las
+/// restricciones del encabezado las del sufijo `_goos`/`_goarch`
+/// del archivo. Cada condición viaja como `cfg_conds` por función,
+/// el mismo transporte que la fila Rust.
+pub fn extract_go_for_path(rel: &str, src: &str) -> Option<FileFacts> {
+    let file_conds = go_file_conds(rel);
+    extract_go_inner(src, &file_conds)
+}
+
+/// Núcleo compartido: hechos del árbol más las condiciones de
+/// plataforma del archivo (sufijo + encabezado) por función.
+fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
     let language: tree_sitter::Language = tree_sitter_go::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     if parser.set_language(&language).is_err() {
@@ -534,6 +866,26 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
         })
         .collect();
 
+    // T-RUST-19AN: condiciones de plataforma del archivo (sufijo
+    // `_goos`/`_goarch` + `//go:build` / `// +build` del encabezado):
+    // viajan como `cfg_conds` por función, el mismo transporte que la
+    // fila Rust, para que la regla de plataforma las lea sin código
+    // por lenguaje. Sin condición, vacío como antes.
+    let mut conds: Vec<String> = file_conds.to_vec();
+    conds.extend(go_build_conds(src));
+    conds.sort();
+    conds.dedup();
+    let mut cfg_conds: Vec<CfgCond> = Vec::new();
+    for s in symbols.iter().filter(|s| s.kind == "function") {
+        for c in &conds {
+            cfg_conds.push(CfgCond {
+                line: s.line,
+                name: s.name.clone(),
+                cfg: c.clone(),
+            });
+        }
+    }
+
     Some(FileFacts {
         symbols,
         locales,
@@ -552,7 +904,7 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
         reexports: Vec::new(),
         impl_methods: Vec::new(),
         method_owners,
-        cfg_conds: Vec::new(),
+        cfg_conds,
         macro_uses: Vec::new(),
         waits: Vec::new(),
         suspense: Vec::new(),

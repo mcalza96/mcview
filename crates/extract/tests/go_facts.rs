@@ -1,6 +1,6 @@
 //! Go extraction (T-RUST-19AL): the ticket's synthetic locks.
 
-use mcview_extract::{extract_file, extract_go, language_for_path};
+use mcview_extract::{extract_file, extract_go, extract_go_for_path, language_for_path};
 use std::path::Path;
 
 const METODOS: &str = r#"package server
@@ -173,7 +173,7 @@ fn go_paquete_viaja_en_module() {
 #[test]
 fn go_funcion_como_valor_es_sitio() {
     // T-RUST-19AM: `h` y `less` pasadas como valor cuentan como uso.
-    let src = "package server\n\nimport \"net/http\"\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n\nfunc less(a, b int) bool { return a < b }\n\nfunc Setup(mux *http.ServeMux, xs []int) {\n\thttp.HandleFunc(\"/\", h)\n\t_ = xs\n}\n";
+    let src = "package server\n\nimport \"net/http\"\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n\nfunc less(a, b int) bool { return a < b }\n\nfunc Setup(mux *http.ServeMux, xs []int) {\n\thttp.HandleFunc(\"/\", h)\n\t_ = xs\n}\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
     let facts = extract_go(src).expect("go extrae");
     let nombres: Vec<&str> = facts
         .ref_sites
@@ -187,5 +187,156 @@ fn go_funcion_como_valor_es_sitio() {
             .iter()
             .any(|r| r.name == "h" && r.lexico && r.path.is_empty()),
         "h viaja léxica: {nombres:?}"
+    );
+}
+
+// Candados T-RUST-19AN: condiciones de plataforma Go. Cada caso afirma
+// sobre las `cfg_conds` extraídas (transporte `cfg` compartido con
+// Rust), sin nombres de repos.
+
+const GO_DIAL: &str = "package red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+
+fn cfgs_de(facts: &mcview_facts::FileFacts, nombre: &str) -> Vec<String> {
+    let mut out: Vec<String> = facts
+        .cfg_conds
+        .iter()
+        .filter(|c| c.name == nombre)
+        .map(|c| c.cfg.clone())
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn go_sufijo_goos_da_target_os() {
+    // (a) `f_linux.go` condiciona `target_os = "linux"`.
+    let facts = extract_go_for_path("pkg/f_linux.go", GO_DIAL).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["target_os = \"linux\"".to_owned()],
+        "sufijo linux: {:?}",
+        facts.cfg_conds
+    );
+}
+
+#[test]
+fn go_sufijo_goos_goarch_da_os_y_arch() {
+    // `f_windows_amd64.go` condiciona SO y arquitectura.
+    let facts = extract_go_for_path("pkg/f_windows_amd64.go", GO_DIAL).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec![
+            "target_arch = \"amd64\"".to_owned(),
+            "target_os = \"windows\"".to_owned()
+        ],
+        "sufijo doble: {:?}",
+        facts.cfg_conds
+    );
+}
+
+#[test]
+fn go_sin_sufijo_ni_tags_no_condiciona() {
+    // Sin plataforma, vacío como antes (la copia libre sigue divergente).
+    let facts = extract_go_for_path("pkg/f.go", GO_DIAL).expect("go extrae");
+    assert!(facts.cfg_conds.is_empty(), "sin condición: {:?}", facts.cfg_conds);
+    let facts = extract_go(GO_DIAL).expect("go extrae");
+    assert!(facts.cfg_conds.is_empty(), "sin ruta tampoco: {:?}", facts.cfg_conds);
+}
+
+#[test]
+fn go_sufijo_test_no_es_plataforma() {
+    // `_test.go` solo marca tests, no plataforma.
+    let facts = extract_go_for_path("pkg/f_test.go", GO_DIAL).expect("go extrae");
+    assert!(facts.cfg_conds.is_empty(), "test no condiciona: {:?}", facts.cfg_conds);
+    // …pero antes de `_test` el sufijo sí cuenta.
+    let facts = extract_go_for_path("pkg/f_linux_test.go", GO_DIAL).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["target_os = \"linux\"".to_owned()],
+        "linux_test: {:?}",
+        facts.cfg_conds
+    );
+}
+
+#[test]
+fn go_build_tag_da_target_os() {
+    // (b) `//go:build linux` condiciona `target_os = "linux"`.
+    let src = "//go:build linux\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["target_os = \"linux\"".to_owned()],
+        "go:build: {:?}",
+        facts.cfg_conds
+    );
+}
+
+#[test]
+fn go_build_tag_vieja_da_target_os() {
+    // `// +build windows` (sintaxis vieja) también condiciona.
+    let src = "// +build windows\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["target_os = \"windows\"".to_owned()],
+        "+build: {:?}",
+        facts.cfg_conds
+    );
+}
+
+#[test]
+fn go_build_expr_and_or_not() {
+    // `&&`/`||`/`!` traducen a `all`/`any`/`not` del esquema cfg.
+    let src = "//go:build linux && amd64\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["all(target_os = \"linux\", target_arch = \"amd64\")".to_owned()],
+        "and: {:?}",
+        facts.cfg_conds
+    );
+    let src = "//go:build linux || darwin\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["any(target_os = \"linux\", target_os = \"darwin\")".to_owned()],
+        "or: {:?}",
+        facts.cfg_conds
+    );
+    let src = "//go:build !windows\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec!["not(target_os = \"windows\")".to_owned()],
+        "not: {:?}",
+        facts.cfg_conds
+    );
+}
+
+#[test]
+fn go_build_sin_plataforma_no_condiciona() {
+    // `go1.21` no es plataforma: no demuestra nada (jamás un clon oculto).
+    let src = "//go:build go1.21\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert!(facts.cfg_conds.is_empty(), "go1.21: {:?}", facts.cfg_conds);
+    // En OR, lo desconocido anula la línea (podría cubrirlo todo).
+    let src = "//go:build linux || go1.21\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert!(facts.cfg_conds.is_empty(), "or con desconocido: {:?}", facts.cfg_conds);
+}
+
+#[test]
+fn go_sufijo_y_tag_se_suman() {
+    // Sufijo y tag son condiciones necesarias a la vez: viajan las dos.
+    let src = "//go:build amd64\n\npackage red\n\nfunc dial() string {\n\treturn \"tcp\"\n}\n";
+    let facts = extract_go_for_path("pkg/f_linux.go", src).expect("go extrae");
+    assert_eq!(
+        cfgs_de(&facts, "dial"),
+        vec![
+            "target_arch = \"amd64\"".to_owned(),
+            "target_os = \"linux\"".to_owned()
+        ],
+        "sufijo + tag: {:?}",
+        facts.cfg_conds
     );
 }

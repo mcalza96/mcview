@@ -1609,3 +1609,107 @@ fn impl_trait_parecidos_no_son_copias_entre_tipos() {
     let copias = cross_type_copies(&[rasgo("src/h_a.rs"), rasgo("src/h_b.rs")]);
     assert!(copias.is_empty(), "rasgo fuera, fue: {copias:?}");
 }
+
+// Candados T-RUST-19AN: homónimos de Go y plataforma con `not(...)`.
+// Cada caso afirma sobre el RESULTADO, sin nombres de repos.
+
+// (b2) Rust: `#[cfg(target_os = "macos")]` frente a
+// `#[cfg(not(target_os = "macos"))]` con cuerpos distintos ⇒ no
+// divergentes: salen como `por plataforma`.
+#[test]
+fn cfg_target_os_frente_a_su_negacion_sale_por_plataforma() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("arrancaPlata", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("src/a.rs", "target_os = \"macos\"", CUERPO_A),
+        cond("src/b.rs", "not(target_os = \"macos\")", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(
+        !grupos[0].divergent,
+        "excluyentes no divergen, fue: {grupos:?}"
+    );
+    assert!(grupos[0].platform.is_some(), "fue: {grupos:?}");
+}
+
+// (a) Go: `f_linux.go` y `f_windows.go` con `func f` distintas ⇒ no
+// divergente. La condición viaja en `cfgs` como `target_os` (el
+// extractor la pone desde el sufijo); aquí se fija el resultado.
+#[test]
+fn go_sufijo_linux_windows_sale_por_plataforma() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("formateaPlata", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("pkg/f_linux.go", "target_os = \"linux\"", CUERPO_A),
+        cond("pkg/f_windows.go", "target_os = \"windows\"", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert!(grupos[0].platform.is_some(), "fue: {grupos:?}");
+}
+
+// (b) Go: `//go:build linux` frente a `//go:build windows` ⇒ no
+// divergente (la condición viaja igual en `cfgs`).
+#[test]
+fn go_build_tags_excluyentes_salen_por_plataforma() {
+    let cond = |file: &str, cfg: &str, skel: &str| HomonymEntry {
+        cfgs: vec![cfg.to_owned()],
+        ..entry("marcaPlata", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        cond("pkg/a.go", "target_os = \"linux\"", CUERPO_A),
+        cond("pkg/b.go", "target_os = \"windows\"", CUERPO_B),
+    ]);
+    assert_eq!(grupos.len(), 1, "un grupo, fue: {grupos:?}");
+    assert!(!grupos[0].divergent, "fue: {grupos:?}");
+    assert!(grupos[0].platform.is_some(), "fue: {grupos:?}");
+}
+
+// Go: métodos de tipos distintos con el mismo nombre no forman
+// grupo (regla 19AH aplicada a Go: el dueño sale del receptor).
+#[test]
+fn go_metodos_de_tipos_distintos_no_forman_grupo() {
+    let metodo = |owner: &str, file: &str, skel: &str| HomonymEntry {
+        owner: owner.to_owned(),
+        ..entry("guardaDato", file, 1, skel)
+    };
+    let grupos = analyze(&[
+        metodo("Almacen", "pkg/a.go", CUERPO_A),
+        metodo("Caja", "pkg/b.go", CUERPO_B),
+    ]);
+    assert!(
+        grupos.is_empty(),
+        "dueños distintos no se comparan, fue: {grupos:?}"
+    );
+}
+
+// Go: métodos de tipos distintos casi idénticos ⇒ `copias entre
+// tipos` (regla 19AI), nunca divergentes.
+#[test]
+fn go_metodos_casi_identicos_son_copias_entre_tipos() {
+    let metodo = |owner: &str, file: &str, line: u32, skel: &str| HomonymEntry {
+        owner: owner.to_owned(),
+        ..entry("cargaGo", file, line, skel)
+    };
+    let a = "expression_statement(call_expression(carga,arguments(ruta)))|if_statement(hay_datos,block)|expression_statement(return_statement(datos))|expression_statement(cierra(mango))";
+    let b = "expression_statement(call_expression(carga,arguments(ruta)))|if_statement(hay_datos,block)|expression_statement(return_statement(datos))|expression_statement(cierra(mango))|unless_statement(falta_permiso,block)";
+    let entradas = vec![metodo("TipoA", "pkg/m_a.go", 3, a), metodo("TipoB", "pkg/m_b.go", 9, b)];
+    let grupos = analyze(&entradas);
+    assert!(
+        grupos.is_empty(),
+        "distintos dueños nunca divergen, fue: {grupos:?}"
+    );
+    let copias = cross_type_copies(&entradas);
+    assert_eq!(copias.len(), 1, "una copia entre tipos, fue: {copias:?}");
+    let c = &copias[0];
+    assert_eq!(c.name, "cargaGo");
+    assert_eq!((c.owner_a.as_str(), c.owner_b.as_str()), ("TipoA", "TipoB"));
+    assert!(
+        c.similarity >= HIGH_SIMILARITY,
+        "casi idénticas ⇒ alta, fue: {c:?}"
+    );
+}

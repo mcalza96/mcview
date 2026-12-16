@@ -24,4 +24,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: diagnostico (temporal)
-        run: cargo test --workspace --no-fail-fast 2>&1 | grep -E "^test .* FAILED|panicked at|^---- |^failures:|error(\\[|:)|test result: FAILED" -A12 | head -300
+        run: |
+          cargo test --workspace --no-fail-fast > salida.txt 2>&1 || true
+          grep -vE ' \.\.\. ok$|^\s*$|^running [0-9]+ tests?$|Running |Doc-tests' salida.txt | tail -250

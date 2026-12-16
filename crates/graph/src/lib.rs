@@ -1027,6 +1027,37 @@ fn resolve(
     if let Some(go) = go_ctx.as_mut() {
         sembrar_go(g, rel, facts, cfg, &index, go);
     }
+    // T-RUST-19AR: puntos de carga de plugin. El anfitrión invoca por
+    // nombre una función de NIVEL DE MÓDULO que el proyecto declara en
+    // `[roots] plugin_entrypoints`: sin esa raíz, la clase que devuelve
+    // y sus métodos salen DEAD aunque el anfitrión los use. Solo Python
+    // y solo tope de archivo (un método homónimo dentro de una clase no
+    // es punto de carga). Sin nombres fijos: la lista la declara el proyecto.
+    if cfg.language == "python" && !cfg.plugin_entrypoints.is_empty() {
+        let mut cargas: Vec<String> = Vec::new();
+        if let Some(lst) = g.by_file.get(rel) {
+            for sid in lst {
+                if let Some(s) = g.symbols.get(sid) {
+                    if s.kind == "function"
+                        && cfg.plugin_entrypoints.contains(&s.name)
+                        && g.top_level.contains(sid)
+                    {
+                        cargas.push(sid.clone());
+                    }
+                }
+            }
+        }
+        for sid in cargas {
+            g.roots.insert(sid.clone());
+            *g.reasons.entry("plugin_entrypoint".to_owned()).or_insert(0) += 1;
+            g.roots_by_reason
+                .entry("plugin_entrypoint".to_owned())
+                .or_default()
+                .insert(sid.clone());
+            // Como `[surfaces]`: el punto de carga es producto.
+            g.product_roots.insert(sid);
+        }
+    }
 
     let alias = alias_by_file.get(rel);
     // Nombres que el archivo trae a scope (T-RUST-07F): espejo de
@@ -3636,10 +3667,11 @@ mod tests {
             route_methods: BTreeSet::new(),
             route_objects: BTreeSet::new(),
             route_object_prefixes: Vec::new(),
+            plugin_entrypoints: Default::default(),
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
             external_dirs: Vec::new(),
-        excluded_patterns: Vec::new(),
+            excluded_patterns: Vec::new(),
             ignored_dirs: mcview_facts::DEFAULT_IGNORED
                 .iter()
                 .map(|s| s.to_string())

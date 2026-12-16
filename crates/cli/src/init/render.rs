@@ -419,6 +419,69 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push(format!("product_dirs = [{}]", ps.join(", ")));
     }
 
+    if !f.plugin_entrypoints.is_empty() {
+        l.push(
+            "# Entry points the host loads BY NAME (declared by the project,".into(),
+        );
+        l.push("# kept from the previous config by `--init --force`).".into());
+        let ps: Vec<String> = f
+            .plugin_entrypoints
+            .iter()
+            .map(|p| format!("\"{p}\""))
+            .collect();
+        l.push(format!("plugin_entrypoints = [{}]", ps.join(", ")));
+    }
+    {
+        let declaradas: BTreeSet<&str> =
+            f.plugin_entrypoints.iter().map(|s| s.as_str()).collect();
+        let pendientes: Vec<&(String, String)> = f
+            .plugin_candidates
+            .iter()
+            .filter(|(t, _)| {
+                t.rsplit(':').next().is_some_and(|n| !declaradas.contains(n))
+            })
+            .collect();
+        if !pendientes.is_empty() {
+            l.push(
+                "# Plugin load points the host may call BY NAME (T-RUST-19AR):".into(),
+            );
+            l.push(
+                "# module-level factories returning an instance of a class with an".into(),
+            );
+            l.push(
+                "# external (dotted) base. None of this is a root yet: uncomment".into(),
+            );
+            l.push(
+                "# the line and keep only what your host actually loads.".into(),
+            );
+            // M-778: la línea propuesta se descomenta TAL CUAL (nombres
+            // desnudos, como los lee `[roots] plugin_entrypoints`); el
+            // archivo y la clase van en la evidencia de abajo, no en la
+            // clave (la forma `ruta:NOMBRE` no siembra nada y `--status`
+            // avisa).
+            let mut nombres: Vec<&str> = pendientes
+                .iter()
+                .filter_map(|(t, _)| t.rsplit(':').next())
+                .collect();
+            nombres.sort_unstable();
+            nombres.dedup();
+            let ps: Vec<String> = nombres.iter().map(|n| format!("\"{n}\"")).collect();
+            l.push(format!("# plugin_entrypoints = [{}]", ps.join(", ")));
+            for (target, why) in pendientes.iter().take(10) {
+                let (archivo, func) = target
+                    .rsplit_once(':')
+                    .unwrap_or((target.as_str(), "?"));
+                l.push(format!("#   {archivo} — {func} {why}"));
+            }
+            if pendientes.len() > 10 {
+                l.push(format!(
+                    "#   … and {} more factory candidates, same rule",
+                    pendientes.len() - 10
+                ));
+            }
+        }
+    }
+
     if !f.scratch_dirs.is_empty() {
         l.push("".into());
         l.push("# A scratch pad is not the system: it is where things get tried. Measured".into());
@@ -788,5 +851,66 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     if !f.latency_sinks.is_empty() {
         map.insert("latency_sinks".into(), pairs_s(&f.latency_sinks));
     }
+    // T-RUST-19AR: solo cuando el camino Python detectó algo o el toml
+    // previo declaró algo (como el resto de claves por camino).
+    if !f.plugin_candidates.is_empty() {
+        map.insert("plugin_candidates".into(), pairs_s(&f.plugin_candidates));
+    }
+    if !f.plugin_entrypoints.is_empty() {
+        map.insert("plugin_entrypoints".into(), json!(f.plugin_entrypoints));
+    }
     serde_json::Value::Object(map)
+}
+
+#[cfg(test)]
+mod tests_19ar_retorno {
+    //! Candado (f) de T-RUST-19AR (M-778): la línea que propone `--init`
+    //! se descomenta tal cual (nombres detectados; archivo y clase en la
+    //! evidencia, no en la clave). La mitad viva la cubre (d) en
+    //! `graph/tests/plugin_19ar.rs`: declarado el nombre desnudo,
+    //! `PLUGIN_ENTRY` y su clase viven.
+    use super::*;
+
+    fn hallazgos() -> Findings {
+        Findings {
+            language: "python".to_owned(),
+            src_root: ".".to_owned(),
+            plugin_candidates: vec![(
+                "src/x/plugin.py:PLUGIN_ENTRY".to_owned(),
+                "returns P() (class with external base)".to_owned(),
+            )],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn la_linea_propuesta_se_descomenta_tal_cual() {
+        let toml = render(Path::new("demo"), &hallazgos());
+        let linea = toml
+            .lines()
+            .find(|l| l.starts_with("# plugin_entrypoints = "))
+            .expect("propone la clave comentada");
+        // Sin editar: quitar `# ` deja una línea válida de `[roots]`.
+        let viva = linea.strip_prefix("# ").unwrap().to_owned();
+        assert_eq!(viva, "plugin_entrypoints = [\"PLUGIN_ENTRY\"]");
+        let doc: toml::Value = toml::from_str(&format!("[roots]\n{viva}\n")).expect("parsea tal cual");
+        let nombres: Vec<String> = doc
+            .get("roots")
+            .and_then(|r| r.get("plugin_entrypoints"))
+            .and_then(toml::Value::as_array)
+            .map(|a| a.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
+        assert_eq!(nombres, vec!["PLUGIN_ENTRY".to_owned()]);
+        // La evidencia (archivo y clase) va aparte, nunca en la clave.
+        assert!(
+            toml.lines().any(|l| l.contains("src/x/plugin.py")
+                && l.contains("PLUGIN_ENTRY")
+                && l.contains("P()")),
+            "archivo y clase en la evidencia: {toml}"
+        );
+        assert!(
+            !toml.lines().any(|l| l.contains("plugin.py:PLUGIN_ENTRY")),
+            "la forma ruta:NOMBRE no aparece: {toml}"
+        );
+    }
 }

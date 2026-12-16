@@ -16,6 +16,35 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let index = &mut ctx.index;
     let vgraph = index.views_graph();
     let facts_cfg = ctx.facts_cfg.clone();
+    // T-RUST-19AR retorno (M-778): una entrada de `plugin_entrypoints`
+    // que no coincide con ninguna función de nivel de módulo no siembra
+    // nada (ni `ruta:NOMBRE` ni un nombre inexistente). Avisa por stderr
+    // como el aviso de raíces del 19AA; el stdout queda intacto. La
+    // coincidencia se lee de lo que el grafo ya sembró por esta razón,
+    // no de un re-cálculo: no puede divergir de la siembra.
+    if facts_cfg.language == "python" && !facts_cfg.plugin_entrypoints.is_empty() {
+        let nombres: BTreeMap<&str, &str> = vgraph
+            .symbols
+            .iter()
+            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .collect();
+        let sembrados: BTreeSet<&str> = vgraph
+            .roots_by_reason
+            .get("plugin_entrypoint")
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| nombres.get(id.as_str()).copied())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for entrada in &facts_cfg.plugin_entrypoints {
+            if !sembrados.contains(entrada.as_str()) {
+                eprintln!(
+                    "  plugin_entrypoints: {entrada} no coincide con ninguna función de nivel de módulo"
+                );
+            }
+        }
+    }
     let census = ctx.census.clone();
     let proven = ctx.proven.clone();
     let generated = ctx.generated.clone();

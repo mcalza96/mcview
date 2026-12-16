@@ -32,6 +32,7 @@ fn config(producto: Vec<String>) -> Config {
         route_methods: BTreeSet::new(),
         route_objects: BTreeSet::new(),
         route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: producto,
         external_dirs: Vec::new(),

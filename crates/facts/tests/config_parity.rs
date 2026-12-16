@@ -365,3 +365,40 @@ fn latency_malformed_entries_are_undeclared_never_an_error() {
     assert!(cfg.latency_sinks.is_empty(), "sin sección no hay sinks");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn roots_plugin_entrypoints_declara_puntos_de_carga() {
+    // T-RUST-19AR: `[roots] plugin_entrypoints` declara los nombres que el
+    // anfitrión carga por nombre. Lista o escalar (como el resto de listas);
+    // sin sección queda vacío.
+    let dir = temp_dir("plugin-entrypoints");
+    write(
+        &dir.join("mcview.toml"),
+        "[project]\nname = \"x\"\n\n[roots]\nplugin_entrypoints = [\"PLUGIN_ENTRY\", \"arranca\"]\n",
+    );
+    let cfg = Config::load(&dir.join("mcview.toml")).expect("load plugin_entrypoints");
+    assert_eq!(
+        cfg.plugin_entrypoints,
+        BTreeSet::from(["PLUGIN_ENTRY".to_owned(), "arranca".to_owned()]),
+        "la lista declara los puntos de carga"
+    );
+
+    write(
+        &dir.join("mcview.toml"),
+        "[project]\nname = \"x\"\n\n[roots]\nplugin_entrypoints = \"SOLO_UNO\"\n",
+    );
+    let cfg = Config::load(&dir.join("mcview.toml")).expect("load escalar");
+    assert_eq!(
+        cfg.plugin_entrypoints,
+        BTreeSet::from(["SOLO_UNO".to_owned()]),
+        "el escalar vale como lista de uno"
+    );
+
+    write(&dir.join("mcview.toml"), "[project]\nname = \"x\"\n");
+    let cfg = Config::load(&dir.join("mcview.toml")).expect("load sin clave");
+    assert!(
+        cfg.plugin_entrypoints.is_empty(),
+        "sin clave no hay puntos de carga"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

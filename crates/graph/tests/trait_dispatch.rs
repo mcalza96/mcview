@@ -26,6 +26,7 @@ fn config() -> Config {
         route_methods: BTreeSet::new(),
         route_objects: BTreeSet::new(),
         route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: vec!["motor.rs".to_owned(), "efectos.rs".to_owned()],
         external_dirs: Vec::new(),

@@ -264,6 +264,7 @@ fn build_cfg(c: &CfgGolden) -> Config {
         route_methods: BTreeSet::new(),
         route_objects: BTreeSet::new(),
         route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
         root_dirs: c.root_dirs.clone(),
         product_dirs: c.product_dirs.clone(),
         external_dirs: Vec::new(),

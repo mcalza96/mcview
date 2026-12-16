@@ -79,6 +79,14 @@ pub struct Findings {
     pub route_objects: Vec<String>,
     pub maybe_route_objects: Vec<(String, usize)>,
     pub entrypoints: Vec<(String, String)>,
+    /// Candidatas a punto de carga de plugin (T-RUST-19AR): `(archivo:func,
+    /// motivo)` de cada fábrica de nivel de módulo que devuelve una instancia
+    /// de una clase con base punteada. Sugerencia comentada en el toml,
+    /// nunca raíz automática: lo que el anfitrión carga lo declara el dueño.
+    pub plugin_candidates: Vec<(String, String)>,
+    /// Puntos de carga ya declarados a mano (`[roots] plugin_entrypoints`
+    /// en un toml previo): `--init --force` los conserva.
+    pub plugin_entrypoints: Vec<String>,
     pub test_dirs: Vec<String>,
     /// Archivos de test fuera de un directorio de test (T-RUST-19Y):
     /// `test_*.py`, `*_test.py`, `conftest.py`, `*.test.ts`, `*.spec.ts`

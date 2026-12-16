@@ -81,6 +81,11 @@ pub struct Config {
     /// From toml key `route_object_suffixes` (python keeps this name there
     /// and the `*_prefixes` name in the dataclass; both are mirrored).
     pub route_object_prefixes: Vec<String>,
+    /// Nombres de funciones de nivel de módulo que un anfitrión externo
+    /// carga por nombre (puntos de entrada de plugin, T-RUST-19AR):
+    /// `[roots] plugin_entrypoints = ["PLUGIN_ENTRY"]`. El proyecto los
+    /// declara; el código nunca adivina por lista fija de nombres.
+    pub plugin_entrypoints: BTreeSet<String>,
     pub root_dirs: Vec<String>,
     pub product_dirs: Vec<String>,
     /// Regex pattern strings, verbatim (see module note).
@@ -133,6 +138,7 @@ impl Default for Config {
             route_methods: BTreeSet::new(),
             route_objects: BTreeSet::new(),
             route_object_prefixes: Vec::new(),
+            plugin_entrypoints: BTreeSet::new(),
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
             excluded_patterns: Vec::new(),
@@ -360,6 +366,7 @@ impl Config {
             route_methods: string_set(roots.and_then(|r| r.get("route_methods"))),
             route_objects: string_set(roots.and_then(|r| r.get("route_objects"))),
             route_object_prefixes: strings(roots.and_then(|r| r.get("route_object_suffixes"))),
+            plugin_entrypoints: string_set(roots.and_then(|r| r.get("plugin_entrypoints"))),
             root_dirs: strings(roots.and_then(|r| r.get("dirs"))),
             product_dirs: strings(roots.and_then(|r| r.get("product_dirs"))),
             excluded_patterns: strings(exclude.and_then(|e| e.get("patterns"))),

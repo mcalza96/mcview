@@ -25,6 +25,7 @@ fn config(producto: Vec<String>, superficies: Vec<(&str, &str)>) -> Config {
         route_methods: BTreeSet::new(),
         route_objects: BTreeSet::new(),
         route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: producto,
         excluded_patterns: Vec::new(),

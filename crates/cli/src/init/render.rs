@@ -398,6 +398,54 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push(format!("product_dirs = [{}]", ps.join(", ")));
     }
 
+    if !f.plugin_entrypoints.is_empty() {
+        l.push(
+            "# Entry points the host loads BY NAME (declared by the project,".into(),
+        );
+        l.push("# kept from the previous config by `--init --force`).".into());
+        let ps: Vec<String> = f
+            .plugin_entrypoints
+            .iter()
+            .map(|p| format!("\"{p}\""))
+            .collect();
+        l.push(format!("plugin_entrypoints = [{}]", ps.join(", ")));
+    }
+    {
+        let declaradas: BTreeSet<&str> =
+            f.plugin_entrypoints.iter().map(|s| s.as_str()).collect();
+        let pendientes: Vec<&(String, String)> = f
+            .plugin_candidates
+            .iter()
+            .filter(|(t, _)| {
+                t.rsplit(':').next().is_some_and(|n| !declaradas.contains(n))
+            })
+            .collect();
+        if !pendientes.is_empty() {
+            l.push(
+                "# Plugin load points the host may call BY NAME (T-RUST-19AR):".into(),
+            );
+            l.push(
+                "# module-level factories returning an instance of a class with an".into(),
+            );
+            l.push(
+                "# external (dotted) base. None of this is a root yet: uncomment".into(),
+            );
+            l.push(
+                "# and keep only what your host actually loads, as one line:".into(),
+            );
+            l.push("# plugin_entrypoints = [...]".into());
+            for (target, why) in pendientes.iter().take(10) {
+                l.push(format!("#   {target} — {why}"));
+            }
+            if pendientes.len() > 10 {
+                l.push(format!(
+                    "#   … and {} more factory candidates, same rule",
+                    pendientes.len() - 10
+                ));
+            }
+        }
+    }
+
     if !f.scratch_dirs.is_empty() {
         l.push("".into());
         l.push("# A scratch pad is not the system: it is where things get tried. Measured".into());
@@ -758,6 +806,14 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     }
     if !f.latency_sinks.is_empty() {
         map.insert("latency_sinks".into(), pairs_s(&f.latency_sinks));
+    }
+    // T-RUST-19AR: solo cuando el camino Python detectó algo o el toml
+    // previo declaró algo (como el resto de claves por camino).
+    if !f.plugin_candidates.is_empty() {
+        map.insert("plugin_candidates".into(), pairs_s(&f.plugin_candidates));
+    }
+    if !f.plugin_entrypoints.is_empty() {
+        map.insert("plugin_entrypoints".into(), json!(f.plugin_entrypoints));
     }
     serde_json::Value::Object(map)
 }

@@ -826,6 +826,10 @@ The rules that keep it out of the way:
   blocks a tool and never builds the index; run `mcview --reindex` once.
 - **Once per file per session**, at most 1500 characters, always with the caveat. What a session
   was already shown lives in `.mcview/hooks/`.
+- **Worktrees.** `.mcview/` is ignored by git, so a new worktree has no index. There the hook
+  reads the main checkout's index (found with `git rev-parse --git-common-dir`) and says when
+  your copy of the file differs from the indexed one, or that the file exists only in the
+  worktree. A worktree with its own index uses it.
 
 One entry serves every harness: `mcview hook` reads the event as JSON on stdin and replies in the
 shape Claude Code reads. Print the config for yours and merge it by hand:
@@ -837,7 +841,9 @@ mcview hook --setup opencode   # a plugin for ~/.config/opencode/plugin/mcview.j
 ```
 
 Grok also reads the hooks in `~/.claude/settings.json`, so install them in one of the two places,
-not both. Grok shows a `SessionStart` reply to you, not to the model, so there only the edit hook
+not both. Claude Code resets what was shown on the `SessionStart` that follows a compaction, so
+its setup has no `PreCompact`; Grok's compaction never fires `SessionStart`, so its setup uses
+`PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there only the edit hook
 adds context. The opencode plugin appends the orientation to the result of the edit (opencode
 plugin API v2); if the opencode service does not see your shell's `PATH`, set `MCVIEW_BIN` to the
 binary's path.

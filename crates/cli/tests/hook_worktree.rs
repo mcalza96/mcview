@@ -1,0 +1,202 @@
+//! T-RUST-19BQ: `mcview hook` inside a git worktree that has no index of
+//! its own reads the main checkout's index.
+
+use serde_json::Value;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let st = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("git");
+    assert!(st.success(), "git {args:?}");
+}
+
+fn mcview(dir: &Path, args: &[&str]) {
+    let st = Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("mcview");
+    assert!(st.success(), "mcview {args:?}");
+}
+
+/// Main checkout with an index, and a linked worktree without one.
+struct Repo {
+    base: PathBuf,
+    main: PathBuf,
+    wt: PathBuf,
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn repo(name: &str) -> Repo {
+    let base = std::env::temp_dir().join(format!("mcview-hookwt-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let main = base.join("main");
+    std::fs::create_dir_all(main.join("app")).unwrap();
+    std::fs::write(
+        main.join("app/util.py"),
+        "def normalize_rows(rows, key):\n    return [r for r in rows if key in r]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        main.join("app/main.py"),
+        "from app.util import normalize_rows\n\ndef run(rows):\n    return normalize_rows(rows, 'id')\n",
+    )
+    .unwrap();
+    std::fs::write(main.join(".gitignore"), ".mcview/\n").unwrap();
+    git(&main, &["init", "-q", "."]);
+    mcview(&main, &["--init"]);
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "base"]);
+    mcview(&main, &["--reindex"]);
+    let wt = base.join("wt");
+    git(&main, &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"]);
+    assert!(!wt.join(".mcview").exists());
+    Repo { base, main, wt }
+}
+
+fn hook(event: &Value) -> String {
+    let mut child = Command::new(bin())
+        .arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(event.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn context(out: &str) -> String {
+    if out.trim().is_empty() {
+        return String::new();
+    }
+    let v: Value = serde_json::from_str(out).unwrap();
+    v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn edit(dir: &Path, session: &str, file: &Path, content: Option<&str>) -> String {
+    let mut input = serde_json::json!({"file_path": file.to_str().unwrap()});
+    if let Some(c) = content {
+        input["content"] = Value::from(c);
+    }
+    context(&hook(&serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "session_id": session,
+        "cwd": dir.to_str().unwrap(),
+        "tool_input": input,
+    })))
+}
+
+#[test]
+fn a_unchanged_worktree_file_gets_the_main_orientation() {
+    let r = repo("a");
+    let out = edit(&r.wt, "a", &r.wt.join("app/util.py"), None);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(!out.contains("differs"), "{out}");
+}
+
+#[test]
+fn b_changed_worktree_file_says_it_differs() {
+    let r = repo("b");
+    let f = r.wt.join("app/util.py");
+    std::fs::write(&f, "def normalize_rows(rows, key):\n    return list(rows)\n").unwrap();
+    let out = edit(&r.wt, "b", &f, None);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(out.contains("your worktree copy of this file differs"), "{out}");
+}
+
+#[test]
+fn c_file_only_in_the_worktree_is_named_and_new_python_still_checked() {
+    let r = repo("c");
+    let only = r.wt.join("app/extra.py");
+    std::fs::write(&only, "X = 1\n").unwrap();
+    let out = edit(&r.wt, "c", &only, None);
+    assert!(out.contains("exists only in this worktree"), "{out}");
+    let new = r.wt.join("app/new.py");
+    let out = edit(
+        &r.wt,
+        "c",
+        &new,
+        Some("def normalize_rows(rows, key):\n    return rows\n"),
+    );
+    assert!(out.contains("already exists in app/util.py"), "{out}");
+}
+
+#[test]
+fn d_worktree_with_its_own_index_uses_it() {
+    let r = repo("d");
+    let f = r.wt.join("app/util.py");
+    std::fs::write(&f, "def normalize_rows(rows, key):\n    return list(rows)\n").unwrap();
+    mcview(&r.wt, &["--reindex"]);
+    let out = edit(&r.wt, "d", &f, None);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(!out.contains("differs"), "{out}");
+    assert!(r.main.join(".mcview/cache").is_dir());
+}
+
+#[test]
+fn e_outside_git_without_index_is_silent() {
+    let base = std::env::temp_dir().join(format!("mcview-hookwt-e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("app")).unwrap();
+    std::fs::write(base.join("app/util.py"), "def f():\n    return 1\n").unwrap();
+    mcview(&base, &["--init"]);
+    let out = edit(&base, "e", &base.join("app/util.py"), None);
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn f_setup_claude_has_no_precompact_and_grok_keeps_postcompact() {
+    let run = |who: &str| {
+        let out = Command::new(bin()).args(["hook", "--setup", who]).output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let claude = run("claude");
+    assert!(!claude.contains("PreCompact"), "{claude}");
+    assert!(claude.contains("SessionStart"), "{claude}");
+    assert!(run("grok").contains("PostCompact"));
+}
+
+#[test]
+fn session_start_in_a_worktree_says_the_index_is_borrowed() {
+    let r = repo("s");
+    let out = context(&hook(&serde_json::json!({
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "session_id": "s",
+        "cwd": r.wt.to_str().unwrap(),
+    })));
+    assert!(out.contains("uses the index of the main checkout"), "{out}");
+}

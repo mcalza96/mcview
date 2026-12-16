@@ -112,6 +112,11 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 format!("adaptadores de {x} ")
             } else if g.platform.is_some() {
                 "por plataforma ".to_owned()
+            } else if g.variants.len() > 1 {
+                // Issue #163: distinct bodies where one copy calls
+                // another (rule 7) are layers, never copies; `identical`
+                // is reserved for a single shared body.
+                "delegación".to_owned()
             } else {
                 "identical".to_owned()
             };

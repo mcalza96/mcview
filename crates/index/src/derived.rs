@@ -464,6 +464,22 @@ pub(crate) fn homonym_entries(
                     .iter()
                     .any(|o| o.line <= s.line && s.line <= o.end)
             })
+            // Issue #163: a reference whose resolved path is a symbol of
+            // this same file (`use super::{f}` in a test module, `use
+            // self::f`) is the file naming itself, never another layer.
+            // Only the Rust row resolves paths; elsewhere `path` is empty
+            // and nothing changes.
+            .filter(|s| {
+                s.path.is_empty()
+                    || !ff.symbols.iter().any(|o| {
+                        o.name == s.name
+                            && (if o.module.is_empty() {
+                                s.path == o.name
+                            } else {
+                                s.path == format!("{}::{}", o.module, o.name)
+                            })
+                    })
+            })
             .map(|s| s.name.clone())
             .collect();
         file_refs.sort();

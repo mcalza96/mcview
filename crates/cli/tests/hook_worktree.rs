@@ -200,3 +200,38 @@ fn session_start_in_a_worktree_says_the_index_is_borrowed() {
     })));
     assert!(out.contains("uses the index of the main checkout"), "{out}");
 }
+
+fn shell(dir: &Path, session: &str, command: &str) -> String {
+    context(&hook(&serde_json::json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "session_id": session,
+        "cwd": dir.to_str().unwrap(),
+        "tool_input": {"command": command},
+    })))
+}
+
+#[test]
+fn g_shell_command_that_cds_into_a_worktree_is_seen_from_the_main_session() {
+    let r = repo("g");
+    // The session lives in the main checkout; the command edits a worktree.
+    shell(&r.main, "g", "true");
+    let f = r.wt.join("app/util.py");
+    std::fs::write(&f, "def normalize_rows(rows, key):\n    return list(rows)\n").unwrap();
+    let cmd = format!("cd {} && sed -i '' s/x/y/ app/util.py", r.wt.display());
+    let out = shell(&r.main, "g", &cmd);
+    assert!(out.contains("was changed by a shell command"), "{out}");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(out.contains("differs"), "{out}");
+    assert!(shell(&r.main, "g", &cmd).is_empty(), "shown once");
+}
+
+#[test]
+fn h_absolute_path_in_the_command_counts_too() {
+    let r = repo("h");
+    shell(&r.main, "h", "true");
+    let f = r.wt.join("app/main.py");
+    std::fs::write(&f, "from app.util import normalize_rows\n\ndef run(rows):\n    return 1\n").unwrap();
+    let out = shell(&r.main, "h", &format!("python3 fix.py {}", f.display()));
+    assert!(out.contains("mcview orientation for app/main.py"), "{out}");
+}

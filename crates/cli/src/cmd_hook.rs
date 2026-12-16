@@ -38,6 +38,20 @@ const DEFAULT_BUDGET_MS: u64 = 3000;
 /// Session files older than this are removed at the next session start.
 const STALE_SECS: u64 = 7 * 24 * 3600;
 
+/// A stored orientation is served while the index it came from is
+/// unchanged, and for this many seconds after it changed
+/// (`MCVIEW_HOOK_CACHE_SECS` overrides it; 0 turns the grace off): while an
+/// agent edits, the index changes all the time, but who uses a file and
+/// what it depends on hardly do.
+const DEFAULT_CACHE_GRACE_SECS: u64 = 600;
+
+/// At most one background refresh of an index per this many seconds.
+const REFRESH_EVERY_SECS: u64 = 120;
+
+/// The index's packed cache file (`mcview_extract::cache::PACK_NAME`): its
+/// size and modification time say whether the index changed.
+const PACK_FILE: &str = "pack.frm";
+
 const CAVEAT: &str = "Caveat: structure computed from today's AST, not execution; \
 mass is structural centrality, not importance; DEAD_CANDIDATE is a hypothesis, never a deletion order.";
 
@@ -91,7 +105,11 @@ not shown yet) gets its orientation, since a shell edit skips the pre-edit
 hook. In a git worktree without its own index,
 the hook reads the main checkout's index and says when your copy differs.
 Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
-(default 3000) prints nothing and lets the agent go on.";
+(default 3000) prints nothing and lets the agent go on.
+Speed: orientations are stored in .mcview/hooks/orient/ next to the index and
+served while the index is unchanged, or for MCVIEW_HOOK_CACHE_SECS (default
+600) after it changed; SessionStart brings the index up to date in a
+background process (at most once every 2 minutes).";
 
 pub(crate) fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
@@ -143,6 +161,10 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             }
             state.prune();
             state.since();
+            if let Some(ix) = &index {
+                prune_dir(&orient_cache_dir(&ix.root));
+                refresh_in_background(ix);
+            }
             let text = if let Some(ix) = &index {
                 let mut g = session_guide();
                 if ix.borrowed {
@@ -166,7 +188,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             Some(context_reply("PreToolUse", &text))
         }
         "PostToolUse" | "postToolUse" => {
-            let text = after_shell(&input, &root, index.as_ref()?, &state)?;
+            let text = after_shell(&input, &cwd, &cfg_path, &root, &state)?;
             Some(context_reply("PostToolUse", &text))
         }
         _ => None,
@@ -279,12 +301,13 @@ fn before_edit(
     let budget = budget();
 
     if abs.is_file() {
-        if state.seen(&rel) {
+        let key = seen_key(root, &rel);
+        if state.seen(&key) {
             return None;
         }
         // Marked before the view runs: a slow view is not paid again on the
         // next edit of the same file.
-        state.mark(&rel);
+        state.mark(&key);
         return orient_file(index, &rel, &abs, None, budget);
     }
     // A new file: only Python has an `--exists` query today.
@@ -322,13 +345,7 @@ fn orient_file(
         ));
         return Some(out);
     }
-    let cfg = index.cfg.to_string_lossy().into_owned();
-    let view = run_view(
-        &["--config", &cfg, "--orient", rel, "--no-twins", "--json"],
-        None,
-        &index.root,
-        budget,
-    )?;
+    let view = cached_orient(index, rel, budget)?;
     let differs = index.borrowed && std::fs::read(abs).ok() != std::fs::read(&indexed_copy).ok();
     let mut note = lead.map(str::to_owned).unwrap_or_default();
     if differs {
@@ -342,36 +359,254 @@ fn orient_file(
     render_orient(&view, (!note.is_empty()).then_some(note.as_str()))
 }
 
+/// `--orient REL --json` from the stored orientations when one is still
+/// good (see [`DEFAULT_CACHE_GRACE_SECS`]), else from the index, stored for
+/// the next session or worktree that asks.
+fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
+    let dir = orient_cache_dir(&index.root);
+    let file = dir.join(format!("{:016x}.json", key_hash(rel)));
+    let state = index_state(index);
+    let now = now_secs();
+    let grace = std::env::var("MCVIEW_HOOK_CACHE_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_CACHE_GRACE_SECS);
+    if let Some(stored) = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    {
+        let same_file = stored["rel"].as_str() == Some(rel);
+        let same_index = stored["state"].as_str() == Some(state.as_str());
+        let young = stored["at"]
+            .as_u64()
+            .is_some_and(|at| now.saturating_sub(at) < grace);
+        if same_file && (same_index || young) && stored["view"].is_object() {
+            return Some(stored["view"].clone());
+        }
+    }
+    let cfg = index.cfg.to_string_lossy().into_owned();
+    let view = run_view(
+        &["--config", &cfg, "--orient", rel, "--no-twins", "--json"],
+        None,
+        &index.root,
+        budget,
+    )?;
+    // The view may have refreshed the index: the state is read again.
+    let entry = json!({"rel": rel, "state": index_state(index), "at": now, "view": view});
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join(format!(".tmp-{}-{:016x}", std::process::id(), key_hash(rel)));
+    if std::fs::write(&tmp, entry.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &file);
+    }
+    Some(view)
+}
+
+fn orient_cache_dir(index_root: &Path) -> PathBuf {
+    index_root.join(".mcview").join("hooks").join("orient")
+}
+
+fn key_hash(rel: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    rel.hash(&mut h);
+    h.finish()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// What identifies the index's content for a stored orientation: this
+/// binary's version, the config and the pack (size and modification time).
+fn index_state(index: &Index) -> String {
+    let stamp = |p: &Path| -> String {
+        std::fs::metadata(p)
+            .ok()
+            .map(|m| {
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                format!("{}:{t}", m.len())
+            })
+            .unwrap_or_default()
+    };
+    format!(
+        "{}|{}|{}",
+        env!("CARGO_PKG_VERSION"),
+        stamp(&index.cfg),
+        stamp(&index.root.join(".mcview").join("cache").join(PACK_FILE))
+    )
+}
+
+/// Brings the index up to date in a detached process, so the first edit of
+/// the session finds it fresh. Only an index that already exists, at most
+/// once per [`REFRESH_EVERY_SECS`]; nothing waits for it.
+fn refresh_in_background(index: &Index) {
+    let dir = index.root.join(".mcview").join("hooks");
+    let stamp = dir.join("refresh.stamp");
+    let recent = std::fs::read_to_string(&stamp)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|at| now_secs().saturating_sub(at) < REFRESH_EVERY_SECS);
+    if recent {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&stamp, now_secs().to_string());
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = Command::new(exe)
+        .args(["--config", &index.cfg.to_string_lossy(), "--reindex"])
+        .current_dir(&index.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Removes files older than [`STALE_SECS`] from `dir`.
+fn prune_dir(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age.as_secs() > STALE_SECS);
+        if old && e.path().is_file() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// What "already shown" records for a file: its absolute path, since one
+/// session can touch several repositories (its own and the worktrees a
+/// shell command `cd`s into).
+fn seen_key(root: &Path, rel: &str) -> String {
+    root.join(rel).to_string_lossy().into_owned()
+}
+
 /// After a shell command: the edit tools were bypassed (`sed -i`, a
-/// heredoc, a script), so the files it changed are found with git. The most
-/// recently changed file that this session has not seen, and that changed
-/// after the session started, gets its orientation; one per command keeps
-/// the reply short, and the rest come with the next commands.
-fn after_shell(input: &Value, root: &Path, index: &Index, state: &State) -> Option<String> {
+/// heredoc, a script), so the files it changed are found with git, in the
+/// session's repository and in every repository a path of the command
+/// points into (`cd /path/to/worktree && sed ...`: the `cd` never reaches
+/// the hook's `cwd`). The most recently changed file that this session has
+/// not seen, and that changed after the session started, gets its
+/// orientation; one per command keeps the reply short, and the rest come
+/// with the next commands.
+fn after_shell(
+    input: &Value,
+    cwd: &Path,
+    cfg_path: &Path,
+    root: &Path,
+    state: &State,
+) -> Option<String> {
     let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
     if !SHELL_TOOLS.contains(&tool.as_str()) {
         return None;
     }
     let since = state.since();
-    let mut fresh: Vec<(std::time::SystemTime, String)> = changed_files(root)
-        .into_iter()
-        .filter(|rel| !rel.starts_with(".mcview/") && !state.seen(rel))
-        .filter_map(|rel| {
-            let t = std::fs::metadata(root.join(&rel)).ok()?.modified().ok()?;
-            (t >= since).then_some((t, rel))
-        })
-        .collect();
+    let command = input["tool_input"]["command"].as_str().unwrap_or("");
+    let mut repos: Vec<(PathBuf, PathBuf)> = vec![(cfg_path.to_path_buf(), root.to_path_buf())];
+    for dir in command_dirs(command, cwd) {
+        let Some(cfg) = mcview_facts::discover(None, Some(&dir)) else {
+            continue;
+        };
+        let Ok(c) = mcview_facts::Config::load(&cfg) else {
+            continue;
+        };
+        if repos.iter().all(|(_, r)| *r != c.root) && repos.len() < 4 {
+            repos.push((cfg, c.root));
+        }
+    }
+    let mut fresh: Vec<(std::time::SystemTime, usize, String)> = Vec::new();
+    for (i, (_, repo)) in repos.iter().enumerate() {
+        for rel in changed_files(repo) {
+            if rel.starts_with(".mcview/") || state.seen(&seen_key(repo, &rel)) {
+                continue;
+            }
+            let Some(t) = std::fs::metadata(repo.join(&rel))
+                .ok()
+                .and_then(|m| m.modified().ok())
+            else {
+                continue;
+            };
+            if t >= since {
+                fresh.push((t, i, rel));
+            }
+        }
+    }
     fresh.sort();
     // Newest first; a file mcview cannot orient (data, docs) gives way to the
     // next one, up to three tries per command.
-    fresh.into_iter().rev().take(3).find_map(|(_, rel)| {
-        state.mark(&rel);
+    fresh.into_iter().rev().take(3).find_map(|(_, i, rel)| {
+        let (cfg, repo) = &repos[i];
+        state.mark(&seen_key(repo, &rel));
+        let index = Index::locate(cfg, repo)?;
+        let shown = if i == 0 {
+            rel.clone()
+        } else {
+            repo.join(&rel).to_string_lossy().into_owned()
+        };
         let lead = format!(
-            "mcview: {rel} was changed by a shell command, which skips the pre-edit hook; \
+            "mcview: {shown} was changed by a shell command, which skips the pre-edit hook; \
              its orientation, before you change it further:"
         );
-        orient_file(index, &rel, &root.join(&rel), Some(&lead), budget())
+        orient_file(&index, &rel, &repo.join(&rel), Some(&lead), budget())
     })
+}
+
+/// Folders a shell command points into: absolute paths (and `~/...`) that
+/// exist, and the target of a relative `cd`. Duplicates and missing paths
+/// are dropped; at most eight.
+fn command_dirs(command: &str, cwd: &Path) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let tokens: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || ";&|()<>'\"`=".contains(c))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for (i, tok) in tokens.iter().enumerate() {
+        let path = if let Some(rest) = tok.strip_prefix("~/") {
+            match &home {
+                Some(h) => h.join(rest),
+                None => continue,
+            }
+        } else if tok.starts_with('/') {
+            PathBuf::from(tok)
+        } else if i > 0 && tokens[i - 1] == "cd" {
+            cwd.join(tok)
+        } else {
+            continue;
+        };
+        let dir = if path.is_dir() {
+            path
+        } else if path.is_file() {
+            match path.parent() {
+                Some(p) => p.to_path_buf(),
+                None => continue,
+            }
+        } else {
+            continue;
+        };
+        if !out.contains(&dir) {
+            out.push(dir);
+        }
+        if out.len() == 8 {
+            break;
+        }
+    }
+    out
 }
 
 /// Files under `root` that differ from `HEAD` or are new and not ignored,
@@ -526,8 +761,12 @@ pub(crate) fn render_orient(v: &Value, note: Option<&str>) -> Option<String> {
         let list = v[key].as_array()?;
         let n = v[total].as_u64().unwrap_or(list.len() as u64);
         let amb = v[ambiguous].as_u64().unwrap_or(0);
-        if list.is_empty() && amb == 0 {
-            return Some(format!("{label}: none."));
+        if list.is_empty() {
+            return Some(if amb == 0 {
+                format!("{label}: none.")
+            } else {
+                format!("{label}: none; {amb} more linked only by an ambiguous name (weak evidence).")
+            });
         }
         let names: Vec<&str> = list
             .iter()
@@ -839,6 +1078,10 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("Depends on: none."), "{out}");
+        let only_weak = json!({"target": "t.rs", "symbols": 1, "incoming": [], "incoming_total": 0,
+                               "incoming_ambiguous": 5, "outgoing": [], "outgoing_total": 0});
+        let weak = render_orient(&only_weak, None).unwrap();
+        assert!(weak.contains("Used by: none; 5 more linked only"), "{weak}");
         assert!(out.contains("helper (2 files)"), "{out}");
         assert!(out.contains(CAVEAT), "{out}");
     }

@@ -314,24 +314,26 @@ fn workspace_extraction_is_deterministic() {
     files.sort();
     assert!(!files.is_empty(), "workspace .rs files found");
 
-    let run = || -> Vec<(String, FileFacts)> {
-        files
-            .iter()
-            .map(|p| {
-                let rel = p
-                    .strip_prefix(&root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let src = std::fs::read_to_string(p).unwrap();
-                let facts = extract_file(Path::new(&rel), &src)
-                    .unwrap_or_else(|| panic!("{rel}: no facts"));
-                (rel, facts)
-            })
-            .collect()
+    // One file's facts. The first run is sequential and the second one
+    // parallel (rayon's global pool, so RAYON_NUM_THREADS caps it): besides
+    // being faster, the second run also proves that extraction does not
+    // depend on the order or the thread files are read in.
+    let one = |p: &PathBuf| -> (String, FileFacts) {
+        let rel = p
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let src = std::fs::read_to_string(p).unwrap();
+        let facts =
+            extract_file(Path::new(&rel), &src).unwrap_or_else(|| panic!("{rel}: no facts"));
+        (rel, facts)
     };
-    let first = run();
-    let second = run();
+    let first: Vec<(String, FileFacts)> = files.iter().map(one).collect();
+    let second: Vec<(String, FileFacts)> = {
+        use rayon::prelude::*;
+        files.par_iter().map(one).collect()
+    };
     assert_eq!(first, second, "two runs over crates/ must agree");
 
     let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();

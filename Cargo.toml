@@ -4,3 +4,10 @@ members = ["crates/facts", "crates/graph", "crates/views", "crates/extract", "cr
 
 [workspace.package]
 edition = "2021"
+
+# Tests and debug builds parse real code through tree-sitter (C) and other
+# dependencies; unoptimized, they made the suite about 4x slower (cargo test
+# 173 s -> 42 s measured with this). Only dependencies are optimized: mcview's
+# own crates keep the plain dev profile, so their debug info and checks stay.
+[profile.dev.package."*"]
+opt-level = 2

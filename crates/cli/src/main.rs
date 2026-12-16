@@ -138,9 +138,11 @@ struct Args {
     pub(crate) check_symbols: Option<String>,
     pub(crate) json_stdin: bool,
     pub(crate) check_git: bool,
+    // T-RUST-19AO: `--version` imprime la versión del workspace.
+    pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -179,6 +181,7 @@ fn parse_args() -> Args {
             "--config" => a.config = Some(next_value("--config")),
             "--project" => a.project = Some(next_value("--project")),
             "--json" => a.json = true,
+            "-V" | "--version" => a.version = true,
             "--map" => a.map = true,
             "--orient" => a.orient = Some(next_value("--orient")),
             "--no-twins" => a.no_twins = true,
@@ -332,6 +335,12 @@ fn main() {
     // resolves its own config per call.
     if args.mcp {
         std::process::exit(mcp::serve());
+    }
+
+    // T-RUST-19AO: `--version` imprime la versión del workspace y sale 0.
+    if args.version {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
     }
 
     // --init runs before config discovery, like `mcview.py --init`: it exists

@@ -1,6 +1,6 @@
 [package]
 name = "mcview-cli"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "Thin CLI over mcview-index (T-RUST-10B): flags, presentation and mode dispatch only"
 

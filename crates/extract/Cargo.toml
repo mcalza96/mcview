@@ -1,6 +1,6 @@
 [package]
 name = "mcview-extract"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "Per-file fact extraction from source text (tree-sitter), behind the mcview-facts contract, one language at a time"
 

@@ -1,6 +1,6 @@
 [package]
 name = "mcview-views"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "View computations over the exported graph for the Rust port (heatmap/PageRank)"
 

@@ -33,11 +33,11 @@ zonas = [".agent-relay/**", "selfcheck/**", "pyproject.toml", ".github/workflows
 
 [roles.dev]
 harness = "opencode"
-modelo = "opencode-go/muse-spark-1.3-contributor"
+modelo = "opencode-go/muse-ember-1.1-free"
 
 [roles.pm]
 harness = "opencode"
-modelo = "opencode-go/muse-spark-1.3-contributor"
+modelo = "opencode-go/muse-ember-1.1-free"
 
 [mapa]
 comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]

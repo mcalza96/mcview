@@ -47,7 +47,11 @@ jobs:
           (cd $F && "$B" --config mcview.toml --map) > a.txt 2> ae.txt; echo "codigo a=$?"
           rm -rf /tmp/fx && mkdir -p /tmp/fx && cp -r $F /tmp/fx/ && (cd /tmp/fx/rust_fixture && "$B" --config mcview.toml --map) > b.txt 2> be.txt; echo "codigo b=$?"
           echo "== diff stdout"; diff a.txt b.txt | head -30; echo "== diff stderr"; diff ae.txt be.txt | head -30
-          cargo test --workspace --no-fail-fast > salida.txt 2>&1 || true
-          sed -E 's/\x1b\[[0-9;]*m//g' salida.txt | grep -E 'FAILED|panicked at|^---- |error(\[|:)|test result: FAILED|failed, to rerun' -A6 | head -400
+          FA=$(cygpath -w "$PWD/$F"); FB=$(cygpath -w /tmp/fx/rust_fixture)
+          (cd $F && "$B" --config "$FA\\mcview.toml" --map) > c.txt 2> ce.txt; echo "codigo c=$?"
+          (cd /tmp/fx/rust_fixture && "$B" --config "$FB\\mcview.toml" --map) > d.txt 2> de.txt; echo "codigo d=$?"
+          echo "== diff abs stdout"; diff c.txt d.txt | head -30; echo "== diff abs stderr"; diff ce.txt de.txt | head -30
+          echo "== rutas de usuario"; git grep -n -I -E '/(Users|home)/' -- . | grep -viE 'report[^/]*\.md|/report' | head
+          cargo test -q -p xtask 2>&1 | tail -5
       - name: strict gate
         run: cargo run --quiet -p xtask -- .

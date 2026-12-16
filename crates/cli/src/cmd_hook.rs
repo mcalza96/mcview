@@ -58,6 +58,15 @@ const EDIT_TOOLS: &[&str] = &[
     "create_file",
 ];
 
+/// Tool names (lowercase) that run a shell command, across Claude Code,
+/// Grok and opencode: what they change is found afterwards with git.
+const SHELL_TOOLS: &[&str] = &[
+    "bash",
+    "shell",
+    "run_terminal_command",
+    "run_terminal_cmd",
+];
+
 /// Input keys that name the file, across the same harnesses.
 const PATH_KEYS: &[&str] = &[
     "file_path",
@@ -76,7 +85,10 @@ Events: SessionStart (short guide; a compaction or /clear resets what was shown)
 PreToolUse on an edit (orientation of the file, once per session; for a new
 Python file, what already exists with that shape), PreCompact/PostCompact
 (reset; Claude Code also resets on SessionStart after a compaction, so its
-setup does not install PreCompact). In a git worktree without its own index,
+setup does not install PreCompact). PostToolUse on a shell command: the most
+recent file it changed (found with git, changed after the session started and
+not shown yet) gets its orientation, since a shell edit skips the pre-edit
+hook. In a git worktree without its own index,
 the hook reads the main checkout's index and says when your copy differs.
 Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
 (default 3000) prints nothing and lets the agent go on.";
@@ -121,7 +133,6 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
     let cfg_path = mcview_facts::discover(None, Some(&cwd))?;
     let root = mcview_facts::Config::load(&cfg_path).ok()?.root;
     let index = Index::locate(&cfg_path, &root);
-    let indexed = index.is_some();
     let state = State::new(&root, input["session_id"].as_str().unwrap_or("default"));
 
     match event.as_str() {
@@ -131,6 +142,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
                 state.reset();
             }
             state.prune();
+            state.since();
             let text = if let Some(ix) = &index {
                 let mut g = session_guide();
                 if ix.borrowed {
@@ -149,8 +161,13 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             None
         }
         "PreToolUse" | "preToolUse" => {
+            state.since();
             let text = before_edit(&input, &cwd, &root, index.as_ref()?, &state)?;
             Some(context_reply("PreToolUse", &text))
+        }
+        "PostToolUse" | "postToolUse" => {
+            let text = after_shell(&input, &root, index.as_ref()?, &state)?;
+            Some(context_reply("PostToolUse", &text))
         }
         _ => None,
     }
@@ -260,9 +277,6 @@ fn before_edit(
     let rel = relative_to(root, &abs)?;
     let cfg = index.cfg.to_string_lossy().into_owned();
     let budget = budget();
-    // In a worktree that borrows the main checkout's index, the same
-    // relative path names the file there.
-    let indexed_copy = index.root.join(&rel);
 
     if abs.is_file() {
         if state.seen(&rel) {
@@ -271,24 +285,7 @@ fn before_edit(
         // Marked before the view runs: a slow view is not paid again on the
         // next edit of the same file.
         state.mark(&rel);
-        if index.borrowed && !indexed_copy.is_file() {
-            return Some(format!(
-                "mcview: {rel} exists only in this worktree; the index it uses (the main \
-                 checkout's) does not know it yet, so there is no orientation for it."
-            ));
-        }
-        let view = run_view(
-            &["--config", &cfg, "--orient", &rel, "--no-twins", "--json"],
-            None,
-            &index.root,
-            budget,
-        )?;
-        let differs =
-            index.borrowed && std::fs::read(&abs).ok() != std::fs::read(&indexed_copy).ok();
-        let note = differs.then_some(
-            "Note: from the main checkout's index; your worktree copy of this file differs from it.",
-        );
-        return render_orient(&view, note);
+        return orient_file(index, &rel, &abs, None, budget);
     }
     // A new file: only Python has an `--exists` query today.
     if !rel.ends_with(".py") {
@@ -304,6 +301,106 @@ fn before_edit(
         budget,
     )?;
     render_exists(&rel, &view)
+}
+
+/// The orientation of one existing file, with `lead` as its first line.
+/// In a worktree that borrows the main checkout's index, the same relative
+/// path names the file there, and the reply says when the copies differ.
+fn orient_file(
+    index: &Index,
+    rel: &str,
+    abs: &Path,
+    lead: Option<&str>,
+    budget: Duration,
+) -> Option<String> {
+    let indexed_copy = index.root.join(rel);
+    if index.borrowed && !indexed_copy.is_file() {
+        let mut out = lead.map(|l| format!("{l}\n")).unwrap_or_default();
+        out.push_str(&format!(
+            "mcview: {rel} exists only in this worktree; the index it uses (the main \
+             checkout's) does not know it yet, so there is no orientation for it."
+        ));
+        return Some(out);
+    }
+    let cfg = index.cfg.to_string_lossy().into_owned();
+    let view = run_view(
+        &["--config", &cfg, "--orient", rel, "--no-twins", "--json"],
+        None,
+        &index.root,
+        budget,
+    )?;
+    let differs = index.borrowed && std::fs::read(abs).ok() != std::fs::read(&indexed_copy).ok();
+    let mut note = lead.map(str::to_owned).unwrap_or_default();
+    if differs {
+        if !note.is_empty() {
+            note.push('\n');
+        }
+        note.push_str(
+            "Note: from the main checkout's index; your worktree copy of this file differs from it.",
+        );
+    }
+    render_orient(&view, (!note.is_empty()).then_some(note.as_str()))
+}
+
+/// After a shell command: the edit tools were bypassed (`sed -i`, a
+/// heredoc, a script), so the files it changed are found with git. The most
+/// recently changed file that this session has not seen, and that changed
+/// after the session started, gets its orientation; one per command keeps
+/// the reply short, and the rest come with the next commands.
+fn after_shell(input: &Value, root: &Path, index: &Index, state: &State) -> Option<String> {
+    let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
+    if !SHELL_TOOLS.contains(&tool.as_str()) {
+        return None;
+    }
+    let since = state.since();
+    let mut fresh: Vec<(std::time::SystemTime, String)> = changed_files(root)
+        .into_iter()
+        .filter(|rel| !rel.starts_with(".mcview/") && !state.seen(rel))
+        .filter_map(|rel| {
+            let t = std::fs::metadata(root.join(&rel)).ok()?.modified().ok()?;
+            (t >= since).then_some((t, rel))
+        })
+        .collect();
+    fresh.sort();
+    // Newest first; a file mcview cannot orient (data, docs) gives way to the
+    // next one, up to three tries per command.
+    fresh.into_iter().rev().take(3).find_map(|(_, rel)| {
+        state.mark(&rel);
+        let lead = format!(
+            "mcview: {rel} was changed by a shell command, which skips the pre-edit hook; \
+             its orientation, before you change it further:"
+        );
+        orient_file(index, &rel, &root.join(&rel), Some(&lead), budget())
+    })
+}
+
+/// Files under `root` that differ from `HEAD` or are new and not ignored,
+/// relative to `root`. Empty outside git.
+fn changed_files(root: &Path) -> Vec<String> {
+    let run = |args: &[&str]| -> Vec<String> {
+        Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                o.stdout
+                    .split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut files = run(&["diff", "--name-only", "-z", "--relative", "HEAD"]);
+    files.extend(run(&["ls-files", "--others", "--exclude-standard", "-z"]));
+    files.sort();
+    files.dedup();
+    files.retain(|f| root.join(f).is_file());
+    files
 }
 
 fn budget() -> Duration {
@@ -577,6 +674,7 @@ fn fit(required: Vec<String>, optional: Vec<String>, tail: &str) -> String {
 struct State {
     dir: PathBuf,
     file: PathBuf,
+    since_file: PathBuf,
 }
 
 impl State {
@@ -594,7 +692,12 @@ impl State {
             .collect();
         let dir = root.join(".mcview").join("hooks");
         let file = dir.join(format!("{clean}.seen"));
-        State { dir, file }
+        let since_file = dir.join(format!("{clean}.since"));
+        State {
+            dir,
+            file,
+            since_file,
+        }
     }
 
     fn seen(&self, rel: &str) -> bool {
@@ -614,6 +717,25 @@ impl State {
         }
     }
 
+    /// When this session first reached the hook (whole seconds, so a file
+    /// written in that same second counts as after it). Written once; a
+    /// compaction keeps it.
+    fn since(&self) -> std::time::SystemTime {
+        let secs = std::fs::read_to_string(&self.since_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or_else(|| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = std::fs::create_dir_all(&self.dir);
+                let _ = std::fs::write(&self.since_file, now.to_string());
+                now
+            });
+        std::time::UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
     fn reset(&self) {
         let _ = std::fs::remove_file(&self.file);
     }
@@ -630,7 +752,7 @@ impl State {
                 .ok()
                 .and_then(|t| now.duration_since(t).ok())
                 .is_some_and(|age| age.as_secs() > STALE_SECS);
-            if old && e.path().extension().is_some_and(|x| x == "seen") {
+            if old && e.path().extension().is_some_and(|x| x == "seen" || x == "since") {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -647,6 +769,7 @@ fn setup(target: Option<&str>) -> i32 {
             let cfg = json!({"hooks": {
                 "SessionStart": [{"hooks": entry(10)}],
                 "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": entry(10)}],
+                "PostToolUse": [{"matcher": "Bash", "hooks": entry(10)}],
             }});
             println!(
                 "# Merge this into ~/.claude/settings.json (every project) or\n\
@@ -660,6 +783,7 @@ fn setup(target: Option<&str>) -> i32 {
             let cfg = json!({"hooks": {
                 "PostCompact": [{"hooks": entry(10)}],
                 "PreToolUse": [{"matcher": "Edit|Write", "hooks": entry(10)}],
+                "PostToolUse": [{"matcher": "Bash", "hooks": entry(10)}],
             }});
             println!(
                 "# Save as ~/.grok/hooks/mcview.json. Skip it if the Claude Code hooks are\n\

@@ -1,11 +1,15 @@
 // mcview for opencode: before the first edit of each file in a session, the
 // edit's result carries mcview's orientation of that file (who uses it, what
-// it depends on, same-name copies). It asks `mcview hook`, the same entry the
-// Claude Code and Grok hooks use. Fail-open: any error, a missing index or a
-// slow view adds nothing and never blocks the tool.
+// it depends on, same-name copies); after a shell command, its result carries
+// the orientation of a file the command changed. It asks `mcview hook`, the
+// same entry the Claude Code and Grok hooks use. Fail-open: any error, a
+// missing index or a slow view adds nothing and never blocks the tool.
 import { spawnSync } from "node:child_process";
 
 const EDIT = new Set(["edit", "write", "multiedit"]);
+// A shell command can change files without the edit tools: after it runs,
+// `mcview hook` finds what changed with git.
+const SHELL = new Set(["bash", "shell"]);
 // The service that runs plugins may not see your shell's PATH: MCVIEW_BIN
 // names the binary when `mcview` alone does not find it.
 const BIN = process.env.MCVIEW_BIN || "mcview";
@@ -66,9 +70,18 @@ export default {
     });
     await ctx.tool.hook("execute.after", async (event) => {
       try {
-        const note = notes.get(event.id);
-        if (!note) return;
+        let note = notes.get(event.id);
         notes.delete(event.id);
+        if (!note && SHELL.has(String(event.tool || "").toLowerCase())) {
+          note = ask({
+            hook_event_name: "PostToolUse",
+            tool_name: "Bash",
+            session_id: event.sessionID || "opencode",
+            cwd: cwd(),
+            tool_input: {},
+          });
+        }
+        if (!note) return;
         if (event.result !== undefined) event.result = append(event.result, note);
       } catch {}
     });

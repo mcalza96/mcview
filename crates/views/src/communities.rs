@@ -249,38 +249,62 @@ fn groups_from_columns(m: &CsrMatrix, nodes: &[String]) -> Vec<Vec<String>> {
 
 /// `communities.py:cluster` with explicit options.
 pub fn cluster_with(graph: &Graph, cfg: &ProjectConfig, opts: &ClusterOptions) -> Vec<Vec<String>> {
-    let nodes = nodes_of_with(
-        graph,
-        cfg,
-        opts.solo_producto,
-        opts.solo_nucleo,
-        opts.quitar_hubs,
-    );
-    let n = nodes.len();
-    if n == 0 {
-        return Vec::new();
+    match MclStart::new(graph, cfg, opts) {
+        Some(start) => start.run(opts),
+        None => Vec::new(),
     }
-    let idx = idx_of(&nodes);
-    let mut triplets = Vec::new();
-    for w in &graph.weights {
-        let (Some(&i), Some(&j)) = (idx.get(&w.origin), idx.get(&w.target)) else {
-            continue;
-        };
-        triplets.push((i, j, w.weight));
-        triplets.push((j, i, w.weight));
+}
+
+/// The part of `cluster_with` that does not depend on the inflation: the
+/// node list (hub removal included) and the normalized start matrix.
+/// `sweep_k` builds it once and runs each inflation from it; a run from
+/// here does the same operations in the same order as before, so the
+/// partition is unchanged.
+struct MclStart {
+    nodes: Vec<String>,
+    m0: CsrMatrix,
+}
+
+impl MclStart {
+    fn new(graph: &Graph, cfg: &ProjectConfig, opts: &ClusterOptions) -> Option<MclStart> {
+        let nodes = nodes_of_with(
+            graph,
+            cfg,
+            opts.solo_producto,
+            opts.solo_nucleo,
+            opts.quitar_hubs,
+        );
+        let n = nodes.len();
+        if n == 0 {
+            return None;
+        }
+        let idx = idx_of(&nodes);
+        let mut triplets = Vec::new();
+        for w in &graph.weights {
+            let (Some(&i), Some(&j)) = (idx.get(&w.origin), idx.get(&w.target)) else {
+                continue;
+            };
+            triplets.push((i, j, w.weight));
+            triplets.push((j, i, w.weight));
+        }
+        let mut m0 = CsrMatrix::from_triplets_f32(n, n, &triplets).setdiag_row_max();
+        m0.normalize_columns();
+        Some(MclStart { nodes, m0 })
     }
-    let mut m = CsrMatrix::from_triplets_f32(n, n, &triplets).setdiag_row_max();
-    m.normalize_columns();
-    for _ in 0..opts.iteraciones {
-        m = m.matmat(&m);
-        m.inflate(opts.inflation);
-        m = match opts.poda_mcl {
-            Some(p) => prune_columns(&m, p.umbral, p.top_k),
-            None => prune_columns(&m, opts.poda, 40),
-        };
-        m.normalize_columns();
+
+    fn run(&self, opts: &ClusterOptions) -> Vec<Vec<String>> {
+        let mut m = self.m0.clone();
+        for _ in 0..opts.iteraciones {
+            m = m.matmat(&m);
+            m.inflate(opts.inflation);
+            m = match opts.poda_mcl {
+                Some(p) => prune_columns(&m, p.umbral, p.top_k),
+                None => prune_columns(&m, opts.poda, 40),
+            };
+            m.normalize_columns();
+        }
+        groups_from_columns(&m, &self.nodes)
     }
-    groups_from_columns(&m, &nodes)
 }
 
 /// `communities.py:cluster` with Python defaults at `inflation`.
@@ -565,8 +589,17 @@ pub fn sweep_k_with(graph: &Graph, cfg: &ProjectConfig, inflaciones: &[f64]) -> 
     let idx = idx_of(&nodes);
     let a = adjacency(graph, &nodes);
     let mut rows: Vec<SweepRow> = Vec::new();
+    // `cluster(graph, cfg, infl)` per inflation, with the shared start
+    // (nodes, normalized matrix) built once.
+    let base = ClusterOptions::default();
+    let start = MclStart::new(graph, cfg, &base);
     for &infl in inflaciones {
-        let grupos = cluster(graph, cfg, infl);
+        let mut opts = base.clone();
+        opts.inflation = infl;
+        let grupos = match &start {
+            Some(st) => st.run(&opts),
+            None => Vec::new(),
+        };
         rows.push(SweepRow {
             inflation: infl,
             k: grupos.iter().filter(|g| g.len() >= 5).count(),

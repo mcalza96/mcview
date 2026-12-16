@@ -1,7 +1,7 @@
 [
   {
     "name": "mcview_orient",
-    "description": "PRIMARY TOOL — call FIRST when you need to understand an area before touching it. Given a module, a path or a symbol it returns mass, cohesion, grades of liveness, who uses it, what it depends on, how you get in, what the paths cross first (the guards), where it reaches, and one concrete path you can verify by reading three functions. Answers 'how is X built', 'what do I touch if I change X', 'does this already exist'.",
+    "description": "Who uses this file, module or symbol, what does it depend on, what breaks if I change it? Call it before your first edit of code you did not write. PRIMARY TOOL — call FIRST when you need to understand an area before touching it. Given a module, a path or a symbol it returns mass, cohesion, grades of liveness, who uses it, what it depends on, how you get in, what the paths cross first (the guards), where it reaches, and one concrete path you can verify by reading three functions. Answers 'how is X built', 'what do I touch if I change X', 'does this already exist'.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -35,7 +35,7 @@
   },
   {
     "name": "mcview_process",
-    "description": "What happens and IN WHAT ORDER from an entry point — the narrative of a turn, step by step. Use it for process questions ('what happens when a user sends a message', 'how is the answer assembled') rather than place questions. A graph has no before and after; this reads the call order the AST keeps.",
+    "description": "Everything an entry point reaches (all: true), or what happens step by step from it. What happens and IN WHAT ORDER from an entry point — the narrative of a turn, step by step. Use it for process questions ('what happens when a user sends a message', 'how is the answer assembled') rather than place questions. A graph has no before and after; this reads the call order the AST keeps.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -78,7 +78,7 @@
   },
   {
     "name": "mcview_route",
-    "description": "Everything a message can traverse between two points of the WORKSPACE, across repositories. Returns the DAG that contains every path (not a sample), the exact chokepoints (proven by removal), and where it crosses from one repo to another.",
+    "description": "How does a request get from A to B, across repositories? Everything a message can traverse between two points of the WORKSPACE, across repositories. Returns the DAG that contains every path (not a sample), the exact chokepoints (proven by removal), and where it crosses from one repo to another.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -96,7 +96,7 @@
   },
   {
     "name": "mcview_exists",
-    "description": "Does this already exist? Checks a snippet or a file against the index by NAME and by SHAPE. Call it BEFORE writing a new function or module — this is the anti-duplication question, and it is the cheapest one here (milliseconds).",
+    "description": "Does something like this already exist? Does this already exist? Checks a snippet or a file against the index by NAME and by SHAPE. Call it BEFORE writing a new function or module — this is the anti-duplication question, and it is the cheapest one here (milliseconds).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -142,7 +142,7 @@
   },
   {
     "name": "mcview_map",
-    "description": "Where the system goes: usage mass per file, computed as a random walk seeded at the declared entry points. Answers 'what is central here'. Read the caveat — this is centrality, not importance, and it is measured NOT to predict execution.",
+    "description": "What is central in this project? Where the system goes: usage mass per file, computed as a random walk seeded at the declared entry points. Answers 'what is central here'. Read the caveat — this is centrality, not importance, and it is measured NOT to predict execution.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -165,7 +165,7 @@
   },
   {
     "name": "mcview_status",
-    "description": "Symbols at one grade of liveness. 'Alive' is not a boolean: ALIVE_PRODUCT_WEAK (alive only through an ambiguous name) and ALIVE_NOT_PRODUCT (reachable, but never from a product root — a test, a script, or a directory declared in `dirs` and left out of `product_dirs`) are where entropy lives. DEAD_CANDIDATE is a hypothesis, never a deletion order.",
+    "description": "Is this code dead, or alive only through a test or an ambiguous name? Symbols at one grade of liveness. 'Alive' is not a boolean: ALIVE_PRODUCT_WEAK (alive only through an ambiguous name) and ALIVE_NOT_PRODUCT (reachable, but never from a product root — a test, a script, or a directory declared in `dirs` and left out of `product_dirs`) are where entropy lives. DEAD_CANDIDATE is a hypothesis, never a deletion order.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -270,7 +270,7 @@
   },
   {
     "name": "mcview_diff",
-    "description": "What a change did to the repository, against a git ref. Returns typed signals — never a single score, because a composite number is unfalsifiable and the moment it becomes a gate the number gets optimized instead of the code.",
+    "description": "What did my change do to the structure? What a change did to the repository, against a git ref. Returns typed signals — never a single score, because a composite number is unfalsifiable and the moment it becomes a gate the number gets optimized instead of the code.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -317,7 +317,7 @@
   },
   {
     "name": "mcview_duplicates",
-    "description": "ALL structural duplicates of the project — every identical (Type-1/2) group and every near (Type-3) pair, uncapped (unlike the orient twins preview, capped at 4+4 places). With target, only the groups/pairs that touch that module, path or symbol. Answers 'list every duplication', not 'does this already exist' (that's mcview_orient with twins=true).",
+    "description": "Where is every copy of this logic? ALL structural duplicates of the project — every identical (Type-1/2) group and every near (Type-3) pair, uncapped (unlike the orient twins preview, capped at 4+4 places). With target, only the groups/pairs that touch that module, path or symbol. Answers 'list every duplication', not 'does this already exist' (that's mcview_orient with twins=true).",
     "inputSchema": {
       "type": "object",
       "properties": {

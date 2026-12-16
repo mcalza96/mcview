@@ -108,6 +108,13 @@ fn initialize_and_tools_list_match_the_python_contract() {
         .as_str()
         .expect("instructions");
     assert!(instructions.starts_with("# mcview — structural understanding"));
+    // Clients cut long server instructions (measured: ~4.9k characters reached
+    // the agent, and `ask_the_user` was past the cut). Keep the whole text, and
+    // with it the stop rule and the caveats, well inside that.
+    assert!(instructions.chars().count() < 3500, "{}", instructions.chars().count());
+    for must in ["ask_the_user", "caveat", "mcview_exists", "mcview_orient", "DEAD_CANDIDATE"] {
+        assert!(instructions.contains(must), "instructions lost {must}");
+    }
 
     let list = srv.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
     let tools = list["result"]["tools"].as_array().expect("tools array");

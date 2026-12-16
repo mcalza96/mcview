@@ -166,7 +166,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             // Read before the reset below: after a compaction the files are
             // named back, then forgotten so their next edit orients them again.
             let reminder = if source == "compact" {
-                compact_reminder(&state.recent(RECENT_MAX))
+                compact_reminder(&shown_names(&root, &state.recent(RECENT_MAX)))
             } else {
                 None
             };
@@ -291,6 +291,21 @@ fn session_guide() -> String {
          `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
          {CAVEAT}"
     )
+}
+
+/// The names to show for what a session saw: relative to `root` when the file
+/// is under it, the full path when it belongs to another repository (a
+/// worktree a shell command `cd`'d into). Seen keys are absolute paths; older
+/// relative ones pass through as they are.
+fn shown_names(root: &Path, seen: &[String]) -> Vec<String> {
+    seen.iter()
+        .map(|k| {
+            Path::new(k)
+                .strip_prefix(root)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| k.clone())
+        })
+        .collect()
 }
 
 /// One line naming the files a session was already shown, or `None` when it
@@ -1215,6 +1230,20 @@ mod tests {
         let root = scratch("plain");
         assert_eq!(session_start(&root, "compact"), session_guide());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shown_names_are_relative_inside_the_root_and_full_outside() {
+        let root = Path::new("/r/main");
+        let seen = vec![
+            "/r/main/crates/a.rs".to_owned(),
+            "/r/wt/crates/b.rs".to_owned(),
+            "crates/old.rs".to_owned(),
+        ];
+        assert_eq!(
+            shown_names(root, &seen),
+            vec!["crates/a.rs", "/r/wt/crates/b.rs", "crates/old.rs"]
+        );
     }
 
     #[test]

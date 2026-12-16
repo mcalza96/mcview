@@ -263,31 +263,48 @@ impl CsrMatrix {
     /// bit-identical for any pool size.
     pub fn matmat(&self, other: &CsrMatrix) -> CsrMatrix {
         assert_eq!(self.ncols, other.nrows, "matmat shape mismatch");
+        // One dense accumulator per worker, reused across its rows and
+        // reset only where touched (allocating two `ncols`-wide vectors per
+        // row was ~21% of `--k`, most of it returning pages to the OS). A
+        // reset slot holds `0.0` exactly as a fresh one did, so every sum
+        // still starts from the same value: results are unchanged.
         let rows: Vec<Vec<(usize, f64)>> = (0..self.nrows)
             .into_par_iter()
-            .map(|i| {
-                let mut acc = vec![0.0f64; other.ncols];
-                let mut seen = vec![false; other.ncols];
-                let mut touched: Vec<usize> = Vec::new();
-                let (ks, kvals) = self.row(i);
-                for (pos, &k) in ks.iter().enumerate() {
-                    let a = kvals[pos];
-                    let (js, jvals) = other.row(k);
-                    for (jpos, &j) in js.iter().enumerate() {
-                        if !seen[j] {
-                            seen[j] = true;
-                            touched.push(j);
+            .map_init(
+                || {
+                    (
+                        vec![0.0f64; other.ncols],
+                        vec![false; other.ncols],
+                        Vec::<usize>::new(),
+                    )
+                },
+                |(acc, seen, touched), i| {
+                    let (ks, kvals) = self.row(i);
+                    for (pos, &k) in ks.iter().enumerate() {
+                        let a = kvals[pos];
+                        let (js, jvals) = other.row(k);
+                        for (jpos, &j) in js.iter().enumerate() {
+                            if !seen[j] {
+                                seen[j] = true;
+                                touched.push(j);
+                            }
+                            acc[j] += a * jvals[jpos];
                         }
-                        acc[j] += a * jvals[jpos];
                     }
-                }
-                touched.sort_unstable();
-                touched
-                    .into_iter()
-                    .filter(|&j| acc[j] != 0.0)
-                    .map(|j| (j, acc[j]))
-                    .collect()
-            })
+                    touched.sort_unstable();
+                    let row: Vec<(usize, f64)> = touched
+                        .iter()
+                        .filter(|&&j| acc[j] != 0.0)
+                        .map(|&j| (j, acc[j]))
+                        .collect();
+                    for &j in touched.iter() {
+                        acc[j] = 0.0;
+                        seen[j] = false;
+                    }
+                    touched.clear();
+                    row
+                },
+            )
             .collect();
         CsrMatrix::from_rows(rows, other.ncols)
     }

@@ -16,7 +16,7 @@
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::{Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Version of the blob's meaning. A different one is a miss (the key
 /// carries the index version too, so old blobs are never even looked up).
@@ -25,13 +25,14 @@ pub(crate) const VERSION: u32 = 2;
 /// Interned strings: sorted and unique, so the table is deterministic.
 struct Strings {
     list: Vec<String>,
-    pos: BTreeMap<String, u32>,
+    pos: HashMap<String, u32>,
 }
 
 impl Strings {
-    fn build<'a>(all: impl IntoIterator<Item = &'a str>) -> Self {
-        let set: BTreeSet<&str> = all.into_iter().collect();
-        let list: Vec<String> = set.into_iter().map(str::to_owned).collect();
+    /// The table from the set of every string the graph references.
+    fn from_set(seen: HashSet<&str>) -> Self {
+        let mut list: Vec<String> = seen.into_iter().map(str::to_owned).collect();
+        list.sort_unstable();
         let pos = list
             .iter()
             .enumerate()
@@ -66,7 +67,11 @@ struct Packed {
     se: Vec<(u32, Vec<u32>)>,
     wo: Vec<u32>,
     wt: Vec<u32>,
-    ww: Vec<f64>,
+    /// Unique weight bit patterns, and one index per weight: the values
+    /// repeat massively (a handful of quotas covers most edges), so the
+    /// table costs nothing and the per-weight index is a few bytes.
+    wv: Vec<u64>,
+    wi: Vec<u32>,
     co: Vec<(u32, Vec<(u32, u32)>)>,
     br: Vec<(u32, u32)>,
     mr: Vec<(u32, Vec<u32>)>,
@@ -93,9 +98,11 @@ pub(crate) fn encode(
     rank: &BTreeMap<String, f64>,
     duplicates: &Option<DuplicatesReport>,
 ) -> String {
-    let mut all: Vec<&str> = Vec::new();
+    // One pass over every string the graph references, straight into a
+    // set: dedup first (hash), sort only the ~tens of thousands unique.
+    let mut seen: HashSet<&str> = HashSet::new();
     for s in &views.symbols {
-        all.extend([s.id.as_str(), s.name.as_str(), s.kind.as_str(), s.file.as_str()]);
+        seen.extend([s.id.as_str(), s.name.as_str(), s.kind.as_str(), s.file.as_str()]);
     }
     for (k, vs) in views
         .edges
@@ -106,26 +113,41 @@ pub(crate) fn encode(
         .chain(views.roots_by_reason.iter())
         .chain(views.levels.iter())
     {
-        all.push(k);
-        all.extend(vs.iter().map(String::as_str));
+        seen.insert(k);
+        seen.extend(vs.iter().map(String::as_str));
     }
     for w in &views.weights {
-        all.extend([w.origin.as_str(), w.target.as_str()]);
+        seen.extend([w.origin.as_str(), w.target.as_str()]);
     }
     for (k, vs) in &views.call_order {
-        all.push(k);
-        all.extend(vs.iter().map(|(_, s)| s.as_str()));
+        seen.insert(k);
+        seen.extend(vs.iter().map(|(_, s)| s.as_str()));
     }
     for (k, v) in &views.branches {
-        all.extend([k.as_str(), v.as_str()]);
+        seen.extend([k.as_str(), v.as_str()]);
     }
-    all.extend(views.roots.iter().map(String::as_str));
-    all.extend(views.product_roots.iter().map(String::as_str));
-    all.extend(views.reasons.keys().map(String::as_str));
-    all.extend(views.pagerank.iter().map(|p| p.id.as_str()));
-    all.extend(rank.keys().map(String::as_str));
+    seen.extend(views.roots.iter().map(String::as_str));
+    seen.extend(views.product_roots.iter().map(String::as_str));
+    seen.extend(views.reasons.keys().map(String::as_str));
+    seen.extend(views.pagerank.iter().map(|p| p.id.as_str()));
+    seen.extend(rank.keys().map(String::as_str));
 
-    let t = Strings::build(all);
+    let t = Strings::from_set(seen);
+    // Weight values as an interning table of exact bit patterns: f64
+    // keys are not `Ord` and `-0.0`/NaN must survive too.
+    let mut wbits: Vec<u64> = views
+        .weights
+        .iter()
+        .map(|w| w.weight.to_bits())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    wbits.sort_unstable();
+    let wpos: HashMap<u64, u32> = wbits
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (*b, i as u32))
+        .collect();
     let packed = Packed {
         v: VERSION,
         s: t.list.clone(),
@@ -145,7 +167,12 @@ pub(crate) fn encode(
         se: pack_map(&views.strong_edges, &t),
         wo: views.weights.iter().map(|w| t.ix(&w.origin)).collect(),
         wt: views.weights.iter().map(|w| t.ix(&w.target)).collect(),
-        ww: views.weights.iter().map(|w| w.weight).collect(),
+        wv: wbits.iter().copied().collect(),
+        wi: views
+            .weights
+            .iter()
+            .map(|w| wpos[&w.weight.to_bits()])
+            .collect(),
         co: views
             .call_order
             .iter()
@@ -216,19 +243,19 @@ pub(crate) fn decode(
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    if p.wo.len() != p.wt.len() || p.wo.len() != p.ww.len() {
+    if p.wo.len() != p.wt.len() || p.wo.len() != p.wi.len() {
         return None;
     }
     let weights = p
         .wo
         .iter()
         .zip(&p.wt)
-        .zip(&p.ww)
-        .map(|((&o, &t), &w)| {
+        .zip(&p.wi)
+        .map(|((&o, &t), &i)| {
             Some(Weight {
                 origin: own(o)?,
                 target: own(t)?,
-                weight: w,
+                weight: f64::from_bits(*p.wv.get(i as usize)?),
             })
         })
         .collect::<Option<Vec<_>>>()?;

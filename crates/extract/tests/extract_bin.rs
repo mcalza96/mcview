@@ -15,7 +15,7 @@ fn bin() -> PathBuf {
     let mut dir: Option<&Path> = exe.parent();
     for _ in 0..8 {
         let Some(d) = dir else { break };
-        let cand = d.join("mcview-extract");
+        let cand = d.join(format!("mcview-extract{}", std::env::consts::EXE_SUFFIX));
         if cand.is_file() {
             return cand;
         }

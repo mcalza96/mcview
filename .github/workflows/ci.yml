@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,11 +26,23 @@ jobs:
       # walkthrough_parity measures the PNG branch with the real converter,
       # so the runner needs rsvg-convert like a developer machine has it.
       - name: install rsvg-convert
+        shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update -q && sudo apt-get install -y -q librsvg2-bin
-          else
+          elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install librsvg
+          else
+            # Windows: MSYS2 viene en el runner; solo su ucrt64/bin va al PATH.
+            /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
+            echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
           fi
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
+      # Los binarios que recibe el usuario, ejecutados en cada sistema
+      # (en Windows, los .exe): versión, MCP, extractor y --map.
+      - name: smoke test of the binaries
+        shell: bash
+        run: |
+          cargo build --quiet -p mcview-cli -p mcview-extract
+          sh scripts/humo.sh target/debug

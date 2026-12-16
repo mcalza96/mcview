@@ -373,7 +373,11 @@ fn scan_dir(
             continue;
         };
         let text = String::from_utf8_lossy(&bytes).into_owned();
+        // Rutas con `/` en todo sistema (como el resto de mcview): en
+        // Windows el `loc` relativo (`src/lib.rs:2`) se compara con esta
+        // ruta, y con `\` la línea de la definición no se reconocía.
         let display = path.to_string_lossy().into_owned();
+        let display = if cfg!(windows) { display.replace('\\', "/") } else { display };
         for (idx, line) in text.split('\n').enumerate() {
             let matches = find_matches(line, names, wanted);
             if matches.is_empty() {

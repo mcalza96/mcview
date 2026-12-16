@@ -27,6 +27,31 @@ Installing from `crates/cli` gives the same `mcview` binary;
 `scripts/install.sh` additionally installs `mcview-extract` and verifies the
 MCP tool list against the versioned `crates/cli/src/mcp_tools.json`.
 
+## Windows (x86_64)
+
+From the first release after 0.2.0, the Windows target ships as a `.zip`
+(`x86_64-pc-windows-msvc`) with its `sha256`. In PowerShell:
+
+```powershell
+$Version = "X.Y.Z"   # a release that lists the Windows .zip
+$Triple  = "x86_64-pc-windows-msvc"
+$Base    = "https://github.com/mcalza96/mcview/releases/download/v$Version"
+Invoke-WebRequest "$Base/mcview-$Version-$Triple.zip" -OutFile "mcview-$Version-$Triple.zip"
+Invoke-WebRequest "$Base/mcview-$Version-$Triple.zip.sha256" -OutFile "mcview-$Version-$Triple.zip.sha256"
+# the two hashes must match
+(Get-FileHash "mcview-$Version-$Triple.zip" -Algorithm SHA256).Hash.ToLower()
+(Get-Content "mcview-$Version-$Triple.zip.sha256").Split(" ")[0]
+Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
+.\mcview-$Version-$Triple\mcview.exe --version   # prints $Version
+```
+
+Put `mcview.exe` in a folder on your user `PATH`; it is self-contained (the
+extractor is compiled in). `mcview-extract.exe` is the standalone extractor,
+only needed if you call it yourself.
+`scripts/install.sh` is POSIX shell and does not run on Windows; register
+the MCP server with the full path to `mcview.exe`
+(`"command": "C:\\Users\\you\\bin\\mcview.exe", "args": ["--mcp"]`).
+
 ## The config: `mcview --init`
 
 ```bash

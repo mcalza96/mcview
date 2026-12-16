@@ -32,8 +32,15 @@ command -v cargo >/dev/null 2>&1 || {
   exit 1
 }
 
-CLI_VERSION=$(grep -m1 '^version' "$ROOT/crates/cli/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')
-EXTRACT_VERSION=$(grep -m1 '^version' "$ROOT/crates/extract/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')
+# La versión del crate, o la del workspace si el crate la hereda
+# (`version.workspace = true`, desde la 0.2.0).
+version_de() {
+  v=$(grep -m1 '^version *=' "$1" | sed 's/.*"\(.*\)".*/\1/')
+  [ -n "$v" ] || v=$(grep -m1 '^version *=' "$ROOT/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')
+  echo "$v"
+}
+CLI_VERSION=$(version_de "$ROOT/crates/cli/Cargo.toml")
+EXTRACT_VERSION=$(version_de "$ROOT/crates/extract/Cargo.toml")
 GIT_SHA=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "sin-git")
 
 echo "mcview-rust: compilando release (mcview $CLI_VERSION, mcview-extract $EXTRACT_VERSION, sha $GIT_SHA)..."

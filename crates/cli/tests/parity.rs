@@ -78,7 +78,13 @@ fn run_stdin(dir: &std::path::Path, args: &[&str], input: &str) -> (i32, String,
 fn missing_config_reports_literal_and_code_1() {
     let dir = fixture("nocfg");
     let (code, _out, err) = run(&dir, &[]);
-    let cwd = fs::canonicalize(&dir).unwrap().to_string_lossy().into_owned();
+    // En Windows el proceso ve la carpeta tal como la creó la prueba
+    // (`canonicalize` agrega `\\?\`); en Mac `/var` es un enlace.
+    let cwd = if cfg!(windows) {
+        dir.to_string_lossy().into_owned()
+    } else {
+        fs::canonicalize(&dir).unwrap().to_string_lossy().into_owned()
+    };
     assert_eq!(code, 1, "config ausente sale con código 1");
     assert_eq!(
         err,

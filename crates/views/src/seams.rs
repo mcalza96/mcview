@@ -710,6 +710,17 @@ pub const DEFAULT_TOPE_BYTES: u64 = 2_000_000;
 /// Directories starting with `.` or named in `ignored_dirs` are pruned;
 /// files over `tope_bytes`, unreadable or not valid UTF-8 are skipped —
 /// binaries are skipped by decoding failure, not by an extension list.
+/// La ruta con `/` en todo sistema: las menciones se comparan con
+/// patrones escritos con `/` (`inert`, prefijos del repo).
+fn ruta_con_barras(path: &std::path::Path) -> String {
+    let s = path.display().to_string();
+    if cfg!(windows) {
+        s.replace('\\', "/")
+    } else {
+        s
+    }
+}
+
 pub fn scan_mentions(
     literals: &[String],
     dirs: &[String],
@@ -757,7 +768,7 @@ pub fn scan_mentions(
                     if txt.contains(lit.as_str()) {
                         out.entry(lit.clone())
                             .or_default()
-                            .insert(path.display().to_string());
+                            .insert(ruta_con_barras(&path));
                     }
                 }
             }

@@ -1,13 +1,19 @@
-# T-RUST-19AO: build `mcview` + `mcview-extract` in release for the three
-# supported targets and publish them on a GitHub Release when a `v*` tag is
-# pushed. Creating the tag and publishing is the owner's call, after merge —
-# this workflow only runs once the tag exists. Uses only GITHUB_TOKEN, with
-# `contents: write` solely on the release job.
+# T-RUST-19AO: build `mcview` + `mcview-extract` in release for the
+# supported targets (Linux x86_64, macOS arm64 and x86_64, Windows x86_64)
+# and publish them on a GitHub Release when a `v*` tag is pushed. Creating
+# the tag and publishing is the owner's call, after merge: only a tag
+# publishes. Uses only GITHUB_TOKEN, with `contents: write` solely on the
+# release job.
+#
+# Run by hand (workflow_dispatch) it is a dry run: it builds, smoke-tests and
+# packs every target and leaves the archives as workflow artifacts, but the
+# publish job only runs for a `v*` tag.
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,10 +28,17 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            smoke: true
           - os: macos-latest
             target: aarch64-apple-darwin
+            smoke: true
           - os: macos-latest
             target: x86_64-apple-darwin
+            # Cross-built on an arm64 runner: not executed here.
+            smoke: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            smoke: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -36,16 +49,32 @@ jobs:
           key: ${{ matrix.target }}
       - name: build release binaries
         run: cargo build --release --target ${{ matrix.target }} -p mcview-cli -p mcview-extract
+      - name: smoke test of the release binaries
+        if: matrix.smoke
+        shell: bash
+        run: sh scripts/humo.sh "target/${{ matrix.target }}/release"
       - name: pack with checksums
+        shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION=$(grep -m1 '^version *=' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${VERSION}" >&2
+            exit 1
+          fi
           DIST="mcview-${VERSION}-${{ matrix.target }}"
           mkdir -p "dist/${DIST}"
-          cp "target/${{ matrix.target }}/release/mcview" "dist/${DIST}/"
-          cp "target/${{ matrix.target }}/release/mcview-extract" "dist/${DIST}/"
-          tar -czf "dist/${DIST}.tar.gz" -C dist "${DIST}"
-          (cd dist && shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256")
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/release/mcview.exe" "dist/${DIST}/"
+            cp "target/${{ matrix.target }}/release/mcview-extract.exe" "dist/${DIST}/"
+            (cd dist && 7z a -tzip -bso0 "${DIST}.zip" "${DIST}" && sha256sum "${DIST}.zip" > "${DIST}.zip.sha256")
+          else
+            cp "target/${{ matrix.target }}/release/mcview" "dist/${DIST}/"
+            cp "target/${{ matrix.target }}/release/mcview-extract" "dist/${DIST}/"
+            tar -czf "dist/${DIST}.tar.gz" -C dist "${DIST}"
+            (cd dist && shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256")
+          fi
+          rm -rf "dist/${DIST}"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
@@ -54,6 +83,7 @@ jobs:
   release:
     name: publish GitHub Release
     needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,4 +109,5 @@ jobs:
           body_path: dist/NOTES.md
           files: |
             dist/*.tar.gz
+            dist/*.zip
             dist/*.sha256

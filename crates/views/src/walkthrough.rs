@@ -537,7 +537,7 @@ pub fn find_converter() -> Option<String> {
     let path = std::env::var_os("PATH")?;
     for name in ["rsvg-convert", "cairosvg"] {
         for dir in std::env::split_paths(&path) {
-            let p = dir.join(name);
+            let p = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
             if can_run(&p) {
                 return Some(p.to_string_lossy().into_owned());
             }

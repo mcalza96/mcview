@@ -396,7 +396,7 @@ fn to_png_writes_a_file_through_the_real_converter() {
     println!("converter on PATH: {conv:?}");
     let conv = conv.expect("this machine must bring rsvg-convert to measure the positive branch");
     assert!(
-        conv.ends_with("rsvg-convert"),
+        conv.trim_end_matches(".exe").ends_with("rsvg-convert"),
         "the measured converter is {conv}"
     );
     let o = oracle();

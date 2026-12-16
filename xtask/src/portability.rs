@@ -451,12 +451,20 @@ fn candados() -> Vec<String> {
 
 /// `(exit_code, stdout_lines)` — the gate discards the lines.
 pub fn check(root: &Path) -> (i32, Vec<String>) {
+    // La raíz absoluta: el gate la pasa como `.`, y con rutas relativas
+    // el binario y el `--config` se resolvían distinto según el sistema
+    // (con `current_dir` en el fixture, Linux y Mac no encontraban el
+    // binario en ninguna de las dos corridas y las daban por iguales;
+    // Windows lo encontraba pero no el `--config`).
+    let root_abs = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = root_abs.as_path();
     let mut fallos: Vec<String> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     for f in candados() {
         lines.push(format!("  ✗ candado: {f}"));
         fallos.push(f);
     }
+    let n_candados = fallos.len();
     if !root.join(".git").exists() {
         lines.push(format!(
             "  ✗ {} no es un repo git (sin `.git` no hay índice versionado que escanear); este check corre solo en el repo.",
@@ -490,6 +498,17 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
         return (2, lines);
     }
     let original = corre(&binario, &fixture_original);
+    // Una corrida que ni arranca no es una salida que comparar: dos
+    // fallas iguales pasaban por «misma salida» (así quedó vacío este
+    // chequeo en Linux y Mac mientras la raíz llegaba relativa).
+    if original.0 == -1 {
+        lines.push(format!(
+            "  ✗ no se pudo ejecutar {}: {}",
+            binario.display(),
+            original.2.trim()
+        ));
+        return (2, lines);
+    }
     let td = match util::TempDir::new("mcview-portability") {
         Ok(t) => t,
         Err(e) => {
@@ -518,6 +537,11 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
         }
     }
     if !hallazgos.is_empty() || !fallos.is_empty() {
+        // Los fallos de la corrida (copia sin fixture, --map distinto)
+        // también se imprimen: antes salían con 1 sin decir por qué.
+        for f in &fallos[n_candados..] {
+            lines.push(format!("  ✗ {f}"));
+        }
         return (1, lines);
     }
     lines.push(format!(

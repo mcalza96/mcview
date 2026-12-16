@@ -45,6 +45,7 @@ mod cmd_common;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
+mod cmd_hook;
 mod cmd_hierarchy;
 mod cmd_islands;
 mod cmd_k;
@@ -142,7 +143,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -329,6 +330,14 @@ pub(crate) struct Ctx {
 
 fn main() {
     let t0 = Instant::now();
+    // `mcview hook` is a subcommand with its own arguments: agent hooks
+    // (Claude Code, Grok, opencode) that read the event on stdin.
+    {
+        let raw: Vec<String> = std::env::args().skip(1).collect();
+        if raw.first().map(String::as_str) == Some("hook") {
+            std::process::exit(cmd_hook::run(&raw[1..]));
+        }
+    }
     let args = parse_args();
 
     // --mcp runs before everything, like `mcview.py --mcp`: the server

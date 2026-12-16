@@ -1,0 +1,664 @@
+//! `mcview hook`: agent hooks that put mcview's orientation in front of the
+//! agent at the moment it is about to edit, instead of waiting for it to ask.
+//!
+//! One entry for every harness: the hook JSON arrives on stdin and the reply
+//! goes to stdout in the shape Claude Code reads (`hookSpecificOutput.
+//! additionalContext`). Grok reads the same shape (and the same
+//! `~/.claude/settings.json`); the opencode plugin printed by
+//! `mcview hook --setup opencode` sends the same JSON and appends the reply
+//! to the edit's result.
+//!
+//! Rules, in order of importance:
+//!
+//! - **Fail-open.** Any error, a missing config or index, or a view that
+//!   takes longer than the budget prints nothing and exits 0: the agent
+//!   always goes on. The view runs as a child process that is killed when the
+//!   budget runs out (the cache writes through a temporary file and a rename,
+//!   so a kill never leaves it half written).
+//! - **Never builds the index.** Without `.mcview/cache` the edit hooks stay
+//!   silent; only the session start says how to build it.
+//! - **Once per file per session.** The files already shown live in
+//!   `.mcview/hooks/<session>.seen`; a compaction clears them, so the agent
+//!   sees each file again once its earlier context is gone.
+//! - **Short.** At most [`CAP`] characters, always with the caveat.
+
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// Most characters one reply adds to the agent's context.
+pub(crate) const CAP: usize = 1500;
+
+/// Default budget for the view a hook runs, in milliseconds
+/// (`MCVIEW_HOOK_TIMEOUT_MS` overrides it).
+const DEFAULT_BUDGET_MS: u64 = 3000;
+
+/// Session files older than this are removed at the next session start.
+const STALE_SECS: u64 = 7 * 24 * 3600;
+
+const CAVEAT: &str = "Caveat: structure computed from today's AST, not execution; \
+mass is structural centrality, not importance; DEAD_CANDIDATE is a hypothesis, never a deletion order.";
+
+/// Tool names (lowercase) that write a file, across Claude Code, Grok and
+/// opencode.
+const EDIT_TOOLS: &[&str] = &[
+    "edit",
+    "write",
+    "multiedit",
+    "notebookedit",
+    "search_replace",
+    "hashline_edit",
+    "strreplace",
+    "str_replace",
+    "editnotebook",
+    "edit_file",
+    "write_file",
+    "create_file",
+];
+
+/// Input keys that name the file, across the same harnesses.
+const PATH_KEYS: &[&str] = &[
+    "file_path",
+    "path",
+    "filePath",
+    "target_file",
+    "notebook_path",
+    "target_notebook",
+];
+
+const HELP: &str =
+    "usage: mcview hook [EVENT]          read a hook event (JSON) on stdin, print the reply
+       mcview hook --setup claude|grok|opencode   print the config to install the hooks
+
+Events: SessionStart (short guide; a compaction or /clear resets what was shown),
+PreToolUse on an edit (orientation of the file, once per session; for a new
+Python file, what already exists with that shape), PreCompact/PostCompact
+(reset). Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
+(default 3000) prints nothing and lets the agent go on.";
+
+pub(crate) fn run(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        Some("-h") | Some("--help") => {
+            println!("{HELP}");
+            return 0;
+        }
+        Some("--setup") => return setup(args.get(1).map(String::as_str)),
+        _ => {}
+    }
+    // A hook never fails the agent: a panic is swallowed like any error.
+    std::panic::set_hook(Box::new(|_| {}));
+    let event = args.first().cloned();
+    let mut raw = String::new();
+    if std::io::stdin()
+        .take(8 << 20)
+        .read_to_string(&mut raw)
+        .is_err()
+    {
+        return 0;
+    }
+    if let Ok(Some(reply)) = std::panic::catch_unwind(|| respond(event.as_deref(), &raw)) {
+        println!("{reply}");
+    }
+    0
+}
+
+/// The reply for one hook event, or `None` when there is nothing to say.
+pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
+    let input: Value = serde_json::from_str(raw).ok()?;
+    let event = event_arg
+        .map(str::to_owned)
+        .or_else(|| input["hook_event_name"].as_str().map(str::to_owned))?;
+    let cwd = input["cwd"]
+        .as_str()
+        .filter(|c| !c.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())?;
+    let cfg_path = mcview_facts::discover(None, Some(&cwd))?;
+    let root = mcview_facts::Config::load(&cfg_path).ok()?.root;
+    let indexed = root.join(".mcview").join("cache").is_dir();
+    let state = State::new(&root, input["session_id"].as_str().unwrap_or("default"));
+
+    match event.as_str() {
+        "SessionStart" | "sessionStart" => {
+            let source = input["source"].as_str().unwrap_or("");
+            if matches!(source, "compact" | "clear") {
+                state.reset();
+            }
+            state.prune();
+            let text = if indexed {
+                session_guide()
+            } else {
+                "This repository has an mcview.toml but no index yet. Run `mcview --reindex` once \
+                 so mcview can orient you before each edit."
+                    .to_owned()
+            };
+            Some(context_reply("SessionStart", &text))
+        }
+        "PreCompact" | "PostCompact" | "preCompact" => {
+            state.reset();
+            None
+        }
+        "PreToolUse" | "preToolUse" => {
+            if !indexed {
+                return None;
+            }
+            let text = before_edit(&input, &cwd, &root, &cfg_path, &state)?;
+            Some(context_reply("PreToolUse", &text))
+        }
+        _ => None,
+    }
+}
+
+fn context_reply(event: &str, text: &str) -> String {
+    json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}).to_string()
+}
+
+fn session_guide() -> String {
+    format!(
+        "mcview is set up in this repository (structure computed from today's AST).\n\
+         - Before your first edit of each file, a hook adds who uses it, what it depends on and \
+         same-name copies elsewhere: read it before changing the file.\n\
+         - Before writing new code: `mcview --exists FILE` (Python) shows what already exists \
+         with that shape; `mcview --orient PATH|SYMBOL` orients you on any module; \
+         `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
+         {CAVEAT}"
+    )
+}
+
+/// Orientation for the file an edit tool is about to write.
+fn before_edit(
+    input: &Value,
+    cwd: &Path,
+    root: &Path,
+    cfg_path: &Path,
+    state: &State,
+) -> Option<String> {
+    let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
+    if !EDIT_TOOLS.contains(&tool.as_str()) {
+        return None;
+    }
+    let tool_input = &input["tool_input"];
+    let target = PATH_KEYS
+        .iter()
+        .find_map(|k| tool_input[*k].as_str().filter(|s| !s.is_empty()))?;
+    let abs = absolute_under(cwd, target);
+    let rel = relative_to(root, &abs)?;
+    let cfg = cfg_path.to_string_lossy().into_owned();
+    let budget = budget();
+
+    if abs.is_file() {
+        if state.seen(&rel) {
+            return None;
+        }
+        // Marked before the view runs: a slow view is not paid again on the
+        // next edit of the same file.
+        state.mark(&rel);
+        let view = run_view(
+            &["--config", &cfg, "--orient", &rel, "--no-twins", "--json"],
+            None,
+            root,
+            budget,
+        )?;
+        return render_orient(&view);
+    }
+    // A new file: only Python has an `--exists` query today.
+    if !rel.ends_with(".py") {
+        return None;
+    }
+    let content = ["content", "contents"]
+        .iter()
+        .find_map(|k| tool_input[*k].as_str())?;
+    let view = run_view(
+        &["--config", &cfg, "--exists", "-", "--json"],
+        Some(content),
+        root,
+        budget,
+    )?;
+    render_exists(&rel, &view)
+}
+
+fn budget() -> Duration {
+    let ms = std::env::var("MCVIEW_HOOK_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_BUDGET_MS);
+    Duration::from_millis(ms)
+}
+
+/// `target` as an absolute path, resolved against the hook's `cwd`, with
+/// `.` and `..` folded (the file may not exist yet).
+fn absolute_under(cwd: &Path, target: &str) -> PathBuf {
+    let p = Path::new(target);
+    let joined = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        cwd.join(p)
+    };
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `abs` relative to `root`, with `/` separators; `None` outside the root.
+/// Tries the paths as given first and then canonical ones (`/tmp` and
+/// `/private/tmp` on macOS), canonicalizing the parent when the file does
+/// not exist yet.
+fn relative_to(root: &Path, abs: &Path) -> Option<String> {
+    let as_rel = |r: &Path, a: &Path| -> Option<String> {
+        let rel = a.strip_prefix(r).ok()?;
+        let parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("/"))
+    };
+    if let Some(r) = as_rel(root, abs) {
+        return Some(r);
+    }
+    let root_c = std::fs::canonicalize(root).ok()?;
+    let abs_c = std::fs::canonicalize(abs).ok().or_else(|| {
+        let parent = std::fs::canonicalize(abs.parent()?).ok()?;
+        Some(parent.join(abs.file_name()?))
+    })?;
+    as_rel(&root_c, &abs_c)
+}
+
+/// Runs this same binary with `args` from `root` and parses its JSON stdout;
+/// `None` when it fails, prints no JSON, or outlives `budget` (then it is
+/// killed).
+fn run_view(args: &[&str], stdin: Option<&str>, root: &Path, budget: Duration) -> Option<Value> {
+    let exe = std::env::current_exe().ok()?;
+    let mut child = Command::new(exe)
+        .args(args)
+        .current_dir(root)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let text = text.to_owned();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    match rx.recv_timeout(budget) {
+        Ok(buf) => {
+            let status = child.wait().ok()?;
+            if !status.success() {
+                return None;
+            }
+            serde_json::from_slice(&buf).ok()
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    }
+}
+
+fn pct(v: &Value) -> String {
+    format!("{:.2}%", v.as_f64().unwrap_or(0.0))
+}
+
+/// The orientation of one file, cut to [`CAP`] characters: required lines
+/// first, optional ones dropped from the end when they do not fit.
+pub(crate) fn render_orient(v: &Value) -> Option<String> {
+    let target = v["target"].as_str()?;
+    let symbols = v["symbols"].as_u64().unwrap_or(0);
+    if symbols == 0 {
+        return None;
+    }
+    let noun = if symbols == 1 { "symbol" } else { "symbols" };
+    let mut lines = vec![format!(
+        "mcview orientation for {target}: {symbols} {noun}, {} of the project's mass.",
+        pct(&v["mass_pct"])
+    )];
+
+    let files = |key: &str, total: &str, ambiguous: &str, label: &str| -> Option<String> {
+        let list = v[key].as_array()?;
+        let n = v[total].as_u64().unwrap_or(list.len() as u64);
+        let amb = v[ambiguous].as_u64().unwrap_or(0);
+        if list.is_empty() && amb == 0 {
+            return Some(format!("{label}: none."));
+        }
+        let names: Vec<&str> = list
+            .iter()
+            .take(6)
+            .filter_map(|e| e["file"].as_str())
+            .collect();
+        let noun = if n == 1 { "file" } else { "files" };
+        let mut s = format!("{label} ({n} {noun}, heaviest first): {}", names.join(", "));
+        if n as usize > names.len() {
+            s.push_str(&format!(" (+{} more)", n as usize - names.len()));
+        }
+        if amb > 0 {
+            s.push_str(&format!(
+                "; {amb} more linked only by an ambiguous name (weak evidence)"
+            ));
+        }
+        s.push('.');
+        Some(s)
+    };
+    lines.extend(files(
+        "incoming",
+        "incoming_total",
+        "incoming_ambiguous",
+        "Used by",
+    ));
+    lines.extend(files(
+        "outgoing",
+        "outgoing_total",
+        "outgoing_ambiguous",
+        "Depends on",
+    ));
+
+    let mut optional = Vec::new();
+    let t = &v["temperatura"];
+    let dead = t["DEAD_CANDIDATE"].as_u64().unwrap_or(0);
+    optional.push(format!(
+        "Liveness: {} product, {} product via weak edges, {} only outside product code, {} dead candidates.",
+        t["ALIVE_PRODUCT"].as_u64().unwrap_or(0),
+        t["ALIVE_PRODUCT_WEAK"].as_u64().unwrap_or(0),
+        t["ALIVE_NOT_PRODUCT"].as_u64().unwrap_or(0),
+        dead
+    ));
+    if let Some(homs) = v["homonyms"].as_array().filter(|h| !h.is_empty()) {
+        let names: Vec<String> = homs
+            .iter()
+            .take(4)
+            .filter_map(|h| {
+                let n = h["files"].as_array().map_or(0, Vec::len);
+                Some(format!("{} ({n} files)", h["name"].as_str()?))
+            })
+            .collect();
+        optional.push(format!(
+            "Same name in other files: {} - a change here may belong in those copies too.",
+            names.join(", ")
+        ));
+    }
+    if let Some(hot) = v["calientes"].as_array().filter(|h| !h.is_empty()) {
+        let names: Vec<String> = hot
+            .iter()
+            .take(4)
+            .filter_map(|h| {
+                Some(format!(
+                    "{} ({})",
+                    h["symbol"].as_str()?,
+                    h["loc"].as_str()?
+                ))
+            })
+            .collect();
+        optional.push(format!("Heaviest inside: {}.", names.join(", ")));
+    }
+    let tail = format!("Full view: mcview --orient {target}\n{CAVEAT}");
+    Some(fit(lines, optional, &tail))
+}
+
+/// What already exists with the shape or the name of a new Python file.
+pub(crate) fn render_exists(rel: &str, v: &Value) -> Option<String> {
+    let by_shape = v["by_shape"].as_array().cloned().unwrap_or_default();
+    let by_name = v["by_name"].as_array().cloned().unwrap_or_default();
+    if by_shape.is_empty() && by_name.is_empty() {
+        return None;
+    }
+    let mut lines = vec![format!(
+        "mcview --exists on the new file {rel}: check these before writing a second copy."
+    )];
+    let mut optional = Vec::new();
+    for c in &by_shape {
+        optional.push(format!(
+            "- {}: {} shape (jaccard {:.2}) to {}",
+            c["name"].as_str().unwrap_or("?"),
+            c["kind"].as_str().unwrap_or("?"),
+            c["jaccard"].as_f64().unwrap_or(0.0),
+            c["already_in"].as_str().unwrap_or("?")
+        ));
+    }
+    for c in &by_name {
+        optional.push(format!(
+            "- {}: a {} with that name already exists in {}",
+            c["name"].as_str().unwrap_or("?"),
+            c["kind"].as_str().unwrap_or("?"),
+            c["already_in"].as_str().unwrap_or("?")
+        ));
+    }
+    lines.push(optional.remove(0));
+    Some(fit(
+        lines,
+        optional,
+        "Similarity measures the skeleton's shape, not equivalence.",
+    ))
+}
+
+/// Joins `required`, then as many `optional` lines as fit, then `tail`,
+/// within [`CAP`] characters (a required line that does not fit is cut).
+fn fit(required: Vec<String>, optional: Vec<String>, tail: &str) -> String {
+    let budget = CAP.saturating_sub(tail.chars().count() + 1);
+    let mut out = String::new();
+    let mut used = 0;
+    for line in required {
+        let n = line.chars().count() + 1;
+        if used + n > budget {
+            let room = budget.saturating_sub(used + 2);
+            out.extend(line.chars().take(room));
+            out.push_str("…\n");
+            used = budget;
+            break;
+        }
+        out.push_str(&line);
+        out.push('\n');
+        used += n;
+    }
+    for line in optional {
+        let n = line.chars().count() + 1;
+        if used + n > budget {
+            break;
+        }
+        out.push_str(&line);
+        out.push('\n');
+        used += n;
+    }
+    out.push_str(tail);
+    out
+}
+
+/// What a session was already shown, under `.mcview/hooks/`.
+struct State {
+    dir: PathBuf,
+    file: PathBuf,
+}
+
+impl State {
+    fn new(root: &Path, session: &str) -> State {
+        let clean: String = session
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(80)
+            .collect();
+        let dir = root.join(".mcview").join("hooks");
+        let file = dir.join(format!("{clean}.seen"));
+        State { dir, file }
+    }
+
+    fn seen(&self, rel: &str) -> bool {
+        std::fs::read_to_string(&self.file)
+            .map(|s| s.lines().any(|l| l == rel))
+            .unwrap_or(false)
+    }
+
+    fn mark(&self, rel: &str) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.file)
+        {
+            let _ = writeln!(f, "{rel}");
+        }
+    }
+
+    fn reset(&self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+
+    fn prune(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        for e in entries.flatten() {
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age.as_secs() > STALE_SECS);
+            if old && e.path().extension().is_some_and(|x| x == "seen") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+const OPENCODE_PLUGIN: &str = include_str!("hook_opencode.js");
+
+fn setup(target: Option<&str>) -> i32 {
+    let entry =
+        |timeout: u64| json!([{"type": "command", "command": "mcview hook", "timeout": timeout}]);
+    match target {
+        Some("claude") => {
+            let cfg = json!({"hooks": {
+                "SessionStart": [{"hooks": entry(10)}],
+                "PreCompact": [{"hooks": entry(10)}],
+                "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": entry(10)}],
+            }});
+            println!(
+                "# Merge this into ~/.claude/settings.json (every project) or\n\
+                 # <project>/.claude/settings.json (one project). Grok also reads\n\
+                 # these files: install it here or in ~/.grok/hooks, not in both.\n{}",
+                serde_json::to_string_pretty(&cfg).unwrap()
+            );
+            0
+        }
+        Some("grok") => {
+            let cfg = json!({"hooks": {
+                "PostCompact": [{"hooks": entry(10)}],
+                "PreToolUse": [{"matcher": "Edit|Write", "hooks": entry(10)}],
+            }});
+            println!(
+                "# Save as ~/.grok/hooks/mcview.json. Skip it if the Claude Code hooks are\n\
+                 # already in ~/.claude/settings.json: Grok reads that file too.\n\
+                 # Grok's SessionStart shows text to you, not to the model, so only the\n\
+                 # edit hook adds context there.\n{}",
+                serde_json::to_string_pretty(&cfg).unwrap()
+            );
+            0
+        }
+        Some("opencode") => {
+            print!(
+                "// Save as ~/.config/opencode/plugin/mcview.js (every project) or\n\
+                 // <project>/.opencode/plugin/mcview.js (one project).\n{OPENCODE_PLUGIN}"
+            );
+            0
+        }
+        _ => {
+            eprintln!("usage: mcview hook --setup claude|grok|opencode");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_keeps_required_lines_and_the_caveat_within_the_cap() {
+        let required = vec!["a".repeat(900), "b".repeat(900)];
+        let out = fit(required, vec!["optional".into()], CAVEAT);
+        assert!(out.chars().count() <= CAP, "{}", out.chars().count());
+        assert!(out.ends_with(CAVEAT));
+        assert!(!out.contains("optional"));
+    }
+
+    #[test]
+    fn render_orient_names_users_dependencies_and_caveat() {
+        let v = json!({
+            "target": "src/a.rs", "symbols": 3, "mass_pct": 1.5,
+            "incoming": [{"file": "src/b.rs"}], "incoming_total": 1, "incoming_ambiguous": 2,
+            "outgoing": [], "outgoing_total": 0, "outgoing_ambiguous": 0,
+            "temperatura": {"ALIVE_PRODUCT": 3},
+            "homonyms": [{"name": "helper", "files": ["src/a.rs", "src/c.rs"]}],
+            "calientes": []
+        });
+        let out = render_orient(&v).unwrap();
+        assert!(out.contains("Used by (1 file,"), "{out}");
+        assert!(out.contains("src/b.rs"), "{out}");
+        assert!(
+            out.contains("2 more linked only by an ambiguous name"),
+            "{out}"
+        );
+        assert!(out.contains("Depends on: none."), "{out}");
+        assert!(out.contains("helper (2 files)"), "{out}");
+        assert!(out.contains(CAVEAT), "{out}");
+    }
+
+    #[test]
+    fn render_orient_is_silent_on_an_empty_target() {
+        assert!(render_orient(&json!({"target": "x", "symbols": 0})).is_none());
+    }
+
+    #[test]
+    fn render_exists_is_silent_when_nothing_is_similar() {
+        let v = json!({"by_shape": [], "by_name": [], "new": 2});
+        assert!(render_exists("a.py", &v).is_none());
+        let v = json!({"by_shape": [], "by_name": [{"name": "f", "kind": "function", "already_in": "b.py"}]});
+        assert!(render_exists("a.py", &v)
+            .unwrap()
+            .contains("already exists in b.py"));
+    }
+
+    #[test]
+    fn relative_paths_fold_dots_and_reject_outside_files() {
+        let root = Path::new("/repo");
+        let abs = absolute_under(Path::new("/repo/sub"), "../src/./a.rs");
+        assert_eq!(relative_to(root, &abs).as_deref(), Some("src/a.rs"));
+        let outside = absolute_under(Path::new("/repo"), "../other/a.rs");
+        assert_eq!(relative_to(root, &outside), None);
+    }
+
+    #[test]
+    fn respond_ignores_bad_json_and_unknown_events() {
+        assert!(respond(None, "not json").is_none());
+        assert!(respond(Some("Stop"), "{}").is_none());
+    }
+}

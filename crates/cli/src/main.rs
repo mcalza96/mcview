@@ -405,6 +405,12 @@ fn main() {
         }
     }
 
+    // `--exists` reads only the config and the files on disk: answered
+    // before opening the index, it does not load the whole cache.
+    if let Some(file) = &args.exists {
+        cmd_exists::run_exists(&cfg_path, file, args.json);
+        return;
+    }
     let mut index = match Index::open(Path::new(&cfg_path)) {
         Ok(i) => i,
         Err(e) => {
@@ -412,10 +418,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Some(file) = &args.exists {
-        cmd_exists::run_exists(&index, file, args.json);
-        return;
-    }
 
     // La unión hechos→grafo→vistas→censo y sus cachés viven en
     // `mcview-index` (T-RUST-10B); el CLI consume el índice y presenta.

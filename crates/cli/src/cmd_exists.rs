@@ -5,7 +5,7 @@ use mcview_index::Index;
 /// índice de `mcview-index` y reporta. Un archivo que no se puede leer
 /// sale con código 1 y el errno visible; el traceback de CPython es el
 /// delta declarado.
-pub(crate) fn run_exists(index: &Index, file_arg: &str, json: bool) {
+pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, json: bool) {
     use std::io::Read;
     let (src, rel) = if file_arg == "-" {
         let mut s = String::new();
@@ -25,7 +25,13 @@ pub(crate) fn run_exists(index: &Index, file_arg: &str, json: bool) {
             }
         }
     };
-    let r = index.exists_query(&src, &rel);
+    let r = match Index::exists_from_config(std::path::Path::new(cfg_path), &src, &rel) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
         return;

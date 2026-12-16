@@ -102,6 +102,26 @@ command = "mcview"
 args = ["--mcp"]
 ```
 
+## Optional: hooks that orient before each edit
+
+The MCP server answers when the agent asks. To put the orientation in front of
+the agent without asking, wire `mcview hook` (opt-in; it never blocks a tool):
+
+```bash
+mcview hook --setup claude     # merge into ~/.claude/settings.json
+mcview hook --setup grok       # or ~/.grok/hooks/mcview.json (not both: Grok reads the Claude file too)
+mcview hook --setup opencode   # save as ~/.config/opencode/plugin/mcview.js
+```
+
+The first edit of each file in a session gets who uses it, what it depends on
+and same-name copies, at most 1500 characters with the caveat. No index, no
+config or a view slower than `MCVIEW_HOOK_TIMEOUT_MS` (default 3000) adds
+nothing. Check it by hand:
+
+```bash
+echo '{"hook_event_name":"SessionStart","cwd":"'"$PWD"'"}' | mcview hook
+```
+
 ## Verify it answers
 
 One line over stdio must return the tool list (14 tools today; the count is

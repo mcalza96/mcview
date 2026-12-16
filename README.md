@@ -795,10 +795,7 @@ a root is undeclared. Fix the `.toml` before reading anything else in that run.
 
 Detecting duplication means cleaning it up later; the gate is about it not happening. The query
 behind it is the CLI's `--exists`: it checks a candidate file against the index by name and by
-shape before the code reaches disk. A `PreToolUse` hook on `Write|Edit` can run that query (and
-a hook script is yours to wire — the shipped entry point is the Rust `mcview` binary, not a
-separate gate program). Wire it fail-open: any error or missing index lets the write through,
-because a hygiene tool cannot stop the work.
+shape before the code reaches disk (Python files today).
 
 ```bash
 mcview --reindex          # build the cache
@@ -808,6 +805,42 @@ mcview --exists crates/cli/src/main.rs
 The default shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately:
 lower would catch more real duplication but fire far more often, and a gate that always shouts
 becomes invisible.
+
+## Agent hooks: orientation before the first edit
+
+An agent that has mcview installed still has to remember to ask. `mcview hook` removes that
+step: wired as a hook, it puts the orientation in front of the agent at the moment it is about to
+change a file.
+
+| moment | what the agent gets |
+|---|---|
+| session start | a short guide: the index exists, which commands to use before writing code |
+| first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness, the caveat |
+| writing a new Python file | what already exists with that name or shape (`--exists`) |
+| after a compaction | the files are shown again on their next edit, since the earlier context is gone |
+
+The rules that keep it out of the way:
+
+- **Fail-open.** Any error, no `mcview.toml`, no index, or a view slower than
+  `MCVIEW_HOOK_TIMEOUT_MS` (default 3000) prints nothing and the edit goes on. The hook never
+  blocks a tool and never builds the index; run `mcview --reindex` once.
+- **Once per file per session**, at most 1500 characters, always with the caveat. What a session
+  was already shown lives in `.mcview/hooks/`.
+
+One entry serves every harness: `mcview hook` reads the event as JSON on stdin and replies in the
+shape Claude Code reads. Print the config for yours and merge it by hand:
+
+```bash
+mcview hook --setup claude     # for ~/.claude/settings.json or <project>/.claude/settings.json
+mcview hook --setup grok       # for ~/.grok/hooks/mcview.json
+mcview hook --setup opencode   # a plugin for ~/.config/opencode/plugin/mcview.js
+```
+
+Grok also reads the hooks in `~/.claude/settings.json`, so install them in one of the two places,
+not both. Grok shows a `SessionStart` reply to you, not to the model, so there only the edit hook
+adds context. The opencode plugin appends the orientation to the result of the edit (opencode
+plugin API v2); if the opencode service does not see your shell's `PATH`, set `MCVIEW_BIN` to the
+binary's path.
 
 ---
 

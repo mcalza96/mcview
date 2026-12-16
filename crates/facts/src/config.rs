@@ -41,6 +41,15 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     ".svelte-kit",
 ];
 
+/// True if `dir` is its own git tree: it holds a `.git` entry, file
+/// (linked worktree or submodule) or directory (nested repo). The file
+/// walk prunes such a subdirectory for every language; the project root
+/// itself is never checked, so a root with `.git` indexes as always.
+/// General git rule: that folder is another tree, not part of this one.
+pub fn is_git_tree(dir: &Path) -> bool {
+    dir.join(".git").symlink_metadata().is_ok()
+}
+
 /// One declared primitive (T-RUST-17B, etapa 1 de D-19): the canonical
 /// implementation plus the raw markers reimplementations use. A marker is
 /// either a call path (`nix::sys::signal::kill`) or a call path with its

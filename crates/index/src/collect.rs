@@ -17,7 +17,7 @@
 
 use mcview_extract::cache::{cache_disabled, DiskCache};
 use mcview_extract::{extract_for_path, facts_json};
-use mcview_facts::{Config, FileFacts};
+use mcview_facts::{is_git_tree, Config, FileFacts};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ pub(crate) fn walk_order(root: &Path, cfg: &Config) -> BTreeMap<String, usize> {
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) {
+                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {
@@ -119,7 +119,7 @@ pub(crate) fn collect(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if is_dir {
-                if !cfg.ignored_dirs.contains(&name) {
+                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
                     stack.push(path);
                 }
                 continue;

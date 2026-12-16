@@ -4,7 +4,7 @@
 //! `read_runtime`), moved verbatim; the caching around them is the new
 //! part (see `Index::ensure_derived` in `lib.rs`).
 
-use mcview_facts::{Config as FactsConfig, FileFacts};
+use mcview_facts::{is_git_tree, Config as FactsConfig, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::graph::Graph as ViewsGraph;
 use std::collections::{BTreeMap, BTreeSet};
@@ -840,7 +840,7 @@ fn build_exists_index(
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) {
+                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {

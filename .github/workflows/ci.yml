@@ -52,3 +52,10 @@ jobs:
           git checkout xtask/src/main.rs
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
+      # Los binarios que recibe el usuario, ejecutados en cada sistema
+      # (en Windows, los .exe): versión, MCP, extractor y --map.
+      - name: smoke test of the binaries
+        shell: bash
+        run: |
+          cargo build --quiet -p mcview-cli -p mcview-extract
+          sh scripts/humo.sh target/debug

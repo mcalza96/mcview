@@ -457,6 +457,7 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
         lines.push(format!("  ✗ candado: {f}"));
         fallos.push(f);
     }
+    let n_candados = fallos.len();
     if !root.join(".git").exists() {
         lines.push(format!(
             "  ✗ {} no es un repo git (sin `.git` no hay índice versionado que escanear); este check corre solo en el repo.",
@@ -518,6 +519,11 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
         }
     }
     if !hallazgos.is_empty() || !fallos.is_empty() {
+        // Los fallos de la corrida (copia sin fixture, --map distinto)
+        // también se imprimen: antes salían con 1 sin decir por qué.
+        for f in &fallos[n_candados..] {
+            lines.push(format!("  ✗ {f}"));
+        }
         return (1, lines);
     }
     lines.push(format!(

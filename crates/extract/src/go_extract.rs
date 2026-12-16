@@ -29,7 +29,10 @@
 //! Reference sites are calls: a bare `F(…)` is lexical (weight `1.0`,
 //! like Python's), a `pkg.F(…)` / `x.M(…)` selector carries the field
 //! name at attribute weight (`0.25`, `lexico` false) with the written
-//! `operand.field` as its path. A grammar `ERROR` node never discards
+//! `operand.field` as its path. A bare identifier or selector passed as
+//! a call argument (`http.HandleFunc("/", h)`, `sort.Slice(x, less)`)
+//! is a function used as a value and counts as a use, with the same
+//! weights (T-RUST-19AM). A grammar `ERROR` node never discards
 //! the file: extraction proceeds over the recovered tree exactly like
 //! the Rust row (T-RUST-04Q3), and an unparseable text yields empty
 //! facts — never a panic, never `None` (the panic barrier in
@@ -226,6 +229,24 @@ fn go_skeleton(func: Node) -> Option<String> {
     )
 }
 
+/// The file's package name (`package server` → `server`): the
+/// `package_clause` straight under the `source_file`. Empty when the
+/// text declares none (unparseable). It travels in every symbol's
+/// `module` so the graph knows the package without rereading the
+/// source (T-RUST-19AM: package = directory, same-package visibility).
+fn package_of(root: Node, src: &str) -> String {
+    children_of(root)
+        .into_iter()
+        .find(|c| c.kind() == "package_clause")
+        .and_then(|clause| {
+            children_of(clause)
+                .into_iter()
+                .find(|c| c.is_named())
+                .map(|c| text(c, src).to_owned())
+        })
+        .unwrap_or_default()
+}
+
 /// Extract one Go source text into [`FileFacts`]. A text the grammar
 /// does not parse yields empty facts, never a panic.
 pub fn extract_go(src: &str) -> Option<FileFacts> {
@@ -239,6 +260,7 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
     };
     let root = tree.root_node();
     let nodes = walk(root);
+    let package = package_of(root, src);
 
     // Symbols: functions, methods (+owner), types, package-level
     // vars/consts. A `var_spec` is a symbol only at the top level
@@ -260,7 +282,7 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
                     kind: "function".to_owned(),
                     line: line_of(n),
                     end: end_of(n),
-                    module: String::new(),
+                    module: package.clone(),
                 });
                 bodies.insert((line_of(n), name.clone()), n);
                 if is_exported(&name) && !named_exports.contains(&name) {
@@ -281,7 +303,7 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
                     kind: "function".to_owned(),
                     line: line_of(n),
                     end: end_of(n),
-                    module: String::new(),
+                    module: package.clone(),
                 });
                 if !owner.is_empty() {
                     method_owners.push(MethodOwner {
@@ -305,7 +327,7 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
                     kind: "type".to_owned(),
                     line: line_of(name_node),
                     end: end_of(name_node),
-                    module: String::new(),
+                    module: package.clone(),
                 });
                 if is_exported(&name) && !named_exports.contains(&name) {
                     named_exports.push(name);
@@ -334,7 +356,7 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
                         kind: "type".to_owned(),
                         line,
                         end: line,
-                        module: String::new(),
+                        module: package.clone(),
                     });
                     if is_exported(&name) && !named_exports.contains(&name) {
                         named_exports.push(name);
@@ -443,6 +465,42 @@ pub fn extract_go(src: &str) -> Option<FileFacts> {
                 });
             }
             _ => {}
+        }
+        // Functions used as values count as uses (T-RUST-19AM):
+        // `http.HandleFunc("/", h)` or `sort.Slice(x, less)` keep `h`
+        // and `less` alive. Bare identifiers travel lexical (locals
+        // still shadow them downstream); selectors travel with their
+        // written path, like calls.
+        if let Some(args) = n.child_by_field_name("arguments") {
+            for arg in children_of(args).into_iter().filter(|c| c.is_named()) {
+                match arg.kind() {
+                    "identifier" => {
+                        ref_sites.push(RefSite {
+                            line: line_of(arg),
+                            name: text(arg, src).to_owned(),
+                            fuerza: 1.0,
+                            lexico: true,
+                            path: String::new(),
+                        });
+                    }
+                    "selector_expression" => {
+                        let (Some(operand), Some(field)) = (
+                            arg.child_by_field_name("operand"),
+                            arg.child_by_field_name("field"),
+                        ) else {
+                            continue;
+                        };
+                        ref_sites.push(RefSite {
+                            line: line_of(arg),
+                            name: text(field, src).to_owned(),
+                            fuerza: 0.25,
+                            lexico: false,
+                            path: format!("{}.{}", text(operand, src), text(field, src)),
+                        });
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 

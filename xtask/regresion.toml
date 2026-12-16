@@ -45,3 +45,13 @@ senal = [
   { nombre = "check_user_db", valor = "chequeo" },
   { nombre = "is_valid_tone", valor = "chequeo" },
 ]
+
+# T-RUST-19AN: primer repo Go del corpus (criterio: mínimo y estable
+# —2 archivos, 517 líneas—, solo Go, ASCII y sin uso en ningún ticket
+# ni conjunto anterior). Sin aserciones propias: su aporte es el
+# chequeo de determinismo (frío = caliente = sin caché), que lleva la
+# regresión a 20/20.
+[[repos]]
+nombre = "shlex"
+repo = "https://github.com/google/shlex"
+commit = "e7afc7fbc51079733e9468cdfd1efcd7d196cd1d"

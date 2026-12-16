@@ -8,7 +8,7 @@ question, and the answer is only as good as which five you happened to open.
 
 mcview computes the answer instead. From today's AST, in seconds, so it cannot be stale.
 
-One binary, one `.toml` in the project you measure. Python, TypeScript and Rust. Usable as a
+One binary, one `.toml` in the project you measure. Python, TypeScript, Rust and Go. Usable as a
 CLI or as an MCP server (`mcview --mcp`).
 
 ### What it is for, and what it is not
@@ -72,7 +72,7 @@ The implementation is a Rust workspace of six crates, in dependency order:
 - **`crates/facts`** — the per-file facts contract and the `mcview.toml` reader/discovery.
   Nothing else lives here, and nothing in it knows about extraction or graphs.
 - **`crates/extract`** — source text to facts, one file at a time (the `mcview-extract`
-  binary): Python, TypeScript and Rust extractors behind one facts contract.
+  binary): Python, TypeScript, Rust and Go extractors behind one facts contract.
 - **`crates/graph`** — cross-file resolution over those facts: lexical scope, reference
   resolution with grades of evidence, the graph itself, and the PageRank/Markov machinery
   the views share.
@@ -279,8 +279,8 @@ So: use both, and do not cross the wires.
 ## Install
 
 The tool is the Rust binary pair `mcview` / `mcview-extract`. Running them
-needs no interpreter and no package-manager modules — the Python, TypeScript
-and Rust parsers are compiled into `mcview-extract`, including for
+needs no interpreter and no package-manager modules — the Python, TypeScript,
+Rust and Go parsers are compiled into `mcview-extract`, including for
 TypeScript projects.
 
 ### From a release binary (no Rust toolchain needed)
@@ -871,8 +871,8 @@ them. Figures (2026-12-15, main after T-RUST-19AH):
 
 ### Regression corpus
 
-`cargo run -p xtask -- regresion` runs 19 checks over the 5 repositories of the versioned corpus
-and compares against the expected results. Today it passes 19/19, and every PR runs it before
+`cargo run -p xtask -- regresion` runs 20 checks over the 6 repositories of the versioned corpus
+and compares against the expected results. Today it passes 20/20, and every PR runs it before
 merging.
 
 ### Confirmed by maintainers

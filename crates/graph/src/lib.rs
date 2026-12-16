@@ -1026,6 +1026,7 @@ fn resolve(
     // exportada/interfaces implícitas/generado), con su etiqueta.
     if let Some(go) = go_ctx.as_mut() {
         sembrar_go(g, rel, facts, cfg, &index, go);
+    }
     // T-RUST-19AR: puntos de carga de plugin. El anfitrión invoca por
     // nombre una función de NIVEL DE MÓDULO que el proyecto declara en
     // `[roots] plugin_entrypoints`: sin esa raíz, la clase que devuelve
@@ -3670,7 +3671,7 @@ mod tests {
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
             external_dirs: Vec::new(),
-        excluded_patterns: Vec::new(),
+            excluded_patterns: Vec::new(),
             ignored_dirs: mcview_facts::DEFAULT_IGNORED
                 .iter()
                 .map(|s| s.to_string())

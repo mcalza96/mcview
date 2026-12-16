@@ -47,6 +47,7 @@
 
 pub mod collect;
 pub mod derived;
+mod blob;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache};
@@ -60,9 +61,7 @@ use std::path::Path;
 /// Index-cache format version. Bump whenever the derived blob's meaning
 /// changes (graph conversion, PageRank inputs): older entries are
 /// invisible by construction (the version is in the key).
-pub const INDEX_CACHE_VERSION: &str = "1";
-
-const DISK_VERSION: u32 = 1;
+pub const INDEX_CACHE_VERSION: &str = "2";
 
 /// Census answer: counts, liveness levels and the runtime proof —
 /// everything the summary view prints, computed once here so the CLI
@@ -116,24 +115,6 @@ struct Derived {
     rank: BTreeMap<String, f64>,
     duplicates: Option<DuplicatesReport>,
     resolved: Option<mcview_graph::Graph>,
-}
-
-/// On-disk derived blob (owned side for loading; saving serializes
-/// references to the live derived state — see `save_derived`).
-#[derive(serde::Deserialize)]
-struct DiskDerived {
-    version: u32,
-    views: ViewsGraph,
-    rank: BTreeMap<String, f64>,
-    duplicates: Option<DuplicatesReport>,
-}
-
-#[derive(serde::Serialize)]
-struct DiskDerivedRef<'a> {
-    version: u32,
-    views: &'a ViewsGraph,
-    rank: &'a BTreeMap<String, f64>,
-    duplicates: &'a Option<DuplicatesReport>,
 }
 
 /// The index. See the crate docs for the consumption pattern.
@@ -374,17 +355,15 @@ impl Index {
             // `get_arc`: parse the stored text in place, without copying
             // the whole derived blob first.
             if let Some(text) = self.disk.get_arc(&key) {
-                if let Ok(blob) = serde_json::from_str::<DiskDerived>(&text) {
-                    if blob.version == DISK_VERSION {
-                        self.derived = Some(Derived {
-                            hash,
-                            views: blob.views,
-                            rank: blob.rank,
-                            duplicates: blob.duplicates,
-                            resolved: None,
-                        });
-                        return;
-                    }
+                if let Some((views, rank, duplicates)) = blob::decode(&text) {
+                    self.derived = Some(Derived {
+                        hash,
+                        views,
+                        rank,
+                        duplicates,
+                        resolved: None,
+                    });
+                    return;
                 }
                 // Unparseable or wrong version: fall through, rebuild,
                 // and overwrite — a miss, never a wrong hit.
@@ -408,22 +387,15 @@ impl Index {
             return;
         }
         let Some(d) = &self.derived else { return };
-        let blob = DiskDerivedRef {
-            version: DISK_VERSION,
-            views: &d.views,
-            rank: &d.rank,
-            duplicates: &d.duplicates,
-        };
-        if let Ok(text) = serde_json::to_string(&blob) {
-            // The new blob supersedes any older derived blob in the pack
-            // (same facts, new hash; or an older index version): keep only
-            // it, so the pack stays bounded.
-            self.disk.put_unique_by_prefix_precompacted(
-                "index-v",
-                &self.derived_key(&d.hash),
-                &text,
-            );
-        }
+        let text = blob::encode(&d.views, &d.rank, &d.duplicates);
+        // The new blob supersedes any older derived blob in the pack
+        // (same facts, new hash; or an older index version): keep only
+        // it, so the pack stays bounded.
+        self.disk.put_unique_by_prefix_precompacted(
+            "index-v",
+            &self.derived_key(&d.hash),
+            &text,
+        );
     }
 
     /// The views graph (deriving on first use / after any facts change).
@@ -1237,6 +1209,75 @@ mod tests {
         assert_eq!(idx2.facts_hash(), hash1);
         assert_eq!(idx2.pagerank(), &rank1);
         assert_eq!(idx2.duplicates(), &dups1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn old_index_blob_is_discarded_and_v2_written() {
+        // Candado (b): un pack con `index-v1-*` se lee sin error, el viejo
+        // se descarta y queda `index-v2-*`.
+        let root = temp_root("old-blob");
+        let toml = write_project(&root);
+        let cache = DiskCache::new(&root);
+        cache.put_unique_by_prefix("index-v", "index-v1-viejo", "{\"version\":1}");
+        cache.flush();
+        drop(cache);
+
+        let mut idx = Index::open(&toml).expect("abre con el blob viejo");
+        let _ = idx.views_graph(); // deriva: el v1 no es su clave, así que regenera
+        drop(idx);
+
+        let cache = DiskCache::new(&root);
+        assert_eq!(cache.get("index-v1-viejo"), None, "el blob viejo se descarta");
+        let blobs: Vec<String> = cache
+            .snapshot()
+            .keys()
+            .filter(|k| k.starts_with("index-v"))
+            .cloned()
+            .collect();
+        assert_eq!(blobs.len(), 1, "queda un solo blob: {blobs:?}");
+        assert!(blobs[0].starts_with("index-v2-"), "el blob es v2: {blobs:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Everything a query can print, as one comparable string.
+    fn fingerprint(idx: &mut Index) -> String {
+        let mut out = serde_json::to_string(idx.views_graph()).expect("views json");
+        out.push('\n');
+        out.push_str(&format!("{:?}\n", idx.pagerank()));
+        out.push_str(&format!("{:?}\n", idx.duplicates()));
+        out.push_str(&format!("{:?}\n", idx.census()));
+        out.push_str(&format!("{:?}\n", idx.orient("gemelo").expect("orient")));
+        out
+    }
+
+    #[test]
+    fn outputs_are_identical_cold_warm_and_without_cache() {
+        // Candado (d) sobre el fixture multi-archivo (homónimos y pesos
+        // fraccionarios incluidos): mismas salidas byte a byte.
+        let root = temp_root("bytes");
+        let toml = write_project(&root);
+        let cold = {
+            let mut idx = Index::open(&toml).expect("frío");
+            fingerprint(&mut idx)
+        };
+        let warm = {
+            let mut idx = Index::open(&toml).expect("tibio");
+            fingerprint(&mut idx)
+        };
+        assert_eq!(cold, warm, "tibio == frío");
+        // `MCVIEW_EXTRACT_NO_CACHE` es del proceso entero: se toma y se
+        // restaura bajo un candado para no pisar tests paralelos.
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var(mcview_extract::cache::NO_CACHE_ENV, "1");
+        let no_cache = {
+            let mut idx = Index::open(&toml).expect("sin caché");
+            fingerprint(&mut idx)
+        };
+        std::env::remove_var(mcview_extract::cache::NO_CACHE_ENV);
+        drop(guard);
+        assert_eq!(cold, no_cache, "sin caché == frío");
         let _ = std::fs::remove_dir_all(&root);
     }
 

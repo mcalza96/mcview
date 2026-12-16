@@ -462,11 +462,21 @@ impl DiskCache {
     /// accumulating one blob per facts-hash ever seen. Normalized like
     /// [`put`](Self::put) (blobs from `to_string` already are, idempotent).
     pub fn put_unique_by_prefix(&self, prefix: &str, key: &str, text: &str) {
+        self.put_unique_by_prefix_precompacted(prefix, key, &compact_value(text));
+    }
+
+    /// [`put_unique_by_prefix`](Self::put_unique_by_prefix) for a value the
+    /// caller already holds compacted (`serde_json::to_string` output: with
+    /// the workspace's `preserve_order` + `arbitrary_precision`,
+    /// `compact_value` returns it byte for byte). Skips parsing the whole
+    /// derived blob into a `Value` tree and printing it again: on a large
+    /// repo that blob is gigabytes.
+    pub fn put_unique_by_prefix_precompacted(&self, prefix: &str, key: &str, compacted: &str) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), Arc::from(compact_value(text)));
+        state.map.insert(key.to_owned(), Arc::from(compacted));
         state.map.retain(|k, _| k == key || !k.starts_with(prefix));
         state.live.insert(key.to_owned());
         state.touched = true;

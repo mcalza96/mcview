@@ -164,6 +164,15 @@ pub struct Index {
     generated: Option<BTreeSet<String>>,
 }
 
+/// The config's exclude patterns, compiled (shared by [`Index::open`] and
+/// [`Index::exists_from_config`] so both fail with the same message).
+fn compile_excluded(cfg: &Config) -> Result<Vec<regex::Regex>, String> {
+    cfg.excluded_patterns
+        .iter()
+        .map(|p| regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}")))
+        .collect()
+}
+
 impl Index {
     /// Open from a `mcview.toml` path: load the config, collect every
     /// file's facts (disk-cached + parallel). Derivations stay lazy
@@ -187,13 +196,7 @@ impl Index {
         config_fingerprint: String,
         given: Option<BTreeMap<String, FileFacts>>,
     ) -> Result<Index, String> {
-        let excluded = cfg
-            .excluded_patterns
-            .iter()
-            .map(|p| {
-                regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let excluded = compile_excluded(&cfg)?;
         // One disk-cache instance per process (T-RUST-19E-retorno-2):
         // `collect` loads the pack once through it, and the derived
         // blobs below merge over that same loaded pack — a second
@@ -368,7 +371,9 @@ impl Index {
         // Disk layer: a previous process may have derived exactly this.
         if !cache_disabled() {
             let key = self.derived_key(&hash);
-            if let Some(text) = self.disk.get(&key) {
+            // `get_arc`: parse the stored text in place, without copying
+            // the whole derived blob first.
+            if let Some(text) = self.disk.get_arc(&key) {
                 if let Ok(blob) = serde_json::from_str::<DiskDerived>(&text) {
                     if blob.version == DISK_VERSION {
                         self.derived = Some(Derived {
@@ -413,8 +418,11 @@ impl Index {
             // The new blob supersedes any older derived blob in the pack
             // (same facts, new hash; or an older index version): keep only
             // it, so the pack stays bounded.
-            self.disk
-                .put_unique_by_prefix("index-v", &self.derived_key(&d.hash), &text);
+            self.disk.put_unique_by_prefix_precompacted(
+                "index-v",
+                &self.derived_key(&d.hash),
+                &text,
+            );
         }
     }
 
@@ -1066,6 +1074,22 @@ impl Index {
         rel: &str,
     ) -> mcview_views::exists::ExistsResult {
         derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel)
+    }
+
+    /// [`exists_query`](Self::exists_query) straight from a config path,
+    /// without opening the index: the query only reads the config and
+    /// the files on disk, never the collected facts or the pack, so
+    /// `--exists` no longer pays loading the whole cache (242 MB on a
+    /// 855-file repo). Same config and exclude-pattern errors as
+    /// [`open`](Self::open).
+    pub fn exists_from_config(
+        config_path: &Path,
+        src: &str,
+        rel: &str,
+    ) -> Result<mcview_views::exists::ExistsResult, String> {
+        let cfg = Config::load(config_path)?;
+        let excluded = compile_excluded(&cfg)?;
+        Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel))
     }
 
     /// Sequence trace from one entry (the `--sequence`/`process`

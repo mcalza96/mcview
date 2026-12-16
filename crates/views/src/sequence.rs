@@ -29,7 +29,7 @@ use crate::config::ProjectConfig;
 use crate::graph::Graph;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `TOPE_POR_NIVEL`: most calls expanded per level, chosen by mass.
 pub const TOPE_POR_NIVEL: usize = 8;
@@ -642,6 +642,9 @@ fn transitions(graph: &Graph, inside: &BTreeSet<String>) -> BTreeMap<String, Vec
     // raw[i] as insertion-ordered targets: Python's dict order is the
     // golden weights order, and the stable sort below ties on it.
     let mut raw: Vec<(String, Vec<(String, f64)>)> = Vec::new();
+    // Indexes over `raw` and each row: same first-seen order, no linear scans.
+    let mut origin_slot: HashMap<&str, usize> = HashMap::new();
+    let mut target_slot: Vec<HashMap<&str, usize>> = Vec::new();
     for w in &graph.weights {
         if !inside.contains(&w.origin) || !inside.contains(&w.target) {
             continue;
@@ -649,17 +652,22 @@ fn transitions(graph: &Graph, inside: &BTreeSet<String>) -> BTreeMap<String, Vec
         if w.origin == w.target {
             continue;
         }
-        let i = match raw.iter().position(|(o, _)| *o == w.origin) {
-            Some(i) => i,
+        let i = match origin_slot.get(w.origin.as_str()) {
+            Some(&i) => i,
             None => {
+                origin_slot.insert(w.origin.as_str(), raw.len());
                 raw.push((w.origin.clone(), Vec::new()));
+                target_slot.push(HashMap::new());
                 raw.len() - 1
             }
         };
         let ds = &mut raw[i].1;
-        match ds.iter_mut().find(|(j, _)| *j == w.target) {
-            Some(e) => e.1 += w.weight,
-            None => ds.push((w.target.clone(), w.weight)),
+        match target_slot[i].get(w.target.as_str()) {
+            Some(&t) => ds[t].1 += w.weight,
+            None => {
+                target_slot[i].insert(w.target.as_str(), ds.len());
+                ds.push((w.target.clone(), w.weight));
+            }
         }
     }
     let mut out: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
@@ -675,10 +683,31 @@ fn transitions(graph: &Graph, inside: &BTreeSet<String>) -> BTreeMap<String, Vec
     out
 }
 
-fn ordered_add(v: &mut Vec<(String, f64)>, key: &str, delta: f64) {
-    match v.iter_mut().find(|(k, _)| k == key) {
-        Some(e) => e.1 += delta,
-        None => v.push((key.to_owned(), delta)),
+/// An insertion-ordered sum with an index on the key (issue: `--sequence
+/// --all` spent >97% of its time in a linear `find` here). Keys get their
+/// slot in first-seen order and every delta lands in the same order as
+/// before, so the float sums are bit-identical.
+struct OrderedSum<'a> {
+    rows: Vec<(&'a str, f64)>,
+    slot: HashMap<&'a str, usize>,
+}
+
+impl<'a> OrderedSum<'a> {
+    fn new() -> Self {
+        OrderedSum {
+            rows: Vec::new(),
+            slot: HashMap::new(),
+        }
+    }
+
+    fn add(&mut self, key: &'a str, delta: f64) {
+        match self.slot.get(key) {
+            Some(&i) => self.rows[i].1 += delta,
+            None => {
+                self.slot.insert(key, self.rows.len());
+                self.rows.push((key, delta));
+            }
+        }
     }
 }
 
@@ -688,27 +717,34 @@ fn expected_visits(
     p: &BTreeMap<String, Vec<(String, f64)>>,
     entry: &BTreeSet<String>,
 ) -> Vec<(String, f64)> {
-    let mut visits: Vec<(String, f64)> = entry.iter().map(|e| (e.clone(), 1.0)).collect();
-    let mut front = visits.clone();
+    let mut visits = OrderedSum::new();
+    for e in entry {
+        visits.add(e.as_str(), 1.0);
+    }
+    let mut front: Vec<(&str, f64)> = visits.rows.clone();
     for _ in 0..MARKOV_MAX_PASSES {
-        let mut nxt: Vec<(String, f64)> = Vec::new();
-        for (i, mass) in &front {
+        let mut nxt = OrderedSum::new();
+        for &(i, mass) in &front {
             if let Some(row) = p.get(i) {
                 for (j, prob) in row {
-                    ordered_add(&mut nxt, j, mass * prob * MARKOV_DAMPING);
+                    nxt.add(j.as_str(), mass * prob * MARKOV_DAMPING);
                 }
             }
         }
-        let movement = py_sum(nxt.iter().map(|(_, v)| *v));
+        let movement = py_sum(nxt.rows.iter().map(|(_, v)| *v));
         if movement < MARKOV_TOLERANCE {
             break;
         }
-        for (j, v) in &nxt {
-            ordered_add(&mut visits, j, *v);
+        for &(j, v) in &nxt.rows {
+            visits.add(j, v);
         }
-        front = nxt;
+        front = nxt.rows;
     }
     visits
+        .rows
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect()
 }
 
 /// One `lines` row of `reach_all`, aggregated by line of work.
@@ -837,13 +873,9 @@ fn reach_all_core(
     let total_raw = py_sum(visitas.iter().map(|(_, v)| *v));
     let total = if total_raw == 0.0 { 1.0 } else { total_raw };
 
-    let visits_of = |sid: &str| -> f64 {
-        visitas
-            .iter()
-            .find(|(k, _)| k == sid)
-            .map(|(_, v)| *v)
-            .unwrap_or(0.0)
-    };
+    let visitas_idx: HashMap<&str, f64> =
+        visitas.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    let visits_of = |sid: &str| -> f64 { visitas_idx.get(sid).copied().unwrap_or(0.0) };
 
     // Insertion order = first lane seen over sorted(reachable); the stable
     // sort by (-share, -symbols) keeps it on ties, as Python's does.

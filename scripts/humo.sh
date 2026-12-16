@@ -11,7 +11,7 @@
 #      herramientas de crates/cli/src/mcp_tools.json;
 #   3. `mcview-extract` sobre una carpeta vacía emite {};
 #   4. `mcview --map` sobre selfcheck/rust_fixture sale 0 y nombra un
-#      archivo del fixture (mcview encuentra a mcview-extract a su lado).
+#      archivo del fixture.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

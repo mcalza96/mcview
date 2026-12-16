@@ -2628,3 +2628,51 @@ fn vendor_con_modules_txt_es_external() {
         "el porqué de cada entrada viaja comentado:\n{text}"
     );
 }
+
+#[test]
+fn build_output_with_cachedir_tag_is_not_an_example_root() {
+    // Issue #163: `cargo build` leaves `target/debug/examples`; the
+    // detection must not depend on whether the tree was built.
+    let dir = fixture("cachedir");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&dir, "src/main.rs", "fn main() {}\n");
+    write(&dir, "src/lib.rs", "pub fn f() {}\n");
+    write(&dir, "examples/demo.rs", "fn main() {}\n");
+    let (code, out, err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let limpio: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+
+    write(
+        &dir,
+        "target/CACHEDIR.TAG",
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    );
+    write(&dir, "target/debug/examples/demo-1a2b.rs", "fn main() {}\n");
+    let (code, out, err) = run(&dir, &["--init", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let compilado: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    assert_eq!(
+        compilado["example_dirs"],
+        serde_json::json!(["examples"]),
+        "la salida de build no es una raíz de ejemplos: {out}"
+    );
+    assert_eq!(limpio, compilado, "árbol limpio y compilado dan lo mismo");
+
+    // Sin la marca, una carpeta `target/` es código propio y se recorre.
+    let otro = fixture("target-propio");
+    write(
+        &otro,
+        "Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    );
+    write(&otro, "src/main.rs", "fn main() {}\n");
+    write(&otro, "target/examples/demo.rs", "fn main() {}\n");
+    let (code, out, err) = run(&otro, &["--init", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
+    assert_eq!(v["example_dirs"], serde_json::json!(["target/examples"]), "{out}");
+}

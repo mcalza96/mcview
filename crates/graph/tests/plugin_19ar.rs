@@ -207,3 +207,30 @@ fn metodo_nuevo_sin_uso_sigue_dead() {
         "ayuda sigue DEAD, DEAD trae {mu:?}"
     );
 }
+
+// (g) Una entrada `ruta:NOMBRE` o un nombre inexistente no coincide con
+// ninguna función de nivel de módulo: no siembra nada y los niveles son
+// los mismos que sin la clave (el aviso lo pone `--status`, no el grafo).
+#[test]
+fn entrada_que_no_coincide_no_cambia_nada() {
+    let ficheros = vec![(
+        "paq/enchufe.py",
+        "import host\nclass P(host.Base):\n    def init(self):\n        return 1\ndef PLUGIN_ENTRY():\n    return P()\n",
+    )];
+    let base = niveles(&build(&hechos(ficheros.clone()), &config()));
+    for puntos in [&["NO_EXISTE"][..], &["paq/enchufe.py:PLUGIN_ENTRY"][..]] {
+        let con = niveles(&build(&hechos(ficheros.clone()), &con_puntos(puntos)));
+        assert_eq!(
+            base, con,
+            "la entrada {puntos:?} no siembra nada ni mueve niveles"
+        );
+    }
+    let mu = base
+        .get("DEAD_CANDIDATE")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        mu.contains("paq/enchufe.py:5:PLUGIN_ENTRY"),
+        "sin declaración válida el punto de carga sigue DEAD, DEAD trae {mu:?}"
+    );
+}

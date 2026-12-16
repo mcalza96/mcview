@@ -110,6 +110,26 @@ fn hex(bytes: &[u8]) -> String {
 /// still load through the legacy JSON path in [`read_pack_filtered`].
 const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 
+/// One stored value: facts and other text as UTF-8 (`Arc<str>`, so a hit
+/// only bumps a counter), derived blobs as opaque bytes. The frame layout
+/// is unchanged (a value is just bytes): valid UTF-8 decodes as text, the
+/// binary `index-v3` blob as bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Text(Arc<str>),
+    Bytes(Arc<[u8]>),
+}
+
+impl Value {
+    /// The stored bytes, whatever the variant.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Value::Text(s) => s.as_bytes(),
+            Value::Bytes(b) => b,
+        }
+    }
+}
+
 /// Canonical compact form of one stored value, applied in [`put`](DiskCache::put):
 /// the pack carries minified JSON (fewer bytes on disk, and faster inner
 /// parses on warm runs — the reader parses the same bytes the per-file
@@ -133,24 +153,28 @@ pub fn compact_value(v: &str) -> String {
 /// `magic + u32 LE count + per entry (u32 LE klen, key, u32 LE vlen,
 /// value)`. Values arrive already normalized ([`DiskCache::put`]); legacy
 /// pretty values loaded off disk pass through untouched until a put or a
-/// re-extract normalizes them — readers accept both either way.
-fn encode_frame(map: &BTreeMap<String, Arc<str>>) -> Vec<u8> {
+/// re-extract normalizes them — readers accept both either way. The frame
+/// carries a value as raw bytes: text for file facts, binary for the
+/// derived blob.
+fn encode_frame(map: &BTreeMap<String, Value>) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + 4 + map.len() * 64);
     out.extend_from_slice(PACK_MAGIC);
     out.extend_from_slice(&(map.len() as u32).to_le_bytes());
     for (k, v) in map {
         out.extend_from_slice(&(k.len() as u32).to_le_bytes());
         out.extend_from_slice(k.as_bytes());
+        let v = v.as_bytes();
         out.extend_from_slice(&(v.len() as u32).to_le_bytes());
-        out.extend_from_slice(v.as_bytes());
+        out.extend_from_slice(v);
     }
     out
 }
 
-/// Strict decode of [`encode_frame`]: any truncation, bad UTF-8, unknown
-/// magic, foreign key or trailing garbage yields `None` — the caller
-/// treats it as a legacy/foreign pack (JSON attempt) or a miss.
-fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Arc<str>>> {
+/// Strict decode of [`encode_frame`]: any truncation, bad UTF-8 key,
+/// unknown magic, foreign key or trailing garbage yields `None` — the
+/// caller treats it as a legacy/foreign pack (JSON attempt) or a miss.
+/// A value that is not UTF-8 is kept as binary, never dropped.
+fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Value>> {
     if bytes.get(..8) != Some(PACK_MAGIC.as_slice()) {
         return None;
     }
@@ -172,9 +196,16 @@ fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Arc<str>>> {
         let vlen = read_u32(&mut pos)? as usize;
         let v = bytes.get(pos..pos + vlen)?;
         pos += vlen;
-        let (k, v) = (std::str::from_utf8(k).ok()?, std::str::from_utf8(v).ok()?);
+        let k = std::str::from_utf8(k).ok()?;
         if key_is_kept(k) {
-            map.insert(k.to_owned(), Arc::from(v));
+            // Facts are UTF-8 text; the binary derived blob is not. A
+            // damaged text value becomes binary and its text reader
+            // misses (re-extract), never wrong facts.
+            let v = match std::str::from_utf8(v) {
+                Ok(s) => Value::Text(Arc::from(s)),
+                Err(_) => Value::Bytes(Arc::from(v)),
+            };
+            map.insert(k.to_owned(), v);
         }
     }
     if pos != bytes.len() {
@@ -259,7 +290,7 @@ fn key_is_kept(key: &str) -> bool {
 #[derive(Default)]
 struct State {
     loaded: bool,
-    map: BTreeMap<String, Arc<str>>,
+    map: BTreeMap<String, Value>,
     base: BTreeSet<String>,
     live: BTreeSet<String>,
     /// Filesystem identity of the pack around our load (`mtime_ns`, len,
@@ -336,7 +367,7 @@ impl DiskCache {
     /// without the magic, the legacy 19E JSON-object shape (gzipped):
     /// old packs regenerate through the normal write path instead of
     /// breaking the run.
-    fn read_pack_filtered(pack: &Path) -> (Vec<u8>, BTreeMap<String, Arc<str>>) {
+    fn read_pack_filtered(pack: &Path) -> (Vec<u8>, BTreeMap<String, Value>) {
         let bytes = match std::fs::read(pack) {
             Ok(b) => b,
             Err(_) => return (Vec::new(), BTreeMap::new()),
@@ -363,35 +394,15 @@ impl DiskCache {
             bytes,
             map.into_iter()
                 .filter(|(k, _)| key_is_kept(k))
-                .map(|(k, v)| (k, Arc::from(v)))
+                .map(|(k, v)| (k, Value::Text(Arc::from(v))))
                 .collect(),
         )
     }
 
-    /// `Some(text)` on a hit — the empty string is a cached omission
-    /// (the extractor emitted nothing for that content). `None` on any
-    /// miss or problem. A hit marks the key live for the closing sweep.
-    /// Only a reference-count bump happens under the lock; the ~70 KB
-    /// copy happens outside it, so parallel warm gets never convoy.
-    pub fn get(&self, key: &str) -> Option<String> {
-        let found: Option<Arc<str>> = {
-            let mut state = self.state.lock().ok()?;
-            Self::ensure_loaded_locked(&mut state, &self.pack_path());
-            state.touched = true;
-            let hit = state.map.get(key).cloned();
-            if hit.is_some() {
-                state.live.insert(key.to_owned());
-            }
-            hit
-        };
-        found.map(|s| s.to_string())
-    }
-
-    /// Scoped read for hot paths (`collect`): runs `f` over the stored
-    /// text with NO copy at all — the `Arc` keeps the bytes alive while
-    /// the caller parses outside the lock. Marks live exactly like
-    /// [`get`](Self::get). `None` only when the lock is poisoned.
-    pub fn get_arc(&self, key: &str) -> Option<Arc<str>> {
+    /// The entry for `key`, shared not copied, marking it live. One choke
+    /// point for the four readers below: exactly one lock and one
+    /// reference-count bump, never a copy of the value.
+    fn lookup(&self, key: &str) -> Option<Value> {
         let mut state = self.state.lock().ok()?;
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
         state.touched = true;
@@ -402,13 +413,43 @@ impl DiskCache {
         hit
     }
 
+    /// `Some(text)` on a hit — the empty string is a cached omission
+    /// (the extractor emitted nothing for that content). `None` on any
+    /// miss or problem. A hit marks the key live for the closing sweep.
+    /// Only a reference-count bump happens under the lock; the ~70 KB
+    /// copy happens outside it, so parallel warm gets never convoy.
+    pub fn get(&self, key: &str) -> Option<String> {
+        String::from_utf8(self.lookup(key)?.as_bytes().to_vec()).ok()
+    }
+
+    /// Scoped read for hot paths (`collect`): the stored text with NO copy
+    /// at all — the `Arc` keeps the bytes alive while the caller parses
+    /// outside the lock. Marks live exactly like [`get`](Self::get).
+    /// `None` for a binary entry or when the lock is poisoned.
+    pub fn get_arc(&self, key: &str) -> Option<Arc<str>> {
+        match self.lookup(key)? {
+            Value::Text(s) => Some(s),
+            Value::Bytes(_) => None,
+        }
+    }
+
+    /// Same zero-copy read for a derived blob: binary entries come back as
+    /// stored; a text entry (a v2 blob written by an older build) is
+    /// returned as its UTF-8 bytes. Marks live exactly like [`get`](Self::get).
+    pub fn get_bytes(&self, key: &str) -> Option<Arc<[u8]>> {
+        match self.lookup(key)? {
+            Value::Bytes(b) => Some(b),
+            Value::Text(s) => Some(Arc::from(s.as_bytes())),
+        }
+    }
+
     /// Point-in-time view of the loaded pack for hot loops: one lock,
     /// then the caller works lock-free (no per-file mutex, so parallel
     /// warm gets never convoy — that cost 4× under load). Values are
     /// reference-counted: the snapshot shares the bytes, no ~13 MB copy.
     /// Marks the instance touched but no key live — pair with
     /// [`note_live`](Self::note_live) before [`flush`](Self::flush).
-    pub fn snapshot(&self) -> BTreeMap<String, Arc<str>> {
+    pub fn snapshot(&self) -> BTreeMap<String, Value> {
         let mut state = match self.state.lock() {
             Ok(s) => s,
             Err(_) => return BTreeMap::new(),
@@ -440,7 +481,7 @@ impl DiskCache {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), Arc::from(compact_value(text)));
+        state.map.insert(key.to_owned(), Value::Text(Arc::from(compact_value(text))));
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
@@ -456,7 +497,7 @@ impl DiskCache {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), Arc::from(compacted));
+        state.map.insert(key.to_owned(), Value::Text(Arc::from(compacted)));
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
@@ -472,17 +513,27 @@ impl DiskCache {
     }
 
     /// [`put_unique_by_prefix`](Self::put_unique_by_prefix) for a value the
-    /// caller already holds compacted (`serde_json::to_string` output: with
-    /// the workspace's `preserve_order` + `arbitrary_precision`,
-    /// `compact_value` returns it byte for byte). Skips parsing the whole
-    /// derived blob into a `Value` tree and printing it again: on a large
-    /// repo that blob is gigabytes.
+    /// caller already holds compacted (facts text): skips the parse + print
+    /// of the whole value.
     pub fn put_unique_by_prefix_precompacted(&self, prefix: &str, key: &str, compacted: &str) {
+        self.put_unique(prefix, key, Value::Text(Arc::from(compacted)));
+    }
+
+    /// Same uniqueness rule for a raw binary value (the `index-v3` derived
+    /// blob): stored byte for byte, never normalized.
+    pub fn put_unique_by_prefix_bytes(&self, prefix: &str, key: &str, value: &[u8]) {
+        self.put_unique(prefix, key, Value::Bytes(Arc::from(value)));
+    }
+
+    /// One entry under `prefix`, dropping every sibling: the new blob
+    /// supersedes them, so the pack stays bounded instead of keeping one
+    /// blob per facts-hash ever seen.
+    fn put_unique(&self, prefix: &str, key: &str, value: Value) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), Arc::from(compacted));
+        state.map.insert(key.to_owned(), value);
         state.map.retain(|k, _| k == key || !k.starts_with(prefix));
         state.unique.insert(prefix.to_owned(), key.to_owned());
         state.live.insert(key.to_owned());
@@ -495,7 +546,7 @@ impl DiskCache {
     /// memory, and the slow paths write that read back. Prefixes this
     /// instance never wrote are left alone — another process may own
     /// them. Returns whether anything was dropped.
-    fn retain_unique_prefixes(state: &State, map: &mut BTreeMap<String, Arc<str>>) -> bool {
+    fn retain_unique_prefixes(state: &State, map: &mut BTreeMap<String, Value>) -> bool {
         let mut removed = false;
         for (prefix, key) in &state.unique {
             let before = map.len();
@@ -618,7 +669,7 @@ impl DiskCache {
     /// Values leave normalized ([`put`](Self::put)); the frame goes to
     /// disk raw — warm runs are inflate-bound with gzip, and the frame
     /// decodes at `memcpy` speed. Atomic rename, same as before.
-    fn write_pack_map(&self, map: &BTreeMap<String, Arc<str>>) {
+    fn write_pack_map(&self, map: &BTreeMap<String, Value>) {
         let raw = encode_frame(map);
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
@@ -983,13 +1034,13 @@ mod tests {
         // y lo truncado es miss, no pánico. (La normalización a minificado
         // vive en `put`, no en el marco: ver `put_normalizes_values`.)
         let k = cache_key(b"fn main() {}", "src/lib.rs");
-        let mut map: BTreeMap<String, Arc<str>> = BTreeMap::new();
-        map.insert(k.clone(), Arc::from("{\"symbols\":[]}"));
-        map.insert("index-v1-abc".to_owned(), Arc::from("{\"rank\":{}}"));
+        let mut map: BTreeMap<String, Value> = BTreeMap::new();
+        map.insert(k.clone(), Value::Text(Arc::from("{\"symbols\":[]}")));
+        map.insert("index-v1-abc".to_owned(), Value::Text(Arc::from("{\"rank\":{}}")));
         let back = decode_frame(&encode_frame(&map)).expect("frame round-trips");
         assert_eq!(back, map);
-        let mut foreign: BTreeMap<String, Arc<str>> = BTreeMap::new();
-        foreign.insert("v1-de-otro-build".to_owned(), Arc::from("{}"));
+        let mut foreign: BTreeMap<String, Value> = BTreeMap::new();
+        foreign.insert("v1-de-otro-build".to_owned(), Value::Text(Arc::from("{}")));
         assert!(
             decode_frame(&encode_frame(&foreign)).expect("decodes").is_empty(),
             "foreign keys never survive the frame"

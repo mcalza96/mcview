@@ -280,6 +280,12 @@ struct State {
     /// `get`-only instances (e.g. `reindex`, disabled runs) never write
     /// on drop — they added nothing, so there is nothing to persist.
     dirty: bool,
+    /// Prefix → the one key this instance wrote for it through
+    /// [`DiskCache::put_unique_by_prefix_precompacted`]. The slow paths
+    /// merge over a fresh read of the pack, which still carries the
+    /// siblings already dropped from memory; re-applying the retention
+    /// there keeps exactly one blob per prefix (T-RUST-19AU).
+    unique: BTreeMap<String, String>,
 }
 
 /// The on-disk cache rooted at one project's `<root>/.mcview/cache`.
@@ -478,9 +484,25 @@ impl DiskCache {
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
         state.map.insert(key.to_owned(), Arc::from(compacted));
         state.map.retain(|k, _| k == key || !k.starts_with(prefix));
+        state.unique.insert(prefix.to_owned(), key.to_owned());
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
+    }
+
+    /// Keep only the key this instance wrote for each unique prefix:
+    /// a fresh read of the pack still carries the siblings dropped in
+    /// memory, and the slow paths write that read back. Prefixes this
+    /// instance never wrote are left alone — another process may own
+    /// them. Returns whether anything was dropped.
+    fn retain_unique_prefixes(state: &State, map: &mut BTreeMap<String, Arc<str>>) -> bool {
+        let mut removed = false;
+        for (prefix, key) in &state.unique {
+            let before = map.len();
+            map.retain(|k, _| k == key || !k.starts_with(prefix));
+            removed |= map.len() != before;
+        }
+        removed
     }
 
     /// The pack file still carries exactly the bytes we loaded (same
@@ -537,6 +559,7 @@ impl DiskCache {
                     let skip = !state.dirty && !swept;
                     state.base = state.map.keys().cloned().collect();
                     state.dirty = false;
+                    state.unique.clear();
                     if skip {
                         None
                     } else {
@@ -562,14 +585,20 @@ impl DiskCache {
                 for k in &stale {
                     swept |= merged.remove(k).is_some();
                 }
+                // The fresh read still holds the siblings this instance
+                // dropped from memory when it wrote its unique blob:
+                // keep one per prefix here too, or the slow path revives
+                // them (T-RUST-19AU, candado (a)).
+                let pruned = Self::retain_unique_prefixes(&state, &mut merged);
                 // Skip the rewrite when nothing changed: no puts and
                 // nothing swept. The slow path already runs on a fresh
                 // read, so there is nothing else to persist — a warm run
                 // leaves the pack — mtime included — untouched.
-                let skip = !state.dirty && !swept;
+                let skip = !state.dirty && !swept && !pruned;
                 state.map = merged.clone();
                 state.base = merged.keys().cloned().collect();
                 state.dirty = false;
+                state.unique.clear();
                 if skip {
                     None
                 } else {
@@ -638,8 +667,12 @@ impl DiskCache {
                         }
                     }
                 }
+                // Same as the slow flush path: a fresh read revives the
+                // siblings of a unique blob this instance wrote.
+                changed |= Self::retain_unique_prefixes(&state, &mut merged);
                 state.base = merged.keys().cloned().collect();
                 state.dirty = false;
+                state.unique.clear();
                 if !changed {
                     None
                 } else {
@@ -883,6 +916,65 @@ mod tests {
         let run2 = DiskCache::new(&root);
         assert_eq!(run2.get("index-v1-aaa"), None, "el hermano viejo muere");
         assert_eq!(run2.get("index-v1-bbb").as_deref(), Some("{\"b\":2}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The pack changed on disk after this instance loaded it, so `flush`
+    /// takes the slow path (fresh read + merge). The fresh read still
+    /// carries the sibling this instance dropped in memory: it must not
+    /// come back (T-RUST-19AU, candado (a)).
+    fn seed_and_move_pack(root: &Path) {
+        let seed = DiskCache::new(root);
+        seed.put(&cache_key(b"x", "src/x.rs"), "{}");
+        seed.put_unique_by_prefix("index-v", "index-v1-viejo", "{\"viejo\":1}");
+        seed.flush();
+        drop(seed);
+    }
+
+    fn move_pack(root: &Path) {
+        let otro = DiskCache::new(root);
+        otro.put(&cache_key(b"y", "src/y.rs"), "{}");
+        otro.flush();
+        drop(otro);
+    }
+
+    #[test]
+    fn slow_flush_keeps_one_blob_per_unique_prefix() {
+        let root = temp_root("unique-slow");
+        seed_and_move_pack(&root);
+        // Esta instancia carga el pack (ve el blob viejo) y el pack cambia
+        // en disco después: su flush es el camino lento.
+        let cache = DiskCache::new(&root);
+        assert_eq!(cache.get("index-v1-viejo").as_deref(), Some("{\"viejo\":1}"));
+        move_pack(&root);
+        cache.put_unique_by_prefix("index-v", "index-v2-nuevo", "{\"nuevo\":2}");
+        cache.flush();
+        drop(cache);
+        let run = DiskCache::new(&root);
+        assert_eq!(run.get("index-v1-viejo"), None, "el camino lento no revive el hermano");
+        assert_eq!(run.get("index-v2-nuevo").as_deref(), Some("{\"nuevo\":2}"));
+        let blobs: Vec<String> = run
+            .snapshot()
+            .keys()
+            .filter(|k| k.starts_with("index-v"))
+            .cloned()
+            .collect();
+        assert_eq!(blobs, vec!["index-v2-nuevo".to_owned()], "un solo blob por prefijo");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn drop_union_keeps_one_blob_per_unique_prefix() {
+        let root = temp_root("unique-drop");
+        seed_and_move_pack(&root);
+        let cache = DiskCache::new(&root);
+        assert_eq!(cache.get("index-v1-viejo").as_deref(), Some("{\"viejo\":1}"));
+        move_pack(&root);
+        cache.put_unique_by_prefix("index-v", "index-v2-nuevo", "{\"nuevo\":2}");
+        drop(cache); // sin flush: el Drop hace persist_union
+        let run = DiskCache::new(&root);
+        assert_eq!(run.get("index-v1-viejo"), None, "el union no revive el hermano");
+        assert_eq!(run.get("index-v2-nuevo").as_deref(), Some("{\"nuevo\":2}"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

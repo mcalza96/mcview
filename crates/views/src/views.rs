@@ -326,6 +326,10 @@ impl CsrMatrix {
         &self,
         post: impl Fn(&mut Vec<(usize, f64)>) + Sync,
     ) -> CsrMatrix {
+        assert_eq!(
+            self.nrows, self.ncols,
+            "matmat_post is self @ self, which needs a square matrix"
+        );
         let csc = self.transpose();
         let cols: Vec<Vec<(usize, f64)>> = (0..self.ncols)
             .into_par_iter()

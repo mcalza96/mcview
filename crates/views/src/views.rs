@@ -309,7 +309,72 @@ impl CsrMatrix {
         CsrMatrix::from_rows(rows, other.ncols)
     }
 
+    /// `self @ self`, one column at a time: column `j` of the product is
+    /// assembled, handed to `post`, and kept before column `j + 1`
+    /// starts, so the complete product never exists at once (MCL's peak
+    /// memory). `post` sees the column as `(row, value)` pairs in
+    /// ascending row order and may only drop or rewrite values, never
+    /// reorder them.
+    ///
+    /// Bit-identical to `self.matmat(self)`: element `(i, j)` is
+    /// `sum_k self[i, k] * self[k, j]`, and here `k` runs over column `j`
+    /// in ascending order, so each element accumulates its terms in the
+    /// same ascending-`k` order `matmat` uses row-wise; the two factors
+    /// are the same values and IEEE multiplication is commutative, so
+    /// every rounding is the same.
+    pub(crate) fn matmat_post(
+        &self,
+        post: impl Fn(&mut Vec<(usize, f64)>) + Sync,
+    ) -> CsrMatrix {
+        let csc = self.transpose();
+        let cols: Vec<Vec<(usize, f64)>> = (0..self.ncols)
+            .into_par_iter()
+            .map_init(
+                || {
+                    (
+                        vec![0.0f64; self.nrows],
+                        vec![false; self.nrows],
+                        Vec::<usize>::new(),
+                    )
+                },
+                |(acc, seen, touched), j| {
+                    let (ks, kvals) = csc.row(j);
+                    for (pos, &k) in ks.iter().enumerate() {
+                        let b = kvals[pos];
+                        // Column k of `self` (CSC row), not row k: the term
+                        // is self[i, k] * self[k, j].
+                        let (is, ivals) = csc.row(k);
+                        for (ipos, &i) in is.iter().enumerate() {
+                            if !seen[i] {
+                                seen[i] = true;
+                                touched.push(i);
+                            }
+                            acc[i] += b * ivals[ipos];
+                        }
+                    }
+                    touched.sort_unstable();
+                    let mut col: Vec<(usize, f64)> = touched
+                        .iter()
+                        .filter(|&&i| acc[i] != 0.0)
+                        .map(|&i| (i, acc[i]))
+                        .collect();
+                    for &i in touched.iter() {
+                        acc[i] = 0.0;
+                        seen[i] = false;
+                    }
+                    touched.clear();
+                    post(&mut col);
+                    col
+                },
+            )
+            .collect();
+        CsrMatrix::from_rows(cols, self.nrows).transpose()
+    }
+
     /// Elementwise `value **=r` over stored entries, parallel per entry.
+    /// MCL streams this per column (`matmat_post`); it stays as the
+    /// whole-matrix half of the T-RUST-19AX lock test.
+    #[cfg(test)]
     pub(crate) fn inflate(&mut self, r: f64) {
         self.data.par_iter_mut().for_each(|v| *v = v.powf(r));
     }
@@ -340,22 +405,6 @@ impl CsrMatrix {
             .map(|s| if s == 0.0 { 1.0 } else { 1.0 / s })
             .collect();
         self.scale_columns(&inv);
-    }
-
-    /// Keeps entries `>= min`, parallel over rows.
-    pub(crate) fn filter_threshold(&self, min: f64) -> CsrMatrix {
-        let rows: Vec<Vec<(usize, f64)>> = (0..self.nrows)
-            .into_par_iter()
-            .map(|r| {
-                let (cols, vals) = self.row(r);
-                cols.iter()
-                    .copied()
-                    .zip(vals.iter().copied())
-                    .filter(|&(_, v)| v >= min)
-                    .collect()
-            })
-            .collect();
-        CsrMatrix::from_rows(rows, self.ncols)
     }
 
     /// Submatrix over `rows` (in the given order), columns remapped by
@@ -780,29 +829,38 @@ pub fn prune_rows(mat: &CsrMatrix, top_k: usize) -> CsrMatrix {
 /// Column-wise prune used by MCL (`communities.py: prune`): drop values
 /// `< poda`, then per column the values below the `top_k`-th largest.
 /// Parallel over columns (CSC rows), each column in ascending row order.
+/// Whole-matrix half of the T-RUST-19AX lock test: MCL streams the same
+/// prune per column (`prune_column`), so this reference stays test-only.
+#[cfg(test)]
 pub(crate) fn prune_columns(mat: &CsrMatrix, poda: f64, top_k: usize) -> CsrMatrix {
     let csc = mat.transpose();
     let cols: Vec<Vec<(usize, f64)>> = (0..csc.nrows)
         .into_par_iter()
         .map(|c| {
             let (rows_idx, vals) = csc.row(c);
-            let kept: Vec<(usize, f64)> = rows_idx
-                .iter()
-                .copied()
-                .zip(vals.iter().copied())
-                .filter(|&(_, v)| v >= poda && v != 0.0)
-                .collect();
-            if top_k == 0 || kept.len() <= top_k {
-                return kept;
-            }
-            let mut sorted: Vec<f64> = kept.iter().map(|&(_, v)| v).collect();
-            sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-            let corte = sorted[top_k - 1];
-            kept.into_iter().filter(|&(_, v)| v >= corte).collect()
+            let mut kept: Vec<(usize, f64)> =
+                rows_idx.iter().copied().zip(vals.iter().copied()).collect();
+            prune_column(&mut kept, poda, top_k);
+            kept
         })
         .collect();
     let pruned_csc = CsrMatrix::from_rows(cols, csc.ncols);
     pruned_csc.transpose()
+}
+
+/// The per-column half of `prune_columns`, shared with the streaming MCL
+/// step (`matmat_post`): drop values `< poda` (and exact zeros), then keep
+/// the values at or above the `top_k`-th largest (ties at the cut
+/// survive). Input is in ascending row order and stays that way.
+pub(crate) fn prune_column(kept: &mut Vec<(usize, f64)>, poda: f64, top_k: usize) {
+    kept.retain(|&(_, v)| v >= poda && v != 0.0);
+    if top_k == 0 || kept.len() <= top_k {
+        return;
+    }
+    let mut sorted: Vec<f64> = kept.iter().map(|&(_, v)| v).collect();
+    sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    let corte = sorted[top_k - 1];
+    kept.retain(|&(_, v)| v >= corte);
 }
 
 // ----------------------------------------------------------------- combine
@@ -1010,5 +1068,62 @@ pub fn nmi(
         0.0
     } else {
         2.0 * i / (hx + hy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T-RUST-19AX (candado c): sobre una matriz chica con columnas de
+    /// más de 40 valores, el producto por columnas con inflado y poda
+    /// inmediatos da exactamente lo mismo que `matmat` + `inflate` +
+    /// `prune_columns` (comparación por bits, no por tolerancia).
+    #[test]
+    fn matmat_post_es_identico_a_matmat_inflate_prune() {
+        // 48x48 casi densa: cada columna tiene más de 40 valores y las
+        // magnitudes varían lo suficiente para que el top-40 corte.
+        let n = 48usize;
+        let triplets: Vec<(usize, usize, f64)> = (0..n)
+            .flat_map(|i| {
+                (0..n).map(move |j| {
+                    let v = if (i * 7 + j * 13) % 11 == 0 {
+                        0.0
+                    } else {
+                        ((i * 31 + j * 17) % 97) as f64 * 0.01 + 0.001
+                    };
+                    (i, j, v)
+                })
+            })
+            .collect();
+        let a = CsrMatrix::from_triplets(n, n, &triplets);
+        let (r, poda, top_k) = (1.8, 1e-5, 40);
+
+        let mut referencia = a.matmat(&a);
+        referencia.inflate(r);
+        let referencia = prune_columns(&referencia, poda, top_k);
+
+        let por_tramos = a.matmat_post(|col| {
+            for (_, v) in col.iter_mut() {
+                *v = v.powf(r);
+            }
+            prune_column(col, poda, top_k);
+        });
+
+        assert_eq!(por_tramos.nrows, referencia.nrows);
+        assert_eq!(por_tramos.ncols, referencia.ncols);
+        assert_eq!(por_tramos.indptr, referencia.indptr);
+        assert_eq!(por_tramos.indices, referencia.indices);
+        assert_eq!(
+            por_tramos
+                .data
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            referencia.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "valores distintos a nivel de bits"
+        );
+        // La poda realmente corta: sin ella cada columna tendría ~44 valores.
+        assert!(referencia.data.len() < n * n);
     }
 }

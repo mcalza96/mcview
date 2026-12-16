@@ -18,7 +18,7 @@
 
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
-use crate::views::{prune_columns, round_ndigits, CsrMatrix};
+use crate::views::{prune_column, round_ndigits, CsrMatrix};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -294,13 +294,21 @@ impl MclStart {
 
     fn run(&self, opts: &ClusterOptions) -> Vec<Vec<String>> {
         let mut m = self.m0.clone();
+        let (poda, top_k) = match opts.poda_mcl {
+            Some(p) => (p.umbral, p.top_k),
+            None => (opts.poda, 40),
+        };
         for _ in 0..opts.iteraciones {
-            m = m.matmat(&m);
-            m.inflate(opts.inflation);
-            m = match opts.poda_mcl {
-                Some(p) => prune_columns(&m, p.umbral, p.top_k),
-                None => prune_columns(&m, opts.poda, 40),
-            };
+            // Same product, inflation and prune as `matmat` + `inflate` +
+            // `prune_columns`, but column by column: a column is pruned
+            // as soon as it is complete, so the unpruned square is never
+            // held (bit-identical, see `matmat_post`).
+            m = m.matmat_post(|col| {
+                for (_, v) in col.iter_mut() {
+                    *v = v.powf(opts.inflation);
+                }
+                prune_column(col, poda, top_k);
+            });
             m.normalize_columns();
         }
         groups_from_columns(&m, &self.nodes)
@@ -353,12 +361,15 @@ pub fn mcl_on_run(
     let mut m = a.as_f32().setdiag_row_max();
     m.normalize_columns();
     for _ in 0..iteraciones {
-        m = m.matmat(&m);
-        m.inflate(inflation);
-        m = match poda {
-            Some(p) => prune_columns(&m, p.umbral, p.top_k),
-            None => m.filter_threshold(threshold),
-        };
+        m = m.matmat_post(|col| {
+            for (_, v) in col.iter_mut() {
+                *v = v.powf(inflation);
+            }
+            match poda {
+                Some(p) => prune_column(col, p.umbral, p.top_k),
+                None => col.retain(|&(_, v)| v >= threshold),
+            }
+        });
         m.normalize_columns();
     }
     let nnz = m.nnz();

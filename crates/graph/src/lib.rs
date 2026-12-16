@@ -15,8 +15,10 @@ pub mod paths;
 pub mod runtime;
 pub mod weave;
 mod builtin_methods;
+mod std_methods;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};
+use std_methods::es_metodo_std_rust;
 // El contrato (hechos por archivo) y la config son los de `mcview-facts`:
 // una sola fuente de verdad. Este crate solo resuelve y construye el grafo.
 pub use mcview_facts::{split_surface_target, Config, FileFacts};
@@ -1552,7 +1554,9 @@ fn despacho_calificado(path: &str, name: &str) -> bool {
 /// al mismo archivo, luego a lo que la ruta calificada o los `use`s del
 /// archivo nombran; nunca a un crate que el `Cargo.toml` del llamante no
 /// declara (ni como evidencia débil); lo que queda ambiguo cuenta como
-/// evidencia débil, nunca arista firme. La única divergencia deliberada,
+/// evidencia débil, nunca arista firme. Una llamada por receptor a un método
+/// nativo sin evidencia que angoste el destino no cuenta ni como débil
+/// (T-RUST-19AV). La única divergencia deliberada,
 /// heredada del 04Q4, es el recorte por local: el despacho por trait/tipo
 /// (`despacho_calificado`) tampoco lo sufre.
 #[allow(clippy::too_many_arguments)]
@@ -1643,6 +1647,23 @@ fn refer_rust(
                 .filter(|t| g.symbols[*t].file == rel)
                 .cloned()
                 .collect();
+            // T-RUST-19AV: una llamada por receptor a un método nativo
+            // (`v.push(..)`, `p.is_dir()`) sin tipo conocido no prueba que
+            // los homónimos del repo sean ese método. Sin ruta calificada
+            // con acierto, sin `use` del nombre, sin glob y sin homónimo en
+            // el mismo archivo no se reparte ni una arista: antes se creaba
+            // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
+            // que nadie llama. `is_builtin_method` cubre la fila Python y
+            // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
+            let nativo_sin_evidencia = !lexico
+                && (is_builtin_method(name) || es_metodo_std_rust(name))
+                && qhits.is_empty()
+                && same.is_empty()
+                && !uses.contains(&key)
+                && !has_glob;
+            if nativo_sin_evidencia {
+                return;
+            }
             if !same.is_empty() {
                 // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
                 // única que llega con `lexico=false`) nunca invoca a una

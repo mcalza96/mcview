@@ -1,8 +1,11 @@
-//! T-RUST-19AY candado (b): un pack escrito por main se lee en caliente sin
-//! re-extraer nada.
+//! T-RUST-19AY candado (b), actualizado por T-RUST-19BC: un pack escrito por
+//! el camino de escritura actual se lee en caliente sin re-extraer nada.
+//! (El pack de main, con los hechos en texto plano, ya no se sirve: se
+//! descarta y se reextrae; eso lo fija
+//! `cache::tests::old_text_facts_are_discarded_and_replaced`.)
 //!
-//! El pack de main guarda la misma forma normalizada que escribe la
-//! recolección nueva (`compact_value(pretty)`), así que un pack suyo debe
+//! El pack guarda la misma forma normalizada que escribe la recolección
+//! (`compact_value(pretty)`), comprimida, así que un pack propio debe
 //! servirse entero. Para observarlo desde afuera sin contar reparses, una de
 //! las entradas guarda hechos con una marca que la extracción real del
 //! archivo no produce: si el archivo se re-parseara, la marca desaparecería.
@@ -32,7 +35,7 @@ fn main_text(facts: &mcview_facts::FileFacts) -> String {
 }
 
 #[test]
-fn pack_written_by_main_is_read_warm_without_reparsing() {
+fn pack_written_through_the_api_is_read_warm_without_reparsing() {
     let root = temp_root("main-pack");
     std::fs::create_dir_all(root.join("src")).expect("src/");
     std::fs::write(root.join("mcview.toml"), "[project]\nname = \"warm\"\nlanguage = \"rust\"\n")

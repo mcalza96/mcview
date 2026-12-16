@@ -4,12 +4,13 @@
 //! One entry per source file, under `<root>/.mcview/cache/`, packed into a
 //! single file `pack.frm` (T-RUST-19E, uncompressed since retorno-2): a binary frame
 //! (`magic + count + (klen, key, vlen, value)*`, T-RUST-19E-retorno-2)
-//! of `key → facts text`, gzipped. The key is still
+//! of `key → value`, gzipped. The key is still
 //! `<sha256(content)>-<EXTRACTOR_CODE_HASH>-<sha256(relpath)[..16]>`; the
-//! value is the file's facts in canonical JSON, minified on the write
-//! path (smaller pack, faster warm parses — the readers observe the same
-//! content: the driver re-pretties on a hit, `collect` parses to facts).
-//! Packing only changes the container:
+//! value is the file's facts in canonical JSON, minified on the write path
+//! and then compressed and versioned (T-RUST-19BC: `MCF1` + deflate, see
+//! [`facts_bytes`]; the readers expand it back to the same text, so the
+//! driver re-pretties on a hit and `collect` parses to facts exactly as
+//! before). Packing only changes the container:
 //! ~16× fewer bytes and one file instead of thousands on real repos.
 //! Per-file `<key>.json` entries from older builds are never read again
 //! (old format: ignored, like any miss) and are deleted at flush. Packs

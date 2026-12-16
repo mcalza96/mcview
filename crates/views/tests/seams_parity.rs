@@ -331,6 +331,7 @@ fn synthetic_mentions_and_reachability_match_oracle() {
     let raw = scan_mentions(&lits, &dirs, &[], DEFAULT_TOPE_BYTES);
     // Oracle mentions are repo-relative; strip the repo prefix here.
     let prefix = format!("{}/", root.display());
+    let prefix = if cfg!(windows) { prefix.replace('\\', "/") } else { prefix };
     let mut mine: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (lit, paths) in &raw {
         let normalized: BTreeSet<String> = paths

@@ -274,10 +274,14 @@ fn missing_config_payload_carries_next_step() {
     });
     let resp = srv.send(&req.to_string());
     let p = payload(&resp);
-    let cwd = fs::canonicalize(&dir)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    // En Windows el proceso ve la carpeta tal como la creó la prueba;
+    // `canonicalize` agrega `\\?\` y el nombre largo. En Mac hace falta
+    // (`/var` es un enlace a `/private/var`).
+    let cwd = if cfg!(windows) {
+        dir.to_string_lossy().into_owned()
+    } else {
+        fs::canonicalize(&dir).unwrap().to_string_lossy().into_owned()
+    };
     assert_eq!(
         p["error"],
         format!(

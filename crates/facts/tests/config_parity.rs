@@ -200,7 +200,7 @@ fn ts_fixture_mcview_toml_loads() {
     write(
         &path,
         &format!(
-            "[project]\nname = \"ts_fixture\"\nroot = \"{}\"\nlanguage = \"typescript\"\n\n\
+            "[project]\nname = \"ts_fixture\"\nroot = '{}'\nlanguage = \"typescript\"\n\n\
              [roots]\ndirs = [\"src/main.ts\"]\nproduct_dirs = [\"src/main.ts\"]\n\n\
              [modules]\n\"Fixture\" = [\"src/\"]\n",
             fixture.display()

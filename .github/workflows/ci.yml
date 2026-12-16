@@ -32,11 +32,21 @@ jobs:
             sudo apt-get update -q && sudo apt-get install -y -q librsvg2-bin
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install librsvg
+          else
+            # Windows: MSYS2 viene en el runner; solo su ucrt64/bin va al PATH.
+            /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
+            echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
           fi
       - name: diagnostico windows (temporal)
         if: runner.os == 'Windows'
         shell: bash
         run: |
+          which rsvg-convert || echo "sin rsvg-convert"
+          cargo build -q -p mcview-cli
+          B="$PWD/target/debug/mcview.exe"; F=selfcheck/rust_fixture
+          (cd $F && "$B" --config mcview.toml --map) > a.txt 2> ae.txt; echo "codigo a=$?"
+          rm -rf /tmp/fx && mkdir -p /tmp/fx && cp -r $F /tmp/fx/ && (cd /tmp/fx/rust_fixture && "$B" --config mcview.toml --map) > b.txt 2> be.txt; echo "codigo b=$?"
+          echo "== diff stdout"; diff a.txt b.txt | head -30; echo "== diff stderr"; diff ae.txt be.txt | head -30
           cargo test --workspace --no-fail-fast > salida.txt 2>&1 || true
           sed -E 's/\x1b\[[0-9;]*m//g' salida.txt | grep -E 'FAILED|panicked at|^---- |error(\[|:)|test result: FAILED|failed, to rerun' -A6 | head -400
       - name: strict gate

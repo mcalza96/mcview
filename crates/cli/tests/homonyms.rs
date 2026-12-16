@@ -774,3 +774,65 @@ fn rs19t_ruta_crate_no_diverge_control_si() {
         "sin llamada diverge, fue: {c}"
     );
 }
+
+/// Issue #163, de punta a punta con Rust real.
+/// (a) Un módulo de pruebas que importa su propia función
+///     (`use super::es_valido`) no es delegación: `es_valido` sigue
+///     divergente. En main ese `use` contaba como importar la otra
+///     copia y el grupo dejaba de divergir.
+/// (b) Dos cuerpos distintos donde uno delega en el otro se leen
+///     `delegación`, nunca `identical`: en main la línea de texto
+///     decía `identical  sesion_viva … 2 variants`.
+#[test]
+fn issue163_use_super_propio_no_delega_y_delegacion_no_es_identical() {
+    let dir = fixture("homonyms-163");
+    write_rs19t(&dir);
+    let a = dir.join("app").join("src").join("limpia_a.rs");
+    let mut texto = fs::read_to_string(&a).unwrap();
+    texto.push_str(
+        "\n#[cfg(test)]\nmod tests {\n    use super::es_valido;\n    #[test]\n    fn t() {\n        assert!(es_valido(9));\n    }\n}\n",
+    );
+    fs::write(&a, texto).unwrap();
+
+    let v = orient_json(&dir);
+    let grupos = v
+        .get("homonyms")
+        .and_then(|g| g.as_array())
+        .unwrap_or_else(|| panic!("orient --json trae homonyms, fue: {v}"));
+    let c = grupos
+        .iter()
+        .find(|g| g.get("name").and_then(|n| n.as_str()) == Some("es_valido"))
+        .unwrap_or_else(|| panic!("es_valido agrupa, fue: {grupos:?}"));
+    assert_eq!(
+        c.get("divergent").and_then(|x| x.as_bool()),
+        Some(true),
+        "importar la función propia no es delegación, fue: {c}"
+    );
+
+    let out = Command::new(bin())
+        .args(["--orient", "App"])
+        .current_dir(&dir)
+        .output()
+        .expect("mcview binary runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let texto = String::from_utf8_lossy(&out.stdout);
+    let linea = |nombre: &str| -> String {
+        texto
+            .lines()
+            .find(|l| l.split_whitespace().any(|w| w == nombre) && l.contains("copies"))
+            .unwrap_or_else(|| panic!("falta la fila de {nombre}:\n{texto}"))
+            .to_owned()
+    };
+    let sesion = linea("sesion_viva");
+    assert!(
+        sesion.trim_start().starts_with("delegación"),
+        "delegación entre dos cuerpos distintos, fue: {sesion}"
+    );
+    assert!(
+        !texto
+            .lines()
+            .any(|l| l.trim_start().starts_with("identical") && l.contains("variants")),
+        "identical nunca acompaña a varias variantes:\n{texto}"
+    );
+    assert!(linea("es_valido").trim_start().starts_with("DIVERGED"), "{texto}");
+}

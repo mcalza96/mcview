@@ -15,7 +15,7 @@
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.
 
-use mcview_extract::cache::{cache_disabled, compact_value, DiskCache};
+use mcview_extract::cache::{cache_disabled, DiskCache};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::{Config, FileFacts};
 use rayon::prelude::*;
@@ -210,12 +210,11 @@ pub(crate) fn extract_one(
     let src = std::str::from_utf8(&bytes).ok()?;
     match extract_for_path(rel, src) {
         Some(facts) => {
-            let text = serde_json::to_string_pretty(&facts_json(&facts))
+            // Compact directly: `to_string` of the same Value yields exactly
+            // the bytes `compact_value(to_string_pretty(..))` produced, with
+            // no pretty print and no re-parse in between.
+            let stored = serde_json::to_string(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            // Normalized before storing AND hashing: `put` normalizes
-            // again idempotently, and this compacted form is what warm
-            // runs read back — one hash for both (see the hit path).
-            let stored = compact_value(&text);
             if let Some(k) = &key {
                 disk.put_precompacted(k, &stored);
             }
@@ -263,9 +262,8 @@ fn extract_one_snapped(
     let src = std::str::from_utf8(&bytes).ok()?;
     match extract_for_path(rel, src) {
         Some(facts) => {
-            let text = serde_json::to_string_pretty(&facts_json(&facts))
+            let stored = serde_json::to_string(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            let stored = compact_value(&text);
             if let Some(k) = &key {
                 disk.put_precompacted(k, &stored);
             }
@@ -286,9 +284,9 @@ fn extract_one_snapped(
 /// collected ones. Computed for facts that arrive without a file
 /// (embedder-pushed updates).
 pub(crate) fn facts_hash(facts: &FileFacts) -> String {
-    let text = serde_json::to_string_pretty(&facts_json(facts))
+    let text = serde_json::to_string(&facts_json(facts))
         .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-    sha256_hex(compact_value(&text).as_bytes())
+    sha256_hex(text.as_bytes())
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

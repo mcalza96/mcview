@@ -1,26 +1,35 @@
-//! Compact on-disk form of the derived blob (`index-v2`, T-RUST-19AU).
+//! Binary on-disk form of the derived blob (`index-v3`, T-RUST-19BA).
 //!
 //! The derived state is a [`ViewsGraph`] (every node an id string), the
-//! PageRank map and the optional duplicates report. Plain JSON repeats each
-//! id once per edge and once per weight: on a large repo the same ~60 bytes
-//! appear millions of times and the blob grows to gigabytes. Here every
-//! string is written once in a table and every reference is a `u32` index;
-//! the structure keeps the original order (`Vec` order for symbols, weights,
-//! roots and pagerank; `BTreeMap` order for the maps), so the decode rebuilds
-//! exactly the same graph.
+//! PageRank map and the optional duplicates report. The 19AU form was JSON
+//! over interned indices; on rscode that was still 156 MB, most of it text
+//! digits: one `u32` costs ~6 bytes as JSON and 1-3 as a varint, and the
+//! weight vector repeated the origin/target of every weight that the edge
+//! map already carries.
 //!
-//! The encoding is still JSON over those interned fields: one `to_string`
-//! on save, read in place through `get_arc` on load, and the pack frame
-//! keeps storing UTF-8 text.
+//! This format is a flat binary stream: magic + version, then one section
+//! per field in a fixed order, all integers as LEB128 varints (zigzag for
+//! signed deltas), `f64` as its exact bit pattern. Sorted sequences
+//! (strings, map keys, destination lists, symbol indices) are stored as
+//! deltas. The string table is front-coded (sorted, so neighbours share
+//! long prefixes). Weights are stored as one table index per weight and
+//! the origin/target pairs are rebuilt from the edge map (plus module
+//! refs) when a sorted merge reproduces them exactly; otherwise the pairs
+//! are stored explicitly. Nothing is guessed: the merge mode is verified
+//! at encode and re-derived at decode, and a mismatch is a plain miss.
+//!
+//! Decode is strict: any truncation, bad index, unknown version or
+//! trailing byte yields `None` (the caller rebuilds and overwrites).
 
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::{Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Version of the blob's meaning. A different one is a miss (the key
 /// carries the index version too, so old blobs are never even looked up).
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
+
+const MAGIC: &[u8; 4] = b"MCIX";
 
 /// Interned strings: sorted and unique, so the table is deterministic.
 struct Strings {
@@ -48,56 +57,260 @@ impl Strings {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct PackedSymbol {
-    i: u32,
-    n: u32,
-    k: u32,
-    f: u32,
-    l: u32,
-    e: u32,
+// ---------------------------------------------------------------- writer
+
+/// Growable byte sink with the primitives of the format.
+#[derive(Default)]
+struct Writer {
+    buf: Vec<u8>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Packed {
-    v: u32,
-    s: Vec<String>,
-    sy: Vec<PackedSymbol>,
-    e: Vec<(u32, Vec<u32>)>,
-    se: Vec<(u32, Vec<u32>)>,
-    wo: Vec<u32>,
-    wt: Vec<u32>,
-    /// Unique weight bit patterns, and one index per weight: the values
-    /// repeat massively (a handful of quotas covers most edges), so the
-    /// table costs nothing and the per-weight index is a few bytes.
-    wv: Vec<u64>,
-    wi: Vec<u32>,
-    co: Vec<(u32, Vec<(u32, u32)>)>,
-    br: Vec<(u32, u32)>,
-    mr: Vec<(u32, Vec<u32>)>,
-    smr: Vec<(u32, Vec<u32>)>,
-    r: Vec<u32>,
-    pr: Vec<u32>,
-    re: Vec<(u32, i64)>,
-    rbr: Vec<(u32, Vec<u32>)>,
-    lv: Vec<(u32, Vec<u32>)>,
-    pg: Vec<(u32, f64)>,
-    rk: Vec<(u32, f64)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    du: Option<DuplicatesReport>,
+impl Writer {
+    fn u8(&mut self, v: u8) {
+        self.buf.push(v);
+    }
+
+    /// LEB128: 7 bits per byte, low bits first.
+    fn uvar(&mut self, mut v: u64) {
+        while v >= 0x80 {
+            self.buf.push((v as u8) | 0x80);
+            v >>= 7;
+        }
+        self.buf.push(v as u8);
+    }
+
+    /// Zigzag: signed deltas as small unsigned numbers.
+    fn svar(&mut self, v: i64) {
+        self.uvar(((v << 1) ^ (v >> 63)) as u64);
+    }
+
+    fn u64le(&mut self, v: u64) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn f64(&mut self, v: f64) {
+        self.u64le(v.to_bits());
+    }
+
+    fn bytes(&mut self, b: &[u8]) {
+        self.uvar(b.len() as u64);
+        self.buf.extend_from_slice(b);
+    }
+
+    fn list(&mut self, v: &[u32]) {
+        self.uvar(v.len() as u64);
+        let mut prev = 0i64;
+        for &x in v {
+            self.svar(x as i64 - prev);
+            prev = x as i64;
+        }
+    }
 }
 
-fn pack_map(m: &BTreeMap<String, Vec<String>>, t: &Strings) -> Vec<(u32, Vec<u32>)> {
-    m.iter()
-        .map(|(k, vs)| (t.ix(k), vs.iter().map(|v| t.ix(v)).collect()))
-        .collect()
+// ---------------------------------------------------------------- reader
+
+/// Bounds-checked cursor: every read is an `Option`, a short stream is a
+/// miss and never a panic.
+struct Reader<'a> {
+    b: &'a [u8],
+    pos: usize,
 }
+
+impl<'a> Reader<'a> {
+    fn new(b: &'a [u8]) -> Self {
+        Reader { b, pos: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.b.len() - self.pos
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        let v = *self.b.get(self.pos)?;
+        self.pos += 1;
+        Some(v)
+    }
+
+    fn uvar(&mut self) -> Option<u64> {
+        let mut out = 0u64;
+        let mut shift = 0u32;
+        loop {
+            let byte = self.u8()?;
+            if shift >= 64 {
+                return None;
+            }
+            out |= ((byte & 0x7f) as u64) << shift;
+            if byte & 0x80 == 0 {
+                return Some(out);
+            }
+            shift += 7;
+        }
+    }
+
+    fn svar(&mut self) -> Option<i64> {
+        let v = self.uvar()?;
+        Some(((v >> 1) as i64) ^ -((v & 1) as i64))
+    }
+
+    fn u64le(&mut self) -> Option<u64> {
+        let b: [u8; 8] = self.b.get(self.pos..self.pos + 8)?.try_into().ok()?;
+        self.pos += 8;
+        Some(u64::from_le_bytes(b))
+    }
+
+    fn f64(&mut self) -> Option<f64> {
+        Some(f64::from_bits(self.u64le()?))
+    }
+
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let n = usize::try_from(self.uvar()?).ok()?;
+        let out = self.b.get(self.pos..self.pos.checked_add(n)?)?;
+        self.pos += n;
+        Some(out)
+    }
+
+    fn list(&mut self) -> Option<Vec<u32>> {
+        let n = usize::try_from(self.uvar()?).ok()?;
+        // Each element is at least one byte: a count over the remaining
+        // bytes is damage, and this keeps a corrupt blob from allocating.
+        if n > self.remaining() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n);
+        let mut prev = 0i64;
+        for _ in 0..n {
+            prev = prev.checked_add(self.svar()?)?;
+            out.push(u32::try_from(prev).ok()?);
+        }
+        Some(out)
+    }
+}
+
+// ------------------------------------------------------- shared helpers
+
+fn prefix_len(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+/// Sorted strings, front-coded: common prefix with the previous one plus
+/// the differing suffix. On rscode the table is 4.9 MB raw, ~1.6 MB here.
+fn write_strings(w: &mut Writer, list: &[String]) {
+    w.uvar(list.len() as u64);
+    let mut prev = "";
+    for s in list {
+        let common = prefix_len(prev, s);
+        w.uvar(common as u64);
+        w.bytes(&s.as_bytes()[common..]);
+        prev = s;
+    }
+}
+
+fn read_strings(r: &mut Reader) -> Option<Vec<String>> {
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut prev = String::new();
+    for _ in 0..n {
+        let common = usize::try_from(r.uvar()?).ok()?;
+        if common > prev.len() || !prev.is_char_boundary(common) {
+            return None;
+        }
+        let suffix = std::str::from_utf8(r.bytes()?).ok()?;
+        let mut next = String::with_capacity(common + suffix.len());
+        next.push_str(&prev[..common]);
+        next.push_str(suffix);
+        out.push(next.clone());
+        prev = next;
+    }
+    Some(out)
+}
+
+/// Cursor over a packed map flattened in order: `(entry, target)`.
+type Walk = (usize, usize);
+
+fn peek(map: &[(u32, Vec<u32>)], p: &mut Walk) -> Option<(u32, u32)> {
+    let (i, j) = *p;
+    let (k, vs) = map.get(i)?;
+    vs.get(j).map(|v| (*k, *v))
+}
+
+fn advance(map: &[(u32, Vec<u32>)], p: &mut Walk) {
+    let (i, j) = *p;
+    if j + 1 < map[i].1.len() {
+        p.1 = j + 1;
+    } else {
+        *p = (i + 1, 0);
+    }
+}
+
+/// Next pair of the sorted merge of two packed maps. Equal pairs come
+/// from the first stream (the merge is a total order, so it is exact).
+fn merged_next(
+    a: &[(u32, Vec<u32>)],
+    pa: &mut Walk,
+    b: &[(u32, Vec<u32>)],
+    pb: &mut Walk,
+) -> Option<(u32, u32)> {
+    match (peek(a, pa), peek(b, pb)) {
+        (Some(x), Some(y)) if x <= y => {
+            advance(a, pa);
+            Some(x)
+        }
+        (Some(_), Some(y)) => {
+            advance(b, pb);
+            Some(y)
+        }
+        (Some(x), None) => {
+            advance(a, pa);
+            Some(x)
+        }
+        (None, Some(y)) => {
+            advance(b, pb);
+            Some(y)
+        }
+        (None, None) => None,
+    }
+}
+
+fn is_sorted_map(map: &[(u32, Vec<u32>)]) -> bool {
+    let mut p = (0, 0);
+    let mut prev = None;
+    while let Some(x) = peek(map, &mut p) {
+        if prev.is_some_and(|q| q > x) {
+            return false;
+        }
+        prev = Some(x);
+        advance(map, &mut p);
+    }
+    true
+}
+
+/// Whether the sorted merge of `e` and `mr` is exactly `pairs` (both maps
+/// must be sorted; the caller checks that first).
+fn pairs_align(
+    e: &[(u32, Vec<u32>)],
+    mr: &[(u32, Vec<u32>)],
+    pairs: impl Iterator<Item = (u32, u32)>,
+) -> bool {
+    let (mut pa, mut pb) = ((0, 0), (0, 0));
+    let mut pairs = pairs;
+    while let Some(m) = merged_next(e, &mut pa, mr, &mut pb) {
+        if pairs.next() != Some(m) {
+            return false;
+        }
+    }
+    pairs.next().is_none()
+}
+
+// ---------------------------------------------------------------- encode
 
 pub(crate) fn encode(
     views: &ViewsGraph,
     rank: &BTreeMap<String, f64>,
     duplicates: &Option<DuplicatesReport>,
-) -> String {
+) -> Vec<u8> {
     // One pass over every string the graph references, straight into a
     // set: dedup first (hash), sort only the ~tens of thousands unique.
     let mut seen: HashSet<&str> = HashSet::new();
@@ -133,179 +346,436 @@ pub(crate) fn encode(
     seen.extend(rank.keys().map(String::as_str));
 
     let t = Strings::from_set(seen);
-    // Weight values as an interning table of exact bit patterns: f64
-    // keys are not `Ord` and `-0.0`/NaN must survive too.
-    let mut wbits: Vec<u64> = views
-        .weights
-        .iter()
-        .map(|w| w.weight.to_bits())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    wbits.sort_unstable();
+    let mut w = Writer::default();
+    w.buf.extend_from_slice(MAGIC);
+    w.uvar(VERSION as u64);
+
+    write_strings(&mut w, &t.list);
+
+    w.uvar(views.symbols.len() as u64);
+    for s in &views.symbols {
+        w.uvar(t.ix(&s.id) as u64);
+        w.uvar(t.ix(&s.name) as u64);
+        w.uvar(t.ix(&s.kind) as u64);
+        w.uvar(t.ix(&s.file) as u64);
+        w.uvar(s.line as u64);
+        w.uvar(s.end as u64);
+    }
+
+    let e = pack_map(&views.edges, &t);
+    let se = pack_map(&views.strong_edges, &t);
+    let mr = pack_map(&views.module_refs, &t);
+    let smr = pack_map(&views.strong_module_refs, &t);
+    write_map_packed(&mut w, &e);
+    write_map_packed(&mut w, &se);
+
+    // Weights: one index into the value table per weight, in weight order.
+    // The value table is sorted by frequency (most common first) so the
+    // index varint stays short; ties by bits keep it deterministic.
+    let mut freq: HashMap<u64, u64> = HashMap::new();
+    for x in &views.weights {
+        *freq.entry(x.weight.to_bits()).or_default() += 1;
+    }
+    let mut wbits: Vec<u64> = freq.keys().copied().collect();
+    wbits.sort_unstable_by(|a, b| freq[b].cmp(&freq[a]).then(a.cmp(b)));
     let wpos: HashMap<u64, u32> = wbits
         .iter()
         .enumerate()
         .map(|(i, b)| (*b, i as u32))
         .collect();
-    let packed = Packed {
-        v: VERSION,
-        s: t.list.clone(),
-        sy: views
-            .symbols
-            .iter()
-            .map(|s| PackedSymbol {
-                i: t.ix(&s.id),
-                n: t.ix(&s.name),
-                k: t.ix(&s.kind),
-                f: t.ix(&s.file),
-                l: s.line,
-                e: s.end,
-            })
-            .collect(),
-        e: pack_map(&views.edges, &t),
-        se: pack_map(&views.strong_edges, &t),
-        wo: views.weights.iter().map(|w| t.ix(&w.origin)).collect(),
-        wt: views.weights.iter().map(|w| t.ix(&w.target)).collect(),
-        wv: wbits.iter().copied().collect(),
-        wi: views
-            .weights
-            .iter()
-            .map(|w| wpos[&w.weight.to_bits()])
-            .collect(),
-        co: views
-            .call_order
-            .iter()
-            .map(|(k, vs)| {
-                (
-                    t.ix(k),
-                    vs.iter().map(|(l, s)| (*l, t.ix(s))).collect(),
-                )
-            })
-            .collect(),
-        br: views
-            .branches
-            .iter()
-            .map(|(k, v)| (t.ix(k), t.ix(v)))
-            .collect(),
-        mr: pack_map(&views.module_refs, &t),
-        smr: pack_map(&views.strong_module_refs, &t),
-        r: views.roots.iter().map(|s| t.ix(s)).collect(),
-        pr: views.product_roots.iter().map(|s| t.ix(s)).collect(),
-        re: views
-            .reasons
-            .iter()
-            .map(|(k, n)| (t.ix(k), *n))
-            .collect(),
-        rbr: pack_map(&views.roots_by_reason, &t),
-        lv: pack_map(&views.levels, &t),
-        pg: views
-            .pagerank
-            .iter()
-            .map(|p| (t.ix(&p.id), p.mass))
-            .collect(),
-        rk: rank.iter().map(|(k, v)| (t.ix(k), *v)).collect(),
-        du: duplicates.clone(),
-    };
-    serde_json::to_string(&packed).expect("derived blob serializes")
+    let wi: Vec<u32> = views
+        .weights
+        .iter()
+        .map(|x| wpos[&x.weight.to_bits()])
+        .collect();
+    // Pair source: a sorted merge of edges and module refs reproduces the
+    // weight pairs exactly (verified here, never assumed); otherwise the
+    // pairs go explicit.
+    let aligned = is_sorted_map(&e)
+        && is_sorted_map(&mr)
+        && pairs_align(
+            &e,
+            &mr,
+            views
+                .weights
+                .iter()
+                .map(|x| (t.ix(&x.origin), t.ix(&x.target))),
+        );
+    w.u8(if aligned { 1 } else { 0 });
+    w.uvar(wbits.len() as u64);
+    for b in &wbits {
+        w.u64le(*b);
+    }
+    w.uvar(wi.len() as u64);
+    for x in &wi {
+        w.uvar(*x as u64);
+    }
+    if !aligned {
+        w.uvar(views.weights.len() as u64);
+        let (mut po, mut pt) = (0i64, 0i64);
+        for x in &views.weights {
+            let o = t.ix(&x.origin) as i64;
+            let p = t.ix(&x.target) as i64;
+            w.svar(o - po);
+            if o != po {
+                pt = 0;
+                po = o;
+            }
+            w.svar(p - pt);
+            pt = p;
+        }
+    }
+
+    // call_order: key delta, then (line delta, symbol delta) per entry.
+    w.uvar(views.call_order.len() as u64);
+    let mut prev_key = 0u32;
+    for (k, vs) in &views.call_order {
+        let k = t.ix(k);
+        w.uvar((k - prev_key) as u64);
+        prev_key = k;
+        w.uvar(vs.len() as u64);
+        let (mut pl, mut ps) = (0i64, 0i64);
+        for (line, s) in vs {
+            w.svar(*line as i64 - pl);
+            pl = *line as i64;
+            let i = t.ix(s) as i64;
+            w.svar(i - ps);
+            ps = i;
+        }
+    }
+
+    // branches: key delta + value index (map order is sorted).
+    w.uvar(views.branches.len() as u64);
+    let mut prev_key = 0u32;
+    for (k, v) in &views.branches {
+        let k = t.ix(k);
+        w.uvar((k - prev_key) as u64);
+        prev_key = k;
+        w.uvar(t.ix(v) as u64);
+    }
+
+    write_map_packed(&mut w, &smr);
+    write_map_packed(&mut w, &mr);
+
+    w.list(&views.roots.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
+    w.list(&views.product_roots.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
+
+    w.uvar(views.reasons.len() as u64);
+    let mut prev_key = 0u32;
+    for (k, n) in &views.reasons {
+        let k = t.ix(k);
+        w.uvar((k - prev_key) as u64);
+        prev_key = k;
+        w.svar(*n);
+    }
+
+    write_map_packed(&mut w, &pack_map(&views.roots_by_reason, &t));
+    write_map_packed(&mut w, &pack_map(&views.levels, &t));
+
+    // pagerank: id delta + exact f64 bits (order is the export's).
+    w.uvar(views.pagerank.len() as u64);
+    let mut prev = 0i64;
+    for p in &views.pagerank {
+        let i = t.ix(&p.id) as i64;
+        w.svar(i - prev);
+        prev = i;
+        w.f64(p.mass);
+    }
+
+    // rank: key delta + exact f64 bits (BTreeMap order).
+    w.uvar(rank.len() as u64);
+    let mut prev_key = 0u32;
+    for (k, v) in rank {
+        let k = t.ix(k);
+        w.uvar((k - prev_key) as u64);
+        prev_key = k;
+        w.f64(*v);
+    }
+
+    match duplicates {
+        None => w.u8(0),
+        Some(d) => {
+            w.u8(1);
+            let json = serde_json::to_vec(d).expect("duplicates serializes");
+            w.bytes(&json);
+        }
+    }
+    w.buf
 }
+
+/// [`write_map`] over an already packed map (indices, not strings).
+fn write_map_packed(w: &mut Writer, m: &[(u32, Vec<u32>)]) {
+    w.uvar(m.len() as u64);
+    let mut prev_key = 0u32;
+    for (k, vs) in m {
+        w.uvar((*k - prev_key) as u64);
+        prev_key = *k;
+        w.list(vs);
+    }
+}
+
+fn pack_map(m: &BTreeMap<String, Vec<String>>, t: &Strings) -> Vec<(u32, Vec<u32>)> {
+    m.iter()
+        .map(|(k, vs)| (t.ix(k), vs.iter().map(|v| t.ix(v)).collect()))
+        .collect()
+}
+
+fn read_map_packed(r: &mut Reader) -> Option<Vec<(u32, Vec<u32>)>> {
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut prev_key = 0u32;
+    for _ in 0..n {
+        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
+        out.push((prev_key, r.list()?));
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------- decode
 
 /// Decode a stored blob. `None` on any damage or a foreign version: the
 /// caller rebuilds and overwrites, a miss is never an error.
 pub(crate) fn decode(
-    text: &str,
+    bytes: &[u8],
 ) -> Option<(ViewsGraph, BTreeMap<String, f64>, Option<DuplicatesReport>)> {
-    let p: Packed = serde_json::from_str(text).ok()?;
-    if p.v != VERSION {
+    let mut r = Reader::new(bytes);
+    if r.b.get(..MAGIC.len())? != MAGIC {
         return None;
     }
-    let get = |i: u32| -> Option<&str> { p.s.get(i as usize).map(String::as_str) };
-    let own = |i: u32| -> Option<String> { get(i).map(str::to_owned) };
+    r.pos = MAGIC.len();
+    if r.uvar()? != VERSION as u64 {
+        return None;
+    }
+    let strings = read_strings(&mut r)?;
+    let s = |i: u32| -> Option<&str> { strings.get(i as usize).map(String::as_str) };
+    let own = |i: u32| -> Option<String> { s(i).map(str::to_owned) };
     let list = |v: &[u32]| -> Option<Vec<String>> { v.iter().map(|&i| own(i)).collect() };
-    let map =
-        |m: &[(u32, Vec<u32>)]| -> Option<BTreeMap<String, Vec<String>>> {
-            m.iter()
-                .map(|(k, vs)| Some((own(*k)?, list(vs)?)))
-                .collect()
-        };
 
-    let symbols = p
-        .sy
-        .iter()
-        .map(|s| {
-            Some(Symbol {
-                id: own(s.i)?,
-                name: own(s.n)?,
-                kind: own(s.k)?,
-                file: own(s.f)?,
-                line: s.l,
-                end: s.e,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if p.wo.len() != p.wt.len() || p.wo.len() != p.wi.len() {
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
         return None;
     }
-    let weights = p
-        .wo
-        .iter()
-        .zip(&p.wt)
-        .zip(&p.wi)
-        .map(|((&o, &t), &i)| {
-            Some(Weight {
-                origin: own(o)?,
-                target: own(t)?,
-                weight: f64::from_bits(*p.wv.get(i as usize)?),
+    let mut symbols = Vec::with_capacity(n);
+    for _ in 0..n {
+        let i = u32::try_from(r.uvar()?).ok()?;
+        let name = u32::try_from(r.uvar()?).ok()?;
+        let kind = u32::try_from(r.uvar()?).ok()?;
+        let file = u32::try_from(r.uvar()?).ok()?;
+        let line = u32::try_from(r.uvar()?).ok()?;
+        let end = u32::try_from(r.uvar()?).ok()?;
+        symbols.push(Symbol {
+            id: own(i)?,
+            name: own(name)?,
+            kind: own(kind)?,
+            file: own(file)?,
+            line,
+            end,
+        });
+    }
+
+    let edges = read_map_packed(&mut r)?;
+    let strong_edges = read_map_packed(&mut r)?;
+
+    let mode = r.u8()?;
+    let nw = usize::try_from(r.uvar()?).ok()?;
+    if nw > r.remaining() / 8 {
+        return None;
+    }
+    let mut wv = Vec::with_capacity(nw);
+    for _ in 0..nw {
+        wv.push(r.u64le()?);
+    }
+    let nwi = usize::try_from(r.uvar()?).ok()?;
+    if nwi > r.remaining() {
+        return None;
+    }
+    let mut wi = Vec::with_capacity(nwi);
+    for _ in 0..nwi {
+        wi.push(u32::try_from(r.uvar()?).ok()?);
+    }
+    // Mode 0 carries its pairs here; mode 1 rebuilds them from the merge of
+    // edges and module refs, so it waits until module refs are read below.
+    let explicit = match mode {
+        0 => {
+            let np = usize::try_from(r.uvar()?).ok()?;
+            if np != nwi {
+                return None;
+            }
+            let (mut po, mut pt) = (0i64, 0i64);
+            let mut pairs = Vec::with_capacity(np);
+            for _ in 0..np {
+                let o = po.checked_add(r.svar()?)?;
+                if o != po {
+                    pt = 0;
+                    po = o;
+                }
+                let p = pt.checked_add(r.svar()?)?;
+                pt = p;
+                pairs.push((u32::try_from(o).ok()?, u32::try_from(p).ok()?));
+            }
+            Some(pairs)
+        }
+        1 => None,
+        _ => return None,
+    };
+
+    let mut call_order = BTreeMap::new();
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut prev_key = 0u32;
+    for _ in 0..n {
+        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
+        let key = strings.get(prev_key as usize)?.clone();
+        let len = usize::try_from(r.uvar()?).ok()?;
+        if len > r.remaining() {
+            return None;
+        }
+        let mut vs = Vec::with_capacity(len);
+        let (mut pl, mut ps) = (0i64, 0i64);
+        for _ in 0..len {
+            pl = pl.checked_add(r.svar()?)?;
+            ps = ps.checked_add(r.svar()?)?;
+            vs.push((u32::try_from(pl).ok()?, strings.get(usize::try_from(ps).ok()?)?.clone()));
+        }
+        call_order.insert(key, vs);
+    }
+
+    let mut branches = BTreeMap::new();
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut prev_key = 0u32;
+    for _ in 0..n {
+        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
+        let key = strings.get(prev_key as usize)?.clone();
+        branches.insert(key, own(u32::try_from(r.uvar()?).ok()?)?);
+    }
+
+    let strong_module_refs = map_from_packed(read_map_packed(&mut r)?, &strings)?;
+    let module_refs = read_map_packed(&mut r)?;
+    let roots = list(&r.list()?)?;
+    let product_roots = list(&r.list()?)?;
+
+    let mut reasons = BTreeMap::new();
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut prev_key = 0u32;
+    for _ in 0..n {
+        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
+        let key = strings.get(prev_key as usize)?.clone();
+        reasons.insert(key, r.svar()?);
+    }
+
+    let roots_by_reason = map_from_packed(read_map_packed(&mut r)?, &strings)?;
+    let levels = map_from_packed(read_map_packed(&mut r)?, &strings)?;
+
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut pagerank = Vec::with_capacity(n);
+    let mut prev = 0i64;
+    for _ in 0..n {
+        prev = prev.checked_add(r.svar()?)?;
+        pagerank.push(PageRankEntry {
+            id: own(u32::try_from(prev).ok()?)?,
+            mass: r.f64()?,
+        });
+    }
+
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut rank = BTreeMap::new();
+    let mut prev_key = 0u32;
+    for _ in 0..n {
+        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
+        let key = strings.get(prev_key as usize)?.clone();
+        rank.insert(key, r.f64()?);
+    }
+
+    let duplicates = match r.u8()? {
+        0 => None,
+        1 => Some(serde_json::from_slice(r.bytes()?).ok()?),
+        _ => return None,
+    };
+    if r.remaining() != 0 {
+        return None;
+    }
+
+    let weights = match explicit {
+        Some(pairs) => pairs
+            .iter()
+            .zip(&wi)
+            .map(|((o, p), x)| {
+                Some(Weight {
+                    origin: own(*o)?,
+                    target: own(*p)?,
+                    weight: f64::from_bits(*wv.get(*x as usize)?),
+                })
             })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let call_order = p
-        .co
-        .iter()
+            .collect::<Option<Vec<_>>>()?,
+        None => {
+            let (mut pa, mut pb) = ((0, 0), (0, 0));
+            let mut out = Vec::with_capacity(wi.len());
+            for x in &wi {
+                let (o, p) = merged_next(&edges, &mut pa, &module_refs, &mut pb)?;
+                out.push(Weight {
+                    origin: own(o)?,
+                    target: own(p)?,
+                    weight: f64::from_bits(*wv.get(*x as usize)?),
+                });
+            }
+            if merged_next(&edges, &mut pa, &module_refs, &mut pb).is_some() {
+                return None;
+            }
+            out
+        }
+    };
+
+    let views = ViewsGraph {
+        symbols,
+        edges: map_from_packed(edges, &strings)?,
+        strong_edges: map_from_packed(strong_edges, &strings)?,
+        weights,
+        call_order,
+        branches,
+        module_refs: map_from_packed(module_refs, &strings)?,
+        strong_module_refs,
+        roots,
+        product_roots,
+        reasons,
+        roots_by_reason,
+        levels,
+        pagerank,
+    };
+    Some((views, rank, duplicates))
+}
+
+/// Rebuild the string side of a packed map.
+fn map_from_packed(
+    m: Vec<(u32, Vec<u32>)>,
+    strings: &[String],
+) -> Option<BTreeMap<String, Vec<String>>> {
+    m.into_iter()
         .map(|(k, vs)| {
             Some((
-                own(*k)?,
-                vs.iter()
-                    .map(|(l, s)| Some((*l, own(*s)?)))
+                strings.get(k as usize)?.clone(),
+                vs.into_iter()
+                    .map(|i| strings.get(i as usize).cloned())
                     .collect::<Option<Vec<_>>>()?,
             ))
         })
-        .collect::<Option<BTreeMap<_, _>>>()?;
-    let pagerank = p
-        .pg
-        .iter()
-        .map(|(i, mass)| Some(PageRankEntry { id: own(*i)?, mass: *mass }))
-        .collect::<Option<Vec<_>>>()?;
-    let rank = p
-        .rk
-        .iter()
-        .map(|(k, v)| Some((own(*k)?, *v)))
-        .collect::<Option<BTreeMap<_, _>>>()?;
-    let views = ViewsGraph {
-        symbols,
-        edges: map(&p.e)?,
-        strong_edges: map(&p.se)?,
-        weights,
-        call_order,
-        branches: p
-            .br
-            .iter()
-            .map(|(k, v)| Some((own(*k)?, own(*v)?)))
-            .collect::<Option<BTreeMap<_, _>>>()?,
-        module_refs: map(&p.mr)?,
-        strong_module_refs: map(&p.smr)?,
-        roots: list(&p.r)?,
-        product_roots: list(&p.pr)?,
-        reasons: p
-            .re
-            .iter()
-            .map(|(k, n)| Some((own(*k)?, *n)))
-            .collect::<Option<BTreeMap<_, _>>>()?,
-        roots_by_reason: map(&p.rbr)?,
-        levels: map(&p.lv)?,
-        pagerank,
-    };
-    Some((views, rank, p.du))
+        .collect()
 }
 
 #[cfg(test)]
@@ -324,8 +794,8 @@ mod tests {
         }
     }
 
-    /// Homonyms (same name in two files) and fractional weights, with
-    /// every map channel populated.
+    /// Homonyms (same name in two files), fractional weights, `-0.0` and
+    /// NaN, with every map channel populated.
     fn fixture() -> (ViewsGraph, BTreeMap<String, f64>, Option<DuplicatesReport>) {
         let a = "a.rs:1:dup".to_owned();
         let b = "b.rs:1:dup".to_owned();
@@ -344,6 +814,8 @@ mod tests {
             weights: vec![
                 Weight { origin: main.clone(), target: a.clone(), weight: 0.5 },
                 Weight { origin: main.clone(), target: b.clone(), weight: 0.25 },
+                Weight { origin: a.clone(), target: b.clone(), weight: -0.0 },
+                Weight { origin: b.clone(), target: main.clone(), weight: f64::NAN },
             ],
             call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
             branches: BTreeMap::from([(main.clone(), "else".to_owned())]),
@@ -359,7 +831,12 @@ mod tests {
             )]),
             pagerank: vec![PageRankEntry { id: main.clone(), mass: 0.75 }],
         };
-        let rank = BTreeMap::from([(main, 0.75), (a.clone(), 0.125), (b.clone(), 0.125)]);
+        let rank = BTreeMap::from([
+            (main, 0.75),
+            (a.clone(), 0.125),
+            (b.clone(), -0.0),
+            ("nan.rs:1:x".to_owned(), f64::NAN),
+        ]);
         let dups = DuplicatesReport {
             analizadas: 1,
             blocks: 0,
@@ -376,32 +853,72 @@ mod tests {
         (views, rank, Some(dups))
     }
 
+    /// Candado (a): every field equal and every `f64` compared by bits, so
+    /// `-0.0` and NaN are exact instead of "not equal to itself".
+    fn same_views(x: &ViewsGraph, y: &ViewsGraph) -> bool {
+        x.symbols == y.symbols
+            && x.edges == y.edges
+            && x.strong_edges == y.strong_edges
+            && x.call_order == y.call_order
+            && x.branches == y.branches
+            && x.module_refs == y.module_refs
+            && x.strong_module_refs == y.strong_module_refs
+            && x.roots == y.roots
+            && x.product_roots == y.product_roots
+            && x.reasons == y.reasons
+            && x.roots_by_reason == y.roots_by_reason
+            && x.levels == y.levels
+            && x.weights.len() == y.weights.len()
+            && x.weights.iter().zip(&y.weights).all(|(a, b)| {
+                a.origin == b.origin && a.target == b.target && a.weight.to_bits() == b.weight.to_bits()
+            })
+            && x.pagerank.len() == y.pagerank.len()
+            && x.pagerank
+                .iter()
+                .zip(&y.pagerank)
+                .all(|(a, b)| a.id == b.id && a.mass.to_bits() == b.mass.to_bits())
+    }
+
+    fn same_rank(x: &BTreeMap<String, f64>, y: &BTreeMap<String, f64>) -> bool {
+        x.len() == y.len()
+            && x.iter()
+                .zip(y)
+                .all(|((ka, va), (kb, vb))| ka == kb && va.to_bits() == vb.to_bits())
+    }
+
     #[test]
     fn roundtrip_rebuilds_the_same_graph() {
-        // Candado (c): aristas, aristas firmes, pesos, niveles y rank.
+        // Candado (a): aristas, aristas firmes, pesos bit a bit, niveles y rank.
         let (views, rank, dups) = fixture();
-        let text = encode(&views, &rank, &dups);
-        let (views2, rank2, dups2) = decode(&text).expect("el blob decodifica");
-        assert_eq!(views2, views);
-        assert_eq!(rank2, rank);
+        let bytes = encode(&views, &rank, &dups);
+        let (views2, rank2, dups2) = decode(&bytes).expect("el blob decodifica");
+        assert!(same_views(&views2, &views), "el grafo reconstruido es idéntico");
+        assert!(same_rank(&rank2, &rank), "el rank es idéntico bit a bit");
         assert_eq!(dups2, dups);
-        // Determinista: el mismo estado da el mismo texto.
-        assert_eq!(encode(&views, &rank, &dups), text);
+        // Determinista: el mismo estado da los mismos bytes.
+        assert_eq!(encode(&views, &rank, &dups), bytes);
     }
 
     #[test]
     fn ids_are_stored_once() {
         // La tabla de strings guarda cada id una vez; aristas y pesos solo
-        // llevan índices.
+        // llevan índices. El frente compartido codifica prefijo + sufijo,
+        // así que se cuenta sobre la tabla decodificada, no sobre el
+        // literal crudo (que puede quedar partido).
         let (views, rank, dups) = fixture();
-        let text = encode(&views, &rank, &dups);
-        assert_eq!(text.matches("a.rs:1:dup").count(), 1);
-        assert_eq!(text.matches("b.rs:1:dup").count(), 1);
+        let bytes = encode(&views, &rank, &dups);
+        let mut r = Reader::new(&bytes);
+        r.pos = MAGIC.len();
+        r.uvar().expect("versión");
+        let table = read_strings(&mut r).expect("tabla de strings");
+        for id in ["a.rs:1:dup", "b.rs:1:dup"] {
+            assert_eq!(table.iter().filter(|s| *s == id).count(), 1, "{id}");
+        }
         let plain = serde_json::to_string(&(&views, &rank, &dups)).expect("json plano");
         assert!(
-            text.len() < plain.len(),
+            bytes.len() < plain.len(),
             "compacto {} < plano {}",
-            text.len(),
+            bytes.len(),
             plain.len()
         );
     }
@@ -409,11 +926,49 @@ mod tests {
     #[test]
     fn damaged_or_foreign_blob_is_a_miss() {
         let (views, rank, dups) = fixture();
-        let text = encode(&views, &rank, &dups);
-        assert!(decode(&text[..text.len() / 2]).is_none(), "truncado es miss");
-        assert!(decode("").is_none());
+        let bytes = encode(&views, &rank, &dups);
+        assert!(decode(&bytes[..bytes.len() / 2]).is_none(), "truncado es miss");
+        assert!(decode(&[]).is_none());
         // Versión ajena: se ignora sin error.
-        let otro = text.replacen("\"v\":2", "\"v\":1", 1);
+        let mut otro = bytes.clone();
+        otro[4] = 2; // la versión va como uvar tras el magic
         assert!(decode(&otro).is_none(), "versión ajena es miss");
+        // Basura al final: también miss.
+        let mut cola = bytes.clone();
+        cola.push(0);
+        assert!(decode(&cola).is_none());
+    }
+
+    #[test]
+    fn aligned_pairs_are_recognised() {
+        // Merge ordenado de aristas + refs de módulo == pares de pesos.
+        let e = vec![(1u32, vec![3u32])];
+        let mr = vec![(0u32, vec![2u32])];
+        assert!(pairs_align(&e, &mr, vec![(0, 2), (1, 3)].into_iter()));
+        // Un par que no está en el merge: se guarda explícito.
+        assert!(!pairs_align(&e, &mr, vec![(1, 3)].into_iter()));
+        assert!(!pairs_align(&e, &mr, vec![(0, 2), (1, 3), (1, 3)].into_iter()));
+    }
+
+    #[test]
+    fn aligned_weights_roundtrip() {
+        // Grafo donde los pesos son exactamente el merge de aristas y refs:
+        // ejercita el modo alineado (sin repetir origen/destino).
+        let a = "a.rs:1:a".to_owned();
+        let b = "b.rs:1:b".to_owned();
+        let views = ViewsGraph {
+            symbols: vec![sym(&a, "a", "a.rs", 1), sym(&b, "b", "b.rs", 1)],
+            edges: BTreeMap::from([(a.clone(), vec![b.clone()])]),
+            module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
+            weights: vec![
+                Weight { origin: "a.rs".to_owned(), target: "b.rs".to_owned(), weight: 1.0 },
+                Weight { origin: a.clone(), target: b.clone(), weight: 0.5 },
+            ],
+            ..ViewsGraph::default()
+        };
+        let rank = BTreeMap::new();
+        let bytes = encode(&views, &rank, &None);
+        let (views2, _, _) = decode(&bytes).expect("el blob alineado decodifica");
+        assert!(same_views(&views2, &views));
     }
 }

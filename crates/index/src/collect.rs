@@ -15,13 +15,12 @@
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.
 
-use mcview_extract::cache::{cache_disabled, DiskCache};
+use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::{Config, FileFacts};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
 /// `.py`), `ts.TSProject._files` (EXTENSIONS menos `.d.ts`) y el registro
@@ -243,17 +242,17 @@ fn extract_one_snapped(
     path: &Path,
     disk: &DiskCache,
     use_cache: bool,
-    snap: &BTreeMap<String, Arc<str>>,
+    snap: &BTreeMap<String, Value>,
 ) -> Option<((FileFacts, String), Option<String>)> {
     let bytes = std::fs::read(path).ok()?;
     let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
     if let Some(k) = &key {
-        if let Some(hit) = snap.get(k) {
+        if let Some(hit) = snap.get(k).map(Value::as_bytes) {
             if hit.is_empty() {
                 return None; // cached omission: the extractor emitted nothing
             }
-            if let Ok(facts) = serde_json::from_str::<FileFacts>(hit) {
-                let hash = sha256_hex(hit.as_bytes());
+            if let Ok(facts) = serde_json::from_slice::<FileFacts>(hit) {
+                let hash = sha256_hex(hit);
                 return Some(((facts, hash), Some(k.clone())));
             }
             // Corrupt/drifted entry: fall through and re-extract over it.

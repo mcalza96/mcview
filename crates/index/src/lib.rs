@@ -61,7 +61,7 @@ use std::path::Path;
 /// Index-cache format version. Bump whenever the derived blob's meaning
 /// changes (graph conversion, PageRank inputs): older entries are
 /// invisible by construction (the version is in the key).
-pub const INDEX_CACHE_VERSION: &str = "2";
+pub const INDEX_CACHE_VERSION: &str = "3";
 
 /// Census answer: counts, liveness levels and the runtime proof —
 /// everything the summary view prints, computed once here so the CLI
@@ -352,10 +352,10 @@ impl Index {
         // Disk layer: a previous process may have derived exactly this.
         if !cache_disabled() {
             let key = self.derived_key(&hash);
-            // `get_arc`: parse the stored text in place, without copying
-            // the whole derived blob first.
-            if let Some(text) = self.disk.get_arc(&key) {
-                if let Some((views, rank, duplicates)) = blob::decode(&text) {
+            // `get_bytes`: read the stored blob in place, without copying
+            // it first (binary since v3).
+            if let Some(bytes) = self.disk.get_bytes(&key) {
+                if let Some((views, rank, duplicates)) = blob::decode(&bytes) {
                     self.derived = Some(Derived {
                         hash,
                         views,
@@ -387,14 +387,14 @@ impl Index {
             return;
         }
         let Some(d) = &self.derived else { return };
-        let text = blob::encode(&d.views, &d.rank, &d.duplicates);
+        let bytes = blob::encode(&d.views, &d.rank, &d.duplicates);
         // The new blob supersedes any older derived blob in the pack
         // (same facts, new hash; or an older index version): keep only
         // it, so the pack stays bounded.
-        self.disk.put_unique_by_prefix_precompacted(
+        self.disk.put_unique_by_prefix_bytes(
             "index-v",
             &self.derived_key(&d.hash),
-            &text,
+            &bytes,
         );
     }
 
@@ -1213,22 +1213,22 @@ mod tests {
     }
 
     #[test]
-    fn old_index_blob_is_discarded_and_v2_written() {
-        // Candado (b): un pack con `index-v1-*` se lee sin error, el viejo
-        // se descarta y queda `index-v2-*`.
+    fn old_index_blob_is_discarded_and_v3_written() {
+        // Candado (b): un pack con `index-v2-*` se lee sin error, el viejo
+        // se descarta y queda `index-v3-*`.
         let root = temp_root("old-blob");
         let toml = write_project(&root);
         let cache = DiskCache::new(&root);
-        cache.put_unique_by_prefix("index-v", "index-v1-viejo", "{\"version\":1}");
+        cache.put_unique_by_prefix("index-v", "index-v2-viejo", "{\"version\":2}");
         cache.flush();
         drop(cache);
 
         let mut idx = Index::open(&toml).expect("abre con el blob viejo");
-        let _ = idx.views_graph(); // deriva: el v1 no es su clave, así que regenera
+        let _ = idx.views_graph(); // deriva: el v2 no es su clave, así que regenera
         drop(idx);
 
         let cache = DiskCache::new(&root);
-        assert_eq!(cache.get("index-v1-viejo"), None, "el blob viejo se descarta");
+        assert_eq!(cache.get("index-v2-viejo"), None, "el blob viejo se descarta");
         let blobs: Vec<String> = cache
             .snapshot()
             .keys()
@@ -1236,7 +1236,7 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(blobs.len(), 1, "queda un solo blob: {blobs:?}");
-        assert!(blobs[0].starts_with("index-v2-"), "el blob es v2: {blobs:?}");
+        assert!(blobs[0].starts_with("index-v3-"), "el blob es v3: {blobs:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

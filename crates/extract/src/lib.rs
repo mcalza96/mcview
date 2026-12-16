@@ -39,6 +39,7 @@ pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use serialize::facts_json;
 pub use python_extract::extract_python;
 pub use go_extract::extract_go;
+pub use go_extract::extract_go_for_path;
 pub use rust_extract::{extract_rust, extract_rust_for_path};
 pub use typescript::{extract_astro, extract_typescript};
 
@@ -143,9 +144,9 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
 }
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
-/// path or the extractor produced no facts. Same Rust special-case as
-/// [`extract_file`]: the path travels into the extractor. The TypeScript
-/// row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
+/// path or the extractor produced no facts. Same Rust and Go special-case as
+/// [`extract_file`]: the path travels into the extractor (module paths in
+/// Rust, platform suffix in Go). The TypeScript row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
 /// `pages/` directory are emitted as `astro_route` decorators, and
 /// (T-RUST-18Z) React Router framework exports in `app/root.tsx` as
 /// `react_router_root` decorators.
@@ -154,6 +155,9 @@ pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     isolated(path, || {
         if entry.id == "rust" {
             return extract_rust_for_path(path, src);
+        }
+        if entry.id == "go" {
+            return go_extract::extract_go_for_path(path, src);
         }
         if entry.id == "typescript" {
             return typescript::extract_typescript_for_path(path, src);
@@ -175,15 +179,19 @@ pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
 /// with empty facts for a Python file that does not parse.
 ///
 /// The Rust row resolves module paths against `path` (T-RUST-04Q:
-/// `super::`/`self::`/`crate::`, the file's `use` map and child modules),
-/// so it goes through the path-aware entry; every other row is
-/// path-agnostic and keeps its old call.
+/// `super::`/`self::`/`crate::`, the file's `use` map and child modules)
+/// and the Go row resolves the platform suffix against it
+/// (T-RUST-19AN: `_linux.go`), so they go through the path-aware entry;
+/// every other row is path-agnostic and keeps its old call.
 pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
     let lang = language_for_path(path)?;
     let rel = path.to_string_lossy().replace('\\', "/");
     isolated(&rel, || {
         if lang.id == "rust" {
             return extract_rust_for_path(&rel, src);
+        }
+        if lang.id == "go" {
+            return go_extract::extract_go_for_path(&rel, src);
         }
         (lang.extract)(src)
     })

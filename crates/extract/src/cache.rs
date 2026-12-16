@@ -939,7 +939,8 @@ mod tests {
     }
 
     #[test]
-    fn slow_flush_keeps_one_blob_per_unique_prefix() {
+    fn slow_paths_keep_one_blob_per_unique_prefix() {
+        // Camino lento de `flush`: el pack cambió en disco desde la carga.
         let root = temp_root("unique-slow");
         seed_and_move_pack(&root);
         // Esta instancia carga el pack (ve el blob viejo) y el pack cambia
@@ -961,17 +962,15 @@ mod tests {
             .collect();
         assert_eq!(blobs, vec!["index-v2-nuevo".to_owned()], "un solo blob por prefijo");
         let _ = std::fs::remove_dir_all(&root);
-    }
 
-    #[test]
-    fn drop_union_keeps_one_blob_per_unique_prefix() {
+        // Y el `persist_union` del Drop, sin flush explícito.
         let root = temp_root("unique-drop");
         seed_and_move_pack(&root);
         let cache = DiskCache::new(&root);
         assert_eq!(cache.get("index-v1-viejo").as_deref(), Some("{\"viejo\":1}"));
         move_pack(&root);
         cache.put_unique_by_prefix("index-v", "index-v2-nuevo", "{\"nuevo\":2}");
-        drop(cache); // sin flush: el Drop hace persist_union
+        drop(cache);
         let run = DiskCache::new(&root);
         assert_eq!(run.get("index-v1-viejo"), None, "el union no revive el hermano");
         assert_eq!(run.get("index-v2-nuevo").as_deref(), Some("{\"nuevo\":2}"));

@@ -827,6 +827,11 @@ The rules that keep it out of the way:
   blocks a tool and never builds the index; run `mcview --reindex` once.
 - **Once per file per session**, at most 1500 characters, always with the caveat. What a session
   was already shown lives in `.mcview/hooks/`.
+- **Fast after the first time.** Each orientation is stored in `.mcview/hooks/orient/` next to
+  the index and served without opening it (about 20 ms instead of 0.5 s or more) while the index
+  is unchanged, or for `MCVIEW_HOOK_CACHE_SECS` (default 600) after it changed: while an agent
+  edits, the index changes all the time, but who uses a file hardly does. The session start
+  brings the index up to date in a background process, so the first edit does not pay for it.
 - **Worktrees.** `.mcview/` is ignored by git, so a new worktree has no index. There the hook
   reads the main checkout's index (found with `git rev-parse --git-common-dir`) and says when
   your copy of the file differs from the indexed one, or that the file exists only in the

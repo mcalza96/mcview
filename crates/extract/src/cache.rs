@@ -59,10 +59,12 @@
 //! name and rename it over: last writer wins whole, the loser is just a
 //! miss on the next run — the pack is always legible, never garbage.
 
-use flate2::read::GzDecoder;
+use flate2::read::{DeflateDecoder, GzDecoder};
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -110,10 +112,75 @@ fn hex(bytes: &[u8]) -> String {
 /// still load through the legacy JSON path in [`read_pack_filtered`].
 const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 
-/// One stored value: facts and other text as UTF-8 (`Arc<str>`, so a hit
-/// only bumps a counter), derived blobs as opaque bytes. The frame layout
-/// is unchanged (a value is just bytes): valid UTF-8 decodes as text, the
-/// binary `index-v3` blob as bytes.
+/// Magic + version of one stored facts value (T-RUST-19BC): `MCF1` followed
+/// by raw deflate of the compact JSON text. Facts dominate the pack
+/// (140.188.142 B of 161.893.786 in rscode) and compression was the only
+/// measured form that gets them under a third of that (deflate: 12,1 MB;
+/// a per-file string table: 102,6 MB; a generic binary encoding: 64,0 MB),
+/// while making the warm run cheaper: its hash is over ~12 MB instead of
+/// ~140 MB. A value without this magic under a live key is the old format:
+/// never served, it is a miss and gets re-extracted and overwritten.
+const FACTS_MAGIC: &[u8; 4] = b"MCF1";
+
+/// Deflate level for stored facts. rscode's 140 MB of facts: level 1 →
+/// 17,8 MB compressing in 0,40 s and expanding in 0,33 s; level 6 →
+/// 12,1 MB in 1,80 s and 0,24 s. Compression happens once per miss (in the
+/// parallel extract loop), expansion on every warm hit: the slower write
+/// buys the faster read.
+const FACTS_LEVEL: u32 = 6;
+
+/// The stored form of one file's facts: [`FACTS_MAGIC`] + raw deflate of the
+/// compact JSON text. Deterministic for the same text (same backend, same
+/// level), which is what lets the per-file hash be the sha256 of these bytes
+/// both cold (just encoded) and warm (read back from the pack).
+pub fn facts_bytes(compacted: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(compacted.len() / 8 + 16);
+    out.extend_from_slice(FACTS_MAGIC);
+    let mut enc = DeflateEncoder::new(out, Compression::new(FACTS_LEVEL));
+    // Writing to a Vec cannot fail; a failure here would be a bug, not I/O.
+    enc.write_all(compacted.as_bytes())
+        .expect("facts encode into memory");
+    enc.finish().expect("facts encode into memory")
+}
+
+/// Inverse of [`facts_bytes`]: the compact JSON text. `None` when the value
+/// carries another magic, an old format, or a corrupt stream — the caller
+/// treats it as a miss and re-extracts, never as wrong facts.
+pub fn facts_text(stored: &[u8]) -> Option<String> {
+    let body = stored.strip_prefix(FACTS_MAGIC)?;
+    let mut out = String::new();
+    DeflateDecoder::new(body).read_to_string(&mut out).ok()?;
+    Some(out)
+}
+
+/// One stored value, classified by format:
+/// - empty: a cached omission (the extractor emitted nothing);
+/// - [`FACTS_MAGIC`]: this build's facts, kept as opaque bytes;
+/// - anything else under a live key: the old facts format (plain JSON
+///   text) — dropped, so it re-extracts instead of serving stale bytes;
+/// - anything else under a derived key: an opaque blob (a v2 JSON text or
+///   the v3 binary), carried for its own reader to validate.
+fn classify_value(key: &str, v: &[u8]) -> Option<Value> {
+    if v.is_empty() {
+        return Some(Value::Text(Arc::from("")));
+    }
+    if v.starts_with(FACTS_MAGIC) {
+        return Some(Value::Bytes(Arc::from(v)));
+    }
+    if key_is_live(key) {
+        return None;
+    }
+    Some(match std::str::from_utf8(v) {
+        Ok(s) => Value::Text(Arc::from(s)),
+        Err(_) => Value::Bytes(Arc::from(v)),
+    })
+}
+
+/// One stored value: facts as opaque bytes ([`facts_bytes`]: magic +
+/// deflate of the compact JSON text), other text as UTF-8 (`Arc<str>`, so a
+/// hit only bumps a counter), derived blobs as opaque bytes too. The frame
+/// layout is unchanged (a value is just bytes); the magic tells facts from
+/// the binary `index-v3` blob, and plain UTF-8 is the legacy text format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Text(Arc<str>),
@@ -198,14 +265,9 @@ fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Value>> {
         pos += vlen;
         let k = std::str::from_utf8(k).ok()?;
         if key_is_kept(k) {
-            // Facts are UTF-8 text; the binary derived blob is not. A
-            // damaged text value becomes binary and its text reader
-            // misses (re-extract), never wrong facts.
-            let v = match std::str::from_utf8(v) {
-                Ok(s) => Value::Text(Arc::from(s)),
-                Err(_) => Value::Bytes(Arc::from(v)),
-            };
-            map.insert(k.to_owned(), v);
+            if let Some(v) = classify_value(k, v) {
+                map.insert(k.to_owned(), v);
+            }
         }
     }
     if pos != bytes.len() {
@@ -394,7 +456,7 @@ impl DiskCache {
             bytes,
             map.into_iter()
                 .filter(|(k, _)| key_is_kept(k))
-                .map(|(k, v)| (k, Value::Text(Arc::from(v))))
+                .filter_map(|(k, v)| classify_value(&k, v.as_bytes()).map(|v| (k, v)))
                 .collect(),
         )
     }
@@ -414,22 +476,27 @@ impl DiskCache {
     }
 
     /// `Some(text)` on a hit — the empty string is a cached omission
-    /// (the extractor emitted nothing for that content). `None` on any
-    /// miss or problem. A hit marks the key live for the closing sweep.
-    /// Only a reference-count bump happens under the lock; the ~70 KB
-    /// copy happens outside it, so parallel warm gets never convoy.
+    /// (the extractor emitted nothing for that content), otherwise the
+    /// facts are expanded from their stored form. `None` on any miss or
+    /// problem. A hit marks the key live for the closing sweep.
+    /// Only a reference-count bump happens under the lock; the expansion
+    /// happens outside it, so parallel warm gets never convoy.
     pub fn get(&self, key: &str) -> Option<String> {
-        String::from_utf8(self.lookup(key)?.as_bytes().to_vec()).ok()
+        match self.lookup(key)? {
+            Value::Text(s) => Some(s.to_string()),
+            Value::Bytes(b) => facts_text(&b),
+        }
     }
 
-    /// Scoped read for hot paths (`collect`): the stored text with NO copy
-    /// at all — the `Arc` keeps the bytes alive while the caller parses
-    /// outside the lock. Marks live exactly like [`get`](Self::get).
-    /// `None` for a binary entry or when the lock is poisoned.
+    /// Scoped read for hot paths (`collect`): the facts text with NO copy of
+    /// the stored value at all — the `Arc` keeps the bytes alive while the
+    /// caller expands and parses outside the lock. Marks live exactly like
+    /// [`get`](Self::get). `None` for a binary entry that is not facts or
+    /// when the lock is poisoned.
     pub fn get_arc(&self, key: &str) -> Option<Arc<str>> {
         match self.lookup(key)? {
             Value::Text(s) => Some(s),
-            Value::Bytes(_) => None,
+            Value::Bytes(b) => facts_text(&b).map(Arc::from),
         }
     }
 
@@ -472,35 +539,59 @@ impl DiskCache {
     }
 
     /// Store one entry (facts text, or `""` for an omission). The value
-    /// is normalized ([`compact_value`]) on the way in — one choke point,
-    /// so the pack, the hashes and every reader agree on the stored form
-    /// no matter who puts. In-memory only; `flush` persists.
+    /// is normalized ([`compact_value`]) and compressed to its stored form
+    /// before the lock: one choke point, so the pack, the hashes and every
+    /// reader agree on the stored bytes no matter who puts, and the
+    /// compression never runs under the global mutex.
+    /// In-memory only; `flush` persists.
     /// Best-effort: a poisoned lock just drops — the next run re-extracts.
     pub fn put(&self, key: &str, text: &str) {
+        let normalized = compact_value(text);
+        let value = if normalized.is_empty() {
+            Value::Text(Arc::from(""))
+        } else {
+            Value::Bytes(Arc::from(facts_bytes(&normalized)))
+        };
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), Value::Text(Arc::from(compact_value(text))));
+        state.map.insert(key.to_owned(), value);
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
     }
 
-    /// Store an already-compacted value without re-normalizing: the caller
-    /// guarantees `text == compact_value(pretty)`. Hot bulk writers
+    /// Store an already-compacted facts value without re-normalizing: the
+    /// caller guarantees `text == compact_value(pretty)`. Hot bulk writers
     /// (`collect`) compact once and store here — routing through [`put`]
     /// would parse + serialize the ~70 KB value a second time on every
-    /// cold miss. All other callers keep using [`put`].
-    pub fn put_precompacted(&self, key: &str, compacted: &str) {
+    /// cold miss. Returns the bytes the pack now holds for `key` (the
+    /// caller hashes them: the per-file hash is the sha256 of the stored
+    /// value, identical cold and warm). All other callers keep using
+    /// [`put`].
+    pub fn put_precompacted(&self, key: &str, compacted: &str) -> Arc<[u8]> {
+        let value: Arc<[u8]> = if compacted.is_empty() {
+            Arc::from(&[][..])
+        } else {
+            Arc::from(facts_bytes(compacted))
+        };
         let Ok(mut state) = self.state.lock() else {
-            return;
+            return value;
         };
         Self::ensure_loaded_locked(&mut state, &self.pack_path());
-        state.map.insert(key.to_owned(), Value::Text(Arc::from(compacted)));
+        state.map.insert(
+            key.to_owned(),
+            if value.is_empty() {
+                Value::Text(Arc::from(""))
+            } else {
+                Value::Bytes(value.clone())
+            },
+        );
         state.live.insert(key.to_owned());
         state.touched = true;
         state.dirty = true;
+        value
     }
 
     /// Store one entry and drop every other entry under `prefix`
@@ -865,19 +956,15 @@ mod tests {
         let root = temp_root("version");
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         // Same content, another extractor build: hand-pack a foreign key
-        // next to today's entry (packs are gzip JSON anyone can write).
+        // next to today's entry (the frame is just bytes).
         let old = key.replace(EXTRACTOR_CODE_HASH, &"0".repeat(64));
         let dir = cache_dir(&root);
         std::fs::create_dir_all(&dir).expect("cache dir");
-        let mut raw: BTreeMap<String, String> = BTreeMap::new();
-        raw.insert(key.clone(), "{}".to_owned());
-        raw.insert(old.clone(), "{}".to_owned());
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        use std::io::Write as _;
-        enc.write_all(serde_json::to_string(&raw).expect("pack serializes").as_bytes())
-            .expect("gzip");
-        std::fs::write(dir.join(PACK_NAME), enc.finish().expect("gzip finish"))
-            .expect("plant mixed pack");
+        let stored = facts_bytes("{}");
+        let mut raw: BTreeMap<String, Value> = BTreeMap::new();
+        raw.insert(key.clone(), Value::Bytes(Arc::from(stored.clone())));
+        raw.insert(old.clone(), Value::Bytes(Arc::from(stored)));
+        std::fs::write(dir.join(PACK_NAME), encode_frame(&raw)).expect("plant mixed pack");
         let cache = DiskCache::new(&root);
         assert_eq!(cache.get(&key).as_deref(), Some("{}"));
         assert_eq!(cache.get(&old), None, "old-extractor entry must miss");
@@ -1031,11 +1118,15 @@ mod tests {
     #[test]
     fn binary_frame_roundtrips() {
         // El marco binario hace roundtrip byte-exacto; lo ajeno se filtra
-        // y lo truncado es miss, no pánico. (La normalización a minificado
-        // vive en `put`, no en el marco: ver `put_normalizes_values`.)
+        // y lo truncado es miss, no pánico. Los hechos vivos viajan en su
+        // formato (MCF1 + deflate): un texto plano bajo clave viva es el
+        // formato viejo y no se sirve.
         let k = cache_key(b"fn main() {}", "src/lib.rs");
         let mut map: BTreeMap<String, Value> = BTreeMap::new();
-        map.insert(k.clone(), Value::Text(Arc::from("{\"symbols\":[]}")));
+        map.insert(
+            k.clone(),
+            Value::Bytes(Arc::from(facts_bytes("{\"symbols\":[]}"))),
+        );
         map.insert("index-v1-abc".to_owned(), Value::Text(Arc::from("{\"rank\":{}}")));
         let back = decode_frame(&encode_frame(&map)).expect("frame round-trips");
         assert_eq!(back, map);
@@ -1044,6 +1135,12 @@ mod tests {
         assert!(
             decode_frame(&encode_frame(&foreign)).expect("decodes").is_empty(),
             "foreign keys never survive the frame"
+        );
+        let mut old: BTreeMap<String, Value> = BTreeMap::new();
+        old.insert(k, Value::Text(Arc::from("{\"symbols\":[]}")));
+        assert!(
+            decode_frame(&encode_frame(&old)).expect("decodes").is_empty(),
+            "old facts text is never served"
         );
         let raw = encode_frame(&map);
         assert!(decode_frame(&raw[..raw.len() / 2]).is_none());
@@ -1063,15 +1160,19 @@ mod tests {
     }
 
     #[test]
-    fn legacy_json_pack_still_loads() {
-        // Packs del 19E (objeto JSON con valores pretty, gzipped) cargan
-        // igual: el cambio de formato regenera al escribir, no rompe.
+    fn old_text_facts_are_discarded_and_replaced() {
+        // Candado (b) T-RUST-19BC: un pack con hechos en el formato viejo
+        // (texto JSON plano) se lee sin error, no se sirve, se reextrae lo
+        // necesario y queda una sola versión de cada archivo.
         let root = temp_root("legacy");
         let dir = cache_dir(&root);
         std::fs::create_dir_all(&dir).expect("cache dir");
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         let mut raw: BTreeMap<String, String> = BTreeMap::new();
         raw.insert(key.clone(), "{\"symbols\": []}".to_owned());
+        // Un blob derivado de texto viejo sí se conserva: su lector valida
+        // versión y contenido (aquí no hay walk que lo observe).
+        raw.insert("index-v1-abc".to_owned(), "{\"rank\":{}}".to_owned());
         let mut enc = GzEncoder::new(Vec::new(), Compression::default());
         use std::io::Write as _;
         enc.write_all(serde_json::to_string(&raw).expect("pack serializes").as_bytes())
@@ -1079,15 +1180,20 @@ mod tests {
         std::fs::write(dir.join(PACK_NAME), enc.finish().expect("gzip finish"))
             .expect("plant legacy pack");
         let cache = DiskCache::new(&root);
-        assert_eq!(cache.get(&key).as_deref(), Some("{\"symbols\": []}"));
-        // Al escribir, lo heredado se preserva tal cual (los lectores
-        // aceptan ambas formas) y lo nuevo sale minificado.
-        let key2 = cache_key(b"pub fn f() {}", "src/f.rs");
-        cache.put(&key2, "{}");
+        assert_eq!(cache.get(&key), None, "el formato viejo no se sirve");
+        assert_eq!(cache.get("index-v1-abc").as_deref(), Some("{\"rank\":{}}"));
+        // La reextracción escribe el formato nuevo sobre la misma clave.
+        cache.put_precompacted(&key, "{\"symbols\":[]}");
         cache.flush();
         let cache2 = DiskCache::new(&root);
-        assert_eq!(cache2.get(&key).as_deref(), Some("{\"symbols\": []}"));
-        assert_eq!(cache2.get(&key2).as_deref(), Some("{}"));
+        assert_eq!(cache2.get(&key).as_deref(), Some("{\"symbols\":[]}"));
+        let snapshot = cache2.snapshot();
+        assert_eq!(snapshot.len(), 2, "una versión por archivo + el blob");
+        assert_eq!(
+            snapshot.keys().filter(|k| *k == &key).count(),
+            1,
+            "una sola versión de cada archivo"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1110,5 +1216,95 @@ mod tests {
         let run2 = DiskCache::new(&root);
         assert_eq!(run2.get(&key).as_deref(), Some("{}"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn facts_value_is_versioned_and_strict() {
+        // El formato nuevo lleva magic + versión, es determinista y lo
+        // ajeno/truncado es miss, nunca hechos a medias.
+        let text = "{\"a\":[1,2]}";
+        let packed = facts_bytes(text);
+        assert_eq!(&packed[..4], FACTS_MAGIC);
+        assert_eq!(facts_text(&packed).as_deref(), Some(text));
+        assert_eq!(facts_bytes(text), packed, "codificación determinista");
+        assert_eq!(facts_text(b"MCF0otra-version"), None, "otra versión no se sirve");
+        assert_eq!(facts_text(&packed[..packed.len() - 1]), None, "truncado es miss");
+        assert_eq!(facts_text(b"{\"texto\":\"plano\"}"), None, "texto viejo no se sirve");
+    }
+
+    #[test]
+    fn facts_hash_is_the_same_cold_and_warm() {
+        // Candado (c): el hash de un archivo es igual en frío y en caliente.
+        // Es el sha256 de los bytes guardados; acá se fija que el caliente
+        // lee exactamente los bytes que el frío escribió.
+        let root = temp_root("hash");
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        let text = "{\"symbols\":[]}";
+        let cold = DiskCache::new(&root);
+        let stored = cold.put_precompacted(&key, text);
+        assert_eq!(&*stored, facts_bytes(text).as_slice());
+        cold.flush();
+        drop(cold);
+        let warm = DiskCache::new(&root);
+        let again = warm.get_bytes(&key).expect("hit");
+        assert_eq!(&*again, &*stored, "caliente lee los bytes que guardó el frío");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_test_fixture_roundtrips_through_the_stored_format() {
+        // Candado (a): para cada fixture de `crates/*/tests`, los hechos
+        // leídos del formato nuevo son iguales a los extraídos
+        // (comparando `facts_json`).
+        fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, f);
+                } else {
+                    f(&p);
+                }
+            }
+        }
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/");
+        let mut n = 0usize;
+        for entry in std::fs::read_dir(crates).expect("crates dir").flatten() {
+            let tests = entry.path().join("tests");
+            walk(&tests, &mut |p: &Path| {
+                let Ok(bytes) = std::fs::read(p) else {
+                    return;
+                };
+                let Ok(src) = std::str::from_utf8(&bytes) else {
+                    return;
+                };
+                let rel = p
+                    .strip_prefix(&tests)
+                    .expect("under tests")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let Some(facts) = crate::extract_for_path(&rel, src) else {
+                    return;
+                };
+                let text = serde_json::to_string(&crate::facts_json(&facts))
+                    .expect("facts serialize");
+                let packed = facts_bytes(&text);
+                let back = facts_text(&packed).expect("el formato nuevo decodifica");
+                let read: mcview_facts::FileFacts =
+                    serde_json::from_str(&back).expect("los hechos decodifican");
+                assert_eq!(
+                    crate::facts_json(&read),
+                    crate::facts_json(&facts),
+                    "ida y vuelta distinta en {rel} ({})",
+                    p.display()
+                );
+                n += 1;
+            });
+        }
+        assert!(n > 100, "se esperaban cientos de fixtures, se vieron {n}");
     }
 }

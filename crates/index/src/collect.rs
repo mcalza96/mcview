@@ -15,7 +15,7 @@
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.
 
-use mcview_extract::cache::{cache_disabled, DiskCache, Value};
+use mcview_extract::cache::{cache_disabled, facts_bytes, facts_text, DiskCache, Value};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::{Config, FileFacts};
 use rayon::prelude::*;
@@ -190,18 +190,18 @@ pub(crate) fn extract_one(
     let bytes = std::fs::read(path).ok()?;
     let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
     if let Some(k) = &key {
-        // `get_arc`: cero copias en caliente — el `Arc` mantiene los bytes
-        // mientras se parsea y hashea fuera del lock.
-        if let Some(hit) = disk.get_arc(k) {
+        // Raw stored bytes (no copy under the lock): the per-file hash is
+        // the sha256 of what the pack holds, so a warm hit hashes ~12 MB
+        // of compressed facts instead of ~140 MB of text, and the text is
+        // expanded outside the lock only to parse it.
+        if let Some(hit) = disk.get_bytes(k) {
             if hit.is_empty() {
                 return None; // cached omission: the extractor emitted nothing
             }
-            if let Ok(facts) = serde_json::from_str::<FileFacts>(&hit) {
-                // Hash over the observed text as-is: cold runs observe
-                // fresh text (normalized at `put`), warm runs read back
-                // those same bytes — one hash for both, with no extra
-                // parse on the hot path.
-                return Some((facts, sha256_hex(hit.as_bytes())));
+            if let Some(text) = facts_text(&hit) {
+                if let Ok(facts) = serde_json::from_str::<FileFacts>(&text) {
+                    return Some((facts, sha256_hex(&hit)));
+                }
             }
             // Corrupt/drifted entry: fall through and re-extract over it.
         }
@@ -214,10 +214,10 @@ pub(crate) fn extract_one(
             // no pretty print and no re-parse in between.
             let stored = serde_json::to_string(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            if let Some(k) = &key {
-                disk.put_precompacted(k, &stored);
-            }
-            let hash = sha256_hex(stored.as_bytes());
+            let hash = match &key {
+                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
+                None => sha256_hex(&facts_bytes(&stored)),
+            };
             Some((facts, hash))
         }
         None => {
@@ -251,9 +251,10 @@ fn extract_one_snapped(
             if hit.is_empty() {
                 return None; // cached omission: the extractor emitted nothing
             }
-            if let Ok(facts) = serde_json::from_slice::<FileFacts>(hit) {
-                let hash = sha256_hex(hit);
-                return Some(((facts, hash), Some(k.clone())));
+            if let Some(text) = facts_text(hit) {
+                if let Ok(facts) = serde_json::from_slice::<FileFacts>(text.as_bytes()) {
+                    return Some(((facts, sha256_hex(hit)), Some(k.clone())));
+                }
             }
             // Corrupt/drifted entry: fall through and re-extract over it.
         }
@@ -263,10 +264,10 @@ fn extract_one_snapped(
         Some(facts) => {
             let stored = serde_json::to_string(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            if let Some(k) = &key {
-                disk.put_precompacted(k, &stored);
-            }
-            let hash = sha256_hex(stored.as_bytes());
+            let hash = match &key {
+                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
+                None => sha256_hex(&facts_bytes(&stored)),
+            };
             Some(((facts, hash), None))
         }
         None => {
@@ -278,14 +279,14 @@ fn extract_one_snapped(
     }
 }
 
-/// Hash of one file's facts in canonical (driver) JSON shape — compacted
-/// (same normalization as the pack write path), so pushed facts hash like
-/// collected ones. Computed for facts that arrive without a file
-/// (embedder-pushed updates).
+/// Hash of one file's facts in canonical (driver) JSON shape, compacted and
+/// then compressed exactly as the pack stores it (T-RUST-19BC): the hash is
+/// the sha256 of the stored bytes, so pushed facts hash like collected ones
+/// (cold: just encoded; warm: read back from the pack).
 pub(crate) fn facts_hash(facts: &FileFacts) -> String {
     let text = serde_json::to_string(&facts_json(facts))
         .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-    sha256_hex(text.as_bytes())
+    sha256_hex(&facts_bytes(&text))
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

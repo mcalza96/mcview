@@ -221,6 +221,11 @@ pub struct Graph {
     /// TypeScript, T-RUST-19C retorno 1): la cadena que un import que
     /// llega al archivo debe seguir hasta la declaración.
     pub reexports: BTreeMap<String, Vec<(String, String, String)>>,
+    /// Archivos de código externo (T-RUST-19AS, `external = [...]` en el
+    /// toml): se leen para resolver llamadas, pero no producen el hallazgo
+    /// `DEAD_CANDIDATE`. Sin entrada (o con la entrada borrada a mano) el
+    /// conjunto queda vacío y todo cuenta como propio.
+    pub external_files: BTreeSet<String>,
 }
 
 impl Graph {
@@ -332,9 +337,14 @@ impl Graph {
 
         let dead: BTreeSet<String> = self
             .symbols
-            .keys()
-            .filter(|s| !reachable.contains(*s))
-            .cloned()
+            .iter()
+            // T-RUST-19AS: el código externo se lee para resolver (sus
+            // llamadas mantienen vivo lo que las usa), pero no produce
+            // hallazgos: nunca es DEAD_CANDIDATE.
+            .filter(|(id, s)| {
+                !reachable.contains(*id) && !self.external_files.contains(&s.file)
+            })
+            .map(|(id, _)| id.clone())
             .collect();
 
         let inter = |a: &BTreeSet<String>, b: &BTreeSet<String>| -> BTreeSet<String> {
@@ -725,6 +735,14 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         // él y la cadena siga hasta la declaración.
         g.by_file.entry(rel.clone()).or_default();
     }
+    // T-RUST-19AS: archivos bajo `external = [...]` del toml. Se indexan
+    // igual que el resto (sus llamadas resuelven y mantienen vivo lo que
+    // las usa); `levels` los aparta del hallazgo DEAD_CANDIDATE.
+    g.external_files = facts_by_file
+        .keys()
+        .filter(|rel| cfg.is_external(rel))
+        .cloned()
+        .collect();
     // sort estable por span ascendente: el más ajustado primero.
     let spans: BTreeMap<String, i64> = g
         .symbols
@@ -2908,7 +2926,8 @@ mod tests {
             route_object_prefixes: Vec::new(),
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
-            excluded_patterns: Vec::new(),
+            external_dirs: Vec::new(),
+        excluded_patterns: Vec::new(),
             ignored_dirs: mcview_facts::DEFAULT_IGNORED
                 .iter()
                 .map(|s| s.to_string())

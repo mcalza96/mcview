@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
+use super::common::{Findings, read, is_aux, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
 
 
 
@@ -618,6 +618,11 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
     // Sin excepciones por área: si CI lo corre, es una entrada (aunque
     // viva bajo `scripts/` o `tests/`).
     for (rel, why) in workflow_roots(root) {
+        // T-RUST-19AS: lo externo no da raíces aunque CI lo invoque: se
+        // lee para resolver, pero no es entrada del proyecto.
+        if under_external(&rel, &out.external) {
+            continue;
+        }
         add_entrypoint(&rel, &why, out, &mut seen, &mut by_file);
     }
 

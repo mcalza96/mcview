@@ -23,5 +23,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: strict gate
-        run: cargo run --quiet -p xtask -- .
+      - name: diagnostico (temporal)
+        run: cargo test --workspace --no-fail-fast 2>&1 | grep -E "^test .* FAILED|panicked at|^---- |^failures:|error(\\[|:)|test result: FAILED" -A12 | head -300

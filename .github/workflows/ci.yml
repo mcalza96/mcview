@@ -37,19 +37,6 @@ jobs:
             /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
             echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
           fi
-      - name: diagnostico windows (temporal)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          which rsvg-convert || echo "sin rsvg-convert"
-          cargo build -q -p mcview-cli
-          B="$PWD/target/debug/mcview.exe"; F=selfcheck/rust_fixture
-          (cd $F && "$B" --config mcview.toml --map) > a.txt 2> ae.txt; echo "codigo a=$?"
-          rm -rf /tmp/fx && mkdir -p /tmp/fx && cp -r $F /tmp/fx/ && (cd /tmp/fx/rust_fixture && "$B" --config mcview.toml --map) > b.txt 2> be.txt; echo "codigo b=$?"
-          echo "== diff stdout"; diff a.txt b.txt | head -30; echo "== diff stderr"; diff ae.txt be.txt | head -30
-          sed -i 's/let (code, _lines) = match label/let (code, lines) = match label/; s/^    code$/    for l in \&lines { eprintln!("{l}"); }\n    code/' xtask/src/main.rs
-          cargo run -q -p xtask -- . 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -vE '^ +[0-9]+ ' | tail -40 || true
-          git checkout xtask/src/main.rs
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
       # Los binarios que recibe el usuario, ejecutados en cada sistema

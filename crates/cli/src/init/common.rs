@@ -282,6 +282,15 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
                 if DEFAULT_IGNORED.contains(&fname.as_str()) {
                     continue;
                 }
+                // Issue #163: a build or cache output (Cargo's `target/`,
+                // any tool following the Cache Directory Tagging spec)
+                // carries `CACHEDIR.TAG`. Without this, `target/debug/examples`
+                // counted as an example root and the declared-vs-detected
+                // comparison changed with whether the tree was built. By the
+                // tag, not by the name: a `target/` of real source stays.
+                if entry.path().join("CACHEDIR.TAG").is_file() {
+                    continue;
+                }
                 let child_rel = if rel == "." {
                     fname.clone()
                 } else {

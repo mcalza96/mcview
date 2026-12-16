@@ -116,14 +116,8 @@ Instalación completa (mcview $CLI_VERSION / mcview-extract $EXTRACT_VERSION, sh
   $BIN_DIR/mcview
   $BIN_DIR/mcview-extract
 
-Configuración MCP (sin cambios si el prefijo es el habitual):
-  - ~/.claude.json y ~/.config/opencode/opencode.json ya apuntan a
-    $BIN_DIR/mcview --mcp: no hay que tocar nada, solo reiniciar esos
-    clientes para que tomen el binario nuevo.
-  - Claude Desktop (claude_desktop_config.json) no tiene entrada de
-    mcview hoy; para agregarla:
-      "mcview": { "command": "$BIN_DIR/mcview", "args": ["--mcp"] }
-
 Rollback: scripts/uninstall.sh (restaura el respaldo de pipx o lo
 reinstala editable; no borra el venv de pipx).
 EOF
+# Issue #163: lo que dice de los clientes MCP sale de leer sus archivos.
+sh "$ROOT/scripts/revisar_mcp.sh" "$BIN_DIR"

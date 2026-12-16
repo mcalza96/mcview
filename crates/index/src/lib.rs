@@ -51,7 +51,7 @@ mod blob;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache};
-use mcview_facts::{Config, FileFacts};
+use mcview_facts::{is_git_tree, Config, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -981,7 +981,7 @@ impl Index {
                 let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
                 if is_dir {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    if !cfg.ignored_dirs.contains(&name) {
+                    if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
                         subdirs.push(path);
                     }
                 } else if path.to_string_lossy().ends_with(".py") {

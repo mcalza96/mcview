@@ -24,7 +24,7 @@
 
 use mcview_extract::cache;
 use mcview_extract::{extract_for_path, facts_json};
-use mcview_facts::Config;
+use mcview_facts::{is_git_tree, Config};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,7 @@ fn main() {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if path.is_dir() {
-                if !ignored.contains_key(&name) {
+                if !ignored.contains_key(&name) && !is_git_tree(&path) {
                     pending.push(path);
                 }
                 continue;

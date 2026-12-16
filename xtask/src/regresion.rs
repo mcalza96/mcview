@@ -34,6 +34,8 @@ use std::process::Command;
 
 use mcview_views::signals::es_test;
 
+use crate::util;
+
 const AYUDA: &str = "\
 uso: cargo run -p xtask -- regresion [--manifiesto <ruta>] [--cache-dir <dir>] [--mcview-bin <bin>]\n\
      cargo run -p xtask -- regresion --preparar [--manifiesto <ruta>] [--cache-dir <dir>]\n\
@@ -94,6 +96,16 @@ fn raiz_workspace() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Arma el `cargo build` de release: fija `CARGO_BUILD_JOBS` al valor
+/// del entorno o al defecto (2). Un valor explícito siempre manda.
+fn comando_cargo(raiz: &Path) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.args(["build", "--release", "-p", "mcview-cli"])
+        .current_dir(raiz);
+    util::aplica_hilos(&mut cmd, "CARGO_BUILD_JOBS");
+    cmd
+}
+
 /// Compila mcview en release si falta el binario por defecto (M-464).
 fn asegura_release(destino: &Path) -> Result<(), String> {
     if destino.is_file() {
@@ -101,9 +113,7 @@ fn asegura_release(destino: &Path) -> Result<(), String> {
     }
     let raiz = raiz_workspace();
     println!("compilando mcview en release (cargo build --release -p mcview-cli)...");
-    let estado = Command::new("cargo")
-        .args(["build", "--release", "-p", "mcview-cli"])
-        .current_dir(&raiz)
+    let estado = comando_cargo(&raiz)
         .status()
         .map_err(|e| format!("no se pudo lanzar cargo: {e}"))?;
     if !estado.success() {
@@ -208,14 +218,24 @@ fn dir_temporal(prefijo: &str) -> Result<PathBuf, String> {
     Err("no se pudo crear un dir temporal exclusivo".to_owned())
 }
 
-/// Corre el binario en `dir` y devuelve su stdout.
-fn corre(bin: &str, dir: &Path, args: &[&str], sin_cache: bool) -> Result<String, String> {
+/// Arma el `Command` para el binario en `dir`: fija
+/// `RAYON_NUM_THREADS` al valor del entorno o al defecto (2). Un valor
+/// explícito siempre manda.
+fn comando_mcview(bin: &str, dir: &Path, args: &[&str], sin_cache: bool) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args(args).current_dir(dir);
+    util::aplica_hilos(&mut cmd, "RAYON_NUM_THREADS");
     if sin_cache {
         cmd.env("MCVIEW_EXTRACT_NO_CACHE", "1");
     }
-    let salida = cmd.output().map_err(|e| format!("mcview falló: no se pudo lanzar {bin}: {e}"))?;
+    cmd
+}
+
+/// Corre el binario en `dir` y devuelve su stdout.
+fn corre(bin: &str, dir: &Path, args: &[&str], sin_cache: bool) -> Result<String, String> {
+    let salida = comando_mcview(bin, dir, args, sin_cache)
+        .output()
+        .map_err(|e| format!("mcview falló: no se pudo lanzar {bin}: {e}"))?;
     if !salida.status.success() {
         let detalle = String::from_utf8_lossy(&salida.stderr);
         let ultima = detalle.lines().last().unwrap_or("").trim();
@@ -626,6 +646,8 @@ pub fn run(args: &[String]) -> i32 {
         "TOTAL ok={buenas} falla={malas} tiempo_total={:.1}s (release {bin})",
         inicio.elapsed().as_secs_f64()
     );
+    let (hilos, origen) = util::hilos_hijo("RAYON_NUM_THREADS");
+    println!("hilos={hilos} (RAYON_NUM_THREADS {origen})");
     if malas > 0 { 1 } else { 0 }
 }
 
@@ -705,5 +727,55 @@ mod tests {
         ]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(codigo, 1);
+    }
+
+    fn valor_env(cmd: &Command, nombre: &str) -> Option<String> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == nombre)
+            .and_then(|(_, v)| v)
+            .map(|v| v.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn mcview_sin_rayon_en_entorno_recibe_dos() {
+        let _candado = util::candado_env();
+        let guardado = std::env::var("RAYON_NUM_THREADS").ok();
+        std::env::remove_var("RAYON_NUM_THREADS");
+        let cmd = comando_mcview("mcview", Path::new("/tmp"), &["--version"], false);
+        assert_eq!(valor_env(&cmd, "RAYON_NUM_THREADS").as_deref(), Some("2"));
+        match guardado {
+            Some(v) => std::env::set_var("RAYON_NUM_THREADS", v),
+            None => std::env::remove_var("RAYON_NUM_THREADS"),
+        }
+    }
+
+    #[test]
+    fn cargo_sin_jobs_en_entorno_recibe_dos() {
+        let _candado = util::candado_env();
+        let guardado = std::env::var("CARGO_BUILD_JOBS").ok();
+        std::env::remove_var("CARGO_BUILD_JOBS");
+        let cmd = comando_cargo(Path::new("/tmp"));
+        let (puestos, origen) = util::hilos_hijo("CARGO_BUILD_JOBS");
+        assert_eq!(valor_env(&cmd, "CARGO_BUILD_JOBS").as_deref(), Some("2"));
+        assert_eq!((puestos.as_str(), origen), ("2", "por defecto"));
+        match guardado {
+            Some(v) => std::env::set_var("CARGO_BUILD_JOBS", v),
+            None => std::env::remove_var("CARGO_BUILD_JOBS"),
+        }
+    }
+
+    #[test]
+    fn cargo_con_jobs_en_entorno_respeta_valor() {
+        let _candado = util::candado_env();
+        let guardado = std::env::var("CARGO_BUILD_JOBS").ok();
+        std::env::set_var("CARGO_BUILD_JOBS", "6");
+        let cmd = comando_cargo(Path::new("/tmp"));
+        let (puestos, origen) = util::hilos_hijo("CARGO_BUILD_JOBS");
+        assert_eq!(valor_env(&cmd, "CARGO_BUILD_JOBS").as_deref(), Some("6"));
+        assert_eq!((puestos.as_str(), origen), ("6", "del entorno"));
+        match guardado {
+            Some(v) => std::env::set_var("CARGO_BUILD_JOBS", v),
+            None => std::env::remove_var("CARGO_BUILD_JOBS"),
+        }
     }
 }

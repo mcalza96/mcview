@@ -386,6 +386,11 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
                 .or_default()
                 .extend(ds.iter().map(|d| format!("{pre}{d}")));
         }
+        // T-RUST-19AS: el filtro de muertos viaja prefijado con el resto:
+        // un `levels()` sobre el grafo combinado aparta lo externo igual.
+        for f in &g.external_files {
+            graph.external_files.insert(format!("{pre}{f}"));
+        }
         for (k, v) in &g.locales {
             graph.locales.insert(format!("{pre}{k}"), v.clone());
         }
@@ -752,7 +757,8 @@ mod tests {
             route_object_prefixes: Vec::new(),
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
-            excluded_patterns: Vec::new(),
+            external_dirs: Vec::new(),
+        excluded_patterns: Vec::new(),
             ignored_dirs: BTreeSet::new(),
             areas: BTreeMap::new(),
             modules: BTreeMap::new(),

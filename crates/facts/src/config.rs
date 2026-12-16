@@ -83,6 +83,14 @@ pub struct Config {
     pub route_object_prefixes: Vec<String>,
     pub root_dirs: Vec<String>,
     pub product_dirs: Vec<String>,
+    /// Código externo (vendorizado, T-RUST-19AS): carpetas `vendor/`,
+    /// `vendored/`, `third_party/`/`third-party/` con señal de origen
+    /// ajeno, declaradas por `--init` como `external = [...]` arriba.
+    /// Se SIGUE leyendo para resolver llamadas (lo que el proyecto llama
+    /// de ahí cuenta como uso), pero no produce hallazgos: ni
+    /// `DEAD_CANDIDATE`, ni homónimos, ni copias entre tipos. Borrar una
+    /// entrada a mano vuelve a contar esa carpeta como código propio.
+    pub external_dirs: Vec<String>,
     /// Regex pattern strings, verbatim (see module note).
     pub excluded_patterns: Vec<String>,
     pub ignored_dirs: BTreeSet<String>,
@@ -135,6 +143,7 @@ impl Default for Config {
             route_object_prefixes: Vec::new(),
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
+            external_dirs: Vec::new(),
             excluded_patterns: Vec::new(),
             ignored_dirs: BTreeSet::new(),
             areas: BTreeMap::new(),
@@ -362,6 +371,17 @@ impl Config {
             route_object_prefixes: strings(roots.and_then(|r| r.get("route_object_suffixes"))),
             root_dirs: strings(roots.and_then(|r| r.get("dirs"))),
             product_dirs: strings(roots.and_then(|r| r.get("product_dirs"))),
+            // T-RUST-19AS: `external = [...]` vive en `[project]` (donde
+            // lo escribe `--init`) o a nivel top-level, nunca bajo otra
+            // cabecera (TOML la absorbería en esa tabla). Se aceptan ambas
+            // posiciones y se unen.
+            external_dirs: {
+                let mut v = strings(doc.get("external"));
+                v.extend(strings(project.and_then(|p| p.get("external"))));
+                v.sort();
+                v.dedup();
+                v
+            },
             excluded_patterns: strings(exclude.and_then(|e| e.get("patterns"))),
             ignored_dirs,
             areas: string_map(doc.get("areas")),
@@ -439,6 +459,16 @@ impl Config {
         self.product_dirs
             .iter()
             .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    /// Carpeta de código externo (T-RUST-19AS): la entrada se declara con
+    /// o sin `/` final; casa el prefijo por componente (`vendor/` no casa
+    /// con `vendored/`).
+    pub fn is_external(&self, rel: &str) -> bool {
+        self.external_dirs.iter().any(|d| {
+            let p = d.trim_end_matches('/');
+            !p.is_empty() && (rel == p || rel.starts_with(&format!("{p}/")))
+        })
     }
 
     /// Why this decorator marks a root, or `None` (python rule, verbatim).

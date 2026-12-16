@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, join_rel, normpath, WalkDir, glob_rel};
+use super::common::{Findings, join_rel, normpath, under_external, WalkDir, glob_rel};
 
 
 
@@ -231,6 +231,13 @@ fn path_dep_dirs(root: &Path, manifest_rel: &str, crate_dir: &str) -> Vec<String
 
 pub(crate) fn detect_rs(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     let crates = rust_crates(root, walked);
+    // T-RUST-19AS: un miembro del workspace bajo código externo no es un
+    // crate del proyecto (el paseo ya filtra lo externo sin manifiesto;
+    // esto cubre el miembro declarado a mano).
+    let crates: Vec<String> = crates
+        .into_iter()
+        .filter(|c| c.is_empty() || !under_external(c, &out.external))
+        .collect();
     let manifest_of = |m: &str| {
         if m.is_empty() {
             "Cargo.toml".to_string()

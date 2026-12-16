@@ -266,6 +266,7 @@ fn build_cfg(c: &CfgGolden) -> Config {
         route_object_prefixes: Vec::new(),
         root_dirs: c.root_dirs.clone(),
         product_dirs: c.product_dirs.clone(),
+        external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),
         areas: c.areas.clone(),

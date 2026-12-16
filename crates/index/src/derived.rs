@@ -440,6 +440,12 @@ pub(crate) fn homonym_entries(
         if cfg.excluded_from_duplicates(rel) {
             continue;
         }
+        // T-RUST-19AS: el código externo no produce homónimos ni copias
+        // entre tipos (ambos salen de estas entradas): se lee para
+        // resolver, pero sus copias no forman grupo.
+        if cfg.is_external(rel) {
+            continue;
+        }
         // T-RUST-18Y: delegation evidence rides on the entries so the
         // chokepoint (`analyze`) can tell a layered call apart from a
         // real divergence. `file_refs` is per file: the names it

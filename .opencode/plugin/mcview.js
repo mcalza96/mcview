@@ -1,0 +1,76 @@
+// mcview for opencode: before the first edit of each file in a session, the
+// edit's result carries mcview's orientation of that file (who uses it, what
+// it depends on, same-name copies). It asks `mcview hook`, the same entry the
+// Claude Code and Grok hooks use. Fail-open: any error, a missing index or a
+// slow view adds nothing and never blocks the tool.
+import { spawnSync } from "node:child_process";
+
+const EDIT = new Set(["edit", "write", "multiedit"]);
+// The service that runs plugins may not see your shell's PATH: MCVIEW_BIN
+// names the binary when `mcview` alone does not find it.
+const BIN = process.env.MCVIEW_BIN || "mcview";
+
+function ask(payload) {
+  try {
+    const r = spawnSync(BIN, ["hook"], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (r.status !== 0 || !r.stdout) return "";
+    const out = JSON.parse(r.stdout);
+    return (out && out.hookSpecificOutput && out.hookSpecificOutput.additionalContext) || "";
+  } catch {
+    return "";
+  }
+}
+
+function append(result, note) {
+  if (typeof result === "string") return result ? `${result}\n\n${note}` : note;
+  if (!result || typeof result !== "object") return result;
+  if (Array.isArray(result.content)) {
+    result.content.push({ type: "text", text: note });
+    return result;
+  }
+  if (typeof result.output === "string") {
+    result.output = result.output ? `${result.output}\n\n${note}` : note;
+    return result;
+  }
+  if (typeof result.content === "string") {
+    result.content = result.content ? `${result.content}\n\n${note}` : note;
+    return result;
+  }
+  return result;
+}
+
+export default {
+  id: "mcview.hook",
+  setup: async (ctx) => {
+    // The note waits here between the hooks before and after the same call
+    // (opencode gives both the same `id`, not the same event object).
+    const notes = new Map();
+    const cwd = () => (ctx.location && ctx.location.directory) || process.cwd();
+    await ctx.tool.hook("execute.before", async (event) => {
+      try {
+        if (!EDIT.has(String(event.tool || "").toLowerCase())) return;
+        const input = event.input || {};
+        const note = ask({
+          hook_event_name: "PreToolUse",
+          tool_name: "Edit",
+          session_id: event.sessionID || "opencode",
+          cwd: cwd(),
+          tool_input: { file_path: input.filePath || input.path || "", content: input.content || "" },
+        });
+        if (note && event.id) notes.set(event.id, note);
+      } catch {}
+    });
+    await ctx.tool.hook("execute.after", async (event) => {
+      try {
+        const note = notes.get(event.id);
+        if (!note) return;
+        notes.delete(event.id);
+        if (event.result !== undefined) event.result = append(event.result, note);
+      } catch {}
+    });
+  },
+};

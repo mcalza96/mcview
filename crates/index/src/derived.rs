@@ -830,13 +830,15 @@ fn build_exists_index(
     excluded: &[regex::Regex],
     lang: &str,
 ) -> Vec<(String, Vec<mcview_views::exists::IndexEntry>)> {
+    use rayon::prelude::*;
+    // Same walk and order as always: a directory's files, then its subdirs.
     fn walk(
         dir: &Path,
         root: &Path,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
         lang: &str,
-        out: &mut Vec<(String, Vec<mcview_views::exists::IndexEntry>)>,
+        out: &mut Vec<(String, PathBuf)>,
     ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
@@ -868,21 +870,45 @@ fn build_exists_index(
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
-            let entries_for_file = match std::fs::read_to_string(&path) {
-                Ok(src) => extract_candidate(lang, &rel, &src)
-                    .map(|f| index_entries(&f, &rel))
-                    .unwrap_or_default(),
-                Err(_) => continue,
-            };
-            out.push((rel, entries_for_file));
+            out.push((rel, path));
         }
         for d in dirs {
             walk(&d, root, cfg, excluded, lang, out);
         }
     }
-    let mut out = Vec::new();
-    walk(root, root, cfg, excluded, lang, &mut out);
-    out
+    let mut files = Vec::new();
+    walk(root, root, cfg, excluded, lang, &mut files);
+    // Read the facts the index already holds instead of parsing every file
+    // again: the pack is keyed by content and path, so a hit is exactly what
+    // the extractor would produce now. Read only: no put, no flush, so the
+    // query never sweeps or rewrites the project's cache. Misses parse in
+    // parallel.
+    let snap = if mcview_extract::cache::cache_disabled() {
+        std::collections::BTreeMap::new()
+    } else {
+        mcview_extract::cache::DiskCache::new(root).snapshot()
+    };
+    files
+        .par_iter()
+        .filter_map(|(rel, path)| {
+            let bytes = std::fs::read(path).ok()?;
+            let src = std::str::from_utf8(&bytes).ok()?;
+            let key = mcview_extract::cache::cache_key(&bytes, rel);
+            let cached = snap.get(&key).map(|v| v.as_bytes()).and_then(|hit| {
+                if hit.is_empty() {
+                    return Some(None); // cached omission
+                }
+                let text = mcview_extract::cache::facts_text(hit)?;
+                serde_json::from_str::<FileFacts>(&text).ok().map(Some)
+            });
+            let facts = match cached {
+                Some(f) => f,
+                None => extract_candidate(lang, rel, src),
+            };
+            let entries = facts.map(|f| index_entries(&f, rel)).unwrap_or_default();
+            Some((rel.clone(), entries))
+        })
+        .collect()
 }
 
 /// Facts of one file for `--exists` (T-RUST-19CJ). Python keeps the

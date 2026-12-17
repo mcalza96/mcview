@@ -1,0 +1,106 @@
+//! Candados de la ronda de latencia: `--exists` y la base de `--diff` leen
+//! la caché en vez de extraer todo de nuevo, sin cambiar la respuesta.
+//!
+//! - `--exists` con caché responde lo mismo que sin caché y no reescribe el
+//!   pack del proyecto (lo lee, nunca lo barre).
+//! - `--diff <ref>` guarda el resumen de la base por commit: la segunda
+//!   llamada lo lee y responde igual; sin caché no se guarda nada.
+
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
+}
+
+fn fixture(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-latencia-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git").args(args).current_dir(dir).output().expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn run_json(dir: &Path, args: &[&str], no_cache: bool) -> Value {
+    let mut cmd = Command::new(bin());
+    cmd.args(args).current_dir(dir);
+    if no_cache {
+        cmd.env("MCVIEW_EXTRACT_NO_CACHE", "1");
+    } else {
+        cmd.env_remove("MCVIEW_EXTRACT_NO_CACHE");
+    }
+    let out = cmd.output().expect("mcview runs");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let mut v: Value = serde_json::from_slice(&out.stdout).expect("JSON válido");
+    if let Some(o) = v.as_object_mut() {
+        o.remove("seconds");
+        o.remove("_seconds");
+    }
+    v
+}
+
+const CORE: &str = "def shared(a, b):\n    total = 0\n    for x in a:\n        if x > b:\n            total += x\n    return total\n\n\
+def other():\n    return shared([1], 0)\n";
+
+const CANDIDATE: &str = "def shared(items, limit):\n    acc = 0\n    for it in items:\n        if it > limit:\n            acc += it\n    return acc\n";
+
+fn project(name: &str) -> PathBuf {
+    let dir = fixture(name);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(dir.join("app/core.py"), CORE).unwrap();
+    fs::write(dir.join("mcview.toml"), "language = \"python\"\n").unwrap();
+    fs::write(dir.join(".gitignore"), ".mcview/\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    dir
+}
+
+#[test]
+fn exists_reads_the_cache_and_answers_as_without_it() {
+    let dir = project("exists");
+    fs::write(dir.join("cand.py"), CANDIDATE).unwrap();
+    // Warm the project's cache, then keep the pack bytes.
+    run_json(&dir, &["--json"], false);
+    let pack = dir.join(".mcview/cache/pack.frm");
+    let before = fs::read(&pack).expect("el resumen dejó el pack");
+
+    let cached = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let fresh = run_json(&dir, &["--exists", "cand.py", "--json"], true);
+    assert_eq!(cached, fresh, "la caché no cambia la respuesta de --exists");
+    assert!(
+        cached["by_name"].as_array().is_some_and(|a| !a.is_empty()),
+        "el homónimo del proyecto se encuentra: {cached}"
+    );
+    assert_eq!(fs::read(&pack).unwrap(), before, "--exists no reescribe el pack");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn diff_keeps_the_base_snapshot_by_commit() {
+    let dir = project("diff");
+    fs::write(dir.join("app/extra.py"), CANDIDATE).unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "extra"]);
+    let memo = dir.join(".mcview/diff-base");
+
+    let fresh = run_json(&dir, &["--diff", "HEAD~1", "--json"], true);
+    assert!(!memo.exists(), "sin caché no se guarda la base");
+
+    let first = run_json(&dir, &["--diff", "HEAD~1", "--json"], false);
+    let saved: Vec<_> = fs::read_dir(&memo).expect("la base quedó guardada").flatten().collect();
+    assert_eq!(saved.len(), 1, "un resumen por commit base");
+    let second = run_json(&dir, &["--diff", "HEAD~1", "--json"], false);
+
+    assert_eq!(first, fresh, "la base guardada no cambia la respuesta");
+    assert_eq!(second, fresh, "leer la base guardada responde igual");
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -8,7 +8,7 @@
 
 use crate::figure;
 use crate::tokens::TONES;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const ALTO_CARRIL: i64 = 62;
 pub const ANCHO_PASO: i64 = 132;
@@ -17,7 +17,7 @@ pub const MARGEN_SUP: i64 = 56;
 pub const RADIO: i64 = 7;
 
 /// One step of the input tree, mirroring the dicts `journey.draw` reads.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JourneyNode {
     pub name: String,
     pub loc: String,
@@ -39,7 +39,7 @@ fn default_veces() -> i64 {
 }
 
 /// The input tree: `{"steps": [...]}` as `draw` receives it in `r["tree"]`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JourneyTree {
     #[serde(default)]
     pub steps: Vec<JourneyNode>,

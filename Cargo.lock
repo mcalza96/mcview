@@ -211,9 +211,18 @@ dependencies = [
 name = "mcview-facts"
 version = "0.2.0"
 dependencies = [
+ "mcview-golden",
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "mcview-golden"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -222,6 +231,7 @@ version = "0.2.0"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
+ "mcview-golden",
  "serde",
  "serde_json",
  "toml",
@@ -247,6 +257,7 @@ dependencies = [
 name = "mcview-views"
 version = "0.2.0"
 dependencies = [
+ "mcview-golden",
  "mcview-graph",
  "rayon",
  "regex",

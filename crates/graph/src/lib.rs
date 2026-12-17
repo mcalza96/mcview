@@ -1470,6 +1470,55 @@ fn enlazar_impl_externa(g: &mut Graph) {
 /// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
 /// El tipo dueño también es aproximación por posición (T-RUST-18E): el
 /// `type` más cercano que precede a cada item en el mismo archivo.
+fn trait_defs_vinculados(
+    g: &Graph,
+    rel: &str,
+    trait_nombre: &str,
+    trait_path: &str,
+) -> Vec<String> {
+    let Some(defs) = g.by_name.get(trait_nombre) else {
+        return Vec::new();
+    };
+    let tipos: Vec<String> = defs
+        .iter()
+        .filter(|did| g.symbols.get(*did).is_some_and(|s| s.kind == "type"))
+        .cloned()
+        .collect();
+    if tipos.len() <= 1 {
+        return tipos;
+    }
+    // T-RUST-19BO: dos traits homónimos (`Mundo` en módulos distintos) no
+    // deben enlazarse todos al mismo `impl`: eso fabricaba aristas firmes
+    // cruzadas y `--orient` listaba usuarios que no nombran el objetivo.
+    if trait_path.contains("::") {
+        let prefijo = trait_path
+            .rsplit_once("::")
+            .map(|(p, _)| p.replace("::", "/"))
+            .unwrap_or_default();
+        let por_ruta: Vec<String> = tipos
+            .iter()
+            .filter(|did| {
+                g.symmod.get(*did).is_some_and(|m| {
+                    m == trait_path
+                        || m.ends_with(&format!("::{trait_path}"))
+                        || trait_path.ends_with(m.as_str())
+                }) || g.symbols.get(*did).is_some_and(|s| {
+                    !prefijo.is_empty() && s.file.contains(&prefijo)
+                })
+            })
+            .cloned()
+            .collect();
+        if !por_ruta.is_empty() {
+            return por_ruta;
+        }
+    }
+    // Nombre pelado con homónimos: solo el trait del mismo archivo que el método.
+    tipos
+        .into_iter()
+        .filter(|did| g.symbols.get(did).is_some_and(|s| s.file == rel))
+        .collect()
+}
+
 fn enlazar_impl_trait_19m(
     g: &mut Graph,
     impl_por_archivo: &BTreeMap<String, Vec<(i64, String, String, String)>>,
@@ -1508,17 +1557,9 @@ fn enlazar_impl_trait_19m(
             };
             resueltos.push((rel.clone(), trait_path.clone(), *linea, mid.clone()));
             if tipos_definidos.contains(trait_nombre) {
-                // Trait propio: cada definición homónima apunta al método.
-                if let Some(defs) = g.by_name.get(trait_nombre) {
-                    for did in defs.clone() {
-                        let es_tipo = g
-                            .symbols
-                            .get(&did)
-                            .is_some_and(|s| s.kind == "type");
-                        if es_tipo {
-                            aristas_trait.push((did, *linea, mid.clone()));
-                        }
-                    }
+                // Trait propio: el trait del `impl` (mismo archivo o ruta).
+                for did in trait_defs_vinculados(g, rel, trait_nombre, trait_path) {
+                    aristas_trait.push((did, *linea, mid.clone()));
                 }
             } else {
                 // Trait externo: raíz implícita (producto solo en producto).

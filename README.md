@@ -806,15 +806,16 @@ The default shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall 
 lower would catch more real duplication but fire far more often, and a gate that always shouts
 becomes invisible.
 
-## Agent hooks: orientation before the first edit
+## Agent hooks: orientation before the first read or edit
 
 An agent that has mcview installed still has to remember to ask. `mcview hook` removes that
-step: wired as a hook, it puts the orientation in front of the agent at the moment it is about to
-change a file.
+step: wired as a hook, it puts the orientation in front of the agent at the moment it reads or is
+about to change a file.
 
 | moment | what the agent gets |
 |---|---|
 | session start | a short guide: the index exists, which commands to use before writing code |
+| first read of each file in a session | the same orientation an edit gets: who uses the file, what it depends on, same-name copies in other files; once per file, shared with the edit hook (a file oriented on read is not repeated on edit) |
 | first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness only when something is dead or weak, the caveat on the first orientation of the session |
 | before a shell command that will write a file (`sed -i`, `>`, heredocs, python) | the same orientation for the first file the command names that the session has not seen yet |
 | writing a new Python file | what already exists with that name or shape (`--exists`) |
@@ -832,7 +833,8 @@ The rules that keep it out of the way:
 - **Once per file per session**, at most 1500 characters. The caveat rides on the first
   orientation of the session only (the session guide already carries it);
   `MCVIEW_HOOK_VERBOSE=1` brings back the full format: the liveness line always and the caveat
-  on every orientation. What a session was already shown lives in `.mcview/hooks/`.
+  on every orientation; `MCVIEW_HOOK_READS=0` turns the read hook off (edits still orient). What
+  a session was already shown lives in `.mcview/hooks/`.
 - **Fast after the first time.** Each orientation is stored in `.mcview/hooks/orient/` next to
   the index and served without opening it (about 20 ms instead of 0.5 s or more) while the index
   is unchanged, or for `MCVIEW_HOOK_CACHE_SECS` (default 600) after it changed: while an agent
@@ -857,9 +859,9 @@ Grok also reads the hooks in `~/.claude/settings.json`, so install them in one o
 not both. Claude Code resets what was shown on the `SessionStart` that follows a compaction, so
 its setup has no `PreCompact`; Grok's compaction never fires `SessionStart`, so its setup uses
 `PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there only the edit hook
-adds context. The opencode plugin appends the orientation to the result of the edit (opencode
-plugin API v2); if the opencode service does not see your shell's `PATH`, set `MCVIEW_BIN` to the
-binary's path.
+adds context. The opencode plugin appends the orientation to the result of the read or edit
+(opencode plugin API v2); if the opencode service does not see your shell's `PATH`, set
+`MCVIEW_BIN` to the binary's path.
 
 ---
 

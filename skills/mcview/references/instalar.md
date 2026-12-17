@@ -102,7 +102,7 @@ command = "mcview"
 args = ["--mcp"]
 ```
 
-## Optional: hooks that orient before each edit
+## Optional: hooks that orient before each read or edit
 
 The MCP server answers when the agent asks. To put the orientation in front of
 the agent without asking, wire `mcview hook` (opt-in; it never blocks a tool):
@@ -113,10 +113,12 @@ mcview hook --setup grok       # or ~/.grok/hooks/mcview.json (not both: Grok re
 mcview hook --setup opencode   # save as ~/.config/opencode/plugin/mcview.js
 ```
 
-The first edit of each file in a session gets who uses it, what it depends on
-and same-name copies, at most 1500 characters with the caveat. No index, no
-config or a view slower than `MCVIEW_HOOK_TIMEOUT_MS` (default 3000) adds
-nothing. Check it by hand:
+The first read or edit of each file in a session gets who uses it, what it
+depends on and same-name copies, at most 1500 characters with the caveat; one
+registry per file, so a file oriented on read is not repeated on edit.
+`MCVIEW_HOOK_READS=0` turns the read hook off. No index, no config or a view
+slower than `MCVIEW_HOOK_TIMEOUT_MS` (default 3000) adds nothing. Check it by
+hand:
 
 ```bash
 echo '{"hook_event_name":"SessionStart","cwd":"'"$PWD"'"}' | mcview hook

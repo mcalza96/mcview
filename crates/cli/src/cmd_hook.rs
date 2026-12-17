@@ -147,9 +147,46 @@ pub(crate) fn run(args: &[String]) -> i32 {
     0
 }
 
+/// Grok sends the event in camelCase (`toolName`, `toolInput`, `sessionId`,
+/// `hookEventName: "pre_tool_use"`), also to the hooks it loads from Claude's
+/// settings files; the rest of the hook reads Claude's snake_case names. A
+/// snake_case key already present wins.
+fn claude_keys(mut input: Value) -> Value {
+    let Some(obj) = input.as_object_mut() else {
+        return input;
+    };
+    for (camel, snake) in [
+        ("toolName", "tool_name"),
+        ("toolInput", "tool_input"),
+        ("sessionId", "session_id"),
+    ] {
+        if !obj.contains_key(snake) {
+            if let Some(v) = obj.get(camel).cloned() {
+                obj.insert(snake.to_owned(), v);
+            }
+        }
+    }
+    if !obj.contains_key("hook_event_name") {
+        let event = obj.get("hookEventName").and_then(Value::as_str).map(|e| {
+            e.split('_')
+                .map(|w| {
+                    let mut c = w.chars();
+                    c.next()
+                        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                        .unwrap_or_default()
+                })
+                .collect::<String>()
+        });
+        if let Some(e) = event {
+            obj.insert("hook_event_name".to_owned(), Value::String(e));
+        }
+    }
+    input
+}
+
 /// The reply for one hook event, or `None` when there is nothing to say.
 pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
-    let input: Value = serde_json::from_str(raw).ok()?;
+    let input = claude_keys(serde_json::from_str(raw).ok()?);
     let event = event_arg
         .map(str::to_owned)
         .or_else(|| input["hook_event_name"].as_str().map(str::to_owned))?;
@@ -1345,6 +1382,28 @@ mod tests {
         assert_eq!(relative_to(root, &abs).as_deref(), Some("src/a.rs"));
         let outside = absolute_under(Path::new("/repo"), "../other/a.rs");
         assert_eq!(relative_to(root, &outside), None);
+    }
+
+    #[test]
+    fn claude_keys_reads_grok_camel_case_without_overriding_snake_case() {
+        let v = claude_keys(
+            json!({"hookEventName": "pre_tool_use", "toolName": "search_replace",
+                                   "toolInput": {"file_path": "a.rs"}, "sessionId": "g"}),
+        );
+        assert_eq!(v["hook_event_name"], "PreToolUse");
+        assert_eq!(v["tool_name"], "search_replace");
+        assert_eq!(v["tool_input"]["file_path"], "a.rs");
+        assert_eq!(v["session_id"], "g");
+        let both = claude_keys(
+            json!({"hook_event_name": "PostToolUse", "hookEventName": "pre_tool_use",
+                                      "tool_name": "Bash", "toolName": "search_replace"}),
+        );
+        assert_eq!(both["hook_event_name"], "PostToolUse");
+        assert_eq!(both["tool_name"], "Bash");
+        assert_eq!(
+            claude_keys(json!({"hookEventName": "post_compact"}))["hook_event_name"],
+            "PostCompact"
+        );
     }
 
     #[test]

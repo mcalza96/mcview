@@ -1,14 +1,17 @@
-// mcview for opencode: before the first edit of each file in a session, the
-// edit's result carries mcview's orientation of that file (who uses it, what
-// it depends on, same-name copies); before a shell command that names a file
-// it will write, the same orientation runs ahead of the command; after a shell
-// command, its result carries the orientation of a file the command changed.
-// It asks `mcview hook`, the same entry the Claude Code and Grok hooks use.
-// Fail-open: any error, a missing index or a slow view adds nothing and never
-// blocks the tool.
+// mcview for opencode: before the first read or edit of each file in a
+// session, the tool's result carries mcview's orientation of that file (who
+// uses it, what it depends on, same-name copies) - one orientation per file,
+// shared between reading and editing; before a shell command that names a
+// file it will write, the same orientation runs ahead of the command; after a
+// shell command, its result carries the orientation of a file the command
+// changed. It asks `mcview hook`, the same entry the Claude Code and Grok
+// hooks use. Fail-open: any error, a missing index or a slow view adds nothing
+// and never blocks the tool.
 import { spawnSync } from "node:child_process";
 
 const EDIT = new Set(["edit", "write", "multiedit"]);
+// Reading is when the agent decides what to touch: the first read orients too.
+const READ = new Set(["read"]);
 // A shell command can change files without the edit tools: parse writes on
 // execute.before and find post-hoc changes with git on execute.after.
 const SHELL = new Set(["bash", "shell"]);
@@ -68,6 +71,14 @@ export default {
             session_id: event.sessionID || "opencode",
             cwd: cwd(),
             tool_input: { file_path: input.filePath || input.path || "", content: input.content || "" },
+          });
+        } else if (READ.has(tool)) {
+          note = ask({
+            hook_event_name: "PreToolUse",
+            tool_name: "Read",
+            session_id: event.sessionID || "opencode",
+            cwd: cwd(),
+            tool_input: { file_path: input.filePath || input.path || "" },
           });
         } else if (SHELL.has(tool)) {
           const command = input.command || input.cmd || "";

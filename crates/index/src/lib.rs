@@ -48,6 +48,7 @@
 pub mod collect;
 pub mod derived;
 mod blob;
+mod timings;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache};
@@ -112,9 +113,9 @@ pub struct FlowData {
     pub services: Option<FlowServices>,
 }
 
-/// Derived state for one facts hash. `resolved` is present only when
-/// the derivation was built in this process (a disk hit restores the
-/// views graph, which is all the queries consume).
+/// Derived state for one facts hash. `resolved` is usually absent: the
+/// derivation consumes the resolved graph into the views graph, exactly
+/// like a disk hit (which restores only the views graph).
 struct Derived {
     hash: String,
     views: ViewsGraph,
@@ -206,8 +207,10 @@ impl Index {
                         },
                     ),
                 None => {
+                    let _t = timings::Stage::new("collect");
                     let collected: Collected =
                         collect::collect(&cfg.root, &cfg, &excluded, &disk);
+                    _t.end();
                     let mut fs = BTreeMap::new();
                     let mut hs = BTreeMap::new();
                     for (rel, (ff, h)) in collected {
@@ -377,17 +380,28 @@ impl Index {
                 // and overwrite — a miss, never a wrong hit.
             }
         }
+        let _tb = timings::Stage::new("graph_build");
         let resolved = mcview_graph::build(&self.facts, &self.cfg);
-        let views = derived::to_views_graph(&resolved);
+        _tb.end();
+        let _tv = timings::Stage::new("to_views_graph");
+        // El grafo resuelto se consume al armar las vistas: no se guarda una
+        // segunda copia completa (el MCP lo reconstruye si una ruta de locks
+        // lo necesita, igual que tras un acierto de caché en disco).
+        let views = derived::to_views_graph(resolved);
+        _tv.end();
+        let _tp = timings::Stage::new("pagerank");
         let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
+        _tp.end();
         self.derived = Some(Derived {
             hash,
             views,
             rank,
             duplicates: None,
-            resolved: Some(resolved),
+            resolved: None,
         });
+        let _ts = timings::Stage::new("save_derived");
         self.save_derived();
+        _ts.end();
     }
 
     fn save_derived(&self) {
@@ -406,15 +420,47 @@ impl Index {
         );
     }
 
+    /// A pure result of the views graph and the config (`--hierarchy`,
+    /// `--islands`, `--k`, the groups of `--modules`), kept in the pack next
+    /// to the derived blob. The key is the facts hash (config, code and every
+    /// file) plus `nombre` and `params`, so a hit is exactly what `calcula`
+    /// would return now. The key keeps the derived shape (`index-x-hash`),
+    /// so the pack's sweep keeps it; one entry per `nombre`/`params`.
+    pub fn memo<T, F>(&mut self, nombre: &str, params: &str, calcula: F) -> T
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+        F: FnOnce(&mut Index) -> T,
+    {
+        if cache_disabled() {
+            return calcula(self);
+        }
+        let tag = &collect::sha256_hex(format!("{nombre}\0{params}").as_bytes())[..16];
+        let prefijo = format!("index-memo{tag}-");
+        let key = format!("{prefijo}{}", self.facts_hash());
+        if let Some(v) = self
+            .disk
+            .get_bytes(&key)
+            .and_then(|b| serde_json::from_slice::<T>(&b).ok())
+        {
+            return v;
+        }
+        let v = calcula(self);
+        if let Ok(bytes) = serde_json::to_vec(&v) {
+            self.disk.put_unique_by_prefix_bytes(&prefijo, &key, &bytes);
+        }
+        v
+    }
+
     /// The views graph (deriving on first use / after any facts change).
     pub fn views_graph(&mut self) -> &ViewsGraph {
         self.ensure_derived();
         &self.derived.as_ref().expect("derived ensured").views
     }
 
-    /// The resolved graph, when it was built in this process. After a
-    /// disk-cache hit it is absent (the views graph is restored
-    /// instead); it reappears at the next facts change.
+    /// The resolved graph, only when some path kept it. The normal
+    /// derivation consumes it into the views graph (absent, like a
+    /// disk-cache hit); the MCP rebuilds it from facts if a locks path
+    /// needs it.
     pub fn resolved_graph(&mut self) -> Option<&mcview_graph::Graph> {
         self.ensure_derived();
         self.derived
@@ -442,8 +488,10 @@ impl Index {
             .is_none()
         {
             let entries = derived::duplicate_entries(&self.facts, &self.cfg, &self.walk_pos);
+            let _td = timings::Stage::new("duplicates");
             let report =
                 mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
+            _td.end();
             self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
             self.save_derived();
         }
@@ -701,6 +749,15 @@ impl Index {
             let mut idx = Index::open(toml_path)?;
             return Ok(idx.snapshot());
         };
+        // The base of a diff is a commit: its snapshot never changes for the
+        // same code and config, so a repeated `--diff <ref>` reads it back
+        // instead of checking the whole tree out again.
+        let memo = base_snapshot_memo(repo, r, toml_path);
+        if let Some(p) = &memo {
+            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                return Ok(snap);
+            }
+        }
         let unique = format!(
             "mcview-wt-{}-{}",
             std::process::id(),
@@ -758,10 +815,27 @@ impl Index {
                 }
                 std::fs::copy(&toml_abs, &toml_tmp).map_err(|e| format!("{e}"))?;
             }
+            // Seed the base checkout with a copy of the project's cache: the
+            // pack is keyed by content and path, so every file the two
+            // versions share is a hit instead of a full re-extraction. A
+            // copy, so the base run's own sweep never touches the original.
+            if !mcview_extract::cache::cache_disabled() {
+                if let (Ok(cur), Ok(base)) = (Config::load(&toml_abs), Config::load(&toml_tmp)) {
+                    let from = mcview_extract::cache::cache_dir(&cur.root)
+                        .join(mcview_extract::cache::PACK_NAME);
+                    let to_dir = mcview_extract::cache::cache_dir(&base.root);
+                    if from.is_file() && std::fs::create_dir_all(&to_dir).is_ok() {
+                        let _ = std::fs::copy(&from, to_dir.join(mcview_extract::cache::PACK_NAME));
+                    }
+                }
+            }
             let mut idx = Index::open(&toml_tmp)?;
             Ok(idx.snapshot())
         })();
         cleanup(&tmp);
+        if let (Ok(snap), Some(p)) = (&result, &memo) {
+            save_base_snapshot(p, snap);
+        }
         result
     }
 
@@ -800,7 +874,7 @@ impl Index {
         weave: &mcview_graph::weave::Weave,
     ) -> (ViewsGraph, ProjectConfig) {
         (
-            derived::to_views_graph(&weave.graph),
+            derived::to_views_graph(weave.graph.clone()),
             derived::weave_project_config(weave),
         )
     }
@@ -819,7 +893,7 @@ impl Index {
             .map(|(label, p)| (label.clone(), derived::to_project_config(&p.cfg)))
             .collect();
         mcview_views::decisions::WeaveInput {
-            graph: derived::to_views_graph(&weave.graph),
+            graph: derived::to_views_graph(weave.graph.clone()),
             cfgs,
             applied_seams: weave
                 .applied_seams
@@ -1157,6 +1231,73 @@ impl Index {
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         mcview_views::sequence::trace_with(&d.views, &self.pcfg, &d.rank, entry, opts)
+    }
+}
+
+
+/// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,
+/// keyed by the resolved commit, the code that derives it (extractor and
+/// index hashes) and the config bytes. `None` when the cache is off or the
+/// ref is not a commit (then the base is always built fresh).
+fn base_snapshot_memo(repo: &Path, r: &str, toml_path: &Path) -> Option<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    if cache_disabled() {
+        return None;
+    }
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let commit = String::from_utf8(out.stdout).ok()?;
+    let toml = std::fs::read(toml_path).ok()?;
+    let root = Config::load(toml_path).ok()?.root;
+    let mut h = Sha256::new();
+    for part in [
+        commit.trim().as_bytes(),
+        INDEX_CODE_HASH.as_bytes(),
+        mcview_extract::cache::EXTRACTOR_CODE_HASH.as_bytes(),
+        INDEX_CACHE_VERSION.as_bytes(),
+        &toml,
+    ] {
+        h.update(part);
+        h.update([0u8]);
+    }
+    let key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Some(root.join(".mcview").join("diff-base").join(format!("{}.snap", &key[..32])))
+}
+
+/// Keep at most this many base snapshots; the oldest go first.
+const DIFF_BASE_KEEP: usize = 8;
+
+/// Best effort: a failed write only costs the next diff a fresh build.
+fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(snap) else { return };
+    let tmp = dir.join(format!(".tmp-{}", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let mut olds: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "snap"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if olds.len() > DIFF_BASE_KEEP {
+        olds.sort();
+        for (_, p) in &olds[..olds.len() - DIFF_BASE_KEEP] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 

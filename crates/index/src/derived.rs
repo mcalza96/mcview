@@ -161,76 +161,72 @@ pub(crate) fn primitive_entries(
 /// exportado que consumen las vistas (`views::graph`, espejo del JSON del
 /// oráculo). Conversión ordenada (BTreeMap/vectores ordenados): el mismo
 /// árbol da la misma salida. (Verbatim from the old CLI.)
-pub(crate) fn to_views_graph(g: &mcview_graph::Graph) -> ViewsGraph {
+pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
     use mcview_views::graph::{Symbol, Weight};
+    // `levels` lee el grafo entero: se calcula antes de consumirlo.
+    let levels = g.levels();
     let mut symbols: Vec<Symbol> = g
         .symbols
-        .values()
-        .map(|s| Symbol {
-            id: s.id(),
-            name: s.name.clone(),
-            kind: s.kind.clone(),
-            file: s.file.clone(),
+        .into_iter()
+        .map(|(id, s)| Symbol {
+            id,
+            name: s.name,
+            kind: s.kind,
+            file: s.file,
             line: s.line as u32,
             end: s.end as u32,
         })
         .collect();
     symbols.sort_by(|a, b| a.id.cmp(&b.id));
-    let set_to_sorted = |set: &BTreeSet<String>| -> Vec<String> { set.iter().cloned().collect() };
+    let set_to_sorted = |set: BTreeSet<String>| -> Vec<String> { set.into_iter().collect() };
     ViewsGraph {
         symbols,
         edges: g
             .edges
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         strong_edges: g
             .strong_edges
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         weights: g
             .weights
-            .iter()
+            .into_iter()
             .map(|((o, t), w)| Weight {
-                origin: o.clone(),
-                target: t.clone(),
-                weight: *w,
+                origin: o,
+                target: t,
+                weight: w,
             })
             .collect(),
         call_order: g
             .call_order
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    v.iter().map(|(l, s)| (*l as u32, s.clone())).collect(),
-                )
-            })
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
             .collect(),
-        branches: g.branches.clone(),
+        branches: g.branches,
         module_refs: g
             .module_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         strong_module_refs: g
             .strong_module_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
-        roots: set_to_sorted(&g.roots),
-        product_roots: set_to_sorted(&g.product_roots),
-        reasons: g.reasons.clone(),
+        roots: g.roots.into_iter().collect(),
+        product_roots: g.product_roots.into_iter().collect(),
+        reasons: g.reasons,
         roots_by_reason: g
             .roots_by_reason
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        levels: g
-            .levels()
             .into_iter()
-            .map(|(k, v)| (k, set_to_sorted(&v)))
+            .map(|(k, v)| (k, set_to_sorted(v)))
+            .collect(),
+        levels: levels
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         pagerank: Vec::new(),
     }
@@ -830,13 +826,15 @@ fn build_exists_index(
     excluded: &[regex::Regex],
     lang: &str,
 ) -> Vec<(String, Vec<mcview_views::exists::IndexEntry>)> {
+    use rayon::prelude::*;
+    // Same walk and order as always: a directory's files, then its subdirs.
     fn walk(
         dir: &Path,
         root: &Path,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
         lang: &str,
-        out: &mut Vec<(String, Vec<mcview_views::exists::IndexEntry>)>,
+        out: &mut Vec<(String, PathBuf)>,
     ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
@@ -868,21 +866,45 @@ fn build_exists_index(
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
-            let entries_for_file = match std::fs::read_to_string(&path) {
-                Ok(src) => extract_candidate(lang, &rel, &src)
-                    .map(|f| index_entries(&f, &rel))
-                    .unwrap_or_default(),
-                Err(_) => continue,
-            };
-            out.push((rel, entries_for_file));
+            out.push((rel, path));
         }
         for d in dirs {
             walk(&d, root, cfg, excluded, lang, out);
         }
     }
-    let mut out = Vec::new();
-    walk(root, root, cfg, excluded, lang, &mut out);
-    out
+    let mut files = Vec::new();
+    walk(root, root, cfg, excluded, lang, &mut files);
+    // Read the facts the index already holds instead of parsing every file
+    // again: the pack is keyed by content and path, so a hit is exactly what
+    // the extractor would produce now. Read only: no put, no flush, so the
+    // query never sweeps or rewrites the project's cache. Misses parse in
+    // parallel.
+    let snap = if mcview_extract::cache::cache_disabled() {
+        std::collections::BTreeMap::new()
+    } else {
+        mcview_extract::cache::DiskCache::new(root).snapshot()
+    };
+    files
+        .par_iter()
+        .filter_map(|(rel, path)| {
+            let bytes = std::fs::read(path).ok()?;
+            let src = std::str::from_utf8(&bytes).ok()?;
+            let key = mcview_extract::cache::cache_key(&bytes, rel);
+            let cached = snap.get(&key).map(|v| v.as_bytes()).and_then(|hit| {
+                if hit.is_empty() {
+                    return Some(None); // cached omission
+                }
+                let text = mcview_extract::cache::facts_text(hit)?;
+                serde_json::from_str::<FileFacts>(&text).ok().map(Some)
+            });
+            let facts = match cached {
+                Some(f) => f,
+                None => extract_candidate(lang, rel, src),
+            };
+            let entries = facts.map(|f| index_entries(&f, rel)).unwrap_or_default();
+            Some((rel.clone(), entries))
+        })
+        .collect()
 }
 
 /// Facts of one file for `--exists` (T-RUST-19CJ). Python keeps the

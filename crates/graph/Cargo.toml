@@ -18,3 +18,4 @@ toml = "1.1"
 # T-RUST-18M: el candado `ts_dynamic_import` entra por el extractor real.
 mcview-extract = { path = "../extract" }
 mcview-golden = { path = "../golden" }
+sha2 = "0.10"

@@ -1,0 +1,50 @@
+cd /REPO && codegraph init -i 2>&1; echo "---"; mcview --orient crates/views/src/orient.rs --no-twins 2>&1
+echo "=== BEFORE merge_cadena ===" && /REPO --orient crates/relay-engine/src/merge_cadena.rs --no-twins 2>&1 | head -80 || (echo "building mcview..."; cd /REPO && CARGO_BUILD_JOBS=2 cargo build -q -p mcview-cli 2>&1 && echo "build done" && ./target/release/mcview --orient /REPO --no-twins 2>&1 | head -80)
+echo "step1: build mcview-cli"; cd /REPO && CARGO_BUILD_JOBS=2 cargo build -q -p mcview-cli 2>&1 && echo "step2: orient merge_cadena BEFORE" && ./target/debug/mcview --orient /REPO --no-twins 2>&1
+echo "orient agent-relay merge_cadena"; cd /REPO && /REPO --orient crates/relay-engine/src/merge_cadena.rs --no-twins 2>&1
+cd /REPO && git log --oneline -15 && git diff origin/main --stat | head -30
+cd /REPO && rg "merge_cadena|mod merge" crates/relay-engine/src/ | head -20
+cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph candado_a_pila_new -- --nocapture 2>&1 | tail -5
+cd /REPO && /REPO --orient crates/relay-engine/src/merge_cadena.rs --no-twins 2>&1 | rg "incoming_total|WHO USES"
+echo "test graph 19bo"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo -- --nocapture 2>&1; echo "test views 19bo"; CARGO_BUILD_JOBS=2 cargo test -p mcview-views --test rust_19bo -- --nocapture 2>&1
+echo "run 19bo tests"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo -- --nocapture 2>&1; CARGO_BUILD_JOBS=2 cargo test -p mcview-views --test rust_19bo -- --nocapture 2>&1
+cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-extract --test rust_19bo 2>&1 | tail -3 || echo "no test yet"
+echo "relay candado"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo candado_relay_reglas -- --nocapture 2>&1
+echo "relay test"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo candado_relay_reglas -- --nocapture 2>&1
+echo "test 19bo+19m"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo --test impl_externo_19m 2>&1 | tail -20; echo "rebuild mcview"; CARGO_BUILD_JOBS=2 cargo build -q -p mcview-cli 2>&1 | tail -3
+echo "=== AFTER merge_cadena ==="; cd /REPO && /REPO --orient crates/relay-engine/src/merge_cadena.rs --no-twins 2>&1 | rg -A15 "WHO USES"; echo "=== orient 3 mcview files ==="; cd /REPO && ./target/debug/mcview --orient crates/views/src/orient.rs --no-twins 2>&1 | rg -A10 "WHO USES"; ./target/debug/mcview --orient crates/graph/src/lib.rs --no-twins 2>&1 | rg -A10 "WHO USES"; ./target/debug/mcview --orient crates/extract/src/rust_extract.rs --no-twins 2>&1 | rg -A10 "WHO USES"
+cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo candado_relay -- --nocapture 2>&1 | tail -8
+echo "extended relay test"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo candado_relay -- --nocapture 2>&1 | tail -25
+echo "orient with no cache"; cd /REPO && MCVIEW_EXTRACT_NO_CACHE=1 /REPO --orient crates/relay-engine/src/merge_cadena.rs --no-twins 2>&1 | rg -A12 "WHO USES"
+echo "views 19bo"; cd /REPO && CARGO_BUILD_JOBS=2 cargo test -p mcview-views --test rust_19bo 2>&1 | tail -5; echo "start gate"; CARGO_BUILD_JOBS=2 cargo run --quiet -p xtask -- . 2>&1 | tee /tmp/gate-19bo.txt | tail -30
+echo "BEFORE saved"; cd /REPO && MCVIEW_EXTRACT_NO_CACHE=1 /REPO --orient crates/relay-engine/src/merge_cadena.rs --no-twins 2>&1 | tee /tmp/orient-merge-after.txt | wc -l
+tail -5 /tmp/gate-19bo.txt; echo exit_check; grep -E "FAIL|error|exit" /tmp/gate-19bo.txt | tail -5 || echo "gate ok"
+cd /REPO && mcview --diff origin/main 2>&1 | head -80
+cd /REPO && git status --short
+cd /REPO && git stash push -m tmp -k -- crates/graph/src/lib.rs 2>&1; CARGO_BUILD_JOBS=2 cargo test -p mcview-graph --test rust_19bo candado_a_b -- --nocapture 2>&1 | tail -8; git checkout -- crates/graph/src/lib.rs 2>&1; git stash drop 2>&1 || true
+wc -l /tmp/gate-19bo.txt; head -20 /tmp/gate-19bo.txt
+cd /REPO && mcview --diff origin/main 2>&1
+echo "gate rerun"; cd /REPO && git status --short && CARGO_BUILD_JOBS=2 cargo run --quiet -p xtask -- . 2>&1 | tee /REPO | tail -15
+echo "entregar revisar"; /REPO dev_worktree entregar /REPO --pedido T-RUST-19BO--PM-extract--20261217104511-99000 --commit 6747d8e15c49677d065e27bc99587c8335f80166 --revisar 2>&1
+/REPO dev_worktree entregar --help 2>&1 | head -40
+/REPO log lanzamientos /REPO 2>&1 | rg "19BO" | head -5; /REPO log lanzamientos /REPO 2>&1 | rg "19BO" | head -5; ls /REPO 2>/dev/null | head -3
+cd /REPO && /REPO dev_worktree entregar /REPO --pedido T-RUST-19BO--PM-extract--20261217104511-99000 --commit 6747d8e15c49677d065e27bc99587c8335f80166 --revisar 2>&1
+sqlite3 /REPO "SELECT rowid, substr(payload,1,200) FROM eventos WHERE payload LIKE '%19BO%' ORDER BY rowid DESC LIMIT 5;" 2>&1
+/REPO --help 2>&1 | rg -i "worktree|lanzar" | head -15
+/REPO dev_worktree 2>&1 | head -25
+/REPO inbox send /REPO --from dev-T-RUST-19BO --to PM-extract "[aviso] T-RUST-19BO delivered: 6747d8e15c49677d065e27bc99587c8335f80166 (reporte en epic-rust/reports/T-RUST-19BO.md; entregar relay bloqueado: pedido sin lanzamiento único registrado)" 2>&1
+git -C /REPO rev-parse HEAD && git -C /REPO log -3 --oneline
+git -C /REPO log --oneline dev/T-RUST-19BW--PM-extract--20261217115841-68123 -15 2>/dev/null; git -C /REPO branch -a | head -20
+git -C /REPO branch --show-current && git -C /REPO show 61e948d830275bdeffcf9d823e9eee60848d6112 --stat 2>/dev/null | head -30
+git -C /REPO fetch origin dev/T-RUST-19BW--PM-extract--20261217111855-66912 2>&1 && git -C /REPO merge --no-edit origin/dev/T-RUST-19BW--PM-extract--20261217111855-66912 2>&1
+cd /REPO && perl -pi -e 's/refer_ts_dinamico\(g,/refer_ts_dinamico(rv,/g; s/refer_ts_importado\(\s*g,/refer_ts_importado(rv,/g; s/refer_go\(g,/refer_go(rv,/g; s/emitir_ts_resuelto\(g,/emitir_ts_resuelto(rv,/g; s/refer\(\s*g,\s*out,/refer(rv, out,/g' crates/graph/src/lib.rs
+cd /REPO && cargo test -p mcview-graph --test build_19bw --test golden_parity 2>&1 | tail -40
+cd /REPO && cargo test -p mcview-graph --test build_19bw --test golden_parity 2>&1 | tail -25
+cd /REPO && cargo test -p mcview-graph --test build_19bw --test golden_parity 2>&1 | tail -30
+cd /REPO && cargo test -p mcview-graph --test build_19bw --test golden_parity 2>&1 | tail -20
+cd /REPO && cargo test -p mcview-graph 2>&1 | tail -15
+gh pr view 177 --json number,title,state,headRefName,baseRefName,mergeable,statusCheckRollup,additions,deletions,url,body
+gh pr view 176 --json number,title,state,mergedAt,url 2>/dev/null; echo "---"; ls -la .opencode/plugin/; echo "---"; git log -1 --oneline; echo "---"; test -x "$(command -v mcview)" && mcview hook --help 2>&1 | head -40 || echo "mcview not on PATH"
+echo "=== grok setup (first 80 lines) ==="; mcview hook --setup grok 2>&1 | head -80; echo "=== claude settings ==="; ls -la "$HOME/.claude/settings.json" "$HOME/.grok" 2>/dev/null | head -20; echo "=== hook refs ==="; rg -l "mcview hook" "$HOME/.claude" "$HOME/.grok" "$HOME/.config" 2>/dev/null | head -30; echo "=== 19BG launch ==="; ls -lt /REPO 2>/dev/null | head -25; echo "=== 19BF delivery ==="; ls /REPO /REPO /REPO 2>/dev/null
+cd /REPO && codegraph init -i 2>&1
+find /REPO -name '*.jsonl' 2>/dev/null | head -20; find /REPO -name '*shell*' 2>/dev/null | head -20

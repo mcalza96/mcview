@@ -1,14 +1,16 @@
 // mcview for opencode: before the first edit of each file in a session, the
 // edit's result carries mcview's orientation of that file (who uses it, what
-// it depends on, same-name copies); after a shell command, its result carries
-// the orientation of a file the command changed. It asks `mcview hook`, the
-// same entry the Claude Code and Grok hooks use. Fail-open: any error, a
-// missing index or a slow view adds nothing and never blocks the tool.
+// it depends on, same-name copies); before a shell command that names a file
+// it will write, the same orientation runs ahead of the command; after a shell
+// command, its result carries the orientation of a file the command changed.
+// It asks `mcview hook`, the same entry the Claude Code and Grok hooks use.
+// Fail-open: any error, a missing index or a slow view adds nothing and never
+// blocks the tool.
 import { spawnSync } from "node:child_process";
 
 const EDIT = new Set(["edit", "write", "multiedit"]);
-// A shell command can change files without the edit tools: after it runs,
-// `mcview hook` finds what changed with git.
+// A shell command can change files without the edit tools: parse writes on
+// execute.before and find post-hoc changes with git on execute.after.
 const SHELL = new Set(["bash", "shell"]);
 // The service that runs plugins may not see your shell's PATH: MCVIEW_BIN
 // names the binary when `mcview` alone does not find it.
@@ -56,15 +58,27 @@ export default {
     const cwd = () => (ctx.location && ctx.location.directory) || process.cwd();
     await ctx.tool.hook("execute.before", async (event) => {
       try {
-        if (!EDIT.has(String(event.tool || "").toLowerCase())) return;
+        const tool = String(event.tool || "").toLowerCase();
         const input = event.input || {};
-        const note = ask({
-          hook_event_name: "PreToolUse",
-          tool_name: "Edit",
-          session_id: event.sessionID || "opencode",
-          cwd: cwd(),
-          tool_input: { file_path: input.filePath || input.path || "", content: input.content || "" },
-        });
+        let note = "";
+        if (EDIT.has(tool)) {
+          note = ask({
+            hook_event_name: "PreToolUse",
+            tool_name: "Edit",
+            session_id: event.sessionID || "opencode",
+            cwd: cwd(),
+            tool_input: { file_path: input.filePath || input.path || "", content: input.content || "" },
+          });
+        } else if (SHELL.has(tool)) {
+          const command = input.command || input.cmd || "";
+          note = ask({
+            hook_event_name: "PreToolUse",
+            tool_name: "Bash",
+            session_id: event.sessionID || "opencode",
+            cwd: cwd(),
+            tool_input: { command },
+          });
+        }
         if (note && event.id) notes.set(event.id, note);
       } catch {}
     });
@@ -73,12 +87,13 @@ export default {
         let note = notes.get(event.id);
         notes.delete(event.id);
         if (!note && SHELL.has(String(event.tool || "").toLowerCase())) {
+          const input = event.input || {};
           note = ask({
             hook_event_name: "PostToolUse",
             tool_name: "Bash",
             session_id: event.sessionID || "opencode",
             cwd: cwd(),
-            tool_input: {},
+            tool_input: { command: input.command || input.cmd || "" },
           });
         }
         if (!note) return;

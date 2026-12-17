@@ -57,6 +57,32 @@ fn project(name: &str) -> Dir {
     Dir(d)
 }
 
+fn pre_bash(dir: &Path, command: &str) -> String {
+    let ev = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s1",
+        "tool_name": "Bash",
+        "cwd": dir.to_str().unwrap(),
+        "tool_input": {"command": command},
+    });
+    let mut child = Command::new(bin())
+        .arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(ev.to_string().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    let v: Value = serde_json::from_str(&text).unwrap();
+    v["hookSpecificOutput"]["additionalContext"].as_str().unwrap_or("").to_owned()
+}
+
 fn hook(dir: &Path, event: &str, tool: Option<&str>) -> String {
     let mut ev = json!({"hook_event_name": event, "session_id": "s1", "source": "startup",
                         "cwd": dir.to_str().unwrap()});
@@ -137,12 +163,50 @@ fn d_other_tools_after_use_are_ignored() {
 }
 
 #[test]
-fn e_setup_wires_post_tool_use_on_bash() {
+fn e_setup_wires_pre_and_post_tool_use_on_bash() {
     for who in ["claude", "grok"] {
         let out = Command::new(bin()).args(["hook", "--setup", who]).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(text.contains("PostToolUse") && text.contains("\"Bash\""), "{who}: {text}");
+        assert!(
+            text.contains("PreToolUse") && text.matches("\"Bash\"").count() >= 2,
+            "{who}: {text}"
+        );
     }
+}
+
+#[test]
+fn g_sed_orients_the_target_file_before_bash_runs() {
+    let p = project("g-sed");
+    hook(&p.0, "SessionStart", None);
+    let out = pre_bash(&p.0, "sed -i '' s/x/y/ app/util.py");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}
+
+#[test]
+fn h_python_heredoc_open_write_orients_before_bash() {
+    let p = project("g-py");
+    hook(&p.0, "SessionStart", None);
+    let cmd = "python3 - <<'EOF'\nopen('app/main.py','w').write('x')\nEOF";
+    let out = pre_bash(&p.0, cmd);
+    assert!(out.contains("mcview orientation for app/main.py"), "{out}");
+}
+
+#[test]
+fn i_read_only_shell_commands_stay_silent() {
+    let p = project("g-ro");
+    hook(&p.0, "SessionStart", None);
+    assert!(pre_bash(&p.0, "cat app/util.py").is_empty());
+    assert!(pre_bash(&p.0, "grep -n normalize app/util.py").is_empty());
+    assert!(pre_bash(&p.0, "ls app").is_empty());
+}
+
+#[test]
+fn j_pre_bash_skips_a_file_already_oriented_this_session() {
+    let p = project("g-seen");
+    hook(&p.0, "SessionStart", None);
+    assert!(!pre_bash(&p.0, "sed -i '' s/x/y/ app/util.py").is_empty());
+    assert!(pre_bash(&p.0, "sed -i '' s/x/y/ app/util.py").is_empty());
 }
 
 #[test]

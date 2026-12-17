@@ -291,6 +291,16 @@ fn shell(dir: &Path, session: &str, command: &str) -> String {
     })))
 }
 
+fn pre_shell(dir: &Path, session: &str, command: &str) -> String {
+    context(&hook(&serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "session_id": session,
+        "cwd": dir.to_str().unwrap(),
+        "tool_input": {"command": command},
+    })))
+}
+
 #[test]
 fn g_shell_command_that_cds_into_a_worktree_is_seen_from_the_main_session() {
     let r = repo("g");
@@ -304,6 +314,16 @@ fn g_shell_command_that_cds_into_a_worktree_is_seen_from_the_main_session() {
     assert!(out.contains("mcview orientation for app/util.py"), "{out}");
     assert!(out.contains("differs"), "{out}");
     assert!(shell(&r.main, "g", &cmd).is_empty(), "shown once");
+}
+
+#[test]
+fn i_pre_bash_orients_a_file_in_a_worktree_from_the_main_session() {
+    let r = repo("pre-wt");
+    shell(&r.main, "pre-wt", "true");
+    let cmd = format!("cd {} && sed -i '' s/x/y/ app/util.py", r.wt.display());
+    let out = pre_shell(&r.main, "pre-wt", &cmd);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(pre_shell(&r.main, "pre-wt", &cmd).is_empty(), "shown once");
 }
 
 #[test]

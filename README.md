@@ -815,7 +815,7 @@ change a file.
 | moment | what the agent gets |
 |---|---|
 | session start | a short guide: the index exists, which commands to use before writing code |
-| first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness, the caveat |
+| first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness only when something is dead or weak, the caveat on the first orientation of the session |
 | writing a new Python file | what already exists with that name or shape (`--exists`) |
 | after a compaction | one line naming the files already oriented (at most 10, the latest), then they are shown again on their next edit, since the earlier context is gone |
 | after a shell command that changed a file (`sed -i`, a heredoc, a script) | the orientation of the most recent file it changed, found with git (shell edits skip the edit tools, so the pre-edit hook never sees them) |
@@ -828,17 +828,20 @@ The rules that keep it out of the way:
 - **Fail-open.** Any error, no `mcview.toml`, no index, or a view slower than
   `MCVIEW_HOOK_TIMEOUT_MS` (default 3000) prints nothing and the edit goes on. The hook never
   blocks a tool and never builds the index; run `mcview --reindex` once.
-- **Once per file per session**, at most 1500 characters, always with the caveat. What a session
-  was already shown lives in `.mcview/hooks/`.
+- **Once per file per session**, at most 1500 characters. The caveat rides on the first
+  orientation of the session only (the session guide already carries it);
+  `MCVIEW_HOOK_VERBOSE=1` brings back the full format: the liveness line always and the caveat
+  on every orientation. What a session was already shown lives in `.mcview/hooks/`.
 - **Fast after the first time.** Each orientation is stored in `.mcview/hooks/orient/` next to
   the index and served without opening it (about 20 ms instead of 0.5 s or more) while the index
   is unchanged, or for `MCVIEW_HOOK_CACHE_SECS` (default 600) after it changed: while an agent
   edits, the index changes all the time, but who uses a file hardly does. The session start
   brings the index up to date in a background process, so the first edit does not pay for it.
 - **Worktrees.** `.mcview/` is ignored by git, so a new worktree has no index. There the hook
-  reads the main checkout's index (found with `git rev-parse --git-common-dir`) and says when
-  your copy of the file differs from the indexed one, or that the file exists only in the
-  worktree. A worktree with its own index uses it.
+  reads the main checkout's index (found with `git rev-parse --git-common-dir`). When your copy
+  of the file differs from the indexed one, it drops from the orientation the symbols whose name
+  no longer appears in your copy and the note says how many are gone, or that the file exists
+  only in the worktree. A worktree with its own index uses it.
 
 One entry serves every harness: `mcview hook` reads the event as JSON on stdin and replies in the
 shape Claude Code reads. Print the config for yours and merge it by hand:

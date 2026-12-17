@@ -110,7 +110,10 @@ compaction, so its setup does not install PreCompact). PostToolUse on a shell
 command: the most recent file it changed (found with git, changed after the
 session started and not shown yet) gets its orientation, since a shell edit
 skips the pre-edit hook. In a git worktree without its own index,
-the hook reads the main checkout's index and says when your copy differs.
+the hook reads the main checkout's index and says when your copy differs,
+dropping the symbols your copy already deleted.
+MCVIEW_HOOK_VERBOSE=1 restores the full format: the liveness line always and
+the caveat on every orientation.
 Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
 (default 3000) prints nothing and lets the agent go on.
 Speed: orientations are stored in .mcview/hooks/orient/ next to the index and
@@ -360,7 +363,7 @@ fn before_edit(
         // Marked before the view runs: a slow view is not paid again on the
         // next edit of the same file.
         state.mark(&key);
-        return orient_file(index, &rel, &abs, None, budget);
+        return orient_file(index, &rel, &abs, None, budget, state);
     }
     // A new file: only Python has an `--exists` query today.
     if !rel.ends_with(".py") {
@@ -380,13 +383,16 @@ fn before_edit(
 
 /// The orientation of one existing file, with `lead` as its first line.
 /// In a worktree that borrows the main checkout's index, the same relative
-/// path names the file there, and the reply says when the copies differ.
+/// path names the file there; when the copies differ, the symbols the
+/// worktree already deleted are dropped from the reply and the note says
+/// how many.
 fn orient_file(
     index: &Index,
     rel: &str,
     abs: &Path,
     lead: Option<&str>,
     budget: Duration,
+    state: &State,
 ) -> Option<String> {
     let indexed_copy = index.root.join(rel);
     if index.borrowed && !indexed_copy.is_file() {
@@ -397,18 +403,60 @@ fn orient_file(
         ));
         return Some(out);
     }
-    let view = cached_orient(index, rel, budget)?;
-    let differs = index.borrowed && std::fs::read(abs).ok() != std::fs::read(&indexed_copy).ok();
+    let mut view = cached_orient(index, rel, budget)?;
+    let worktree = std::fs::read(abs).ok();
+    let differs = index.borrowed && worktree != std::fs::read(&indexed_copy).ok();
     let mut note = lead.map(str::to_owned).unwrap_or_default();
     if differs {
+        let gone = match worktree.as_deref().map(|b| String::from_utf8_lossy(b)) {
+            Some(text) => drop_gone(&mut view, &text),
+            None => 0,
+        };
         if !note.is_empty() {
             note.push('\n');
         }
-        note.push_str(
-            "Note: from the main checkout's index; your worktree copy of this file differs from it.",
-        );
+        if gone == 0 {
+            note.push_str("worktree copy differs: no symbol listed by the index is gone here.");
+        } else {
+            let (noun, verb) = if gone == 1 {
+                ("symbol", "is")
+            } else {
+                ("symbols", "are")
+            };
+            note.push_str(&format!(
+                "worktree copy differs: {gone} {noun} listed by the index {verb} gone here."
+            ));
+        }
     }
-    render_orient(&view, (!note.is_empty()).then_some(note.as_str()))
+    let first = state.first_orientation();
+    let out = render_orient(
+        &view,
+        (!note.is_empty()).then_some(note.as_str()),
+        first || verbose(),
+    );
+    if out.is_some() && first {
+        state.orientation_shown();
+    }
+    out
+}
+
+/// Drops from `calientes` and `homonyms` the entries whose name no longer
+/// appears in the worktree's text of the file; returns how many distinct
+/// names went (a name listed in both sections counts once).
+fn drop_gone(view: &mut Value, text: &str) -> usize {
+    let mut gone = std::collections::BTreeSet::new();
+    for (list, key) in [("calientes", "symbol"), ("homonyms", "name")] {
+        if let Some(entries) = view[list].as_array_mut() {
+            entries.retain(|e| match e[key].as_str() {
+                Some(name) if !text.contains(name) => {
+                    gone.insert(name.to_owned());
+                    false
+                }
+                _ => true,
+            });
+        }
+    }
+    gone.len()
 }
 
 /// `--orient REL --json` from the stored orientations when one is still
@@ -614,7 +662,7 @@ fn after_shell(
             "mcview: {shown} was changed by a shell command, which skips the pre-edit hook; \
              its orientation, before you change it further:"
         );
-        orient_file(&index, &rel, &repo.join(&rel), Some(&lead), budget())
+        orient_file(&index, &rel, &repo.join(&rel), Some(&lead), budget(), state)
     })
 }
 
@@ -794,9 +842,24 @@ fn pct(v: &Value) -> String {
     format!("{:.2}%", v.as_f64().unwrap_or(0.0))
 }
 
+/// `MCVIEW_HOOK_VERBOSE=1` brings back the full format: the liveness line
+/// always, and the caveat on every orientation.
+fn verbose() -> bool {
+    std::env::var("MCVIEW_HOOK_VERBOSE").is_ok_and(|v| v.trim() == "1")
+}
+
 /// The orientation of one file, cut to [`CAP`] characters: required lines
 /// first, optional ones dropped from the end when they do not fit.
-pub(crate) fn render_orient(v: &Value, note: Option<&str>) -> Option<String> {
+pub(crate) fn render_orient(v: &Value, note: Option<&str>, caveat: bool) -> Option<String> {
+    render_orient_with(v, note, caveat, verbose())
+}
+
+fn render_orient_with(
+    v: &Value,
+    note: Option<&str>,
+    caveat: bool,
+    verbose: bool,
+) -> Option<String> {
     let target = v["target"].as_str()?;
     let symbols = v["symbols"].as_u64().unwrap_or(0);
     if symbols == 0 {
@@ -854,13 +917,18 @@ pub(crate) fn render_orient(v: &Value, note: Option<&str>) -> Option<String> {
     let mut optional = Vec::new();
     let t = &v["temperatura"];
     let dead = t["DEAD_CANDIDATE"].as_u64().unwrap_or(0);
-    optional.push(format!(
-        "Liveness: {} product, {} product via weak edges, {} only outside product code, {} dead candidates.",
-        t["ALIVE_PRODUCT"].as_u64().unwrap_or(0),
-        t["ALIVE_PRODUCT_WEAK"].as_u64().unwrap_or(0),
-        t["ALIVE_NOT_PRODUCT"].as_u64().unwrap_or(0),
-        dead
-    ));
+    let weak = t["ALIVE_PRODUCT_WEAK"].as_u64().unwrap_or(0);
+    // Compact by default: the line only earns its space when it has
+    // something to warn about (a dead candidate or weak-only liveness).
+    if verbose || dead > 0 || weak > 0 {
+        optional.push(format!(
+            "Liveness: {} product, {} product via weak edges, {} only outside product code, {} dead candidates.",
+            t["ALIVE_PRODUCT"].as_u64().unwrap_or(0),
+            weak,
+            t["ALIVE_NOT_PRODUCT"].as_u64().unwrap_or(0),
+            dead
+        ));
+    }
     if let Some(homs) = v["homonyms"].as_array().filter(|h| !h.is_empty()) {
         let names: Vec<String> = homs
             .iter()
@@ -889,7 +957,11 @@ pub(crate) fn render_orient(v: &Value, note: Option<&str>) -> Option<String> {
             .collect();
         optional.push(format!("Heaviest inside: {}.", names.join(", ")));
     }
-    let tail = format!("Full view: mcview --orient {target}\n{CAVEAT}");
+    let tail = if caveat {
+        format!("Full view: mcview --orient {target}\n{CAVEAT}")
+    } else {
+        format!("Full view: mcview --orient {target}")
+    };
     Some(fit(lines, optional, &tail))
 }
 
@@ -966,6 +1038,7 @@ struct State {
     dir: PathBuf,
     file: PathBuf,
     since_file: PathBuf,
+    caveat_file: PathBuf,
 }
 
 impl State {
@@ -984,11 +1057,24 @@ impl State {
         let dir = root.join(".mcview").join("hooks");
         let file = dir.join(format!("{clean}.seen"));
         let since_file = dir.join(format!("{clean}.since"));
+        let caveat_file = dir.join(format!("{clean}.caveat"));
         State {
             dir,
             file,
             since_file,
+            caveat_file,
         }
+    }
+
+    /// Whether this session has not shown an orientation yet: the caveat
+    /// rides on the first one only (the session guide already carries it).
+    fn first_orientation(&self) -> bool {
+        !self.caveat_file.exists()
+    }
+
+    fn orientation_shown(&self) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = std::fs::write(&self.caveat_file, "");
     }
 
     fn seen(&self, rel: &str) -> bool {
@@ -1055,7 +1141,11 @@ impl State {
                 .ok()
                 .and_then(|t| now.duration_since(t).ok())
                 .is_some_and(|age| age.as_secs() > STALE_SECS);
-            if old && e.path().extension().is_some_and(|x| x == "seen" || x == "since") {
+            if old
+                && e.path()
+                    .extension()
+                    .is_some_and(|x| x == "seen" || x == "since" || x == "caveat")
+            {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -1134,7 +1224,7 @@ mod tests {
             "homonyms": [{"name": "helper", "files": ["src/a.rs", "src/c.rs"]}],
             "calientes": []
         });
-        let out = render_orient(&v, None).unwrap();
+        let out = render_orient_with(&v, None, true, false).unwrap();
         assert!(out.contains("Used by (1 file,"), "{out}");
         assert!(out.contains("src/b.rs"), "{out}");
         assert!(
@@ -1144,7 +1234,7 @@ mod tests {
         assert!(out.contains("Depends on: none."), "{out}");
         let only_weak = json!({"target": "t.rs", "symbols": 1, "incoming": [], "incoming_total": 0,
                                "incoming_ambiguous": 5, "outgoing": [], "outgoing_total": 0});
-        let weak = render_orient(&only_weak, None).unwrap();
+        let weak = render_orient_with(&only_weak, None, false, false).unwrap();
         assert!(weak.contains("Used by: none; 5 more linked only"), "{weak}");
         assert!(out.contains("helper (2 files)"), "{out}");
         assert!(out.contains(CAVEAT), "{out}");
@@ -1152,7 +1242,50 @@ mod tests {
 
     #[test]
     fn render_orient_is_silent_on_an_empty_target() {
-        assert!(render_orient(&json!({"target": "x", "symbols": 0}), None).is_none());
+        assert!(
+            render_orient_with(&json!({"target": "x", "symbols": 0}), None, true, false).is_none()
+        );
+    }
+
+    #[test]
+    fn compact_drops_the_liveness_line_unless_there_is_dead_or_weak() {
+        let base = json!({"target": "t.rs", "symbols": 1, "incoming": [], "incoming_total": 0,
+                          "outgoing": [], "outgoing_total": 0,
+                          "temperatura": {"ALIVE_PRODUCT": 1}});
+        let out = render_orient_with(&base, None, false, false).unwrap();
+        assert!(!out.contains("Liveness"), "{out}");
+        let mut dead = base.clone();
+        dead["temperatura"] = json!({"ALIVE_PRODUCT": 1, "DEAD_CANDIDATE": 1});
+        let out = render_orient_with(&dead, None, false, false).unwrap();
+        assert!(out.contains("Liveness"), "{out}");
+        let mut weak = base.clone();
+        weak["temperatura"] = json!({"ALIVE_PRODUCT_WEAK": 1});
+        let out = render_orient_with(&weak, None, false, false).unwrap();
+        assert!(out.contains("Liveness"), "{out}");
+        // Verbose keeps the line even with nothing dead or weak.
+        let out = render_orient_with(&base, None, false, true).unwrap();
+        assert!(out.contains("Liveness"), "{out}");
+    }
+
+    #[test]
+    fn the_caveat_is_optional_and_verbose_does_not_change_that_by_itself() {
+        let v = json!({"target": "t.rs", "symbols": 1, "incoming": [], "incoming_total": 0,
+                       "outgoing": [], "outgoing_total": 0, "temperatura": {}});
+        assert!(!render_orient_with(&v, None, false, false).unwrap().contains(CAVEAT));
+        assert!(render_orient_with(&v, None, true, false).unwrap().contains(CAVEAT));
+    }
+
+    #[test]
+    fn drop_gone_counts_distinct_names_across_both_sections() {
+        let mut v = json!({
+            "calientes": [{"symbol": "viva"}, {"symbol": "quitada"}],
+            "homonyms": [{"name": "quitada"}, {"name": "otra_viva"}],
+        });
+        let text = "fn viva() {}\nfn otra_viva() {}\n";
+        assert_eq!(drop_gone(&mut v, text), 1);
+        assert_eq!(v["calientes"].as_array().unwrap().len(), 1);
+        assert_eq!(v["homonyms"].as_array().unwrap().len(), 1);
+        assert_eq!(v["homonyms"][0]["name"], "otra_viva");
     }
 
     #[test]

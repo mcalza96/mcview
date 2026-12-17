@@ -6,7 +6,7 @@
 //! such below, and the frozen Python config for the goldens lives in
 //! `crates/extract/tests/corpus/corpus.toml`.
 
-use mcview_facts::{both_layout_configs, discover, split_surface_target, Config, DEFAULT_IGNORED};
+use mcview_facts::{discover, split_surface_target, Config, DEFAULT_IGNORED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -115,6 +115,8 @@ fn repo_mcview_toml_is_the_rust_map() {
         ("Grafo", vec!["crates/graph/"]),
         ("Indice", vec!["crates/index/"]),
         ("Vistas", vec!["crates/views/"]),
+        // T-RUST-19CG: el gate y el corpus sintético que mide, declarados.
+        ("Herramientas", vec!["xtask/src", "scripts/corpus_sintetico"]),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
@@ -158,7 +160,21 @@ fn repo_mcview_toml_is_the_rust_map() {
         ]
     );
     assert!(cfg.locks.is_empty());
-    assert!(cfg.surfaces.is_empty());
+    // T-RUST-19CG: las puertas de entrada declaradas en el mcview.toml del
+    // repo; cada una apunta a un `archivo:símbolo` que `--sequence` resuelve.
+    let expected_surfaces: BTreeMap<String, Vec<String>> = [
+        ("diff", vec!["crates/cli/src/cmd_diff.rs:run"]),
+        ("hook", vec!["crates/cli/src/cmd_hook.rs:run"]),
+        ("init", vec!["crates/cli/src/init/mod.rs:run"]),
+        ("mcp", vec!["crates/cli/src/mcp.rs:serve"]),
+        ("orient", vec!["crates/cli/src/cmd_orient.rs:run"]),
+        ("sequence", vec!["crates/cli/src/cmd_sequence.rs:run"]),
+        ("status", vec!["crates/cli/src/cmd_status.rs:run"]),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
+    .collect();
+    assert_eq!(cfg.surfaces, expected_surfaces);
     assert!(cfg.observability.is_empty());
     assert!(cfg.transport.is_empty());
     assert_eq!(cfg.dispatch, toml::Value::Table(toml::map::Map::new()));
@@ -261,7 +277,7 @@ fn root_reason_and_surface_split_match_python() {
 }
 
 #[test]
-fn discover_and_both_layout_configs_cover_both_layouts() {
+fn discover_covers_both_layouts() {
     let base = temp_dir("both-layouts");
     let tool = base.join("tool");
     let deep = tool.join("sub/deep");
@@ -283,18 +299,6 @@ fn discover_and_both_layout_configs_cover_both_layouts() {
         "[project]\nname = \"w\"\n",
     );
     std::fs::create_dir_all(&deep).expect("create deep dir");
-
-    let found = both_layout_configs(&tool);
-    assert_eq!(
-        found,
-        vec![
-            tool.join("mcview.extra.toml"),
-            tool.join("mcview.toml"),
-            base.join("mcview.parent.toml"),
-            base.join("mcview.workspace.toml"),
-        ],
-        "tool root first (sorted), parent next, basenames deduplicated"
-    );
 
     assert_eq!(discover(None, Some(&deep)), Some(tool.join("mcview.toml")));
     assert_eq!(

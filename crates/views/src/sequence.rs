@@ -516,8 +516,12 @@ fn route_inside(
     let origin = resolve(graph, cfg, src)?;
     let sink = resolve(graph, cfg, dst)?;
     if !reaches_exists(&graph.strong_edges, &origin, &sink) {
+        // T-RUST-19CB: say how far the origin gets instead of leaving an
+        // empty walk. The count is the same reachable set `--sequence --all`
+        // reports (the origin included).
+        let reached = reachable_from(&graph.strong_edges, &origin).len();
         return Err(format!(
-            "there is no unambiguous path from «{src}» to «{dst}». \
+            "no path from «{src}» to «{dst}»: «{src}» reaches {reached} symbols. \
              If there has to be one, the junction is probably a seam that is \
              not declared in the `.toml` of the project that uses it."
         ));
@@ -582,16 +586,6 @@ impl TraceOptions<'_> {
             obs: None,
         }
     }
-}
-
-/// `trace` with `HONDO` depth and `TOPE_POR_NIVEL` per level.
-pub fn trace(
-    graph: &Graph,
-    cfg: &ProjectConfig,
-    rank: &BTreeMap<String, f64>,
-    entry: &str,
-) -> TraceOutcome {
-    trace_with(graph, cfg, rank, entry, &TraceOptions::new())
 }
 
 /// `trace` with explicit knobs.
@@ -832,6 +826,11 @@ pub struct ReachResult {
     /// `None` when the weak edges were followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weak_only: Option<usize>,
+    /// T-RUST-19CH: every reached id, sorted, under the same edge rule as
+    /// `reachable`. Never serialized here: the CLI and MCP add it to the
+    /// JSON only when `--full` / `full: true` asks for it.
+    #[serde(skip)]
+    pub reachable_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1008,6 +1007,7 @@ fn reach_all_core(
         executed: obs.map(|o| reachable.iter().filter(|s| o.contains(s.as_str())).count()),
         narrated: narrated.map(|n| n.intersection(&reachable).count()),
         weak_only,
+        reachable_ids: reachable.iter().cloned().collect(),
     })
 }
 

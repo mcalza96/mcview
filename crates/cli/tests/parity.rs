@@ -109,14 +109,41 @@ fn missing_project_config_names_the_variant() {
 }
 
 #[test]
-fn to_needs_the_workspace_weave_literal() {
-    let dir = fixture("toweave");
+fn to_without_weave_narrates_the_route_inside_the_project() {
+    // T-RUST-19CB (a): sin weave, `--to` resuelve el destino en el mismo
+    // repo y narra la ruta de A hacia B con `route_inside`.
+    let dir = fixture("toinside");
     write_toml(&dir);
-    let (code, out, _err) = run(&dir, &["--sequence", "main", "--to", "app/tool.py:VALUE"]);
-    assert_eq!(code, 0, "--to sale con código 0 como Python");
-    assert_eq!(
-        out, "\n  «--to» needs the workspace weave\n\n",
-        "literal de --to sin weave"
+    let (code, out, _err) = run(&dir, &["--sequence", "main", "--to", "helper"]);
+    assert_eq!(code, 0, "--to sale con código 0");
+    assert!(out.contains("SEQUENCE — main"), "narra desde main:\n{out}");
+    assert!(out.contains("helper"), "la narración contiene la ruta:\n{out}");
+    assert!(
+        !out.contains("needs the workspace weave"),
+        "el literal ya no es la respuesta:\n{out}"
+    );
+}
+
+#[test]
+fn to_unreachable_without_weave_says_no_path_and_how_far_a_gets() {
+    // T-RUST-19CB (b): B no alcanzable = mensaje explícito (no un
+    // recorrido vacío), nombrando cuántos símbolos alcanza A; exit 0.
+    let dir = fixture("tounreachable");
+    write_toml(&dir);
+    fs::write(
+        dir.join("app").join("other.py"),
+        "def other():\n    return 2\n",
+    )
+    .unwrap();
+    let (code, out, _err) = run(&dir, &["--sequence", "main", "--to", "other"]);
+    assert_eq!(code, 0, "--to sin ruta sale con código 0");
+    assert!(
+        out.contains("no path from «main» to «other»"),
+        "mensaje explícito:\n{out}"
+    );
+    assert!(
+        out.contains("reaches 2 symbols"),
+        "dice cuántos símbolos alcanza main:\n{out}"
     );
 }
 
@@ -734,4 +761,53 @@ fn summary_counts_identical_typescript_twins() {
             "{f} en la fila: {out}"
         );
     }
+}
+
+/// T-RUST-19CA: `--locks` es gate de flujo: sale 1 si algún contrato queda
+/// BROKEN, 0 si ninguno (texto y `--json`). La salida no cambia.
+#[test]
+fn locks_exit_code_is_one_only_when_a_contract_is_broken() {
+    let dir = fixture("locksgate");
+    write_toml(&dir);
+    let toml = dir.join("mcview.toml");
+    let mut base = fs::read_to_string(&toml).unwrap();
+    base.push_str(
+        "\n[[locks]]\nname = \"main cannot reach helper\"\nsrc = \"app/main.py:main\"\n\
+         dst = \"app/main.py:helper\"\ncannot_reach = true\n",
+    );
+    fs::write(&toml, &base).unwrap();
+
+    let (code, out, _err) = run(&dir, &["--locks"]);
+    assert_eq!(code, 1, "un contrato BROKEN es gate: {out}");
+    let (code, out, _err) = run(&dir, &["--locks", "--json"]);
+    assert_eq!(code, 1, "también con --json: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["count"]["BROKEN"], 1, "{out}");
+    assert!(v.get("broken").is_none(), "la salida del CLI no cambia: {out}");
+
+    let dir = fixture("lockspass");
+    write_toml(&dir);
+    let toml = dir.join("mcview.toml");
+    let mut base = fs::read_to_string(&toml).unwrap();
+    base.push_str(
+        "\n[[locks]]\nname = \"helper cannot reach main\"\nsrc = \"app/main.py:helper\"\n\
+         dst = \"app/main.py:main\"\ncannot_reach = true\n",
+    );
+    fs::write(&toml, &base).unwrap();
+
+    let (code, out, _err) = run(&dir, &["--locks"]);
+    assert_eq!(code, 0, "todo cumplido: {out}");
+    let (code, out, _err) = run(&dir, &["--locks", "--json"]);
+    assert_eq!(code, 0, "todo cumplido con --json: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["count"]["PASS"], 1, "{out}");
+
+    let dir = fixture("lockshelp");
+    let (code, out, _err) = run(&dir, &["--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("--locks"), "el --help nombra --locks: {out}");
+    assert!(
+        out.contains("BROKEN") && out.contains("exits 1"),
+        "el --help documenta el gate: {out}"
+    );
 }

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use mcview_facts::Config;
-use mcview_graph::astx::{blocks as ast_blocks, skeleton as ast_skeleton, AstMeta};
+use mcview_graph::astx::{blocks as ast_blocks, AstMeta};
 use mcview_graph::blocks::{condense, Edge as CEdge, Node as CNode};
 use mcview_graph::{build, pagerank, BUILTIN_METHODS};
 
@@ -87,7 +87,6 @@ struct Expected {
 
 #[derive(Deserialize)]
 struct AstExpected {
-    skeleton: Option<String>,
     blocks: Vec<(i64, String, String)>,
 }
 
@@ -373,7 +372,7 @@ fn pagerank_mismo_orden_y_valores_1e9() {
     let cfg = corpus_config();
     let graph = build(&facts(), &cfg);
     let e = expected();
-    let got = pagerank(&graph, &cfg, mcview_graph::AMORTIGUACION, true);
+    let got = pagerank(&graph, &cfg, 0.85, true);
     let exp: BTreeMap<String, f64> = e
         .pagerank
         .iter()
@@ -414,25 +413,17 @@ fn pagerank_mismo_orden_y_valores_1e9() {
 }
 
 #[test]
-fn fingerprints_skeleton_y_blocks_identicos() {
+fn fingerprints_blocks_identicos() {
     let g = ast_golden();
     let cfg = corpus_config();
     let graph = build(&facts(), &cfg);
     let meta = &g.ast.meta;
     let mut total = 0usize;
-    let mut with_skeleton = 0usize;
     let mut total_blocks = 0usize;
     for (rel, file) in &g.ast.files {
         for (sid, want) in &file.expected {
             let s = &graph.symbols[sid];
             assert_eq!(s.file, *rel);
-            let got_skel =
-                ast_skeleton(&file.tree, s, cfg.min_statements as usize, meta);
-            assert_eq!(
-                got_skel, want.skeleton,
-                "skeleton de {sid} ({} caracteres esperados)",
-                want.skeleton.as_ref().map(|x| x.len()).unwrap_or(0)
-            );
             let got_blocks =
                 ast_blocks(&file.tree, s, cfg.min_statements_block as usize, meta);
             assert_eq!(
@@ -442,15 +433,10 @@ fn fingerprints_skeleton_y_blocks_identicos() {
                 got_blocks.len()
             );
             total += 1;
-            if want.skeleton.is_some() {
-                with_skeleton += 1;
-            }
             total_blocks += want.blocks.len();
         }
     }
-    eprintln!(
-        "fingerprints: simbolos={total} con_skeleton={with_skeleton} bloques={total_blocks}"
-    );
+    eprintln!("fingerprints: simbolos={total} bloques={total_blocks}");
 }
 
 #[test]

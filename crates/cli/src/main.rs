@@ -6,7 +6,7 @@
 //! T-RUST-07, recorte del PO (M-179, opción B): solo el subconjunto calculable.
 //! Modos: resumen/censo con REDUNDANCY (T-RUST-07B, salvo
 //! `--no-duplicates`), `--map`, `--sequence` (sin weave:
-//! `--to` da el literal y `▸` no resuelve), `--blueprint`, `--seams`,
+//! `--to` narra la ruta dentro del repo y `▸` no resuelve), `--blueprint`, `--seams`,
 //! `--exists` y `--orient` con twins (salvo `--no-twins`), más `--flow`
 //! con `--mermaid`/`--html` sobre `--orient`. Más `--json` transversal y
 //! los modificadores `--depth`, `--all`, `--runtime`,
@@ -85,6 +85,8 @@ struct Args {
     pub(crate) todas: bool,
     /// `--sequence --all --weak`: follow the weak edges too (T-RUST-19BX).
     pub(crate) weak: bool,
+    /// `--sequence --all --full`: every reached id (T-RUST-19CH).
+    pub(crate) full: bool,
     pub(crate) runtime: bool,
     pub(crate) mermaid: Option<String>,
     pub(crate) blueprint: bool,
@@ -92,6 +94,9 @@ struct Args {
     pub(crate) no_duplicates: bool,
     pub(crate) mcp: bool,
     pub(crate) exists: Option<String>,
+    /// `--lang ID` for `--exists` (T-RUST-19CJ): language of a candidate
+    /// read from stdin or with an extension no row claims.
+    pub(crate) lang: Option<String>,
     pub(crate) flow: bool,
     pub(crate) html: bool,
     pub(crate) init: bool,
@@ -100,6 +105,9 @@ struct Args {
     pub(crate) status: Option<String>,
     pub(crate) limit: i64,
     pub(crate) diff: Option<String>,
+    /// `--diff --fan-in N`: minimum firm callers the destination had in
+    /// the base for a new edge to be listed (default 5).
+    pub(crate) fan_in: usize,
     pub(crate) risk: bool,
     pub(crate) reindex: bool,
     pub(crate) all_views: bool,
@@ -145,7 +153,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -159,6 +167,7 @@ fn parse_args() -> Args {
         limit: 25,
         weights: "1,0.5,0.3".to_owned(),
         inflation: 1.4,
+        fan_in: 5,
         ..Args::default()
     };
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -198,6 +207,7 @@ fn parse_args() -> Args {
             "--to" => a.to = Some(next_value("--to")),
             "--all" => a.todas = true,
             "--weak" => a.weak = true,
+            "--full" => a.full = true,
             "--runtime" => a.runtime = true,
             "--mermaid" => {
                 if i + 1 < raw.len() && (raw[i + 1] == "sequence" || raw[i + 1] == "map") {
@@ -223,6 +233,7 @@ fn parse_args() -> Args {
                 }
             }
             "--exists" => a.exists = Some(next_value("--exists")),
+            "--lang" => a.lang = Some(next_value("--lang")),
             "--status" => a.status = Some(next_value("--status")),
             "--limit" => {
                 let v = next_value("--limit");
@@ -235,6 +246,12 @@ fn parse_args() -> Args {
             "--init" => a.init = true,
             "--force" => a.force = true,
             "--diff" => a.diff = Some(next_value("--diff")),
+            "--fan-in" => {
+                let v = next_value("--fan-in");
+                a.fan_in = v
+                    .parse::<usize>()
+                    .unwrap_or_else(|_| usage_error("--fan-in needs an integer"));
+            }
             "--risk" => a.risk = true,
             "--reindex" => a.reindex = true,
             "--views" => a.all_views = true,
@@ -278,6 +295,11 @@ fn parse_args() -> Args {
             "--git" => a.check_git = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
+                println!();
+                println!(
+                    "--locks exits 1 when any declared lock is BROKEN, 0 otherwise \
+                     (also with --json)."
+                );
                 std::process::exit(0);
             }
             other => usage_error(&format!("unrecognized arguments: {other}")),
@@ -420,7 +442,7 @@ fn main() {
     // `--exists` reads only the config and the files on disk: answered
     // before opening the index, it does not load the whole cache.
     if let Some(file) = &args.exists {
-        cmd_exists::run_exists(&cfg_path, file, args.json);
+        cmd_exists::run_exists(&cfg_path, file, args.lang.as_deref(), args.json);
         return;
     }
     let mut index = match Index::open(Path::new(&cfg_path)) {
@@ -564,8 +586,7 @@ fn main() {
     }
 
     if ctx.args.locks || ctx.args.propose.is_some() {
-        cmd_locks::run(&mut ctx);
-        return;
+        std::process::exit(cmd_locks::run(&mut ctx));
     }
 
     // --sequence + --decisions: el árbol de decisiones sobre el weave.

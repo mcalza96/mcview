@@ -12,7 +12,6 @@ pub mod blocks;
 pub mod contracts;
 pub mod markov;
 pub mod paths;
-pub mod runtime;
 pub mod weave;
 mod builtin_methods;
 mod std_methods;
@@ -467,6 +466,30 @@ impl RsCtx {
         ctx
     }
 
+    /// T-RUST-19CI: a path written with a workspace package's name
+    /// (`mcview_views::diff::compare`) in the extractor's naming, which
+    /// roots every symbol's module at the crate DIRECTORY (`views::diff`):
+    /// the extractor reads one file and cannot know the package name, so
+    /// the qualified path of every cross-crate call never matched. Only the
+    /// first segment changes, and only when it names a workspace package
+    /// whose directory differs from it.
+    fn normalizar_ruta(&self, path: &str) -> String {
+        let (first, rest) = match path.split_once("::") {
+            Some((f, r)) => (f, Some(r)),
+            None => (path, None),
+        };
+        for (dir, pkg) in &self.pkgs {
+            let dir_id = dir.replace('-', "_");
+            if pkg.replace('-', "_") == first && dir_id != first {
+                return match rest {
+                    Some(r) => format!("{dir_id}::{r}"),
+                    None => dir_id,
+                };
+            }
+        }
+        path.to_string()
+    }
+
     /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
     /// fuera del layout.
     fn crate_dir(&self, rel: &str) -> Option<String> {
@@ -480,6 +503,30 @@ impl RsCtx {
             return Some(rel.split('/').next().unwrap_or("").to_string());
         }
         None
+    }
+
+    /// T-RUST-19BY: a written path rooted at a crate outside the
+    /// workspace (`std::time::Instant::now`, `serde_json::from_str`) names
+    /// that crate's item, never a project symbol that shares its last
+    /// segment. External means std/core/alloc, or a dependency the calling
+    /// crate declares that is not a workspace package.
+    fn ruta_externa(&self, rel: &str, path: &str) -> bool {
+        let first = match path.split_once("::") {
+            Some((f, _)) => f.trim_start_matches("::"),
+            None => return false,
+        };
+        if matches!(first, "std" | "core" | "alloc") {
+            return true;
+        }
+        let es_del_workspace = self.pkgs.iter().any(|(dir, pkg)| {
+            dir.replace('-', "_") == first || pkg.replace('-', "_") == first
+        });
+        if es_del_workspace {
+            return false;
+        }
+        self.crate_dir(rel)
+            .and_then(|d| self.deps.get(&d))
+            .is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
     }
 
     /// Espejo de `_rs_crate_ok_memo`: verdadero salvo que el destino viva en
@@ -558,7 +605,7 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
     let mut names: BTreeSet<String> = BTreeSet::new();
     let mut glob = false;
     for stmt in use_statements(src) {
-        if stmt.contains('*') {
+        if stmt.contains('*') && glob_trae_del_proyecto(&stmt) {
             glob = true;
         }
         // Palabras con rango: para hallar cláusulas `orig as alias`.
@@ -602,6 +649,25 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
 
 /// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
 /// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
+/// T-RUST-19CF: whether a glob `use` can bring project names into the
+/// file's scope. `use super::*;` is the test-module idiom: it re-imports
+/// the names of the file that holds the module, which are in scope there
+/// already, and raising the file-wide flag with it made every call in the
+/// file (`.collect()` on an iterator included) bind firmly to any project
+/// function of that name. A glob over `std`, `core` or `alloc` names no
+/// project symbol either.
+fn glob_trae_del_proyecto(stmt: &str) -> bool {
+    // `stmt` is the body after `use`, as `use_statements` gives it.
+    let root = stmt
+        .trim()
+        .trim_start_matches("::")
+        .split("::")
+        .next()
+        .unwrap_or("")
+        .trim();
+    !matches!(root, "super" | "std" | "core" | "alloc")
+}
+
 fn use_statements(src: &str) -> Vec<String> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -1403,6 +1469,55 @@ fn enlazar_impl_externa(g: &mut Graph) {
 /// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
 /// El tipo dueño también es aproximación por posición (T-RUST-18E): el
 /// `type` más cercano que precede a cada item en el mismo archivo.
+fn trait_defs_vinculados(
+    g: &Graph,
+    rel: &str,
+    trait_nombre: &str,
+    trait_path: &str,
+) -> Vec<String> {
+    let Some(defs) = g.by_name.get(trait_nombre) else {
+        return Vec::new();
+    };
+    let tipos: Vec<String> = defs
+        .iter()
+        .filter(|did| g.symbols.get(*did).is_some_and(|s| s.kind == "type"))
+        .cloned()
+        .collect();
+    if tipos.len() <= 1 {
+        return tipos;
+    }
+    // T-RUST-19BO: dos traits homónimos (`Mundo` en módulos distintos) no
+    // deben enlazarse todos al mismo `impl`: eso fabricaba aristas firmes
+    // cruzadas y `--orient` listaba usuarios que no nombran el objetivo.
+    if trait_path.contains("::") {
+        let prefijo = trait_path
+            .rsplit_once("::")
+            .map(|(p, _)| p.replace("::", "/"))
+            .unwrap_or_default();
+        let por_ruta: Vec<String> = tipos
+            .iter()
+            .filter(|did| {
+                g.symmod.get(*did).is_some_and(|m| {
+                    m == trait_path
+                        || m.ends_with(&format!("::{trait_path}"))
+                        || trait_path.ends_with(m.as_str())
+                }) || g.symbols.get(*did).is_some_and(|s| {
+                    !prefijo.is_empty() && s.file.contains(&prefijo)
+                })
+            })
+            .cloned()
+            .collect();
+        if !por_ruta.is_empty() {
+            return por_ruta;
+        }
+    }
+    // Nombre pelado con homónimos: solo el trait del mismo archivo que el método.
+    tipos
+        .into_iter()
+        .filter(|did| g.symbols.get(did).is_some_and(|s| s.file == rel))
+        .collect()
+}
+
 fn enlazar_impl_trait_19m(
     g: &mut Graph,
     impl_por_archivo: &BTreeMap<String, Vec<(i64, String, String, String)>>,
@@ -1441,17 +1556,9 @@ fn enlazar_impl_trait_19m(
             };
             resueltos.push((rel.clone(), trait_path.clone(), *linea, mid.clone()));
             if tipos_definidos.contains(trait_nombre) {
-                // Trait propio: cada definición homónima apunta al método.
-                if let Some(defs) = g.by_name.get(trait_nombre) {
-                    for did in defs.clone() {
-                        let es_tipo = g
-                            .symbols
-                            .get(&did)
-                            .is_some_and(|s| s.kind == "type");
-                        if es_tipo {
-                            aristas_trait.push((did, *linea, mid.clone()));
-                        }
-                    }
+                // Trait propio: el trait del `impl` (mismo archivo o ruta).
+                for did in trait_defs_vinculados(g, rel, trait_nombre, trait_path) {
+                    aristas_trait.push((did, *linea, mid.clone()));
                 }
             } else {
                 // Trait externo: raíz implícita (producto solo en producto).
@@ -1619,7 +1726,7 @@ fn angostar_despacho_calificado(
     {
         return None;
     }
-    let quedan: Vec<String> = targets
+    let mut quedan: Vec<String> = targets
         .iter()
         .filter(|t| {
             let por_dueno = match g.dueno.get(*t) {
@@ -1631,12 +1738,33 @@ fn angostar_despacho_calificado(
         })
         .cloned()
         .collect();
+    // T-RUST-19CI: `modulo::X::m` (the extractor writes the module a `use`
+    // brought `X` from) names which `X`: a homonym type in another module
+    // (`struct Index` in the caller's crate) is not that `X`, and neither
+    // are its methods. Without a module in the path, as before.
+    let modulo_x: Option<String> = {
+        let segs: Vec<&str> = path.split("::").collect();
+        (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
+    };
+    let en_modulo = |id: &String| -> bool {
+        match &modulo_x {
+            Some(m) => g.symmod.get(id).map(String::as_str) == Some(m.as_str()),
+            None => true,
+        }
+    };
+    if modulo_x.is_some() {
+        let del_modulo: Vec<String> = quedan.iter().filter(|t| en_modulo(t)).cloned().collect();
+        if !del_modulo.is_empty() {
+            quedan = del_modulo;
+        }
+    }
     let tipos_x = g
         .by_name
         .get(&x)
         .map(|ids| {
             ids.iter()
                 .filter(|id| g.symbols.get(*id).is_some_and(|s| s.kind == "type"))
+                .filter(|id| modulo_x.is_none() || en_modulo(id))
                 .count()
         })
         .unwrap_or(0);
@@ -1682,6 +1810,11 @@ fn refer_rust(
         Some(t) if !t.is_empty() => t.clone(),
         _ => return,
     };
+    // T-RUST-19BY: only a written path (`lexico`): a receiver call's path
+    // is synthesized by the extractor and never says where the method is.
+    if lexico && ctx.ruta_externa(rel, path) {
+        return;
+    }
 
     // Ruta calificada: los candidatos se angostan a los símbolos que la
     // ruta nombra (módulo + nombre); un solo acierto es el referente.
@@ -1773,6 +1906,11 @@ fn refer_rust(
             // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
             // que nadie llama. `is_builtin_method` cubre la fila Python y
             // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
+            // A project glob (`use crate::m::*`, `use super::*`) keeps
+            // the call, as WEAK evidence only (the branch below): `x.m()`
+            // goes by the receiver's type, so the glob never makes it
+            // firm (T-RUST-19CF), but dropping it left a project type's
+            // own `insert`/`keys`/`pop` with no edge at all, read as dead.
             let nativo_sin_evidencia = !lexico
                 && (is_builtin_method(name) || es_metodo_std_rust(name))
                 && qhits.is_empty()
@@ -1802,7 +1940,11 @@ fn refer_rust(
             } else if qhits.len() == 1 {
                 (qhits.clone(), false, Vec::new())
             } else if uses.contains(&key) || has_glob {
-                (allowed, false, Vec::new())
+                // T-RUST-19CF: a `use` or glob proves a name is in scope,
+                // which settles a plain call `f()`; a receiver call
+                // (`x.f()`, `lexico=false`) goes by the receiver's type,
+                // so the name in scope is weak evidence there.
+                (allowed, !lexico, Vec::new())
             } else {
                 (allowed, true, Vec::new())
             }
@@ -2918,7 +3060,8 @@ fn refer(
     ts: Option<&TsFiltro>,
 ) {
     if let Some(ctx) = rs_ctx {
-        refer_rust(g, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob);
+        let path = ctx.normalizar_ruta(path);
+        refer_rust(g, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob);
         return;
     }
     let mut targets: Option<&Vec<String>> = g.by_name.get(name);
@@ -3683,7 +3826,6 @@ fn seed_from_surfaces(g: &mut Graph, cfg: &Config) {
 
 // ---------------------------------------------------------------- PageRank
 
-pub const AMORTIGUACION: f64 = 0.85;
 pub const ITERACIONES: usize = 60;
 pub const TOLERANCIA: f64 = 1e-9;
 

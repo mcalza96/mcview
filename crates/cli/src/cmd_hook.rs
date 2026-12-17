@@ -380,7 +380,7 @@ fn session_guide() -> String {
         "mcview is set up in this repository (structure computed from today's AST).\n\
          - Before your first read or edit of each file, a hook adds who uses it, what it depends \
          on and same-name copies elsewhere: read it before changing the file.\n\
-         - Before writing new code: `mcview --exists FILE` (Python) shows what already exists \
+         - Before writing new code: `mcview --exists FILE` shows what already exists \
          with that shape; `mcview --orient PATH|SYMBOL` orients you on any module; \
          `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
          {CAVEAT}"

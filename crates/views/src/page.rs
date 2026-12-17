@@ -290,12 +290,6 @@ pub struct BriefFlow<'a> {
     pub crossings: Option<&'a Crossings>,
 }
 
-/// `render`'s error branch: the brief did not resolve.
-pub fn render_error(target: &str, error: &str, comando: &str) -> String {
-    let body = format!("<div class=\"nota warning\">{}</div>", e(error));
-    wrap(&e(target), &body, comando, "", None, "orientation")
-}
-
 /// The complete brief page (`render`). `sequence` and `map_html` are the
 /// mermaid sources of the route and neighbourhood figures (empty skips
 /// the section, as Python).

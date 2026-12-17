@@ -58,6 +58,19 @@ pub struct EsqueletoEntry {
     pub fingerprint: String,
 }
 
+/// One FIRM edge (`strong_edges`) at snapshot time, with the line of each
+/// end. Identity across snapshots is `(origin file, origin name) ->
+/// (target file, target name)`: a line shift is not a new edge.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SnapshotEdge {
+    pub origin_file: String,
+    pub origin_name: String,
+    pub origin_line: u32,
+    pub target_file: String,
+    pub target_name: String,
+    pub target_line: u32,
+}
+
 /// The serialized `Snapshot`: everything `compare` reads, nothing more.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -73,6 +86,11 @@ pub struct Snapshot {
     /// `cfg.jaccard_threshold` at snapshot time; `compare` reads the
     /// BEFORE snapshot's threshold, as Python does.
     pub jaccard_threshold: f64,
+    /// Firm edges with both ends resolved, deduplicated by symbol pair.
+    /// Default keeps the pre-edge goldens (and any hand-built snapshot)
+    /// deserializable: no edges means no new-edge signal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<SnapshotEdge>,
 }
 
 impl Snapshot {
@@ -113,11 +131,27 @@ pub struct HuerfanoNuevo {
     pub nuevo: bool,
 }
 
+/// A firm edge that the branch adds into a symbol the base already called
+/// from many places. `origin` is `file:line`; `target` is the destination
+/// symbol id (`file:line:name`); `callers` is the destination's firm fan-in
+/// in the BASE snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NewEdge {
+    pub origin: String,
+    pub target: String,
+    pub callers: usize,
+}
+
 /// The typed signals of `compare` — no single score, by design.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DiffReport {
     pub duplicacion_introducida: Vec<DupIntroducida>,
     pub huerfanos_nuevos: Vec<HuerfanoNuevo>,
+    /// Firm edges new in the branch, with their destination's base fan-in,
+    /// ordered by `callers` descending and filtered at the `fan_in` the
+    /// report was computed with ([`compare_with_fan_in`]).
+    #[serde(default)]
+    pub new_edges: Vec<NewEdge>,
     pub net_symbols: BTreeMap<String, i64>,
     pub net_total: i64,
     pub debiles_delta: i64,
@@ -154,8 +188,13 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round_ties_even() / 100.0
 }
 
-/// `views/diff.py:compare(before, after)` over the exported snapshots.
-pub fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
+/// Default `--fan-in`: a destination counts as shared from 5 firm callers.
+pub const DEFAULT_FAN_IN: usize = 5;
+
+/// [`compare`] with the `--fan-in N` threshold: `new_edges` keeps only the
+/// branch's new firm edges whose destination had at least `fan_in` firm
+/// callers in the base.
+pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -> DiffReport {
     let key_of = |s: &SnapshotSymbol| SymKey {
         file: s.file.clone(),
         name: s.name.clone(),
@@ -240,6 +279,49 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
         });
     }
 
+    // -- new firm edges into already-shared symbols ---------------------------
+    // Identity is the symbol pair, not the line: a line shift is not a new
+    // edge. The fan-in counted is the BASE one, before the branch's calls.
+    let pair = |e: &SnapshotEdge| {
+        (
+            (e.origin_file.clone(), e.origin_name.clone()),
+            (e.target_file.clone(), e.target_name.clone()),
+        )
+    };
+    let before_pairs: BTreeSet<((String, String), (String, String))> =
+        before.edges.iter().map(pair).collect();
+    let mut base_callers: BTreeMap<(String, String), BTreeSet<(String, String)>> = BTreeMap::new();
+    for e in &before.edges {
+        base_callers
+            .entry((e.target_file.clone(), e.target_name.clone()))
+            .or_default()
+            .insert((e.origin_file.clone(), e.origin_name.clone()));
+    }
+    let mut new_edges: Vec<NewEdge> = Vec::new();
+    let mut seen_pairs: BTreeSet<((String, String), (String, String))> = BTreeSet::new();
+    for e in &after.edges {
+        let key = pair(e);
+        if before_pairs.contains(&key) || !seen_pairs.insert(key) {
+            continue;
+        }
+        let callers = base_callers
+            .get(&(e.target_file.clone(), e.target_name.clone()))
+            .map(|s| s.len())
+            .unwrap_or(0);
+        new_edges.push(NewEdge {
+            origin: format!("{}:{}", e.origin_file, e.origin_line),
+            target: format!("{}:{}:{}", e.target_file, e.target_line, e.target_name),
+            callers,
+        });
+    }
+    new_edges.sort_by(|a, b| {
+        b.callers
+            .cmp(&a.callers)
+            .then_with(|| a.origin.cmp(&b.origin))
+            .then_with(|| a.target.cmp(&b.target))
+    });
+    new_edges.retain(|e| e.callers >= fan_in);
+
     // -- mass ------------------------------------------------------------------
     let mass_after: BTreeMap<&str, f64> = after
         .rows
@@ -270,6 +352,7 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
         net_total: neto.values().sum(),
         duplicacion_introducida: dup_intro,
         huerfanos_nuevos: huerfanos,
+        new_edges,
         net_symbols: neto,
         debiles_delta: after.weak.len() as i64 - before.weak.len() as i64,
         concentration: DiffConcentration {
@@ -279,6 +362,23 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
         change_heat_pct: round2(heat),
         files_touched,
     }
+}
+
+/// The `NEW EDGES INTO SHARED SYMBOLS` section, or `None` when the report
+/// has no new edge (then the section does not appear at all).
+pub fn new_edges_section(edges: &[NewEdge]) -> Option<String> {
+    if edges.is_empty() {
+        return None;
+    }
+    let mut out = String::from("  NEW EDGES INTO SHARED SYMBOLS");
+    for e in edges {
+        let caller = if e.callers == 1 { "caller" } else { "callers" };
+        out.push_str(&format!(
+            "\n    {} → {}  ({} {caller})",
+            e.origin, e.target, e.callers
+        ));
+    }
+    Some(out)
 }
 
 /// The reading of a `DiffReport`: a label plus the signals that fired.

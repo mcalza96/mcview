@@ -1,3 +1,8 @@
 *.py.txt linguist-vendored
 crates/*/tests/golden/** linguist-vendored
 crates/facts/tests/ts_fixture/** linguist-vendored
+# Plugin de opencode: el versionado debe ser byte a byte la salida de
+# `mcview hook --setup opencode` (tests/plugin_opencode_19bg.rs), también en
+# Windows, donde core.autocrlf los extraería con CRLF.
+.opencode/plugin/mcview.js text eol=lf
+crates/cli/src/hook_opencode.js text eol=lf

@@ -1035,6 +1035,364 @@ fn method_receiver_trait<'a>(
     }
 }
 
+/// T-RUST-19CO: el tipo simple de una anotación o parámetro (`T`, `&T`,
+/// `&mut T` — la referencia es transparente para un método por receptor)
+/// como segmentos escritos de su ruta. `None` para genéricos (`Vec<T>`,
+/// `Option<T>`), `dyn`/`impl Trait`, tuplas, primitivos y todo lo que no
+/// sea una ruta de tipo: esos quedan sin tipar, como hoy.
+fn simple_type_segs(ty: Node, src: &str) -> Option<Vec<String>> {
+    match ty.kind() {
+        "reference_type" => simple_type_segs(ty.child_by_field_name("type")?, src),
+        "type_identifier" | "scoped_type_identifier" => path_segments(ty, src),
+        _ => None,
+    }
+}
+
+/// T-RUST-19CO: lo que una firma declara devolver, en las formas que el
+/// ticket reconoce. `Wrapped` solo tipa al receptor si el `let` lleva `?`.
+#[derive(Clone, PartialEq, Eq)]
+enum ReturnKind {
+    /// `-> T` / `-> Self`.
+    Direct(String),
+    /// `-> Result<T, _>` / `-> Option<T>`.
+    Wrapped(String),
+}
+
+/// El tipo de retorno convenido por todas las firmas homónimas del archivo,
+/// o `None` si alguna no lo dice o discrepan (conservador: no se adivina).
+fn agreed_return(kinds: &[Option<ReturnKind>]) -> Option<ReturnKind> {
+    let first = kinds.first()?.clone()?;
+    if kinds.iter().all(|k| k.as_ref() == Some(&first)) {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+/// T-RUST-19CO: el tipo que devuelve `fn_node` si su firma lo dice con una
+/// forma simple — `T`, `Self`, `Result<T|Self, _>` u `Option<T|Self>` —.
+/// Las demás (`&T`, genéricos, tuplas, primitivos, unit) no tipan nada.
+fn return_kind(fn_node: Node, src: &str, self_ty: Option<&str>) -> Option<ReturnKind> {
+    let ty = fn_node.child_by_field_name("return_type")?;
+    let simple = |n: Node| -> Option<String> {
+        let segs = path_segments(n, src)?;
+        let name = segs.last()?.clone();
+        if name == "Self" {
+            return self_ty.map(str::to_owned);
+        }
+        (name != "_").then_some(name)
+    };
+    match ty.kind() {
+        "type_identifier" | "scoped_type_identifier" => Some(ReturnKind::Direct(simple(ty)?)),
+        "generic_type" => {
+            let head = ty.child_by_field_name("type")?;
+            let head_name = path_segments(head, src)?.last()?.clone();
+            if !matches!(head_name.as_str(), "Result" | "Option") {
+                return None;
+            }
+            let args = children_of(ty)
+                .into_iter()
+                .find(|c| c.kind() == "type_arguments")?;
+            for a in children_of(args) {
+                if !a.is_named() || a.kind() == "lifetime" {
+                    continue;
+                }
+                return match a.kind() {
+                    "type_identifier" | "scoped_type_identifier" => {
+                        Some(ReturnKind::Wrapped(simple(a)?))
+                    }
+                    _ => None,
+                };
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19CO: si `name` es un tipo del proyecto. Lo es si este archivo lo
+/// define, o si la ruta escrita por donde llega no viene de std/core/alloc.
+/// Los tipos de la prelude nunca lo son aunque no haya `use`, y un nombre
+/// suelto sin `use` ni definición no se afirma (conservador).
+fn project_type(
+    name: &str,
+    written: Option<&[String]>,
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+) -> bool {
+    if same_file.contains(name) {
+        return true;
+    }
+    if PRELUDE_TYPES.contains(&name) {
+        return false;
+    }
+    let externo = |first: &str| matches!(first, "std" | "core" | "alloc");
+    if let Some(first) = written.and_then(|s| s.first()) {
+        if externo(first) {
+            return false;
+        }
+        if matches!(first.as_str(), "crate" | "self" | "super")
+            || Some(first.as_str()) == own_crate
+        {
+            return true;
+        }
+    }
+    match use_map.get(name).and_then(|s| s.first()) {
+        Some(first) => !externo(first),
+        None => false,
+    }
+}
+
+/// T-RUST-19CO: el nombre del tipo de una anotación simple, si es del
+/// proyecto y no un parámetro genérico.
+fn typed_name_of(
+    ty: Node,
+    src: &str,
+    generics: &BTreeSet<String>,
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+) -> Option<String> {
+    let segs = simple_type_segs(ty, src)?;
+    let name = segs.last()?.clone();
+    if name == "Self" || name == "_" || generics.contains(&name) {
+        return None;
+    }
+    if !project_type(&name, Some(&segs), same_file, use_map, own_crate) {
+        return None;
+    }
+    Some(name)
+}
+
+/// T-RUST-19CO: el tipo de `let x = <valor>` cuando el valor lo dice: una
+/// llamada `T::f(..)` a una firma del archivo cuyo retorno es `Self`/`T`
+/// (`Result`/`Option` si el `let` llevó `?`), o una llamada `f(..)` a una
+/// función libre del archivo con retorno declarado. Cualquier otra forma
+/// (método por receptor, genérico, closure, `match`/`if`) no tipa.
+#[allow(clippy::too_many_arguments)]
+fn initializer_type(
+    value: Node,
+    src: &str,
+    fn_node: Node,
+    parents: &HashMap<usize, Node>,
+    generics: &BTreeSet<String>,
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
+    method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
+) -> Option<String> {
+    let mut unwrapped = false;
+    let mut v = value;
+    loop {
+        match v.kind() {
+            "try_expression" => {
+                unwrapped = true;
+                v = v
+                    .child_by_field_name("value")
+                    .or_else(|| children_of(v).into_iter().find(|c| c.is_named()))?;
+            }
+            "parenthesized_expression" => {
+                v = children_of(v).into_iter().find(|c| c.is_named())?;
+            }
+            _ => break,
+        }
+    }
+    if v.kind() != "call_expression" {
+        return None;
+    }
+    let mut func = v.child_by_field_name("function")?;
+    while func.kind() == "generic_function" {
+        func = func.child_by_field_name("function")?;
+    }
+    match func.kind() {
+        "scoped_identifier" => {
+            let segs = path_segments(func, src)?;
+            if segs.len() < 2 {
+                return None;
+            }
+            let fname = segs.last()?.clone();
+            let mut tname = segs[segs.len() - 2].clone();
+            if !starts_upper(&tname) {
+                return None;
+            }
+            if tname == "Self" {
+                tname = enclosing_impl_type(fn_node, src, parents)?;
+            }
+            if generics.contains(&tname) {
+                return None;
+            }
+            if !project_type(
+                &tname,
+                Some(&segs[..segs.len() - 1]),
+                same_file,
+                use_map,
+                own_crate,
+            ) {
+                return None;
+            }
+            match agreed_return(method_returns.get(&(tname.clone(), fname))?)? {
+                ReturnKind::Direct(t) if t == tname => Some(tname),
+                ReturnKind::Wrapped(t) if unwrapped && t == tname => Some(tname),
+                _ => None,
+            }
+        }
+        "identifier" => {
+            let fname = text(func, src).to_owned();
+            match agreed_return(free_returns.get(&fname)?)? {
+                ReturnKind::Direct(t) => (!generics.contains(&t)).then_some(t),
+                ReturnKind::Wrapped(t) if unwrapped => {
+                    (!generics.contains(&t)).then_some(t)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19CO: el tipo del receptor de `x.m()` cuando `x` es un local o
+/// parámetro con tipo conocido y no hay cadena de campos ni llamada de por
+/// medio (`x.field.m()`, `x.borrow().m()` no se tipan). Referencias,
+/// paréntesis y desreferencias son transparentes.
+fn receiver_local_type(
+    call: Node,
+    src: &str,
+    env: &BTreeMap<String, String>,
+) -> Option<String> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "field_expression" {
+        return None;
+    }
+    let mut v = func.child_by_field_name("value")?;
+    loop {
+        match v.kind() {
+            "parenthesized_expression" | "reference_expression" | "dereference_expression" => {
+                v = children_of(v).into_iter().find(|c| c.is_named())?;
+            }
+            _ => break,
+        }
+    }
+    if v.kind() != "identifier" {
+        return None;
+    }
+    env.get(text(v, src)).cloned()
+}
+
+/// T-RUST-19CO: tipo de cada local/parámetro de una función, solo cuando es
+/// indudable: una única ligadura del nombre con tipo conocido (anotación,
+/// parámetro `x: T`/`&T`/`&mut T`, o constructor/llamada libre cuyo retorno
+/// declara el archivo) y ninguna reasignación, sombra ni ligadura de patrón
+/// que lo pise. Lo que no se sabe queda fuera, igual que hoy.
+#[allow(clippy::too_many_arguments)]
+fn local_type_env(
+    fn_node: Node,
+    src: &str,
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
+    method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
+    parents: &HashMap<usize, Node>,
+) -> BTreeMap<String, String> {
+    let generics: BTreeSet<String> = generic_bounds(fn_node, src).into_keys().collect();
+    // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
+    // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
+    // sobrevive el nombre con UN evento y de tipo conocido.
+    let mut events: BTreeMap<String, Vec<Option<String>>> = BTreeMap::new();
+    let bind = |events: &mut BTreeMap<String, Vec<Option<String>>>,
+                name: String,
+                ty: Option<String>| {
+        if !name.is_empty() {
+            events.entry(name).or_default().push(ty);
+        }
+    };
+    let bind_pattern = |events: &mut BTreeMap<String, Vec<Option<String>>>, pat: Node| {
+        let mut names = BTreeSet::new();
+        pattern_names(pat, src, &mut names);
+        for name in names {
+            bind(events, name, None);
+        }
+    };
+    let params = fn_node.child_by_field_name("parameters");
+    if let Some(params) = params {
+        for p in children_of(params) {
+            if p.kind() != "parameter" {
+                continue;
+            }
+            let (Some(pat), Some(ty)) = (
+                p.child_by_field_name("pattern"),
+                p.child_by_field_name("type"),
+            ) else {
+                continue;
+            };
+            if pat.kind() == "identifier" {
+                let t = typed_name_of(ty, src, &generics, same_file, use_map, own_crate);
+                bind(&mut events, text(pat, src).to_owned(), t);
+            } else {
+                bind_pattern(&mut events, pat);
+            }
+        }
+    }
+    let mut stack: Vec<Node> = children_of(fn_node);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_item" | "function_signature_item" => continue,
+            "parameter" => {
+                // Un parámetro de closure liga su propio nombre: la variable
+                // del cuerpo deja de ser la de afuera (Do 3: closures no se tipan).
+                if parent_in(n, parents).map(|p| p.kind()) == Some("closure_parameters") {
+                    if let Some(pat) = n.child_by_field_name("pattern") {
+                        bind_pattern(&mut events, pat);
+                    }
+                }
+            }
+            "let_declaration" => {
+                let Some(pat) = n.child_by_field_name("pattern") else {
+                    continue;
+                };
+                if pat.kind() != "identifier" {
+                    bind_pattern(&mut events, pat);
+                    continue;
+                }
+                let ty = if let Some(ty) = n.child_by_field_name("type") {
+                    typed_name_of(ty, src, &generics, same_file, use_map, own_crate)
+                } else if let Some(v) = n.child_by_field_name("value") {
+                    initializer_type(
+                        v, src, fn_node, parents, &generics, same_file, use_map, own_crate,
+                        free_returns, method_returns,
+                    )
+                } else {
+                    None
+                };
+                bind(&mut events, text(pat, src).to_owned(), ty);
+            }
+            "let_condition" | "for_expression" | "match_arm" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    bind_pattern(&mut events, pat);
+                }
+            }
+            "assignment_expression" | "compound_assignment_expr" => {
+                if let Some(left) = n.child_by_field_name("left") {
+                    if left.kind() == "identifier" {
+                        bind(&mut events, text(left, src).to_owned(), None);
+                    }
+                }
+            }
+            _ => {}
+        }
+        stack.extend(children_of(n));
+    }
+    events
+        .into_iter()
+        .filter_map(|(name, evs)| match evs.as_slice() {
+            [Some(t)] => Some((name, t.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Rust keywords and boolean literals: never value uses inside macro token
 /// trees (T-RUST-04Q2 T1). `self`/`Self`/`super`/`crate` travel with them:
 /// the receiver, not the reference.
@@ -2886,6 +3244,39 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // `self.f.m()` / `ctx.f.m()` chains (T-RUST-04Q3 (c)).
     let sfields = struct_fields(&nodes, src);
 
+    // T-RUST-19CO: retornos declarados por las firmas del archivo (libres y
+    // con dueño) y el tipo de cada local/parámetro por función. Una sola
+    // pasada por función; el bucle de sitios solo consulta.
+    let mut free_returns: BTreeMap<String, Vec<Option<ReturnKind>>> = BTreeMap::new();
+    let mut method_returns: BTreeMap<(String, String), Vec<Option<ReturnKind>>> =
+        BTreeMap::new();
+    for &n in &function_nodes {
+        let Some(nm) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let fname = text(nm, src).to_owned();
+        let owner = enclosing_impl_type(n, src, &parents);
+        let rk = return_kind(n, src, owner.as_deref());
+        match owner {
+            Some(o) => method_returns.entry((o, fname)).or_default().push(rk),
+            None => free_returns.entry(fname).or_default().push(rk),
+        }
+    }
+    let mut fn_types: HashMap<usize, BTreeMap<String, String>> = HashMap::new();
+    for &n in &function_nodes {
+        let env = local_type_env(
+            n,
+            src,
+            &same_file,
+            &use_map,
+            own_crate.as_deref(),
+            &free_returns,
+            &method_returns,
+            &parents,
+        );
+        fn_types.insert(n.id(), env);
+    }
+
     // Reference sites: calls and named-type constructions (with their
     // resolved paths), every `use` binding, and qualified calls inside
     // macro bodies — all in walk order.
@@ -2911,6 +3302,23 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // hop (`relay_harness::Harness` for the
                         // `trait_harness` definition) keeps the old weak
                         // fallback, never a wrong firm edge.
+                        // T-RUST-19CO: `x.m()` con `x` local/parámetro de
+                        // tipo conocido se registra como la ruta `T::m`,
+                        // que el grafo despacha por dueño (19BF) y módulo
+                        // (19CI). El tipo viene de una anotación, de un
+                        // parámetro o de un constructor del archivo, así
+                        // que la ruta se trata como escrita (`lexico`).
+                        let mut tipo_del_receptor = false;
+                        if segs.is_none() {
+                            if let Some(fnode) = enclosing_fn(n, &parents) {
+                                if let Some(env) = fn_types.get(&fnode.id()) {
+                                    if let Some(t) = receiver_local_type(n, src, env) {
+                                        segs = Some(vec![t, name.clone()]);
+                                        tipo_del_receptor = true;
+                                    }
+                                }
+                            }
+                        }
                         if segs.is_none() {
                             if let Some(tr) = method_receiver_trait(n, src, &parents, &sfields) {
                                 let mut full = tr;
@@ -2937,10 +3345,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // r.registrar()`) no sombrea el método. Las demás
                         // formas (identificador pelado, ruta escrita)
                         // siguen léxicas.
-                        let lexico = !matches!(
-                            func.map(|f| f.kind()),
-                            Some("field_expression")
-                        );
+                        let lexico = tipo_del_receptor
+                            || !matches!(
+                                func.map(|f| f.kind()),
+                                Some("field_expression")
+                            );
                         ref_sites.push(RefSite {
                             line: line_of(n),
                             name,

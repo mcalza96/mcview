@@ -6,7 +6,7 @@ Ticket → worktree → gate → PR → aceptación del PO → técnica de claud
 
 1. **Ticket:** una tarea por sesión; el dev trabaja en su propio worktree.
 2. **Worktree:** el dev entrega un commit; no hace push, PR ni merge.
-3. **Gate:** la suite completa corre una vez por árbol en `entregar`, `registrar-pr` y `mergear`; el dev corre solo los tests de lo que tocó.
+3. **Gate:** la suite completa corre una vez por árbol en `relay dev_worktree entregar`, `relay dev_worktree registrar-pr` y `relay dev_worktree mergear`; el dev corre solo los tests de lo que tocó.
 4. **PR:** el PM verifica con evidencia y abre una PR por línea; la técnica firma sobre el head exacto.
 5. **Aceptación:** el PO presenta los cambios al dueño; claude decide la técnica delegada y escala el resto.
 

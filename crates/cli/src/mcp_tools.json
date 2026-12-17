@@ -41,7 +41,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entry point. Use «project▸target» to cross repositories."
+          "description": "Entry point: a symbol name, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories."
         },
         "to": {
           "type": "string",
@@ -50,7 +50,12 @@
         "all": {
           "type": "boolean",
           "default": false,
-          "description": "Answer the OTHER question: not what happens in what order, but the whole SET of symbols this entry can reach — every line of work, weighted by the chain, plus the symbols above the floor with their location. Use it before WRITING, to see the ramifications the narrative prunes (it descends the heaviest call). Incompatible with `to`."
+          "description": "Answer the OTHER question: not what happens in what order, but the whole SET of symbols this entry can reach — every line of work, weighted by the chain, plus the symbols above the floor with their location. Use it before WRITING, to see the ramifications the narrative prunes (it descends the heaviest call). Follows only unambiguous edges; `weak_only` counts what a name several symbols share would add. Incompatible with `to`."
+        },
+        "weak": {
+          "type": "boolean",
+          "default": false,
+          "description": "With `all`, also follow edges that rest only on a name several symbols share (`new`, `as_str`). Off by default: that reach is not reach you can stand on."
         },
         "runtime": {
           "type": "boolean",

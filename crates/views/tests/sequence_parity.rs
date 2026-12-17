@@ -170,7 +170,7 @@ fn run_case(
         options.dst = Some("views/sequence.py:collapse");
     }
     let outcome = trace_with(g, cfg, rank, entry, &options);
-    let reach = reach_all(g, cfg, entry, obs.as_ref(), None);
+    let reach = reach_all(g, cfg, entry, obs.as_ref(), None, false);
     (outcome, reach)
 }
 
@@ -378,11 +378,19 @@ fn synthetic_trace_cycles_obs_and_depth() {
     let cfg = ProjectConfig::default();
     let rank = synthetic_rank();
 
-    let traced = match trace(&g, &cfg, &rank, "a") {
+    // A symbol name is that symbol (T-RUST-19BX); a file widens to its
+    // symbols and the heaviest starts, as before.
+    let named = match trace(&g, &cfg, &rank, "b") {
         TraceOutcome::Traced(r) => r,
         e => panic!("expected traced, got {e:?}"),
     };
-    assert_eq!(traced.of_candidates, 4, "symbol name widens to its file");
+    assert_eq!(named.of_candidates, 1, "a symbol name is that symbol");
+    assert_eq!(named.starts_at, "m.py:2", "the named symbol starts, not the heaviest");
+    let traced = match trace(&g, &cfg, &rank, "m.py") {
+        TraceOutcome::Traced(r) => r,
+        e => panic!("expected traced, got {e:?}"),
+    };
+    assert_eq!(traced.of_candidates, 4, "a file widens to its symbols");
     assert_eq!(traced.starts_at, "m.py:1", "heaviest candidate starts");
     let names: Vec<&str> = traced.tree.steps.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["b", "c", "d"], "chosen by mass, narrated by line");
@@ -522,11 +530,15 @@ fn synthetic_reach_counts() {
     let narrated: BTreeSet<String> = ["m.py:1:a".to_owned(), "m.py:3:c".to_owned()]
         .into_iter()
         .collect();
-    let reached = match reach_all(&g, &cfg, "a", Some(&obs), Some(&narrated)) {
+    match reach_all(&g, &cfg, "c", None, None, false) {
+        ReachOutcome::Reached(r) => assert_eq!(r.entries, 1, "a symbol name is that symbol"),
+        e => panic!("expected reached, got {e:?}"),
+    }
+    let reached = match reach_all(&g, &cfg, "m.py", Some(&obs), Some(&narrated), false) {
         ReachOutcome::Reached(r) => r,
         e => panic!("expected reached, got {e:?}"),
     };
-    assert_eq!(reached.entries, 4, "name widens to the file");
+    assert_eq!(reached.entries, 4, "a file widens to its symbols");
     assert_eq!(reached.reachable, 4, "m.py closure; e.py isolated");
     assert_eq!(reached.unambiguous, 4);
     assert_eq!(reached.edges, 5, "a×3 + b×2 inside the set");
@@ -547,7 +559,7 @@ fn synthetic_reach_counts() {
     );
 
     assert_eq!(
-        reach_all(&g, &cfg, "nope", None, None),
+        reach_all(&g, &cfg, "nope", None, None, false),
         ReachOutcome::Error("did not resolve: nope".to_owned())
     );
 }

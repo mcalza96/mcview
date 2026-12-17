@@ -257,6 +257,7 @@ if let Some(entry) = args.sequence.clone() {
                 ids,
                 obs_set.as_ref(),
                 narrated.as_ref(),
+                !args.weak,
             )
         } else {
             mcview_views::sequence::reach_all(
@@ -265,6 +266,7 @@ if let Some(entry) = args.sequence.clone() {
                 &entry,
                 obs_set.as_ref(),
                 narrated.as_ref(),
+                !args.weak,
             )
         };
         if args.json {

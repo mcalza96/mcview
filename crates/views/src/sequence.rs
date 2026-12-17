@@ -285,17 +285,17 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
         });
     }
 
-    // 3 — symbol name (widens to its files, as Python does here)
-    let mut name_files: BTreeSet<&str> = BTreeSet::new();
-    for s in &graph.symbols {
-        if s.name == obj {
-            name_files.insert(s.file.as_str());
-        }
-    }
-    if !name_files.is_empty() {
+    // 3 — symbol name: exactly the symbols with that name. Python widened
+    // it to every symbol of their files, so a walk asked from a light
+    // function began at its file's heaviest symbol instead (T-RUST-19BX).
+    let named: Vec<&crate::graph::Symbol> = graph.symbols.iter().filter(|s| s.name == obj).collect();
+    if !named.is_empty() {
+        let mut files: Vec<String> = named.iter().map(|s| s.file.clone()).collect();
+        files.sort();
+        files.dedup();
         return Ok(Resolved {
-            files: name_files.into_iter().map(str::to_owned).collect(),
-            symbol_ids: None,
+            files,
+            symbol_ids: Some(named.iter().map(|s| s.id.clone()).collect()),
         });
     }
 
@@ -784,6 +784,11 @@ pub struct ReachResult {
     pub not_listed: usize,
     pub executed: Option<usize>,
     pub narrated: Option<usize>,
+    /// Firm-only reach (the default since T-RUST-19BX): how many more
+    /// symbols the weak edges (a name several symbols share) would add.
+    /// `None` when the weak edges were followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weak_only: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -802,12 +807,13 @@ pub fn reach_all(
     entry: &str,
     obs: Option<&BTreeSet<String>>,
     narrated: Option<&BTreeSet<String>>,
+    firm_only: bool,
 ) -> ReachOutcome {
     let ids = match resolve(graph, cfg, entry) {
         Ok(ids) => ids,
         Err(e) => return ReachOutcome::Error(e),
     };
-    reach_all_core(graph, cfg, entry, &ids, obs, narrated)
+    reach_all_core(graph, cfg, entry, &ids, obs, narrated, firm_only)
 }
 
 /// `reach_all` with the entry already resolved by the caller
@@ -820,8 +826,9 @@ pub fn reach_all_resolved(
     ids: &BTreeSet<String>,
     obs: Option<&BTreeSet<String>>,
     narrated: Option<&BTreeSet<String>>,
+    firm_only: bool,
 ) -> ReachOutcome {
-    reach_all_core(graph, cfg, entry, ids, obs, narrated)
+    reach_all_core(graph, cfg, entry, ids, obs, narrated, firm_only)
 }
 
 fn reach_all_core(
@@ -831,6 +838,7 @@ fn reach_all_core(
     ids: &BTreeSet<String>,
     obs: Option<&BTreeSet<String>>,
     narrated: Option<&BTreeSet<String>>,
+    firm_only: bool,
 ) -> ReachOutcome {
     let ids = ids.clone();
 
@@ -853,14 +861,22 @@ fn reach_all_core(
         }
         seen
     };
-    let reachable = closure(&graph.edges);
     let unambiguous = closure(&graph.strong_edges);
+    // Firm-only: the reach stands on unambiguous names; the weak edges are
+    // only counted, since a name like `new` reaches half a project.
+    let (reachable, weak_only) = if firm_only {
+        let all = closure(&graph.edges);
+        let extra = all.len().saturating_sub(unambiguous.len());
+        (unambiguous.clone(), Some(extra))
+    } else {
+        (closure(&graph.edges), None)
+    };
+    let edge_map = if firm_only { &graph.strong_edges } else { &graph.edges };
 
     let aristas: usize = reachable
         .iter()
         .map(|s| {
-            graph
-                .edges
+            edge_map
                 .get(s)
                 .map(|ds| ds.iter().filter(|d| reachable.contains(*d)).count())
                 .unwrap_or(0)
@@ -948,6 +964,7 @@ fn reach_all_core(
         lines,
         executed: obs.map(|o| reachable.iter().filter(|s| o.contains(s.as_str())).count()),
         narrated: narrated.map(|n| n.intersection(&reachable).count()),
+        weak_only,
     })
 }
 
@@ -1002,6 +1019,7 @@ fn door_candidates(graph: &Graph) -> (Vec<String>, String) {
         ),
     )
 }
+
 
 fn report_descend(
     graph: &Graph,
@@ -1078,7 +1096,39 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         "  the order is the WRITTEN one, not the executed one: a call inside an `if`".to_owned(),
         "  shows up anyway, and a dynamically dispatched one does not\n".to_owned(),
     ];
-    if r.of_candidates > 1 {
+    let homonyms: Vec<&crate::graph::Symbol> = if r.of_candidates > 1 {
+        resolve(graph, cfg, &r.entry)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| graph.symbol(id))
+            .filter(|s| s.name == r.entry.trim())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if r.of_candidates > 1 && homonyms.len() == r.of_candidates {
+        // A symbol name with homonyms: the user named the start, what is
+        // open is which of them (T-RUST-19BX). The doors are not the question.
+        let mut names: Vec<String> =
+            homonyms.iter().map(|s| format!("{}:{}", s.file, s.name)).collect();
+        names.sort();
+        names.dedup();
+        f.push(format!(
+            "  ⚠ «{}» names {} symbols; this walk began at the heaviest. To start at another,",
+            r.entry, r.of_candidates
+        ));
+        f.push("    give it as file:symbol:".to_owned());
+        f.push(String::new());
+        for c in names.iter().take(8) {
+            f.push(format!("      {c}"));
+        }
+        if names.len() > 8 {
+            f.push(format!("      and {} more", names.len() - 8));
+        }
+        f.push(String::new());
+    } else if r.of_candidates > 1 {
+        // A module, file or directory: its heaviest symbol was chosen by
+        // mass, as in Python.
         let (candidates, question) = door_candidates(graph);
         f.push(
             "  ⚠ no [surfaces] declared: this origin was CHOSEN BY MASS, not by a door.".to_owned(),
@@ -1179,10 +1229,15 @@ pub fn report_reach(graph: &Graph, cfg: &ProjectConfig, outcome: &ReachOutcome) 
             "  {} symbols · {} edges · {:.0}% of the project",
             r.reachable, r.edges, pct
         ),
-        format!(
-            "  {} of them through UNAMBIGUOUS names ({:.0}%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n",
-            r.unambiguous, unamb_pct
-        ),
+        match r.weak_only {
+            Some(extra) => format!(
+                "  only through UNAMBIGUOUS names; {extra} more arrive only through a name several\n  symbols share (`--weak` to include them, as reach you cannot stand on)\n"
+            ),
+            None => format!(
+                "  {} of them through UNAMBIGUOUS names ({:.0}%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n",
+                r.unambiguous, unamb_pct
+            ),
+        },
     ];
     if let Some(narrated) = r.narrated {
         let pct_n = 100.0 * narrated as f64 / r.reachable.max(1) as f64;

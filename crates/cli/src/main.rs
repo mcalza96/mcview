@@ -83,6 +83,8 @@ struct Args {
     pub(crate) depth: i64,
     pub(crate) to: Option<String>,
     pub(crate) todas: bool,
+    /// `--sequence --all --weak`: follow the weak edges too (T-RUST-19BX).
+    pub(crate) weak: bool,
     pub(crate) runtime: bool,
     pub(crate) mermaid: Option<String>,
     pub(crate) blueprint: bool,
@@ -195,6 +197,7 @@ fn parse_args() -> Args {
             }
             "--to" => a.to = Some(next_value("--to")),
             "--all" => a.todas = true,
+            "--weak" => a.weak = true,
             "--runtime" => a.runtime = true,
             "--mermaid" => {
                 if i + 1 < raw.len() && (raw[i + 1] == "sequence" || raw[i + 1] == "map") {

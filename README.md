@@ -816,6 +816,7 @@ change a file.
 |---|---|
 | session start | a short guide: the index exists, which commands to use before writing code |
 | first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness only when something is dead or weak, the caveat on the first orientation of the session |
+| before a shell command that will write a file (`sed -i`, `>`, heredocs, python) | the same orientation for the first file the command names that the session has not seen yet |
 | writing a new Python file | what already exists with that name or shape (`--exists`) |
 | after a compaction | one line naming the files already oriented (at most 10, the latest), then they are shown again on their next edit, since the earlier context is gone |
 | after a shell command that changed a file (`sed -i`, a heredoc, a script) | the orientation of the most recent file it changed, found with git (shell edits skip the edit tools, so the pre-edit hook never sees them) |

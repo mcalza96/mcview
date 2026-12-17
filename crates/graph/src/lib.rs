@@ -467,8 +467,6 @@ impl RsCtx {
         ctx
     }
 
-    /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
-    /// fuera del layout.
     /// T-RUST-19CI: a path written with a workspace package's name
     /// (`mcview_views::diff::compare`) in the extractor's naming, which
     /// roots every symbol's module at the crate DIRECTORY (`views::diff`):
@@ -493,6 +491,8 @@ impl RsCtx {
         path.to_string()
     }
 
+    /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
+    /// fuera del layout.
     fn crate_dir(&self, rel: &str) -> Option<String> {
         if let Some(rest) = rel.strip_prefix("crates/") {
             if !self.has_crates_dir {
@@ -504,6 +504,30 @@ impl RsCtx {
             return Some(rel.split('/').next().unwrap_or("").to_string());
         }
         None
+    }
+
+    /// T-RUST-19BY: a written path rooted at a crate outside the
+    /// workspace (`std::time::Instant::now`, `serde_json::from_str`) names
+    /// that crate's item, never a project symbol that shares its last
+    /// segment. External means std/core/alloc, or a dependency the calling
+    /// crate declares that is not a workspace package.
+    fn ruta_externa(&self, rel: &str, path: &str) -> bool {
+        let first = match path.split_once("::") {
+            Some((f, _)) => f.trim_start_matches("::"),
+            None => return false,
+        };
+        if matches!(first, "std" | "core" | "alloc") {
+            return true;
+        }
+        let es_del_workspace = self.pkgs.iter().any(|(dir, pkg)| {
+            dir.replace('-', "_") == first || pkg.replace('-', "_") == first
+        });
+        if es_del_workspace {
+            return false;
+        }
+        self.crate_dir(rel)
+            .and_then(|d| self.deps.get(&d))
+            .is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
     }
 
     /// Espejo de `_rs_crate_ok_memo`: verdadero salvo que el destino viva en
@@ -1746,6 +1770,11 @@ fn refer_rust(
         Some(t) if !t.is_empty() => t.clone(),
         _ => return,
     };
+    // T-RUST-19BY: only a written path (`lexico`): a receiver call's path
+    // is synthesized by the extractor and never says where the method is.
+    if lexico && ctx.ruta_externa(rel, path) {
+        return;
+    }
 
     // Ruta calificada: los candidatos se angostan a los símbolos que la
     // ruta nombra (módulo + nombre); un solo acierto es el referente.

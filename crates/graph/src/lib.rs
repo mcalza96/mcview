@@ -1866,14 +1866,17 @@ fn refer_rust(
             // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
             // que nadie llama. `is_builtin_method` cubre la fila Python y
             // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
-            // T-RUST-19CF: a glob does not rescue it: a glob imports
-            // names, and `x.m()` is resolved by the receiver's type, never
-            // by the names in scope.
+            // A project glob (`use crate::m::*`, `use super::*`) keeps
+            // the call, as WEAK evidence only (the branch below): `x.m()`
+            // goes by the receiver's type, so the glob never makes it
+            // firm (T-RUST-19CF), but dropping it left a project type's
+            // own `insert`/`keys`/`pop` with no edge at all, read as dead.
             let nativo_sin_evidencia = !lexico
                 && (is_builtin_method(name) || es_metodo_std_rust(name))
                 && qhits.is_empty()
                 && same.is_empty()
-                && !uses.contains(&key);
+                && !uses.contains(&key)
+                && !has_glob;
             if nativo_sin_evidencia {
                 return;
             }

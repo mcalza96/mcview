@@ -27,7 +27,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> Dir {
             "Cargo.toml",
             "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         ),
-        ("src/lib.rs", "pub mod a;\npub mod b;\npub mod util;\npub mod c;\n"),
+        ("src/lib.rs", "pub mod a;\npub mod b;\npub mod util;\npub mod c;\npub mod table;\n"),
         ("src/a.rs", "pub fn collect(n: u32) -> u32 {\n    n\n}\n"),
         ("src/util.rs", "pub fn helper() -> u32 {\n    1\n}\n"),
         ("src/c.rs", "use crate::util::*;\n\npub fn llama() -> u32 {\n    helper()\n}\n"),
@@ -96,4 +96,35 @@ fn a_project_glob_still_resolves_a_plain_call() {
         users.iter().any(|u| u == "src/c.rs"),
         "`use crate::util::*` + `helper()` stays firm: {users:?}"
     );
+}
+
+#[test]
+fn a_project_glob_keeps_a_receiver_call_as_weak_evidence() {
+    // A project type's own `insert` called through a receiver, with its
+    // module brought in by a glob: never firm (above), never dead either.
+    let table = "pub struct Table {\n    pub n: u32,\n}\n\nimpl Table {\n    pub fn insert(&mut self, x: u32) {\n        self.n += x;\n    }\n}\n";
+    let b = "use crate::table::*;\n\npub fn usa() -> u32 {\n    let mut t = Table { n: 0 };\n    t.insert(1);\n    t.n\n}\n";
+    let p = project("weak", &[("src/table.rs", table), ("src/b.rs", b)]);
+    let reach = |weak: bool| -> Vec<String> {
+        let mut args = vec!["--json", "--sequence", "src/b.rs:usa", "--all", "--full"];
+        if weak {
+            args.push("--weak");
+        }
+        let out = Command::new(bin())
+            .args(&args)
+            .env("MCVIEW_EXTRACT_NO_CACHE", "1")
+            .current_dir(&p.0)
+            .output()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["reachable_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let insert = "src/table.rs:6:insert".to_owned();
+    assert!(!reach(false).contains(&insert), "never firm");
+    assert!(reach(true).contains(&insert), "but still an edge, weak");
 }

@@ -903,30 +903,41 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
         return Ok(v);
     }
 
-    // Narrative branch.
+    // Narrative branch. `to` shapes the walk inside this project
+    // (T-RUST-19CB): the same `route_inside` the CLI uses. A truthy
+    // non-string `to` is the AttributeError Python would raise on
+    // `.strip()`.
     let depth = py_int(args, "depth", 4)?;
-    if has_to {
-        // Single-project Python reaches this same literal (the weave branch
-        // is unreachable without `hasattr(project, "resolve")`).
-        let mut m = Map::new();
-        m.insert(
-            "error".to_owned(),
-            Value::String("«--to» needs the workspace weave".to_owned()),
-        );
-        m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
-        if want_runtime {
-            m.insert(
-                "runtime_caveat".to_owned(),
-                Value::String(runtime_caveat_from(&obs_map)),
-            );
+    let dst: Option<String> = if has_to {
+        match &to_v {
+            Value::String(s) => Some(s.clone()),
+            other => {
+                let mut m = Map::new();
+                m.insert(
+                    "error".to_owned(),
+                    Value::String(format!(
+                        "AttributeError: '{}' object has no attribute 'strip'",
+                        type_name(other)
+                    )),
+                );
+                m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
+                if want_runtime {
+                    m.insert(
+                        "runtime_caveat".to_owned(),
+                        Value::String(runtime_caveat_from(&obs_map)),
+                    );
+                }
+                return Ok(Value::Object(m));
+            }
         }
-        return Ok(Value::Object(m));
-    }
+    } else {
+        None
+    };
 
     let opts = TraceOptions {
         depth,
         top: TOPE_POR_NIVEL,
-        dst: None,
+        dst: dst.as_deref(),
         obs: obs_set.as_ref(),
     };
     let outcome = trace_with(&vgraph, &pcfg, &rank, &target, &opts);

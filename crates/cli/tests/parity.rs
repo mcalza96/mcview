@@ -109,14 +109,41 @@ fn missing_project_config_names_the_variant() {
 }
 
 #[test]
-fn to_needs_the_workspace_weave_literal() {
-    let dir = fixture("toweave");
+fn to_without_weave_narrates_the_route_inside_the_project() {
+    // T-RUST-19CB (a): sin weave, `--to` resuelve el destino en el mismo
+    // repo y narra la ruta de A hacia B con `route_inside`.
+    let dir = fixture("toinside");
     write_toml(&dir);
-    let (code, out, _err) = run(&dir, &["--sequence", "main", "--to", "app/tool.py:VALUE"]);
-    assert_eq!(code, 0, "--to sale con código 0 como Python");
-    assert_eq!(
-        out, "\n  «--to» needs the workspace weave\n\n",
-        "literal de --to sin weave"
+    let (code, out, _err) = run(&dir, &["--sequence", "main", "--to", "helper"]);
+    assert_eq!(code, 0, "--to sale con código 0");
+    assert!(out.contains("SEQUENCE — main"), "narra desde main:\n{out}");
+    assert!(out.contains("helper"), "la narración contiene la ruta:\n{out}");
+    assert!(
+        !out.contains("needs the workspace weave"),
+        "el literal ya no es la respuesta:\n{out}"
+    );
+}
+
+#[test]
+fn to_unreachable_without_weave_says_no_path_and_how_far_a_gets() {
+    // T-RUST-19CB (b): B no alcanzable = mensaje explícito (no un
+    // recorrido vacío), nombrando cuántos símbolos alcanza A; exit 0.
+    let dir = fixture("tounreachable");
+    write_toml(&dir);
+    fs::write(
+        dir.join("app").join("other.py"),
+        "def other():\n    return 2\n",
+    )
+    .unwrap();
+    let (code, out, _err) = run(&dir, &["--sequence", "main", "--to", "other"]);
+    assert_eq!(code, 0, "--to sin ruta sale con código 0");
+    assert!(
+        out.contains("no path from «main» to «other»"),
+        "mensaje explícito:\n{out}"
+    );
+    assert!(
+        out.contains("reaches 2 symbols"),
+        "dice cuántos símbolos alcanza main:\n{out}"
     );
 }
 

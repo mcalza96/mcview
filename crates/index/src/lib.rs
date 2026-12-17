@@ -406,6 +406,37 @@ impl Index {
         );
     }
 
+    /// A pure result of the views graph and the config (`--hierarchy`,
+    /// `--islands`, `--k`, the groups of `--modules`), kept in the pack next
+    /// to the derived blob. The key is the facts hash (config, code and every
+    /// file) plus `nombre` and `params`, so a hit is exactly what `calcula`
+    /// would return now. The key keeps the derived shape (`index-x-hash`),
+    /// so the pack's sweep keeps it; one entry per `nombre`/`params`.
+    pub fn memo<T, F>(&mut self, nombre: &str, params: &str, calcula: F) -> T
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+        F: FnOnce(&mut Index) -> T,
+    {
+        if cache_disabled() {
+            return calcula(self);
+        }
+        let tag = &collect::sha256_hex(format!("{nombre}\0{params}").as_bytes())[..16];
+        let prefijo = format!("index-memo{tag}-");
+        let key = format!("{prefijo}{}", self.facts_hash());
+        if let Some(v) = self
+            .disk
+            .get_bytes(&key)
+            .and_then(|b| serde_json::from_slice::<T>(&b).ok())
+        {
+            return v;
+        }
+        let v = calcula(self);
+        if let Ok(bytes) = serde_json::to_vec(&v) {
+            self.disk.put_unique_by_prefix_bytes(&prefijo, &key, &bytes);
+        }
+        v
+    }
+
     /// The views graph (deriving on first use / after any facts change).
     pub fn views_graph(&mut self) -> &ViewsGraph {
         self.ensure_derived();

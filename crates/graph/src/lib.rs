@@ -12,7 +12,6 @@ pub mod blocks;
 pub mod contracts;
 pub mod markov;
 pub mod paths;
-pub mod runtime;
 pub mod weave;
 mod builtin_methods;
 mod std_methods;
@@ -3827,7 +3826,6 @@ fn seed_from_surfaces(g: &mut Graph, cfg: &Config) {
 
 // ---------------------------------------------------------------- PageRank
 
-pub const AMORTIGUACION: f64 = 0.85;
 pub const ITERACIONES: usize = 60;
 pub const TOLERANCIA: f64 = 1e-9;
 

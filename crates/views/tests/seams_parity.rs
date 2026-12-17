@@ -14,7 +14,7 @@
 //! the full bridge/crossing SETS must be equal.
 
 use mcview_views::{
-    crossings, detect, join, reachability, scan_mentions, search, workspace_catalogs, Bridge,
+    crossings, detect, join, reachability, scan_mentions, Bridge,
     Catalog, Crossings, ProjectInput, ReachRow, DEFAULT_TOPE_BYTES,
 };
 use mcview_golden::Golden;
@@ -52,10 +52,8 @@ struct SyntheticGolden {
     projects: BTreeMap<String, SyntheticProject>,
     join_expected: Vec<Bridge>,
     crossings_expected: Crossings,
-    search_expected: BTreeMap<String, Vec<(String, String, Vec<String>)>>,
     mentions_expected: BTreeMap<String, BTreeSet<String>>,
     reachability_expected: Vec<ReachRow>,
-    workspace_expected: WorkspaceExpected,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -63,12 +61,6 @@ struct SyntheticProject {
     input: ProjectInput,
     #[serde(default)]
     expected: Option<Catalog>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct WorkspaceExpected {
-    all: Vec<String>,
-    except_backend: Vec<String>,
 }
 
 fn load<T: for<'de> Deserialize<'de> + Serialize>(name: &str) -> Golden<T> {
@@ -264,56 +256,6 @@ impl Recurso for Bridge {
 }
 
 #[test]
-fn synthetic_workspace_catalogs_selection_matches_oracle() {
-    let mut g = synthetic();
-    let inputs: BTreeMap<String, ProjectInput> = g
-        .value()
-        .projects
-        .iter()
-        .map(|(name, p)| (name.clone(), p.input.clone()))
-        .collect();
-
-    let all = workspace_catalogs(&inputs, None);
-    let names: Vec<String> = all.keys().cloned().collect();
-    g.check(
-        |g| &mut g.workspace_expected.all,
-        names,
-        "declared projects only",
-    );
-    for (name, cat) in &all {
-        assert_eq!(
-            cat,
-            g.value().projects[name].expected.as_ref().unwrap(),
-            "workspace catalog {name}"
-        );
-    }
-
-    let except = workspace_catalogs(&inputs, Some("backend"));
-    let names: Vec<String> = except.keys().cloned().collect();
-    g.check(
-        |g| &mut g.workspace_expected.except_backend,
-        names,
-        "excepto excludes by cfg name",
-    );
-}
-
-#[test]
-fn synthetic_search_matches_oracle() {
-    let mut g = synthetic();
-    let cats = catalogs(&mut g);
-    let probes: Vec<String> = g.value().search_expected.keys().cloned().collect();
-    for probe in probes {
-        let (proj, term) = probe.split_once('|').expect("probe is proj|term");
-        let mut mine = search(&cats[proj], term);
-        mine.sort();
-        g.check(
-            |g| g.search_expected.get_mut(&probe).unwrap(),
-            mine,
-            &format!("search {probe}"),
-        );
-    }
-}
-
 #[test]
 fn synthetic_mentions_and_reachability_match_oracle() {
     let mut g = synthetic();

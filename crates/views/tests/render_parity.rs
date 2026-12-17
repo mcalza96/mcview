@@ -18,8 +18,8 @@
 
 use mcview_golden::{bless, Golden};
 use mcview_views::{
-    canvas_page, colores_js, css_vars, journey_draw, journey_flatten, journey_project, node_title,
-    open_svg, tonos_js, AtlasModel, JourneyTree, DARK, LIGHT, STATUS, TONES,
+    canvas_page, css_vars, journey_draw, journey_flatten, journey_project, node_title,
+    open_svg, AtlasModel, JourneyTree, DARK, LIGHT, STATUS, TONES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -450,23 +450,4 @@ fn canvas_page_over_the_real_model_meets_the_acceptance() {
         "real-model page: {} bytes, one canvas, no network refs",
         page.len()
     );
-}
-
-#[test]
-fn canvas_helpers_match_the_oracle_literals() {
-    let o = oracle();
-    assert!(
-        o.value().canvas.page.contains(&colores_js()),
-        "STATUS literal spacing is the oracle's"
-    );
-    assert!(
-        o.value().canvas.page.contains(&tonos_js()),
-        "TONES literal spacing is the oracle's"
-    );
-    for (role, var) in mcview_views::nombres_canvas() {
-        assert!(
-            o.value().canvas.page.contains(&format!("--{var}")),
-            "canvas variable --{var} (role {role}) in the oracle page"
-        );
-    }
 }

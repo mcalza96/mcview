@@ -1308,7 +1308,7 @@ mod tests {
         let root = temp_root("old-blob");
         let toml = write_project(&root);
         let cache = DiskCache::new(&root);
-        cache.put_unique_by_prefix("index-v", "index-v2-viejo", "{\"version\":2}");
+        cache.put("index-v2-viejo", "{\"version\":2}");
         cache.flush();
         drop(cache);
 

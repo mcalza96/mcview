@@ -6,7 +6,7 @@
 
 use mcview_golden::Golden;
 use mcview_views::{
-    blueprint_build, blueprint_report, door_candidates, pagerank, Blueprint, Graph, ProjectConfig,
+    blueprint_build, blueprint_report, pagerank, Blueprint, Graph, ProjectConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,12 +53,6 @@ fn graph() -> Graph {
 }
 
 #[derive(Deserialize, Serialize)]
-struct DoorCandidatesOracle {
-    candidates: Vec<String>,
-    question: String,
-}
-
-#[derive(Deserialize, Serialize)]
 struct BlueprintOracle {
     config: ProjectConfig,
     default: Blueprint,
@@ -69,7 +63,6 @@ struct BlueprintOracle {
     with_surface: Blueprint,
     #[allow(dead_code)]
     with_surface_report: String,
-    door_candidates: DoorCandidatesOracle,
 }
 
 fn oracle() -> Golden<BlueprintOracle> {
@@ -183,55 +176,6 @@ fn blueprint_report_is_byte_identical() {
 }
 
 #[test]
-fn door_candidates_match_oracle_and_synthetic() {
-    let g = graph();
-    let mut o = oracle();
-    let (cands, question) = door_candidates(&g, 8);
-    o.check(|o| &mut o.door_candidates.candidates, cands.clone(), "candidates vs oracle");
-    o.check(|o| &mut o.door_candidates.question, question, "question vs oracle");
-    assert!(
-        cands.is_empty(),
-        "this graph only declares root_module roots"
-    );
-
-    // First branch (file counter) with a synthetic graph: http_route roots
-    // in two files; `root_module` is skipped even though it repeats a.py.
-    let g2: Graph = serde_json::from_value(serde_json::json!({
-        "symbols": [
-            {"id": "a.py:1:f", "name": "f", "kind": "function", "file": "a.py", "line": 1, "end": 2},
-            {"id": "a.py:5:g", "name": "g", "kind": "function", "file": "a.py", "line": 5, "end": 6},
-            {"id": "b.py:1:h", "name": "h", "kind": "function", "file": "b.py", "line": 1, "end": 2}
-        ],
-        "edges": {}, "strong_edges": {}, "weights": [], "call_order": {},
-        "branches": {}, "module_refs": {}, "strong_module_refs": {},
-        "roots": ["a.py:1:f"], "product_roots": [], "reasons": {},
-        "roots_by_reason": {
-            "http_route": ["a.py:1:f", "a.py:5:g", "b.py:1:h"],
-            "root_module": ["a.py:1:f"]
-        },
-        "levels": {}, "pagerank": []
-    }))
-    .expect("synthetic graph deserializes");
-    let (cands, question) = door_candidates(&g2, 8);
-    assert_eq!(
-        cands,
-        vec![
-            "a.py  (2 entries)".to_owned(),
-            "b.py  (1 entries)".to_owned()
-        ],
-        "most_common order and format"
-    );
-    assert_eq!(
-        question,
-        "ASK THE USER which of these files are the doors of the product and how to GROUP \
-         them (\"the web app\", \"the Telegram webhook\"). The grouping is a statement \
-         about the product; nothing in the code knows it. Then declare them under \
-         [surfaces] and run this again."
-    );
-    let (top1, _) = door_candidates(&g2, 1);
-    assert_eq!(top1, vec!["a.py  (2 entries)".to_owned()], "top truncates");
-}
-
 #[test]
 fn blueprint_grouping_fallback_is_reported() {
     // No [modules] declared: nodes are directories and the model says so.

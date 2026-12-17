@@ -18,8 +18,9 @@
 
 use mcview_golden::Golden;
 use mcview_views::{
-    analyze, blake2b_hex, compare, ngrams, verdict, Concentration, DiffReport, DuplicatesReport,
-    FileMass, GramEntry, SkeletonEntry, Snapshot, SnapshotSymbol, SymKey, Type3Pair, N_GRAMA,
+    analyze, blake2b_hex, compare_with_fan_in, ngrams, verdict, Concentration, DiffReport,
+    DuplicatesReport, FileMass, GramEntry, SkeletonEntry, Snapshot, SnapshotSymbol, SymKey,
+    Type3Pair, DEFAULT_FAN_IN, N_GRAMA,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -387,7 +388,7 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
     assert_eq!(f.value().before.weak.len(), 184, "before weak");
     assert_eq!(f.value().after.weak.len(), 174, "after weak");
 
-    let mine = compare(&f.value().before, &f.value().after);
+    let mine = compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN);
     println!(
         "diff: net_total={} debiles_delta={} heat={} files_touched={} dup_intro={} huerfanos={}",
         mine.net_total,
@@ -416,12 +417,12 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
 fn compare_is_deterministic_across_two_runs() {
     let f = snap_fixture();
     assert_eq!(
-        compare(&f.value().before, &f.value().after),
-        compare(&f.value().before, &f.value().after)
+        compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN),
+        compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN)
     );
     assert_eq!(
-        verdict(&compare(&f.value().before, &f.value().after)),
-        verdict(&compare(&f.value().before, &f.value().after))
+        verdict(&compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN)),
+        verdict(&compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN))
     );
     let once = serde_json::to_string(&f.value().after).expect("serialize snapshot");
     assert_eq!(serde_json::to_string(&f.value().after).unwrap(), once);
@@ -508,7 +509,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
         frios: 0,
     });
 
-    let d = compare(&before, &after);
+    let d = compare_with_fan_in(&before, &after, DEFAULT_FAN_IN);
     assert_eq!(
         d.duplicacion_introducida.len(),
         1,
@@ -550,7 +551,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
         symbols: 1,
         frios: 1,
     });
-    let d2 = compare(&before2, &after2);
+    let d2 = compare_with_fan_in(&before2, &after2, DEFAULT_FAN_IN);
     assert_eq!(d2.change_heat_pct, 0.0);
     let v2 = verdict(&d2);
     assert_eq!(
@@ -564,7 +565,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
     );
 
     // Identical snapshots: clean, no signals.
-    let d3 = compare(&before, &before);
+    let d3 = compare_with_fan_in(&before, &before, DEFAULT_FAN_IN);
     let v3 = verdict(&d3);
     assert_eq!((v3.label.as_str(), v3.signals.len()), ("clean", 0));
 }

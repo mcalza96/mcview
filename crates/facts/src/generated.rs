@@ -82,11 +82,6 @@ pub fn path_is_generated<D: AsRef<str>, F: AsRef<str>>(
     files.iter().any(|pat| pattern_matches(pat.as_ref(), rel))
 }
 
-/// Como [`path_is_generated`] con las listas por defecto.
-pub fn path_is_known_generated(rel: &str) -> bool {
-    path_is_generated(rel, DEFAULT_GENERATED_DIRS, DEFAULT_GENERATED_FILES)
-}
-
 /// `head` (las primeras líneas del archivo) parece generado.
 pub fn head_is_generated(head: &str) -> bool {
     let lower = head.to_lowercase();
@@ -487,21 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn ruta_conocida_casa_en_cualquier_profundidad() {
-        // T-RUST-18U (openship: `apps/email/client/.react-router/` sin
-        // marca): el segmento exacto casa a cualquier profundidad y no
-        // casa con parecidos.
-        assert!(path_is_known_generated(
-            "apps/email/client/.react-router/types/routes.ts"
-        ));
-        assert!(path_is_known_generated(".next/server/app.js"));
-        assert!(path_is_known_generated("a/.svelte-kit/b/c.ts"));
-        assert!(path_is_known_generated("x/.nuxt/y.ts"));
-        assert!(path_is_known_generated("x/.astro/y.ts"));
-        assert!(path_is_known_generated("x/.vercel/y.ts"));
-        assert!(!path_is_known_generated("apps/minext/a.ts"));
-        assert!(!path_is_known_generated("apps/anext-bak/a.ts"));
-        assert!(!path_is_known_generated("src/app.ts"));
+    fn ruta_de_config_casa_por_prefijo() {
         // La config acepta prefijo con `/` (además del segmento): la
         // sección `[generated]` amplía sin reemplazar.
         assert!(path_is_generated(
@@ -514,16 +495,6 @@ mod tests {
             &["app/codegen/".to_string()],
             &Vec::<String>::new()
         ));
-    }
-
-    #[test]
-    fn archivo_conocido_casa_sin_marca() {
-        // T-RUST-18U: `*.gen.ts` y `routeTree.gen.ts` (TanStack Router)
-        // entran aunque no traigan cabecera ni attributes.
-        assert!(path_is_known_generated("src/routeTree.gen.ts"));
-        assert!(path_is_known_generated("src/routes/x.gen.ts"));
-        assert!(!path_is_known_generated("src/gen.ts"));
-        assert!(!path_is_known_generated("src/mano.ts"));
     }
 
     #[test]

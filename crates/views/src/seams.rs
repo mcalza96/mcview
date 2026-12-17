@@ -452,27 +452,6 @@ pub fn detect_ts(input: &ProjectInput) -> Catalog {
     }
 }
 
-/// Where a literal appears, on any of the three sides.
-pub fn search(catalog: &Catalog, literal: &str) -> Vec<(String, String, Vec<String>)> {
-    let mut out = Vec::new();
-    for (side, map) in [
-        ("exports", &catalog.exports),
-        ("touches", &catalog.touches),
-        ("consumes", &catalog.consumes),
-    ] {
-        for (kind, mapping) in map {
-            for (lit, locs) in mapping {
-                if lit == literal || lit.contains(literal) {
-                    let mut sorted = locs.clone();
-                    sorted.sort();
-                    out.push((side.to_string(), kind.clone(), sorted));
-                }
-            }
-        }
-    }
-    out
-}
-
 /// One bridge between projects. Optional fields mirror the heterogeneous
 /// Python dicts: directed exact bridges carry `from`/`to`/`in_product`,
 /// suffix hints would carry `contra` (unreachable today — see `join`), and
@@ -601,24 +580,6 @@ pub fn join(catalogs: &BTreeMap<String, Catalog>) -> Vec<Bridge> {
             .then_with(|| b.usos.cmp(&a.usos))
     });
     bridges
-}
-
-/// The catalogs of the workspace projects that declare `[seams]`, over
-/// exported inputs (the Python original loads `mcview*.toml` files and
-/// builds live projects; here the selection and detection are the same,
-/// the inputs arrive as data).
-pub fn workspace_catalogs(
-    inputs: &BTreeMap<String, ProjectInput>,
-    excepto: Option<&str>,
-) -> BTreeMap<String, Catalog> {
-    let mut out = BTreeMap::new();
-    for input in inputs.values() {
-        if !input.declared() || Some(input.name.as_str()) == excepto {
-            continue;
-        }
-        out.insert(input.name.clone(), detect(input));
-    }
-    out
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

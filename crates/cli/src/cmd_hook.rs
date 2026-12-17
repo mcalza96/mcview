@@ -243,6 +243,27 @@ impl Index {
     }
 }
 
+/// Whether two files hold the same text, line endings aside: with
+/// `core.autocrlf` a worktree checks out CRLF while the main checkout's copy
+/// may be LF, and that is not a change.
+fn same_text(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| -> Option<Vec<u8>> {
+        let bytes = std::fs::read(p).ok()?;
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                i += 1;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        Some(out)
+    };
+    matches!((norm(a), norm(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// `std::fs::canonicalize` without Windows' verbatim prefix: `\\?\D:\x`
 /// comes back as `D:\x` (and `\\?\UNC\s\x` as `\\s\x`). A verbatim
 /// path is refused as a child process's working directory, and it never
@@ -417,7 +438,7 @@ fn orient_file(
         return Some(out);
     }
     let view = cached_orient(index, rel, budget)?;
-    let differs = index.borrowed && std::fs::read(abs).ok() != std::fs::read(&indexed_copy).ok();
+    let differs = index.borrowed && !same_text(abs, &indexed_copy);
     let mut note = lead.map(str::to_owned).unwrap_or_default();
     if differs {
         if !note.is_empty() {
@@ -1249,6 +1270,20 @@ mod tests {
         let root = scratch("plain");
         assert_eq!(session_start(&root, "compact"), session_guide());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn same_text_ignores_crlf_but_not_content() {
+        let d = std::env::temp_dir().join(format!("mcview-crlf-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b, c) = (d.join("a"), d.join("b"), d.join("c"));
+        std::fs::write(&a, "x\ny\n").unwrap();
+        std::fs::write(&b, "x\r\ny\r\n").unwrap();
+        std::fs::write(&c, "x\nz\n").unwrap();
+        assert!(same_text(&a, &b));
+        assert!(!same_text(&a, &c));
+        assert!(!same_text(&a, &d.join("missing")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

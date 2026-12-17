@@ -292,6 +292,11 @@
           "type": "string",
           "description": "Git ref to compare against (e.g. HEAD, HEAD~1, a branch)."
         },
+        "fan_in": {
+          "type": "integer",
+          "default": 5,
+          "description": "`new_edges` lists the firm edges the change adds into a symbol that already had at least this many firm callers in the base."
+        },
         "project": {
           "type": "string",
           "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."

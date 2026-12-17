@@ -40,6 +40,7 @@ const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, no
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
+const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
 const ORDEN: [&str; 5] = [
@@ -466,11 +467,16 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
         return fail(format!("{}: not inside a git repository", dir.display()));
     }
     let repo = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let (d, v) = crate::cmd_diff::compute(Path::new(&repo), cfg_path, &reference)
+    let fan_in = match args.get("fan_in") {
+        Some(Value::Number(n)) => n.as_u64().unwrap_or(5) as usize,
+        _ => mcview_views::diff::DEFAULT_FAN_IN,
+    };
+    let (d, v) = crate::cmd_diff::compute(Path::new(&repo), cfg_path, &reference, fan_in)
         .map_err(CallErr::Fail)?;
     let mut res = crate::cmd_diff::to_json(&d, &v);
     if let Value::Object(m) = &mut res {
         m.insert("ref".to_owned(), Value::String(reference));
+        m.insert("caveat".to_owned(), Value::String(CAVEAT_DIFF.to_owned()));
     }
     Ok(res)
 }

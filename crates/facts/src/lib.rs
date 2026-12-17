@@ -10,5 +10,5 @@ pub mod config;
 pub mod facts;
 pub mod generated;
 
-pub use config::{both_layout_configs, discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
+pub use config::{discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, FunctionWaits, ImplMethod, ImportBinding, LocaleScope, MacroUse, MethodOwner, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact};

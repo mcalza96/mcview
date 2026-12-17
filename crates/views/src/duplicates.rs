@@ -337,21 +337,6 @@ fn nucleo(sim: &DupSymbol) -> Vec<String> {
         .collect()
 }
 
-/// Dos copias forman par espejo: mismo archivo o mismo tipo con nombre,
-/// bases distintas y nucleos iguales.
-pub fn es_espejo(a: &DupSymbol, b: &DupSymbol) -> bool {
-    let (base_a, padre_a) = base_y_padre(&a.name);
-    let (base_b, padre_b) = base_y_padre(&b.name);
-    if base_a.to_lowercase() == base_b.to_lowercase() {
-        return false;
-    }
-    if a.file != b.file && (padre_a.is_empty() || padre_a != padre_b) {
-        return false;
-    }
-    let (na, nb) = (nucleo(a), nucleo(b));
-    !na.is_empty() && na == nb
-}
-
 /// Un grupo es espejo cuando todos los nucleos coinciden, hay mas de un
 /// nombre distinto y comparten archivo o tipo. Para dos simbolos equivale
 /// a [`es_espejo`].

@@ -8,7 +8,7 @@
 
 mod common;
 use common::*;
-use mcview_views::duplicates::{analyze, es_espejo, grupo_es_espejo, SkeletonEntry};
+use mcview_views::duplicates::{analyze, grupo_es_espejo, SkeletonEntry};
 
 
 fn entry(name: &str, file: &str, skeleton: &str) -> SkeletonEntry {
@@ -24,35 +24,13 @@ fn entry(name: &str, file: &str, skeleton: &str) -> SkeletonEntry {
 
 #[test]
 fn next_previous_mismo_archivo_es_espejo() {
-    assert!(es_espejo(&sym("next_x", "a.rs"), &sym("previous_x", "a.rs")));
-    assert!(es_espejo(&sym("prev_x", "a.rs"), &sym("next_x", "a.rs")));
     assert!(grupo_es_espejo(&[sym("next_x", "a.rs"), sym("previous_x", "a.rs")]));
 }
 
 #[test]
-fn fetch_async_es_espejo_y_afoo_tambien() {
-    assert!(es_espejo(&sym("fetch", "a.rs"), &sym("fetch_async", "a.rs")));
-    assert!(es_espejo(&sym("foo", "a.rs"), &sym("afoo", "a.rs")));
-    assert!(es_espejo(&sym("load", "a.rs"), &sym("load_async", "a.rs")));
-}
-
-#[test]
-fn mismo_tipo_en_otro_archivo_es_espejo() {
-    assert!(es_espejo(
-        &sym("Link::open_it", "a.rs"),
-        &sym("Link::close_it", "b.rs")
-    ));
-}
-
-#[test]
 fn copias_distintas_sin_opuestos_no_es_espejo() {
-    assert!(!es_espejo(&sym("foo", "a.rs"), &sym("foo", "b.rs")));
-    assert!(!es_espejo(&sym("alpha", "m.rs"), &sym("beta", "n.rs")));
     assert!(!grupo_es_espejo(&[sym("foo", "a.rs"), sym("foo", "b.rs")]));
-    // Mismo nombre en el mismo archivo: copia lisa, no espejo.
-    assert!(!es_espejo(&sym("foo", "a.rs"), &sym("foo", "a.rs")));
     // Bloques de la misma funcion (`/if` vs `/else`): mismo nombre base.
-    assert!(!es_espejo(&sym("main/if", "m.py"), &sym("main/else", "m.py")));
     assert!(!grupo_es_espejo(&[
         sym("main/if", "m.py"),
         sym("main/if", "m.py"),

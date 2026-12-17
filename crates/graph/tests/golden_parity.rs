@@ -8,14 +8,13 @@
 
 mod common;
 use common::*;
-use serde::Deserialize;
+use mcview_golden::{bless, Golden};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use mcview_facts::{Config, FileFacts};
-use mcview_graph::{build, pagerank, AMORTIGUACION};
+use mcview_graph::{build, pagerank};
 
-
-
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct GoldenSymbol {
     id: String,
     name: String,
@@ -25,20 +24,20 @@ struct GoldenSymbol {
     end: i64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct GoldenWeight {
     from: String,
     to: String,
     weight: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct GoldenPagerank {
     id: String,
     mass: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct GoldenGraph {
     symbols: Vec<GoldenSymbol>,
     edges: BTreeMap<String, Vec<String>>,
@@ -56,17 +55,32 @@ struct GoldenGraph {
     pagerank: Vec<GoldenPagerank>,
 }
 
-fn to_sets(m: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, BTreeSet<String>> {
-    m.iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect()
-}
-
 fn nonempty(m: &BTreeMap<String, BTreeSet<String>>) -> BTreeMap<String, BTreeSet<String>> {
     m.iter()
         .filter(|(_, v)| !v.is_empty())
         .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// Canonical form of a `key -> list` golden field: no empty entries, each
+/// list sorted and deduplicated, so comparing it does not depend on the
+/// dump order.
+fn canon_map(m: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
+    m.iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| {
+            let mut v = v.clone();
+            v.sort();
+            v.dedup();
+            (k.clone(), v)
+        })
+        .collect()
+}
+
+fn sets_to_map(m: &BTreeMap<String, BTreeSet<String>>) -> BTreeMap<String, Vec<String>> {
+    m.iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
         .collect()
 }
 
@@ -76,8 +90,8 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
     let facts_text = std::fs::read_to_string(golden_dir.join("facts.json")).expect("facts.json");
     let facts: BTreeMap<String, FileFacts> =
         serde_json::from_str(&facts_text).expect("facts.json es el contrato");
-    let graph_text = std::fs::read_to_string(golden_dir.join("graph.json")).expect("graph.json");
-    let expected: GoldenGraph = serde_json::from_str(&graph_text).expect("graph.json parsea");
+    let mut golden: Golden<GoldenGraph> = Golden::open(golden_dir.join("graph.json"));
+    let expected = golden.value().clone();
 
     let cfg = Config::load(
         &repo_root().join("crates/extract/tests/corpus/corpus.toml"),
@@ -85,45 +99,52 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
     .expect("config congelada del corpus");
     let graph = build(&facts, &cfg);
 
-    // symbols (id, name, kind, file, line, end)
-    let got_symbols: BTreeMap<String, (String, String, String, i64, i64)> = graph
+    // symbols (id, name, kind, file, line, end), normalized by id.
+    let mut got_symbols: Vec<GoldenSymbol> = graph
         .symbols
         .iter()
-        .map(|(id, s)| {
-            (
-                id.clone(),
-                (s.name.clone(), s.kind.clone(), s.file.clone(), s.line, s.end),
-            )
+        .map(|(id, s)| GoldenSymbol {
+            id: id.clone(),
+            name: s.name.clone(),
+            kind: s.kind.clone(),
+            file: s.file.clone(),
+            line: s.line,
+            end: s.end,
         })
         .collect();
-    let want_symbols: BTreeMap<String, (String, String, String, i64, i64)> = expected
-        .symbols
-        .iter()
-        .map(|s| {
-            (
-                s.id.clone(),
-                (s.name.clone(), s.kind.clone(), s.file.clone(), s.line, s.end),
-            )
-        })
-        .collect();
-    assert_eq!(got_symbols.len(), want_symbols.len(), "conteo de símbolos");
-    assert_eq!(got_symbols, want_symbols, "símbolos campo a campo");
+    got_symbols.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut want_symbols = expected.symbols.clone();
+    want_symbols.sort_by(|a, b| a.id.cmp(&b.id));
+    golden.check_against(
+        |g| &mut g.symbols,
+        &want_symbols,
+        got_symbols,
+        "símbolos campo a campo",
+    );
 
-    assert_eq!(nonempty(&graph.edges), to_sets(&expected.edges), "edges");
-    assert_eq!(
-        nonempty(&graph.strong_edges),
-        to_sets(&expected.strong_edges),
-        "strong_edges"
+    golden.check_against(
+        |g| &mut g.edges,
+        &canon_map(&expected.edges),
+        sets_to_map(&nonempty(&graph.edges)),
+        "edges",
     );
-    assert_eq!(
-        nonempty(&graph.module_refs),
-        to_sets(&expected.module_refs),
-        "module_refs"
+    golden.check_against(
+        |g| &mut g.strong_edges,
+        &canon_map(&expected.strong_edges),
+        sets_to_map(&nonempty(&graph.strong_edges)),
+        "strong_edges",
     );
-    assert_eq!(
-        nonempty(&graph.strong_module_refs),
-        to_sets(&expected.strong_module_refs),
-        "strong_module_refs"
+    golden.check_against(
+        |g| &mut g.module_refs,
+        &canon_map(&expected.module_refs),
+        sets_to_map(&nonempty(&graph.module_refs)),
+        "module_refs",
+    );
+    golden.check_against(
+        |g| &mut g.strong_module_refs,
+        &canon_map(&expected.strong_module_refs),
+        sets_to_map(&nonempty(&graph.strong_module_refs)),
+        "strong_module_refs",
     );
 
     // weights: exactos (misma secuencia de sumas por clave).
@@ -132,11 +153,28 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
         .iter()
         .map(|(k, w)| (k.clone(), *w))
         .collect();
-    assert_eq!(got_weights.len(), expected.weights.len(), "conteo de pesos");
+    let want_weights: BTreeMap<(String, String), f64> = expected
+        .weights
+        .iter()
+        .map(|w| ((w.from.clone(), w.to.clone()), w.weight))
+        .collect();
+    if got_weights != want_weights && bless() {
+        golden.set(
+            |g| &mut g.weights,
+            got_weights
+                .iter()
+                .map(|((from, to), weight)| GoldenWeight {
+                    from: from.clone(),
+                    to: to.clone(),
+                    weight: *weight,
+                })
+                .collect(),
+        );
+    }
     // Pesos bit exactos: el golden guarda los decimales `repr` de Python y
     // el parseo es el redondeo al f64 más cercano (`float_roundtrip`).
     let mut weight_diffs: Vec<String> = Vec::new();
-    for w in &expected.weights {
+    for w in &golden.value().weights {
         let got = got_weights[&(w.from.clone(), w.to.clone())];
         if got != w.weight {
             weight_diffs.push(format!("{} -> {} rust={got:?} golden={:?}", w.from, w.to, w.weight));
@@ -156,33 +194,40 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
         .filter(|(_, v)| !v.is_empty())
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    assert_eq!(graph.call_order, want_call_order, "call_order");
-    assert_eq!(graph.branches, expected.branches, "branches");
+    golden.check_against(
+        |g| &mut g.call_order,
+        &want_call_order,
+        graph.call_order.clone(),
+        "call_order",
+    );
+    golden.check(|g| &mut g.branches, graph.branches.clone(), "branches");
 
-    assert_eq!(
-        graph.roots.iter().cloned().collect::<Vec<_>>(),
-        expected.roots,
-        "roots"
+    golden.check(
+        |g| &mut g.roots,
+        graph.roots.iter().cloned().collect(),
+        "roots",
     );
-    assert_eq!(
-        graph
-            .product_roots
-            .iter()
-            .cloned()
-            .collect::<Vec<String>>(),
-        expected.product_roots,
-        "product_roots"
+    golden.check(
+        |g| &mut g.product_roots,
+        graph.product_roots.iter().cloned().collect(),
+        "product_roots",
     );
-    assert_eq!(graph.reasons, expected.reasons, "reasons");
-    assert_eq!(
-        nonempty(&graph.roots_by_reason),
-        to_sets(&expected.roots_by_reason),
-        "roots_by_reason"
+    golden.check(|g| &mut g.reasons, graph.reasons.clone(), "reasons");
+    golden.check_against(
+        |g| &mut g.roots_by_reason,
+        &canon_map(&expected.roots_by_reason),
+        sets_to_map(&nonempty(&graph.roots_by_reason)),
+        "roots_by_reason",
     );
-    assert_eq!(graph.levels(), to_sets(&expected.levels), "levels");
+    golden.check_against(
+        |g| &mut g.levels,
+        &canon_map(&expected.levels),
+        sets_to_map(&graph.levels()),
+        "levels",
+    );
 
     // PageRank del golden: ranking descendente, solo producto.
-    let got = pagerank(&graph, &cfg, AMORTIGUACION, true);
+    let got = pagerank(&graph, &cfg, 0.85, true);
     assert_eq!(got.len(), expected.pagerank.len(), "nodos en pagerank");
     let want: BTreeMap<String, f64> = expected
         .pagerank

@@ -1,44 +1,33 @@
-//! Parity tests for `duplicates` and `diff` against the Python oracle.
+//! Parity tests for `duplicates` and `diff` against the versioned goldens.
 //!
-//! Provenance of the goldens under `tests/golden/diff/`:
-//! the single oracle (`python3 selfcheck/oracle_dump.py`, module
-//! `selfcheck/oracle/oracle_diff.py`, T-RUST-03C; the previous generator
-//! `crates/views/tests/gen_oracle_diff.py` was deleted there), which
-//! which drives the live oracle (`views/duplicates.py:analyze`,
-//! `views/diff.py:Snapshot/compare/verdict`) over this repo and over a
-//! declared synthetic twin case, and records command + commits in each
-//! JSON. The skeleton strings and the two snapshots are the exported
-//! inputs; computing skeletons from the AST and `snapshot_of` stay in
-//! Python (out of scope, see the module docs of both crates' modules).
+//! Provenance: instantáneas de mcview; se regeneran con
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test diff_parity`; todo cambio se
+//! revisa en el diff del PR.
 //!
-//! Ordering caveat (measured in the oracle, not assumed): `analyze`
+//! Ordering caveat (measured, not assumed): `analyze`
 //! feeds its candidate search from Python sets and `compare` iterates
-//! set differences, so list order in the oracle output depends on the
+//! set differences, so list order in the golden output depends on the
 //! process hash seed. The parity asserted here is therefore exact on
 //! the *contents* — groups, pairs and signals as sets, plus every
 //! scalar field — with list order canonicalized before comparison.
-//! Type-1/2 group order and membership ARE asserted in oracle order:
+//! Type-1/2 group order and membership ARE asserted in golden order:
 //! both sides derive them from first-seen order over the same entry
 //! list. Floats are re-parsed with the std parser in document order,
 //! as in `heatmap_parity.rs`, to keep the 1-ulp `serde_json` parse
 //! difference out of an otherwise bit-exact comparison.
 
+use mcview_golden::Golden;
 use mcview_views::{
-    analyze, blake2b_hex, compare, ngrams, verdict, Concentration, DiffReport, DuplicatesReport,
-    FileMass, GramEntry, SkeletonEntry, Snapshot, SnapshotSymbol, SymKey, Type3Pair, N_GRAMA,
+    analyze, blake2b_hex, compare_with_fan_in, ngrams, verdict, Concentration, DiffReport,
+    DuplicatesReport, FileMass, GramEntry, SkeletonEntry, Snapshot, SnapshotSymbol, SymKey,
+    Type3Pair, DEFAULT_FAN_IN, N_GRAMA,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/diff")
-}
-
-fn read_golden(name: &str) -> String {
-    let path = golden_dir().join(name);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()))
 }
 
 /// Every `"key": <number>` literal of `text`, in document order, parsed
@@ -68,7 +57,7 @@ fn exact_floats(text: &str, key: &str) -> Vec<f64> {
 // ---------------------------------------------------------------------------
 // duplicates fixture
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct DupConfig {
     jaccard_threshold: f64,
     #[allow(dead_code)]
@@ -77,14 +66,14 @@ struct DupConfig {
     min_statements_block: i64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Synthetic {
     entries: Vec<SkeletonEntry>,
     expected: DuplicatesReport,
     expected_no_blocks: DuplicatesReport,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct DupFixture {
     config: DupConfig,
     entries: Vec<SkeletonEntry>,
@@ -93,10 +82,12 @@ struct DupFixture {
     synthetic: Synthetic,
 }
 
-fn dup_fixture() -> DupFixture {
-    let text = read_golden("duplicates.json");
-    let mut f: DupFixture =
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("duplicates.json deserialize: {e}"));
+fn dup_fixture() -> Golden<DupFixture> {
+    let path = golden_dir().join("duplicates.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()));
+    let mut golden: Golden<DupFixture> = Golden::open(path);
+    let f = golden.value_mut();
     // Jaccard literals in document order: expected.type3, then
     // expected_no_blocks.type3, then the synthetic pair (sorted-keys dump).
     let jacs = exact_floats(&text, "jaccard");
@@ -116,7 +107,7 @@ fn dup_fixture() -> DupFixture {
             p.jaccard = it.next().expect("jaccard literal");
         }
     }
-    f
+    golden
 }
 
 /// Canonical order for Type-3 pairs: the oracle emits them in
@@ -143,18 +134,33 @@ fn canonical_pairs(mut pairs: Vec<Type3Pair>) -> Vec<Type3Pair> {
     pairs
 }
 
-fn assert_report_eq(mine: &DuplicatesReport, expected: &DuplicatesReport, what: &str) {
-    assert_eq!(mine.analizadas, expected.analizadas, "{what}: analizadas");
-    assert_eq!(mine.blocks, expected.blocks, "{what}: blocks");
-    assert_eq!(
-        mine.type12, expected.type12,
-        "{what}: type12 groups (exact, oracle order)"
+fn assert_report_eq(
+    mine: &DuplicatesReport,
+    g: &mut Golden<DupFixture>,
+    field: fn(&mut DupFixture) -> &mut DuplicatesReport,
+    what: &str,
+) {
+    g.check(
+        |f| &mut field(f).analizadas,
+        mine.analizadas,
+        &format!("{what}: analizadas"),
     );
-    assert_eq!(
+    g.check(
+        |f| &mut field(f).blocks,
+        mine.blocks,
+        &format!("{what}: blocks"),
+    );
+    g.check(
+        |f| &mut field(f).type12,
+        mine.type12.clone(),
+        &format!("{what}: type12 groups (exact, oracle order)"),
+    );
+    let expected = canonical_pairs(field(g.value_mut()).type3.clone());
+    g.check_against(
+        |f| &mut field(f).type3,
+        &expected,
         canonical_pairs(mine.type3.clone()),
-        canonical_pairs(expected.type3.clone()),
-        "{what}: type3 pairs ({} pairs)",
-        expected.type3.len()
+        &format!("{what}: type3 pairs ({} pairs)", mine.type3.len()),
     );
 }
 
@@ -208,11 +214,12 @@ fn ngrams_tokenize_like_the_oracle() {
 
 #[test]
 fn analyze_matches_oracle_over_this_repo() {
-    let f = dup_fixture();
-    assert_eq!(f.config.jaccard_threshold, 0.80, "oracle threshold");
+    let mut f = dup_fixture();
+    assert_eq!(f.value().config.jaccard_threshold, 0.80, "oracle threshold");
 
-    let mine = analyze(&f.entries, f.config.jaccard_threshold, true);
-    assert_report_eq(&mine, &f.expected, "repo, with blocks");
+    let threshold = f.value().config.jaccard_threshold;
+    let mine = analyze(&f.value().entries, threshold, true);
+    assert_report_eq(&mine, &mut f, |f| &mut f.expected, "repo, with blocks");
     println!(
         "repo duplicates: analizadas={} blocks={} type12={} type3={}",
         mine.analizadas,
@@ -227,18 +234,18 @@ fn analyze_matches_oracle_over_this_repo() {
     assert!(!mine.type12.is_empty(), "repo has exact clone groups");
     assert!(!mine.type3.is_empty(), "repo has near pairs");
 
-    let mine_nb = analyze(&f.entries, f.config.jaccard_threshold, false);
-    assert_report_eq(&mine_nb, &f.expected_no_blocks, "repo, no blocks");
+    let mine_nb = analyze(&f.value().entries, threshold, false);
+    assert_report_eq(&mine_nb, &mut f, |f| &mut f.expected_no_blocks, "repo, no blocks");
     assert_eq!(mine_nb.blocks, 0, "with_blocks=False queues no blocks");
 }
 
 #[test]
 fn analyze_matches_oracle_on_the_synthetic_twins() {
-    let f = dup_fixture();
-    let s = &f.synthetic;
+    let mut f = dup_fixture();
+    let threshold = f.value().config.jaccard_threshold;
 
-    let mine = analyze(&s.entries, f.config.jaccard_threshold, true);
-    assert_report_eq(&mine, &s.expected, "synthetic, with blocks");
+    let mine = analyze(&f.value().synthetic.entries, threshold, true);
+    assert_report_eq(&mine, &mut f, |f| &mut f.synthetic.expected, "synthetic, with blocks");
 
     // The declared case, spelled out: twin_a/twin_b share a skeleton
     // (one Type-1/2 group), near_c is its Type-3 near-twin, and the
@@ -266,8 +273,8 @@ fn analyze_matches_oracle_on_the_synthetic_twins() {
         pair.jaccard
     );
 
-    let mine_nb = analyze(&s.entries, f.config.jaccard_threshold, false);
-    assert_report_eq(&mine_nb, &s.expected_no_blocks, "synthetic, no blocks");
+    let mine_nb = analyze(&f.value().synthetic.entries, threshold, false);
+    assert_report_eq(&mine_nb, &mut f, |f| &mut f.synthetic.expected_no_blocks, "synthetic, no blocks");
     assert_eq!(
         mine_nb.type12.len(),
         1,
@@ -278,24 +285,25 @@ fn analyze_matches_oracle_on_the_synthetic_twins() {
 #[test]
 fn analyze_is_deterministic_across_two_runs() {
     let f = dup_fixture();
-    let a = analyze(&f.entries, f.config.jaccard_threshold, true);
-    let b = analyze(&f.entries, f.config.jaccard_threshold, true);
+    let threshold = f.value().config.jaccard_threshold;
+    let a = analyze(&f.value().entries, threshold, true);
+    let b = analyze(&f.value().entries, threshold, true);
     assert_eq!(a, b, "two runs over the repo fixture differ");
-    let c = analyze(&f.synthetic.entries, f.config.jaccard_threshold, true);
-    let d = analyze(&f.synthetic.entries, f.config.jaccard_threshold, true);
+    let c = analyze(&f.value().synthetic.entries, threshold, true);
+    let d = analyze(&f.value().synthetic.entries, threshold, true);
     assert_eq!(c, d, "two runs over the synthetic fixture differ");
 }
 
 // ---------------------------------------------------------------------------
 // diff fixture
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct ExpectedVerdict {
     label: String,
     signals: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct SnapFixture {
     #[allow(dead_code)]
     before_ref: String,
@@ -307,10 +315,12 @@ struct SnapFixture {
     expected_verdict: ExpectedVerdict,
 }
 
-fn snap_fixture() -> SnapFixture {
-    let text = read_golden("snapshots.json");
-    let mut f: SnapFixture =
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("snapshots.json deserialize: {e}"));
+fn snap_fixture() -> Golden<SnapFixture> {
+    let path = golden_dir().join("snapshots.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()));
+    let mut golden: Golden<SnapFixture> = Golden::open(path);
+    let f = golden.value_mut();
     // Patch "pct" literals in document order (after.rows, then
     // before.rows under sorted keys) into the snapshots, and the single
     // expected heat, with the std parser (module note).
@@ -348,7 +358,7 @@ fn snap_fixture() -> SnapFixture {
     {
         row.jaccard = j;
     }
-    f
+    golden
 }
 
 fn canonical_report(mut r: DiffReport) -> DiffReport {
@@ -366,19 +376,19 @@ fn canonical_report(mut r: DiffReport) -> DiffReport {
 
 #[test]
 fn compare_and_verdict_match_oracle_over_exported_snapshots() {
-    let f = snap_fixture();
+    let mut f = snap_fixture();
 
     // Measured counts of the exported pair (75bf096^ -> 75bf096).
-    assert_eq!(f.before.symbols.len(), 346, "before symbols");
-    assert_eq!(f.after.symbols.len(), 339, "after symbols");
-    assert_eq!(f.before.grams.len(), 178, "before grams");
-    assert_eq!(f.after.grams.len(), 175, "after grams");
-    assert_eq!(f.before.dead.len(), 4, "before dead");
-    assert_eq!(f.after.dead.len(), 5, "after dead");
-    assert_eq!(f.before.weak.len(), 184, "before weak");
-    assert_eq!(f.after.weak.len(), 174, "after weak");
+    assert_eq!(f.value().before.symbols.len(), 346, "before symbols");
+    assert_eq!(f.value().after.symbols.len(), 339, "after symbols");
+    assert_eq!(f.value().before.grams.len(), 178, "before grams");
+    assert_eq!(f.value().after.grams.len(), 175, "after grams");
+    assert_eq!(f.value().before.dead.len(), 4, "before dead");
+    assert_eq!(f.value().after.dead.len(), 5, "after dead");
+    assert_eq!(f.value().before.weak.len(), 184, "before weak");
+    assert_eq!(f.value().after.weak.len(), 174, "after weak");
 
-    let mine = compare(&f.before, &f.after);
+    let mine = compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN);
     println!(
         "diff: net_total={} debiles_delta={} heat={} files_touched={} dup_intro={} huerfanos={}",
         mine.net_total,
@@ -388,17 +398,17 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
         mine.duplicacion_introducida.len(),
         mine.huerfanos_nuevos.len()
     );
-    assert_eq!(
+    let expected = canonical_report(f.value().expected_compare.clone());
+    f.check_against(
+        |f| &mut f.expected_compare,
+        &expected,
         canonical_report(mine.clone()),
-        canonical_report(f.expected_compare.clone()),
-        "compare exact ({} dup_intro, {} huerfanos)",
-        f.expected_compare.duplicacion_introducida.len(),
-        f.expected_compare.huerfanos_nuevos.len()
+        "compare exact",
     );
 
     let v = verdict(&mine);
-    assert_eq!(v.label, f.expected_verdict.label, "verdict label");
-    assert_eq!(v.signals, f.expected_verdict.signals, "verdict signals");
+    f.check(|f| &mut f.expected_verdict.label, v.label.clone(), "verdict label");
+    f.check(|f| &mut f.expected_verdict.signals, v.signals.clone(), "verdict signals");
     assert_eq!(v.label, "clean");
     assert_eq!(v.signals, ["NET-REDUCE: 7 fewer symbols"]);
 }
@@ -406,13 +416,16 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
 #[test]
 fn compare_is_deterministic_across_two_runs() {
     let f = snap_fixture();
-    assert_eq!(compare(&f.before, &f.after), compare(&f.before, &f.after));
     assert_eq!(
-        verdict(&compare(&f.before, &f.after)),
-        verdict(&compare(&f.before, &f.after))
+        compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN),
+        compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN)
     );
-    let once = serde_json::to_string(&f.after).expect("serialize snapshot");
-    assert_eq!(serde_json::to_string(&f.after).unwrap(), once);
+    assert_eq!(
+        verdict(&compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN)),
+        verdict(&compare_with_fan_in(&f.value().before, &f.value().after, DEFAULT_FAN_IN))
+    );
+    let once = serde_json::to_string(&f.value().after).expect("serialize snapshot");
+    assert_eq!(serde_json::to_string(&f.value().after).unwrap(), once);
 }
 
 fn sym(file: &str, name: &str, area: &str) -> SnapshotSymbol {
@@ -496,7 +509,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
         frios: 0,
     });
 
-    let d = compare(&before, &after);
+    let d = compare_with_fan_in(&before, &after, DEFAULT_FAN_IN);
     assert_eq!(
         d.duplicacion_introducida.len(),
         1,
@@ -538,7 +551,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
         symbols: 1,
         frios: 1,
     });
-    let d2 = compare(&before2, &after2);
+    let d2 = compare_with_fan_in(&before2, &after2, DEFAULT_FAN_IN);
     assert_eq!(d2.change_heat_pct, 0.0);
     let v2 = verdict(&d2);
     assert_eq!(
@@ -552,7 +565,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
     );
 
     // Identical snapshots: clean, no signals.
-    let d3 = compare(&before, &before);
+    let d3 = compare_with_fan_in(&before, &before, DEFAULT_FAN_IN);
     let v3 = verdict(&d3);
     assert_eq!((v3.label.as_str(), v3.signals.len()), ("clean", 0));
 }

@@ -1,13 +1,8 @@
-//! Parity tests for the atlas against the Python oracle.
+//! Parity tests for the atlas against the versioned goldens.
 //!
-//! Provenance: `golden/atlas.json` + `golden/statuses.json` are generated
-//! by the single oracle (`python3 selfcheck/oracle_dump.py`, module
-//! `selfcheck/oracle/oracle_atlas.py`, T-RUST-03C) over a stub built from
-//! the T-RUST-01 golden graph in golden order, with the corpus cfg plus
-//! one code-built fixed surface (`web`, dispatch opened by
-//! `decorator:root_module`). The previous generator
-//! (`crates/views/tests/gen_atlas_blueprint_oracle.py`) was deleted in
-//! T-RUST-03C; this test only consumes the goldens.
+//! Provenance: instantáneas de mcview; se regeneran con
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test atlas_parity`; todo cambio se
+//! revisa en el diff del PR.
 //!
 //! Float caveat, as in `heatmap_parity`: `serde_json`'s decimal parse
 //! can differ by 1 ulp from Python's, so `pct` literals are re-parsed
@@ -15,12 +10,12 @@
 
 mod common;
 use common::*;
-
+use mcview_golden::Golden;
 use mcview_views::{
     atlas_build, depths, from_surface, layers, pagerank, AtlasEdge, AtlasModel, AtlasNode, Graph,
     ProjectConfig, Seam, SurfaceResult, SUELTO,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -31,7 +26,7 @@ fn statuses() -> BTreeMap<String, String> {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("statuses.json deserialize: {e}"))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct FromSurfaceOracle {
     entries: Vec<String>,
     reachable: Vec<String>,
@@ -39,7 +34,7 @@ struct FromSurfaceOracle {
     seam: Option<Seam>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct SurfaceOracle {
     config: ProjectConfig,
     #[allow(dead_code)]
@@ -48,7 +43,7 @@ struct SurfaceOracle {
     model: AtlasModel,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct UndeclaredOracle {
     #[allow(dead_code)]
     name: String,
@@ -56,7 +51,7 @@ struct UndeclaredOracle {
     result: FromSurfaceOracle,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct AtlasOracle {
     config: ProjectConfig,
     default: AtlasModel,
@@ -73,12 +68,12 @@ fn nodes_in_doc_order(model: &mut AtlasModel) -> Vec<&mut AtlasNode> {
     out
 }
 
-fn oracle() -> AtlasOracle {
+fn oracle() -> Golden<AtlasOracle> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/atlas.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("missing oracle {}: {e}", path.display()));
-    let mut o: AtlasOracle =
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("atlas.json deserialize: {e}"));
+    let mut golden: Golden<AtlasOracle> = Golden::open(path);
+    let o = golden.value_mut();
     let pcts = exact_floats(&text, "pct");
     let mut cursor = 0;
     for model in [&mut o.default, &mut o.surface.model] {
@@ -89,11 +84,7 @@ fn oracle() -> AtlasOracle {
         }
     }
     assert_eq!(cursor, pcts.len(), "oracle pct literals vs model nodes");
-    o
-}
-
-fn as_set(items: &[String]) -> BTreeSet<String> {
-    items.iter().cloned().collect()
+    golden
 }
 
 fn node_edge_sets(
@@ -170,8 +161,8 @@ fn statuses_fixture_covers_every_symbol() {
 #[test]
 fn atlas_default_matches_oracle_exactly() {
     let g = graph();
-    let o = oracle();
-    let cfg = o.config.clone();
+    let mut o = oracle();
+    let cfg = o.value().config.clone();
     let rank = pagerank(&g, &cfg);
     let st = statuses();
     let roots: BTreeSet<String> = g
@@ -181,31 +172,35 @@ fn atlas_default_matches_oracle_exactly() {
         .cloned()
         .collect();
     let mine = atlas_build(&g, &cfg, &rank, &st, &roots, None, None, "layer");
-    assert_eq!(mine, o.default, "default atlas model exact");
-    assert_set_diff_empty("atlas default", &mine, &o.default);
+    o.check(|o| &mut o.default, mine.clone(), "default atlas model exact");
+    assert_set_diff_empty("atlas default", &mine, &o.value().default);
 }
 
 #[test]
 fn atlas_fixed_surface_matches_oracle_exactly() {
     let g = graph();
-    let o = oracle();
-    let cfg = o.surface.config.clone();
+    let mut o = oracle();
+    let cfg = o.value().surface.config.clone();
     let rank = pagerank(&g, &cfg);
     let st = statuses();
 
     let res: SurfaceResult = from_surface(&g, &cfg, "web");
     assert_eq!(res.error, None, "fixed surface resolves");
-    assert_eq!(
-        res.entries,
-        as_set(&o.surface.from_surface.entries),
-        "entries"
+    o.check_set(
+        |o| &mut o.surface.from_surface.entries,
+        &res.entries,
+        "entries",
     );
-    assert_eq!(
-        res.reachable,
-        as_set(&o.surface.from_surface.reachable),
-        "reachable"
+    o.check_set(
+        |o| &mut o.surface.from_surface.reachable,
+        &res.reachable,
+        "reachable",
     );
-    assert_eq!(res.seam, o.surface.from_surface.seam, "seam");
+    o.check(
+        |o| &mut o.surface.from_surface.seam,
+        res.seam.clone(),
+        "seam",
+    );
 
     let seam = res.seam.clone().expect("seam present on success");
     let mine = atlas_build(
@@ -218,8 +213,12 @@ fn atlas_fixed_surface_matches_oracle_exactly() {
         Some(&seam),
         "layer",
     );
-    assert_eq!(mine, o.surface.model, "fixed-surface atlas model exact");
-    assert_set_diff_empty("atlas surface", &mine, &o.surface.model);
+    o.check(
+        |o| &mut o.surface.model,
+        mine.clone(),
+        "fixed-surface atlas model exact",
+    );
+    assert_set_diff_empty("atlas surface", &mine, &o.value().surface.model);
     for (label, data) in [
         ("module", &mine.levels.module_),
         ("file", &mine.levels.file),
@@ -235,9 +234,13 @@ fn atlas_fixed_surface_matches_oracle_exactly() {
 #[test]
 fn atlas_undeclared_surface_matches_oracle() {
     let g = graph();
-    let o = oracle();
-    let res = from_surface(&g, &o.config, "web");
-    assert_eq!(res.error, o.undeclared_surface.result.error, "error text");
+    let mut o = oracle();
+    let res = from_surface(&g, &o.value().config, "web");
+    o.check(
+        |o| &mut o.undeclared_surface.result.error,
+        res.error.clone(),
+        "error text",
+    );
     assert!(res.entries.is_empty() && res.reachable.is_empty() && res.seam.is_none());
 }
 
@@ -245,7 +248,7 @@ fn atlas_undeclared_surface_matches_oracle() {
 fn atlas_is_deterministic_across_two_runs() {
     let g = graph();
     let o = oracle();
-    let cfg = o.surface.config.clone();
+    let cfg = o.value().surface.config.clone();
     let rank = pagerank(&g, &cfg);
     let st = statuses();
     let res = from_surface(&g, &cfg, "web");

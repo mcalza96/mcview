@@ -191,12 +191,6 @@ fn round2(x: f64) -> f64 {
 /// Default `--fan-in`: a destination counts as shared from 5 firm callers.
 pub const DEFAULT_FAN_IN: usize = 5;
 
-/// `views/diff.py:compare(before, after)` over the exported snapshots,
-/// with the default fan-in ([`DEFAULT_FAN_IN`]).
-pub fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
-    compare_with_fan_in(before, after, DEFAULT_FAN_IN)
-}
-
 /// [`compare`] with the `--fan-in N` threshold: `new_edges` keeps only the
 /// branch's new firm edges whose destination had at least `fan_in` firm
 /// callers in the base.

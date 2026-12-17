@@ -1,14 +1,8 @@
 //! Golden tests for the facts contract.
 //!
-//! Provenance: `facts.json`, `graph.json`, `ts_fixture_facts.json` and
-//! `ts_fixture_graph.json` are generated from the Python oracle over the
-//! frozen corpus (`selfcheck/oracle/corpus/`) with:
-//!
-//! ```text
-//! python3 selfcheck/oracle_dump.py
-//! ```
-//! (module `selfcheck/oracle/oracle_facts.py`, T-RUST-03C).
-//!
+//! Provenance: instantáneas de mcview; se regeneran con
+//! `MCVIEW_BLESS=1 cargo test -p mcview-facts --test facts_golden`; todo cambio se
+//! revisa en el diff del PR.
 //!
 //! using Python 3.14.9 with `tree_sitter` 0.27.0 /
 //! `tree_sitter_typescript` 0.23.2 installed (the TS pair needs them; without
@@ -20,6 +14,7 @@ mod common;
 use common::*;
 
 use mcview_facts::{FileFacts, RefSite, SymbolFact};
+use mcview_golden::bless;
 use std::collections::BTreeMap;
 
 fn golden(name: &str) -> String {
@@ -57,7 +52,10 @@ fn check_sorted_invariants(facts: &BTreeMap<String, FileFacts>) {
     }
 }
 
-fn round_trip(text: &str, label: &str) -> BTreeMap<String, FileFacts> {
+fn round_trip(name: &str) -> BTreeMap<String, FileFacts> {
+    let path = repo_root().join("crates/facts/tests/golden").join(name);
+    let text = &golden(name);
+    let label = name;
     let parsed: BTreeMap<String, FileFacts> =
         serde_json::from_str(text).unwrap_or_else(|e| panic!("{label}: deserialize: {e}"));
     let once = serde_json::to_string(&parsed).expect("serialize round 1");
@@ -68,10 +66,15 @@ fn round_trip(text: &str, label: &str) -> BTreeMap<String, FileFacts> {
     let original_value: serde_json::Value =
         serde_json::from_str(text).unwrap_or_else(|e| panic!("{label}: value parse: {e}"));
     let round_value = serde_json::to_value(&parsed).expect("to value");
-    assert_eq!(
-        original_value, round_value,
-        "{label}: round-trip lost or changed data"
-    );
+    if original_value != round_value {
+        if !bless() {
+            panic!("{label}: round-trip lost or changed data");
+        }
+        // La salida actual de Rust reemplaza la instantánea.
+        let mut bytes = serde_json::to_vec_pretty(&round_value).expect("bless serialize");
+        bytes.push(b'\n');
+        mcview_golden::write_if_changed(&path, &bytes);
+    }
     assert_eq!(
         parsed, reparsed,
         "{label}: typed values differ after round-trip"
@@ -81,7 +84,7 @@ fn round_trip(text: &str, label: &str) -> BTreeMap<String, FileFacts> {
 
 #[test]
 fn repo_facts_golden_round_trips_without_loss() {
-    let facts = round_trip(&golden("facts.json"), "facts.json");
+    let facts = round_trip("facts.json");
     check_sorted_invariants(&facts);
 
     let core = &facts["extraction/core.py"];
@@ -112,7 +115,7 @@ fn repo_facts_golden_round_trips_without_loss() {
 
 #[test]
 fn ts_fixture_facts_golden_round_trips_without_loss() {
-    let facts = round_trip(&golden("ts_fixture_facts.json"), "ts_fixture_facts.json");
+    let facts = round_trip("ts_fixture_facts.json");
     check_sorted_invariants(&facts);
 
     let keys: Vec<&String> = facts.keys().collect();

@@ -183,68 +183,6 @@ fn pad_right(s: &str, width: usize) -> String {
     }
 }
 
-fn loc_of(graph: &Graph, sid: &str) -> String {
-    graph
-        .symbol(sid)
-        .unwrap_or_else(|| panic!("route: unknown symbol id {sid:?} (Python raises KeyError)"))
-        .loc()
-}
-
-/// `route.report`: the trace as text, byte for byte.
-pub fn report(graph: &Graph, outcome: &RouteOutcome) -> String {
-    let r = match outcome {
-        RouteOutcome::Error(e) => return format!("\n  {e}\n"),
-        RouteOutcome::Trace(r) => r,
-    };
-    let mut f: Vec<String> = vec![
-        format!("\n  ROUTE — {}  →  {}\n", r.src, r.dst),
-        format!(
-            "  {} symbols on some path · {} projects ({}) · {} seams crossed\n",
-            r.symbols,
-            r.projects.len(),
-            r.projects.join(", "),
-            r.seams.len()
-        ),
-    ];
-    if !r.chokepoints.is_empty() {
-        f.push(format!(
-            "  ── EVERYTHING GOES THROUGH HERE ── {} nodes: without them you do not get there ──",
-            r.chokepoints.len()
-        ));
-        for s in r.chokepoints.iter().take(12) {
-            let sym = graph.symbol(s).unwrap_or_else(|| {
-                panic!("route: unknown symbol id {s:?} (Python raises KeyError)")
-            });
-            f.push(format!("     {} {}", pad_right(&sym.name, 34), sym.loc()));
-        }
-    } else {
-        f.push(
-            "  ── no chokepoints: there is no single mandatory step, so today there is \
-             nowhere to put an interposition lock ──"
-                .to_owned(),
-        );
-    }
-    if !r.seams.is_empty() {
-        f.push("\n  ── CROSSES REPOSITORY ── through a string, not through a call ──".to_owned());
-        for c in r.seams.iter().take(8) {
-            f.push(format!(
-                "     {} {} {} → {}",
-                pad_right(&c.kind, 5),
-                pad_right(&c.literal, 40),
-                loc_of(graph, &c.from),
-                loc_of(graph, &c.to)
-            ));
-        }
-    }
-    f.push("\n  ── ONE CONCRETE PATH ── to verify by reading ──".to_owned());
-    if let Some(path) = &r.shortest_path {
-        for s in path.iter().take(14) {
-            f.push(format!("     {}", loc_of(graph, s)));
-        }
-    }
-    f.join("\n") + "\n"
-}
-
 /// `route.trace` over a workspace weave (T-RUST-03E port carried by
 /// T-RUST-07C): the same DAG as [`trace`], but resolution is the
 /// weave's own (`project▸target` dispatch) and the seams crossed are

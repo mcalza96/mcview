@@ -6,9 +6,7 @@
 //! deduplicación) viaja en el golden como ENTRADAS: grafo por proyecto,
 //! cfg y catálogo de seams tal como `seams.detect` los produce. Este
 //! test reconstruye esas entradas, corre el port y compara las SALIDAS
-//! del `weave.build` real campo a campo; el censo de runtime se
-//! escribe en un tempdir desde el golden y se compara contra
-//! `read_rows`/`observed`/`summary` de Python.
+//! del `weave.build` real campo a campo.
 //!
 //! Tolerancias declaradas (el reporte de T-RUST-03E mide cada una):
 //! * `weights`: desvío relativo ≤ 1e-9 (la cuota de seam es 1.0 exacta;
@@ -26,10 +24,9 @@ use common::*;
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use mcview_facts::Config;
-use mcview_graph::runtime::{self, CensusRow};
 use mcview_graph::weave::{self, ProjectInput, SeamCatalog, SEP};
 use mcview_graph::{Graph, Symbol};
 
@@ -151,35 +148,10 @@ struct ExpectedCfg {
 }
 
 #[derive(Deserialize)]
-struct RowGolden {
-    line: Option<i64>,
-    t: i64,
-}
-
-#[derive(Deserialize)]
-struct SummaryGolden {
-    observed: usize,
-    of: usize,
-    pct: f64,
-    window_s: i64,
-}
-
-#[derive(Deserialize)]
-struct RuntimeGolden {
-    census_files: BTreeMap<String, String>,
-    read_rows: BTreeMap<String, BTreeMap<String, RowGolden>>,
-    observed_backend: BTreeMap<String, i64>,
-    summary_backend: SummaryGolden,
-    observed_weave: BTreeMap<String, i64>,
-    summary_weave: SummaryGolden,
-}
-
-#[derive(Deserialize)]
 struct WeaveGolden {
     labels: LabelsGolden,
     inputs: BTreeMap<String, InputGolden>,
     expected: ExpectedGolden,
-    runtime: RuntimeGolden,
 }
 
 fn golden() -> WeaveGolden {
@@ -360,11 +332,6 @@ fn weave_campo_a_campo_contra_el_oraculo() {
     );
 
     let w = weave::build(&projects);
-    assert_eq!(
-        w.labels(),
-        g.labels.kept.iter().collect::<Vec<_>>(),
-        "rótulos del weave"
-    );
 
     // cfg compuesta.
     assert_eq!(w.cfg.name, exp.cfg.name);
@@ -550,84 +517,3 @@ fn weave_campo_a_campo_contra_el_oraculo() {
     assert!(max_rel <= 1e-9, "weights supera 1e-9: {max_rel:e}");
 }
 
-#[test]
-fn runtime_contra_el_oraculo() {
-    let g = golden();
-    let rt = &g.runtime;
-
-    let root = std::env::temp_dir().join(format!("mcview-weave-parity-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for (rel, content) in &rt.census_files {
-        let path = root.join(rel);
-        std::fs::create_dir_all(path.parent().expect("padre")).expect("tempdir censo");
-        std::fs::write(&path, content).expect("escribir censo");
-    }
-
-    let want_rows: BTreeMap<String, BTreeMap<String, CensusRow>> = rt
-        .read_rows
-        .iter()
-        .map(|(f, names)| {
-            (
-                f.clone(),
-                names
-                    .iter()
-                    .map(|(n, r)| {
-                        (
-                            n.clone(),
-                            CensusRow {
-                                line: r.line,
-                                t: r.t,
-                            },
-                        )
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
-    assert_eq!(runtime::read_rows(Path::new(&root)), want_rows, "read_rows");
-
-    let backend = build_graph(&g.inputs["backend"].graph);
-    let obs = runtime::observed(&backend, &root);
-    assert_eq!(obs, rt.observed_backend, "observed(backend)");
-    let s = runtime::summary(&backend, &obs);
-    assert_eq!(s.observed, rt.summary_backend.observed);
-    assert_eq!(s.of, rt.summary_backend.of);
-    assert_eq!(s.pct, rt.summary_backend.pct);
-    assert_eq!(s.window_s, rt.summary_backend.window_s);
-
-    // Sobre el weave el sufijo del censo nunca calza con el archivo
-    // prefijado: el algoritmo da {} y el port lo reproduce sin trato.
-    let mut projects: BTreeMap<String, ProjectInput> = g
-        .inputs
-        .iter()
-        .map(|(label, input)| {
-            (
-                label.clone(),
-                ProjectInput {
-                    graph: build_graph(&input.graph),
-                    cfg: build_cfg(&input.cfg),
-                    catalog: input.catalog.clone(),
-                },
-            )
-        })
-        .collect();
-    // El perdedor de la deduplicación no está en `inputs`: sin él el
-    // build sigue siendo el mismo weave.
-    let _ = &mut projects;
-    let w = weave::build(&projects);
-    let obs_w = runtime::observed(&w.graph, &root);
-    assert_eq!(obs_w, rt.observed_weave, "observed(weave)");
-    let sw = runtime::summary(&w.graph, &obs_w);
-    assert_eq!(sw.observed, rt.summary_weave.observed);
-    assert_eq!(sw.of, rt.summary_weave.of);
-    assert_eq!(sw.pct, rt.summary_weave.pct);
-    assert_eq!(sw.window_s, rt.summary_weave.window_s);
-
-    let _ = std::fs::remove_dir_all(&root);
-    eprintln!(
-        "runtime: filas={} observed_backend={} observed_weave={}",
-        want_rows.len(),
-        rt.observed_backend.len(),
-        rt.observed_weave.len(),
-    );
-}

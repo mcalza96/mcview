@@ -6,7 +6,7 @@
 //! compila igual y falla con una aserción (`Null` contra la lista
 //! esperada), no con un error de import ni una excepción.
 
-use mcview_views::{compare, Snapshot};
+use mcview_views::{compare_with_fan_in, Snapshot, DEFAULT_FAN_IN};
 use serde_json::{json, Value};
 
 fn edge(
@@ -99,7 +99,9 @@ fn new_edges_carry_base_fan_in_and_order_by_callers() {
     ));
     let after = snapshot(after_edges);
 
-    let report = serde_json::to_value(compare(&before, &after)).expect("report JSON");
+    let report =
+        serde_json::to_value(compare_with_fan_in(&before, &after, DEFAULT_FAN_IN))
+            .expect("report JSON");
     assert_eq!(
         report["new_edges"],
         json!([
@@ -109,6 +111,8 @@ fn new_edges_carry_base_fan_in_and_order_by_callers() {
     );
 
     // Lock (b): una rama sin aristas nuevas no agrega ninguna.
-    let report = serde_json::to_value(compare(&before, &before)).expect("report JSON");
+    let report =
+        serde_json::to_value(compare_with_fan_in(&before, &before, DEFAULT_FAN_IN))
+            .expect("report JSON");
     assert_eq!(report["new_edges"], json!([]));
 }

@@ -47,7 +47,10 @@ fn candado_a_constructor_tipa_el_receptor_y_no_al_homonimo() {
     let snaps = sites(&f, "snapshot");
     assert_eq!(snaps.len(), 1, "un solo sitio snapshot: {snaps:?}");
     assert_eq!(snaps[0].path, "Store::snapshot");
-    assert!(snaps[0].lexico, "la ruta del tipo declarado es despacho, no lectura de local");
+    assert!(
+        !snaps[0].lexico,
+        "el receptor tipado sigue siendo despacho, no lectura de local (04Q4)"
+    );
 }
 
 const CANDADO_B: &str = r#"
@@ -148,4 +151,48 @@ fn funcion_libre_con_retorno_declarado_tipa_el_receptor() {
     let snaps = sites(&f, "snapshot");
     assert_eq!(snaps.len(), 1, "un solo sitio snapshot: {snaps:?}");
     assert_eq!(snaps[0].path, "Store::snapshot");
+}
+
+const MUT_LOCAL: &str = r#"
+pub struct Store;
+impl Store {
+    pub fn open() -> Store { Store }
+    pub fn snapshot(&self) {}
+}
+pub fn usa() {
+    let mut ix = Store::open();
+    ix.snapshot();
+}
+"#;
+
+#[test]
+fn mut_local_tambien_se_tipa() {
+    let f = facts(MUT_LOCAL);
+    let snaps = sites(&f, "snapshot");
+    assert_eq!(snaps.len(), 1, "un solo sitio snapshot: {snaps:?}");
+    assert_eq!(snaps[0].path, "Store::snapshot");
+}
+
+const CLOSURE_SOMBRA_FN: &str = r#"
+pub struct Store;
+impl Store {
+    pub fn snapshot(&self) {}
+}
+pub fn fabrica() -> Store { Store }
+pub fn usa() {
+    let fabrica = || Store;
+    let ix = fabrica();
+    ix.snapshot();
+}
+"#;
+
+#[test]
+fn un_closure_que_sombra_la_funcion_no_tipa() {
+    let f = facts(CLOSURE_SOMBRA_FN);
+    let snaps = sites(&f, "snapshot");
+    assert_eq!(snaps.len(), 1, "un solo sitio snapshot: {snaps:?}");
+    assert_eq!(
+        snaps[0].path, "",
+        "la llamada a un closure no prueba el retorno de la fn homónima"
+    );
 }

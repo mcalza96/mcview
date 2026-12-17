@@ -1684,6 +1684,33 @@ fn despacho_calificado(path: &str, name: &str) -> bool {
     }
 }
 
+/// T-RUST-19CO: ¿la ruta `X::m` nombra un dueño concreto del grafo (un
+/// tipo del proyecto con `impl` conocido)? Es la ruta que el extractor
+/// sintetiza desde el tipo declarado de un local o parámetro
+/// (`ix.snapshot()` con `ix: &Store` → `Store::snapshot`): angosta por
+/// dueño como una escrita, sin volver léxico el sitio (04Q4).
+fn ruta_de_tipo_concreto(
+    g: &Graph,
+    path: &str,
+    alias: Option<&BTreeMap<String, String>>,
+) -> bool {
+    let mut segs = path.rsplit("::");
+    if segs.next().is_none() {
+        return false;
+    }
+    let Some(escrito) = segs.next() else {
+        return false;
+    };
+    if escrito.is_empty() {
+        return false;
+    }
+    let x = alias
+        .and_then(|a| a.get(escrito))
+        .cloned()
+        .unwrap_or_else(|| escrito.to_owned());
+    g.dueno.values().any(|d| d == &x)
+}
+
 /// T-RUST-19BF: angosta los homónimos de `m` cuando la ruta calificada
 /// `X::m` nombra un tipo o un trait escrito. Devuelve `(candidatos, débil)`,
 /// o `None` si `X` no se puede leer (sin penúltimo segmento, o `Self` sin
@@ -1870,7 +1897,14 @@ fn refer_rust(
             // regla del 16C (todos los homónimos, débil). Sin candidatos
             // (tipo externo) no hay arista; sin dueño conocido se mantiene
             // la evidencia débil de antes.
-            let angostado = if lexico {
+            //
+            // T-RUST-19CO: la excepción es la ruta que el extractor
+            // sintetiza desde el TIPO DECLARADO de un local o parámetro
+            // (`ix.snapshot()` con `ix: &Store` → `Store::snapshot`): ahí
+            // sí hay un dueño concreto y angosta igual que una ruta
+            // escrita. El sitio sigue sin ser léxico (04Q4): no paga el
+            // recorte por locales.
+            let angostado = if lexico || ruta_de_tipo_concreto(g, path, alias) {
                 angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
             } else {
                 None

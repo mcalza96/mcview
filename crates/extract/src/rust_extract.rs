@@ -1182,6 +1182,7 @@ fn initializer_type(
     own_crate: Option<&str>,
     free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
     method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
+    bound_here: &BTreeSet<String>,
 ) -> Option<String> {
     let mut unwrapped = false;
     let mut v = value;
@@ -1240,6 +1241,11 @@ fn initializer_type(
         }
         "identifier" => {
             let fname = text(func, src).to_owned();
+            // Un local con el mismo nombre sombrea a la función libre
+            // (`let fabrica = || …; fabrica()`): no se tipa, como hoy.
+            if bound_here.contains(&fname) {
+                return None;
+            }
             match agreed_return(free_returns.get(&fname)?)? {
                 ReturnKind::Direct(t) => (!generics.contains(&t)).then_some(t),
                 ReturnKind::Wrapped(t) if unwrapped => {
@@ -1297,6 +1303,9 @@ fn local_type_env(
     parents: &HashMap<usize, Node>,
 ) -> BTreeMap<String, String> {
     let generics: BTreeSet<String> = generic_bounds(fn_node, src).into_keys().collect();
+    // Nombres que la función liga en cualquier punto (parámetros, lets,
+    // patrones): un local así sombrea a la función libre homónima.
+    let bound_here: BTreeSet<String> = own_bound(fn_node, src);
     // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
     // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
     // sobrevive el nombre con UN evento y de tipo conocido.
@@ -1361,7 +1370,7 @@ fn local_type_env(
                 } else if let Some(v) = n.child_by_field_name("value") {
                     initializer_type(
                         v, src, fn_node, parents, &generics, same_file, use_map, own_crate,
-                        free_returns, method_returns,
+                        free_returns, method_returns, &bound_here,
                     )
                 } else {
                     None
@@ -3306,15 +3315,15 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // tipo conocido se registra como la ruta `T::m`,
                         // que el grafo despacha por dueño (19BF) y módulo
                         // (19CI). El tipo viene de una anotación, de un
-                        // parámetro o de un constructor del archivo, así
-                        // que la ruta se trata como escrita (`lexico`).
-                        let mut tipo_del_receptor = false;
+                        // parámetro o de un constructor del archivo. El
+                        // sitio sigue siendo una llamada por receptor
+                        // (`lexico=false`, 04Q4): un local homónimo del
+                        // método no lo sombrea.
                         if segs.is_none() {
                             if let Some(fnode) = enclosing_fn(n, &parents) {
                                 if let Some(env) = fn_types.get(&fnode.id()) {
                                     if let Some(t) = receiver_local_type(n, src, env) {
                                         segs = Some(vec![t, name.clone()]);
-                                        tipo_del_receptor = true;
                                     }
                                 }
                             }
@@ -3345,11 +3354,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // r.registrar()`) no sombrea el método. Las demás
                         // formas (identificador pelado, ruta escrita)
                         // siguen léxicas.
-                        let lexico = tipo_del_receptor
-                            || !matches!(
-                                func.map(|f| f.kind()),
-                                Some("field_expression")
-                            );
+                        let lexico = !matches!(
+                            func.map(|f| f.kind()),
+                            Some("field_expression")
+                        );
                         ref_sites.push(RefSite {
                             line: line_of(n),
                             name,

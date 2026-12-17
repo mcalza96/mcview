@@ -45,8 +45,23 @@ pub fn json(dir: &Path, args: &[&str]) -> Value {
         .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&out.stdout)))
 }
 
+/// Base de los temporales de test, fuera de cualquier proyecto: bajo el
+/// arnés de relay `TMPDIR` cae dentro del worktree y un caso que espera
+/// «sin config» o «sin git» encontraría el proyecto que lo contiene.
+pub fn temp_base() -> PathBuf {
+    let base = std::env::temp_dir();
+    let dentro_de_proyecto = base
+        .ancestors()
+        .any(|p| p.join("mcview.toml").is_file() || p.join(".git").exists());
+    if cfg!(unix) && dentro_de_proyecto {
+        PathBuf::from("/tmp")
+    } else {
+        base
+    }
+}
+
 pub fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-{name}-{}", std::process::id()));
+    let dir = temp_base().join(format!("mcview-cli-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

@@ -315,15 +315,10 @@ fn process_with_to_routes_inside_the_project() {
 
 #[test]
 fn missing_config_payload_carries_next_step() {
-    // `std::env::temp_dir()` puede caer DENTRO de un proyecto (el arnés de
-    // relay pone TMPDIR=<worktree>/target/relay-tmp): el walk-up del server
-    // encontraría el mcview.toml del repo y este caso dejaría de ser «sin
-    // config». En Unix, /tmp es el temporal clásico fuera del proyecto.
-    let mut base = std::env::temp_dir();
-    if cfg!(unix) && base.ancestors().any(|p| p.join("mcview.toml").is_file()) {
-        base = PathBuf::from("/tmp");
-    }
-    let dir = base.join(format!("mcview-mcp-nocfg-{}", std::process::id()));
+    // `temp_base` esquiva el TMPDIR dentro del worktree que pone el arnés
+    // de relay: el walk-up del server encontraría el mcview.toml del repo
+    // y este caso dejaría de ser «sin config».
+    let dir = temp_base().join(format!("mcview-mcp-nocfg-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let mut srv = Server::start(&dir);

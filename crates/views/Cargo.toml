@@ -23,3 +23,6 @@ toml = "1.1"
 # Golden tests parse the exported graph and the heatmap oracle as JSON.
 [dev-dependencies]
 serde_json = "1.0"
+mcview-facts = { path = "../facts" }
+mcview-graph = { path = "../graph" }
+toml = "1.1"

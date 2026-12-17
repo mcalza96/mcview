@@ -80,6 +80,20 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             );
         }
     }
+    if !r.public_functions.is_empty() {
+        const TOPE: usize = 15;
+        let shown = r.public_functions.len().min(TOPE);
+        println!(
+            "\n  ── PUBLIC FUNCTIONS ── firm callers from outside, by function ({shown} of {}) ──",
+            r.public_functions.len()
+        );
+        for f in r.public_functions.iter().take(TOPE) {
+            println!("    {:4}  {:32} {}", f.callers, f.symbol, f.loc);
+            for w in &f.first {
+                println!("            ← {w}");
+            }
+        }
+    }
     if !r.duplicates.is_empty() {
         println!("\n  ── ALREADY EXISTS ─────────────────────────────────────────");
         for d in &r.duplicates {

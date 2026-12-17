@@ -1,7 +1,7 @@
 use super::Ctx;
 use super::cmd_common::{py_count_repr};
 
-pub(crate) fn run(ctx: &mut Ctx) {
+pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let args = &ctx.args;
     let index = &mut ctx.index;
     let vgraph = index.views_graph();
@@ -12,11 +12,11 @@ pub(crate) fn run(ctx: &mut Ctx) {
             mcview_views::locks::propose(vgraph, &pcfg, &rank, from, to, 10);
         if args.json {
             println!("{}", serde_json::to_string_pretty(&outcome).unwrap());
-            return;
+            return 0;
         }
         if let Some(e) = outcome.get("error").and_then(serde_json::Value::as_str) {
             println!("\n  {e}\n");
-            return;
+            return 0;
         }
         let get_str = |k: &str| {
             outcome
@@ -55,12 +55,21 @@ pub(crate) fn run(ctx: &mut Ctx) {
             }
             println!("\n  To lock it, paste into the .toml:\n\n{}", get_str("toml"));
         }
-        return;
+        return 0;
     }
     let report = mcview_views::locks::verify(vgraph, &pcfg);
+    // T-RUST-19CA: `--locks` es gate: un contrato BROKEN sale 1. La
+    // salida no cambia; solo el código de salida.
+    let broken = report
+        .get("count")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|m| m.get(mcview_graph::contracts::BROKEN))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    let code = if broken > 0 { 1 } else { 0 };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
-        return;
+        return code;
     }
     let project = report
         .get("project")
@@ -100,5 +109,5 @@ pub(crate) fn run(ctx: &mut Ctx) {
         })
         .unwrap_or_default();
     println!("\n  {}\n", py_count_repr(&count));
-    return;
+    code
 }

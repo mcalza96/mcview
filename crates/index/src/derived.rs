@@ -828,12 +828,14 @@ fn build_exists_index(
     root: &Path,
     cfg: &FactsConfig,
     excluded: &[regex::Regex],
+    lang: &str,
 ) -> Vec<(String, Vec<mcview_views::exists::IndexEntry>)> {
     fn walk(
         dir: &Path,
         root: &Path,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
+        lang: &str,
         out: &mut Vec<(String, Vec<mcview_views::exists::IndexEntry>)>,
     ) {
         let entries = match std::fs::read_dir(dir) {
@@ -854,7 +856,9 @@ fn build_exists_index(
             }
         }
         for path in files {
-            if !path.to_string_lossy().ends_with(".py") {
+            // T-RUST-19CJ: only files of the candidate's language; shapes of
+            // two languages are not comparable.
+            if mcview_extract::language_for_path(&path).map(|l| l.id) != Some(lang) {
                 continue;
             }
             let rel = match path.strip_prefix(root) {
@@ -865,7 +869,7 @@ fn build_exists_index(
                 continue;
             }
             let entries_for_file = match std::fs::read_to_string(&path) {
-                Ok(src) => mcview_extract::extract_for_language("python", &src)
+                Ok(src) => extract_candidate(lang, &rel, &src)
                     .map(|f| index_entries(&f, &rel))
                     .unwrap_or_default(),
                 Err(_) => continue,
@@ -873,12 +877,26 @@ fn build_exists_index(
             out.push((rel, entries_for_file));
         }
         for d in dirs {
-            walk(&d, root, cfg, excluded, out);
+            walk(&d, root, cfg, excluded, lang, out);
         }
     }
     let mut out = Vec::new();
-    walk(root, root, cfg, excluded, &mut out);
+    walk(root, root, cfg, excluded, lang, &mut out);
     out
+}
+
+/// Facts of one file for `--exists` (T-RUST-19CJ). Python keeps the
+/// path-agnostic call it always had; the other rows go through the
+/// path-aware entry (Rust module paths, Go platform suffix, TS routes) when
+/// `rel` carries the language's extension, else by language id (stdin).
+fn extract_candidate(lang: &str, rel: &str, src: &str) -> Option<FileFacts> {
+    if lang == "python" {
+        return mcview_extract::extract_for_language("python", src);
+    }
+    match mcview_extract::entry_for_path(rel) {
+        Some(e) if e.id == lang => mcview_extract::extract_for_path(rel, src),
+        _ => mcview_extract::extract_for_language(lang, src),
+    }
 }
 
 /// Catálogo de seams de un proyecto desde su config de hechos
@@ -958,7 +976,9 @@ pub(crate) fn snapshot_from(
     views: &ViewsGraph,
     rank: &BTreeMap<String, f64>,
 ) -> mcview_views::diff::Snapshot {
-    use mcview_views::diff::{EsqueletoEntry, GramEntry, Snapshot, SnapshotSymbol, SymKey};
+    use mcview_views::diff::{
+        EsqueletoEntry, GramEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
+    };
     let mut symbols: Vec<SnapshotSymbol> = Vec::new();
     let mut pos: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut id_key: BTreeMap<String, SymKey> = BTreeMap::new();
@@ -1044,6 +1064,41 @@ pub(crate) fn snapshot_from(
             }
         }
     }
+    // Firm edges between resolved symbols, deduplicated by symbol pair and
+    // carrying the smallest line of each end (a line shift is not a new edge).
+    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut edge_map: BTreeMap<(String, String, String, String), (u32, u32)> = BTreeMap::new();
+    for (origin, targets) in &views.strong_edges {
+        let Some(so) = by_id.get(origin.as_str()) else {
+            continue;
+        };
+        for target in targets {
+            let Some(st) = by_id.get(target.as_str()) else {
+                continue;
+            };
+            let key = (
+                so.file.clone(),
+                so.name.clone(),
+                st.file.clone(),
+                st.name.clone(),
+            );
+            let entry = edge_map.entry(key).or_insert((so.line, st.line));
+            entry.0 = entry.0.min(so.line);
+            entry.1 = entry.1.min(st.line);
+        }
+    }
+    let edges: Vec<SnapshotEdge> = edge_map
+        .into_iter()
+        .map(|((of, on, tf, tn), (ol, tl))| SnapshotEdge {
+            origin_file: of,
+            origin_name: on,
+            origin_line: ol,
+            target_file: tf,
+            target_name: tn,
+            target_line: tl,
+        })
+        .collect();
     Snapshot {
         symbols,
         dead: keys_of("DEAD_CANDIDATE"),
@@ -1053,6 +1108,7 @@ pub(crate) fn snapshot_from(
         esqueletos,
         grams,
         jaccard_threshold: cfg.jaccard_threshold,
+        edges,
     }
 }
 
@@ -1064,9 +1120,10 @@ pub(crate) fn exists_query(
     excluded: &[regex::Regex],
     src: &str,
     rel: &str,
+    lang: &str,
 ) -> mcview_views::exists::ExistsResult {
-    let index = build_exists_index(root, cfg, excluded);
-    let new_entries = mcview_extract::extract_for_language("python", src)
+    let index = build_exists_index(root, cfg, excluded, lang);
+    let new_entries = extract_candidate(lang, rel, src)
         .map(|f| index_entries(&f, rel))
         .unwrap_or_default();
     mcview_views::exists::query(

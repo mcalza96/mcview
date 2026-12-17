@@ -257,6 +257,7 @@ dependencies = [
 name = "mcview-views"
 version = "0.2.0"
 dependencies = [
+ "mcview-facts",
  "mcview-golden",
  "mcview-graph",
  "rayon",

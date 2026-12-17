@@ -103,7 +103,10 @@ const HELP: &str =
 Events: SessionStart (short guide; a compaction or /clear resets what was shown,
 and after a compaction it also names the files already oriented), PreToolUse
 on an edit (orientation of the file, once per session; for a new
-Python file, what already exists with that shape), PreCompact/PostCompact
+Python file, what already exists with that shape). PreToolUse on a shell
+command: the first file the command will write that this session has not
+seen yet, if the command names one (`sed -i`, `>`, heredocs, python).
+PreCompact/PostCompact
 (reset: PreCompact cannot add context to the model, so the reminder rides on
 the next SessionStart; Claude Code also resets on SessionStart after a
 compaction, so its setup does not install PreCompact). PostToolUse on a shell
@@ -238,7 +241,10 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
         }
         "PreToolUse" | "preToolUse" => {
             state.since();
-            let text = before_edit(&input, &cwd, &root, index.as_ref()?, &state)?;
+            let index = index.as_ref()?;
+            let text = before_edit(&input, &cwd, &root, index, &state).or_else(|| {
+                before_shell(&input, &cwd, &cfg_path, &root, index, &state)
+            })?;
             Some(context_reply("PreToolUse", &text))
         }
         "PostToolUse" | "postToolUse" => {
@@ -366,7 +372,7 @@ fn session_guide() -> String {
         "mcview is set up in this repository (structure computed from today's AST).\n\
          - Before your first edit of each file, a hook adds who uses it, what it depends on and \
          same-name copies elsewhere: read it before changing the file.\n\
-         - Before writing new code: `mcview --exists FILE` (Python) shows what already exists \
+         - Before writing new code: `mcview --exists FILE` shows what already exists \
          with that shape; `mcview --orient PATH|SYMBOL` orients you on any module; \
          `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
          {CAVEAT}"
@@ -456,6 +462,361 @@ fn before_edit(
         budget,
     )?;
     render_exists(&rel, &view)
+}
+
+/// Before a shell command: parse the paths it will write and orient the
+/// first existing file this session has not seen yet. Uses the same once-
+/// per-file keys and worktree roots as [`after_shell`].
+fn before_shell(
+    input: &Value,
+    cwd: &Path,
+    cfg_path: &Path,
+    root: &Path,
+    _index: &Index,
+    state: &State,
+) -> Option<String> {
+    let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
+    if !SHELL_TOOLS.contains(&tool.as_str()) {
+        return None;
+    }
+    let command = input["tool_input"]["command"].as_str().filter(|c| !c.is_empty())?;
+    let repos = shell_repos(command, cwd, cfg_path, root);
+    let budget = budget();
+    for (eff_cwd, target) in shell_write_targets(command, cwd) {
+        let abs = absolute_under(&eff_cwd, &target);
+        let Some((cfg, repo)) = repos
+            .iter()
+            .find(|(_, r)| relative_to(r, &abs).is_some())
+        else {
+            continue;
+        };
+        let Some(rel) = relative_to(repo, &abs) else {
+            continue;
+        };
+        if !abs.is_file() {
+            continue;
+        }
+        let key = seen_key(repo, &rel);
+        if state.seen(&key) {
+            continue;
+        }
+        let index = Index::locate(cfg, repo)?;
+        state.mark(&key);
+        return orient_file(&index, &rel, &abs, None, budget, state);
+    }
+    None
+}
+
+/// Repositories a shell command may write into: the hook's `cwd` plus every
+/// tree a path on the command line points into (`cd` targets, absolute paths).
+fn shell_repos(
+    command: &str,
+    cwd: &Path,
+    cfg_path: &Path,
+    root: &Path,
+) -> Vec<(PathBuf, PathBuf)> {
+    let mut repos: Vec<(PathBuf, PathBuf)> = vec![(cfg_path.to_path_buf(), root.to_path_buf())];
+    for dir in command_dirs(command, cwd) {
+        let Some(cfg) = mcview_facts::discover(None, Some(&dir)) else {
+            continue;
+        };
+        let Ok(c) = mcview_facts::Config::load(&cfg) else {
+            continue;
+        };
+        if repos.iter().all(|(_, r)| *r != c.root) && repos.len() < 4 {
+            repos.push((cfg, c.root));
+        }
+    }
+    repos
+}
+
+/// `(effective cwd, relative path)` of each file a shell command may write,
+/// in the order they appear. Read-only commands return an empty list.
+pub(crate) fn shell_write_targets(command: &str, cwd: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut here = cwd.to_path_buf();
+    for segment in shell_segments(command) {
+        let seg = segment.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        if let Some(next) = cd_target(seg, &here) {
+            here = next;
+            continue;
+        }
+        for path in writes_in_segment(seg) {
+            out.push((here.clone(), path));
+        }
+    }
+    out
+}
+
+/// Split a command on `&&` and `;` outside quotes.
+fn shell_segments(command: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let bytes = command.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if let Some(q) = quote {
+            current.push(c);
+            if c == q && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            current.push(c);
+            i += 1;
+            continue;
+        }
+        if bytes.get(i) == Some(&b'&') && bytes.get(i + 1) == Some(&b'&') {
+            segments.push(current.clone());
+            current.clear();
+            i += 2;
+            continue;
+        }
+        if c == ';' {
+            segments.push(current.clone());
+            current.clear();
+            i += 1;
+            continue;
+        }
+        current.push(c);
+        i += 1;
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+/// Target of a lone `cd …` segment, or `None` when it is not a `cd`.
+fn cd_target(segment: &str, cwd: &Path) -> Option<PathBuf> {
+    let tokens = shell_words(segment);
+    if tokens.first().map(String::as_str) != Some("cd") {
+        return None;
+    }
+    let target = tokens.get(1)?;
+    Some(absolute_under(cwd, target))
+}
+
+/// File paths a single shell segment may create or overwrite.
+fn writes_in_segment(segment: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    out.extend(python_write_paths(segment));
+    out.extend(redirect_write_paths(segment));
+    out.extend(tee_write_paths(segment));
+    out.extend(sed_write_paths(segment));
+    out
+}
+
+fn shell_words(segment: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    for c in segment.chars() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            continue;
+        }
+        if c.is_whitespace() {
+            if !current.is_empty() {
+                out.push(current.clone());
+                current.clear();
+            }
+        } else {
+            current.push(c);
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn python_write_paths(segment: &str) -> Vec<String> {
+    if !segment.contains("python") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(rel) = segment[at..].find("open(") {
+        let pos = at + rel + 5;
+        if let Some(path) = parse_open_write_arg(&segment[pos..]) {
+            out.push(path);
+        }
+        at = pos.saturating_add(1);
+        if at >= segment.len() {
+            break;
+        }
+    }
+    for (open, close) in [("Path('", "')"), ("Path(\"", "\")")] {
+        let mut s = segment;
+        while let Some(i) = s.find(open) {
+            let tail = &s[i + open.len()..];
+            if let Some(end) = tail.find(close) {
+                let path = &tail[..end];
+                let after = &tail[end + close.len()..];
+                if after.contains(".write_text") {
+                    out.push(path.to_owned());
+                }
+                s = tail;
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Path from `open('PATH','w')` / `open("PATH","w")` when `rest` starts at the
+/// character after `open(`.
+fn parse_open_write_arg(rest: &str) -> Option<String> {
+    let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let inner = &rest[1..];
+    let end = inner.find(quote)?;
+    let path = inner[..end].to_owned();
+    let after = inner[end + 1..].trim_start();
+    let after = after.strip_prefix(',')?.trim_start();
+    let mode_quote = after.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let mode = &after[1..];
+    let mode_end = mode.find(mode_quote)?;
+    (&mode[..mode_end] == "w").then_some(path)
+}
+
+fn redirect_write_paths(segment: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = segment.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'>' {
+            let append = bytes.get(i + 1) == Some(&b'>');
+            let fd = i > 0 && bytes[i - 1].is_ascii_digit();
+            if fd {
+                i += 1;
+                continue;
+            }
+            i += if append { 2 } else { 1 };
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if let Some((path, len)) = read_path_token(&segment[i..]) {
+                if path != "/dev/null" && !path.starts_with('&') {
+                    out.push(path);
+                }
+                i += len;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn read_path_token(rest: &str) -> Option<(String, usize)> {
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some(q) = rest.chars().next().filter(|c| *c == '\'' || *c == '"') {
+        let inner = &rest[1..];
+        let end = inner.find(q)?;
+        return Some((inner[..end].to_owned(), end + 2));
+    }
+    let mut len = 0;
+    for c in rest.chars() {
+        if c.is_whitespace() || c == '<' || c == '|' || c == ';' || c == '&' {
+            break;
+        }
+        len += c.len_utf8();
+    }
+    (len > 0).then(|| (rest[..len].to_owned(), len))
+}
+
+fn tee_write_paths(segment: &str) -> Vec<String> {
+    let words = shell_words(segment);
+    if !words.iter().any(|w| w == "tee") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut past_tee = false;
+    for w in words {
+        if w == "tee" {
+            past_tee = true;
+            continue;
+        }
+        if !past_tee {
+            continue;
+        }
+        if w.starts_with('-') {
+            continue;
+        }
+        out.push(w);
+    }
+    out
+}
+
+fn sed_write_paths(segment: &str) -> Vec<String> {
+    let words = shell_words(segment);
+    let Some(pos) = words.iter().position(|w| w == "sed") else {
+        return Vec::new();
+    };
+    let mut i = pos + 1;
+    let mut saw_i = false;
+    let mut past_script = false;
+    let mut out = Vec::new();
+    while i < words.len() {
+        if words[i] == "-i" {
+            saw_i = true;
+            i += 1;
+            if i < words.len() && !looks_like_sed_script(&words[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if !saw_i {
+            i += 1;
+            continue;
+        }
+        if !past_script && looks_like_sed_script(&words[i]) {
+            past_script = true;
+            i += 1;
+            continue;
+        }
+        if past_script && looks_like_file_arg(&words[i]) {
+            out.push(words[i].clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+fn looks_like_sed_script(word: &str) -> bool {
+    word.starts_with('s')
+        && word.len() > 1
+        && word.as_bytes().get(1).is_some_and(|b| {
+            let c = *b as char;
+            c == '/' || c == '|' || c == '#' || c == '%' || c == ','
+        })
+}
+
+fn looks_like_file_arg(word: &str) -> bool {
+    !word.starts_with('-') && !looks_like_sed_script(word)
 }
 
 /// The orientation of one existing file, with `lead` as its first line.
@@ -1238,7 +1599,10 @@ fn setup(target: Option<&str>) -> i32 {
         Some("claude") => {
             let cfg = json!({"hooks": {
                 "SessionStart": [{"hooks": entry(10)}],
-                "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": entry(10)}],
+                "PreToolUse": [
+                    {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": entry(10)},
+                    {"matcher": "Bash", "hooks": entry(10)},
+                ],
                 "PostToolUse": [{"matcher": "Bash", "hooks": entry(10)}],
             }});
             println!(
@@ -1252,7 +1616,10 @@ fn setup(target: Option<&str>) -> i32 {
         Some("grok") => {
             let cfg = json!({"hooks": {
                 "PostCompact": [{"hooks": entry(10)}],
-                "PreToolUse": [{"matcher": "Edit|Write", "hooks": entry(10)}],
+                "PreToolUse": [
+                    {"matcher": "Edit|Write", "hooks": entry(10)},
+                    {"matcher": "Bash", "hooks": entry(10)},
+                ],
                 "PostToolUse": [{"matcher": "Bash", "hooks": entry(10)}],
             }});
             println!(
@@ -1373,6 +1740,54 @@ mod tests {
         assert!(render_exists("a.py", &v)
             .unwrap()
             .contains("already exists in b.py"));
+    }
+
+    #[test]
+    fn shell_runtime_sample_false_positive_rate() {
+        let cwd = Path::new("/repo");
+        let sample = include_str!("../tests/shell_runtime_sample.txt");
+        let mut false_pos = 0usize;
+        let mut n = 0usize;
+        for line in sample.lines() {
+            let cmd = line.trim();
+            if cmd.is_empty() {
+                continue;
+            }
+            n += 1;
+            let parser_sees_write = !shell_write_targets(cmd, cwd).is_empty();
+            let likely_write = cmd.contains("sed -i")
+                || (cmd.contains("open(") && (cmd.contains("'w'") || cmd.contains("\"w\"")))
+                || cmd.contains(".write_text")
+                || cmd.contains("cat >")
+                || cmd.contains(" tee ")
+                || cmd.starts_with("tee ");
+            if parser_sees_write && !likely_write {
+                false_pos += 1;
+                eprintln!("false positive: {cmd}");
+            }
+        }
+        assert_eq!(n, 50, "sample size");
+        eprintln!(
+            "false positives: {false_pos}/{n} = {:.1}%",
+            100.0 * false_pos as f64 / n as f64
+        );
+        assert!(false_pos <= 2, "{false_pos} false positives");
+    }
+
+    #[test]
+    fn shell_write_targets_recognize_sed_redirect_python_and_ignore_reads() {
+        let cwd = Path::new("/repo");
+        let t = shell_write_targets("sed -i '' s/a/b/ src/x.rs", cwd);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].1, "src/x.rs");
+        let py = "python3 - <<'EOF'\nopen('src/y.py','w').write('')\nEOF";
+        assert_eq!(shell_write_targets(py, cwd)[0].1, "src/y.py");
+        assert!(shell_write_targets("cat src/x.rs", cwd).is_empty());
+        assert!(shell_write_targets("grep -n foo src/x.rs", cwd).is_empty());
+        assert!(shell_write_targets("ls", cwd).is_empty());
+        let wt = shell_write_targets("cd /wt && sed -i s/a/b/ a.rs", Path::new("/main"));
+        assert_eq!(wt[0].0, Path::new("/wt"));
+        assert_eq!(wt[0].1, "a.rs");
     }
 
     #[test]

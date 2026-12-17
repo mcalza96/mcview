@@ -57,6 +57,11 @@
           "default": false,
           "description": "With `all`, also follow edges that rest only on a name several symbols share (`new`, `as_str`). Off by default: that reach is not reach you can stand on."
         },
+        "full": {
+          "type": "boolean",
+          "default": false,
+          "description": "With `all`, add `reachable_ids`: the sorted id of EVERY reached symbol (under the same edge rule as `reachable`), not only those above the floor. For comparing or intersecting the reach of several entries."
+        },
         "runtime": {
           "type": "boolean",
           "default": false,
@@ -111,7 +116,11 @@
         },
         "path": {
           "type": "string",
-          "description": "Where it would live (for context)."
+          "description": "Where it would live. Its extension picks the language the content is read in and compared against (.rs, .ts, .go, .py, ...)."
+        },
+        "lang": {
+          "type": "string",
+          "description": "Language id (rust, typescript, go, python, astro) when path is omitted or has no extension. Without either, the content is read as Python."
         },
         "project": {
           "type": "string",
@@ -282,6 +291,11 @@
         "ref": {
           "type": "string",
           "description": "Git ref to compare against (e.g. HEAD, HEAD~1, a branch)."
+        },
+        "fan_in": {
+          "type": "integer",
+          "default": 5,
+          "description": "`new_edges` lists the firm edges the change adds into a symbol that already had at least this many firm callers in the base."
         },
         "project": {
           "type": "string",

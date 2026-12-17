@@ -234,7 +234,13 @@ fn sequence_views_match_oracle_exactly() {
 
         match &reach {
             ReachOutcome::Reached(r) => {
-                assert_eq!(*r, t.reach, "{key}: reach exact")
+                // T-RUST-19CH: `reachable_ids` is not in the oracle (it is
+                // never serialized); it must list exactly `reachable` ids,
+                // and everything else matches the oracle exactly.
+                assert_eq!(r.reachable_ids.len(), r.reachable, "{key}: reachable_ids");
+                let mut sin_ids = r.clone();
+                sin_ids.reachable_ids.clear();
+                assert_eq!(sin_ids, t.reach, "{key}: reach exact")
             }
             ReachOutcome::Error(e) => panic!("{key}: unexpected reach error {e}"),
         }

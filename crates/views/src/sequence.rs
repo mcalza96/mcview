@@ -230,6 +230,49 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
     let obj = target.trim().trim_end_matches('/');
     let plegado = obj.to_lowercase();
 
+    // 0 — declared surface: the symbols its targets name, as `--orient`
+    // resolves it (T-RUST-19BX). Declared but unresolvable falls through.
+    for (name, targets) in &cfg.surfaces {
+        if name.to_lowercase() != plegado {
+            continue;
+        }
+        let mut ids: BTreeSet<String> = BTreeSet::new();
+        for t in targets {
+            if t.trim().trim_end_matches('/') == obj {
+                continue;
+            }
+            let Ok(r) = orient_resolve(graph, cfg, t) else {
+                continue;
+            };
+            match r.symbol_ids {
+                Some(v) => ids.extend(v),
+                None => {
+                    let wanted: BTreeSet<&str> = r.files.iter().map(String::as_str).collect();
+                    ids.extend(
+                        graph
+                            .symbols
+                            .iter()
+                            .filter(|s| wanted.contains(s.file.as_str()))
+                            .map(|s| s.id.clone()),
+                    );
+                }
+            }
+        }
+        if !ids.is_empty() {
+            let mut files: Vec<String> = ids
+                .iter()
+                .filter_map(|id| graph.symbol(id))
+                .map(|s| s.file.clone())
+                .collect();
+            files.sort();
+            files.dedup();
+            return Ok(Resolved {
+                files,
+                symbol_ids: Some(ids.into_iter().collect()),
+            });
+        }
+    }
+
     // 0.5 — `file.py:symbol`
     let (arch_obj, simbolo_obj) = split_surface_target(obj);
     if !arch_obj.is_empty() {
@@ -1125,6 +1168,19 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         if names.len() > 8 {
             f.push(format!("      and {} more", names.len() - 8));
         }
+        f.push(String::new());
+    } else if r.of_candidates > 1 && !cfg.surfaces.is_empty() {
+        // A module, file or directory in a project that declares its doors:
+        // say what was chosen and how to name another start.
+        let names: Vec<&str> = cfg.surfaces.keys().map(String::as_str).collect();
+        f.push(format!(
+            "  ⚠ «{}» holds {} symbols; this walk began at the heaviest. To start at another,",
+            r.entry, r.of_candidates
+        ));
+        f.push(format!(
+            "    give it as file:symbol, or name a declared surface: {}",
+            names.join(", ")
+        ));
         f.push(String::new());
     } else if r.of_candidates > 1 {
         // A module, file or directory: its heaviest symbol was chosen by

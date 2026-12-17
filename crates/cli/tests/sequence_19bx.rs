@@ -155,3 +155,45 @@ fn all_reaches_through_firm_edges_unless_weak_is_asked() {
     let mw = mcp(&d.0, json!({"target": "start", "all": true, "weak": true}));
     assert_eq!(mw["reachable"], weak["reachable"], "{mw}");
 }
+
+/// Declares `[surfaces]` (after `--init`) and reindexes.
+fn with_surfaces(d: &Path) {
+    let toml = d.join("mcview.toml");
+    let mut t = std::fs::read_to_string(&toml).unwrap();
+    t.push_str("\n[surfaces]\npaso = [\"svc.py:light\"]\notro = [\"svc.py:heavy\"]\n");
+    std::fs::write(&toml, t).unwrap();
+    let st = Command::new(bin())
+        .arg("--reindex")
+        .current_dir(d)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success());
+}
+
+#[test]
+fn a_declared_surface_is_a_start_for_the_walk() {
+    let d = project("surface");
+    with_surfaces(&d.0);
+    let v = cli_json(&d.0, &["--sequence", "paso"]);
+    assert_eq!(v["of_candidates"], 1, "{v}");
+    assert!(v["starts_at"].as_str().unwrap().starts_with("svc.py:3"), "{v}");
+    let m = mcp(&d.0, json!({"target": "paso"}));
+    assert!(m["starts_at"].as_str().unwrap().starts_with("svc.py:3"), "{m}");
+    assert!(m.get("ask_the_user").is_none(), "{m}");
+}
+
+#[test]
+fn with_surfaces_declared_the_walk_does_not_say_they_are_missing() {
+    let d = project("declared");
+    with_surfaces(&d.0);
+    let out = Command::new(bin())
+        .args(["--sequence", "svc.py"])
+        .current_dir(&d.0)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("no [surfaces] declared"), "{text}");
+    assert!(text.contains("paso"), "{text}");
+}

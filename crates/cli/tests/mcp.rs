@@ -305,3 +305,36 @@ fn missing_config_payload_carries_next_step() {
         "sin _seconds, como el _Missing de Python"
     );
 }
+
+fn fixture_locks(name: &str, locks: &str) -> PathBuf {
+    let dir = fixture(name);
+    let toml = dir.join("mcview.toml");
+    let mut text = fs::read_to_string(&toml).unwrap();
+    text.push_str(locks);
+    fs::write(&toml, text).unwrap();
+    dir
+}
+
+#[test]
+fn locks_tool_reports_broken_count() {
+    // T-RUST-19CA: el resultado MCP lleva `"broken": N` además del `count`.
+    let dir = fixture_locks(
+        "locksbroken",
+        "\n[[locks]]\nname = \"main cannot reach helper\"\nsrc = \"app/main.py:main\"\n\
+         dst = \"app/main.py:helper\"\ncannot_reach = true\n",
+    );
+    let mut srv = Server::start(&dir);
+    let p = srv.call(1, "mcview_locks", serde_json::json!({}));
+    assert_eq!(p["broken"], 1, "{p}");
+    assert_eq!(p["count"]["BROKEN"], 1, "{p}");
+
+    let dir = fixture_locks(
+        "lockspass",
+        "\n[[locks]]\nname = \"helper cannot reach main\"\nsrc = \"app/main.py:helper\"\n\
+         dst = \"app/main.py:main\"\ncannot_reach = true\n",
+    );
+    let mut srv = Server::start(&dir);
+    let p = srv.call(1, "mcview_locks", serde_json::json!({}));
+    assert_eq!(p["broken"], 0, "{p}");
+    assert_eq!(p["count"]["PASS"], 1, "{p}");
+}

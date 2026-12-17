@@ -828,12 +828,14 @@ fn build_exists_index(
     root: &Path,
     cfg: &FactsConfig,
     excluded: &[regex::Regex],
+    lang: &str,
 ) -> Vec<(String, Vec<mcview_views::exists::IndexEntry>)> {
     fn walk(
         dir: &Path,
         root: &Path,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
+        lang: &str,
         out: &mut Vec<(String, Vec<mcview_views::exists::IndexEntry>)>,
     ) {
         let entries = match std::fs::read_dir(dir) {
@@ -854,7 +856,9 @@ fn build_exists_index(
             }
         }
         for path in files {
-            if !path.to_string_lossy().ends_with(".py") {
+            // T-RUST-19CJ: only files of the candidate's language; shapes of
+            // two languages are not comparable.
+            if mcview_extract::language_for_path(&path).map(|l| l.id) != Some(lang) {
                 continue;
             }
             let rel = match path.strip_prefix(root) {
@@ -865,7 +869,7 @@ fn build_exists_index(
                 continue;
             }
             let entries_for_file = match std::fs::read_to_string(&path) {
-                Ok(src) => mcview_extract::extract_for_language("python", &src)
+                Ok(src) => extract_candidate(lang, &rel, &src)
                     .map(|f| index_entries(&f, &rel))
                     .unwrap_or_default(),
                 Err(_) => continue,
@@ -873,12 +877,26 @@ fn build_exists_index(
             out.push((rel, entries_for_file));
         }
         for d in dirs {
-            walk(&d, root, cfg, excluded, out);
+            walk(&d, root, cfg, excluded, lang, out);
         }
     }
     let mut out = Vec::new();
-    walk(root, root, cfg, excluded, &mut out);
+    walk(root, root, cfg, excluded, lang, &mut out);
     out
+}
+
+/// Facts of one file for `--exists` (T-RUST-19CJ). Python keeps the
+/// path-agnostic call it always had; the other rows go through the
+/// path-aware entry (Rust module paths, Go platform suffix, TS routes) when
+/// `rel` carries the language's extension, else by language id (stdin).
+fn extract_candidate(lang: &str, rel: &str, src: &str) -> Option<FileFacts> {
+    if lang == "python" {
+        return mcview_extract::extract_for_language("python", src);
+    }
+    match mcview_extract::entry_for_path(rel) {
+        Some(e) if e.id == lang => mcview_extract::extract_for_path(rel, src),
+        _ => mcview_extract::extract_for_language(lang, src),
+    }
 }
 
 /// Catálogo de seams de un proyecto desde su config de hechos
@@ -1064,9 +1082,10 @@ pub(crate) fn exists_query(
     excluded: &[regex::Regex],
     src: &str,
     rel: &str,
+    lang: &str,
 ) -> mcview_views::exists::ExistsResult {
-    let index = build_exists_index(root, cfg, excluded);
-    let new_entries = mcview_extract::extract_for_language("python", src)
+    let index = build_exists_index(root, cfg, excluded, lang);
+    let new_entries = extract_candidate(lang, rel, src)
         .map(|f| index_entries(&f, rel))
         .unwrap_or_default();
     mcview_views::exists::query(

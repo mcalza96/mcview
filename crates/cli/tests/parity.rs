@@ -735,3 +735,52 @@ fn summary_counts_identical_typescript_twins() {
         );
     }
 }
+
+/// T-RUST-19CA: `--locks` es gate de flujo: sale 1 si algún contrato queda
+/// BROKEN, 0 si ninguno (texto y `--json`). La salida no cambia.
+#[test]
+fn locks_exit_code_is_one_only_when_a_contract_is_broken() {
+    let dir = fixture("locksgate");
+    write_toml(&dir);
+    let toml = dir.join("mcview.toml");
+    let mut base = fs::read_to_string(&toml).unwrap();
+    base.push_str(
+        "\n[[locks]]\nname = \"main cannot reach helper\"\nsrc = \"app/main.py:main\"\n\
+         dst = \"app/main.py:helper\"\ncannot_reach = true\n",
+    );
+    fs::write(&toml, &base).unwrap();
+
+    let (code, out, _err) = run(&dir, &["--locks"]);
+    assert_eq!(code, 1, "un contrato BROKEN es gate: {out}");
+    let (code, out, _err) = run(&dir, &["--locks", "--json"]);
+    assert_eq!(code, 1, "también con --json: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["count"]["BROKEN"], 1, "{out}");
+    assert!(v.get("broken").is_none(), "la salida del CLI no cambia: {out}");
+
+    let dir = fixture("lockspass");
+    write_toml(&dir);
+    let toml = dir.join("mcview.toml");
+    let mut base = fs::read_to_string(&toml).unwrap();
+    base.push_str(
+        "\n[[locks]]\nname = \"helper cannot reach main\"\nsrc = \"app/main.py:helper\"\n\
+         dst = \"app/main.py:main\"\ncannot_reach = true\n",
+    );
+    fs::write(&toml, &base).unwrap();
+
+    let (code, out, _err) = run(&dir, &["--locks"]);
+    assert_eq!(code, 0, "todo cumplido: {out}");
+    let (code, out, _err) = run(&dir, &["--locks", "--json"]);
+    assert_eq!(code, 0, "todo cumplido con --json: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");
+    assert_eq!(v["count"]["PASS"], 1, "{out}");
+
+    let dir = fixture("lockshelp");
+    let (code, out, _err) = run(&dir, &["--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("--locks"), "el --help nombra --locks: {out}");
+    assert!(
+        out.contains("BROKEN") && out.contains("exits 1"),
+        "el --help documenta el gate: {out}"
+    );
+}

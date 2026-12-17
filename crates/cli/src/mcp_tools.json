@@ -111,7 +111,11 @@
         },
         "path": {
           "type": "string",
-          "description": "Where it would live (for context)."
+          "description": "Where it would live. Its extension picks the language the content is read in and compared against (.rs, .ts, .go, .py, ...)."
+        },
+        "lang": {
+          "type": "string",
+          "description": "Language id (rust, typescript, go, python, astro) when path is omitted or has no extension. Without either, the content is read as Python."
         },
         "project": {
           "type": "string",

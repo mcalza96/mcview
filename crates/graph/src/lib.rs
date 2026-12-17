@@ -478,6 +478,30 @@ impl RsCtx {
 
     /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
     /// fuera del layout.
+    /// T-RUST-19CI: a path written with a workspace package's name
+    /// (`mcview_views::diff::compare`) in the extractor's naming, which
+    /// roots every symbol's module at the crate DIRECTORY (`views::diff`):
+    /// the extractor reads one file and cannot know the package name, so
+    /// the qualified path of every cross-crate call never matched. Only the
+    /// first segment changes, and only when it names a workspace package
+    /// whose directory differs from it.
+    fn normalizar_ruta(&self, path: &str) -> String {
+        let (first, rest) = match path.split_once("::") {
+            Some((f, r)) => (f, Some(r)),
+            None => (path, None),
+        };
+        for (dir, pkg) in &self.pkgs {
+            let dir_id = dir.replace('-', "_");
+            if pkg.replace('-', "_") == first && dir_id != first {
+                return match rest {
+                    Some(r) => format!("{dir_id}::{r}"),
+                    None => dir_id,
+                };
+            }
+        }
+        path.to_string()
+    }
+
     fn crate_dir(&self, rel: &str) -> Option<String> {
         if let Some(rest) = rel.strip_prefix("crates/") {
             if !self.has_crates_dir {
@@ -567,7 +591,7 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
     let mut names: BTreeSet<String> = BTreeSet::new();
     let mut glob = false;
     for stmt in use_statements(src) {
-        if stmt.contains('*') {
+        if stmt.contains('*') && glob_trae_del_proyecto(&stmt) {
             glob = true;
         }
         // Palabras con rango: para hallar cláusulas `orig as alias`.
@@ -611,6 +635,25 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
 
 /// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
 /// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
+/// T-RUST-19CF: whether a glob `use` can bring project names into the
+/// file's scope. `use super::*;` is the test-module idiom: it re-imports
+/// the names of the file that holds the module, which are in scope there
+/// already, and raising the file-wide flag with it made every call in the
+/// file (`.collect()` on an iterator included) bind firmly to any project
+/// function of that name. A glob over `std`, `core` or `alloc` names no
+/// project symbol either.
+fn glob_trae_del_proyecto(stmt: &str) -> bool {
+    // `stmt` is the body after `use`, as `use_statements` gives it.
+    let root = stmt
+        .trim()
+        .trim_start_matches("::")
+        .split("::")
+        .next()
+        .unwrap_or("")
+        .trim();
+    !matches!(root, "super" | "std" | "core" | "alloc")
+}
+
 fn use_statements(src: &str) -> Vec<String> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -1673,7 +1716,7 @@ fn angostar_despacho_calificado(
     }) {
         return None;
     }
-    let quedan: Vec<SymId> = targets
+    let mut quedan: Vec<SymId> = targets
         .iter()
         .copied()
         .filter(|&t| {
@@ -1686,9 +1729,38 @@ fn angostar_despacho_calificado(
             por_dueno || por_trait
         })
         .collect();
+    // T-RUST-19CI: `modulo::X::m` (the extractor writes the module a `use`
+    // brought `X` from) names which `X`: a homonym type in another module
+    // (`struct Index` in the caller's crate) is not that `X`, and neither
+    // are its methods. Without a module in the path, as before.
+    let modulo_x: Option<String> = {
+        let segs: Vec<&str> = path.split("::").collect();
+        (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
+    };
+    let en_modulo = |id: SymId| -> bool {
+        match &modulo_x {
+            Some(m) => idx.symmod(id) == Some(m.as_str()),
+            None => true,
+        }
+    };
+    if modulo_x.is_some() {
+        let del_modulo: Vec<SymId> = quedan.iter().copied().filter(|&t| en_modulo(t)).collect();
+        if !del_modulo.is_empty() {
+            quedan = del_modulo;
+        }
+    }
     let tipos_x = idx
         .by_name_targets(&x)
-        .map(|ids| ids.iter().filter(|&&id| g.symbols[idx.sym_key(id)].kind == "type").count())
+        .map(|ids| {
+            ids.iter()
+                .filter(|&&id| {
+                    g.symbols
+                        .get(idx.sym_key(id))
+                        .is_some_and(|s| s.kind == "type")
+                })
+                .filter(|&&id| en_modulo(id))
+                .count()
+        })
         .unwrap_or(0);
     let firme = quedan.len() == 1
         && tipos_x == 1
@@ -1830,12 +1902,14 @@ fn refer_rust(
             // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
             // que nadie llama. `is_builtin_method` cubre la fila Python y
             // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
+            // T-RUST-19CF: a glob does not rescue it: a glob imports
+            // names, and `x.m()` is resolved by the receiver's type, never
+            // by the names in scope.
             let nativo_sin_evidencia = !lexico
                 && (is_builtin_method(name) || es_metodo_std_rust(name))
                 && qhits.is_empty()
                 && same.is_empty()
-                && !uses.contains(&key)
-                && !has_glob;
+                && !uses.contains(&key);
             if nativo_sin_evidencia {
                 return;
             }
@@ -1859,7 +1933,11 @@ fn refer_rust(
             } else if qhits.len() == 1 {
                 (qhits.clone(), false, Vec::new())
             } else if uses.contains(&key) || has_glob {
-                (allowed, false, Vec::new())
+                // T-RUST-19CF: a `use` or glob proves a name is in scope,
+                // which settles a plain call `f()`; a receiver call
+                // (`x.f()`, `lexico=false`) goes by the receiver's type,
+                // so the name in scope is weak evidence there.
+                (allowed, !lexico, Vec::new())
             } else {
                 (allowed, true, Vec::new())
             }
@@ -2890,8 +2968,9 @@ fn refer(
     ts: Option<&TsFiltro>,
 ) {
     if let Some(ctx) = rs_ctx {
+        let path = ctx.normalizar_ruta(path);
         refer_rust(
-            g, idx, out, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob,
+            g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
         );
         return;
     }

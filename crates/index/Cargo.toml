@@ -15,3 +15,8 @@ sha2 = "0.10"
 rayon = "1"
 regex = "1"
 toml = { version = "1.1", features = ["preserve_order"] }
+
+[build-dependencies]
+# T-RUST-19CK: the build script hashes the derivation sources with the
+# already-vendored sha2 (no new crate, no network at build time).
+sha2 = "0.10"

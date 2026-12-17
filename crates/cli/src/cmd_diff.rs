@@ -11,56 +11,17 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             std::process::exit(1);
         }
     };
-    let repo_path = Path::new(&repo);
-    let before = match Index::snapshot_of(repo_path, Some(reference), Path::new(&cfg_path)) {
-        Ok(s) => s,
+    let (d, v) = match compute(Path::new(&repo), cfg_path, reference) {
+        Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
         }
     };
-    let after = match Index::snapshot_of(repo_path, None, Path::new(&cfg_path)) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    };
-    let d = mcview_views::diff::compare(&before, &after);
-    let v = mcview_views::diff::verdict(&d);
     if args.json {
-        let mut out = serde_json::Map::new();
-        out.insert("verdict".to_owned(), serde_json::json!(v.label));
-        out.insert("signals".to_owned(), serde_json::json!(v.signals));
-        out.insert(
-            "duplicacion_introducida".to_owned(),
-            serde_json::to_value(&d.duplicacion_introducida).unwrap(),
-        );
-        out.insert(
-            "huerfanos_nuevos".to_owned(),
-            serde_json::to_value(&d.huerfanos_nuevos).unwrap(),
-        );
-        out.insert(
-            "net_symbols".to_owned(),
-            serde_json::to_value(&d.net_symbols).unwrap(),
-        );
-        out.insert("net_total".to_owned(), serde_json::json!(d.net_total));
-        out.insert("debiles_delta".to_owned(), serde_json::json!(d.debiles_delta));
-        out.insert(
-            "concentration".to_owned(),
-            serde_json::json!({
-                "before": d.concentration.before,
-                "after": d.concentration.after,
-            }),
-        );
-        out.insert(
-            "change_heat_pct".to_owned(),
-            serde_json::json!(d.change_heat_pct),
-        );
-        out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap()
+            serde_json::to_string_pretty(&to_json(&d, &v)).unwrap()
         );
         return;
     }
@@ -98,4 +59,55 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     }
     println!();
     return;
+}
+
+/// Both snapshots and their comparison: the one computation `--diff` and
+/// the MCP `mcview_diff` share (T-RUST-19CJ).
+pub(crate) fn compute(
+    repo: &Path,
+    cfg_path: &str,
+    reference: &str,
+) -> Result<(mcview_views::diff::DiffReport, mcview_views::diff::Verdict), String> {
+    let before = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))?;
+    let after = Index::snapshot_of(repo, None, Path::new(cfg_path))?;
+    let d = mcview_views::diff::compare(&before, &after);
+    let v = mcview_views::diff::verdict(&d);
+    Ok((d, v))
+}
+
+/// The `--diff --json` object.
+pub(crate) fn to_json(
+    d: &mcview_views::diff::DiffReport,
+    v: &mcview_views::diff::Verdict,
+) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    out.insert("verdict".to_owned(), serde_json::json!(v.label));
+    out.insert("signals".to_owned(), serde_json::json!(v.signals));
+    out.insert(
+        "duplicacion_introducida".to_owned(),
+        serde_json::to_value(&d.duplicacion_introducida).unwrap(),
+    );
+    out.insert(
+        "huerfanos_nuevos".to_owned(),
+        serde_json::to_value(&d.huerfanos_nuevos).unwrap(),
+    );
+    out.insert(
+        "net_symbols".to_owned(),
+        serde_json::to_value(&d.net_symbols).unwrap(),
+    );
+    out.insert("net_total".to_owned(), serde_json::json!(d.net_total));
+    out.insert("debiles_delta".to_owned(), serde_json::json!(d.debiles_delta));
+    out.insert(
+        "concentration".to_owned(),
+        serde_json::json!({
+            "before": d.concentration.before,
+            "after": d.concentration.after,
+        }),
+    );
+    out.insert(
+        "change_heat_pct".to_owned(),
+        serde_json::json!(d.change_heat_pct),
+    );
+    out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
+    serde_json::Value::Object(out)
 }

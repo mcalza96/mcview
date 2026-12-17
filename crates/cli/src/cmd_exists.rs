@@ -5,7 +5,10 @@ use mcview_index::Index;
 /// índice de `mcview-index` y reporta. Un archivo que no se puede leer
 /// sale con código 1 y el errno visible; el traceback de CPython es el
 /// delta declarado.
-pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, json: bool) {
+/// The candidate's language comes from its extension, or `--lang` (T-RUST-19CJ);
+/// an extension no language reads exits 2 instead of answering «nothing
+/// similar», which would read as «it does not exist».
+pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, json: bool) {
     use std::io::Read;
     let (src, rel) = if file_arg == "-" {
         let mut s = String::new();
@@ -25,7 +28,14 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, json: bool) {
             }
         }
     };
-    let r = match Index::exists_from_config(std::path::Path::new(cfg_path), &src, &rel) {
+    let lang = match Index::exists_language(&rel, lang) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("mcview: {e}");
+            std::process::exit(2);
+        }
+    };
+    let r = match Index::exists_from_config(std::path::Path::new(cfg_path), &src, &rel, lang) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
@@ -34,6 +44,10 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, json: bool) {
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        return;
+    }
+    if r.new == 0 {
+        println!("  no {lang} functions or classes found in {rel}: nothing to compare");
         return;
     }
     if r.by_shape.is_empty() && r.by_name.is_empty() {

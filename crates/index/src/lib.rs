@@ -48,6 +48,7 @@
 pub mod collect;
 pub mod derived;
 mod blob;
+mod timings;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache};
@@ -200,8 +201,10 @@ impl Index {
                         },
                     ),
                 None => {
+                    let _t = timings::Stage::new("collect");
                     let collected: Collected =
                         collect::collect(&cfg.root, &cfg, &excluded, &disk);
+                    _t.end();
                     let mut fs = BTreeMap::new();
                     let mut hs = BTreeMap::new();
                     for (rel, (ff, h)) in collected {
@@ -369,9 +372,15 @@ impl Index {
                 // and overwrite — a miss, never a wrong hit.
             }
         }
+        let _tb = timings::Stage::new("graph_build");
         let resolved = mcview_graph::build(&self.facts, &self.cfg);
+        _tb.end();
+        let _tv = timings::Stage::new("to_views_graph");
         let views = derived::to_views_graph(&resolved);
+        _tv.end();
+        let _tp = timings::Stage::new("pagerank");
         let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
+        _tp.end();
         self.derived = Some(Derived {
             hash,
             views,
@@ -379,7 +388,9 @@ impl Index {
             duplicates: None,
             resolved: Some(resolved),
         });
+        let _ts = timings::Stage::new("save_derived");
         self.save_derived();
+        _ts.end();
     }
 
     fn save_derived(&self) {
@@ -434,8 +445,10 @@ impl Index {
             .is_none()
         {
             let entries = derived::duplicate_entries(&self.facts, &self.cfg, &self.walk_pos);
+            let _td = timings::Stage::new("duplicates");
             let report =
                 mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
+            _td.end();
             self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
             self.save_derived();
         }

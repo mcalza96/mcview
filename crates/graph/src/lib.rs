@@ -16,6 +16,14 @@ pub mod runtime;
 pub mod weave;
 mod builtin_methods;
 mod std_methods;
+mod delta;
+mod edge_store;
+mod intern;
+
+use delta::{BuildOut, FileDelta};
+use edge_store::{materialize_edges, EdgeStore};
+use intern::InternTable;
+use rayon::prelude::*;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};
 use std_methods::es_metodo_std_rust;
@@ -853,18 +861,50 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     } else {
         None
     };
-    for (rel, facts) in facts_by_file {
-        resolve(
-            &mut g,
-            rel,
-            facts,
-            cfg,
-            &alias_by_file,
-            rs_ctx.as_ref(),
-            ts_ctx.as_mut(),
-            go_ctx.as_mut(),
-        );
+    let mut intern = InternTable::default();
+    for id in g.symbols.keys() {
+        intern.intern(id);
     }
+    let mut edge_build = EdgeStore::default();
+    let ts_seed = ts_ctx.as_ref().map(|_| TsCtx::nuevo(&cfg.root));
+    let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
+    let mut deltas: BTreeMap<String, FileDelta> = facts_by_file
+        .par_iter()
+        .map(|(rel, facts)| {
+            let mut delta = FileDelta::default();
+            let mut out = BuildOut::Delta(&mut delta);
+            let mut ts = ts_seed.clone();
+            let mut go = go_seed.clone();
+            resolve(
+                &g,
+                &mut out,
+                rel,
+                facts,
+                cfg,
+                &alias_by_file,
+                rs_ctx.as_ref(),
+                ts.as_mut(),
+                go.as_mut(),
+            );
+            (rel.clone(), delta)
+        })
+        .collect();
+    for rel in facts_by_file.keys() {
+        if let Some(delta) = deltas.remove(rel) {
+            delta.merge_roots_into(&mut g);
+            delta.merge_into_edges(&mut edge_build, &mut intern);
+        }
+    }
+    materialize_edges(
+        edge_build,
+        &intern,
+        &mut g.edges,
+        &mut g.strong_edges,
+        &mut g.weights,
+        &mut g.call_order,
+        &mut g.module_refs,
+        &mut g.strong_module_refs,
+    );
     // T-RUST-19AM (solo Go): los campos y métodos promovidos por
     // embedding viven mientras el tipo exterior viva (arista del
     // exterior al embebido y a sus métodos, como 18E). Después de la
@@ -959,7 +999,8 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
 }
 
 fn resolve(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
     cfg: &Config,
@@ -1025,36 +1066,18 @@ fn resolve(
         }
         if let (Some(reason), Some(sid)) = (reason, index.get(name)) {
             let sid = sid.clone();
-            g.roots.insert(sid.clone());
-            *g.reasons.entry(reason.clone()).or_insert(0) += 1;
-            g.roots_by_reason
-                .entry(reason.clone())
-                .or_default()
-                .insert(sid.clone());
-            // `test` se comporta como `root_module` para el alcance
-            // (T-RUST-04Q4): paridad con el puente `rs.py`, que mapeaba el
-            // marcador de test a `root_module`. T-RUST-19AE (c): el código
-            // test (`#[test]`/`#[cfg(test)]`, propio o heredado del `mod`)
-            // es área test aunque viva bajo `product_dirs`: siembra raíz
-            // (nunca DEAD) pero nunca productiza — sin esto un `#[test]` en
-            // `src/` salía ALIVE_PRODUCT. Solo fila Rust (el `es_test` lleva
-            // el gate del lenguaje: en Python la razón `test` de
-            // `root_decorators` productiza como siempre).
             let es_test =
                 cfg.language == "rust" && decs.iter().any(|d| d == "test");
-            // Las demás razones sí productizan siempre.
-            if (reason != "root_module" && reason != "test")
-                || (cfg.is_product_dir(rel) && !es_test)
-            {
-                g.product_roots.insert(sid);
-            }
+            let productize = (reason != "root_module" && reason != "test")
+                || (cfg.is_product_dir(rel) && !es_test);
+            out.decorator_root(reason, sid, productize);
         }
     }
 
     // T-RUST-19AM: raíces de vivacidad Go (main/init/tests/API
     // exportada/interfaces implícitas/generado), con su etiqueta.
     if let Some(go) = go_ctx.as_mut() {
-        sembrar_go(g, rel, facts, cfg, &index, go);
+        sembrar_go(g, out, rel, facts, cfg, &index, go);
     }
     // T-RUST-19AR: puntos de carga de plugin. El anfitrión invoca por
     // nombre una función de NIVEL DE MÓDULO que el proyecto declara en
@@ -1077,14 +1100,7 @@ fn resolve(
             }
         }
         for sid in cargas {
-            g.roots.insert(sid.clone());
-            *g.reasons.entry("plugin_entrypoint".to_owned()).or_insert(0) += 1;
-            g.roots_by_reason
-                .entry("plugin_entrypoint".to_owned())
-                .or_default()
-                .insert(sid.clone());
-            // Como `[surfaces]`: el punto de carga es producto.
-            g.product_roots.insert(sid);
+            out.decorator_root("plugin_entrypoint".to_owned(), sid, true);
         }
     }
 
@@ -1168,13 +1184,15 @@ fn resolve(
             if !(path.starts_with("./") || path.starts_with("../")) {
                 if let Some(ts) = ts_ctx.as_deref_mut() {
                     if refer_ts_estatico(
-                        g, rel, name, *line, *fuerza, *lexico, path, alias, ts,
+                        g,
+                        out, rel, name, *line, *fuerza, *lexico, path, alias, ts,
                     ) {
                         continue;
                     }
                 }
                 refer(
                     g,
+                    out,
                     rel,
                     *line,
                     name,
@@ -1189,13 +1207,14 @@ fn resolve(
                 );
                 continue;
             }
-            refer_ts_dinamico(g, rel, name, *line, *fuerza, path, &mut ts_ctx.as_deref_mut());
+            refer_ts_dinamico(g, out, rel, name, *line, *fuerza, path, &mut ts_ctx.as_deref_mut());
             continue;
         }
         if solo_ts {
             if let Some((importado, spec)) = facts.imports.get(name) {
                 if refer_ts_importado(
                     g,
+                    out,
                     rel,
                     *line,
                     name,
@@ -1209,6 +1228,7 @@ fn resolve(
                 }
                 refer(
                     g,
+                    out,
                     rel,
                     *line,
                     name,
@@ -1224,8 +1244,9 @@ fn resolve(
                 continue;
             }
             refer(
-                g,
-                rel,
+                    g,
+                    out,
+                    rel,
                 *line,
                 name,
                 *fuerza,
@@ -1242,11 +1263,12 @@ fn resolve(
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
-            refer_go(g, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
+            refer_go(g, out, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
         } else {
             refer(
-                g,
-                rel,
+                    g,
+                    out,
+                    rel,
                 *line,
                 name,
                 *fuerza,
@@ -1284,16 +1306,10 @@ fn resolve(
             if destinos.is_empty() {
                 continue;
             }
-            emitir_ts_resuelto(g, rel, 0, 1.0, destinos.clone());
-            for d in destinos {
-                g.roots.insert(d.clone());
-                g.product_roots.insert(d.clone());
-                *g.reasons.entry("convention".to_owned()).or_insert(0) += 1;
-                g.roots_by_reason
-                    .entry("convention".to_owned())
-                    .or_default()
-                    .insert(d);
+            for d in &destinos {
+                out.decorator_root("convention".to_owned(), d.clone(), true);
             }
+            emitir_ts_resuelto(g, out, rel, 0, 1.0, destinos);
         }
     }
     // T-RUST-19N: la API pública de una librería (`export { X } from
@@ -1321,7 +1337,7 @@ fn resolve(
             if destinos.is_empty() {
                 continue;
             }
-            emitir_ts_resuelto(g, rel, 0, 1.0, destinos);
+            emitir_ts_resuelto(g, out, rel, 0, 1.0, destinos);
         }
     }
 }
@@ -1658,7 +1674,8 @@ fn angostar_despacho_calificado(
 /// (`despacho_calificado`) tampoco lo sufre.
 #[allow(clippy::too_many_arguments)]
 fn refer_rust(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     name: &str,
@@ -1809,68 +1826,19 @@ fn refer_rust(
         };
     let unambiguous = chosen.len() == 1 && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
-    // Cuota del canal débil para el resto permitido (T-RUST-18F (a)):
-    // el mismo reparto por candidato que el caso ambiguo.
     let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;
-    match &source {
-        Some(src) => {
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(chosen.iter().cloned());
-            for t in &chosen {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            // T-RUST-18F (a): el resto permitido entra débil (alcanza
-            // para vivir, nunca firme ni orden de llamada).
-            if !extra.is_empty() {
-                g.edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(extra.iter().cloned());
-                for t in &extra {
-                    *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota_extra;
-                }
-            }
-            let metodo_nativo = !lexico && is_builtin_method(name);
-            if unambiguous && !metodo_nativo {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(chosen.iter().cloned());
-                g.call_order
-                    .entry(src.clone())
-                    .or_default()
-                    .push((line, chosen[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(chosen.iter().cloned());
-            for t in &chosen {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            // T-RUST-18F (a): igual que arriba, sin contraparte firme
-            // (lo extra siempre es ambiguo por construcción).
-            if !extra.is_empty() {
-                g.module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(extra.iter().cloned());
-                for t in &extra {
-                    *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota_extra;
-                }
-            }
-            if unambiguous {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(chosen.iter().cloned());
-            }
-        }
-    }
+    let metodo_nativo = !lexico && is_builtin_method(name);
+    out.emit_symbol_edges(
+        source,
+        rel,
+        line,
+        &chosen,
+        &extra,
+        cuota,
+        cuota_extra,
+        unambiguous,
+        metodo_nativo,
+    );
 }
 
 /// Extensiones que el sondeo de `import()` prueba, en orden: las de la fila
@@ -2631,7 +2599,8 @@ fn destinos_por_cadena(
 /// (alias, `default`, `export *`, `export * as ns`).
 #[allow(clippy::too_many_arguments)]
 fn refer_ts_estatico(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     name: &str,
     line: i64,
@@ -2664,7 +2633,7 @@ fn refer_ts_estatico(
     // Re-préstamo para la cadena (el resolver ya consumió uno).
     // `ts` sigue vivo en el llamante vía reborrow del `&mut`.
     let destinos = destinos_por_cadena(g, &mut ts_opt, &archivo, importado);
-    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    emitir_ts_resuelto(g, out, rel, line, fuerza, destinos);
     true
 }
 
@@ -2672,53 +2641,14 @@ fn refer_ts_estatico(
 /// `module_refs` a nivel de archivo), con la misma cola que `refer`:
 /// destino único ⇒ firme y orden de llamada.
 fn emitir_ts_resuelto(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     fuerza: f64,
     destinos: Vec<String>,
 ) {
-    if destinos.is_empty() {
-        return;
-    }
-    let cuota = fuerza / destinos.len() as f64;
-    match &g.owner(rel, line) {
-        Some(src) => {
-            let src = src.clone();
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-                g.call_order
-                    .entry(src)
-                    .or_default()
-                    .push((line, destinos[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-            }
-        }
-    }
+    out.emit_ts_resuelto(g, rel, line, fuerza, &destinos);
 }
 
 /// Arista de `import()` dinámico (T-RUST-18M): `import("<literal>")` cuenta
@@ -2744,7 +2674,8 @@ fn emitir_ts_resuelto(
 /// resuelto, y lo que `f` alcanza (sus costuras) entra a la cadena que
 /// lo nombra.
 fn refer_ts_dinamico(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     name: &str,
     line: i64,
@@ -2765,7 +2696,7 @@ fn refer_ts_dinamico(
     };
     let buscado = if name.is_empty() { "default" } else { name };
     let destinos = destinos_por_cadena(g, ts, &archivo, buscado);
-    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    emitir_ts_resuelto(g, out, rel, line, fuerza, destinos);
 }
 
 /// Filtro por nombre de la fila TypeScript (T-RUST-19C): si el llamante es
@@ -2871,7 +2802,8 @@ fn filtrar_ts(
 /// (fail-closed; un `export *` que no reexporta el nombre no revive
 /// nada). El nombre sombreado en scope consume sin arista (`true`).
 fn refer_ts_importado(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     name: &str,
@@ -2899,12 +2831,13 @@ fn refer_ts_importado(
         return false;
     };
     let destinos = destinos_por_cadena(g, &mut ts, &archivo, importado);
-    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    emitir_ts_resuelto(g, out, rel, line, fuerza, destinos);
     true
 }
 
 fn refer(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     name: &str,
@@ -2918,7 +2851,7 @@ fn refer(
     ts: Option<&TsFiltro>,
 ) {
     if let Some(ctx) = rs_ctx {
-        refer_rust(g, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob);
+        refer_rust(g, out, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob);
         return;
     }
     let mut targets: Option<&Vec<String>> = g.by_name.get(name);
@@ -2959,43 +2892,18 @@ fn refer(
     };
     let unambiguous = targets.len() == 1;
     let cuota = fuerza / targets.len() as f64;
-    match &source {
-        Some(src) => {
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(targets.iter().cloned());
-            for t in &targets {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            let metodo_nativo = !lexico && is_builtin_method(name);
-            if unambiguous && !metodo_nativo {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(targets.iter().cloned());
-                g.call_order
-                    .entry(src.clone())
-                    .or_default()
-                    .push((line, targets[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(targets.iter().cloned());
-            for t in &targets {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if unambiguous {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(targets.iter().cloned());
-            }
-        }
-    }
+    let metodo_nativo = !lexico && is_builtin_method(name);
+    out.emit_symbol_edges(
+        source,
+        rel,
+        line,
+        &targets,
+        &[],
+        cuota,
+        cuota,
+        unambiguous,
+        metodo_nativo,
+    );
 }
 
 // ---------------------------------------------------------------- Go
@@ -3345,7 +3253,8 @@ fn destinos_en_dir(
 /// archivo), con la misma cola que `refer`: destino único ⇒ firme y
 /// orden de llamada, salvo método nativo.
 fn emitir_go(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     linea: i64,
     fuerza: f64,
@@ -3356,43 +3265,18 @@ fn emitir_go(
         return;
     }
     let cuota = fuerza / destinos.len() as f64;
-    match &g.owner(rel, linea) {
-        Some(src) => {
-            let src = src.clone();
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 && !nativo {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-                g.call_order
-                    .entry(src)
-                    .or_default()
-                    .push((linea, destinos[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .insert(destinos[0].clone());
-            }
-        }
-    }
+    let uni = destinos.len() == 1;
+    out.emit_symbol_edges(
+        g.owner(rel, linea),
+        rel,
+        linea,
+        &destinos,
+        &[],
+        cuota,
+        cuota,
+        uni && !nativo,
+        false,
+    );
 }
 
 /// Resolución Go acotada por paquete (T-RUST-19AM):
@@ -3409,7 +3293,8 @@ fn emitir_go(
 /// Lo ligado en scope siempre sombrea la lectura simple.
 #[allow(clippy::too_many_arguments)]
 fn refer_go(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
     _cfg: &Config,
@@ -3495,6 +3380,7 @@ fn refer_go(
     };
     emitir_go(
         g,
+        out,
         rel,
         linea,
         fuerza,
@@ -3512,7 +3398,8 @@ fn refer_go(
 /// y archivos generados (fuera de DEAD). El test nunca productiza
 /// (espejo de la regla Rust `es_test`).
 fn sembrar_go(
-    g: &mut Graph,
+    g: &Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
     cfg: &Config,
@@ -3543,17 +3430,7 @@ fn sembrar_go(
     };
     let en_producto = cfg.is_product_dir(rel);
     let mut sembrar = |razon: &str, sid: &str, producto: bool| {
-        // Un símbolo puede tener varias procedencias (exportado + interfaz
-        // implícita): cada etiqueta cuenta, la raíz se siembra una vez.
-        g.roots.insert(sid.to_string());
-        *g.reasons.entry(razon.to_owned()).or_insert(0) += 1;
-        g.roots_by_reason
-            .entry(razon.to_owned())
-            .or_default()
-            .insert(sid.to_string());
-        if producto && en_producto {
-            g.product_roots.insert(sid.to_string());
-        }
+        out.reason(razon.to_owned(), sid.to_owned(), producto && en_producto);
     };
     for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
         let sid = por_sitio

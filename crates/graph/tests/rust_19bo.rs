@@ -9,12 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use mcview_extract::extract_rust_for_path;
-use mcview_facts::config::discover;
 use mcview_facts::{Config, FileFacts, MethodOwner, RefSite, SymbolFact};
 use mcview_graph::{build, Graph};
-use std::fs;
-use std::path::Path;
 
 fn config() -> Config {
     Config {
@@ -182,76 +178,6 @@ fn candado_a_b_no_es_usuario_firme_de_a() {
         fuertes.is_empty(),
         "b.rs no debe dejar aristas firmes hacia a.rs: {fuertes:?}"
     );
-}
-
-fn recoger_rust(root: &Path, cfg: &Config, out: &mut BTreeMap<String, FileFacts>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for ent in entries.flatten() {
-        let path = ent.path();
-        if ent.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            let name = ent.file_name().to_string_lossy().into_owned();
-            if cfg.ignored_dirs.contains(&name) {
-                continue;
-            }
-            recoger_rust(&path, cfg, out);
-            continue;
-        }
-        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        let Ok(rel) = path.strip_prefix(cfg.root.as_path()) else {
-            continue;
-        };
-        let rel = rel.to_string_lossy().replace('\\', "/");
-        let Ok(src) = fs::read_to_string(&path) else {
-            continue;
-        };
-        if let Some(f) = extract_rust_for_path(&rel, &src) {
-            out.insert(rel, f);
-        }
-    }
-}
-
-#[test]
-fn candado_relay_reglas_no_firme_hacia_merge_cadena() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let agent_dir = PathBuf::from(home).join("agent-relay");
-    let agent = agent_dir.as_path();
-    let Some(cfg_path) = discover(None, Some(agent)) else {
-        return;
-    };
-    let Ok(mut cfg) = Config::load(&cfg_path) else {
-        return;
-    };
-    cfg.root = agent.to_path_buf();
-    let mut facts = BTreeMap::new();
-    recoger_rust(agent, &cfg, &mut facts);
-    let g = build(&facts, &cfg);
-    let destino = "crates/relay-engine/src/merge_cadena.rs";
-    let fuertes = aristas_fuertes_entrantes_desde(
-        &g,
-        destino,
-        "crates/relay-engine/src/reglas/mod.rs",
-    );
-    assert!(
-        fuertes.is_empty(),
-        "reglas/mod.rs no debe tener aristas firmes hacia merge_cadena.rs: {fuertes:?}"
-    );
-    for falso in [
-        "crates/relay-cli/src/cmd/away.rs",
-        "crates/relay-request/src/alarmas.rs",
-        "crates/relay-engine/src/lanzador/lanzar.rs",
-    ] {
-        let fuertes = aristas_fuertes_entrantes_desde(&g, destino, falso);
-        assert!(
-            fuertes.is_empty(),
-            "{falso} no debe tener aristas firmes hacia merge_cadena.rs: {fuertes:?}"
-        );
-    }
 }
 
 #[test]

@@ -31,16 +31,14 @@ commands = ["cargo build", "cargo test"]
 # Los selfchecks son el gate y el arnés de paridad de la migración: tocarlos exige firma.
 zonas = [".agent-relay/**", "selfcheck/**", "pyproject.toml", ".github/workflows/**"]
 
-[roles.dev]
-# Dueño 2026-12-17: se acabó la cuota semanal de Grok (se renueva en 7 días);
-# los devs vuelven a opencode con el modelo de antes. Para volver a Grok:
-# harness = "grok", modelo = "composer-2.5".
-harness = "opencode"
-modelo = "opencode-go/subq-savant-1.4-free"
-
-[roles.pm]
-harness = "opencode"
-modelo = "opencode-go/subq-savant-1.4-free"
+# Harness y modelo de cada rol (dev, pm) NO van aquí: dependen de la cuota y
+# las cuentas de cada máquina. Se declaran en `.agent-relay/local.toml`
+# (no versionado), por ejemplo:
+#   [roles.dev]
+#   harness = "opencode"
+#   modelo = "opencode-go/subq-savant-1.4-free"
+#   [roles.pm]
+#   harness = "opencode"
 
 [mapa]
 comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]

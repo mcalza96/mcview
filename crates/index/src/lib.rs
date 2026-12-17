@@ -48,6 +48,7 @@
 pub mod collect;
 pub mod derived;
 mod blob;
+mod timings;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache};
@@ -112,9 +113,9 @@ pub struct FlowData {
     pub services: Option<FlowServices>,
 }
 
-/// Derived state for one facts hash. `resolved` is present only when
-/// the derivation was built in this process (a disk hit restores the
-/// views graph, which is all the queries consume).
+/// Derived state for one facts hash. `resolved` is usually absent: the
+/// derivation consumes the resolved graph into the views graph, exactly
+/// like a disk hit (which restores only the views graph).
 struct Derived {
     hash: String,
     views: ViewsGraph,
@@ -206,8 +207,10 @@ impl Index {
                         },
                     ),
                 None => {
+                    let _t = timings::Stage::new("collect");
                     let collected: Collected =
                         collect::collect(&cfg.root, &cfg, &excluded, &disk);
+                    _t.end();
                     let mut fs = BTreeMap::new();
                     let mut hs = BTreeMap::new();
                     for (rel, (ff, h)) in collected {
@@ -377,17 +380,28 @@ impl Index {
                 // and overwrite — a miss, never a wrong hit.
             }
         }
+        let _tb = timings::Stage::new("graph_build");
         let resolved = mcview_graph::build(&self.facts, &self.cfg);
-        let views = derived::to_views_graph(&resolved);
+        _tb.end();
+        let _tv = timings::Stage::new("to_views_graph");
+        // El grafo resuelto se consume al armar las vistas: no se guarda una
+        // segunda copia completa (el MCP lo reconstruye si una ruta de locks
+        // lo necesita, igual que tras un acierto de caché en disco).
+        let views = derived::to_views_graph(resolved);
+        _tv.end();
+        let _tp = timings::Stage::new("pagerank");
         let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
+        _tp.end();
         self.derived = Some(Derived {
             hash,
             views,
             rank,
             duplicates: None,
-            resolved: Some(resolved),
+            resolved: None,
         });
+        let _ts = timings::Stage::new("save_derived");
         self.save_derived();
+        _ts.end();
     }
 
     fn save_derived(&self) {
@@ -443,9 +457,10 @@ impl Index {
         &self.derived.as_ref().expect("derived ensured").views
     }
 
-    /// The resolved graph, when it was built in this process. After a
-    /// disk-cache hit it is absent (the views graph is restored
-    /// instead); it reappears at the next facts change.
+    /// The resolved graph, only when some path kept it. The normal
+    /// derivation consumes it into the views graph (absent, like a
+    /// disk-cache hit); the MCP rebuilds it from facts if a locks path
+    /// needs it.
     pub fn resolved_graph(&mut self) -> Option<&mcview_graph::Graph> {
         self.ensure_derived();
         self.derived
@@ -473,8 +488,10 @@ impl Index {
             .is_none()
         {
             let entries = derived::duplicate_entries(&self.facts, &self.cfg, &self.walk_pos);
+            let _td = timings::Stage::new("duplicates");
             let report =
                 mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
+            _td.end();
             self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
             self.save_derived();
         }
@@ -857,7 +874,7 @@ impl Index {
         weave: &mcview_graph::weave::Weave,
     ) -> (ViewsGraph, ProjectConfig) {
         (
-            derived::to_views_graph(&weave.graph),
+            derived::to_views_graph(weave.graph.clone()),
             derived::weave_project_config(weave),
         )
     }
@@ -876,7 +893,7 @@ impl Index {
             .map(|(label, p)| (label.clone(), derived::to_project_config(&p.cfg)))
             .collect();
         mcview_views::decisions::WeaveInput {
-            graph: derived::to_views_graph(&weave.graph),
+            graph: derived::to_views_graph(weave.graph.clone()),
             cfgs,
             applied_seams: weave
                 .applied_seams

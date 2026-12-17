@@ -514,7 +514,7 @@ fn synthetic_dst_off_path_and_no_path() {
     assert_eq!(
         no_path,
         TraceOutcome::Error(
-            "there is no unambiguous path from «a» to «e». If there has to be one, the junction is probably a seam that is not declared in the `.toml` of the project that uses it."
+            "no path from «a» to «e»: «a» reaches 4 symbols. If there has to be one, the junction is probably a seam that is not declared in the `.toml` of the project that uses it."
                 .to_owned()
         )
     );

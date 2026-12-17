@@ -516,8 +516,12 @@ fn route_inside(
     let origin = resolve(graph, cfg, src)?;
     let sink = resolve(graph, cfg, dst)?;
     if !reaches_exists(&graph.strong_edges, &origin, &sink) {
+        // T-RUST-19CB: say how far the origin gets instead of leaving an
+        // empty walk. The count is the same reachable set `--sequence --all`
+        // reports (the origin included).
+        let reached = reachable_from(&graph.strong_edges, &origin).len();
         return Err(format!(
-            "there is no unambiguous path from «{src}» to «{dst}». \
+            "no path from «{src}» to «{dst}»: «{src}» reaches {reached} symbols. \
              If there has to be one, the junction is probably a seam that is \
              not declared in the `.toml` of the project that uses it."
         ));

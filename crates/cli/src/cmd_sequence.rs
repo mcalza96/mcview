@@ -281,12 +281,6 @@ if let Some(entry) = args.sequence.clone() {
     }
     let outcome = if let Some(e) = &resolve_error {
         mcview_views::sequence::TraceOutcome::Error(e.clone())
-    } else if !use_weave && args.to.is_some() {
-        // Python: sin weave (entrada sin ▸) `--to` no tiene ruta que
-        // recorrer — el literal es la respuesta (`sequence.trace`).
-        mcview_views::sequence::TraceOutcome::Error(
-            "«--to» needs the workspace weave".to_owned(),
-        )
     } else if let Some(ids) = &resolved_ids {
         mcview_views::sequence::trace_with_resolved(
             graph_ref,

@@ -6,7 +6,7 @@
 //! T-RUST-07, recorte del PO (M-179, opción B): solo el subconjunto calculable.
 //! Modos: resumen/censo con REDUNDANCY (T-RUST-07B, salvo
 //! `--no-duplicates`), `--map`, `--sequence` (sin weave:
-//! `--to` da el literal y `▸` no resuelve), `--blueprint`, `--seams`,
+//! `--to` narra la ruta dentro del repo y `▸` no resuelve), `--blueprint`, `--seams`,
 //! `--exists` y `--orient` con twins (salvo `--no-twins`), más `--flow`
 //! con `--mermaid`/`--html` sobre `--orient`. Más `--json` transversal y
 //! los modificadores `--depth`, `--all`, `--runtime`,

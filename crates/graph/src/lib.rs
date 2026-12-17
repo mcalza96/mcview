@@ -1904,11 +1904,40 @@ fn refer_rust(
             // sí hay un dueño concreto y angosta igual que una ruta
             // escrita. El sitio sigue sin ser léxico (04Q4): no paga el
             // recorte por locales.
-            let angostado = if lexico || ruta_de_tipo_concreto(g, path, alias) {
+            let angostado = if lexico {
                 angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
+            } else if ruta_de_tipo_concreto(g, path, alias) {
+                // 19CO: el tipo sale del receptor declarado, no de una ruta
+                // escrita; si el despacho deja UN candidato, es firme aunque
+                // el nombre del tipo se repita: solo ese dueño tiene `m`.
+                angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
+                    .map(|(quedan, _)| {
+                        let unico = quedan.len() == 1;
+                        (quedan, !unico)
+                    })
             } else {
                 None
             };
+            if std::env::var_os("MCV_DEBUG_CO").is_some() {
+                let same: Vec<&String> =
+                    targets.iter().filter(|t| g.symbols[**t].file == rel).collect();
+                let old_n = if !same.is_empty() { same.len() } else { targets.len() };
+                let (new_n, new_weak) = angostado
+                    .as_ref()
+                    .map(|(q, d)| (q.len(), *d))
+                    .unwrap_or((targets.len(), targets.len() > 1));
+                eprintln!(
+                    "CO {} {} {}:{} old_firm={} old_n={} new_firm={} new_n={}",
+                    path,
+                    name,
+                    rel,
+                    line,
+                    old_n == 1,
+                    old_n,
+                    new_n == 1 && !new_weak,
+                    new_n
+                );
+            }
             match angostado {
                 Some((quedan, debil)) => {
                     if quedan.is_empty() {

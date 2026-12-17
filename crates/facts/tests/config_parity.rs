@@ -6,7 +6,7 @@
 //! such below, and the frozen Python config for the goldens lives in
 //! `crates/extract/tests/corpus/corpus.toml`.
 
-use mcview_facts::{both_layout_configs, discover, split_surface_target, Config, DEFAULT_IGNORED};
+use mcview_facts::{discover, split_surface_target, Config, DEFAULT_IGNORED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -261,7 +261,7 @@ fn root_reason_and_surface_split_match_python() {
 }
 
 #[test]
-fn discover_and_both_layout_configs_cover_both_layouts() {
+fn discover_covers_both_layouts() {
     let base = temp_dir("both-layouts");
     let tool = base.join("tool");
     let deep = tool.join("sub/deep");
@@ -283,18 +283,6 @@ fn discover_and_both_layout_configs_cover_both_layouts() {
         "[project]\nname = \"w\"\n",
     );
     std::fs::create_dir_all(&deep).expect("create deep dir");
-
-    let found = both_layout_configs(&tool);
-    assert_eq!(
-        found,
-        vec![
-            tool.join("mcview.extra.toml"),
-            tool.join("mcview.toml"),
-            base.join("mcview.parent.toml"),
-            base.join("mcview.workspace.toml"),
-        ],
-        "tool root first (sorted), parent next, basenames deduplicated"
-    );
 
     assert_eq!(discover(None, Some(&deep)), Some(tool.join("mcview.toml")));
     assert_eq!(

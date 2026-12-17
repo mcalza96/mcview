@@ -300,11 +300,6 @@ pub struct CrossTypeCopy {
 /// folder, package or symbol name plays any role.
 pub const CROSS_TYPE_MIN_SIMILARITY: f64 = 0.85;
 
-/// How different two variants may read while still counting as near
-/// copies in the synthetic locks: kept next to the threshold so the
-/// story stays in one place (locks assert against these directly).
-pub const HIGH_SIMILARITY: f64 = 0.85;
-
 /// One homonym: a function name defined in 2+ files, its copies
 /// grouped by body shape. `divergent` marks more than one variant.
 /// `adapter_of` (T-RUST-19P rule 8): when the group stopped being

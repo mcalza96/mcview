@@ -185,11 +185,6 @@ impl Weave {
         &self.levels
     }
 
-    /// Los rótulos conservados tras la deduplicación por raíz.
-    pub fn labels(&self) -> Vec<&String> {
-        self.projects.keys().collect()
-    }
-
     /// Los proyectos conservados tras la deduplicación (T-RUST-07C: el
     /// índice convierte el weave a grafo de vistas + `ProjectConfig`
     /// compuesta; las vistas no reimplementan esa unión).
@@ -708,34 +703,6 @@ pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {
     out
 }
 
-/// La caché del servidor (`mcp_server.CACHE.weave`): un weave por raíz
-/// de workspace, reutilizado mientras el sello no cambie.
-#[derive(Default)]
-pub struct WeaveCache {
-    entries: BTreeMap<String, (f64, Weave)>,
-}
-
-impl WeaveCache {
-    pub fn new() -> Self {
-        WeaveCache::default()
-    }
-
-    /// Devuelve el weave cacheado para `ws_root` si el sello calza;
-    /// si no, corre `build` una vez y lo guarda. El sello lo calcula
-    /// el llamador sobre las raíces de sus configs, que es donde
-    /// viven los archivos.
-    pub fn weave<F: FnOnce() -> Weave>(&mut self, ws_root: &str, stamp: f64, build: F) -> &Weave {
-        match self.entries.get(ws_root) {
-            Some((hit_stamp, _)) if *hit_stamp == stamp => {}
-            _ => {
-                let w = build();
-                self.entries.insert(ws_root.to_string(), (stamp, w));
-            }
-        }
-        &self.entries[ws_root].1
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -939,22 +906,4 @@ mod tests {
         assert_eq!(symbol_at(&g, "a.py"), None);
     }
 
-    /// La caché del servidor: mismo sello reutiliza sin reconstruir;
-    /// sello nuevo reconstruye una vez.
-    #[test]
-    fn cache_reutiliza_con_mismo_sello() {
-        let mut cache = WeaveCache::new();
-        let builds = std::cell::Cell::new(0);
-        let mk = |builds: &std::cell::Cell<i32>| {
-            builds.set(builds.get() + 1);
-            build(&BTreeMap::new())
-        };
-        let primero = cache.weave("ws", 1.0, || mk(&builds)).graph.symbols.len();
-        let segundo = cache.weave("ws", 1.0, || mk(&builds)).graph.symbols.len();
-        assert_eq!((primero, segundo, builds.get()), (0, 0, 1));
-        let _ = cache.weave("ws", 2.0, || mk(&builds));
-        assert_eq!(builds.get(), 2);
-        let _ = cache.weave("otro-ws", 2.0, || mk(&builds));
-        assert_eq!(builds.get(), 3);
-    }
 }

@@ -197,12 +197,6 @@ pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
     })
 }
 
-/// Dispatch by extension directly (same contract as [`extract_file`]).
-pub fn extract_by_extension(ext: &str, src: &str) -> Option<FileFacts> {
-    let lang = language_for_extension(ext)?;
-    isolated(ext, || (lang.extract)(src))
-}
-
 #[cfg(test)]
 mod aislamiento {
     use super::isolated;

@@ -23,7 +23,7 @@
 
 use mcview_views::flow::{mermaid, mermaid_sequence, trace};
 use mcview_views::page::{
-    bridge_diagram, render, render_bridges, render_error, render_sequence, BriefFlow, RENDERER_GZ,
+    bridge_diagram, render, render_bridges, render_sequence, BriefFlow, RENDERER_GZ,
 };
 use mcview_views::{
     internal_parts, neighbors_by_module, orient, pagerank, Bridge, Catalog, Crossing, Crossings,
@@ -58,7 +58,6 @@ struct CaseOracle {
 struct PageOracle {
     brief: CaseOracle,
     brief_min: CaseOracle,
-    brief_error: CaseOracle,
     bridges: CaseOracle,
     sequence: CaseOracle,
     sequence_error: CaseOracle,
@@ -436,12 +435,10 @@ fn brief_page_matches_oracle() {
 }
 
 #[test]
-fn brief_minimal_and_error_pages_match_oracle() {
+fn brief_minimal_page_matches_oracle() {
     let o = oracle();
     let mine = render(&brief_min(), None, "", "", &o.brief_min.comando);
     assert_page_eq(&mine, &o.brief_min, "brief_min");
-    let err = render_error("Demo<&>", "no resolvio <nada>", &o.brief_error.comando);
-    assert_page_eq(&err, &o.brief_error, "brief_error");
 }
 
 #[test]

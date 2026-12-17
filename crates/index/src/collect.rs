@@ -40,18 +40,72 @@ pub(crate) fn wanted(rel: &str, language: &str) -> bool {
     }
 }
 
-/// Orden de archivos de `os.walk` (orden del directorio, sin ordenar):
-/// el orden en que Python inserta los símbolos y, por tanto, el orden de
-/// primera aparición que desempata grupos y pares en `analyze` y las
-/// coincidencias de `--exists`. Es el `walk_order` que el viejo CLI de
-/// T-RUST-07B calculaba inline, ahora junto a la caminata de colección.
-pub(crate) fn walk_order(root: &Path, cfg: &Config) -> BTreeMap<String, usize> {
-    fn rec(dir: &Path, root: &Path, cfg: &Config, out: &mut Vec<String>) {
+/// The single tree walk (T-RUST-19CS): the wanted files to collect, the
+/// `os.walk` position of every file, and a stamp of the tree.
+///
+/// The walk order is `os.walk`'s (directory order, files of a directory
+/// before descending) because it is the order in which Python inserts the
+/// symbols and, therefore, the first-appearance order that breaks ties
+/// between groups and pairs in `analyze` and the `--exists` matches. The
+/// collected file list is sorted later, so this order only feeds
+/// [`Walk::walk_order`].
+///
+/// The stamp is a sha256 over `(relpath, len, mtime, ctime, inode, device)`
+/// of every wanted file, sorted by relpath. On unix `ctime` cannot be set
+/// by a user (unlike `mtime`, `touch -r` included), so an edited file with
+/// its mtime forced back still changes the stamp; a symlink also mixes in
+/// the stamp of its target. `None` when any file could not be stat'ed: the
+/// fast path is never served from a tree we could not describe.
+pub(crate) struct Walk {
+    pub files: Vec<(String, PathBuf)>,
+    pub walk_order: BTreeMap<String, usize>,
+    pub stamp: Option<String>,
+}
+
+pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk {
+    /// One stamp row: relpath, whether it is the symlink target's, fields.
+    type Row = (String, bool, (u64, i128, i128, u64, u64));
+
+    #[cfg(unix)]
+    fn fields(m: &std::fs::Metadata) -> (u64, i128, i128, u64, u64) {
+        use std::os::unix::fs::MetadataExt;
+        (
+            m.len(),
+            m.mtime() as i128 * 1_000_000_000 + m.mtime_nsec() as i128,
+            m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128,
+            m.ino(),
+            m.dev(),
+        )
+    }
+    #[cfg(not(unix))]
+    fn fields(m: &std::fs::Metadata) -> (u64, i128, i128, u64, u64) {
+        // No ctime/inode through std elsewhere; mtime + len is the stamp
+        // there (the ticket's locks run on unix).
+        let ns = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i128)
+            .unwrap_or(0);
+        (m.len(), ns, 0, 0, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rec(
+        dir: &Path,
+        root: &Path,
+        cfg: &Config,
+        excluded: &[regex::Regex],
+        seq: &mut Vec<String>,
+        files: &mut Vec<(String, PathBuf)>,
+        rows: &mut Vec<Row>,
+        complete: &mut bool,
+    ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
             Err(_) => return,
         };
-        let mut files: Vec<PathBuf> = Vec::new();
+        let mut names: Vec<PathBuf> = Vec::new();
         let mut dirs: Vec<PathBuf> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -61,83 +115,94 @@ pub(crate) fn walk_order(root: &Path, cfg: &Config) -> BTreeMap<String, usize> {
                     dirs.push(path);
                 }
             } else {
-                files.push(path);
+                names.push(path);
             }
         }
-        for path in files {
-            if let Ok(r) = path.strip_prefix(root) {
-                out.push(r.to_string_lossy().replace('\\', "/"));
-            }
-        }
-        for d in dirs {
-            rec(&d, root, cfg, out);
-        }
-    }
-    let mut seq = Vec::new();
-    rec(root, root, cfg, &mut seq);
-    seq.into_iter()
-        .enumerate()
-        .map(|(i, rel)| (rel, i))
-        .collect()
-}
-
-/// One collected file: its facts plus the hash of their canonical JSON
-/// text (feeds the index-level facts hash; see `Index::facts_hash`).
-pub(crate) type Collected = BTreeMap<String, (FileFacts, String)>;
-
-/// Discover every wanted file under `root` and extract it (parallel;
-/// the map is `BTreeMap`, so completion order cannot leak).
-/// Discover every wanted file under `root` and extract it (parallel;
-/// the map is `BTreeMap`, so completion order cannot leak). Uses the
-/// caller's [`DiskCache`]: one instance per process, so the pack is
-/// loaded (gunzip + parse) once no matter how many phases (collect,
-/// derived blobs) touch it afterwards.
-pub(crate) fn collect(
-    root: &Path,
-    cfg: &Config,
-    excluded: &[regex::Regex],
-    disk: &DiskCache,
-) -> Collected {
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        let mut names: Vec<(PathBuf, bool)> = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            names.push((path, is_dir));
-        }
-        names.sort_by(|a, b| a.0.cmp(&b.0));
-        for (path, is_dir) in names {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if is_dir {
-                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
-                    stack.push(path);
-                }
-                continue;
-            }
-            let rel = match path.strip_prefix(root) {
-                Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                Err(_) => continue,
-            };
+        for path in names {
+            let Ok(r) = path.strip_prefix(root) else { continue };
+            let rel = r.to_string_lossy().replace('\\', "/");
+            seq.push(rel.clone());
             if !wanted(&rel, &cfg.language) {
                 continue;
             }
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
-            files.push((rel, path));
+            files.push((rel.clone(), path.clone()));
+            match std::fs::symlink_metadata(&path) {
+                Ok(m) => {
+                    rows.push((rel.clone(), false, fields(&m)));
+                    if m.file_type().is_symlink() {
+                        match std::fs::metadata(&path) {
+                            Ok(target) => rows.push((rel, true, fields(&target))),
+                            Err(_) => *complete = false,
+                        }
+                    }
+                }
+                Err(_) => *complete = false,
+            }
+        }
+        for d in dirs {
+            rec(&d, root, cfg, excluded, seq, files, rows, complete);
         }
     }
-    files.sort();
 
+    let mut seq = Vec::new();
+    let mut files = Vec::new();
+    let mut rows = Vec::new();
+    let mut complete = true;
+    rec(
+        root,
+        root,
+        cfg,
+        excluded,
+        &mut seq,
+        &mut files,
+        &mut rows,
+        &mut complete,
+    );
+    let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
+    let stamp = complete.then(|| {
+        use sha2::{Digest, Sha256};
+        rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut h = Sha256::new();
+        h.update(b"mcview-tree-v1\0");
+        h.update((rows.len() as u64).to_le_bytes());
+        for (rel, target, (len, mtime, ctime, ino, dev)) in &rows {
+            h.update((rel.len() as u64).to_le_bytes());
+            h.update(rel.as_bytes());
+            h.update([*target as u8]);
+            h.update(len.to_le_bytes());
+            h.update(mtime.to_le_bytes());
+            h.update(ctime.to_le_bytes());
+            h.update(ino.to_le_bytes());
+            h.update(dev.to_le_bytes());
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    });
+    Walk {
+        files,
+        walk_order,
+        stamp,
+    }
+}
+
+/// One collected file: its facts, the hash of their canonical JSON text
+/// (feeds the index-level facts hash; see `Index::facts_hash`) and the
+/// pack key it lives under (absent when the disk cache is disabled).
+pub(crate) struct CollectedFile {
+    pub facts: FileFacts,
+    pub facts_hash: String,
+    pub cache_key: Option<String>,
+}
+
+pub(crate) type Collected = BTreeMap<String, CollectedFile>;
+
+/// Extract every file of the walk (parallel; the map is `BTreeMap`, so
+/// completion order cannot leak). Uses the caller's [`DiskCache`]: one
+/// instance per process, so the pack is loaded once no matter how many
+/// phases (collect, derived blobs) touch it afterwards.
+pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collected {
     let use_cache = !cache_disabled();
     // One lock for the whole warm run: the snapshot shares the pack bytes
     // (`Arc`, no ~13 MB copy) and the parallel loop below never touches
@@ -150,19 +215,28 @@ pub(crate) fn collect(
     } else {
         BTreeMap::new()
     };
-    let found: Vec<(String, (FileFacts, String), Option<String>)> = files
+    let found: Vec<(String, (FileFacts, String), Option<String>, Option<String>)> = files
         .par_iter()
         .filter_map(|(rel, path)| {
             extract_one_snapped(rel, path, disk, use_cache, &snap)
-                .map(|(pair, live)| (rel.clone(), pair, live))
+                .map(|(pair, key, live)| (rel.clone(), pair, key, live))
         })
         .collect();
     if use_cache {
-        disk.note_live(found.iter().filter_map(|(_, _, live)| live.clone()));
+        disk.note_live(found.iter().filter_map(|(_, _, _, live)| live.clone()));
     }
     let out: Collected = found
         .into_iter()
-        .map(|(rel, pair, _)| (rel, pair))
+        .map(|(rel, (facts, facts_hash), cache_key, _)| {
+            (
+                rel,
+                CollectedFile {
+                    facts,
+                    facts_hash,
+                    cache_key,
+                },
+            )
+        })
         .collect();
     // T-RUST-19E: closing sweep — only this run's live keys stay packed;
     // other builds, deleted files and changed-content keys are dropped.
@@ -231,7 +305,8 @@ pub(crate) fn extract_one(
 
 /// Bulk-loop variant of [`extract_one`]: the cache lookup hits the
 /// caller-held [`snapshot`](DiskCache::snapshot) with zero locks — the
-/// parallel warm loop never touches the mutex. Returns the pair plus the
+/// parallel warm loop never touches the mutex. Returns the pair, the pack
+/// key it lives under (`None` when the disk cache is disabled) and the
 /// observed key for the caller's batched [`note_live`](DiskCache::note_live)
 /// (`None` on misses: `put` marks live itself; `None` pairs carry no key).
 /// Single-file callers ([`update_file`](crate::Index::update_file)) keep
@@ -243,7 +318,7 @@ fn extract_one_snapped(
     disk: &DiskCache,
     use_cache: bool,
     snap: &BTreeMap<String, Value>,
-) -> Option<((FileFacts, String), Option<String>)> {
+) -> Option<((FileFacts, String), Option<String>, Option<String>)> {
     let bytes = std::fs::read(path).ok()?;
     let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
     if let Some(k) = &key {
@@ -253,7 +328,7 @@ fn extract_one_snapped(
             }
             if let Some(text) = facts_text(hit) {
                 if let Ok(facts) = serde_json::from_slice::<FileFacts>(text.as_bytes()) {
-                    return Some(((facts, sha256_hex(hit)), Some(k.clone())));
+                    return Some(((facts, sha256_hex(hit)), Some(k.clone()), Some(k.clone())));
                 }
             }
             // Corrupt/drifted entry: fall through and re-extract over it.
@@ -268,7 +343,7 @@ fn extract_one_snapped(
                 Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
                 None => sha256_hex(&facts_bytes(&stored)),
             };
-            Some(((facts, hash), None))
+            Some(((facts, hash), key, None))
         }
         None => {
             if let Some(k) = &key {
@@ -294,4 +369,240 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---------------------------------------------------------- fast path meta
+//
+// T-RUST-19CS: a full run leaves, under `.mcview/`, the tree stamp it
+// walked, the config fingerprint, the code stamp, the `facts_hash` and the
+// per-file `(facts_hash, pack key)` of that run. The next process walks the
+// tree (stat only) and, when the stamp matches, serves the derivations from
+// the pack without reading or hashing any file and without deserializing
+// the facts (they are materialized on demand from the pack). Any doubt —
+// absent, unreadable, another code version, `MCVIEW_EXTRACT_NO_CACHE=1` —
+// is a miss and the old full path runs.
+
+/// Name of the fast-path snapshot inside `<root>/.mcview/`.
+pub(crate) const FAST_META_NAME: &str = "tree.meta";
+
+const FAST_META_MAGIC: &[u8; 8] = b"MCVTRM1\0";
+
+/// Refuse absurd counts before allocating (a corrupt file is a miss).
+const FAST_META_MAX_FILES: u32 = 10_000_000;
+
+/// One file in the fast-path snapshot: the hash of its facts (the index
+/// hash input) and the pack key they are stored under.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FastFile {
+    pub facts_hash: String,
+    pub cache_key: String,
+}
+
+/// Everything a full run leaves for the next one. `code` is the build's
+/// version stamp: a different extractor, index format or fast-path format
+/// makes the snapshot invisible (never a wrong hit).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FastMeta {
+    pub code: String,
+    pub config: String,
+    pub tree: String,
+    pub facts_hash: String,
+    pub files: BTreeMap<String, FastFile>,
+}
+
+fn put_text(out: &mut Vec<u8>, s: &str) {
+    out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn take_text(bytes: &[u8], pos: &mut usize) -> Option<String> {
+    let len = u32::from_le_bytes(bytes.get(*pos..*pos + 4)?.try_into().ok()?) as usize;
+    *pos += 4;
+    let text = std::str::from_utf8(bytes.get(*pos..*pos + len)?).ok()?;
+    *pos += len;
+    Some(text.to_owned())
+}
+
+impl FastMeta {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64 + self.files.len() * 160);
+        out.extend_from_slice(FAST_META_MAGIC);
+        put_text(&mut out, &self.code);
+        put_text(&mut out, &self.config);
+        put_text(&mut out, &self.tree);
+        put_text(&mut out, &self.facts_hash);
+        out.extend_from_slice(&(self.files.len() as u32).to_le_bytes());
+        for (rel, f) in &self.files {
+            put_text(&mut out, rel);
+            put_text(&mut out, &f.facts_hash);
+            put_text(&mut out, &f.cache_key);
+        }
+        out
+    }
+
+    /// Strict: magic, every length inside the buffer, UTF-8, no trailing
+    /// bytes. Anything else is `None` (a miss, never wrong facts).
+    fn decode(bytes: &[u8]) -> Option<FastMeta> {
+        if bytes.get(..8) != Some(FAST_META_MAGIC.as_slice()) {
+            return None;
+        }
+        let mut pos = 8;
+        let code = take_text(bytes, &mut pos)?;
+        let config = take_text(bytes, &mut pos)?;
+        let tree = take_text(bytes, &mut pos)?;
+        let facts_hash = take_text(bytes, &mut pos)?;
+        let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+        pos += 4;
+        if n > FAST_META_MAX_FILES {
+            return None;
+        }
+        let mut files = BTreeMap::new();
+        for _ in 0..n {
+            let rel = take_text(bytes, &mut pos)?;
+            let facts_hash = take_text(bytes, &mut pos)?;
+            let cache_key = take_text(bytes, &mut pos)?;
+            files.insert(rel, FastFile { facts_hash, cache_key });
+        }
+        if pos != bytes.len() {
+            return None;
+        }
+        Some(FastMeta { code, config, tree, facts_hash, files })
+    }
+}
+
+pub(crate) fn fast_meta_path(root: &Path) -> PathBuf {
+    root.join(".mcview").join(FAST_META_NAME)
+}
+
+/// The snapshot of the last full run, or `None` on any doubt (absent,
+/// unreadable, corrupt).
+pub(crate) fn read_fast_meta(root: &Path) -> Option<FastMeta> {
+    FastMeta::decode(&std::fs::read(fast_meta_path(root)).ok()?)
+}
+
+/// Write the snapshot atomically (temp + rename). Best effort: a failure
+/// only costs the next run the full path.
+pub(crate) fn write_fast_meta(root: &Path, meta: &FastMeta) {
+    let dir = root.join(".mcview");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!(".tmp-tree-{}", std::process::id()));
+    if std::fs::write(&tmp, meta.encode()).is_ok() {
+        if std::fs::rename(&tmp, fast_meta_path(root)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mcview-index-collect-{}-{tag}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp root");
+        dir
+    }
+
+    fn cfg(root: &Path) -> Config {
+        Config {
+            root: root.to_path_buf(),
+            language: "rust".to_owned(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn fast_meta_roundtrip_and_strict_decode() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "src/a.rs".to_owned(),
+            FastFile {
+                facts_hash: "f".repeat(64),
+                cache_key: format!("{}-{}-{}", "c".repeat(64), "e".repeat(64), "0123456789abcdef"),
+            },
+        );
+        let meta = FastMeta {
+            code: "fast1|3|x|y".to_owned(),
+            config: "cfg".to_owned(),
+            tree: "t".repeat(64),
+            facts_hash: "h".repeat(64),
+            files,
+        };
+        let bytes = meta.encode();
+        assert_eq!(FastMeta::decode(&bytes), Some(meta.clone()));
+        // Trailing garbage, a truncated value and a foreign magic are all
+        // a miss (the caller falls back to the full path).
+        let mut tail = bytes.clone();
+        tail.push(0);
+        assert_eq!(FastMeta::decode(&tail), None);
+        assert_eq!(FastMeta::decode(&bytes[..bytes.len() - 1]), None);
+        assert_eq!(FastMeta::decode(b"not a fast path"), None);
+        assert_eq!(FastMeta::decode(&[]), None);
+    }
+
+    /// Candado (a) en el mapa: una edición del mismo tamaño con el mtime
+    /// repuesto a mano no puede dejar la huella igual (ctime/inodo en
+    /// unix la delatan).
+    #[test]
+    fn tree_stamp_changes_when_content_changes_with_mtime_restored() {
+        let root = temp_root("stamp");
+        std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
+        let cfg = cfg(&root);
+        let antes = walk(&root, &cfg, &[]);
+        assert!(antes.stamp.is_some(), "un árbol legible tiene huella");
+        let path = root.join("a.rs");
+        let mtime = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        std::fs::write(&path, "pub fn beta() {}\n").expect("edición");
+        let f = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("abre a.rs");
+        f.set_times(std::fs::FileTimes::new().set_modified(mtime))
+            .expect("repone mtime");
+        drop(f);
+        let despues = walk(&root, &cfg, &[]);
+        assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tree_stamp_survives_a_touch_and_follows_the_file_set() {
+        let root = temp_root("stamp-set");
+        std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
+        let cfg = cfg(&root);
+        let uno = walk(&root, &cfg, &[]);
+        // touch: mtime nuevo, mismo contenido ⇒ la huella cambia (el
+        // camino completo responde igual; el candado vive en el CLI).
+        let f = std::fs::File::options()
+            .write(true)
+            .open(root.join("a.rs"))
+            .expect("abre a.rs");
+        f.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)),
+        )
+        .expect("touch");
+        drop(f);
+        let dos = walk(&root, &cfg, &[]);
+        assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");
+        // Borrar + agregar: el conjunto de rutas cambia.
+        std::fs::remove_file(root.join("a.rs")).expect("borra");
+        std::fs::write(root.join("b.rs"), "pub fn beta() {}\n").expect("b.rs");
+        let tres = walk(&root, &cfg, &[]);
+        assert_ne!(dos.stamp, tres.stamp, "otro conjunto de archivos, otra huella");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

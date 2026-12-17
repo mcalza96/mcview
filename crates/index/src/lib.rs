@@ -51,13 +51,27 @@ mod blob;
 mod timings;
 
 use collect::Collected;
-use mcview_extract::cache::{cache_disabled, DiskCache};
+use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_facts::{is_git_tree, Config, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
+
+// TEMPORAL (perfilado T-RUST-19CS): se retira antes del commit.
+macro_rules! t19cs {
+    ($et:expr, $($arg:tt)*) => {
+        if std::env::var_os("MCVIEW_19CS_TIMINGS").is_some() {
+            eprintln!(
+                "19cs {:>8.1}ms {}",
+                $et.elapsed().as_secs_f64() * 1000.0,
+                format!($($arg)*)
+            );
+        }
+    };
+}
 
 /// Index-cache format version. Bump whenever the derived blob's meaning
 /// changes (graph conversion, PageRank inputs): older entries are
@@ -69,6 +83,19 @@ pub const INDEX_CACHE_VERSION: &str = "3";
 /// of [`Index::facts_hash`], so a change in how edges resolve or views
 /// derive invalidates the derived cache without a manual version bump.
 pub const INDEX_CODE_HASH: &str = env!("INDEX_CODE_HASH");
+
+/// Stamp of the fast-path snapshot's meaning (T-RUST-19CS): its own
+/// format plus every hash the snapshot's content depends on. A different
+/// extractor, index format or index code makes the stored snapshot
+/// invisible instead of trusted.
+fn fast_code_stamp() -> String {
+    format!(
+        "fast1|{}|{}|{}",
+        INDEX_CACHE_VERSION,
+        INDEX_CODE_HASH,
+        mcview_extract::cache::EXTRACTOR_CODE_HASH
+    )
+}
 
 /// Census answer: counts, liveness levels and the runtime proof —
 /// everything the summary view prints, computed once here so the CLI
@@ -124,6 +151,14 @@ struct Derived {
     resolved: Option<mcview_graph::Graph>,
 }
 
+/// Lazy facts of a fast-path open (T-RUST-19CS): the pack as loaded and
+/// the key of each file's facts in it. Deserialized on the first
+/// [`Index::facts`] call, never before.
+struct PendingFacts {
+    pack: BTreeMap<String, Value>,
+    keys: BTreeMap<String, String>,
+}
+
 /// The index. See the crate docs for the consumption pattern.
 pub struct Index {
     cfg: Config,
@@ -134,11 +169,18 @@ pub struct Index {
     config_fingerprint: String,
     excluded: Vec<regex::Regex>,
     /// `os.walk` position per relpath at open time (see
-    /// `collect::walk_order`): the first-appearance order the
+    /// `collect::walk`): the first-appearance order the
     /// duplicates derivation breaks ties with, like Python's insertion
     /// order. Files pushed later simply have no position.
     walk_pos: BTreeMap<String, usize>,
-    facts: BTreeMap<String, FileFacts>,
+    /// The facts, deserialized on first use (T-RUST-19CS): a fast-path
+    /// open leaves this empty and `pending` describes where each file's
+    /// facts live in the already-loaded pack. Always in sync with
+    /// `file_hashes` (same relpaths).
+    facts: OnceLock<BTreeMap<String, FileFacts>>,
+    /// Fast path only: the loaded pack plus the key of each file's facts,
+    /// so [`Index::facts`] can deserialize exactly what it is asked for.
+    pending: Option<PendingFacts>,
     file_hashes: BTreeMap<String, String>,
     disk: DiskCache,
     derived: Option<Derived>,
@@ -190,46 +232,128 @@ impl Index {
         // blobs below merge over that same loaded pack — a second
         // instance would gunzip + parse the whole pack all over again.
         let disk = DiskCache::new(&cfg.root);
-        let (facts, file_hashes): (BTreeMap<String, FileFacts>, BTreeMap<String, String>) =
-            match given {
-                Some(f) => f
-                    .into_iter()
-                    .map(|(rel, ff)| {
-                        let h = collect::facts_hash(&ff);
-                        ((rel.clone(), ff), (rel, h))
-                    })
-                    .fold(
-                        (BTreeMap::new(), BTreeMap::new()),
-                        |(mut fs, mut hs), ((r1, ff), (r2, h))| {
-                            fs.insert(r1, ff);
-                            hs.insert(r2, h);
-                            (fs, hs)
-                        },
-                    ),
-                None => {
-                    let _t = timings::Stage::new("collect");
-                    let collected: Collected =
-                        collect::collect(&cfg.root, &cfg, &excluded, &disk);
-                    _t.end();
-                    let mut fs = BTreeMap::new();
-                    let mut hs = BTreeMap::new();
-                    for (rel, (ff, h)) in collected {
-                        hs.insert(rel.clone(), h);
-                        fs.insert(rel, ff);
-                    }
-                    (fs, hs)
-                }
-            };
+        let t = std::time::Instant::now();
+        // One walk: wanted files (to collect), `os.walk` order and the
+        // tree stamp the fast path compares (T-RUST-19CS).
+        let walk = collect::walk(&cfg.root, &cfg, &excluded);
+        t19cs!(t, "walk ({} files)", walk.files.len());
         let pcfg = derived::to_project_config(&cfg);
-        let walk_pos = collect::walk_order(&cfg.root, &cfg);
+        if let Some(f) = given {
+            let mut fs = BTreeMap::new();
+            let mut hs = BTreeMap::new();
+            for (rel, ff) in f {
+                hs.insert(rel.clone(), collect::facts_hash(&ff));
+                fs.insert(rel, ff);
+            }
+            return Ok(Index {
+                cfg,
+                pcfg,
+                config_fingerprint,
+                excluded,
+                walk_pos: walk.walk_order,
+                facts: OnceLock::from(fs),
+                pending: None,
+                file_hashes: hs,
+                disk,
+                derived: None,
+                runtime: None,
+                generated: None,
+            });
+        }
+        // Fast path (T-RUST-19CS): the tree stamp, the config and the code
+        // stamp match the last full run, so nothing is read or hashed and
+        // the facts stay in the pack until someone asks for them.
+        if !cache_disabled() {
+            if let Some(meta) = collect::read_fast_meta(&cfg.root) {
+                let file_hashes: BTreeMap<String, String> = meta
+                    .files
+                    .iter()
+                    .map(|(rel, f)| (rel.clone(), f.facts_hash.clone()))
+                    .collect();
+                let coherent = meta.code == fast_code_stamp()
+                    && meta.config == config_fingerprint
+                    && walk.stamp.as_deref() == Some(meta.tree.as_str())
+                    && meta.facts_hash == Index::facts_hash_of(&config_fingerprint, &file_hashes);
+                if coherent {
+                    let t = std::time::Instant::now();
+                    let pack = disk.snapshot();
+                    t19cs!(t, "pack snapshot ({} keys)", pack.len());
+                    // Every facts value must still be there: the pack is the
+                    // only source the lazy path can read.
+                    if meta.files.values().all(|f| pack.contains_key(&f.cache_key)) {
+                        let t = std::time::Instant::now();
+                        disk.note_live(meta.files.values().map(|f| f.cache_key.clone()));
+                        t19cs!(t, "note_live");
+                        return Ok(Index {
+                            cfg,
+                            pcfg,
+                            config_fingerprint,
+                            excluded,
+                            walk_pos: walk.walk_order,
+                            facts: OnceLock::new(),
+                            pending: Some(PendingFacts {
+                                pack,
+                                keys: meta
+                                    .files
+                                    .into_iter()
+                                    .map(|(rel, f)| (rel, f.cache_key))
+                                    .collect(),
+                            }),
+                            file_hashes,
+                            disk,
+                            derived: None,
+                            runtime: None,
+                            generated: None,
+                        });
+                    }
+                }
+            }
+        }
+        let _t = timings::Stage::new("collect");
+        let collected: Collected = collect::collect(&walk.files, &disk);
+        _t.end();
+        let mut fs = BTreeMap::new();
+        let mut hs = BTreeMap::new();
+        let mut meta_files = BTreeMap::new();
+        for (rel, c) in collected {
+            hs.insert(rel.clone(), c.facts_hash.clone());
+            if let Some(key) = c.cache_key {
+                meta_files.insert(
+                    rel.clone(),
+                    collect::FastFile {
+                        facts_hash: c.facts_hash,
+                        cache_key: key,
+                    },
+                );
+            }
+            fs.insert(rel, c.facts);
+        }
+        // Leave the snapshot for the next process (never when the cache is
+        // off: the oracle must not read or write it, and an incomplete walk
+        // has no stamp to trust).
+        if !cache_disabled() {
+            if let Some(tree) = &walk.stamp {
+                collect::write_fast_meta(
+                    &cfg.root,
+                    &collect::FastMeta {
+                        code: fast_code_stamp(),
+                        config: config_fingerprint.clone(),
+                        tree: tree.clone(),
+                        facts_hash: Index::facts_hash_of(&config_fingerprint, &hs),
+                        files: meta_files,
+                    },
+                );
+            }
+        }
         Ok(Index {
             cfg,
             pcfg,
             config_fingerprint,
             excluded,
-            walk_pos,
-            facts,
-            file_hashes,
+            walk_pos: walk.walk_order,
+            facts: OnceLock::from(fs),
+            pending: None,
+            file_hashes: hs,
             disk,
             derived: None,
             runtime: None,
@@ -247,12 +371,60 @@ impl Index {
         &self.pcfg
     }
 
+    /// The indexed facts, deserialized on first use (T-RUST-19CS): a
+    /// fast-path open leaves them in the already-loaded pack, so this only
+    /// pays when the caller really reads facts.
     pub fn facts(&self) -> &BTreeMap<String, FileFacts> {
-        &self.facts
+        self.facts.get_or_init(|| self.materialize_facts())
+    }
+
+    /// The facts, materialized and mutable (incremental updates).
+    fn facts_mut(&mut self) -> &mut BTreeMap<String, FileFacts> {
+        if self.facts.get().is_none() {
+            let facts = self.materialize_facts();
+            let _ = self.facts.set(facts);
+        }
+        self.facts.get_mut().expect("facts just materialized")
+    }
+
+    /// Deserialize the facts of a fast-path open from the loaded pack.
+    /// A value that is absent or no longer parses is re-extracted from its
+    /// file (the tree stamp says its content did not change), so a damaged
+    /// cache entry costs one file, never a wrong answer.
+    fn materialize_facts(&self) -> BTreeMap<String, FileFacts> {
+        let Some(pending) = &self.pending else {
+            return BTreeMap::new();
+        };
+        // This run observed these keys: keep them through any sweep.
+        self.disk.note_live(pending.keys.values().cloned());
+        let mut out = BTreeMap::new();
+        for (rel, key) in &pending.keys {
+            let parsed = pending.pack.get(key).and_then(|value| {
+                let text = mcview_extract::cache::facts_text(value.as_bytes())?;
+                serde_json::from_str::<FileFacts>(&text).ok()
+            });
+            let facts = match parsed {
+                Some(f) => Some(f),
+                None => collect::extract_one(
+                    rel,
+                    &self.cfg.root.join(rel),
+                    &self.disk,
+                    !cache_disabled(),
+                )
+                .map(|(f, _)| f),
+            };
+            if let Some(f) = facts {
+                out.insert(rel.clone(), f);
+            }
+        }
+        out
     }
 
     pub fn file_count(&self) -> usize {
-        self.facts.len()
+        // `file_hashes` tracks the facts' relpaths exactly (both are
+        // inserted and removed together), so the count never forces the
+        // lazy deserialization.
+        self.file_hashes.len()
     }
 
     /// Archivos generados del proyecto (T-RUST-18K, área `generated`,
@@ -263,13 +435,15 @@ impl Index {
     /// los aparta (`--status` los cuenta aparte, duplicados al final).
     pub fn generated_files(&mut self) -> &BTreeSet<String> {
         if self.generated.is_none() {
-            let rels: Vec<String> = self.facts.keys().cloned().collect();
+            let t = std::time::Instant::now();
+            let rels: Vec<String> = self.file_hashes.keys().cloned().collect();
             let set = mcview_facts::generated::scan_with(
                 &self.cfg.root,
                 &rels,
                 &self.cfg.generated_dirs,
                 &self.cfg.generated_files,
             );
+            t19cs!(t, "generated scan ({} files)", rels.len());
             self.generated = Some(set);
         }
         self.generated.as_ref().expect("generated just ensured")
@@ -280,15 +454,25 @@ impl Index {
     /// derivations (graph, PageRank, duplicates over the same config)
     /// are equal — that is what both cache layers key on.
     pub fn facts_hash(&self) -> String {
+        Self::facts_hash_of(&self.config_fingerprint, &self.file_hashes)
+    }
+
+    /// [`facts_hash`](Self::facts_hash) over explicit inputs: the
+    /// fast-path snapshot stores it and checks it against its own file
+    /// hashes before serving them.
+    fn facts_hash_of(
+        config_fingerprint: &str,
+        file_hashes: &BTreeMap<String, String>,
+    ) -> String {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        h.update(self.config_fingerprint.as_bytes());
+        h.update(config_fingerprint.as_bytes());
         h.update(b"\0");
         h.update(INDEX_CACHE_VERSION.as_bytes());
         h.update(b"\0");
         h.update(INDEX_CODE_HASH.as_bytes());
         h.update(b"\0");
-        for (rel, fh) in &self.file_hashes {
+        for (rel, fh) in file_hashes {
             h.update(rel.as_bytes());
             h.update(b"\0");
             h.update(fh.as_bytes());
@@ -309,14 +493,14 @@ impl Index {
 
     fn set_file(&mut self, rel: &str, facts: FileFacts, hash: String) -> bool {
         let changed = self.file_hashes.get(rel) != Some(&hash);
-        self.facts.insert(rel.to_owned(), facts);
+        self.facts_mut().insert(rel.to_owned(), facts);
         self.file_hashes.insert(rel.to_owned(), hash);
         changed
     }
 
     /// Forget one file. Returns true iff it was indexed.
     pub fn remove_file(&mut self, rel: &str) -> bool {
-        let had = self.facts.remove(rel).is_some();
+        let had = self.facts_mut().remove(rel).is_some();
         self.file_hashes.remove(rel);
         had
     }
@@ -356,7 +540,9 @@ impl Index {
     // --------------------------------------------------------- derivations
 
     fn ensure_derived(&mut self) {
+        let t = std::time::Instant::now();
         let hash = self.facts_hash();
+        t19cs!(t, "facts_hash");
         if self.derived.as_ref().is_some_and(|d| d.hash == hash) {
             return;
         }
@@ -366,7 +552,9 @@ impl Index {
             // `get_bytes`: read the stored blob in place, without copying
             // it first (binary since v3).
             if let Some(bytes) = self.disk.get_bytes(&key) {
+                t19cs!(t, "derived get_bytes ({} bytes)", bytes.len());
                 if let Some((views, rank, duplicates)) = blob::decode(&bytes) {
+                    t19cs!(t, "derived blob decode ({} symbols)", views.symbols.len());
                     self.derived = Some(Derived {
                         hash,
                         views,
@@ -381,7 +569,7 @@ impl Index {
             }
         }
         let _tb = timings::Stage::new("graph_build");
-        let resolved = mcview_graph::build(&self.facts, &self.cfg);
+        let resolved = mcview_graph::build(self.facts(), &self.cfg);
         _tb.end();
         let _tv = timings::Stage::new("to_views_graph");
         // El grafo resuelto se consume al armar las vistas: no se guarda una
@@ -487,7 +675,7 @@ impl Index {
             .duplicates
             .is_none()
         {
-            let entries = derived::duplicate_entries(&self.facts, &self.cfg, &self.walk_pos);
+            let entries = derived::duplicate_entries(self.facts(), &self.cfg, &self.walk_pos);
             let _td = timings::Stage::new("duplicates");
             let report =
                 mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
@@ -507,7 +695,7 @@ impl Index {
     /// funciones que usan un marcador crudo fuera del canónico. Sin
     /// caché: el barrido es lineal y no toca el blob derivado.
     pub fn primitives(&mut self) -> mcview_views::primitives::PrimitivesReport {
-        let entries = derived::primitive_entries(&self.facts);
+        let entries = derived::primitive_entries(self.facts());
         let decls = derived::primitive_decls(&self.cfg);
         mcview_views::primitives::analyze(&entries, &decls)
     }
@@ -558,7 +746,7 @@ impl Index {
         Census {
             name: self.pcfg.name.clone(),
             symbols,
-            files: self.facts.len(),
+            files: self.file_count(),
             reasons,
             levels,
             proven,
@@ -577,7 +765,7 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::HomonymGroup> {
-        let entries = derived::homonym_entries(&self.facts, &self.cfg);
+        let entries = derived::homonym_entries(self.facts(), &self.cfg);
         let groups = mcview_views::homonyms::analyze(&entries);
         mcview_views::homonyms::homonyms_of_target(&groups, files)
     }
@@ -591,7 +779,7 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
-        let entries = derived::homonym_entries(&self.facts, &self.cfg);
+        let entries = derived::homonym_entries(self.facts(), &self.cfg);
         mcview_views::homonyms::cross_type_copies(&entries)
             .into_iter()
             .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
@@ -733,7 +921,7 @@ impl Index {
     pub fn snapshot(&mut self) -> mcview_views::diff::Snapshot {
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
-        derived::snapshot_from(&self.facts, &self.cfg, &d.views, &d.rank.clone())
+        derived::snapshot_from(self.facts(), &self.cfg, &d.views, &d.rank.clone())
     }
 
     /// `views/diff.py:snapshot_of`: the snapshot at `ref` (a detached
@@ -1320,7 +1508,9 @@ mod tests {
         }
         // Windows checks out CRLF (`core.autocrlf`): compare on LF.
         let src = include_str!("lib.rs").replace("\r\n", "\n");
-        let body = &src[src.find("pub fn facts_hash").unwrap()..];
+        // The hashing body lives in `facts_hash_of` (the public
+        // `facts_hash` delegates to it); the code hash must be mixed there.
+        let body = &src[src.find("fn facts_hash_of").unwrap()..];
         let body = &body[..body.find("\n    }\n").unwrap()];
         assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");
     }

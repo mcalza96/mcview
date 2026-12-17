@@ -469,6 +469,30 @@ impl RsCtx {
 
     /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
     /// fuera del layout.
+    /// T-RUST-19CI: a path written with a workspace package's name
+    /// (`mcview_views::diff::compare`) in the extractor's naming, which
+    /// roots every symbol's module at the crate DIRECTORY (`views::diff`):
+    /// the extractor reads one file and cannot know the package name, so
+    /// the qualified path of every cross-crate call never matched. Only the
+    /// first segment changes, and only when it names a workspace package
+    /// whose directory differs from it.
+    fn normalizar_ruta(&self, path: &str) -> String {
+        let (first, rest) = match path.split_once("::") {
+            Some((f, r)) => (f, Some(r)),
+            None => (path, None),
+        };
+        for (dir, pkg) in &self.pkgs {
+            let dir_id = dir.replace('-', "_");
+            if pkg.replace('-', "_") == first && dir_id != first {
+                return match rest {
+                    Some(r) => format!("{dir_id}::{r}"),
+                    None => dir_id,
+                };
+            }
+        }
+        path.to_string()
+    }
+
     fn crate_dir(&self, rel: &str) -> Option<String> {
         if let Some(rest) = rel.strip_prefix("crates/") {
             if !self.has_crates_dir {
@@ -1638,7 +1662,7 @@ fn angostar_despacho_calificado(
     {
         return None;
     }
-    let quedan: Vec<String> = targets
+    let mut quedan: Vec<String> = targets
         .iter()
         .filter(|t| {
             let por_dueno = match g.dueno.get(*t) {
@@ -1650,12 +1674,33 @@ fn angostar_despacho_calificado(
         })
         .cloned()
         .collect();
+    // T-RUST-19CI: `modulo::X::m` (the extractor writes the module a `use`
+    // brought `X` from) names which `X`: a homonym type in another module
+    // (`struct Index` in the caller's crate) is not that `X`, and neither
+    // are its methods. Without a module in the path, as before.
+    let modulo_x: Option<String> = {
+        let segs: Vec<&str> = path.split("::").collect();
+        (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
+    };
+    let en_modulo = |id: &String| -> bool {
+        match &modulo_x {
+            Some(m) => g.symmod.get(id).map(String::as_str) == Some(m.as_str()),
+            None => true,
+        }
+    };
+    if modulo_x.is_some() {
+        let del_modulo: Vec<String> = quedan.iter().filter(|t| en_modulo(t)).cloned().collect();
+        if !del_modulo.is_empty() {
+            quedan = del_modulo;
+        }
+    }
     let tipos_x = g
         .by_name
         .get(&x)
         .map(|ids| {
             ids.iter()
                 .filter(|id| g.symbols.get(*id).is_some_and(|s| s.kind == "type"))
+                .filter(|id| modulo_x.is_none() || en_modulo(id))
                 .count()
         })
         .unwrap_or(0);
@@ -2943,7 +2988,8 @@ fn refer(
     ts: Option<&TsFiltro>,
 ) {
     if let Some(ctx) = rs_ctx {
-        refer_rust(g, rel, line, name, fuerza, lexico, path, alias, ctx, rs_uses, rs_glob);
+        let path = ctx.normalizar_ruta(path);
+        refer_rust(g, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob);
         return;
     }
     let mut targets: Option<&Vec<String>> = g.by_name.get(name);

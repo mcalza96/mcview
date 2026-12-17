@@ -452,30 +452,17 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // TEMPORAL (perfilado T-RUST-19CS): se retira antes del commit.
-    let mut t19 = Instant::now();
-    let mut marca = |n: &str| {
-        if std::env::var_os("MCVIEW_19CS_TIMINGS").is_some() {
-            eprintln!("cli {:>8.1}ms {n}", t19.elapsed().as_secs_f64() * 1000.0);
-        }
-        t19 = Instant::now();
-    };
-    marca("index open");
-
     // La unión hechos→grafo→vistas→censo y sus cachés viven en
     // `mcview-index` (T-RUST-10B); el CLI consume el índice y presenta.
     // `facts_cfg` queda para la rama `--seams`, que lee su `seams` crudo.
     let facts_cfg = index.config().clone();
     let pcfg = index.project_config().clone();
     let rank = index.pagerank().clone();
-    marca("pagerank");
     let census = index.census();
-    marca("census");
     // T-RUST-18K (área `generated`, M-417): el conjunto se calcula una vez
     // por corrida (una lectura de cabecera por archivo, cacheada): la
     // presentación lo aparta, el grafo queda intacto.
     let generated = index.generated_files().clone();
-    marca("generated");
     let proven = census.proven.clone();
     let window = census.window;
     // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
@@ -494,7 +481,6 @@ fn main() {
         } else {
             None
         };
-    marca("duplicates");
     // REDUNDANCY para el resumen se calcula justo antes de imprimirlo
     // (como `mcview.py`, tras el despacho de modos): ningún modo
     // intermedio la paga.

@@ -60,18 +60,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
-// TEMPORAL (perfilado T-RUST-19CS): se retira antes del commit.
-macro_rules! t19cs {
-    ($et:expr, $($arg:tt)*) => {
-        if std::env::var_os("MCVIEW_19CS_TIMINGS").is_some() {
-            eprintln!(
-                "19cs {:>8.1}ms {}",
-                $et.elapsed().as_secs_f64() * 1000.0,
-                format!($($arg)*)
-            );
-        }
-    };
-}
 
 /// Index-cache format version. Bump whenever the derived blob's meaning
 /// changes (graph conversion, PageRank inputs): older entries are
@@ -232,11 +220,9 @@ impl Index {
         // blobs below merge over that same loaded pack — a second
         // instance would gunzip + parse the whole pack all over again.
         let disk = DiskCache::new(&cfg.root);
-        let t = std::time::Instant::now();
         // One walk: wanted files (to collect), `os.walk` order and the
         // tree stamp the fast path compares (T-RUST-19CS).
         let walk = collect::walk(&cfg.root, &cfg, &excluded);
-        t19cs!(t, "walk ({} files)", walk.files.len());
         let pcfg = derived::to_project_config(&cfg);
         if let Some(f) = given {
             let mut fs = BTreeMap::new();
@@ -275,15 +261,11 @@ impl Index {
                     && walk.stamp.as_deref() == Some(meta.tree.as_str())
                     && meta.facts_hash == Index::facts_hash_of(&config_fingerprint, &file_hashes);
                 if coherent {
-                    let t = std::time::Instant::now();
                     let pack = disk.snapshot();
-                    t19cs!(t, "pack snapshot ({} keys)", pack.len());
                     // Every facts value must still be there: the pack is the
                     // only source the lazy path can read.
                     if meta.files.values().all(|f| pack.contains_key(&f.cache_key)) {
-                        let t = std::time::Instant::now();
                         disk.note_live(meta.files.values().map(|f| f.cache_key.clone()));
-                        t19cs!(t, "note_live");
                         return Ok(Index {
                             cfg,
                             pcfg,
@@ -435,7 +417,6 @@ impl Index {
     /// los aparta (`--status` los cuenta aparte, duplicados al final).
     pub fn generated_files(&mut self) -> &BTreeSet<String> {
         if self.generated.is_none() {
-            let t = std::time::Instant::now();
             let rels: Vec<String> = self.file_hashes.keys().cloned().collect();
             let set = mcview_facts::generated::scan_with(
                 &self.cfg.root,
@@ -443,7 +424,6 @@ impl Index {
                 &self.cfg.generated_dirs,
                 &self.cfg.generated_files,
             );
-            t19cs!(t, "generated scan ({} files)", rels.len());
             self.generated = Some(set);
         }
         self.generated.as_ref().expect("generated just ensured")
@@ -540,9 +520,7 @@ impl Index {
     // --------------------------------------------------------- derivations
 
     fn ensure_derived(&mut self) {
-        let t = std::time::Instant::now();
         let hash = self.facts_hash();
-        t19cs!(t, "facts_hash");
         if self.derived.as_ref().is_some_and(|d| d.hash == hash) {
             return;
         }
@@ -552,9 +530,7 @@ impl Index {
             // `get_bytes`: read the stored blob in place, without copying
             // it first (binary since v3).
             if let Some(bytes) = self.disk.get_bytes(&key) {
-                t19cs!(t, "derived get_bytes ({} bytes)", bytes.len());
                 if let Some((views, rank, duplicates)) = blob::decode(&bytes) {
-                    t19cs!(t, "derived blob decode ({} symbols)", views.symbols.len());
                     self.derived = Some(Derived {
                         hash,
                         views,

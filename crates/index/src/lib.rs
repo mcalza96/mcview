@@ -701,6 +701,15 @@ impl Index {
             let mut idx = Index::open(toml_path)?;
             return Ok(idx.snapshot());
         };
+        // The base of a diff is a commit: its snapshot never changes for the
+        // same code and config, so a repeated `--diff <ref>` reads it back
+        // instead of checking the whole tree out again.
+        let memo = base_snapshot_memo(repo, r, toml_path);
+        if let Some(p) = &memo {
+            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                return Ok(snap);
+            }
+        }
         let unique = format!(
             "mcview-wt-{}-{}",
             std::process::id(),
@@ -758,10 +767,27 @@ impl Index {
                 }
                 std::fs::copy(&toml_abs, &toml_tmp).map_err(|e| format!("{e}"))?;
             }
+            // Seed the base checkout with a copy of the project's cache: the
+            // pack is keyed by content and path, so every file the two
+            // versions share is a hit instead of a full re-extraction. A
+            // copy, so the base run's own sweep never touches the original.
+            if !mcview_extract::cache::cache_disabled() {
+                if let (Ok(cur), Ok(base)) = (Config::load(&toml_abs), Config::load(&toml_tmp)) {
+                    let from = mcview_extract::cache::cache_dir(&cur.root)
+                        .join(mcview_extract::cache::PACK_NAME);
+                    let to_dir = mcview_extract::cache::cache_dir(&base.root);
+                    if from.is_file() && std::fs::create_dir_all(&to_dir).is_ok() {
+                        let _ = std::fs::copy(&from, to_dir.join(mcview_extract::cache::PACK_NAME));
+                    }
+                }
+            }
             let mut idx = Index::open(&toml_tmp)?;
             Ok(idx.snapshot())
         })();
         cleanup(&tmp);
+        if let (Ok(snap), Some(p)) = (&result, &memo) {
+            save_base_snapshot(p, snap);
+        }
         result
     }
 
@@ -1157,6 +1183,73 @@ impl Index {
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         mcview_views::sequence::trace_with(&d.views, &self.pcfg, &d.rank, entry, opts)
+    }
+}
+
+
+/// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,
+/// keyed by the resolved commit, the code that derives it (extractor and
+/// index hashes) and the config bytes. `None` when the cache is off or the
+/// ref is not a commit (then the base is always built fresh).
+fn base_snapshot_memo(repo: &Path, r: &str, toml_path: &Path) -> Option<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    if cache_disabled() {
+        return None;
+    }
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let commit = String::from_utf8(out.stdout).ok()?;
+    let toml = std::fs::read(toml_path).ok()?;
+    let root = Config::load(toml_path).ok()?.root;
+    let mut h = Sha256::new();
+    for part in [
+        commit.trim().as_bytes(),
+        INDEX_CODE_HASH.as_bytes(),
+        mcview_extract::cache::EXTRACTOR_CODE_HASH.as_bytes(),
+        INDEX_CACHE_VERSION.as_bytes(),
+        &toml,
+    ] {
+        h.update(part);
+        h.update([0u8]);
+    }
+    let key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Some(root.join(".mcview").join("diff-base").join(format!("{}.snap", &key[..32])))
+}
+
+/// Keep at most this many base snapshots; the oldest go first.
+const DIFF_BASE_KEEP: usize = 8;
+
+/// Best effort: a failed write only costs the next diff a fresh build.
+fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(snap) else { return };
+    let tmp = dir.join(format!(".tmp-{}", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let mut olds: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "snap"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if olds.len() > DIFF_BASE_KEEP {
+        olds.sort();
+        for (_, p) in &olds[..olds.len() - DIFF_BASE_KEEP] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 

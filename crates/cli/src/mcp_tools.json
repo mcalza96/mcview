@@ -57,6 +57,11 @@
           "default": false,
           "description": "With `all`, also follow edges that rest only on a name several symbols share (`new`, `as_str`). Off by default: that reach is not reach you can stand on."
         },
+        "full": {
+          "type": "boolean",
+          "default": false,
+          "description": "With `all`, add `reachable_ids`: the sorted id of EVERY reached symbol (under the same edge rule as `reachable`), not only those above the floor. For comparing or intersecting the reach of several entries."
+        },
         "runtime": {
           "type": "boolean",
           "default": false,

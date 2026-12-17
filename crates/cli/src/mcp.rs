@@ -942,7 +942,11 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
             !weak,
         );
         let mut v: Value =
-            serde_json::from_str(&crate::cmd_sequence::reach_json(&outcome)).unwrap_or(Value::Null);
+            serde_json::from_str(&crate::cmd_sequence::reach_json(
+            &outcome,
+            args.get("full").map(truthy).unwrap_or(false),
+        ))
+        .unwrap_or(Value::Null);
         if let Value::Object(m) = &mut v {
             if !m.contains_key("error") {
                 m.insert("caveat".to_owned(), Value::String(CAVEAT_REACH.to_owned()));

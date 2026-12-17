@@ -39,7 +39,8 @@ pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> Stri
 }
 
 /// JSON de `reach_all` con las claves exactas de `views/sequence.py`.
-pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome) -> String {
+/// With `full` (T-RUST-19CH), adds `reachable_ids`: every reached id.
+pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: bool) -> String {
     use mcview_views::sequence::ReachOutcome;
     match outcome {
         ReachOutcome::Error(e) => {
@@ -55,6 +56,12 @@ pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome) -> Stri
                             obj.insert(key.to_owned(), val);
                         }
                     }
+                }
+                if full {
+                    obj.insert(
+                        "reachable_ids".to_owned(),
+                        serde_json::to_value(&r.reachable_ids).unwrap(),
+                    );
                 }
             }
             serde_json::to_string_pretty(&v).unwrap()
@@ -270,12 +277,20 @@ if let Some(entry) = args.sequence.clone() {
             )
         };
         if args.json {
-            println!("{}", reach_json(&outcome));
+            println!("{}", reach_json(&outcome, args.full));
         } else {
             println!(
                 "{}",
                 mcview_views::sequence::report_reach(graph_ref, cfg_ref, &outcome)
             );
+            if let (true, mcview_views::sequence::ReachOutcome::Reached(r)) =
+                (args.full, &outcome)
+            {
+                println!("  ── EVERY REACHED SYMBOL ({}) ──", r.reachable_ids.len());
+                for id in &r.reachable_ids {
+                    println!("  {id}");
+                }
+            }
         }
         return;
     }

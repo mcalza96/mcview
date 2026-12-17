@@ -836,6 +836,11 @@ pub struct ReachResult {
     /// `None` when the weak edges were followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weak_only: Option<usize>,
+    /// T-RUST-19CH: every reached id, sorted, under the same edge rule as
+    /// `reachable`. Never serialized here: the CLI and MCP add it to the
+    /// JSON only when `--full` / `full: true` asks for it.
+    #[serde(skip)]
+    pub reachable_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1012,6 +1017,7 @@ fn reach_all_core(
         executed: obs.map(|o| reachable.iter().filter(|s| o.contains(s.as_str())).count()),
         narrated: narrated.map(|n| n.intersection(&reachable).count()),
         weak_only,
+        reachable_ids: reachable.iter().cloned().collect(),
     })
 }
 

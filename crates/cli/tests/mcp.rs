@@ -270,6 +270,51 @@ fn toml_edit_invalidates_the_cached_project() {
 }
 
 #[test]
+fn process_with_to_routes_inside_the_project() {
+    // T-RUST-19CB: `mcview_process` con `to` narra la ruta dentro del
+    // repo (sin weave) y, si B no se alcanza, lo dice con el alcance de A.
+    let dir = fixture("process-to");
+    fs::write(
+        dir.join("app").join("other.py"),
+        "def other():\n    return 2\n",
+    )
+    .unwrap();
+    let mut srv = Server::start(&dir);
+    let p = srv.call(
+        1,
+        "mcview_process",
+        serde_json::json!({"target": "main", "to": "helper"}),
+    );
+    assert_eq!(p["dst"], "helper", "destino en el resultado: {p}");
+    assert!(
+        p["en_algun_camino"].as_u64().unwrap_or(0) >= 2,
+        "main y helper en algún camino: {p}"
+    );
+    assert!(
+        p["tree"]["steps"]
+            .as_array()
+            .map(|a| a.iter().any(|s| s["name"] == "helper"))
+            .unwrap_or(false),
+        "la narración contiene el paso a helper: {p}"
+    );
+
+    let p = srv.call(
+        2,
+        "mcview_process",
+        serde_json::json!({"target": "main", "to": "other"}),
+    );
+    let err = p["error"].as_str().unwrap_or("");
+    assert!(
+        err.contains("no path from «main» to «other»"),
+        "mensaje explícito: {p}"
+    );
+    assert!(
+        err.contains("reaches 2 symbols"),
+        "dice cuántos símbolos alcanza main: {p}"
+    );
+}
+
+#[test]
 fn missing_config_payload_carries_next_step() {
     let dir = std::env::temp_dir().join(format!("mcview-mcp-nocfg-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -337,4 +382,59 @@ fn locks_tool_reports_broken_count() {
     let p = srv.call(1, "mcview_locks", serde_json::json!({}));
     assert_eq!(p["broken"], 0, "{p}");
     assert_eq!(p["count"]["PASS"], 1, "{p}");
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[test]
+fn diff_tool_lists_new_edges_into_shared_symbols() {
+    let dir = std::env::temp_dir().join(format!("mcview-mcp-diff-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    let mut core = String::from("def shared():\n    return 1\n\ndef lonely():\n    return 2\n\n");
+    for i in 0..6 {
+        core.push_str(&format!("def c{i}():\n    return shared()\n\n"));
+    }
+    core.push_str("def l1():\n    return lonely()\n");
+    fs::write(dir.join("app/core.py"), core).unwrap();
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    fs::write(
+        dir.join("app/nuevo.py"),
+        "from core import lonely, shared\n\n\
+         def caller_shared():\n    return shared()\n\n\
+         def caller_lonely():\n    return lonely()\n",
+    )
+    .unwrap();
+
+    let mut srv = Server::start(&dir);
+    let p = srv.call(1, "mcview_diff", serde_json::json!({"ref": base}));
+    let edges = p["new_edges"].as_array();
+    assert_eq!(edges.map(Vec::len), Some(1), "new_edges: {p}");
+    assert_eq!(edges.unwrap()[0]["callers"], 6, "{p}");
+    assert!(p["net_symbols"].is_object(), "{p}");
+    assert!(p["caveat"].as_str().unwrap().contains("Typed signals"), "{p}");
 }

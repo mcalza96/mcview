@@ -612,6 +612,35 @@ impl Index {
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
         brief.homonyms = self.homonyms_for(&files);
         brief.cross_type = self.cross_type_for(&files);
+        // T-RUST-19CD: a module or file target lists its functions with
+        // their firm callers from outside; a symbol target does not.
+        if brief.kind == "module" || brief.kind == "path" {
+            let d = self.derived.as_ref().expect("derived ensured");
+            let mut fns = mcview_views::orient::public_functions(&d.views, &files);
+            // The graph does not keep visibility: in Rust, the definition
+            // line says it (`pub fn`, `pub(crate) fn`); a private `fn`
+            // is not part of the module's surface.
+            let mut lines: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            fns.retain(|f| {
+                let Some((file, line)) = f.loc.rsplit_once(':') else {
+                    return true;
+                };
+                if !file.ends_with(".rs") {
+                    return true;
+                }
+                let src = lines.entry(file.to_owned()).or_insert_with(|| {
+                    std::fs::read_to_string(self.cfg.root.join(file))
+                        .map(|t| t.lines().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                });
+                let n: usize = line.parse().unwrap_or(0);
+                match src.get(n.wrapping_sub(1)) {
+                    Some(l) => l.trim_start().starts_with("pub"),
+                    None => true,
+                }
+            });
+            brief.public_functions = fns;
+        }
         Ok(brief)
     }
 
@@ -1165,7 +1194,8 @@ mod tests {
         for root in ["\"src\"", "../graph/src", "../views/src", "../facts/src"] {
             assert!(build.contains(root), "build.rs must hash {root}");
         }
-        let src = include_str!("lib.rs");
+        // Windows checks out CRLF (`core.autocrlf`): compare on LF.
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
         let body = &src[src.find("pub fn facts_hash").unwrap()..];
         let body = &body[..body.find("\n    }\n").unwrap()];
         assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");

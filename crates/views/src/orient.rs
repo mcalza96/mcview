@@ -674,6 +674,76 @@ pub struct Caliente {
     pub mass_pct: f64,
 }
 
+/// One function of a module or file target and its firm callers from
+/// outside it (T-RUST-19CD): counting the files that import a module says
+/// nothing about which of its functions they call.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublicFunction {
+    pub symbol: String,
+    pub loc: String,
+    /// Distinct calling symbols outside the target, firm edges only.
+    pub callers: usize,
+    /// The first three, `file:line` of the call when known.
+    pub first: Vec<String>,
+}
+
+/// Every function or method in `files` whose name is not private by
+/// convention (`_x`), with its firm callers from outside those files,
+/// most called first.
+pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFunction> {
+    let inside: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| files.contains(&s.file))
+        .map(|s| s.id.clone())
+        .collect();
+    let mut callers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (src, dsts) in &graph.strong_edges {
+        if inside.contains(src) {
+            continue;
+        }
+        for d in dsts {
+            if inside.contains(d) {
+                callers.entry(d.as_str()).or_default().insert(src.as_str());
+            }
+        }
+    }
+    let mut out: Vec<PublicFunction> = graph
+        .symbols
+        .iter()
+        .filter(|s| inside.contains(&s.id))
+        .filter(|s| (s.kind == "function" || s.kind == "method") && !s.name.starts_with('_'))
+        .map(|s| {
+            let who = callers.get(s.id.as_str());
+            let first = who
+                .map(|w| {
+                    w.iter()
+                        .take(3)
+                        .map(|src| {
+                            let site = graph.call_order.get(*src).and_then(|calls| {
+                                calls.iter().find(|(_, t)| t == &s.id).map(|(l, _)| *l)
+                            });
+                            match (graph.symbol(src), site) {
+                                (Some(c), Some(l)) => format!("{}:{l}", c.file),
+                                (Some(c), None) => c.loc(),
+                                (None, _) => (*src).to_owned(),
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            PublicFunction {
+                symbol: s.name.clone(),
+                loc: s.loc(),
+                callers: who.map(|w| w.len()).unwrap_or(0),
+                first,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.callers.cmp(&a.callers).then_with(|| a.loc.cmp(&b.loc)));
+    out
+}
+
 /// The complete brief for a target (`views/orient.py:orient`'s dict).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrientBrief {
@@ -709,6 +779,11 @@ pub struct OrientBrief {
     /// exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cross_type: Vec<crate::homonyms::CrossTypeCopy>,
+    /// T-RUST-19CD: for a module or file target, its functions with their
+    /// firm callers from outside. Empty (and omitted from JSON) for a
+    /// symbol target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_functions: Vec<PublicFunction>,
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -833,5 +908,8 @@ pub fn orient(
         // stays a pure composition over the exported graph.
         homonyms: Vec::new(),
         cross_type: Vec::new(),
+        // Filled by the caller, like the homonyms: `orient` keeps the
+        // oracle's keys.
+        public_functions: Vec::new(),
     })
 }

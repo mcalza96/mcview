@@ -22,7 +22,7 @@ impl InternTable {
     }
 
     pub(crate) fn get(&self, s: &str) -> SymId {
-        self.index[s]
+        *self.index.get(s).expect("sym internado")
     }
 
     pub(crate) fn try_get(&self, s: &str) -> Option<SymId> {
@@ -31,5 +31,9 @@ impl InternTable {
 
     pub(crate) fn resolve(&self, id: SymId) -> &str {
         &self.strs[id as usize]
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.strs.len()
     }
 }

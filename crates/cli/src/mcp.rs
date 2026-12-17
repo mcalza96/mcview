@@ -1300,10 +1300,16 @@ fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
         }
     }
 
+    // T-RUST-19CA: el gate del CLI se expone como dato en el MCP.
+    let broken = count
+        .get(contracts::BROKEN)
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     Ok(obj(vec![
         ("project", Value::String(server.fresh_cfg.name.clone())),
         ("locks", Value::Array(rows)),
         ("count", Value::Object(count)),
+        ("broken", serde_json::json!(broken)),
         ("caveat", Value::String(CAVEAT_LOCKS.to_owned())),
     ]))
 }

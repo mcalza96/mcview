@@ -873,7 +873,15 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
             }
             TraceOutcome::Error(_) => Some(BTreeSet::new()),
         };
-        let outcome = reach_all(&vgraph, &pcfg, &target, obs_set.as_ref(), narrated.as_ref());
+        let weak = args.get("weak").map(truthy).unwrap_or(false);
+        let outcome = reach_all(
+            &vgraph,
+            &pcfg,
+            &target,
+            obs_set.as_ref(),
+            narrated.as_ref(),
+            !weak,
+        );
         let mut v: Value =
             serde_json::from_str(&crate::cmd_sequence::reach_json(&outcome)).unwrap_or(Value::Null);
         if let Value::Object(m) = &mut v {
@@ -926,31 +934,43 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
         if let TraceOutcome::Traced(r) = &outcome {
-            if r.of_candidates > 1 && pcfg.surfaces.is_empty() {
-                let (cands, pregunta) = mcview_views::blueprint::door_candidates(&vgraph, 8);
+            if r.of_candidates > 1 {
+                // The user named the start; what is open is WHICH of the
+                // symbols it names. Say which one was taken and list the
+                // others, never the product's doors (T-RUST-19BX).
+                let mut cands: Vec<(f64, String)> =
+                    mcview_views::sequence::resolve(&vgraph, &pcfg, &target)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|id| {
+                            let s = vgraph.symbol(&id)?;
+                            let w = rank.get(&id).copied().unwrap_or(0.0);
+                            Some((w, format!("{}:{}", s.file, s.name)))
+                        })
+                        .collect();
+                cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                let names: Vec<String> = cands.into_iter().take(8).map(|(_, n)| n).collect();
                 m.insert(
                     "ask_the_user".to_owned(),
                     obj(vec![
                         (
                             "why",
-                            Value::String(
-                                "This walk began at the heaviest symbol, not at a declared \
-                                 door — an inference, and everything below is conditioned \
-                                 on it."
-                                    .to_owned(),
-                            ),
+                            Value::String(format!(
+                                "«{target}» names {} symbols; this walk began at the heaviest \
+                                 of them, {}. If the user meant another, the walk below is \
+                                 not theirs.",
+                                r.of_candidates, r.starts_at
+                            )),
                         ),
-                        ("question", Value::String(pregunta)),
-                        ("candidates", serde_json::json!(cands)),
                         (
-                            "do_not",
+                            "question",
                             Value::String(
-                                "Do not report this flow as an answer before asking. A flow \
-                                 that starts in the wrong place is not a partial answer, it \
-                                 is a wrong one."
+                                "Ask which one the user means, unless the context already \
+                                 says so; then call again with `file:symbol` as the target."
                                     .to_owned(),
                             ),
                         ),
+                        ("candidates", serde_json::json!(names)),
                     ]),
                 );
             }

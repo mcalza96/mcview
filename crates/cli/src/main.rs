@@ -278,6 +278,11 @@ fn parse_args() -> Args {
             "--git" => a.check_git = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
+                println!();
+                println!(
+                    "--locks exits 1 when any declared lock is BROKEN, 0 otherwise \
+                     (also with --json)."
+                );
                 std::process::exit(0);
             }
             other => usage_error(&format!("unrecognized arguments: {other}")),
@@ -564,8 +569,7 @@ fn main() {
     }
 
     if ctx.args.locks || ctx.args.propose.is_some() {
-        cmd_locks::run(&mut ctx);
-        return;
+        std::process::exit(cmd_locks::run(&mut ctx));
     }
 
     // --sequence + --decisions: el árbol de decisiones sobre el weave.

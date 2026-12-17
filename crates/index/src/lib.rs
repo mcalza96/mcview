@@ -1052,8 +1052,41 @@ impl Index {
         &self,
         src: &str,
         rel: &str,
+        lang: &str,
     ) -> mcview_views::exists::ExistsResult {
-        derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel)
+        derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel, lang)
+    }
+
+    /// The language `--exists` reads a candidate in (T-RUST-19CJ): `lang`
+    /// when given (a language id such as `rust`), else the row claiming
+    /// `rel`'s extension. A candidate without extension (stdin) stays
+    /// Python, as before. An extension no row reads, or an unknown id, is an
+    /// error: answering «nothing similar among 0 symbols» would read as «it
+    /// does not exist».
+    pub fn exists_language(rel: &str, lang: Option<&str>) -> Result<&'static str, String> {
+        let known = || {
+            mcview_extract::LANGUAGES
+                .iter()
+                .map(|l| l.id)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if let Some(id) = lang {
+            return mcview_extract::entry_for_language(id)
+                .map(|l| l.id)
+                .ok_or_else(|| format!("unknown language «{id}»; known: {}", known()));
+        }
+        if let Some(l) = mcview_extract::entry_for_path(rel) {
+            return Ok(l.id);
+        }
+        match Path::new(rel).extension() {
+            None => Ok("python"),
+            Some(ext) => Err(format!(
+                "{rel}: no language reads «.{}» files (known: {}); pass --lang",
+                ext.to_string_lossy(),
+                known()
+            )),
+        }
     }
 
     /// [`exists_query`](Self::exists_query) straight from a config path,
@@ -1066,10 +1099,11 @@ impl Index {
         config_path: &Path,
         src: &str,
         rel: &str,
+        lang: &str,
     ) -> Result<mcview_views::exists::ExistsResult, String> {
         let cfg = Config::load(config_path)?;
         let excluded = compile_excluded(&cfg)?;
-        Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel))
+        Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
     }
 
     /// Sequence trace from one entry (the `--sequence`/`process`

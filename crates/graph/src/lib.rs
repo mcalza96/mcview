@@ -714,7 +714,8 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
 /// seguido de `_seed_from_surfaces`, igual que `__init__` en Python.
 pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph {
     // Adaptador de entrada: del contrato de `mcview-facts` a la vista
-    // interna, una conversión por archivo y nada más.
+    // interna, una conversión por archivo y nada más. Se libera antes de
+    // materializar las aristas (ver `drop(converted)` más abajo).
     let converted: BTreeMap<String, Facts> = facts_by_file
         .iter()
         .map(|(rel, facts)| (rel.clone(), Facts::from(facts)))
@@ -724,6 +725,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // Hechos por archivo ya resueltos en el inventario global de Python se
     // guardan aparte para la pasada de resolución.
     let mut alias_by_file: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    // Métodos de `impl Trait for Tipo` por archivo (T-RUST-19M): se juntan en
+    // el paso 1 para poder soltar `converted` antes de materializar.
+    let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
+        BTreeMap::new();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
@@ -803,6 +808,24 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         // igual cuenta como archivo conocido para que el spec resuelva a
         // él y la cadena siga hasta la declaración.
         g.by_file.entry(rel.clone()).or_default();
+        // T-RUST-19M: se guarda para la pasada post-materialización.
+        if cfg.language == "rust" && !facts.impl_methods.is_empty() {
+            impl_por_archivo.insert(
+                rel.clone(),
+                facts
+                    .impl_methods
+                    .iter()
+                    .map(|m| {
+                        (
+                            m.0,
+                            m.1.clone(),
+                            m.2.clone(),
+                            m.3.clone(),
+                        )
+                    })
+                    .collect(),
+            );
+        }
     }
     // T-RUST-19AS: archivos bajo `external = [...]` del toml. Se indexan
     // igual que el resto (sus llamadas resuelven y mantienen vivo lo que
@@ -888,10 +911,15 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             go.as_mut(),
         );
     }
+    // La vista convertida de los hechos ya no se usa: soltarla antes de
+    // materializar las aristas mantiene el pico de memoria del build más abajo.
+    drop(converted);
+    drop(alias_by_file);
     root_acc.merge_into(&mut g);
+    let intern = idx.into_intern();
     materialize_edges(
         edge_build,
-        &idx.intern,
+        &intern,
         &mut g.edges,
         &mut g.strong_edges,
         &mut g.weights,
@@ -916,13 +944,6 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // solo si el trait tiene uso vivo (arista trait → método).
     if cfg.language == "rust" {
         enlazar_impl_externa(&mut g);
-        let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
-            BTreeMap::new();
-        for (rel, facts) in facts_by_file {
-            if !facts.impl_methods.is_empty() {
-                impl_por_archivo.insert(rel.clone(), facts.impl_methods.clone());
-            }
-        }
         if !impl_por_archivo.is_empty() {
             enlazar_impl_trait_19m(&mut g, &impl_por_archivo, cfg);
         }

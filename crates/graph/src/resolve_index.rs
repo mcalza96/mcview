@@ -137,4 +137,10 @@ impl ResolveIndex {
     pub(crate) fn file_syms(&self, rel: &str) -> Option<&[SymId]> {
         self.by_file.get(rel).map(|v| v.as_slice())
     }
+
+    /// La tabla de internado, sola: el resto de las vistas de resolución se
+    /// libera antes de materializar las aristas al `Graph` público.
+    pub(crate) fn into_intern(self) -> InternTable {
+        self.intern
+    }
 }

@@ -26,7 +26,7 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             std::process::exit(1);
         }
     };
-    let d = mcview_views::diff::compare(&before, &after);
+    let d = mcview_views::diff::compare_with_fan_in(&before, &after, args.fan_in);
     let v = mcview_views::diff::verdict(&d);
     if args.json {
         let mut out = serde_json::Map::new();
@@ -39,6 +39,10 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
         out.insert(
             "huerfanos_nuevos".to_owned(),
             serde_json::to_value(&d.huerfanos_nuevos).unwrap(),
+        );
+        out.insert(
+            "new_edges".to_owned(),
+            serde_json::to_value(&d.new_edges).unwrap(),
         );
         out.insert(
             "net_symbols".to_owned(),
@@ -70,6 +74,9 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     }
     if v.signals.is_empty() {
         println!("    no signals");
+    }
+    if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges) {
+        println!("\n{section}");
     }
     println!("\n  net symbols per area:");
     for (k, n) in &d.net_symbols {

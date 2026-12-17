@@ -40,6 +40,7 @@ const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, no
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
+const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
 const ORDEN: [&str; 5] = [
@@ -1546,6 +1547,36 @@ fn tool_route(
     Ok(stub("mcview_route"))
 }
 
+fn tool_diff(
+    server: &mut Project,
+    args: &Map<String, Value>,
+    cfg_path: &str,
+) -> Result<Value, CallErr> {
+    let reference = arg_string(args, "ref")?;
+    let root = server.index.config().root.to_string_lossy().into_owned();
+    let repo = crate::cmd_common::git_capture(&["-C", &root, "rev-parse", "--show-toplevel"])
+        .ok_or_else(|| CallErr::Fail("git rev-parse failed".to_owned()))?;
+    let before = Index::snapshot_of(Path::new(&repo), Some(&reference), Path::new(cfg_path))
+        .map_err(CallErr::Fail)?;
+    let after = server.index.snapshot();
+    let d = mcview_views::diff::compare(&before, &after);
+    let v = mcview_views::diff::verdict(&d);
+    Ok(obj(vec![
+        ("verdict", Value::String(v.label)),
+        ("signals", serde_json::json!(v.signals)),
+        (
+            "net_symbols",
+            serde_json::to_value(&d.net_symbols).unwrap_or(Value::Null),
+        ),
+        ("files_touched", serde_json::json!(d.files_touched)),
+        (
+            "new_edges",
+            serde_json::to_value(&d.new_edges).unwrap_or(Value::Null),
+        ),
+        ("caveat", Value::String(CAVEAT_DIFF.to_owned())),
+    ]))
+}
+
 // ----------------------------------------------------------------------- dispatch
 
 fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallErr> {
@@ -1598,7 +1629,8 @@ fn call_inner(
         "mcview_route" => tool_route(project, args, &cfg_path),
         "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_latency" => tool_latency(project, args),
-        "mcview_exists" | "mcview_diff" => Ok(stub(name)),
+        "mcview_diff" => tool_diff(project, args, &cfg_path),
+        "mcview_exists" => Ok(stub(name)),
         _ => Ok(obj(vec![(
             "error",
             Value::String(format!("unknown tool: {}", py_display(name_v))),

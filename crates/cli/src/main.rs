@@ -100,6 +100,9 @@ struct Args {
     pub(crate) status: Option<String>,
     pub(crate) limit: i64,
     pub(crate) diff: Option<String>,
+    /// `--diff --fan-in N`: minimum firm callers the destination had in
+    /// the base for a new edge to be listed (default 5).
+    pub(crate) fan_in: usize,
     pub(crate) risk: bool,
     pub(crate) reindex: bool,
     pub(crate) all_views: bool,
@@ -145,7 +148,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N]] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -159,6 +162,7 @@ fn parse_args() -> Args {
         limit: 25,
         weights: "1,0.5,0.3".to_owned(),
         inflation: 1.4,
+        fan_in: 5,
         ..Args::default()
     };
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -235,6 +239,12 @@ fn parse_args() -> Args {
             "--init" => a.init = true,
             "--force" => a.force = true,
             "--diff" => a.diff = Some(next_value("--diff")),
+            "--fan-in" => {
+                let v = next_value("--fan-in");
+                a.fan_in = v
+                    .parse::<usize>()
+                    .unwrap_or_else(|_| usage_error("--fan-in needs an integer"));
+            }
             "--risk" => a.risk = true,
             "--reindex" => a.reindex = true,
             "--views" => a.all_views = true,

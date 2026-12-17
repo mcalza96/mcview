@@ -61,8 +61,9 @@ pub use decisions::{
 pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
-    compare, verdict, DiffConcentration, DiffReport, DupIntroducida, EsqueletoEntry, GramEntry,
-    HuerfanoNuevo, Snapshot, SnapshotSymbol, SymKey, Verdict,
+    compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration, DiffReport,
+    DupIntroducida, EsqueletoEntry, GramEntry, HuerfanoNuevo, NewEdge, Snapshot, SnapshotEdge,
+    SnapshotSymbol, SymKey, Verdict, DEFAULT_FAN_IN,
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{

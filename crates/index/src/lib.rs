@@ -60,7 +60,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
-
 /// Index-cache format version. Bump whenever the derived blob's meaning
 /// changes (graph conversion, PageRank inputs): older entries are
 /// invisible by construction (the version is in the key).

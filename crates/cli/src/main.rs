@@ -452,6 +452,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+
     // La unión hechos→grafo→vistas→censo y sus cachés viven en
     // `mcview-index` (T-RUST-10B); el CLI consume el índice y presenta.
     // `facts_cfg` queda para la rama `--seams`, que lee su `seams` crudo.

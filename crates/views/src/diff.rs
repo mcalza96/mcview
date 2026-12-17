@@ -78,6 +78,11 @@ pub struct Snapshot {
     pub symbols: Vec<SnapshotSymbol>,
     pub dead: Vec<SymKey>,
     pub weak: Vec<SymKey>,
+    /// `ALIVE_NOT_PRODUCT`: reachable, but never from a product root (a
+    /// test, a script, a directory left out of `product_dirs`). Default
+    /// keeps every golden and old snapshot readable: absent means none.
+    #[serde(default)]
+    pub alive_not_product: Vec<SymKey>,
     /// `heatmap.by_file` rows.
     pub rows: Vec<FileMass>,
     pub conc: Concentration,
@@ -131,6 +136,21 @@ pub struct HuerfanoNuevo {
     pub nuevo: bool,
 }
 
+/// A symbol that lost its product use but stayed alive: it existed before
+/// and after, and went from `ALIVE_PRODUCT` to a weaker grade. A symbol
+/// that became `DEAD_CANDIDATE` is not here: it is in
+/// [`DiffReport::huerfanos_nuevos`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PerdidaProduccion {
+    pub name: String,
+    pub file: String,
+    /// Liveness grade before the change (`ALIVE_PRODUCT`).
+    pub antes: String,
+    /// Liveness grade after it (`ALIVE_NOT_PRODUCT` or
+    /// `ALIVE_PRODUCT_WEAK`).
+    pub ahora: String,
+}
+
 /// A firm edge that the branch adds into a symbol the base already called
 /// from many places. `origin` is `file:line`; `target` is the destination
 /// symbol id (`file:line:name`); `callers` is the destination's firm fan-in
@@ -147,6 +167,11 @@ pub struct NewEdge {
 pub struct DiffReport {
     pub duplicacion_introducida: Vec<DupIntroducida>,
     pub huerfanos_nuevos: Vec<HuerfanoNuevo>,
+    /// Symbols still present that were `ALIVE_PRODUCT` and now are alive
+    /// only through tests or an ambiguous name. Default keeps old reports
+    /// readable.
+    #[serde(default)]
+    pub perdieron_produccion: Vec<PerdidaProduccion>,
     /// Firm edges new in the branch, with their destination's base fan-in,
     /// ordered by `callers` descending and filtered at the `fan_in` the
     /// report was computed with ([`compare_with_fan_in`]).
@@ -190,6 +215,37 @@ fn round2(x: f64) -> f64 {
 
 /// Default `--fan-in`: a destination counts as shared from 5 firm callers.
 pub const DEFAULT_FAN_IN: usize = 5;
+
+const ALIVE_PRODUCT: &str = "ALIVE_PRODUCT";
+const ALIVE_PRODUCT_WEAK: &str = "ALIVE_PRODUCT_WEAK";
+const ALIVE_NOT_PRODUCT: &str = "ALIVE_NOT_PRODUCT";
+const DEAD_CANDIDATE: &str = "DEAD_CANDIDATE";
+
+/// The liveness grade of every symbol of a snapshot. `DEAD_CANDIDATE` wins
+/// over the weaker grades, so a symbol listed in two sets reads as dead.
+fn levels(s: &Snapshot) -> BTreeMap<SymKey, &'static str> {
+    let dead: BTreeSet<&SymKey> = s.dead.iter().collect();
+    let weak: BTreeSet<&SymKey> = s.weak.iter().collect();
+    let not_product: BTreeSet<&SymKey> = s.alive_not_product.iter().collect();
+    let mut out: BTreeMap<SymKey, &'static str> = BTreeMap::new();
+    for sym in &s.symbols {
+        let key = SymKey {
+            file: sym.file.clone(),
+            name: sym.name.clone(),
+        };
+        let level = if dead.contains(&key) {
+            DEAD_CANDIDATE
+        } else if weak.contains(&key) {
+            ALIVE_PRODUCT_WEAK
+        } else if not_product.contains(&key) {
+            ALIVE_NOT_PRODUCT
+        } else {
+            ALIVE_PRODUCT
+        };
+        out.insert(key, level);
+    }
+    out
+}
 
 /// `views/diff.py:compare(before, after)` over the exported snapshots,
 /// with the default fan-in ([`DEFAULT_FAN_IN`]).
@@ -275,6 +331,34 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         });
     }
 
+    // -- lost product use, still alive ----------------------------------------
+    // A symbol that existed before and after, `ALIVE_PRODUCT` before and now
+    // alive only through a test (`ALIVE_NOT_PRODUCT`) or an ambiguous name
+    // (`ALIVE_PRODUCT_WEAK`). `DEAD_CANDIDATE` wins over both and is already
+    // in `huerfanos_nuevos`, so the two lists never duplicate a symbol.
+    let before_levels = levels(before);
+    let after_levels = levels(after);
+    let mut perdieron: Vec<PerdidaProduccion> = Vec::new();
+    let mut seen_loss: BTreeSet<SymKey> = BTreeSet::new();
+    for s in &before.symbols {
+        let sid = key_of(s);
+        if !seen_loss.insert(sid.clone()) {
+            continue;
+        }
+        let (Some(&antes), Some(&ahora)) = (before_levels.get(&sid), after_levels.get(&sid))
+        else {
+            continue;
+        };
+        if antes == ALIVE_PRODUCT && matches!(ahora, ALIVE_NOT_PRODUCT | ALIVE_PRODUCT_WEAK) {
+            perdieron.push(PerdidaProduccion {
+                name: s.name.clone(),
+                file: s.file.clone(),
+                antes: antes.to_owned(),
+                ahora: ahora.to_owned(),
+            });
+        }
+    }
+
     // -- net per area ----------------------------------------------------------
     let a_antes = before.by_area();
     let a_despues = after.by_area();
@@ -358,6 +442,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         net_total: neto.values().sum(),
         duplicacion_introducida: dup_intro,
         huerfanos_nuevos: huerfanos,
+        perdieron_produccion: perdieron,
         new_edges,
         net_symbols: neto,
         debiles_delta: after.weak.len() as i64 - before.weak.len() as i64,
@@ -408,6 +493,18 @@ pub fn verdict(d: &DiffReport) -> Verdict {
     if nuevos_huerfanos > 0 {
         signals.push(format!(
             "adds {nuevos_huerfanos} symbol(s) that nothing references"
+        ));
+    }
+    if !d.perdieron_produccion.is_empty() {
+        let names: Vec<String> = d
+            .perdieron_produccion
+            .iter()
+            .map(|p| format!("{} ({})", p.name, p.file))
+            .collect();
+        signals.push(format!(
+            "{} símbolo(s) quedaron vivos solo por tests o por nombre ambiguo: {}",
+            d.perdieron_produccion.len(),
+            names.join(", ")
         ));
     }
     if d.net_symbols.get("core").copied().unwrap_or(0) > 0 && d.change_heat_pct < 0.05 {

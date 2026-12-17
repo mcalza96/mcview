@@ -104,17 +104,45 @@ fn context(out: &str) -> String {
 }
 
 fn edit(dir: &Path, session: &str, file: &Path, content: Option<&str>) -> String {
+    edit_env(dir, session, file, content, &[])
+}
+
+fn edit_env(
+    dir: &Path,
+    session: &str,
+    file: &Path,
+    content: Option<&str>,
+    env: &[(&str, &str)],
+) -> String {
     let mut input = serde_json::json!({"file_path": file.to_str().unwrap()});
     if let Some(c) = content {
         input["content"] = Value::from(c);
     }
-    context(&hook(&serde_json::json!({
+    let event = serde_json::json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Edit",
         "session_id": session,
         "cwd": dir.to_str().unwrap(),
         "tool_input": input,
-    })))
+    });
+    let mut cmd = Command::new(bin());
+    cmd.arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(event.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    context(&String::from_utf8(out.stdout).unwrap())
 }
 
 #[test]
@@ -132,7 +160,59 @@ fn b_changed_worktree_file_says_it_differs() {
     std::fs::write(&f, "def normalize_rows(rows, key):\n    return list(rows)\n").unwrap();
     let out = edit(&r.wt, "b", &f, None);
     assert!(out.contains("mcview orientation for app/util.py"), "{out}");
-    assert!(out.contains("your worktree copy of this file differs"), "{out}");
+    assert!(out.contains("worktree copy differs"), "{out}");
+}
+
+#[test]
+fn i_a_symbol_gone_from_the_worktree_copy_is_not_named() {
+    let r = repo("i");
+    // The main checkout's index knows a symbol the worktree already deleted.
+    std::fs::write(
+        r.main.join("app/util.py"),
+        "def normalize_rows(rows, key):\n    return [r for r in rows if key in r]\n\ndef quitada():\n    return 1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        r.main.join("app/main.py"),
+        "from app.util import normalize_rows, quitada\n\ndef run(rows):\n    quitada()\n    return normalize_rows(rows, 'id')\n",
+    )
+    .unwrap();
+    mcview(&r.main, &["--reindex"]);
+    // The worktree copy is still the committed one: no `quitada`.
+    let out = edit(&r.wt, "i", &r.wt.join("app/util.py"), None);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    assert!(!out.contains("quitada"), "{out}");
+    assert!(out.contains("worktree copy differs"), "{out}");
+    assert!(
+        out.contains("1 symbol listed by the index is gone here"),
+        "{out}"
+    );
+}
+
+#[test]
+fn j_the_caveat_only_rides_the_first_orientation_of_a_session() {
+    let r = repo("j");
+    let first = edit(&r.wt, "j", &r.wt.join("app/util.py"), None);
+    assert!(first.contains("Caveat:"), "{first}");
+    let second = edit(&r.wt, "j", &r.wt.join("app/main.py"), None);
+    assert!(second.contains("mcview orientation for app/main.py"), "{second}");
+    assert!(!second.contains("Caveat:"), "{second}");
+}
+
+#[test]
+fn k_verbose_keeps_the_caveat_on_every_orientation() {
+    let r = repo("k");
+    // The first orientation of the session takes the caveat away.
+    edit(&r.wt, "k", &r.wt.join("app/util.py"), None);
+    let out = edit_env(
+        &r.wt,
+        "k",
+        &r.wt.join("app/main.py"),
+        None,
+        &[("MCVIEW_HOOK_VERBOSE", "1")],
+    );
+    assert!(out.contains("Caveat:"), "{out}");
+    assert!(out.contains("Liveness:"), "{out}");
 }
 
 #[test]

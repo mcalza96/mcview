@@ -1,7 +1,8 @@
 //! The strict gate in Rust (T-RUST-14A): `cargo test --workspace`, the
-//! three selfchecks (`check_dead_names`, `check_portability`,
-//! `check_python_ratchet`, ported from their Python originals) and the
-//! no-crate-generators rule, each run from the tree root.
+//! selfchecks (`check_dead_names`, `check_portability`,
+//! `check_python_ratchet`, ported from their Python originals, plus
+//! `check_golden_provenance` from T-RUST-19BZ) and the no-crate-generators
+//! rule, each run from the tree root.
 //!
 //! The observable contract is the Python gate's, byte for byte in
 //! stdout: one `<code> <label>` line per run, the JUnit payload at
@@ -16,6 +17,7 @@
 //! truth (T-RUST-19G, separate command, never gate).
 
 mod dead_names;
+mod golden_provenance;
 mod portability;
 mod python_ratchet;
 mod regresion;
@@ -25,9 +27,11 @@ pub mod corpus;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The three checks, in the sorted order the Python glob produced.
-const CHECK_LABELS: [&str; 3] = [
+/// The checks, in the sorted order the Python glob produced (the new
+/// `check_golden_provenance` keeps its place in that order).
+const CHECK_LABELS: [&str; 4] = [
     "selfcheck/check_dead_names.py",
+    "selfcheck/check_golden_provenance",
     "selfcheck/check_portability.py",
     "selfcheck/check_python_ratchet.py",
 ];
@@ -120,6 +124,7 @@ fn run_check(label: &str, root: &Path) -> i32 {
     // them the same way.
     let (code, _lines) = match label {
         "selfcheck/check_dead_names.py" => dead_names::check(root),
+        "selfcheck/check_golden_provenance" => golden_provenance::check(root),
         "selfcheck/check_portability.py" => portability::check(root),
         "selfcheck/check_python_ratchet.py" => python_ratchet::check(root),
         _ => (2, Vec::new()),

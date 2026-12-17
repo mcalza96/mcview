@@ -115,6 +115,8 @@ fn repo_mcview_toml_is_the_rust_map() {
         ("Grafo", vec!["crates/graph/"]),
         ("Indice", vec!["crates/index/"]),
         ("Vistas", vec!["crates/views/"]),
+        // T-RUST-19CG: el gate y el corpus sintético que mide, declarados.
+        ("Herramientas", vec!["xtask/src", "scripts/corpus_sintetico"]),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
@@ -158,7 +160,21 @@ fn repo_mcview_toml_is_the_rust_map() {
         ]
     );
     assert!(cfg.locks.is_empty());
-    assert!(cfg.surfaces.is_empty());
+    // T-RUST-19CG: las puertas de entrada declaradas en el mcview.toml del
+    // repo; cada una apunta a un `archivo:símbolo` que `--sequence` resuelve.
+    let expected_surfaces: BTreeMap<String, Vec<String>> = [
+        ("diff", vec!["crates/cli/src/cmd_diff.rs:run"]),
+        ("hook", vec!["crates/cli/src/cmd_hook.rs:run"]),
+        ("init", vec!["crates/cli/src/init/mod.rs:run"]),
+        ("mcp", vec!["crates/cli/src/mcp.rs:serve"]),
+        ("orient", vec!["crates/cli/src/cmd_orient.rs:run"]),
+        ("sequence", vec!["crates/cli/src/cmd_sequence.rs:run"]),
+        ("status", vec!["crates/cli/src/cmd_status.rs:run"]),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
+    .collect();
+    assert_eq!(cfg.surfaces, expected_surfaces);
     assert!(cfg.observability.is_empty());
     assert!(cfg.transport.is_empty());
     assert_eq!(cfg.dispatch, toml::Value::Table(toml::map::Map::new()));

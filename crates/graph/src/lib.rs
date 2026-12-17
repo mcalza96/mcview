@@ -1887,6 +1887,12 @@ fn refer_rust(
     // el impl en el crate que depende de él) pueden quedarse con el sitio.
     // Sin destino único la evidencia es débil, nunca firme; un método que
     // nadie despacha no recibe sitio y sigue como estaba.
+    // T-RUST-19CO: el reparto de siempre del sitio, aparte, para que el
+    // angostado por tipo declarado no pierda lo que esa rama ya decidía
+    // (`None` = el sitio no lleva arista).
+    let base: Option<(Vec<String>, bool, Vec<String>)> = reparto_base(
+        g, rel, name, &targets, &qhits, ctx, uses, &key, has_glob, lexico,
+    );
     let (chosen, weak_only, extra): (Vec<String>, bool, Vec<String>) =
         if despacho_calificado(path, name) && qhits.is_empty() {
             // T-RUST-19BF: `X::m` escrito despacha por el dueño exacto del
@@ -1904,107 +1910,46 @@ fn refer_rust(
             // sí hay un dueño concreto y angosta igual que una ruta
             // escrita. El sitio sigue sin ser léxico (04Q4): no paga el
             // recorte por locales.
-            let angostado = if lexico {
-                angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
+            if lexico {
+                match angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets) {
+                    Some((quedan, debil)) => {
+                        if quedan.is_empty() {
+                            return;
+                        }
+                        (quedan, debil, Vec::new())
+                    }
+                    None => (targets.clone(), targets.len() > 1, Vec::new()),
+                }
             } else if ruta_de_tipo_concreto(g, path, alias) {
                 // 19CO: el tipo sale del receptor declarado, no de una ruta
-                // escrita; si el despacho deja UN candidato, es firme aunque
-                // el nombre del tipo se repita: solo ese dueño tiene `m`.
-                // Si no angosta, se conserva la decisión de antes: un vacío
-                // con un solo homónimo era firme y no se pierde, y un
-                // conjunto que no se achicó no gana nada. El vacío con
-                // varios homónimos sí cae: ningún `m` es del tipo del
-                // receptor y repartir la llamada entre todos era el exceso
-                // que el ticket mide.
-                angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
-                    .filter(|(quedan, _)| {
-                        if quedan.is_empty() {
-                            targets.len() > 1
-                        } else {
-                            quedan.len() == 1
-                                || (targets.len() > 1 && quedan.len() < targets.len())
+                // escrita. Un solo candidato es firme aunque el nombre del
+                // tipo se repita (solo ese dueño tiene `m`). Si no, manda el
+                // reparto de siempre: no se pierde una arista que ya era
+                // firme, y si no había firme el conjunto angostado (más
+                // chico) baja el débil; vacío = ningún `m` es del tipo.
+                match angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets) {
+                    Some((quedan, _)) if quedan.len() == 1 => (quedan, false, Vec::new()),
+                    Some((quedan, _)) => match base {
+                        Some((elegidos, false, resto)) => (elegidos, false, resto),
+                        Some(_) if quedan.is_empty() => return,
+                        Some((elegidos, _, _)) if quedan.len() < elegidos.len() => {
+                            (quedan, true, Vec::new())
                         }
-                    })
-                    .map(|(quedan, _)| {
-                        let unico = quedan.len() == 1;
-                        (quedan, !unico)
-                    })
-            } else {
-                None
-            };
-            match angostado {
-                Some((quedan, debil)) => {
-                    if quedan.is_empty() {
-                        return;
-                    }
-                    (quedan, debil, Vec::new())
+                        Some(reparto) => reparto,
+                        None => return,
+                    },
+                    None => match base {
+                        Some(reparto) => reparto,
+                        None => return,
+                    },
                 }
-                None => (targets.clone(), targets.len() > 1, Vec::new()),
+            } else {
+                (targets.clone(), targets.len() > 1, Vec::new())
             }
         } else {
-            let pool: &Vec<String> = if qhits.is_empty() { &targets } else { &qhits };
-            let allowed: Vec<String> = pool
-                .iter()
-                .filter(|t| ctx.crate_ok(rel, &g.symbols[*t].file))
-                .cloned()
-                .collect();
-            if allowed.is_empty() {
-                return; // un crate que el llamante nunca declaró
-            }
-            let same: Vec<String> = allowed
-                .iter()
-                .filter(|t| g.symbols[*t].file == rel)
-                .cloned()
-                .collect();
-            // T-RUST-19AV: una llamada por receptor a un método nativo
-            // (`v.push(..)`, `p.is_dir()`) sin tipo conocido no prueba que
-            // los homónimos del repo sean ese método. Sin ruta calificada
-            // con acierto, sin `use` del nombre, sin glob y sin homónimo en
-            // el mismo archivo no se reparte ni una arista: antes se creaba
-            // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
-            // que nadie llama. `is_builtin_method` cubre la fila Python y
-            // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
-            // A project glob (`use crate::m::*`, `use super::*`) keeps
-            // the call, as WEAK evidence only (the branch below): `x.m()`
-            // goes by the receiver's type, so the glob never makes it
-            // firm (T-RUST-19CF), but dropping it left a project type's
-            // own `insert`/`keys`/`pop` with no edge at all, read as dead.
-            let nativo_sin_evidencia = !lexico
-                && (is_builtin_method(name) || es_metodo_std_rust(name))
-                && qhits.is_empty()
-                && same.is_empty()
-                && !uses.contains(&key)
-                && !has_glob;
-            if nativo_sin_evidencia {
-                return;
-            }
-            if !same.is_empty() {
-                // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
-                // única que llega con `lexico=false`) nunca invoca a una
-                // función libre: el homónimo del mismo archivo no puede
-                // quedarse con el sitio. Mantiene su arista firme (lo que
-                // ya estaba vivo no se mueve) y suma el resto permitido
-                // como evidencia débil, igual que el caso ambiguo de abajo.
-                let extra = if !lexico {
-                    allowed
-                        .iter()
-                        .filter(|t| !same.contains(t))
-                        .cloned()
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                (same, false, extra)
-            } else if qhits.len() == 1 {
-                (qhits.clone(), false, Vec::new())
-            } else if uses.contains(&key) || has_glob {
-                // T-RUST-19CF: a `use` or glob proves a name is in scope,
-                // which settles a plain call `f()`; a receiver call
-                // (`x.f()`, `lexico=false`) goes by the receiver's type,
-                // so the name in scope is weak evidence there.
-                (allowed, !lexico, Vec::new())
-            } else {
-                (allowed, true, Vec::new())
+            match base {
+                Some(reparto) => reparto,
+                None => return,
             }
         };
     let unambiguous = chosen.len() == 1 && !weak_only;
@@ -2070,6 +2015,89 @@ fn refer_rust(
                     .extend(chosen.iter().cloned());
             }
         }
+    }
+}
+
+/// T-RUST-19CO: el reparto de siempre para un sitio: filtra por crate,
+/// prefiere el homónimo del mismo archivo (firme) y suma el resto como
+/// débil, o reparte todo como débil. `None` = el sitio no lleva arista
+/// (crate no declarado, o método nativo sin evidencia, T-RUST-19AV).
+#[allow(clippy::too_many_arguments)]
+fn reparto_base(
+    g: &Graph,
+    rel: &str,
+    name: &str,
+    targets: &[String],
+    qhits: &[String],
+    ctx: &RsCtx,
+    uses: &BTreeSet<String>,
+    key: &str,
+    has_glob: bool,
+    lexico: bool,
+) -> Option<(Vec<String>, bool, Vec<String>)> {
+    let pool: &[String] = if qhits.is_empty() { targets } else { qhits };
+    let allowed: Vec<String> = pool
+        .iter()
+        .filter(|t| ctx.crate_ok(rel, &g.symbols[*t].file))
+        .cloned()
+        .collect();
+    if allowed.is_empty() {
+        return None; // un crate que el llamante nunca declaró
+    }
+    let same: Vec<String> = allowed
+        .iter()
+        .filter(|t| g.symbols[*t].file == rel)
+        .cloned()
+        .collect();
+    // T-RUST-19AV: una llamada por receptor a un método nativo
+    // (`v.push(..)`, `p.is_dir()`) sin tipo conocido no prueba que
+    // los homónimos del repo sean ese método. Sin ruta calificada
+    // con acierto, sin `use` del nombre, sin glob y sin homónimo en
+    // el mismo archivo no se reparte ni una arista: antes se creaba
+    // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
+    // que nadie llama. `is_builtin_method` cubre la fila Python y
+    // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
+    // A project glob (`use crate::m::*`, `use super::*`) keeps
+    // the call, as WEAK evidence only (the branch below): `x.m()`
+    // goes by the receiver's type, so the glob never makes it
+    // firm (T-RUST-19CF), but dropping it left a project type's
+    // own `insert`/`keys`/`pop` with no edge at all, read as dead.
+    let nativo_sin_evidencia = !lexico
+        && (is_builtin_method(name) || es_metodo_std_rust(name))
+        && qhits.is_empty()
+        && same.is_empty()
+        && !uses.contains(key)
+        && !has_glob;
+    if nativo_sin_evidencia {
+        return None;
+    }
+    if !same.is_empty() {
+        // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
+        // única que llega con `lexico=false`) nunca invoca a una
+        // función libre: el homónimo del mismo archivo no puede
+        // quedarse con el sitio. Mantiene su arista firme (lo que
+        // ya estaba vivo no se mueve) y suma el resto permitido
+        // como evidencia débil, igual que el caso ambiguo de abajo.
+        let extra = if !lexico {
+            allowed
+                .iter()
+                .filter(|t| !same.contains(t))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some((same, false, extra))
+    } else if qhits.len() == 1 {
+        Some((qhits.to_vec(), false, Vec::new()))
+    } else if uses.contains(key) || has_glob {
+        // T-RUST-19CF: a `use` or glob proves a name is in scope,
+        // which settles a plain call `f()`; a receiver call
+        // (`x.f()`, `lexico=false`) goes by the receiver's type,
+        // so the name in scope is weak evidence there.
+        Some((allowed, !lexico, Vec::new()))
+    } else {
+        Some((allowed, true, Vec::new()))
     }
 }
 

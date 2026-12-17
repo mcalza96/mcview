@@ -8,14 +8,10 @@
 //! (d) un string cualquiera con el mismo nombre fuera de un atributo no
 //! revive (paridad con el candado 2 del 18G).
 
-use mcview_extract::extract_rust;
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::extract_rust;
 
 const IMPL_EXTERNO: &str = r#"use syn::visit::Visit;
 

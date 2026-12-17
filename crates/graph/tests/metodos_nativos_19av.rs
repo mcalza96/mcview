@@ -9,11 +9,14 @@
 //! (d) un método no nativo (`recalcular`) sigue repartiendo igual;
 //! (e) el despacho por trait propio (`dyn MiTrait` + `.push()`) no cambia.
 
+mod common;
+use common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-use mcview_facts::{Config, FileFacts, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts, RefSite};
 use mcview_graph::build;
+
+
 
 fn config(caller: &str) -> Config {
     Config {
@@ -59,16 +62,6 @@ fn config(caller: &str) -> Config {
     }
 }
 
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
-    }
-}
-
 fn site(line: u32, name: &str, path: &str, lexico: bool) -> RefSite {
     RefSite {
         line,
@@ -83,20 +76,6 @@ fn site(line: u32, name: &str, path: &str, lexico: bool) -> RefSite {
 /// la marca no léxica y sin ruta (T-RUST-04Q4).
 fn receptor(line: u32, name: &str) -> RefSite {
     site(line, name, "", false)
-}
-
-fn nivel(g: &mcview_graph::Graph, id: &str) -> Vec<&'static str> {
-    g.levels()
-        .iter()
-        .filter(|(_, ids)| ids.contains(id))
-        .map(|(k, _)| match k.as_str() {
-            "ALIVE_PRODUCT_WEAK" => "ALIVE_PRODUCT_WEAK",
-            "ALIVE_PRODUCT" => "ALIVE_PRODUCT",
-            "ALIVE_NOT_PRODUCT" => "ALIVE_NOT_PRODUCT",
-            "ALIVE_BY_NESTING" => "ALIVE_BY_NESTING",
-            _ => "DEAD_CANDIDATE",
-        })
-        .collect()
 }
 
 fn mapa(files: Vec<(&str, FileFacts)>) -> BTreeMap<String, FileFacts> {

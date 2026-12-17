@@ -16,13 +16,11 @@
 //! Two consecutive runs were byte-identical (`diff -r` empty, equal sha256);
 //! see the T-RUST-01 report.
 
+mod common;
+use common::*;
+
 use mcview_facts::{FileFacts, RefSite, SymbolFact};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn golden(name: &str) -> String {
     let path = repo_root().join("crates/facts/tests/golden").join(name);

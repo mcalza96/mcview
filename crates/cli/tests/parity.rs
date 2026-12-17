@@ -4,20 +4,11 @@
 //! on "it ran". They run the built binary over tiny synthetic fixtures, so
 //! they stay fast and hermetic.
 
+mod common;
+use common::*;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn write_toml(dir: &std::path::Path) {
     fs::write(
@@ -186,12 +177,6 @@ fn summary_json_shape_on_fixture() {
     ] {
         assert!(v["levels"][k].is_object(), "nivel {k} presente");
     }
-}
-
-fn write_file(dir: &std::path::Path, rel: &str, text: &str) {
-    let path = dir.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 const TWIN_A: &str = "def first():\n    x = compute(1)\n    y = compute(2)\n    total = x + y\n    return total\n";

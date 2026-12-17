@@ -10,13 +10,12 @@
 //! (el flush pisa y el derivado nunca hace hit) — y la derivada no
 //! sobrevive a una corrida que no deriva; con el fix, verde.
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn fixture() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

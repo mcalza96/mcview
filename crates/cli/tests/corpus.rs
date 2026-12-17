@@ -4,6 +4,9 @@
 //! nunca sobre "corrió": el motor vive en `xtask corpus` y estos tests lo
 //! manejan como caja negra con el manifiesto de ejemplo.
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -17,10 +20,6 @@ fn raiz() -> PathBuf {
 
 fn ejemplo() -> PathBuf {
     raiz().join("scripts").join("corpus_ejemplo.toml")
-}
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
 }
 
 fn corre(manifiesto: &std::path::Path) -> (i32, String, String) {

@@ -21,14 +21,10 @@
 //! Nombres inventados (tema invernadero); en main cada clase cae por
 //! aserción sobre el resultado, nunca por excepción ni error de import.
 
-use mcview_extract::extract_rust;
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::extract_rust;
 
 const INVERNADERO_Q4: &str = r#"pub const CLAVES_T: &[&str] = &["a", "b"];
 pub const ETIQUETA_T: &str = "invern";

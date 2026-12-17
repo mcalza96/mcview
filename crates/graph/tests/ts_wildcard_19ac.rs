@@ -4,6 +4,9 @@
 //! Los hechos entran por el extractor real (`extract_typescript`) y el
 //! grafo se arma con `build`.
 
+mod common;
+use common::*;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_facts::Config;
@@ -49,24 +52,6 @@ fn config(root_dirs: Vec<&str>, product_dirs: Vec<&str>) -> Config {
             .collect(),
         ..Default::default()
     }
-}
-
-fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::FileFacts> {
-    ficheros
-        .into_iter()
-        .map(|(rel, src)| {
-            let f = mcview_extract::extract_typescript(src)
-                .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
-            (rel.to_owned(), f)
-        })
-        .collect()
-}
-
-fn dead(g: &mcview_graph::Graph) -> BTreeSet<String> {
-    g.levels()
-        .get("DEAD_CANDIDATE")
-        .cloned()
-        .unwrap_or_default()
 }
 
 // Retorno M-571.1 (segunda mitad): `src/b.ts` es raíz por el comodín `./*`

@@ -5,26 +5,10 @@
 //! Python porque el extracte resuelve `from sub.lib import …` sin
 //! `__init__` (ver `write_dead_tree` en `parity.rs`).
 
-use std::fs;
-use std::path::PathBuf;
+mod common;
+use common::*;
 use std::process::Command;
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn write_file(dir: &std::path::Path, rel: &str, text: &str) {
-    let path = dir.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 fn write_toml(dir: &std::path::Path) {
     write_file(

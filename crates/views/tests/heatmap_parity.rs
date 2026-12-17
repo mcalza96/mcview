@@ -26,6 +26,9 @@
 //! 1-ulp input difference (PageRank still lands ~1e-15 relative, as the
 //! tolerance test shows either way).
 
+mod common;
+use common::*;
+
 use mcview_views::{
     by_file, by_module, concentration, deletion_risk, pagerank, Concentration, DeletionRisk,
     FileMass, Graph, ModuleMass, ProjectConfig,
@@ -33,10 +36,6 @@ use mcview_views::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// Every `"key": <number>` literal of `text`, in document order, parsed
 /// with the std parser (see the module note on the 1-ulp caveat).

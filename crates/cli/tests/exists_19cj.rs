@@ -3,21 +3,13 @@
 //! symbols analyzed» for Rust), an extension no language reads is an error,
 //! and `mcview_exists` / `mcview_diff` answer over MCP instead of a stub.
 
+mod common;
+use common::*;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 const RUST_TOTAL: &str = "pub fn total(items: &[u32]) -> u32 {\n\
     let mut sum = 0;\n\

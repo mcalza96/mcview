@@ -8,20 +8,12 @@
 //! resultado — nunca como excepción ni error de import (patrón
 //! T-RUST-18L `ts_dup.rs`: todo se lee como `serde_json::Value`).
 
+mod common;
+use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn write_toml(dir: &Path) {
     fs::write(

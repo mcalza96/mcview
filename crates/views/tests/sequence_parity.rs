@@ -27,6 +27,9 @@
 //! NOT the document order — patching is per-key over the whole document,
 //! which matches sorted-keys dumps target by target.
 
+mod common;
+use common::*;
+
 use mcview_views::{
     collapse, collect_ids, count_leaves, mermaid, mermaid_id, reach_all, report, report_reach,
     signature, trace, trace_with, Graph, ProjectConfig, ReachOutcome, ReachResult, Signature,
@@ -35,27 +38,6 @@ use mcview_views::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn exact_floats(text: &str, key: &str) -> Vec<f64> {
-    let pat = format!("\"{key}\": ");
-    text.split(&pat)
-        .skip(1)
-        .map(|part| {
-            let lit: String = part
-                .chars()
-                .take_while(|c| {
-                    c.is_ascii_digit() || *c == '.' || *c == '-' || *c == 'e' || *c == '+'
-                })
-                .collect();
-            lit.parse::<f64>()
-                .unwrap_or_else(|e| panic!("float literal for {key}: {lit:?}: {e}"))
-        })
-        .collect()
-}
 
 fn graph() -> Graph {
     let path = repo_root().join("crates/facts/tests/golden/graph.json");

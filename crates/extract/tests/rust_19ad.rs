@@ -18,14 +18,10 @@
 //!
 //! Nombres sintéticos (`_ad`); nada de este archivo compila un crate real.
 
-use mcview_extract::extract_rust;
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::extract_rust;
 
 const FORMA_PARSER_PELADO: &str = r#"pub struct ArgsAd {
     #[arg(value_parser = parse_nivel_ad)]

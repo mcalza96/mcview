@@ -1,20 +1,11 @@
 //! T-RUST-19CH: `--sequence X --all --full` lists every reached id, not
 //! only the symbols above the visits floor.
 
+mod common;
+use common::*;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn workspace(name: &str) -> Dir {
     let d = std::env::temp_dir().join(format!("mcview-19ch-{name}-{}", std::process::id()));
@@ -37,18 +28,6 @@ fn workspace(name: &str) -> Dir {
         .unwrap();
     assert!(st.success(), "--init");
     Dir(d)
-}
-
-fn json(dir: &Path, args: &[&str]) -> Value {
-    let out = Command::new(bin())
-        .args(args)
-        .arg("--json")
-        .env("MCVIEW_EXTRACT_NO_CACHE", "1")
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&out.stdout)))
 }
 
 fn ids(v: &Value) -> Vec<String> {

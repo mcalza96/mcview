@@ -21,6 +21,9 @@
 //! * Todo lo demás (ids, archivos, niveles, resolve, cfg, censo) es
 //!   exacto.
 
+mod common;
+use common::*;
+
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,10 +32,6 @@ use mcview_facts::Config;
 use mcview_graph::runtime::{self, CensusRow};
 use mcview_graph::weave::{self, ProjectInput, SeamCatalog, SEP};
 use mcview_graph::{Graph, Symbol};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 #[derive(Deserialize)]
 struct SymGolden {

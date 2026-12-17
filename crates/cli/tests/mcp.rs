@@ -5,14 +5,13 @@
 //! cache behaviour of a long-lived server: editing `mcview.toml` must be
 //! picked up by the next call (mtime invalidation, as in `mcp_server.py`).
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 struct Server {
     child: Child,

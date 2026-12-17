@@ -5,6 +5,9 @@
 //! con `build`: solo API previa al fix, así que en main caen por aserción
 //! sobre aristas/DEAD, no por compilación.
 
+mod common;
+use common::*;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_facts::Config;
@@ -53,24 +56,6 @@ fn config(surfaces: Vec<(&str, Vec<String>)>) -> Config {
             .collect(),
         ..Default::default()
     }
-}
-
-fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::FileFacts> {
-    ficheros
-        .into_iter()
-        .map(|(rel, src)| {
-            let f = mcview_extract::extract_typescript(src)
-                .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
-            (rel.to_owned(), f)
-        })
-        .collect()
-}
-
-fn dead(g: &mcview_graph::Graph) -> BTreeSet<String> {
-    g.levels()
-        .get("DEAD_CANDIDATE")
-        .cloned()
-        .unwrap_or_default()
 }
 
 fn aristas_de(g: &mcview_graph::Graph, id: &str) -> BTreeSet<String> {

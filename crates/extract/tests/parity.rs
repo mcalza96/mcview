@@ -14,14 +14,13 @@
 //! The same comparison as a standalone counter lives in
 //! `examples/parity.rs` (`cargo run -p mcview-extract --example parity`).
 
+mod common;
+use common::*;
+
 use mcview_extract::extract_file;
 use mcview_facts::FileFacts;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn counts(f: &FileFacts) -> [usize; 6] {
     [

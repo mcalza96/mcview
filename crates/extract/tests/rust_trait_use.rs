@@ -9,14 +9,10 @@
 //! Nombres inventados (tema riego); en main cada caso cae por aserción
 //! sobre los sitios emitidos, nunca por excepción ni error de import.
 
-use mcview_extract::extract_rust;
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::extract_rust;
 
 const RIEGO_U: &str = r#"pub trait ContenedorU: Send {
     fn guardar(&mut self, n: u32);

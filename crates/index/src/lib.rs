@@ -1177,7 +1177,8 @@ mod tests {
         for root in ["\"src\"", "../graph/src", "../views/src", "../facts/src"] {
             assert!(build.contains(root), "build.rs must hash {root}");
         }
-        let src = include_str!("lib.rs");
+        // Windows checks out CRLF (`core.autocrlf`): compare on LF.
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
         let body = &src[src.find("pub fn facts_hash").unwrap()..];
         let body = &body[..body.find("\n    }\n").unwrap()];
         assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");

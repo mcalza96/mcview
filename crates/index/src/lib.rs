@@ -63,6 +63,12 @@ use std::path::Path;
 /// invisible by construction (the version is in the key).
 pub const INDEX_CACHE_VERSION: &str = "3";
 
+/// T-RUST-19CK: sha256 over the sources of `crates/index`, `crates/graph`,
+/// `crates/views` and `crates/facts` (computed by `build.rs`). It is part
+/// of [`Index::facts_hash`], so a change in how edges resolve or views
+/// derive invalidates the derived cache without a manual version bump.
+pub const INDEX_CODE_HASH: &str = env!("INDEX_CODE_HASH");
+
 /// Census answer: counts, liveness levels and the runtime proof —
 /// everything the summary view prints, computed once here so the CLI
 /// only formats.
@@ -276,6 +282,8 @@ impl Index {
         h.update(self.config_fingerprint.as_bytes());
         h.update(b"\0");
         h.update(INDEX_CACHE_VERSION.as_bytes());
+        h.update(b"\0");
+        h.update(INDEX_CODE_HASH.as_bytes());
         h.update(b"\0");
         for (rel, fh) in &self.file_hashes {
             h.update(rel.as_bytes());
@@ -1094,6 +1102,23 @@ mod tests {
     use super::*;
     use mcview_facts::{RefSite, SymbolFact};
     use std::path::PathBuf;
+
+    /// T-RUST-19CK: the derived cache key carries a hash of the code that
+    /// derives (graph, views, index, facts), so a resolver change is never
+    /// served from an entry an older build wrote.
+    #[test]
+    fn derived_key_carries_the_derivation_code_hash() {
+        assert_eq!(INDEX_CODE_HASH.len(), 64, "{INDEX_CODE_HASH}");
+        assert!(INDEX_CODE_HASH.bytes().all(|b| b.is_ascii_hexdigit()));
+        let build = include_str!("../build.rs");
+        for root in ["\"src\"", "../graph/src", "../views/src", "../facts/src"] {
+            assert!(build.contains(root), "build.rs must hash {root}");
+        }
+        let src = include_str!("lib.rs");
+        let body = &src[src.find("pub fn facts_hash").unwrap()..];
+        let body = &body[..body.find("\n    }\n").unwrap()];
+        assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");
+    }
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

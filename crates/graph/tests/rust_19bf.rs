@@ -156,6 +156,41 @@ fn candado_a_pila_new_solo_a_pila() {
 }
 
 #[test]
+fn candado_extra_alias_del_tipo_en_la_ruta() {
+    // `use pila::Pila as Stack;` y una llamada `Stack::new()`: el alias se
+    // lee como el tipo real, igual que en `name` (defs.rs de ripgrep llama
+    // `Separator::new` con `use …::ContextSeparator as Separator`).
+    let bin = FileFacts {
+        symbols: vec![sym("arrancar", "function", 1, 20)],
+        ref_sites: vec![site(3, "new", "Stack::new")],
+        alias: [("Stack".to_owned(), "Pila".to_owned())].into_iter().collect(),
+        ..Default::default()
+    };
+    let pila = FileFacts {
+        symbols: vec![sym("Pila", "type", 1, 10), sym("new", "function", 2, 5)],
+        method_owners: vec![dueno(2, "new", "Pila")],
+        ..Default::default()
+    };
+    let otra = FileFacts {
+        symbols: vec![sym("Otra", "type", 1, 10), sym("new", "function", 2, 5)],
+        method_owners: vec![dueno(2, "new", "Otra")],
+        ..Default::default()
+    };
+    let g = grafo(&[("bin.rs", bin), ("pila.rs", pila), ("otra.rs", otra)]);
+
+    assert!(
+        aristas(&g, BIN).contains("pila.rs:2:new"),
+        "Stack::new (alias de Pila) llega a Pila::new: {:?}",
+        aristas(&g, BIN)
+    );
+    assert!(
+        !aristas(&g, BIN).contains("otra.rs:2:new"),
+        "Stack::new no llega a Otra::new: {:?}",
+        aristas(&g, BIN)
+    );
+}
+
+#[test]
 fn candado_b_tipo_externo_no_deja_arista() {
     let bin = FileFacts {
         symbols: vec![sym("arrancar", "function", 1, 20)],

@@ -1585,7 +1585,8 @@ fn despacho_calificado(path: &str, name: &str) -> bool {
 ///   distinto de `X` no es el método llamado, salvo que esté en un
 ///   `impl X for _` (entonces `X` es el trait y sí despacha a sus impls).
 /// - Dueño desconocido (método de macro, `impl` invisible): se mantiene.
-/// - `Self::m` se lee como `Dueño::m`.
+/// - `Self::m` se lee como `Dueño::m`; un alias del archivo
+///   (`use …::Pila as Stack`) se lee como el nombre real.
 /// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
 /// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
 ///   repo; en otro caso, débil.
@@ -1593,6 +1594,7 @@ fn angostar_despacho_calificado(
     g: &Graph,
     source: Option<&str>,
     path: &str,
+    alias: Option<&BTreeMap<String, String>>,
     targets: &[String],
 ) -> Option<(Vec<String>, bool)> {
     let mut segs = path.rsplit("::");
@@ -1604,7 +1606,10 @@ fn angostar_despacho_calificado(
     let x: String = if escrito == "Self" {
         g.dueno.get(source?)?.clone()
     } else {
-        escrito.to_owned()
+        alias
+            .and_then(|a| a.get(escrito))
+            .cloned()
+            .unwrap_or_else(|| escrito.to_owned())
     };
     // Sin ninguna información de dueño ni trait no hay evidencia para
     // angostar: la regla 04Q4 (destino único ⇒ firme) queda intacta.
@@ -1732,7 +1737,7 @@ fn refer_rust(
             // (tipo externo) no hay arista; sin dueño conocido se mantiene
             // la evidencia débil de antes.
             let angostado = if lexico {
-                angostar_despacho_calificado(g, source.as_deref(), path, &targets)
+                angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
             } else {
                 None
             };

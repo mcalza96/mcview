@@ -1,18 +1,34 @@
 //! Aristas con ids internados durante `graph::build` (T-RUST-19BW).
 
 use crate::intern::{InternTable, SymId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// Mutaciones por inserción en el bucle caliente: hash O(1) en vez de árbol.
+/// El orden no se pierde: `materialize_edges` vuelca a los BTreeMap
+/// públicos, donde el contenido (y no el orden de inserción) es la salida.
 #[derive(Debug, Default)]
 pub(crate) struct EdgeStore {
-    pub edges: BTreeMap<SymId, BTreeSet<SymId>>,
-    pub strong_edges: BTreeMap<SymId, BTreeSet<SymId>>,
-    pub weights: BTreeMap<(SymId, SymId), f64>,
-    pub call_order: BTreeMap<SymId, Vec<(i64, SymId)>>,
+    pub edges: HashMap<SymId, HashSet<SymId>>,
+    pub strong_edges: HashMap<SymId, HashSet<SymId>>,
+    pub weights: HashMap<(SymId, SymId), f64>,
+    pub call_order: HashMap<SymId, Vec<(i64, SymId)>>,
     // El archivo también es un id internado: la clave String se arma una
     // sola vez al materializar, no en cada sitio.
-    pub module_refs: BTreeMap<SymId, BTreeSet<SymId>>,
-    pub strong_module_refs: BTreeMap<SymId, BTreeSet<SymId>>,
+    pub module_refs: HashMap<SymId, HashSet<SymId>>,
+    pub strong_module_refs: HashMap<SymId, HashSet<SymId>>,
+}
+
+fn volcar(
+    src: HashMap<SymId, HashSet<SymId>>,
+    intern: &InternTable,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let s = |id: SymId| intern.resolve(id).to_owned();
+    for (o, ds) in src {
+        let mut ds: Vec<SymId> = ds.into_iter().collect();
+        ds.sort_unstable();
+        out.entry(s(o)).or_default().extend(ds.into_iter().map(s));
+    }
 }
 
 pub(crate) fn materialize_edges(
@@ -26,40 +42,17 @@ pub(crate) fn materialize_edges(
     out_smod: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
     let s = |id: SymId| intern.resolve(id).to_owned();
-    for (o, ds) in es.edges {
-        let ok = s(o);
-        out_edges
-            .entry(ok)
-            .or_default()
-            .extend(ds.iter().map(|&d| s(d)));
-    }
-    for (o, ds) in es.strong_edges {
-        let ok = s(o);
-        out_strong
-            .entry(ok)
-            .or_default()
-            .extend(ds.iter().map(|&d| s(d)));
-    }
+    volcar(es.edges, intern, out_edges);
+    volcar(es.strong_edges, intern, out_strong);
     for ((o, d), w) in es.weights {
         out_weights.insert((s(o), s(d)), w);
     }
     for (o, rows) in es.call_order {
-        let ok = s(o);
         out_call
-            .entry(ok)
+            .entry(s(o))
             .or_default()
             .extend(rows.into_iter().map(|(ln, d)| (ln, s(d))));
     }
-    for (f, ds) in es.module_refs {
-        out_mod
-            .entry(s(f))
-            .or_default()
-            .extend(ds.iter().map(|&d| s(d)));
-    }
-    for (f, ds) in es.strong_module_refs {
-        out_smod
-            .entry(s(f))
-            .or_default()
-            .extend(ds.iter().map(|&d| s(d)));
-    }
+    volcar(es.module_refs, intern, out_mod);
+    volcar(es.strong_module_refs, intern, out_smod);
 }

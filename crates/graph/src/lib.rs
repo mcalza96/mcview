@@ -1698,24 +1698,28 @@ fn angostar_despacho_calificado(
             .cloned()
             .unwrap_or_else(|| escrito.to_owned())
     };
+    // Nombre internado una vez: el filtro de abajo compara u32 por target en
+    // vez de recorrer mapas BTreeMap<String, …> con memcmp de ids largos.
+    let x_id = idx.name_id(&x);
     // Sin ninguna información de dueño ni trait no hay evidencia para
     // angostar: la regla 04Q4 (destino único ⇒ firme) queda intacta.
-    if !targets.iter().any(|&t| {
-        let k = idx.sym_key(t);
-        g.dueno.contains_key(k) || g.impl_traits.contains_key(k)
-    }) {
+    if !targets
+        .iter()
+        .any(|&t| idx.dueno(t).is_some() || idx.impl_traits(t).is_some())
+    {
         return None;
     }
     let mut quedan: Vec<SymId> = targets
         .iter()
         .copied()
         .filter(|&t| {
-            let k = idx.sym_key(t);
-            let por_dueno = match g.dueno.get(k) {
+            let por_dueno = match idx.dueno(t) {
                 None => true,
-                Some(d) => d == &x,
+                Some(d) => Some(d) == x_id,
             };
-            let por_trait = g.impl_traits.get(k).is_some_and(|ts| ts.contains(&x));
+            let por_trait = idx
+                .impl_traits(t)
+                .is_some_and(|ts| x_id.is_some_and(|xi| ts.contains(&xi)));
             por_dueno || por_trait
         })
         .collect();
@@ -1754,10 +1758,8 @@ fn angostar_despacho_calificado(
         .unwrap_or(0);
     let firme = quedan.len() == 1
         && tipos_x == 1
-        && g.dueno
-            .get(idx.sym_key(quedan[0]))
-            .map(String::as_str)
-            == Some(x.as_str());
+        && x_id.is_some()
+        && idx.dueno(quedan[0]) == x_id;
     Some((quedan, !firme))
 }
 

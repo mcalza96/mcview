@@ -3,7 +3,7 @@
 
 use crate::intern::{InternTable, SymId};
 use crate::Graph;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug)]
 pub(crate) struct ResolveIndex {
@@ -17,9 +17,15 @@ pub(crate) struct ResolveIndex {
     sym_file: Vec<String>,
     sym_name: Vec<String>,
     symmod: Vec<Option<String>>,
-    locales: HashMap<SymId, BTreeSet<String>>,
+    // `contains` sobre el nombre ligado en cada sitio: hash O(1) en vez de
+    // comparar Strings en un árbol.
+    locales: HashMap<SymId, HashSet<String>>,
     top_level: HashSet<SymId>,
     file_id: HashMap<String, SymId>,
+    // Dueño y traits por símbolo con nombres internados (T-RUST-19BW): el
+    // despacho calificado los consulta por target y comparaba Strings.
+    dueno: HashMap<SymId, SymId>,
+    impl_traits: HashMap<SymId, HashSet<SymId>>,
 }
 
 impl ResolveIndex {
@@ -71,10 +77,22 @@ impl ResolveIndex {
         let mut locales = HashMap::new();
         for (k, bound) in &g.locales {
             if let Some(id) = intern.try_get(k) {
-                locales.insert(id, bound.clone());
+                locales.insert(id, bound.iter().cloned().collect());
             }
         }
         let top_level: HashSet<SymId> = g.top_level.iter().map(|s| intern.get(s)).collect();
+        // Nombres de dueño/trait: se internan después de fijar los ids de
+        // símbolo (los de arriba ya no cambian) y se guardan como u32.
+        let dueno: HashMap<SymId, SymId> = g
+            .dueno
+            .iter()
+            .map(|(k, v)| (intern.get(k), intern.intern(v)))
+            .collect();
+        let impl_traits: HashMap<SymId, HashSet<SymId>> = g
+            .impl_traits
+            .iter()
+            .map(|(k, ts)| (intern.get(k), ts.iter().map(|t| intern.intern(t)).collect()))
+            .collect();
         Self {
             intern,
             by_file,
@@ -87,6 +105,8 @@ impl ResolveIndex {
             locales,
             top_level,
             file_id,
+            dueno,
+            impl_traits,
         }
     }
 
@@ -124,7 +144,19 @@ impl ResolveIndex {
         self.symmod[id as usize].as_deref()
     }
 
-    pub(crate) fn locales(&self, id: SymId) -> Option<&BTreeSet<String>> {
+    pub(crate) fn dueno(&self, id: SymId) -> Option<SymId> {
+        self.dueno.get(&id).copied()
+    }
+
+    pub(crate) fn impl_traits(&self, id: SymId) -> Option<&HashSet<SymId>> {
+        self.impl_traits.get(&id)
+    }
+
+    pub(crate) fn name_id(&self, s: &str) -> Option<SymId> {
+        self.intern.try_get(s)
+    }
+
+    pub(crate) fn locales(&self, id: SymId) -> Option<&HashSet<String>> {
         self.locales.get(&id)
     }
 

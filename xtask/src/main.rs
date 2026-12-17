@@ -45,17 +45,73 @@ fn root_arg() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn run_silenced(argv: &[&str], root: &Path) -> i32 {
-    match Command::new(argv[0])
-        .args(&argv[1..])
+/// `cargo test --workspace`, with its output kept (it used to be discarded):
+/// when it fails, the lines that name the failing tests go to stderr, so a
+/// CI log says WHICH test failed (owner OK, 2026-12-17). The exit code, and
+/// so the verdict, is the same as before; a green run prints nothing more.
+fn run_tests(root: &Path) -> i32 {
+    let out = match Command::new("cargo")
+        .args(["test", "--workspace"])
         .current_dir(root)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .stdin(Stdio::null())
+        .output()
     {
-        Ok(status) => util::exit_code(status),
-        Err(_) => 127,
+        Ok(o) => o,
+        Err(_) => return 127,
+    };
+    let code = util::exit_code(out.status);
+    if code != 0 {
+        for line in failure_lines(&String::from_utf8_lossy(&out.stdout))
+            .into_iter()
+            .chain(failure_lines(&String::from_utf8_lossy(&out.stderr)))
+        {
+            eprintln!("{line}");
+        }
     }
+    code
+}
+
+/// The lines of a `cargo test` output that say what failed: each `test …
+/// FAILED`, each `---- name stdout ----` block (up to 20 lines of it), the
+/// panics, the failing `test result` and the compile errors. At most 400.
+fn failure_lines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_block = 0usize;
+    for line in text.lines() {
+        if line.starts_with("---- ") {
+            in_block = 20;
+            out.push(line.to_owned());
+            continue;
+        }
+        let wanted = (line.starts_with("test ") && line.ends_with("FAILED"))
+            || line.contains("panicked at")
+            || line.starts_with("test result: FAILED")
+            || line.starts_with("error")
+            || line.starts_with("     Running ");
+        // A failure block ends at the run's summary or at the next binary.
+        if line.starts_with("test result") || line.starts_with("     Running ") {
+            in_block = 0;
+        }
+        if in_block > 0 {
+            in_block -= 1;
+            out.push(line.to_owned());
+        } else if wanted {
+            out.push(line.to_owned());
+        }
+        if out.len() >= 400 {
+            break;
+        }
+    }
+    // A `Running` line alone says nothing: keep only those followed by a failure.
+    let mut kept = Vec::new();
+    for (i, l) in out.iter().enumerate() {
+        let next_is_running = out.get(i + 1).is_none_or(|n| n.starts_with("     Running "));
+        if l.starts_with("     Running ") && next_is_running {
+            continue;
+        }
+        kept.push(l.clone());
+    }
+    kept
 }
 
 fn run_check(label: &str, root: &Path) -> i32 {
@@ -172,7 +228,7 @@ fn main() {
     let root = root_arg();
     let mut results: Vec<(String, i32)> = Vec::new();
 
-    let code = run_silenced(&["cargo", "test", "--workspace"], &root);
+    let code = run_tests(&root);
     println!("{code} cargo-test");
     results.push(("cargo-test".to_owned(), code));
 
@@ -192,4 +248,38 @@ fn main() {
     }
     let failures = results.iter().filter(|(_, c)| *c != 0).count();
     std::process::exit(if failures > 0 { 1 } else { 0 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_lines;
+
+    #[test]
+    fn failure_lines_name_the_failing_test_and_drop_the_green_ones() {
+        let out = [
+            "     Running tests/a.rs (target/a)",
+            "running 2 tests",
+            "test ok_one ... ok",
+            "test bad_one ... FAILED",
+            "",
+            "failures:",
+            "",
+            "---- bad_one stdout ----",
+            "thread 'bad_one' panicked at tests/a.rs:9:5:",
+            "assertion failed",
+            "",
+            "test result: FAILED. 1 passed; 1 failed",
+            "     Running tests/b.rs (target/b)",
+            "test fine ... ok",
+            "test result: ok. 1 passed",
+        ]
+        .join("\n");
+        let got = failure_lines(&out);
+        assert!(got.iter().any(|l| l == "test bad_one ... FAILED"), "{got:?}");
+        assert!(got.iter().any(|l| l.starts_with("---- bad_one")), "{got:?}");
+        assert!(got.iter().any(|l| l.contains("panicked at tests/a.rs:9:5")), "{got:?}");
+        assert!(got.iter().any(|l| l.contains("tests/a.rs (target/a)")), "{got:?}");
+        assert!(!got.iter().any(|l| l.contains("tests/b.rs")), "{got:?}");
+        assert!(!got.iter().any(|l| l.contains("ok_one")), "{got:?}");
+    }
 }

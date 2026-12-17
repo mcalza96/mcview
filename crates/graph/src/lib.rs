@@ -558,7 +558,7 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
     let mut names: BTreeSet<String> = BTreeSet::new();
     let mut glob = false;
     for stmt in use_statements(src) {
-        if stmt.contains('*') {
+        if stmt.contains('*') && glob_trae_del_proyecto(&stmt) {
             glob = true;
         }
         // Palabras con rango: para hallar cláusulas `orig as alias`.
@@ -602,6 +602,25 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
 
 /// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
 /// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
+/// T-RUST-19CF: whether a glob `use` can bring project names into the
+/// file's scope. `use super::*;` is the test-module idiom: it re-imports
+/// the names of the file that holds the module, which are in scope there
+/// already, and raising the file-wide flag with it made every call in the
+/// file (`.collect()` on an iterator included) bind firmly to any project
+/// function of that name. A glob over `std`, `core` or `alloc` names no
+/// project symbol either.
+fn glob_trae_del_proyecto(stmt: &str) -> bool {
+    // `stmt` is the body after `use`, as `use_statements` gives it.
+    let root = stmt
+        .trim()
+        .trim_start_matches("::")
+        .split("::")
+        .next()
+        .unwrap_or("")
+        .trim();
+    !matches!(root, "super" | "std" | "core" | "alloc")
+}
+
 fn use_statements(src: &str) -> Vec<String> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -1773,12 +1792,14 @@ fn refer_rust(
             // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
             // que nadie llama. `is_builtin_method` cubre la fila Python y
             // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
+            // T-RUST-19CF: a glob does not rescue it: a glob imports
+            // names, and `x.m()` is resolved by the receiver's type, never
+            // by the names in scope.
             let nativo_sin_evidencia = !lexico
                 && (is_builtin_method(name) || es_metodo_std_rust(name))
                 && qhits.is_empty()
                 && same.is_empty()
-                && !uses.contains(&key)
-                && !has_glob;
+                && !uses.contains(&key);
             if nativo_sin_evidencia {
                 return;
             }
@@ -1802,7 +1823,11 @@ fn refer_rust(
             } else if qhits.len() == 1 {
                 (qhits.clone(), false, Vec::new())
             } else if uses.contains(&key) || has_glob {
-                (allowed, false, Vec::new())
+                // T-RUST-19CF: a `use` or glob proves a name is in scope,
+                // which settles a plain call `f()`; a receiver call
+                // (`x.f()`, `lexico=false`) goes by the receiver's type,
+                // so the name in scope is weak evidence there.
+                (allowed, !lexico, Vec::new())
             } else {
                 (allowed, true, Vec::new())
             }

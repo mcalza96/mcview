@@ -113,10 +113,16 @@ pub(crate) fn primitive_entries(
                     })
                 })
                 .map(|s| {
-                    if s.path.is_empty() {
-                        s.name.clone()
-                    } else {
+                    if !s.path.is_empty() {
                         s.path.clone()
+                    } else if !s.lexico {
+                        // Method/attribute call on a receiver (`x.kill()`):
+                        // no static path and non-lexical. The leading dot
+                        // keeps it apart from a free name, so a marker with
+                        // a path never names it (T-RUST-19BS).
+                        format!(".{}", s.name)
+                    } else {
+                        s.name.clone()
                     }
                 })
                 .collect();

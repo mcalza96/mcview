@@ -1910,7 +1910,21 @@ fn refer_rust(
                 // 19CO: el tipo sale del receptor declarado, no de una ruta
                 // escrita; si el despacho deja UN candidato, es firme aunque
                 // el nombre del tipo se repita: solo ese dueño tiene `m`.
+                // Si no angosta, se conserva la decisión de antes: un vacío
+                // con un solo homónimo era firme y no se pierde, y un
+                // conjunto que no se achicó no gana nada. El vacío con
+                // varios homónimos sí cae: ningún `m` es del tipo del
+                // receptor y repartir la llamada entre todos era el exceso
+                // que el ticket mide.
                 angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
+                    .filter(|(quedan, _)| {
+                        if quedan.is_empty() {
+                            targets.len() > 1
+                        } else {
+                            quedan.len() == 1
+                                || (targets.len() > 1 && quedan.len() < targets.len())
+                        }
+                    })
                     .map(|(quedan, _)| {
                         let unico = quedan.len() == 1;
                         (quedan, !unico)

@@ -32,6 +32,7 @@ use std_methods::es_metodo_std_rust;
 // una sola fuente de verdad. Este crate solo resuelve y construye el grafo.
 pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -280,18 +281,6 @@ impl Graph {
         }
     }
 
-    fn owner(&self, rel: &str, line: i64) -> Option<String> {
-        let lst = self.by_file.get(rel)?;
-        for sid in lst {
-            if let Some(s) = self.symbols.get(sid) {
-                if s.line <= line && line <= s.end {
-                    return Some(sid.clone());
-                }
-            }
-        }
-        None
-    }
-
     fn close(&self, seed: &BTreeSet<String>, edges: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = seed.clone();
         let mut queue: VecDeque<String> = seed.iter().cloned().collect();
@@ -422,6 +411,10 @@ struct RsCtx {
     pkgs: BTreeMap<String, String>,
     /// crate_dir → nombres de paquete declarados en `[dependencies]`.
     deps: BTreeMap<String, BTreeSet<String>>,
+    /// paquete normalizado → crate_dir normalizado, solo cuando difieren
+    /// (T-RUST-19CI): lo que `normalizar_ruta` reescribe, precalculado una
+    /// vez para no recorrer todos los paquetes por cada sitio.
+    ruta_alias: BTreeMap<String, String>,
     has_crates_dir: bool,
     root_is_crates: bool,
 }
@@ -465,11 +458,14 @@ impl RsCtx {
             let Ok(txt) = std::fs::read_to_string(&toml) else {
                 continue;
             };
-            ctx.pkgs.insert(
-                dir_name.to_string(),
-                cargo_section_value(&txt, "package", "name")
-                    .unwrap_or_else(|| dir_name.to_string()),
-            );
+            let pkg = cargo_section_value(&txt, "package", "name")
+                .unwrap_or_else(|| dir_name.to_string());
+            let dir_id = dir_name.replace('-', "_");
+            let pkg_id = pkg.replace('-', "_");
+            if pkg_id != dir_id {
+                ctx.ruta_alias.entry(pkg_id).or_insert(dir_id);
+            }
+            ctx.pkgs.insert(dir_name.to_string(), pkg);
             ctx.deps
                 .insert(dir_name.to_string(), cargo_dep_names(&txt));
         }
@@ -485,32 +481,29 @@ impl RsCtx {
     /// the qualified path of every cross-crate call never matched. Only the
     /// first segment changes, and only when it names a workspace package
     /// whose directory differs from it.
-    fn normalizar_ruta(&self, path: &str) -> String {
+    fn normalizar_ruta<'a>(&self, path: &'a str) -> Cow<'a, str> {
         let (first, rest) = match path.split_once("::") {
             Some((f, r)) => (f, Some(r)),
             None => (path, None),
         };
-        for (dir, pkg) in &self.pkgs {
-            let dir_id = dir.replace('-', "_");
-            if pkg.replace('-', "_") == first && dir_id != first {
-                return match rest {
-                    Some(r) => format!("{dir_id}::{r}"),
-                    None => dir_id,
-                };
-            }
+        match self.ruta_alias.get(first) {
+            Some(dir) => Cow::Owned(match rest {
+                Some(r) => format!("{dir}::{r}"),
+                None => dir.clone(),
+            }),
+            None => Cow::Borrowed(path),
         }
-        path.to_string()
     }
 
-    fn crate_dir(&self, rel: &str) -> Option<String> {
+    fn crate_dir<'a>(&self, rel: &'a str) -> Option<&'a str> {
         if let Some(rest) = rel.strip_prefix("crates/") {
             if !self.has_crates_dir {
                 return None;
             }
-            return Some(rest.split('/').next().unwrap_or("").to_string());
+            return Some(rest.split('/').next().unwrap_or(""));
         }
         if self.root_is_crates {
-            return Some(rel.split('/').next().unwrap_or("").to_string());
+            return Some(rel.split('/').next().unwrap_or(""));
         }
         None
     }
@@ -525,10 +518,10 @@ impl RsCtx {
         if a == b {
             return true;
         }
-        let pkg_b = self.pkgs.get(&b).unwrap_or(&b);
+        let pkg_b = self.pkgs.get(b).map(String::as_str).unwrap_or(b);
         self.deps
-            .get(&a)
-            .map(|d| d.contains(pkg_b.as_str()))
+            .get(a)
+            .map(|d| d.contains(pkg_b))
             .unwrap_or(false)
     }
 }
@@ -756,45 +749,38 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
 /// `Project._build` (sin la parte de lectura de archivos: eso es extracción)
 /// seguido de `_seed_from_surfaces`, igual que `__init__` en Python.
 pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph {
-    // Adaptador de entrada: del contrato de `mcview-facts` a la vista
-    // interna, una conversión por archivo y nada más. Se libera antes de
-    // materializar las aristas (ver `drop(converted)` más abajo).
-    let converted: BTreeMap<String, Facts> = facts_by_file
-        .iter()
-        .map(|(rel, facts)| (rel.clone(), Facts::from(facts)))
-        .collect();
-    let facts_by_file = &converted;
     let mut g = Graph::default();
     // Hechos por archivo ya resueltos en el inventario global de Python se
     // guardan aparte para la pasada de resolución.
     let mut alias_by_file: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     // Métodos de `impl Trait for Tipo` por archivo (T-RUST-19M): se juntan en
-    // el paso 1 para poder soltar `converted` antes de materializar.
+    // el paso 1 para no releer los hechos durante la resolución.
     let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
         BTreeMap::new();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
-        for (name, kind, line, end, module) in &facts.symbols {
+        for sym in &facts.symbols {
             let s = Symbol {
-                name: name.clone(),
-                kind: kind.clone(),
+                name: sym.name.clone(),
+                kind: sym.kind.clone(),
                 file: rel.clone(),
-                line: *line,
-                end: *end,
+                line: sym.line as i64,
+                end: sym.end as i64,
             };
+            let module = &sym.module;
             let id = s.id();
             if !module.is_empty() {
                 g.symmod.insert(id.clone(), module.clone());
             }
             g.symbols.insert(id.clone(), s);
             g.by_file.entry(rel.clone()).or_default().push(id.clone());
-            g.by_name.entry(name.clone()).or_default().push(id);
+            g.by_name.entry(sym.name.clone()).or_default().push(id);
         }
-        for ((line, name), bound) in &facts.locales {
+        for scope in &facts.locales {
             g.locales.insert(
-                format!("{rel}:{line}:{name}"),
-                bound.iter().cloned().collect(),
+                format!("{rel}:{}:{}", scope.line, scope.name),
+                scope.names.iter().cloned().collect(),
             );
         }
         if !facts.default_exports.is_empty() {
@@ -809,7 +795,14 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 .insert(rel.clone(), facts.named_exports.clone());
         }
         if !facts.reexports.is_empty() {
-            g.reexports.insert(rel.clone(), facts.reexports.clone());
+            g.reexports.insert(
+                rel.clone(),
+                facts
+                    .reexports
+                    .iter()
+                    .map(|r| (r.exported.clone(), r.imported.clone(), r.spec.clone()))
+                    .collect(),
+            );
         }
         for nm in &facts.ambient {
             if !nm.is_empty() {
@@ -819,32 +812,32 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         if !facts.alias.is_empty() {
             alias_by_file.insert(rel.clone(), facts.alias.clone());
         }
-        for (ln, mark) in &facts.branches {
-            g.branches.insert(format!("{rel}:{ln}"), mark.clone());
+        for b in &facts.branches {
+            g.branches.insert(format!("{rel}:{}", b.line), b.mark.clone());
         }
         // T-RUST-19AM: dueños de métodos Go por id de símbolo (el
         // receptor base). Se resuelve por (línea, nombre) contra el
         // inventario ya compuesto del archivo.
-        for (ln, nm, dueno) in &facts.method_owners {
-            if dueno.is_empty() {
+        for m in &facts.method_owners {
+            if m.owner.is_empty() {
                 continue;
             }
-            if let Some(sid) = id_por_sitio(&g, rel, *ln, nm) {
-                g.dueno.insert(sid, dueno.clone());
+            if let Some(sid) = id_por_sitio(&g, rel, m.line as i64, &m.name) {
+                g.dueno.insert(sid, m.owner.clone());
             }
         }
         // T-RUST-19BF: trait de cada `impl Trait for Tipo` por id de
         // símbolo (misma resolución por (línea, nombre)): la ruta
         // `Trait::m` despacha a estos métodos aunque su dueño sea otro.
-        for (ln, nm, trait_name, _trait_path) in &facts.impl_methods {
-            if trait_name.is_empty() {
+        for m in &facts.impl_methods {
+            if m.trait_name.is_empty() {
                 continue;
             }
-            if let Some(sid) = id_por_sitio(&g, rel, *ln, nm) {
+            if let Some(sid) = id_por_sitio(&g, rel, m.line as i64, &m.name) {
                 g.impl_traits
                     .entry(sid)
                     .or_default()
-                    .insert(trait_name.clone());
+                    .insert(m.trait_name.clone());
             }
         }
         // T-RUST-19C retorno 1: el barrel solo reexporta (sin símbolos);
@@ -860,10 +853,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                     .iter()
                     .map(|m| {
                         (
-                            m.0,
-                            m.1.clone(),
-                            m.2.clone(),
-                            m.3.clone(),
+                            m.line as i64,
+                            m.name.clone(),
+                            m.trait_name.clone(),
+                            m.trait_path.clone(),
                         )
                     })
                     .collect(),
@@ -879,13 +872,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         .cloned()
         .collect();
     // sort estable por span ascendente: el más ajustado primero.
-    let spans: BTreeMap<String, i64> = g
-        .symbols
-        .values()
-        .map(|s| (s.id(), s.end - s.line))
-        .collect();
+    let symbols = &g.symbols;
     for lst in g.by_file.values_mut() {
-        lst.sort_by_key(|sid| spans[sid]);
+        lst.sort_by_key(|sid| symbols[sid].end - symbols[sid].line);
     }
     // T-RUST-19C: topes de archivo — sin otro símbolo del archivo que los
     // contenga (mismo predicado que `by_containment`: inicio estricto).
@@ -933,7 +922,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     let ts_seed = ts_ctx.as_ref().map(|_| TsCtx::nuevo(&cfg.root));
     let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
     let mut root_acc = RootAccum::default();
-    for (rel, facts) in facts_by_file {
+    for (rel, file_facts) in facts_by_file {
+        // Vista interna de un solo archivo: se suelta al final de la vuelta,
+        // así el pico no suma una copia completa de los hechos de todo el repo.
+        let facts = Facts::from(file_facts);
         let mut out = BuildOut {
             es: &mut edge_build,
             roots: &mut root_acc,
@@ -946,7 +938,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             &idx,
             &mut out,
             rel,
-            facts,
+            &facts,
             cfg,
             &alias_by_file,
             rs_ctx.as_ref(),
@@ -954,9 +946,6 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             go.as_mut(),
         );
     }
-    // La vista convertida de los hechos ya no se usa: soltarla antes de
-    // materializar las aristas mantiene el pico de memoria del build más abajo.
-    drop(converted);
     drop(alias_by_file);
     root_acc.merge_into(&mut g);
     let intern = idx.into_intern();
@@ -1070,10 +1059,10 @@ fn resolve(
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
-    let mut index: BTreeMap<String, SymId> = BTreeMap::new();
+    let mut index: BTreeMap<&str, SymId> = BTreeMap::new();
     if let Some(lst) = idx.file_syms(rel) {
         for &sid in lst {
-            index.insert(idx.name(sid).to_owned(), sid);
+            index.insert(idx.name(sid), sid);
         }
     }
 
@@ -1123,7 +1112,7 @@ fn resolve(
         {
             reason = Some("build_script".to_string());
         }
-        if let (Some(reason), Some(&sid)) = (reason, index.get(name)) {
+        if let (Some(reason), Some(&sid)) = (reason, index.get(name.as_str())) {
             let es_test =
                 cfg.language == "rust" && decs.iter().any(|d| d == "test");
             let productize = (reason != "root_module" && reason != "test")
@@ -1203,17 +1192,18 @@ fn resolve(
     // sitio: mismo archivo, ruta calificada, `use`/glob, o evidencia
     // débil —que alcanza para vivir—. Un nombre sin `macro_rules!`
     // en el crate no enlaza a nada, como antes.
-    let sitios: Vec<(i64, String, f64, bool, String)> = facts
+    let uno = 1.0f64;
+    let cierto = true;
+    let sitios = facts
         .ref_sites
         .iter()
         .map(|(line, name, fuerza, lexico, path)| {
-            (*line, name.clone(), *fuerza, *lexico, path.clone())
+            (line, name.as_str(), fuerza, lexico, path.as_str())
         })
         .chain(facts.macro_uses.iter().map(|(line, name)| {
-            (*line, name.clone(), 1.0, true, name.clone())
-        }))
-        .collect();
-    for (line, name, fuerza, lexico, path) in &sitios {
+            (line, name.as_str(), &uno, &cierto, name.as_str())
+        }));
+    for (line, name, fuerza, lexico, path) in sitios {
         // T-RUST-18M/18V: fuera de Rust solo la fila TypeScript llena `path`:
         // con nombre vacío es el literal de un `import()` dinámico (18M); con
         // nombre es un literal de texto en un archivo que indexa
@@ -1798,29 +1788,31 @@ fn refer_rust(
     has_glob: bool,
 ) {
     let mut targets = idx.by_name_targets(name);
-    let mut key = name.to_string();
+    let mut key: &str = name;
     if targets.is_none() {
         if let Some(real) = alias.and_then(|a| a.get(name)) {
-            key = real.clone();
+            key = real;
             targets = idx.by_name_targets(real);
         }
     }
     let targets = match targets {
-        Some(t) if !t.is_empty() => t.to_vec(),
+        Some(t) if !t.is_empty() => t,
         _ => return,
     };
 
     // Ruta calificada: los candidatos se angostan a los símbolos que la
     // ruta nombra (módulo + nombre); un solo acierto es el referente.
     let mut qhits: Vec<SymId> = Vec::new();
-    let mut qname = name.to_string();
+    let mut qname: &str = name;
     if !path.is_empty() {
-        let parts: Vec<&str> = path.split("::").collect();
-        qname = parts[parts.len() - 1].to_string();
-        let qmods = parts[..parts.len() - 1].join("::");
-        for &t in &targets {
+        let (qmods, last) = match path.rsplit_once("::") {
+            Some((m, l)) => (m, l),
+            None => ("", path),
+        };
+        qname = last;
+        for &t in targets {
             let mod_of = idx.symmod(t).unwrap_or("");
-            if mod_of == qmods.as_str() && idx.name(t) == qname {
+            if mod_of == qmods && idx.name(t) == qname {
                 qhits.push(t);
             }
         }
@@ -1862,7 +1854,7 @@ fn refer_rust(
             // (tipo externo) no hay arista; sin dueño conocido se mantiene
             // la evidencia débil de antes.
             let angostado = if lexico {
-                angostar_despacho_calificado(g, idx, source, path, alias, &targets)
+                angostar_despacho_calificado(g, idx, source, path, alias, targets)
             } else {
                 None
             };
@@ -1873,11 +1865,11 @@ fn refer_rust(
                     }
                     (quedan, debil, Vec::new())
                 }
-                None => (targets.clone(), targets.len() > 1, Vec::new()),
+                None => (targets.to_vec(), targets.len() > 1, Vec::new()),
             }
         } else {
             let pool: &[SymId] = if qhits.is_empty() {
-                &targets
+                targets
             } else {
                 &qhits
             };
@@ -1909,7 +1901,7 @@ fn refer_rust(
                 && (is_builtin_method(name) || es_metodo_std_rust(name))
                 && qhits.is_empty()
                 && same.is_empty()
-                && !uses.contains(&key);
+                && !uses.contains(key);
             if nativo_sin_evidencia {
                 return;
             }
@@ -1932,7 +1924,7 @@ fn refer_rust(
                 (same, false, extra)
             } else if qhits.len() == 1 {
                 (qhits.clone(), false, Vec::new())
-            } else if uses.contains(&key) || has_glob {
+            } else if uses.contains(key) || has_glob {
                 // T-RUST-19CF: a `use` or glob proves a name is in scope,
                 // which settles a plain call `f()`; a receiver call
                 // (`x.f()`, `lexico=false`) goes by the receiver's type,
@@ -3522,7 +3514,7 @@ fn sembrar_go(
     rel: &str,
     facts: &Facts,
     cfg: &Config,
-    indice: &BTreeMap<String, SymId>,
+    indice: &BTreeMap<&str, SymId>,
     go: &mut GoCtx,
 ) {
     let paquete = facts
@@ -3553,7 +3545,7 @@ fn sembrar_go(
     for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
         let sid = por_sitio
             .get(&(*linea, nombre.clone()))
-            .or_else(|| indice.get(nombre))
+            .or_else(|| indice.get(nombre.as_str()))
             .copied();
         let Some(sid) = sid else {
             continue;

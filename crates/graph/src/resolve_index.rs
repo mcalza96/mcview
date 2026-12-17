@@ -3,21 +3,23 @@
 
 use crate::intern::{InternTable, SymId};
 use crate::Graph;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug)]
 pub(crate) struct ResolveIndex {
     pub intern: InternTable,
-    by_file: BTreeMap<String, Vec<SymId>>,
-    by_name: BTreeMap<String, Vec<SymId>>,
+    // Solo se consultan por clave (nunca se iteran): el hash no cambia
+    // ninguna salida y saca la comparación de Strings del bucle caliente.
+    by_file: HashMap<String, Vec<SymId>>,
+    by_name: HashMap<String, Vec<SymId>>,
     sym_line: Vec<i64>,
     sym_end: Vec<i64>,
     sym_file: Vec<String>,
     sym_name: Vec<String>,
     symmod: Vec<Option<String>>,
-    locales: BTreeMap<SymId, BTreeSet<String>>,
-    top_level: BTreeSet<SymId>,
-    file_id: BTreeMap<String, SymId>,
+    locales: HashMap<SymId, BTreeSet<String>>,
+    top_level: HashSet<SymId>,
+    file_id: HashMap<String, SymId>,
 }
 
 impl ResolveIndex {
@@ -26,7 +28,7 @@ impl ResolveIndex {
         for id in g.symbols.keys() {
             intern.intern(id);
         }
-        let mut file_id = BTreeMap::new();
+        let mut file_id = HashMap::new();
         for rel in g.by_file.keys() {
             file_id.insert(rel.clone(), intern.intern(rel));
         }
@@ -66,13 +68,13 @@ impl ResolveIndex {
                 )
             })
             .collect();
-        let mut locales = BTreeMap::new();
+        let mut locales = HashMap::new();
         for (k, bound) in &g.locales {
             if let Some(id) = intern.try_get(k) {
                 locales.insert(id, bound.clone());
             }
         }
-        let top_level: BTreeSet<SymId> = g.top_level.iter().map(|s| intern.get(s)).collect();
+        let top_level: HashSet<SymId> = g.top_level.iter().map(|s| intern.get(s)).collect();
         Self {
             intern,
             by_file,

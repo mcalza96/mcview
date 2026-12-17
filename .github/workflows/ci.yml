@@ -1,4 +1,7 @@
-# T-RUST-19AO: visible CI on every PR and push to main (Linux + macOS).
+# T-RUST-19AO: visible CI on every PR and push to main.
+# macOS runs only on push to main (owner, 2026-12-17): every PR already passes
+# the full gate on a Mac before it merges (relay `mergear`, or the owner's
+# local gate), and GitHub's macOS runners queued PRs for 15-20 minutes.
 # Runs the same strict gate the project declares in
 # `.agent-relay/proyecto.toml`. No secrets. Minimal permissions.
 name: CI
@@ -18,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

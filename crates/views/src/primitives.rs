@@ -113,13 +113,19 @@ fn parse_marker(raw: &str) -> Option<Marker> {
 
 /// Whether `calls` names `path`: equality, a `::`-suffixed short marker
 /// (`Command::new` against `std::process::Command::new`, the shape the
-/// ticket itself declares), or the bare-name fallback (a pathless site
-/// travels as its bare name, the bridge's rule).
+/// ticket itself declares), or — only for a marker with no path of its
+/// own — the bare-name fallback. A call on a receiver (`x.kill()`,
+/// `opts.open(p)`) travels as `.kill` (the wiring's non-lexical form):
+/// it names no static path, so a path marker never matches it, while a
+/// pathless marker still matches by its last segment.
 fn call_matches(calls: &[String], path: &str) -> bool {
     let last = path.rsplit("::").next().unwrap_or(path);
     let suffixed = format!("::{path}");
+    let qualified = path.contains("::");
     calls.iter().any(|c| {
-        c == path || c.ends_with(suffixed.as_str()) || (c == last && !c.contains("::"))
+        c == path
+            || c.ends_with(suffixed.as_str())
+            || (!qualified && c.strip_prefix('.').unwrap_or(c) == last)
     })
 }
 
@@ -173,5 +179,83 @@ pub fn analyze(
     PrimitivesReport {
         declared,
         deviations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, calls: &[&str]) -> PrimitiveEntry {
+        PrimitiveEntry {
+            file: "src/x.rs".to_owned(),
+            line: 1,
+            name: name.to_owned(),
+            qualified: format!("m::{name}"),
+            calls: calls.iter().map(|c| (*c).to_owned()).collect(),
+            literals: Vec::new(),
+        }
+    }
+
+    fn decl(raw: &[&str]) -> BTreeMap<String, PrimitiveDecl> {
+        BTreeMap::from([(
+            "p".to_owned(),
+            PrimitiveDecl {
+                canonical: String::new(),
+                raw: raw.iter().map(|r| (*r).to_owned()).collect(),
+            },
+        )])
+    }
+
+    fn marks(entries: &[PrimitiveEntry], raw: &[&str]) -> Vec<String> {
+        analyze(entries, &decl(raw))
+            .deviations
+            .into_iter()
+            .map(|d| d.name)
+            .collect()
+    }
+
+    #[test]
+    fn marcador_con_ruta_no_nombra_un_metodo() {
+        // `.kill` es la forma no léxica del cableado (T-RUST-19BS): un
+        // nombre libre sin ruta tampoco nombra la ruta, porque el archivo
+        // no declaró que lo importara.
+        let e = [entry("metodo", &[".kill"]), entry("libre", &["kill"])];
+        assert_eq!(marks(&e, &["libc::kill"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn marcador_con_ruta_nombra_la_ruta_y_su_sufijo() {
+        let e = [
+            entry("a", &["libc::kill"]),
+            entry("b", &["nix::libc::kill"]),
+            entry("c", &["File::open"]),
+        ];
+        assert_eq!(marks(&e, &["libc::kill"]), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn marcador_sin_ruta_sigue_nombrando_el_ultimo_segmento() {
+        // Python no resuelve rutas: un marcador pelado se apoya en el
+        // nombre del sitio, libre o de atributo, igual que antes
+        // (candado g).
+        let e = [
+            entry("atributo", &[".kill"]),
+            entry("libre", &["kill"]),
+            entry("otro", &["open"]),
+        ];
+        assert_eq!(marks(&e, &["kill"]), vec!["atributo", "libre"]);
+    }
+
+    #[test]
+    fn literal_con_ruta_sigue_exigiendo_ambos() {
+        let mut shell = entry("shell", &["std::process::Command::new"]);
+        shell.literals = vec!["kill".to_owned()];
+        let mut git = entry("git", &["std::process::Command::new"]);
+        git.literals = vec!["git".to_owned()];
+        assert_eq!(
+            marks(&[shell, git], &["Command::new(\"kill\")"]),
+            vec!["shell"]
+        );
     }
 }

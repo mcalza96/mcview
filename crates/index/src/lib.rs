@@ -113,9 +113,9 @@ pub struct FlowData {
     pub services: Option<FlowServices>,
 }
 
-/// Derived state for one facts hash. `resolved` is present only when
-/// the derivation was built in this process (a disk hit restores the
-/// views graph, which is all the queries consume).
+/// Derived state for one facts hash. `resolved` is usually absent: the
+/// derivation consumes the resolved graph into the views graph, exactly
+/// like a disk hit (which restores only the views graph).
 struct Derived {
     hash: String,
     views: ViewsGraph,
@@ -384,7 +384,10 @@ impl Index {
         let resolved = mcview_graph::build(&self.facts, &self.cfg);
         _tb.end();
         let _tv = timings::Stage::new("to_views_graph");
-        let views = derived::to_views_graph(&resolved);
+        // El grafo resuelto se consume al armar las vistas: no se guarda una
+        // segunda copia completa (el MCP lo reconstruye si una ruta de locks
+        // lo necesita, igual que tras un acierto de caché en disco).
+        let views = derived::to_views_graph(resolved);
         _tv.end();
         let _tp = timings::Stage::new("pagerank");
         let rank = mcview_views::heatmap::pagerank(&views, &self.pcfg);
@@ -394,7 +397,7 @@ impl Index {
             views,
             rank,
             duplicates: None,
-            resolved: Some(resolved),
+            resolved: None,
         });
         let _ts = timings::Stage::new("save_derived");
         self.save_derived();
@@ -423,9 +426,10 @@ impl Index {
         &self.derived.as_ref().expect("derived ensured").views
     }
 
-    /// The resolved graph, when it was built in this process. After a
-    /// disk-cache hit it is absent (the views graph is restored
-    /// instead); it reappears at the next facts change.
+    /// The resolved graph, only when some path kept it. The normal
+    /// derivation consumes it into the views graph (absent, like a
+    /// disk-cache hit); the MCP rebuilds it from facts if a locks path
+    /// needs it.
     pub fn resolved_graph(&mut self) -> Option<&mcview_graph::Graph> {
         self.ensure_derived();
         self.derived
@@ -784,7 +788,7 @@ impl Index {
         weave: &mcview_graph::weave::Weave,
     ) -> (ViewsGraph, ProjectConfig) {
         (
-            derived::to_views_graph(&weave.graph),
+            derived::to_views_graph(weave.graph.clone()),
             derived::weave_project_config(weave),
         )
     }
@@ -803,7 +807,7 @@ impl Index {
             .map(|(label, p)| (label.clone(), derived::to_project_config(&p.cfg)))
             .collect();
         mcview_views::decisions::WeaveInput {
-            graph: derived::to_views_graph(&weave.graph),
+            graph: derived::to_views_graph(weave.graph.clone()),
             cfgs,
             applied_seams: weave
                 .applied_seams

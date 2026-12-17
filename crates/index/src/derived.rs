@@ -161,76 +161,72 @@ pub(crate) fn primitive_entries(
 /// exportado que consumen las vistas (`views::graph`, espejo del JSON del
 /// oráculo). Conversión ordenada (BTreeMap/vectores ordenados): el mismo
 /// árbol da la misma salida. (Verbatim from the old CLI.)
-pub(crate) fn to_views_graph(g: &mcview_graph::Graph) -> ViewsGraph {
+pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
     use mcview_views::graph::{Symbol, Weight};
+    // `levels` lee el grafo entero: se calcula antes de consumirlo.
+    let levels = g.levels();
     let mut symbols: Vec<Symbol> = g
         .symbols
-        .values()
-        .map(|s| Symbol {
-            id: s.id(),
-            name: s.name.clone(),
-            kind: s.kind.clone(),
-            file: s.file.clone(),
+        .into_iter()
+        .map(|(id, s)| Symbol {
+            id,
+            name: s.name,
+            kind: s.kind,
+            file: s.file,
             line: s.line as u32,
             end: s.end as u32,
         })
         .collect();
     symbols.sort_by(|a, b| a.id.cmp(&b.id));
-    let set_to_sorted = |set: &BTreeSet<String>| -> Vec<String> { set.iter().cloned().collect() };
+    let set_to_sorted = |set: BTreeSet<String>| -> Vec<String> { set.into_iter().collect() };
     ViewsGraph {
         symbols,
         edges: g
             .edges
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         strong_edges: g
             .strong_edges
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         weights: g
             .weights
-            .iter()
+            .into_iter()
             .map(|((o, t), w)| Weight {
-                origin: o.clone(),
-                target: t.clone(),
-                weight: *w,
+                origin: o,
+                target: t,
+                weight: w,
             })
             .collect(),
         call_order: g
             .call_order
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    v.iter().map(|(l, s)| (*l as u32, s.clone())).collect(),
-                )
-            })
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
             .collect(),
-        branches: g.branches.clone(),
+        branches: g.branches,
         module_refs: g
             .module_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         strong_module_refs: g
             .strong_module_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
-        roots: set_to_sorted(&g.roots),
-        product_roots: set_to_sorted(&g.product_roots),
-        reasons: g.reasons.clone(),
+        roots: g.roots.into_iter().collect(),
+        product_roots: g.product_roots.into_iter().collect(),
+        reasons: g.reasons,
         roots_by_reason: g
             .roots_by_reason
-            .iter()
-            .map(|(k, v)| (k.clone(), set_to_sorted(v)))
-            .collect(),
-        levels: g
-            .levels()
             .into_iter()
-            .map(|(k, v)| (k, set_to_sorted(&v)))
+            .map(|(k, v)| (k, set_to_sorted(v)))
+            .collect(),
+        levels: levels
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
         pagerank: Vec::new(),
     }

@@ -42,10 +42,6 @@ impl BuildOut<'_> {
         self.idx.intern.resolve(id).to_owned()
     }
 
-    pub(crate) fn root(&mut self, sid: SymId) {
-        self.roots.roots.insert(self.sid_str(sid));
-    }
-
     pub(crate) fn decorator_root(&mut self, reason: String, sid: SymId, productize: bool) {
         let s = self.sid_str(sid);
         self.roots.roots.insert(s.clone());
@@ -58,10 +54,6 @@ impl BuildOut<'_> {
         if productize {
             self.roots.product_roots.insert(s);
         }
-    }
-
-    pub(crate) fn product_root(&mut self, sid: SymId) {
-        self.roots.product_roots.insert(self.sid_str(sid));
     }
 
     pub(crate) fn reason(&mut self, reason: String, sid: SymId, producto: bool) {
@@ -124,19 +116,19 @@ impl BuildOut<'_> {
                 }
             }
             None => {
+                let rel_id = self.idx.file_sym(rel);
                 self.es
                     .module_refs
-                    .entry(rel.to_string())
+                    .entry(rel_id)
                     .or_default()
                     .extend(chosen.iter().copied());
-                let rel_id = self.idx.file_sym(rel);
                 for &t in chosen {
                     *self.es.weights.entry((rel_id, t)).or_insert(0.0) += cuota;
                 }
                 if !extra.is_empty() {
                     self.es
                         .module_refs
-                        .entry(rel.to_string())
+                        .entry(rel_id)
                         .or_default()
                         .extend(extra.iter().copied());
                     for &t in extra {
@@ -146,29 +138,11 @@ impl BuildOut<'_> {
                 if unambiguous {
                     self.es
                         .strong_module_refs
-                        .entry(rel.to_string())
+                        .entry(rel_id)
                         .or_default()
                         .extend(chosen.iter().copied());
                 }
             }
-        }
-    }
-
-    pub(crate) fn emit_firm_link(
-        &mut self,
-        src: SymId,
-        linea: i64,
-        dst: SymId,
-        weight: f64,
-        strong: bool,
-    ) {
-        self.es.edges.entry(src).or_default().insert(dst);
-        if strong {
-            self.es.strong_edges.entry(src).or_default().insert(dst);
-        }
-        *self.es.weights.entry((src, dst)).or_insert(0.0) += weight;
-        if strong {
-            self.es.call_order.entry(src).or_default().push((linea, dst));
         }
     }
 

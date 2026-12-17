@@ -9,8 +9,10 @@ pub(crate) struct EdgeStore {
     pub strong_edges: BTreeMap<SymId, BTreeSet<SymId>>,
     pub weights: BTreeMap<(SymId, SymId), f64>,
     pub call_order: BTreeMap<SymId, Vec<(i64, SymId)>>,
-    pub module_refs: BTreeMap<String, BTreeSet<SymId>>,
-    pub strong_module_refs: BTreeMap<String, BTreeSet<SymId>>,
+    // El archivo también es un id internado: la clave String se arma una
+    // sola vez al materializar, no en cada sitio.
+    pub module_refs: BTreeMap<SymId, BTreeSet<SymId>>,
+    pub strong_module_refs: BTreeMap<SymId, BTreeSet<SymId>>,
 }
 
 pub(crate) fn materialize_edges(
@@ -50,13 +52,13 @@ pub(crate) fn materialize_edges(
     }
     for (f, ds) in es.module_refs {
         out_mod
-            .entry(f)
+            .entry(s(f))
             .or_default()
             .extend(ds.iter().map(|&d| s(d)));
     }
     for (f, ds) in es.strong_module_refs {
         out_smod
-            .entry(f)
+            .entry(s(f))
             .or_default()
             .extend(ds.iter().map(|&d| s(d)));
     }

@@ -92,6 +92,9 @@ struct Args {
     pub(crate) no_duplicates: bool,
     pub(crate) mcp: bool,
     pub(crate) exists: Option<String>,
+    /// `--lang ID` for `--exists` (T-RUST-19CJ): language of a candidate
+    /// read from stdin or with an extension no row claims.
+    pub(crate) lang: Option<String>,
     pub(crate) flow: bool,
     pub(crate) html: bool,
     pub(crate) init: bool,
@@ -145,7 +148,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -223,6 +226,7 @@ fn parse_args() -> Args {
                 }
             }
             "--exists" => a.exists = Some(next_value("--exists")),
+            "--lang" => a.lang = Some(next_value("--lang")),
             "--status" => a.status = Some(next_value("--status")),
             "--limit" => {
                 let v = next_value("--limit");
@@ -420,7 +424,7 @@ fn main() {
     // `--exists` reads only the config and the files on disk: answered
     // before opening the index, it does not load the whole cache.
     if let Some(file) = &args.exists {
-        cmd_exists::run_exists(&cfg_path, file, args.json);
+        cmd_exists::run_exists(&cfg_path, file, args.lang.as_deref(), args.json);
         return;
     }
     let mut index = match Index::open(Path::new(&cfg_path)) {

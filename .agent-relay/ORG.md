@@ -16,7 +16,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 
 ## Roles declarados
 
-- dev · harness grok
+- dev · harness opencode
 - pm · harness opencode
 
 PMs, líneas y decisiones vivas: `relay panel` / gestión.

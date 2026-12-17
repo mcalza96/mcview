@@ -10,23 +10,8 @@ use mcview_facts::{both_layout_configs, discover, split_surface_target, Config, 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-fn repo_root() -> PathBuf {
-    // Lexically normalised, like the reader's `root` (`../..` resolved).
-    let mut out = PathBuf::new();
-    for component in PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .components()
-    {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
+mod common;
+use common::*;
 
 fn temp_dir(label: &str) -> PathBuf {
     let dir =

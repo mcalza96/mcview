@@ -43,9 +43,7 @@ const PENDIENTES: &[&str] = &[
     "crates/extract/tests/python_facts.rs",
     "crates/extract/tests/rust_19w.rs",
     "crates/extract/tests/rust_facts.rs",
-    "crates/extract/tests/rust_resolve.rs",
     "crates/extract/tests/ts_parity.rs",
-    "crates/facts/tests/config_parity.rs",
     "crates/graph/tests/build_script.rs",
     "crates/graph/tests/external_trait.rs",
     "crates/graph/tests/go_19am.rs",
@@ -71,9 +69,7 @@ const PENDIENTES: &[&str] = &[
     "crates/views/tests/generated_18k.rs",
     "crates/views/tests/heatmap_parity.rs",
     "crates/views/tests/orient_consumption_parity.rs",
-    "crates/views/tests/page_parity.rs",
     "crates/views/tests/rust_19bo.rs",
-    "crates/views/tests/seams_parity.rs",
     "crates/views/tests/services_route_locks_parity.rs",
 ];
 

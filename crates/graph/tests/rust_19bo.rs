@@ -216,7 +216,11 @@ fn recoger_rust(root: &Path, cfg: &Config, out: &mut BTreeMap<String, FileFacts>
 
 #[test]
 fn candado_relay_reglas_no_firme_hacia_merge_cadena() {
-    let agent = Path::new("/Users/mcalzadilla/agent-relay");
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let agent_dir = PathBuf::from(home).join("agent-relay");
+    let agent = agent_dir.as_path();
     let Some(cfg_path) = discover(None, Some(agent)) else {
         return;
     };

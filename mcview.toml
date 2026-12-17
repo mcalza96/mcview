@@ -19,6 +19,28 @@ Hechos = ["crates/facts/"]
 Grafo = ["crates/graph/"]
 Indice = ["crates/index/"]
 Vistas = ["crates/views/"]
+# Herramientas que no son producto: el gate estricto (xtask) y el corpus
+# sintético que mide su subcomando `corpus` (T-RUST-19CG).
+Herramientas = ["xtask/src", "scripts/corpus_sintetico"]
+
+[surfaces]
+# Puertas de entrada (T-RUST-19CG). `mcview --sequence <puerta>` muestra el
+# proceso de cada una; las vistas van una por comando porque main.rs las
+# despacha en línea, sin una función de despacho propia.
+# hook: modo hook de Claude/Grok/OpenCode (`mcview hook`), responde JSON por stdin.
+hook = ["crates/cli/src/cmd_hook.rs:run"]
+# mcp: servidor MCP por stdio (`mcview --mcp`).
+mcp = ["crates/cli/src/mcp.rs:serve"]
+# init: propone el mcview.toml de un repo (`mcview --init`).
+init = ["crates/cli/src/init/mod.rs:run"]
+# orient: orienta un objetivo: forma, masa, usos y dependencias (`mcview --orient TARGET`).
+orient = ["crates/cli/src/cmd_orient.rs:run"]
+# sequence: el proceso paso a paso desde un objetivo (`mcview --sequence TARGET`).
+sequence = ["crates/cli/src/cmd_sequence.rs:run"]
+# diff: compara la estructura contra una referencia git (`mcview --diff REF`).
+diff = ["crates/cli/src/cmd_diff.rs:run"]
+# status: símbolos por nivel de vida (`mcview --status STATUS`).
+status = ["crates/cli/src/cmd_status.rs:run"]
 
 [areas]
 test = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]

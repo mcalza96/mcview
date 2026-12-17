@@ -229,9 +229,16 @@ pub struct Graph {
     /// símbolo del archivo los contiene. Solo un tope (o un exportado)
     /// puede ser destino cross-file por nombre.
     pub top_level: BTreeSet<String>,
-    /// Dueño del método Go por id de símbolo (T-RUST-19AM): el receptor
-    /// base (`Server` en `func (s *Server) Start()`). Solo métodos.
+    /// Dueño del método por id de símbolo (T-RUST-19AM Go, T-RUST-19BF
+    /// Rust vía `method_owners`): el receptor base (`Server` en
+    /// `func (s *Server) Start()`) o el tipo del `impl` que envuelve
+    /// (`Pila` en `impl Pila { fn new() }`). Solo métodos.
     pub dueno: BTreeMap<String, String>,
+    /// Id de símbolo → traits declarados por los `impl Trait for Tipo` que lo
+    /// envuelven (T-RUST-19BF, `impl_methods` del extractor). Una ruta
+    /// `Trait::m` despacha a los métodos de ese trait aunque su dueño sea
+    /// otro tipo; vacío fuera de esos impls.
+    pub impl_traits: BTreeMap<String, BTreeSet<String>>,
     /// archivo → re-exports (`exportado`, `importado`, `spec`) (fila
     /// TypeScript, T-RUST-19C retorno 1): la cadena que un import que
     /// llega al archivo debe seguir hasta la declaración.
@@ -241,6 +248,19 @@ pub struct Graph {
     /// `DEAD_CANDIDATE`. Sin entrada (o con la entrada borrada a mano) el
     /// conjunto queda vacío y todo cuenta como propio.
     pub external_files: BTreeSet<String>,
+}
+
+/// Id del símbolo de `rel` en la línea `ln` con nombre `nm` (el inventario
+/// del archivo ya está en `by_file`): los dueños y traits de `method_owners`
+/// / `impl_methods` se resuelven así contra sus símbolos (T-RUST-19AM/19BF).
+fn id_por_sitio(g: &Graph, rel: &str, ln: i64, nm: &str) -> Option<String> {
+    g.by_file.get(rel).and_then(|lst| {
+        lst.iter().find_map(|sid| {
+            g.symbols
+                .get(sid)
+                .and_then(|s| (s.line == ln && s.name == nm).then(|| sid.clone()))
+        })
+    })
 }
 
 impl Graph {
@@ -752,15 +772,22 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             if dueno.is_empty() {
                 continue;
             }
-            let sid = g.by_file.get(rel).and_then(|lst| {
-                lst.iter().find_map(|sid| {
-                    g.symbols.get(sid).and_then(|s| {
-                        (s.line == *ln && s.name == *nm).then(|| sid.clone())
-                    })
-                })
-            });
-            if let Some(sid) = sid {
+            if let Some(sid) = id_por_sitio(&g, rel, *ln, nm) {
                 g.dueno.insert(sid, dueno.clone());
+            }
+        }
+        // T-RUST-19BF: trait de cada `impl Trait for Tipo` por id de
+        // símbolo (misma resolución por (línea, nombre)): la ruta
+        // `Trait::m` despacha a estos métodos aunque su dueño sea otro.
+        for (ln, nm, trait_name, _trait_path) in &facts.impl_methods {
+            if trait_name.is_empty() {
+                continue;
+            }
+            if let Some(sid) = id_por_sitio(&g, rel, *ln, nm) {
+                g.impl_traits
+                    .entry(sid)
+                    .or_default()
+                    .insert(trait_name.clone());
             }
         }
         // T-RUST-19C retorno 1: el barrel solo reexporta (sin símbolos);
@@ -1549,6 +1576,76 @@ fn despacho_calificado(path: &str, name: &str) -> bool {
     }
 }
 
+/// T-RUST-19BF: angosta los homónimos de `m` cuando la ruta calificada
+/// `X::m` nombra un tipo o un trait escrito. Devuelve `(candidatos, débil)`,
+/// o `None` si `X` no se puede leer (sin penúltimo segmento, o `Self` sin
+/// dueño conocido): la regla de despacho queda como estaba.
+///
+/// - El dueño exacto sale del AST (`dueno`): un candidato con dueño conocido
+///   distinto de `X` no es el método llamado, salvo que esté en un
+///   `impl X for _` (entonces `X` es el trait y sí despacha a sus impls).
+/// - Dueño desconocido (método de macro, `impl` invisible): se mantiene.
+/// - `Self::m` se lee como `Dueño::m`; un alias del archivo
+///   (`use …::Pila as Stack`) se lee como el nombre real.
+/// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
+/// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
+///   repo; en otro caso, débil.
+fn angostar_despacho_calificado(
+    g: &Graph,
+    source: Option<&str>,
+    path: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    targets: &[String],
+) -> Option<(Vec<String>, bool)> {
+    let mut segs = path.rsplit("::");
+    segs.next()?;
+    let escrito = segs.next()?;
+    if escrito.is_empty() {
+        return None;
+    }
+    let x: String = if escrito == "Self" {
+        g.dueno.get(source?)?.clone()
+    } else {
+        alias
+            .and_then(|a| a.get(escrito))
+            .cloned()
+            .unwrap_or_else(|| escrito.to_owned())
+    };
+    // Sin ninguna información de dueño ni trait no hay evidencia para
+    // angostar: la regla 04Q4 (destino único ⇒ firme) queda intacta.
+    if !targets
+        .iter()
+        .any(|t| g.dueno.contains_key(t) || g.impl_traits.contains_key(t))
+    {
+        return None;
+    }
+    let quedan: Vec<String> = targets
+        .iter()
+        .filter(|t| {
+            let por_dueno = match g.dueno.get(*t) {
+                None => true,
+                Some(d) => d == &x,
+            };
+            let por_trait = g.impl_traits.get(*t).is_some_and(|ts| ts.contains(&x));
+            por_dueno || por_trait
+        })
+        .cloned()
+        .collect();
+    let tipos_x = g
+        .by_name
+        .get(&x)
+        .map(|ids| {
+            ids.iter()
+                .filter(|id| g.symbols.get(*id).is_some_and(|s| s.kind == "type"))
+                .count()
+        })
+        .unwrap_or(0);
+    let firme = quedan.len() == 1
+        && tipos_x == 1
+        && g.dueno.get(&quedan[0]).map(String::as_str) == Some(x.as_str());
+    Some((quedan, !firme))
+}
+
 /// Resolución Rust acotada por crate (T-RUST-07F): espejo de
 /// `extraction/rs.py:_refer_rust`. Un nombre sin calificar resuelve primero
 /// al mismo archivo, luego a lo que la ruta calificada o los `use`s del
@@ -1631,7 +1728,28 @@ fn refer_rust(
     // nadie despacha no recibe sitio y sigue como estaba.
     let (chosen, weak_only, extra): (Vec<String>, bool, Vec<String>) =
         if despacho_calificado(path, name) && qhits.is_empty() {
-            (targets.clone(), targets.len() > 1, Vec::new())
+            // T-RUST-19BF: `X::m` escrito despacha por el dueño exacto del
+            // `impl` (o por el trait `X`), no entre todos los homónimos de
+            // `m`. Una llamada por receptor (`obj.m()`, `lexico=false`) no
+            // califica: su `path` lo sintetiza el extractor desde el trait
+            // del receptor y no es un tipo escrito, así que conserva la
+            // regla del 16C (todos los homónimos, débil). Sin candidatos
+            // (tipo externo) no hay arista; sin dueño conocido se mantiene
+            // la evidencia débil de antes.
+            let angostado = if lexico {
+                angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets)
+            } else {
+                None
+            };
+            match angostado {
+                Some((quedan, debil)) => {
+                    if quedan.is_empty() {
+                        return;
+                    }
+                    (quedan, debil, Vec::new())
+                }
+                None => (targets.clone(), targets.len() > 1, Vec::new()),
+            }
         } else {
             let pool: &Vec<String> = if qhits.is_empty() { &targets } else { &qhits };
             let allowed: Vec<String> = pool

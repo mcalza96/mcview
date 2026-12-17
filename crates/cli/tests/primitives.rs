@@ -212,3 +212,135 @@ fn mcp_primitives_lista_desvio_sin_canonico() {
         "el caveat viaja con la respuesta: {payload}"
     );
 }
+
+// ── T-RUST-19BS: un marcador con ruta no coincide con un método homónimo ──
+
+/// Fixture de T-RUST-19BS: marcadores con ruta (`libc::kill`,
+/// `Connection::open`, `Command::new("kill")`) frente a llamadas libres,
+/// importadas y a método. Cada archivo aísla una forma.
+fn fixture_marcadores(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mcview-prim-19bs-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"prim19bs\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+         [roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n\n\
+         [modules]\n\"App\" = [\"src/\"]\n\n\
+         [primitives.process_kill]\ncanonical = \"canon::mata\"\nraw = [\"libc::kill\"]\n\n\
+         [primitives.sqlite_open]\ncanonical = \"canon::abre\"\nraw = [\"Connection::open\"]\n\n\
+         [primitives.shell_kill]\ncanonical = \"canon::shell\"\nraw = [\"Command::new(\\\"kill\\\")\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src").join("canon.rs"),
+        "use std::process::Command;\n\
+         pub fn mata(pid: i32) {\n    unsafe { libc::kill(pid, 9); }\n}\n\
+         pub fn abre(p: &str) {\n    let _ = Connection::open(p);\n}\n\
+         pub fn shell() {\n    let _ = Command::new(\"kill\").status();\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src").join("kill.rs"),
+        "use libc::kill;\nuse std::process::Child;\n\
+         pub fn mata_hijo(child: &mut Child) {\n    let _ = child.kill();\n}\n\
+         pub fn mata_importado(pid: i32) {\n    unsafe { kill(pid, 9); }\n}\n\
+         pub fn mata_directo(pid: i32) {\n    unsafe { libc::kill(pid, 9); }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src").join("open.rs"),
+        "use std::fs::{File, OpenOptions};\n\
+         pub fn abre_opciones(p: &str) {\n    let _ = OpenOptions::new().write(true).open(p);\n}\n\
+         pub fn abre_archivo(p: &str) {\n    let _ = File::open(p);\n}\n\
+         pub fn abre_conexion(p: &str) {\n    let _ = Connection::open(p);\n}\n\
+         pub fn abre_rusqlite(p: &str) {\n    let _ = rusqlite::Connection::open(p);\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src").join("shell.rs"),
+        "use std::process::Command;\n\
+         pub fn shell_kill() {\n    let _ = Command::new(\"kill\").status();\n}\n\
+         pub fn shell_git() {\n    let _ = Command::new(\"git\").status();\n}\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// Filas `(función, marcador)` del reporte JSON de `--primitives`.
+fn desvios(dir: &std::path::Path) -> Vec<(String, String)> {
+    let (code, out, err) = run(dir, &["--primitives", "--json"]);
+    assert_eq!(code, 0, "exit 0 con --json: {err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("stdout es JSON");
+    v["deviations"]
+        .as_array()
+        .expect("deviations array")
+        .iter()
+        .map(|d| {
+            (
+                d["name"].as_str().unwrap().to_owned(),
+                d["marker"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn fila(desvios: &[(String, String)], nombre: &str, marcador: &str) -> bool {
+    desvios
+        .iter()
+        .any(|(n, m)| n == nombre && m == marcador)
+}
+
+#[test]
+fn metodo_homonimo_no_coincide_con_marcador_con_ruta() {
+    let dir = fixture_marcadores("kill");
+    let d = desvios(&dir);
+    assert!(
+        !fila(&d, "mata_hijo", "libc::kill"),
+        "child.kill() no coincide con libc::kill: {d:?}"
+    );
+    assert!(
+        fila(&d, "mata_importado", "libc::kill"),
+        "use libc::kill; kill(...) sí coincide: {d:?}"
+    );
+    assert!(
+        fila(&d, "mata_directo", "libc::kill"),
+        "libc::kill(...) sí coincide: {d:?}"
+    );
+}
+
+#[test]
+fn open_de_archivo_no_coincide_con_connection_open() {
+    let dir = fixture_marcadores("open");
+    let d = desvios(&dir);
+    assert!(
+        !fila(&d, "abre_opciones", "Connection::open"),
+        "OpenOptions::...open(p) no coincide con Connection::open: {d:?}"
+    );
+    assert!(
+        !fila(&d, "abre_archivo", "Connection::open"),
+        "File::open(p) no coincide con Connection::open: {d:?}"
+    );
+    assert!(
+        fila(&d, "abre_conexion", "Connection::open"),
+        "Connection::open(p) sí coincide: {d:?}"
+    );
+    assert!(
+        fila(&d, "abre_rusqlite", "Connection::open"),
+        "rusqlite::Connection::open(p) sí coincide: {d:?}"
+    );
+}
+
+#[test]
+fn comando_con_literal_sigue_igual() {
+    let dir = fixture_marcadores("shell");
+    let d = desvios(&dir);
+    assert!(
+        fila(&d, "shell_kill", "Command::new(\"kill\")"),
+        "Command::new(\"kill\") sigue coincidiendo: {d:?}"
+    );
+    assert!(
+        !fila(&d, "shell_git", "Command::new(\"kill\")"),
+        "Command::new(\"git\") no coincide: {d:?}"
+    );
+}

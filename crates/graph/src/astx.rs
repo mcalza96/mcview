@@ -517,13 +517,6 @@ pub fn fingerprint(body: &[Value], min_statements: usize, meta: &AstMeta) -> Opt
     Some(dump(&anon, meta))
 }
 
-pub fn skeleton(tree: &Value, s: &Symbol, min_statements: usize, meta: &AstMeta) -> Option<String> {
-    let def = def_of(tree, s)?;
-    let body = field_list(def, "body");
-    let body: Vec<Value> = body.iter().map(|v| (*v).clone()).collect();
-    fingerprint(&body, min_statements, meta)
-}
-
 /// `Project.blocks`: (línea del nodo compuesto, etiqueta, fingerprint) por
 /// bloque anidado. La guarda `body is not root.body` de Python nunca excluye
 /// nada (los cuerpos compuestos nunca son el cuerpo de la función).

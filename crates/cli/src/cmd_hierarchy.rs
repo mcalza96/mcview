@@ -3,14 +3,14 @@ use super::Ctx;
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let index = &mut ctx.index;
-    let vgraph = index.views_graph();
     let pcfg = ctx.pcfg.clone();
-    let subs = mcview_views::communities::submodules(
-        vgraph,
-        &pcfg,
-        &pcfg.crosscutting_modules,
-    );
-    let merges = mcview_views::communities::merges(vgraph, &pcfg);
+    let (subs, merges) = index.memo("hierarchy", "", |ix| {
+        let vgraph = ix.views_graph();
+        (
+            mcview_views::communities::submodules(vgraph, &pcfg, &pcfg.crosscutting_modules),
+            mcview_views::communities::merges(vgraph, &pcfg),
+        )
+    });
     if args.json {
         let out = serde_json::json!({
             "project": pcfg.name,

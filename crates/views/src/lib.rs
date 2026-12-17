@@ -49,10 +49,10 @@ pub use atlas::{
     SIMBOLO, SUELTO,
 };
 pub use blueprint::{
-    build as blueprint_build, door_candidates, report as blueprint_report, Blueprint, BlueprintCut,
+    build as blueprint_build, report as blueprint_report, Blueprint, BlueprintCut,
     BlueprintEdge, BlueprintNode, Door, CAVEATS,
 };
-pub use canvas::{colores_js, nombres_canvas, page as canvas_page, tonos_js};
+pub use canvas::page as canvas_page;
 pub use decisions::{
     build as decisions_build, report as decisions_report, DecisionBranch, DecisionEdge,
     DecisionEntry, DecisionFork, DecisionForkOption, DecisionLevel, DecisionLevels, DecisionNode,
@@ -67,7 +67,7 @@ pub use diff::{
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
-    analyze, blake2b, blake2b_hex, es_espejo, grupo_es_espejo, ngrams, statement_count,
+    analyze, blake2b, blake2b_hex, grupo_es_espejo, ngrams, statement_count,
     DuplicatesReport, SkeletonBlock, SkeletonEntry, Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK,
     MIN_STATEMENTS_FN, N_GRAMA,
 };
@@ -77,7 +77,7 @@ pub use exists::{
 };
 pub use figure::{escape as figure_escape, node_title, open_svg, TITLE_MAX};
 // `flow::trace`/`flow::mermaid` quedan accesibles por módulo:
-// `sequence::trace`/`sequence::mermaid` ya ocupan esos nombres en la raíz.
+// `sequence::mermaid` ya ocupa ese nombre en la raíz.
 pub use flow::{
     branchings, common_steps, for_sequence, gates, internal_parts, mermaid_sequence,
     neighbors_by_module, targets, Branching, CommonStep, FlowCrossing, FlowCrossings, FlowGate,
@@ -92,7 +92,7 @@ pub use heatmap::{
 pub use homonyms::{
     analyze as homonyms_analyze, cross_type_copies, homonyms_of_target, ClosestPair,
     CrossTypeCopy, HomonymEntry, HomonymGroup, HomonymSymbol, HomonymVariant,
-    CROSS_TYPE_MIN_SIMILARITY, HIGH_SIMILARITY,
+    CROSS_TYPE_MIN_SIMILARITY,
 };
 pub use journey::{
     draw as journey_draw, flatten as journey_flatten, project as journey_project, JourneyTree,
@@ -100,7 +100,7 @@ pub use journey::{
 };
 pub use latency::{
     analyze as latency_analyze, callee_head as latency_callee_head,
-    matcher_covers as latency_matcher_covers, matcher_covers_opt as latency_matcher_covers_opt,
+    matcher_covers_opt as latency_matcher_covers_opt,
     patron_match as latency_patron_match,
     report as latency_report, AwaitRef as LatencyAwait, BlockingWait as LatencyBlocking,
     ChainLink as LatencyLink, ClientWait as LatencyClient, HitRef as LatencyHitRef, LatencyReport, LatencySink,
@@ -114,13 +114,13 @@ pub use orient::{
     OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
     COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };
-// `route::trace`/`report` llevan alias: `sequence::trace`/`report` ocupan la raíz.
+// `route::trace` lleva alias: `sequence::report` ocupa la raíz.
 pub use route::{
-    report as route_report, report_weave, trace as route_trace, trace_weave, RouteOutcome,
+    report_weave, trace as route_trace, trace_weave, RouteOutcome,
     RouteSeam, RouteTrace, SEP as ROUTE_SEP,
 };
 pub use seams::{
-    crossings, detect, detect_ts, join, reachability, scan_mentions, search, workspace_catalogs,
+    crossings, detect, detect_ts, join, reachability, scan_mentions,
     Bridge, Catalog, Crossing, Crossings, ProjectInput, ReachRow, SeamsConfig, DEFAULT_TOPE_BYTES,
     REACH_STATUSES,
 };
@@ -132,7 +132,7 @@ pub use services::{from_files as services_from_files, reach as services_reach, s
 // `sequence::resolve` queda accesible por módulo: `orient::resolve` ya ocupa el nombre en la raíz.
 pub use sequence::{
     collapse, collect_ids, count, count_leaves, lane, mermaid, mermaid_id, reach_all, report,
-    report_reach, signature, trace, trace_with, ReachLine, ReachOutcome, ReachResult,
+    report_reach, signature, trace_with, ReachLine, ReachOutcome, ReachResult,
     ReachSymbol, Signature, StepNode, TraceOptions, TraceOutcome, TraceResult, HONDO, PISO_VISITAS,
     TOPE_POR_NIVEL,
 };

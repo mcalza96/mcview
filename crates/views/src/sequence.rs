@@ -588,16 +588,6 @@ impl TraceOptions<'_> {
     }
 }
 
-/// `trace` with `HONDO` depth and `TOPE_POR_NIVEL` per level.
-pub fn trace(
-    graph: &Graph,
-    cfg: &ProjectConfig,
-    rank: &BTreeMap<String, f64>,
-    entry: &str,
-) -> TraceOutcome {
-    trace_with(graph, cfg, rank, entry, &TraceOptions::new())
-}
-
 /// `trace` with explicit knobs.
 pub fn trace_with(
     graph: &Graph,

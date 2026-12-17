@@ -5,7 +5,7 @@
 //! variantes, divergencia), no sobre «corrió sin romper».
 
 use mcview_views::homonyms::{
-    analyze, cross_type_copies, homonyms_of_target, HomonymEntry, HIGH_SIMILARITY,
+    analyze, cross_type_copies, homonyms_of_target, HomonymEntry,
 };
 use std::collections::BTreeSet;
 
@@ -1405,7 +1405,7 @@ fn condicion_distinta_da_similitud_alta_y_nombra_la_condicion() {
     assert!(g.divergent, "cuerpos distintos divergen, fue: {g:?}");
     let c = g.closest.as_ref().expect("divergente trae par, fue: {g:?}");
     assert!(
-        c.similarity >= HIGH_SIMILARITY,
+        c.similarity >= 0.85,
         "una condición difiere ⇒ alta, fue: {c:?}"
     );
     assert!(c.similarity <= 1.0, "cota superior, fue: {c:?}");
@@ -1571,7 +1571,7 @@ fn metodos_distintos_casi_identicos_son_copias_entre_tipos() {
     assert_eq!(c.name, "cargaDatos");
     assert_eq!((c.owner_a.as_str(), c.owner_b.as_str()), ("TipoA", "TipoB"));
     assert!(
-        c.similarity >= HIGH_SIMILARITY,
+        c.similarity >= 0.85,
         "casi idénticas ⇒ alta, fue: {c:?}"
     );
     assert_eq!(c.a.loc(), "src/m_a.rs:3");
@@ -1709,7 +1709,7 @@ fn go_metodos_casi_identicos_son_copias_entre_tipos() {
     assert_eq!(c.name, "cargaGo");
     assert_eq!((c.owner_a.as_str(), c.owner_b.as_str()), ("TipoA", "TipoB"));
     assert!(
-        c.similarity >= HIGH_SIMILARITY,
+        c.similarity >= 0.85,
         "casi idénticas ⇒ alta, fue: {c:?}"
     );
 }

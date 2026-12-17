@@ -11,7 +11,7 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             std::process::exit(1);
         }
     };
-    let (d, v) = match compute(Path::new(&repo), cfg_path, reference) {
+    let (d, v) = match compute(Path::new(&repo), cfg_path, reference, args.fan_in) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -31,6 +31,9 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     }
     if v.signals.is_empty() {
         println!("    no signals");
+    }
+    if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges) {
+        println!("\n{section}");
     }
     println!("\n  net symbols per area:");
     for (k, n) in &d.net_symbols {
@@ -67,10 +70,11 @@ pub(crate) fn compute(
     repo: &Path,
     cfg_path: &str,
     reference: &str,
+    fan_in: usize,
 ) -> Result<(mcview_views::diff::DiffReport, mcview_views::diff::Verdict), String> {
     let before = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))?;
     let after = Index::snapshot_of(repo, None, Path::new(cfg_path))?;
-    let d = mcview_views::diff::compare(&before, &after);
+    let d = mcview_views::diff::compare_with_fan_in(&before, &after, fan_in);
     let v = mcview_views::diff::verdict(&d);
     Ok((d, v))
 }
@@ -90,6 +94,10 @@ pub(crate) fn to_json(
     out.insert(
         "huerfanos_nuevos".to_owned(),
         serde_json::to_value(&d.huerfanos_nuevos).unwrap(),
+    );
+    out.insert(
+        "new_edges".to_owned(),
+        serde_json::to_value(&d.new_edges).unwrap(),
     );
     out.insert(
         "net_symbols".to_owned(),

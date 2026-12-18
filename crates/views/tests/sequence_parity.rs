@@ -13,7 +13,7 @@
 use mcview_golden::Golden;
 use mcview_views::{
     collapse, collect_ids, count_leaves, mermaid, mermaid_id, reach_all, report, report_reach,
-    signature, trace, trace_with, Graph, ProjectConfig, ReachOutcome, ReachResult, Signature,
+    signature, trace_with, Graph, ProjectConfig, ReachOutcome, ReachResult, Signature,
     StepNode, TraceOptions, TraceOutcome,
 };
 use serde::{Deserialize, Serialize};
@@ -408,13 +408,13 @@ fn synthetic_trace_cycles_obs_and_depth() {
 
     // A symbol name is that symbol (T-RUST-19BX); a file widens to its
     // symbols and the heaviest starts, as before.
-    let named = match trace(&g, &cfg, &rank, "b") {
+    let named = match trace_with(&g, &cfg, &rank, "b", &TraceOptions::new()) {
         TraceOutcome::Traced(r) => r,
         e => panic!("expected traced, got {e:?}"),
     };
     assert_eq!(named.of_candidates, 1, "a symbol name is that symbol");
     assert_eq!(named.starts_at, "m.py:2", "the named symbol starts, not the heaviest");
-    let traced = match trace(&g, &cfg, &rank, "m.py") {
+    let traced = match trace_with(&g, &cfg, &rank, "m.py", &TraceOptions::new()) {
         TraceOutcome::Traced(r) => r,
         e => panic!("expected traced, got {e:?}"),
     };
@@ -486,7 +486,7 @@ fn synthetic_trace_cycles_obs_and_depth() {
     assert!(text.contains("· "), "not-observed mark in report:\n{text}");
 
     // Unresolved entry: error text, report and mermaid mirrors.
-    let failed = trace(&g, &cfg, &rank, "nope");
+    let failed = trace_with(&g, &cfg, &rank, "nope", &TraceOptions::new());
     assert_eq!(
         failed,
         TraceOutcome::Error("did not resolve: nope".to_owned())

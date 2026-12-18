@@ -369,13 +369,13 @@ struct State {
     /// nothing) writes nothing — it saw a subset it cannot judge, and
     /// sweeping would wipe another view's keys.
     touched: bool,
-    /// Set by `put`/`put_unique_by_prefix` only: this instance added
+    /// Set by `put`/`put_unique_by_prefix_bytes` only: this instance added
     /// entries that no explicit [`DiskCache::flush`] has persisted yet.
     /// `get`-only instances (e.g. `reindex`, disabled runs) never write
     /// on drop — they added nothing, so there is nothing to persist.
     dirty: bool,
     /// Prefix → the one key this instance wrote for it through
-    /// [`DiskCache::put_unique_by_prefix_precompacted`]. The slow paths
+    /// [`DiskCache::put_unique_by_prefix_bytes`]. The slow paths
     /// merge over a fresh read of the pack, which still carries the
     /// siblings already dropped from memory; re-applying the retention
     /// there keeps exactly one blob per prefix (T-RUST-19AU).
@@ -593,22 +593,6 @@ impl DiskCache {
         state.touched = true;
         state.dirty = true;
         value
-    }
-
-    /// Store one entry and drop every other entry under `prefix`
-    /// (currently the `index-v` derived blobs of `crates/index`): the new
-    /// blob supersedes its siblings, so the pack stays bounded instead of
-    /// accumulating one blob per facts-hash ever seen. Normalized like
-    /// [`put`](Self::put) (blobs from `to_string` already are, idempotent).
-    pub fn put_unique_by_prefix(&self, prefix: &str, key: &str, text: &str) {
-        self.put_unique_by_prefix_precompacted(prefix, key, &compact_value(text));
-    }
-
-    /// [`put_unique_by_prefix`](Self::put_unique_by_prefix) for a value the
-    /// caller already holds compacted (facts text): skips the parse + print
-    /// of the whole value.
-    pub fn put_unique_by_prefix_precompacted(&self, prefix: &str, key: &str, compacted: &str) {
-        self.put_unique(prefix, key, Value::Text(Arc::from(compacted)));
     }
 
     /// Same uniqueness rule for a raw binary value (the `index-v3` derived
@@ -1027,7 +1011,7 @@ mod tests {
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         let cache = DiskCache::new(&root);
         cache.put(&key, "{}");
-        cache.put_unique_by_prefix("index-v", "index-v1-abc", "{\"rank\":{}}");
+        cache.put("index-v1-abc", "{\"rank\":{}}");
         cache.flush();
         // Solo se observa la clave de archivo: el blob igual sobrevive.
         let run2 = DiskCache::new(&root);
@@ -1040,79 +1024,6 @@ mod tests {
             Some("{\"rank\":{}}"),
             "el blob derivado sobrevive al barrido"
         );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn put_unique_prunes_sibling_blobs() {
-        // Un blob nuevo reemplaza a sus hermanos: el pack no acumula un
-        // blob por cada hash de hechos jamás visto.
-        let root = temp_root("unique");
-        let cache = DiskCache::new(&root);
-        cache.put_unique_by_prefix("index-v", "index-v1-aaa", "{\"a\":1}");
-        cache.put_unique_by_prefix("index-v", "index-v1-bbb", "{\"b\":2}");
-        cache.flush();
-        let run2 = DiskCache::new(&root);
-        assert_eq!(run2.get("index-v1-aaa"), None, "el hermano viejo muere");
-        assert_eq!(run2.get("index-v1-bbb").as_deref(), Some("{\"b\":2}"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The pack changed on disk after this instance loaded it, so `flush`
-    /// takes the slow path (fresh read + merge). The fresh read still
-    /// carries the sibling this instance dropped in memory: it must not
-    /// come back (T-RUST-19AU, candado (a)).
-    fn seed_and_move_pack(root: &Path) {
-        let seed = DiskCache::new(root);
-        seed.put(&cache_key(b"x", "src/x.rs"), "{}");
-        seed.put_unique_by_prefix("index-v", "index-v1-viejo", "{\"viejo\":1}");
-        seed.flush();
-        drop(seed);
-    }
-
-    fn move_pack(root: &Path) {
-        let otro = DiskCache::new(root);
-        otro.put(&cache_key(b"y", "src/y.rs"), "{}");
-        otro.flush();
-        drop(otro);
-    }
-
-    #[test]
-    fn slow_paths_keep_one_blob_per_unique_prefix() {
-        // Camino lento de `flush`: el pack cambió en disco desde la carga.
-        let root = temp_root("unique-slow");
-        seed_and_move_pack(&root);
-        // Esta instancia carga el pack (ve el blob viejo) y el pack cambia
-        // en disco después: su flush es el camino lento.
-        let cache = DiskCache::new(&root);
-        assert_eq!(cache.get("index-v1-viejo").as_deref(), Some("{\"viejo\":1}"));
-        move_pack(&root);
-        cache.put_unique_by_prefix("index-v", "index-v2-nuevo", "{\"nuevo\":2}");
-        cache.flush();
-        drop(cache);
-        let run = DiskCache::new(&root);
-        assert_eq!(run.get("index-v1-viejo"), None, "el camino lento no revive el hermano");
-        assert_eq!(run.get("index-v2-nuevo").as_deref(), Some("{\"nuevo\":2}"));
-        let blobs: Vec<String> = run
-            .snapshot()
-            .keys()
-            .filter(|k| k.starts_with("index-v"))
-            .cloned()
-            .collect();
-        assert_eq!(blobs, vec!["index-v2-nuevo".to_owned()], "un solo blob por prefijo");
-        let _ = std::fs::remove_dir_all(&root);
-
-        // Y el `persist_union` del Drop, sin flush explícito.
-        let root = temp_root("unique-drop");
-        seed_and_move_pack(&root);
-        let cache = DiskCache::new(&root);
-        assert_eq!(cache.get("index-v1-viejo").as_deref(), Some("{\"viejo\":1}"));
-        move_pack(&root);
-        cache.put_unique_by_prefix("index-v", "index-v2-nuevo", "{\"nuevo\":2}");
-        drop(cache);
-        let run = DiskCache::new(&root);
-        assert_eq!(run.get("index-v1-viejo"), None, "el union no revive el hermano");
-        assert_eq!(run.get("index-v2-nuevo").as_deref(), Some("{\"nuevo\":2}"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

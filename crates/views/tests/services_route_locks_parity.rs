@@ -7,7 +7,7 @@
 use mcview_golden::Golden;
 use mcview_views::{
     Graph, ProjectConfig, RouteOutcome, RouteSeam, locks_verify, pagerank, propose, read_rows,
-    route_report, route_trace, services_from_files, services_reach, services_shared,
+    route_trace, services_from_files, services_reach, services_shared,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -181,11 +181,6 @@ fn route_real_matches_oracle_including_report_text() {
             as_value_route(&out),
             &format!("trace {key}"),
         );
-        gold.check_ptr(
-            &format!("/route_real/{key}/report"),
-            Value::String(route_report(&g, &out)),
-            &format!("report {key}"),
-        );
         assert_eq!(
             route_trace(&g, &cfg, &src, &dst, &[]),
             out,
@@ -269,11 +264,6 @@ fn route_synthetic_with_seam_and_propose_without_candidates() {
     );
     let out = route_trace(&g, &cfg, &src, &dst, &seams);
     gold.check_ptr("/synth_locks/route/trace", as_value_route(&out), "route trace");
-    gold.check_ptr(
-        "/synth_locks/route/report",
-        Value::String(route_report(&g, &out)),
-        "route report",
-    );
 
     // No node interposes on a.py → b.py:bb: the "nothing to lock" branch,
     // with its direct path as evidence.

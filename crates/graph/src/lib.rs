@@ -12,10 +12,18 @@ pub mod blocks;
 pub mod contracts;
 pub mod markov;
 pub mod paths;
-pub mod runtime;
 pub mod weave;
 mod builtin_methods;
 mod std_methods;
+mod delta;
+mod edge_store;
+mod intern;
+mod resolve_index;
+
+use delta::{BuildOut, RootAccum};
+use edge_store::{materialize_edges, EdgeStore};
+use intern::SymId;
+use resolve_index::ResolveIndex;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};
 use std_methods::es_metodo_std_rust;
@@ -23,6 +31,7 @@ use std_methods::es_metodo_std_rust;
 // una sola fuente de verdad. Este crate solo resuelve y construye el grafo.
 pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -271,18 +280,6 @@ impl Graph {
         }
     }
 
-    fn owner(&self, rel: &str, line: i64) -> Option<String> {
-        let lst = self.by_file.get(rel)?;
-        for sid in lst {
-            if let Some(s) = self.symbols.get(sid) {
-                if s.line <= line && line <= s.end {
-                    return Some(sid.clone());
-                }
-            }
-        }
-        None
-    }
-
     fn close(&self, seed: &BTreeSet<String>, edges: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = seed.clone();
         let mut queue: VecDeque<String> = seed.iter().cloned().collect();
@@ -413,6 +410,10 @@ struct RsCtx {
     pkgs: BTreeMap<String, String>,
     /// crate_dir → nombres de paquete declarados en `[dependencies]`.
     deps: BTreeMap<String, BTreeSet<String>>,
+    /// paquete normalizado → crate_dir normalizado, solo cuando difieren
+    /// (T-RUST-19CI): lo que `normalizar_ruta` reescribe, precalculado una
+    /// vez para no recorrer todos los paquetes por cada sitio.
+    ruta_alias: BTreeMap<String, String>,
     has_crates_dir: bool,
     root_is_crates: bool,
 }
@@ -456,11 +457,14 @@ impl RsCtx {
             let Ok(txt) = std::fs::read_to_string(&toml) else {
                 continue;
             };
-            ctx.pkgs.insert(
-                dir_name.to_string(),
-                cargo_section_value(&txt, "package", "name")
-                    .unwrap_or_else(|| dir_name.to_string()),
-            );
+            let pkg = cargo_section_value(&txt, "package", "name")
+                .unwrap_or_else(|| dir_name.to_string());
+            let dir_id = dir_name.replace('-', "_");
+            let pkg_id = pkg.replace('-', "_");
+            if pkg_id != dir_id {
+                ctx.ruta_alias.entry(pkg_id).or_insert(dir_id);
+            }
+            ctx.pkgs.insert(dir_name.to_string(), pkg);
             ctx.deps
                 .insert(dir_name.to_string(), cargo_dep_names(&txt));
         }
@@ -474,34 +478,31 @@ impl RsCtx {
     /// the qualified path of every cross-crate call never matched. Only the
     /// first segment changes, and only when it names a workspace package
     /// whose directory differs from it.
-    fn normalizar_ruta(&self, path: &str) -> String {
+    fn normalizar_ruta<'a>(&self, path: &'a str) -> Cow<'a, str> {
         let (first, rest) = match path.split_once("::") {
             Some((f, r)) => (f, Some(r)),
             None => (path, None),
         };
-        for (dir, pkg) in &self.pkgs {
-            let dir_id = dir.replace('-', "_");
-            if pkg.replace('-', "_") == first && dir_id != first {
-                return match rest {
-                    Some(r) => format!("{dir_id}::{r}"),
-                    None => dir_id,
-                };
-            }
+        match self.ruta_alias.get(first) {
+            Some(dir) => Cow::Owned(match rest {
+                Some(r) => format!("{dir}::{r}"),
+                None => dir.clone(),
+            }),
+            None => Cow::Borrowed(path),
         }
-        path.to_string()
     }
 
     /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
-    /// fuera del layout.
-    fn crate_dir(&self, rel: &str) -> Option<String> {
+    /// fuera del layout. Devuelve prestado (T-RUST-19BW): sin clonar por sitio.
+    fn crate_dir<'a>(&self, rel: &'a str) -> Option<&'a str> {
         if let Some(rest) = rel.strip_prefix("crates/") {
             if !self.has_crates_dir {
                 return None;
             }
-            return Some(rest.split('/').next().unwrap_or("").to_string());
+            return Some(rest.split('/').next().unwrap_or(""));
         }
         if self.root_is_crates {
-            return Some(rel.split('/').next().unwrap_or("").to_string());
+            return Some(rel.split('/').next().unwrap_or(""));
         }
         None
     }
@@ -526,7 +527,7 @@ impl RsCtx {
             return false;
         }
         self.crate_dir(rel)
-            .and_then(|d| self.deps.get(&d))
+            .and_then(|d| self.deps.get(d))
             .is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
     }
 
@@ -540,10 +541,10 @@ impl RsCtx {
         if a == b {
             return true;
         }
-        let pkg_b = self.pkgs.get(&b).unwrap_or(&b);
+        let pkg_b = self.pkgs.get(b).map(String::as_str).unwrap_or(b);
         self.deps
-            .get(&a)
-            .map(|d| d.contains(pkg_b.as_str()))
+            .get(a)
+            .map(|d| d.contains(pkg_b))
             .unwrap_or(false)
     }
 }
@@ -771,40 +772,38 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
 /// `Project._build` (sin la parte de lectura de archivos: eso es extracción)
 /// seguido de `_seed_from_surfaces`, igual que `__init__` en Python.
 pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph {
-    // Adaptador de entrada: del contrato de `mcview-facts` a la vista
-    // interna, una conversión por archivo y nada más.
-    let converted: BTreeMap<String, Facts> = facts_by_file
-        .iter()
-        .map(|(rel, facts)| (rel.clone(), Facts::from(facts)))
-        .collect();
-    let facts_by_file = &converted;
     let mut g = Graph::default();
     // Hechos por archivo ya resueltos en el inventario global de Python se
     // guardan aparte para la pasada de resolución.
     let mut alias_by_file: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    // Métodos de `impl Trait for Tipo` por archivo (T-RUST-19M): se juntan en
+    // el paso 1 para no releer los hechos durante la resolución.
+    let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
+        BTreeMap::new();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
-        for (name, kind, line, end, module) in &facts.symbols {
+        for sym in &facts.symbols {
             let s = Symbol {
-                name: name.clone(),
-                kind: kind.clone(),
+                name: sym.name.clone(),
+                kind: sym.kind.clone(),
                 file: rel.clone(),
-                line: *line,
-                end: *end,
+                line: sym.line as i64,
+                end: sym.end as i64,
             };
+            let module = &sym.module;
             let id = s.id();
             if !module.is_empty() {
                 g.symmod.insert(id.clone(), module.clone());
             }
             g.symbols.insert(id.clone(), s);
             g.by_file.entry(rel.clone()).or_default().push(id.clone());
-            g.by_name.entry(name.clone()).or_default().push(id);
+            g.by_name.entry(sym.name.clone()).or_default().push(id);
         }
-        for ((line, name), bound) in &facts.locales {
+        for scope in &facts.locales {
             g.locales.insert(
-                format!("{rel}:{line}:{name}"),
-                bound.iter().cloned().collect(),
+                format!("{rel}:{}:{}", scope.line, scope.name),
+                scope.names.iter().cloned().collect(),
             );
         }
         if !facts.default_exports.is_empty() {
@@ -819,7 +818,14 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 .insert(rel.clone(), facts.named_exports.clone());
         }
         if !facts.reexports.is_empty() {
-            g.reexports.insert(rel.clone(), facts.reexports.clone());
+            g.reexports.insert(
+                rel.clone(),
+                facts
+                    .reexports
+                    .iter()
+                    .map(|r| (r.exported.clone(), r.imported.clone(), r.spec.clone()))
+                    .collect(),
+            );
         }
         for nm in &facts.ambient {
             if !nm.is_empty() {
@@ -829,38 +835,56 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         if !facts.alias.is_empty() {
             alias_by_file.insert(rel.clone(), facts.alias.clone());
         }
-        for (ln, mark) in &facts.branches {
-            g.branches.insert(format!("{rel}:{ln}"), mark.clone());
+        for b in &facts.branches {
+            g.branches.insert(format!("{rel}:{}", b.line), b.mark.clone());
         }
         // T-RUST-19AM: dueños de métodos Go por id de símbolo (el
         // receptor base). Se resuelve por (línea, nombre) contra el
         // inventario ya compuesto del archivo.
-        for (ln, nm, dueno) in &facts.method_owners {
-            if dueno.is_empty() {
+        for m in &facts.method_owners {
+            if m.owner.is_empty() {
                 continue;
             }
-            if let Some(sid) = id_por_sitio(&g, rel, *ln, nm) {
-                g.dueno.insert(sid, dueno.clone());
+            if let Some(sid) = id_por_sitio(&g, rel, m.line as i64, &m.name) {
+                g.dueno.insert(sid, m.owner.clone());
             }
         }
         // T-RUST-19BF: trait de cada `impl Trait for Tipo` por id de
         // símbolo (misma resolución por (línea, nombre)): la ruta
         // `Trait::m` despacha a estos métodos aunque su dueño sea otro.
-        for (ln, nm, trait_name, _trait_path) in &facts.impl_methods {
-            if trait_name.is_empty() {
+        for m in &facts.impl_methods {
+            if m.trait_name.is_empty() {
                 continue;
             }
-            if let Some(sid) = id_por_sitio(&g, rel, *ln, nm) {
+            if let Some(sid) = id_por_sitio(&g, rel, m.line as i64, &m.name) {
                 g.impl_traits
                     .entry(sid)
                     .or_default()
-                    .insert(trait_name.clone());
+                    .insert(m.trait_name.clone());
             }
         }
         // T-RUST-19C retorno 1: el barrel solo reexporta (sin símbolos);
         // igual cuenta como archivo conocido para que el spec resuelva a
         // él y la cadena siga hasta la declaración.
         g.by_file.entry(rel.clone()).or_default();
+        // T-RUST-19M: se guarda para la pasada post-materialización.
+        if cfg.language == "rust" && !facts.impl_methods.is_empty() {
+            impl_por_archivo.insert(
+                rel.clone(),
+                facts
+                    .impl_methods
+                    .iter()
+                    .map(|m| {
+                        (
+                            m.line as i64,
+                            m.name.clone(),
+                            m.trait_name.clone(),
+                            m.trait_path.clone(),
+                        )
+                    })
+                    .collect(),
+            );
+        }
     }
     // T-RUST-19AS: archivos bajo `external = [...]` del toml. Se indexan
     // igual que el resto (sus llamadas resuelven y mantienen vivo lo que
@@ -871,13 +895,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         .cloned()
         .collect();
     // sort estable por span ascendente: el más ajustado primero.
-    let spans: BTreeMap<String, i64> = g
-        .symbols
-        .values()
-        .map(|s| (s.id(), s.end - s.line))
-        .collect();
+    let symbols = &g.symbols;
     for lst in g.by_file.values_mut() {
-        lst.sort_by_key(|sid| spans[sid]);
+        lst.sort_by_key(|sid| symbols[sid].end - symbols[sid].line);
     }
     // T-RUST-19C: topes de archivo — sin otro símbolo del archivo que los
     // contenga (mismo predicado que `by_containment`: inicio estricto).
@@ -920,18 +940,48 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     } else {
         None
     };
-    for (rel, facts) in facts_by_file {
+    let idx = ResolveIndex::build(&g);
+    let mut edge_build = EdgeStore::default();
+    let ts_seed = ts_ctx.as_ref().map(|_| TsCtx::nuevo(&cfg.root));
+    let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
+    let mut root_acc = RootAccum::default();
+    for (rel, file_facts) in facts_by_file {
+        // Vista interna de un solo archivo: se suelta al final de la vuelta,
+        // así el pico no suma una copia completa de los hechos de todo el repo.
+        let facts = Facts::from(file_facts);
+        let mut out = BuildOut {
+            es: &mut edge_build,
+            roots: &mut root_acc,
+            idx: &idx,
+        };
+        let mut ts = ts_seed.clone();
+        let mut go = go_seed.clone();
         resolve(
-            &mut g,
+            &g,
+            &idx,
+            &mut out,
             rel,
-            facts,
+            &facts,
             cfg,
             &alias_by_file,
             rs_ctx.as_ref(),
-            ts_ctx.as_mut(),
-            go_ctx.as_mut(),
+            ts.as_mut(),
+            go.as_mut(),
         );
     }
+    drop(alias_by_file);
+    root_acc.merge_into(&mut g);
+    let intern = idx.into_intern();
+    materialize_edges(
+        edge_build,
+        &intern,
+        &mut g.edges,
+        &mut g.strong_edges,
+        &mut g.weights,
+        &mut g.call_order,
+        &mut g.module_refs,
+        &mut g.strong_module_refs,
+    );
     // T-RUST-19AM (solo Go): los campos y métodos promovidos por
     // embedding viven mientras el tipo exterior viva (arista del
     // exterior al embebido y a sus métodos, como 18E). Después de la
@@ -949,13 +999,6 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // solo si el trait tiene uso vivo (arista trait → método).
     if cfg.language == "rust" {
         enlazar_impl_externa(&mut g);
-        let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
-            BTreeMap::new();
-        for (rel, facts) in facts_by_file {
-            if !facts.impl_methods.is_empty() {
-                impl_por_archivo.insert(rel.clone(), facts.impl_methods.clone());
-            }
-        }
         if !impl_por_archivo.is_empty() {
             enlazar_impl_trait_19m(&mut g, &impl_por_archivo, cfg);
         }
@@ -1026,7 +1069,9 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
 }
 
 fn resolve(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
     cfg: &Config,
@@ -1037,10 +1082,10 @@ fn resolve(
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
-    let mut index: BTreeMap<String, String> = BTreeMap::new();
-    if let Some(lst) = g.by_file.get(rel) {
-        for sid in lst {
-            index.insert(g.symbols[sid].name.clone(), sid.clone());
+    let mut index: BTreeMap<&str, SymId> = BTreeMap::new();
+    if let Some(lst) = idx.file_syms(rel) {
+        for &sid in lst {
+            index.insert(idx.name(sid), sid);
         }
     }
 
@@ -1090,38 +1135,19 @@ fn resolve(
         {
             reason = Some("build_script".to_string());
         }
-        if let (Some(reason), Some(sid)) = (reason, index.get(name)) {
-            let sid = sid.clone();
-            g.roots.insert(sid.clone());
-            *g.reasons.entry(reason.clone()).or_insert(0) += 1;
-            g.roots_by_reason
-                .entry(reason.clone())
-                .or_default()
-                .insert(sid.clone());
-            // `test` se comporta como `root_module` para el alcance
-            // (T-RUST-04Q4): paridad con el puente `rs.py`, que mapeaba el
-            // marcador de test a `root_module`. T-RUST-19AE (c): el código
-            // test (`#[test]`/`#[cfg(test)]`, propio o heredado del `mod`)
-            // es área test aunque viva bajo `product_dirs`: siembra raíz
-            // (nunca DEAD) pero nunca productiza — sin esto un `#[test]` en
-            // `src/` salía ALIVE_PRODUCT. Solo fila Rust (el `es_test` lleva
-            // el gate del lenguaje: en Python la razón `test` de
-            // `root_decorators` productiza como siempre).
+        if let (Some(reason), Some(&sid)) = (reason, index.get(name.as_str())) {
             let es_test =
                 cfg.language == "rust" && decs.iter().any(|d| d == "test");
-            // Las demás razones sí productizan siempre.
-            if (reason != "root_module" && reason != "test")
-                || (cfg.is_product_dir(rel) && !es_test)
-            {
-                g.product_roots.insert(sid);
-            }
+            let productize = (reason != "root_module" && reason != "test")
+                || (cfg.is_product_dir(rel) && !es_test);
+            out.decorator_root(reason, sid, productize);
         }
     }
 
     // T-RUST-19AM: raíces de vivacidad Go (main/init/tests/API
     // exportada/interfaces implícitas/generado), con su etiqueta.
     if let Some(go) = go_ctx.as_mut() {
-        sembrar_go(g, rel, facts, cfg, &index, go);
+        sembrar_go(g, idx, out, rel, facts, cfg, &index, go);
     }
     // T-RUST-19AR: puntos de carga de plugin. El anfitrión invoca por
     // nombre una función de NIVEL DE MÓDULO que el proyecto declara en
@@ -1130,28 +1156,19 @@ fn resolve(
     // y solo tope de archivo (un método homónimo dentro de una clase no
     // es punto de carga). Sin nombres fijos: la lista la declara el proyecto.
     if cfg.language == "python" && !cfg.plugin_entrypoints.is_empty() {
-        let mut cargas: Vec<String> = Vec::new();
-        if let Some(lst) = g.by_file.get(rel) {
-            for sid in lst {
-                if let Some(s) = g.symbols.get(sid) {
-                    if s.kind == "function"
-                        && cfg.plugin_entrypoints.contains(&s.name)
-                        && g.top_level.contains(sid)
-                    {
-                        cargas.push(sid.clone());
-                    }
+        let mut cargas: Vec<SymId> = Vec::new();
+        if let Some(lst) = idx.file_syms(rel) {
+            for &sid in lst {
+                if g.symbols[idx.sym_key(sid)].kind == "function"
+                    && cfg.plugin_entrypoints.contains(idx.name(sid))
+                    && idx.top_level(sid)
+                {
+                    cargas.push(sid);
                 }
             }
         }
         for sid in cargas {
-            g.roots.insert(sid.clone());
-            *g.reasons.entry("plugin_entrypoint".to_owned()).or_insert(0) += 1;
-            g.roots_by_reason
-                .entry("plugin_entrypoint".to_owned())
-                .or_default()
-                .insert(sid.clone());
-            // Como `[surfaces]`: el punto de carga es producto.
-            g.product_roots.insert(sid);
+            out.decorator_root("plugin_entrypoint".to_owned(), sid, true);
         }
     }
 
@@ -1198,17 +1215,18 @@ fn resolve(
     // sitio: mismo archivo, ruta calificada, `use`/glob, o evidencia
     // débil —que alcanza para vivir—. Un nombre sin `macro_rules!`
     // en el crate no enlaza a nada, como antes.
-    let sitios: Vec<(i64, String, f64, bool, String)> = facts
+    let uno = 1.0f64;
+    let cierto = true;
+    let sitios = facts
         .ref_sites
         .iter()
         .map(|(line, name, fuerza, lexico, path)| {
-            (*line, name.clone(), *fuerza, *lexico, path.clone())
+            (line, name.as_str(), fuerza, lexico, path.as_str())
         })
         .chain(facts.macro_uses.iter().map(|(line, name)| {
-            (*line, name.clone(), 1.0, true, name.clone())
-        }))
-        .collect();
-    for (line, name, fuerza, lexico, path) in &sitios {
+            (line, name.as_str(), &uno, &cierto, name.as_str())
+        }));
+    for (line, name, fuerza, lexico, path) in sitios {
         // T-RUST-18M/18V: fuera de Rust solo la fila TypeScript llena `path`:
         // con nombre vacío es el literal de un `import()` dinámico (18M); con
         // nombre es un literal de texto en un archivo que indexa
@@ -1235,13 +1253,15 @@ fn resolve(
             if !(path.starts_with("./") || path.starts_with("../")) {
                 if let Some(ts) = ts_ctx.as_deref_mut() {
                     if refer_ts_estatico(
-                        g, rel, name, *line, *fuerza, *lexico, path, alias, ts,
+                        g, idx, out, rel, name, *line, *fuerza, *lexico, path, alias, ts,
                     ) {
                         continue;
                     }
                 }
                 refer(
                     g,
+                    idx,
+                    out,
                     rel,
                     *line,
                     name,
@@ -1256,13 +1276,25 @@ fn resolve(
                 );
                 continue;
             }
-            refer_ts_dinamico(g, rel, name, *line, *fuerza, path, &mut ts_ctx.as_deref_mut());
+            refer_ts_dinamico(
+                g,
+                idx,
+                out,
+                rel,
+                name,
+                *line,
+                *fuerza,
+                path,
+                &mut ts_ctx.as_deref_mut(),
+            );
             continue;
         }
         if solo_ts {
             if let Some((importado, spec)) = facts.imports.get(name) {
                 if refer_ts_importado(
                     g,
+                    idx,
+                    out,
                     rel,
                     *line,
                     name,
@@ -1276,6 +1308,8 @@ fn resolve(
                 }
                 refer(
                     g,
+                    idx,
+                    out,
                     rel,
                     *line,
                     name,
@@ -1292,6 +1326,8 @@ fn resolve(
             }
             refer(
                 g,
+                idx,
+                out,
                 rel,
                 *line,
                 name,
@@ -1309,10 +1345,12 @@ fn resolve(
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
-            refer_go(g, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
+            refer_go(g, idx, out, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
         } else {
             refer(
                 g,
+                idx,
+                out,
                 rel,
                 *line,
                 name,
@@ -1346,21 +1384,17 @@ fn resolve(
             let Some(archivo) = archivo else {
                 continue;
             };
-            let destinos =
-                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig);
+            let destinos = sym_ids(
+                idx,
+                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig),
+            );
             if destinos.is_empty() {
                 continue;
             }
-            emitir_ts_resuelto(g, rel, 0, 1.0, destinos.clone());
-            for d in destinos {
-                g.roots.insert(d.clone());
-                g.product_roots.insert(d.clone());
-                *g.reasons.entry("convention".to_owned()).or_insert(0) += 1;
-                g.roots_by_reason
-                    .entry("convention".to_owned())
-                    .or_default()
-                    .insert(d);
+            for &d in &destinos {
+                out.decorator_root("convention".to_owned(), d, true);
             }
+            emitir_ts_resuelto(out, rel, 0, 1.0, &destinos);
         }
     }
     // T-RUST-19N: la API pública de una librería (`export { X } from
@@ -1383,12 +1417,14 @@ fn resolve(
             else {
                 continue;
             };
-            let destinos =
-                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig);
+            let destinos = sym_ids(
+                idx,
+                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig),
+            );
             if destinos.is_empty() {
                 continue;
             }
-            emitir_ts_resuelto(g, rel, 0, 1.0, destinos);
+            emitir_ts_resuelto(out, rel, 0, 1.0, &destinos);
         }
     }
 }
@@ -1725,13 +1761,20 @@ fn ruta_de_tipo_concreto(
 /// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
 /// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
 ///   repo; en otro caso, débil.
+fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
+    ids.into_iter()
+        .map(|s| idx.intern.get(&s))
+        .collect()
+}
+
 fn angostar_despacho_calificado(
     g: &Graph,
-    source: Option<&str>,
+    idx: &ResolveIndex,
+    source: Option<SymId>,
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
-    targets: &[String],
-) -> Option<(Vec<String>, bool)> {
+    targets: &[SymId],
+) -> Option<(Vec<SymId>, bool)> {
     let mut segs = path.rsplit("::");
     segs.next()?;
     let escrito = segs.next()?;
@@ -1739,32 +1782,37 @@ fn angostar_despacho_calificado(
         return None;
     }
     let x: String = if escrito == "Self" {
-        g.dueno.get(source?)?.clone()
+        g.dueno.get(idx.sym_key(source?))?.clone()
     } else {
         alias
             .and_then(|a| a.get(escrito))
             .cloned()
             .unwrap_or_else(|| escrito.to_owned())
     };
+    // Nombre internado una vez: el filtro de abajo compara u32 por target en
+    // vez de recorrer mapas BTreeMap<String, …> con memcmp de ids largos.
+    let x_id = idx.name_id(&x);
     // Sin ninguna información de dueño ni trait no hay evidencia para
     // angostar: la regla 04Q4 (destino único ⇒ firme) queda intacta.
     if !targets
         .iter()
-        .any(|t| g.dueno.contains_key(t) || g.impl_traits.contains_key(t))
+        .any(|&t| idx.dueno(t).is_some() || idx.impl_traits(t).is_some())
     {
         return None;
     }
-    let mut quedan: Vec<String> = targets
+    let mut quedan: Vec<SymId> = targets
         .iter()
-        .filter(|t| {
-            let por_dueno = match g.dueno.get(*t) {
+        .copied()
+        .filter(|&t| {
+            let por_dueno = match idx.dueno(t) {
                 None => true,
-                Some(d) => d == &x,
+                Some(d) => Some(d) == x_id,
             };
-            let por_trait = g.impl_traits.get(*t).is_some_and(|ts| ts.contains(&x));
+            let por_trait = idx
+                .impl_traits(t)
+                .is_some_and(|ts| x_id.is_some_and(|xi| ts.contains(&xi)));
             por_dueno || por_trait
         })
-        .cloned()
         .collect();
     // T-RUST-19CI: `modulo::X::m` (the extractor writes the module a `use`
     // brought `X` from) names which `X`: a homonym type in another module
@@ -1774,31 +1822,35 @@ fn angostar_despacho_calificado(
         let segs: Vec<&str> = path.split("::").collect();
         (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
     };
-    let en_modulo = |id: &String| -> bool {
+    let en_modulo = |id: SymId| -> bool {
         match &modulo_x {
-            Some(m) => g.symmod.get(id).map(String::as_str) == Some(m.as_str()),
+            Some(m) => idx.symmod(id) == Some(m.as_str()),
             None => true,
         }
     };
     if modulo_x.is_some() {
-        let del_modulo: Vec<String> = quedan.iter().filter(|t| en_modulo(t)).cloned().collect();
+        let del_modulo: Vec<SymId> = quedan.iter().copied().filter(|&t| en_modulo(t)).collect();
         if !del_modulo.is_empty() {
             quedan = del_modulo;
         }
     }
-    let tipos_x = g
-        .by_name
-        .get(&x)
+    let tipos_x = idx
+        .by_name_targets(&x)
         .map(|ids| {
             ids.iter()
-                .filter(|id| g.symbols.get(*id).is_some_and(|s| s.kind == "type"))
-                .filter(|id| modulo_x.is_none() || en_modulo(id))
+                .filter(|&&id| {
+                    g.symbols
+                        .get(idx.sym_key(id))
+                        .is_some_and(|s| s.kind == "type")
+                })
+                .filter(|&&id| en_modulo(id))
                 .count()
         })
         .unwrap_or(0);
     let firme = quedan.len() == 1
         && tipos_x == 1
-        && g.dueno.get(&quedan[0]).map(String::as_str) == Some(x.as_str());
+        && x_id.is_some()
+        && idx.dueno(quedan[0]) == x_id;
     Some((quedan, !firme))
 }
 
@@ -1814,7 +1866,9 @@ fn angostar_despacho_calificado(
 /// (`despacho_calificado`) tampoco lo sufre.
 #[allow(clippy::too_many_arguments)]
 fn refer_rust(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     name: &str,
@@ -1826,16 +1880,16 @@ fn refer_rust(
     uses: &BTreeSet<String>,
     has_glob: bool,
 ) {
-    let mut targets: Option<&Vec<String>> = g.by_name.get(name);
-    let mut key = name.to_string();
+    let mut targets = idx.by_name_targets(name);
+    let mut key: &str = name;
     if targets.is_none() {
         if let Some(real) = alias.and_then(|a| a.get(name)) {
-            key = real.clone();
-            targets = g.by_name.get(real);
+            key = real;
+            targets = idx.by_name_targets(real);
         }
     }
     let targets = match targets {
-        Some(t) if !t.is_empty() => t.clone(),
+        Some(t) if !t.is_empty() => t,
         _ => return,
     };
     // T-RUST-19BY: only a written path (`lexico`): a receiver call's path
@@ -1846,32 +1900,32 @@ fn refer_rust(
 
     // Ruta calificada: los candidatos se angostan a los símbolos que la
     // ruta nombra (módulo + nombre); un solo acierto es el referente.
-    let mut qhits: Vec<String> = Vec::new();
-    let mut qname = name.to_string();
+    let mut qhits: Vec<SymId> = Vec::new();
+    let mut qname: &str = name;
     if !path.is_empty() {
-        let parts: Vec<&str> = path.split("::").collect();
-        qname = parts[parts.len() - 1].to_string();
-        let qmods = parts[..parts.len() - 1].join("::");
-        for t in &targets {
-            let mod_of = g.symmod.get(t).map(|s| s.as_str()).unwrap_or("");
-            if mod_of == qmods.as_str() && g.symbols[t].name == qname {
-                qhits.push(t.clone());
+        let (qmods, last) = match path.rsplit_once("::") {
+            Some((m, l)) => (m, l),
+            None => ("", path),
+        };
+        qname = last;
+        for &t in targets {
+            let mod_of = idx.symmod(t).unwrap_or("");
+            if mod_of == qmods && idx.name(t) == qname {
+                qhits.push(t);
             }
         }
     }
 
-    let source = g.owner(rel, line);
+    let source = idx.owner(rel, line);
     // Una ruta por módulo absoluta (`super::`/`self::`/`crate::`, ya
     // resuelta) no la sombrea ningún local; el despacho por trait/tipo
     // tampoco (04Q4). El nombre pelado o vía `use` sí paga el chequeo.
     let module_absolute = !qhits.is_empty() && qname == name && path.contains("::");
     if !module_absolute && !despacho_calificado(path, name) {
         if lexico {
-            if let Some(src) = &source {
-                if let Some(bound) = g.locales.get(src) {
-                    if bound.contains(name) {
-                        return;
-                    }
+            if let Some(src) = source {
+                if idx.locales(src).is_some_and(|bound| bound.contains(name)) {
+                    return;
                 }
             }
         }
@@ -1890,10 +1944,9 @@ fn refer_rust(
     // T-RUST-19CO: el reparto de siempre del sitio, aparte, para que el
     // angostado por tipo declarado no pierda lo que esa rama ya decidía
     // (`None` = el sitio no lleva arista).
-    let base: Option<(Vec<String>, bool, Vec<String>)> = reparto_base(
-        g, rel, name, &targets, &qhits, ctx, uses, &key, has_glob, lexico,
-    );
-    let (chosen, weak_only, extra): (Vec<String>, bool, Vec<String>) =
+    let base: Option<(Vec<SymId>, bool, Vec<SymId>)> =
+        reparto_base(idx, rel, name, targets, &qhits, ctx, uses, key, has_glob, lexico);
+    let (chosen, weak_only, extra): (Vec<SymId>, bool, Vec<SymId>) =
         if despacho_calificado(path, name) && qhits.is_empty() {
             // T-RUST-19BF: `X::m` escrito despacha por el dueño exacto del
             // `impl` (o por el trait `X`), no entre todos los homónimos de
@@ -1910,112 +1963,129 @@ fn refer_rust(
             // sí hay un dueño concreto y angosta igual que una ruta
             // escrita. El sitio sigue sin ser léxico (04Q4): no paga el
             // recorte por locales.
-            if lexico {
-                match angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets) {
-                    Some((quedan, debil)) => {
-                        if quedan.is_empty() {
-                            return;
-                        }
-                        (quedan, debil, Vec::new())
-                    }
-                    None => (targets.clone(), targets.len() > 1, Vec::new()),
-                }
-            } else if ruta_de_tipo_concreto(g, path, alias) {
-                // 19CO: el tipo sale del receptor declarado, no de una ruta
-                // escrita. Un solo candidato es firme aunque el nombre del
-                // tipo se repita (solo ese dueño tiene `m`). Si no, manda el
-                // reparto de siempre: no se pierde una arista que ya era
-                // firme, y si no había firme el conjunto angostado (más
-                // chico) baja el débil; vacío = ningún `m` es del tipo.
-                match angostar_despacho_calificado(g, source.as_deref(), path, alias, &targets) {
-                    Some((quedan, _)) if quedan.len() == 1 => (quedan, false, Vec::new()),
-                    Some((quedan, _)) => match base {
-                        Some((elegidos, false, resto)) => (elegidos, false, resto),
-                        Some(_) if quedan.is_empty() => return,
-                        Some((elegidos, _, _)) if quedan.len() < elegidos.len() => {
-                            (quedan, true, Vec::new())
-                        }
-                        Some(reparto) => reparto,
-                        None => return,
-                    },
-                    None => match base {
-                        Some(reparto) => reparto,
-                        None => return,
-                    },
-                }
+            let angostado = if lexico {
+                angostar_despacho_calificado(g, idx, source, path, alias, targets)
             } else {
-                (targets.clone(), targets.len() > 1, Vec::new())
+                None
+            };
+            match angostado {
+                Some((quedan, debil)) => {
+                    if quedan.is_empty() {
+                        return;
+                    }
+                    (quedan, debil, Vec::new())
+                }
+                None if !lexico && ruta_de_tipo_concreto(g, path, alias) => {
+                    // 19CO: el tipo sale del receptor declarado, no de una ruta
+                    // escrita. Un solo candidato es firme aunque el nombre del
+                    // tipo se repita (solo ese dueño tiene `m`). Si no, manda el
+                    // reparto de siempre: no se pierde una arista que ya era
+                    // firme, y si no había firme el conjunto angostado (más
+                    // chico) baja el débil; vacío = ningún `m` es del tipo.
+                    match angostar_despacho_calificado(g, idx, source, path, alias, targets) {
+                        Some((quedan, _)) if quedan.len() == 1 => (quedan, false, Vec::new()),
+                        Some((quedan, _)) => match base {
+                            Some((elegidos, false, resto)) => (elegidos, false, resto),
+                            Some(_) if quedan.is_empty() => return,
+                            Some((elegidos, _, _)) if quedan.len() < elegidos.len() => {
+                                (quedan, true, Vec::new())
+                            }
+                            Some(reparto) => reparto,
+                            None => return,
+                        },
+                        None => match base {
+                            Some(reparto) => reparto,
+                            None => return,
+                        },
+                    }
+                }
+                None => (targets.to_vec(), targets.len() > 1, Vec::new()),
             }
         } else {
-            match base {
-                Some(reparto) => reparto,
-                None => return,
+            let pool: &[SymId] = if qhits.is_empty() {
+                targets
+            } else {
+                &qhits
+            };
+            let allowed: Vec<SymId> = pool
+                .iter()
+                .copied()
+                .filter(|&t| ctx.crate_ok(rel, idx.file(t)))
+                .collect();
+            if allowed.is_empty() {
+                return; // un crate que el llamante nunca declaró
+            }
+            let same: Vec<SymId> = allowed
+                .iter()
+                .copied()
+                .filter(|&t| idx.file(t) == rel)
+                .collect();
+            // T-RUST-19AV: una llamada por receptor a un método nativo
+            // (`v.push(..)`, `p.is_dir()`) sin tipo conocido no prueba que
+            // los homónimos del repo sean ese método. Sin ruta calificada
+            // con acierto, sin `use` del nombre, sin glob y sin homónimo en
+            // el mismo archivo no se reparte ni una arista: antes se creaba
+            // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
+            // que nadie llama. `is_builtin_method` cubre la fila Python y
+            // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
+            // A project glob (`use crate::m::*`, `use super::*`) keeps
+            // the call, as WEAK evidence only (the branch below): `x.m()`
+            // goes by the receiver's type, so the glob never makes it
+            // firm (T-RUST-19CF), but dropping it left a project type's
+            // own `insert`/`keys`/`pop` with no edge at all, read as dead.
+            let nativo_sin_evidencia = !lexico
+                && (is_builtin_method(name) || es_metodo_std_rust(name))
+                && qhits.is_empty()
+                && same.is_empty()
+                && !uses.contains(key)
+                && !has_glob;
+            if nativo_sin_evidencia {
+                return;
+            }
+            if !same.is_empty() {
+                // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
+                // única que llega con `lexico=false`) nunca invoca a una
+                // función libre: el homónimo del mismo archivo no puede
+                // quedarse con el sitio. Mantiene su arista firme (lo que
+                // ya estaba vivo no se mueve) y suma el resto permitido
+                // como evidencia débil, igual que el caso ambiguo de abajo.
+                let extra = if !lexico {
+                    allowed
+                        .iter()
+                        .copied()
+                        .filter(|t| !same.contains(t))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (same, false, extra)
+            } else if qhits.len() == 1 {
+                (qhits.clone(), false, Vec::new())
+            } else if uses.contains(key) || has_glob {
+                // T-RUST-19CF: a `use` or glob proves a name is in scope,
+                // which settles a plain call `f()`; a receiver call
+                // (`x.f()`, `lexico=false`) goes by the receiver's type,
+                // so the name in scope is weak evidence there.
+                (allowed, !lexico, Vec::new())
+            } else {
+                (allowed, true, Vec::new())
             }
         };
     let unambiguous = chosen.len() == 1 && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
-    // Cuota del canal débil para el resto permitido (T-RUST-18F (a)):
-    // el mismo reparto por candidato que el caso ambiguo.
     let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;
-    match &source {
-        Some(src) => {
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(chosen.iter().cloned());
-            for t in &chosen {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            // T-RUST-18F (a): el resto permitido entra débil (alcanza
-            // para vivir, nunca firme ni orden de llamada).
-            if !extra.is_empty() {
-                g.edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(extra.iter().cloned());
-                for t in &extra {
-                    *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota_extra;
-                }
-            }
-            let metodo_nativo = !lexico && is_builtin_method(name);
-            if unambiguous && !metodo_nativo {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(chosen.iter().cloned());
-                g.call_order
-                    .entry(src.clone())
-                    .or_default()
-                    .push((line, chosen[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(chosen.iter().cloned());
-            for t in &chosen {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            // T-RUST-18F (a): igual que arriba, sin contraparte firme
-            // (lo extra siempre es ambiguo por construcción).
-            if !extra.is_empty() {
-                g.module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(extra.iter().cloned());
-                for t in &extra {
-                    *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota_extra;
-                }
-            }
-            if unambiguous {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(chosen.iter().cloned());
-            }
-        }
-    }
+    let metodo_nativo = !lexico && is_builtin_method(name);
+    out.emit_symbol_edges(
+        source,
+        rel,
+        line,
+        &chosen,
+        &extra,
+        cuota,
+        cuota_extra,
+        unambiguous,
+        metodo_nativo,
+    );
 }
 
 /// T-RUST-19CO: el reparto de siempre para un sitio: filtra por crate,
@@ -2024,30 +2094,30 @@ fn refer_rust(
 /// (crate no declarado, o método nativo sin evidencia, T-RUST-19AV).
 #[allow(clippy::too_many_arguments)]
 fn reparto_base(
-    g: &Graph,
+    idx: &ResolveIndex,
     rel: &str,
     name: &str,
-    targets: &[String],
-    qhits: &[String],
+    targets: &[SymId],
+    qhits: &[SymId],
     ctx: &RsCtx,
     uses: &BTreeSet<String>,
     key: &str,
     has_glob: bool,
     lexico: bool,
-) -> Option<(Vec<String>, bool, Vec<String>)> {
-    let pool: &[String] = if qhits.is_empty() { targets } else { qhits };
-    let allowed: Vec<String> = pool
+) -> Option<(Vec<SymId>, bool, Vec<SymId>)> {
+    let pool: &[SymId] = if qhits.is_empty() { targets } else { qhits };
+    let allowed: Vec<SymId> = pool
         .iter()
-        .filter(|t| ctx.crate_ok(rel, &g.symbols[*t].file))
-        .cloned()
+        .copied()
+        .filter(|&t| ctx.crate_ok(rel, idx.file(t)))
         .collect();
     if allowed.is_empty() {
         return None; // un crate que el llamante nunca declaró
     }
-    let same: Vec<String> = allowed
+    let same: Vec<SymId> = allowed
         .iter()
-        .filter(|t| g.symbols[*t].file == rel)
-        .cloned()
+        .copied()
+        .filter(|&t| idx.file(t) == rel)
         .collect();
     // T-RUST-19AV: una llamada por receptor a un método nativo
     // (`v.push(..)`, `p.is_dir()`) sin tipo conocido no prueba que
@@ -2081,8 +2151,8 @@ fn reparto_base(
         let extra = if !lexico {
             allowed
                 .iter()
+                .copied()
                 .filter(|t| !same.contains(t))
-                .cloned()
                 .collect()
         } else {
             Vec::new()
@@ -2859,7 +2929,9 @@ fn destinos_por_cadena(
 /// (alias, `default`, `export *`, `export * as ns`).
 #[allow(clippy::too_many_arguments)]
 fn refer_ts_estatico(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     name: &str,
     line: i64,
@@ -2880,19 +2952,20 @@ fn refer_ts_estatico(
         return false;
     };
     if lexico {
-        if let Some(src) = g.owner(rel, line) {
-            if let Some(bound) = g.locales.get(&src) {
-                if bound.contains(name) {
-                    return true;
-                }
+        if let Some(src) = idx.owner(rel, line) {
+            if idx.locales(src).is_some_and(|bound| bound.contains(name)) {
+                return true;
             }
         }
     }
     let mut ts_opt: Option<&mut TsCtx> = Some(ts);
     // Re-préstamo para la cadena (el resolver ya consumió uno).
     // `ts` sigue vivo en el llamante vía reborrow del `&mut`.
-    let destinos = destinos_por_cadena(g, &mut ts_opt, &archivo, importado);
-    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    let destinos = sym_ids(
+        idx,
+        destinos_por_cadena(g, &mut ts_opt, &archivo, importado),
+    );
+    emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
     true
 }
 
@@ -2900,53 +2973,13 @@ fn refer_ts_estatico(
 /// `module_refs` a nivel de archivo), con la misma cola que `refer`:
 /// destino único ⇒ firme y orden de llamada.
 fn emitir_ts_resuelto(
-    g: &mut Graph,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     fuerza: f64,
-    destinos: Vec<String>,
+    destinos: &[SymId],
 ) {
-    if destinos.is_empty() {
-        return;
-    }
-    let cuota = fuerza / destinos.len() as f64;
-    match &g.owner(rel, line) {
-        Some(src) => {
-            let src = src.clone();
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-                g.call_order
-                    .entry(src)
-                    .or_default()
-                    .push((line, destinos[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-            }
-        }
-    }
+    out.emit_ts_resuelto(rel, line, fuerza, destinos);
 }
 
 /// Arista de `import()` dinámico (T-RUST-18M): `import("<literal>")` cuenta
@@ -2972,7 +3005,9 @@ fn emitir_ts_resuelto(
 /// resuelto, y lo que `f` alcanza (sus costuras) entra a la cadena que
 /// lo nombra.
 fn refer_ts_dinamico(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     name: &str,
     line: i64,
@@ -2992,8 +3027,8 @@ fn refer_ts_dinamico(
         return;
     };
     let buscado = if name.is_empty() { "default" } else { name };
-    let destinos = destinos_por_cadena(g, ts, &archivo, buscado);
-    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    let destinos = sym_ids(idx, destinos_por_cadena(g, ts, &archivo, buscado));
+    emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
 }
 
 /// Filtro por nombre de la fila TypeScript (T-RUST-19C): si el llamante es
@@ -3031,18 +3066,19 @@ fn exportada(g: &Graph, arch: &str, name: &str) -> bool {
 /// resolución).
 fn filtrar_ts(
     g: &Graph,
+    idx: &ResolveIndex,
     rel: &str,
     name: &str,
-    targets: &[String],
+    targets: &[SymId],
     f: &TsFiltro,
-) -> Vec<String> {
-    let mut mismos: Vec<String> = Vec::new();
-    let mut fuera: Vec<String> = Vec::new();
-    for t in targets {
-        if g.symbols.get(t).is_some_and(|s| s.file == rel) {
-            mismos.push(t.clone());
+) -> Vec<SymId> {
+    let mut mismos: Vec<SymId> = Vec::new();
+    let mut fuera: Vec<SymId> = Vec::new();
+    for &t in targets {
+        if idx.file(t) == rel {
+            mismos.push(t);
         } else {
-            fuera.push(t.clone());
+            fuera.push(t);
         }
     }
     if f.importado {
@@ -3050,10 +3086,8 @@ fn filtrar_ts(
         return mismos;
     }
     let de_una_letra = name.chars().count() == 1;
-    fuera.retain(|t| {
-        let Some(s) = g.symbols.get(t) else {
-            return false;
-        };
+    fuera.retain(|&t| {
+        let s = &g.symbols[idx.sym_key(t)];
         // Los ambientales resuelven por nombre aunque sean de una letra
         // (`declare global { function h }`): declarados a propósito, nunca
         // colisión accidental de un local. La regla 2 solo recorta lo no
@@ -3064,7 +3098,7 @@ fn filtrar_ts(
         if de_una_letra {
             return false;
         }
-        if !g.top_level.contains(t) {
+        if !idx.top_level(t) {
             return false;
         }
         if g.es_modules.contains(&s.file)
@@ -3076,12 +3110,10 @@ fn filtrar_ts(
         true
     });
     if f.es_modulo && f.lexico {
-        fuera.retain(|t| {
-            let Some(s) = g.symbols.get(t) else {
-                return false;
-            };
+        fuera.retain(|&t| {
+            let s = &g.symbols[idx.sym_key(t)];
             g.ambient.contains(&(s.file.clone(), s.name.clone()))
-                || (!g.es_modules.contains(&s.file) && g.top_level.contains(t))
+                || (!g.es_modules.contains(&s.file) && idx.top_level(t))
         });
     }
     mismos.extend(fuera);
@@ -3099,7 +3131,9 @@ fn filtrar_ts(
 /// (fail-closed; un `export *` que no reexporta el nombre no revive
 /// nada). El nombre sombreado en scope consume sin arista (`true`).
 fn refer_ts_importado(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     name: &str,
@@ -3110,11 +3144,9 @@ fn refer_ts_importado(
     mut ts: Option<&mut TsCtx>,
 ) -> bool {
     if lexico {
-        if let Some(src) = g.owner(rel, line) {
-            if let Some(bound) = g.locales.get(&src) {
-                if bound.contains(name) {
-                    return true;
-                }
+        if let Some(src) = idx.owner(rel, line) {
+            if idx.locales(src).is_some_and(|bound| bound.contains(name)) {
+                return true;
             }
         }
     }
@@ -3126,13 +3158,15 @@ fn refer_ts_importado(
     let Some(archivo) = archivo else {
         return false;
     };
-    let destinos = destinos_por_cadena(g, &mut ts, &archivo, importado);
-    emitir_ts_resuelto(g, rel, line, fuerza, destinos);
+    let destinos = sym_ids(idx, destinos_por_cadena(g, &mut ts, &archivo, importado));
+    emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
     true
 }
 
 fn refer(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     line: i64,
     name: &str,
@@ -3147,29 +3181,29 @@ fn refer(
 ) {
     if let Some(ctx) = rs_ctx {
         let path = ctx.normalizar_ruta(path);
-        refer_rust(g, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob);
+        refer_rust(
+            g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
+        );
         return;
     }
-    let mut targets: Option<&Vec<String>> = g.by_name.get(name);
+    let mut targets = idx.by_name_targets(name);
     if targets.is_none() {
         // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
         let real = alias.and_then(|a| a.get(name));
-        targets = real.and_then(|r| g.by_name.get(r));
+        targets = real.and_then(|r| idx.by_name_targets(r));
     }
     let targets = match targets {
-        Some(t) if !t.is_empty() => t.clone(),
+        Some(t) if !t.is_empty() => t.to_vec(),
         _ => return,
     };
 
-    let source = g.owner(rel, line);
-    if let Some(src) = &source {
+    let source = idx.owner(rel, line);
+    if let Some(src) = source {
         // El recorte por local es para lecturas simples: una ruta calificada
         // por trait/tipo es despacho, no la lectura del local (arriba).
         if lexico && !despacho_calificado(path, name) {
-            if let Some(bound) = g.locales.get(src) {
-                if bound.contains(name) {
-                    return;
-                }
+            if idx.locales(src).is_some_and(|bound| bound.contains(name)) {
+                return;
             }
         }
     }
@@ -3178,7 +3212,7 @@ fn refer(
     // el resto de lenguajes entra intacto.
     let targets = match ts {
         Some(f) => {
-            let filtrados = filtrar_ts(g, rel, name, &targets, f);
+            let filtrados = filtrar_ts(g, idx, rel, name, &targets, f);
             if filtrados.is_empty() {
                 return;
             }
@@ -3188,43 +3222,18 @@ fn refer(
     };
     let unambiguous = targets.len() == 1;
     let cuota = fuerza / targets.len() as f64;
-    match &source {
-        Some(src) => {
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(targets.iter().cloned());
-            for t in &targets {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            let metodo_nativo = !lexico && is_builtin_method(name);
-            if unambiguous && !metodo_nativo {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(targets.iter().cloned());
-                g.call_order
-                    .entry(src.clone())
-                    .or_default()
-                    .push((line, targets[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(targets.iter().cloned());
-            for t in &targets {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if unambiguous {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .extend(targets.iter().cloned());
-            }
-        }
-    }
+    let metodo_nativo = !lexico && is_builtin_method(name);
+    out.emit_symbol_edges(
+        source,
+        rel,
+        line,
+        &targets,
+        &[],
+        cuota,
+        cuota,
+        unambiguous,
+        metodo_nativo,
+    );
 }
 
 // ---------------------------------------------------------------- Go
@@ -3574,7 +3583,8 @@ fn destinos_en_dir(
 /// archivo), con la misma cola que `refer`: destino único ⇒ firme y
 /// orden de llamada, salvo método nativo.
 fn emitir_go(
-    g: &mut Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     linea: i64,
     fuerza: f64,
@@ -3584,44 +3594,20 @@ fn emitir_go(
     if destinos.is_empty() {
         return;
     }
+    let destinos = sym_ids(idx, destinos);
     let cuota = fuerza / destinos.len() as f64;
-    match &g.owner(rel, linea) {
-        Some(src) => {
-            let src = src.clone();
-            g.edges
-                .entry(src.clone())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((src.clone(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 && !nativo {
-                g.strong_edges
-                    .entry(src.clone())
-                    .or_default()
-                    .extend(destinos.iter().cloned());
-                g.call_order
-                    .entry(src)
-                    .or_default()
-                    .push((linea, destinos[0].clone()));
-            }
-        }
-        None => {
-            g.module_refs
-                .entry(rel.to_string())
-                .or_default()
-                .extend(destinos.iter().cloned());
-            for t in &destinos {
-                *g.weights.entry((rel.to_string(), t.clone())).or_insert(0.0) += cuota;
-            }
-            if destinos.len() == 1 {
-                g.strong_module_refs
-                    .entry(rel.to_string())
-                    .or_default()
-                    .insert(destinos[0].clone());
-            }
-        }
-    }
+    let uni = destinos.len() == 1;
+    out.emit_symbol_edges(
+        idx.owner(rel, linea),
+        rel,
+        linea,
+        &destinos,
+        &[],
+        cuota,
+        cuota,
+        uni && !nativo,
+        false,
+    );
 }
 
 /// Resolución Go acotada por paquete (T-RUST-19AM):
@@ -3638,7 +3624,9 @@ fn emitir_go(
 /// Lo ligado en scope siempre sombrea la lectura simple.
 #[allow(clippy::too_many_arguments)]
 fn refer_go(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
     _cfg: &Config,
@@ -3650,11 +3638,9 @@ fn refer_go(
     camino: &str,
 ) {
     if lexico {
-        if let Some(src) = g.owner(rel, linea) {
-            if let Some(ligado) = g.locales.get(&src) {
-                if ligado.contains(nombre) {
-                    return;
-                }
+        if let Some(src) = idx.owner(rel, linea) {
+            if idx.locales(src).is_some_and(|ligado| ligado.contains(nombre)) {
+                return;
             }
         }
     }
@@ -3723,7 +3709,8 @@ fn refer_go(
         }
     };
     emitir_go(
-        g,
+        idx,
+        out,
         rel,
         linea,
         fuerza,
@@ -3741,11 +3728,13 @@ fn refer_go(
 /// y archivos generados (fuera de DEAD). El test nunca productiza
 /// (espejo de la regla Rust `es_test`).
 fn sembrar_go(
-    g: &mut Graph,
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
     cfg: &Config,
-    indice: &BTreeMap<String, String>,
+    indice: &BTreeMap<&str, SymId>,
     go: &mut GoCtx,
 ) {
     let paquete = facts
@@ -3756,12 +3745,11 @@ fn sembrar_go(
     let dir = dir_de(rel).to_owned();
     let es_test = rel.ends_with("_test.go");
     let interno = dir.split('/').any(|seg| seg == "internal");
-    let mut por_sitio: BTreeMap<(i64, String), String> = BTreeMap::new();
-    if let Some(lst) = g.by_file.get(rel) {
-        for sid in lst {
-            if let Some(s) = g.symbols.get(sid) {
-                por_sitio.insert((s.line, s.name.clone()), sid.clone());
-            }
+    let mut por_sitio: BTreeMap<(i64, String), SymId> = BTreeMap::new();
+    if let Some(lst) = idx.file_syms(rel) {
+        for &sid in lst {
+            let s = &g.symbols[idx.sym_key(sid)];
+            por_sitio.insert((s.line, s.name.clone()), sid);
         }
     }
     let generado = go.es_generado(rel);
@@ -3771,51 +3759,42 @@ fn sembrar_go(
         go.vivos_de_interfaces(&dir)
     };
     let en_producto = cfg.is_product_dir(rel);
-    let mut sembrar = |razon: &str, sid: &str, producto: bool| {
-        // Un símbolo puede tener varias procedencias (exportado + interfaz
-        // implícita): cada etiqueta cuenta, la raíz se siembra una vez.
-        g.roots.insert(sid.to_string());
-        *g.reasons.entry(razon.to_owned()).or_insert(0) += 1;
-        g.roots_by_reason
-            .entry(razon.to_owned())
-            .or_default()
-            .insert(sid.to_string());
-        if producto && en_producto {
-            g.product_roots.insert(sid.to_string());
-        }
+    let mut sembrar = |razon: &str, sid: SymId, producto: bool| {
+        out.reason(razon.to_owned(), sid, producto && en_producto);
     };
     for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
         let sid = por_sitio
             .get(&(*linea, nombre.clone()))
-            .or_else(|| indice.get(nombre))
-            .cloned();
+            .or_else(|| indice.get(nombre.as_str()))
+            .copied();
         let Some(sid) = sid else {
             continue;
         };
+        let sid_key = idx.sym_key(sid);
         if generado {
-            sembrar("generated", &sid, true);
+            sembrar("generated", sid, true);
             continue;
         }
         if *clase == "function" && nombre == "main" && paquete == "main" {
-            sembrar("go_main", &sid, true);
+            sembrar("go_main", sid, true);
         }
         if *clase == "function" && nombre == "init" {
-            sembrar("go_init", &sid, true);
+            sembrar("go_init", sid, true);
         }
         if es_test && *clase == "function" && es_raiz_test_go(nombre) {
-            sembrar("go_test", &sid, false);
+            sembrar("go_test", sid, false);
         }
         // La API vive en archivos de build: el `_test.go` no se
         // compila al paquete (sus exportados son solo raíz de test).
         if !es_test && paquete != "main" && !interno && es_exportado_go(nombre) {
-            sembrar("go_api", &sid, true);
+            sembrar("go_api", sid, true);
         }
         if *clase == "function"
-            && g.dueno.contains_key(&sid)
+            && g.dueno.contains_key(sid_key)
             && (METODOS_GO_IMPLICITOS.binary_search(&nombre.as_str()).is_ok()
                 || vivos_iface.contains(nombre))
         {
-            sembrar("go_interface", &sid, true);
+            sembrar("go_interface", sid, true);
         }
     }
 }
@@ -3912,7 +3891,6 @@ fn seed_from_surfaces(g: &mut Graph, cfg: &Config) {
 
 // ---------------------------------------------------------------- PageRank
 
-pub const AMORTIGUACION: f64 = 0.85;
 pub const ITERACIONES: usize = 60;
 pub const TOLERANCIA: f64 = 1e-9;
 

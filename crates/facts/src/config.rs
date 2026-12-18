@@ -1,5 +1,5 @@
 //! Mirrored reader for `mcview.toml` — the Rust twin of
-//! `extraction/config.py:load`/`discover`/`both_layout_configs`.
+//! `extraction/config.py:load`/`discover`.
 //!
 //! Every field python's `load` consumes on the extraction/resolution path is
 //! mirrored here with the same defaults and the same normalisations (name
@@ -542,42 +542,4 @@ pub fn discover(name: Option<&str>, src: Option<&Path>) -> Option<PathBuf> {
         current = dir.parent();
     }
     None
-}
-
-/// `mcview*.toml` at the tool root and at its parent, deduplicated by
-/// basename (tool root first, sorted within each base). Python's
-/// `both_layout_configs` twin; filtering stays with the caller.
-pub fn both_layout_configs(tool_root: &Path) -> Vec<PathBuf> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut out: Vec<PathBuf> = Vec::new();
-    let parent = tool_root
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    for base in [tool_root.to_path_buf(), parent] {
-        let mut paths: Vec<PathBuf> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&base) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if file_name.starts_with("mcview") && file_name.ends_with(".toml") {
-                    paths.push(path);
-                }
-            }
-        }
-        paths.sort();
-        for path in paths {
-            let basename = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if seen.insert(basename) {
-                out.push(path);
-            }
-        }
-    }
-    out
 }

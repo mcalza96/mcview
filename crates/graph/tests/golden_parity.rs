@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use mcview_facts::{Config, FileFacts};
-use mcview_graph::{build, pagerank, AMORTIGUACION};
+use mcview_graph::{build, pagerank};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct GoldenSymbol {
@@ -231,7 +231,7 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
     );
 
     // PageRank del golden: ranking descendente, solo producto.
-    let got = pagerank(&graph, &cfg, AMORTIGUACION, true);
+    let got = pagerank(&graph, &cfg, 0.85, true);
     assert_eq!(got.len(), expected.pagerank.len(), "nodos en pagerank");
     let want: BTreeMap<String, f64> = expected
         .pagerank

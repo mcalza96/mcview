@@ -346,9 +346,16 @@ fn medir_uno_en(
     }
     let estado_args = ["--status", "DEAD_CANDIDATE", "--json", "--limit", LIMITE];
     // Determinismo: frío, caliente y sin caché deben dar el mismo stdout.
-    let frio = corre(bin, tmp, &estado_args, false)?;
+    // Sin caché no lee ni escribe `.mcview` (`save_derived` sale antes), así
+    // que corre a la par de la pasada en frío sobre el mismo árbol: las dos
+    // extraen todo y juntas cuestan lo que una.
+    let (frio, sin_cache) = std::thread::scope(|s| {
+        let otro = s.spawn(|| corre(bin, tmp, &estado_args, true));
+        let frio = corre(bin, tmp, &estado_args, false);
+        (frio, otro.join().unwrap_or_else(|_| Err("mcview sin caché: el hilo cayó".into())))
+    });
+    let (frio, sin_cache) = (frio?, sin_cache?);
     let caliente = corre(bin, tmp, &estado_args, false)?;
-    let sin_cache = corre(bin, tmp, &estado_args, true)?;
     revisa(
         frio == caliente && frio == sin_cache,
         "determinismo frío=caliente=MCVIEW_EXTRACT_NO_CACHE=1",
@@ -611,11 +618,37 @@ pub fn run(args: &[String]) -> i32 {
     let mut buenas = 0;
     println!("binario: {bin} (release)");
     let inicio = std::time::Instant::now();
-    for r in &repos {
+    // Los repos se miden en paralelo (cada uno en su copia temporal) y se
+    // informan en el orden del manifiesto. `MCVIEW_REGRESION_PARALELO` fija
+    // cuántos a la vez (defecto 3: la máquina es compartida).
+    let paralelo = std::env::var("MCVIEW_REGRESION_PARALELO")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(3);
+    let siguiente = std::sync::atomic::AtomicUsize::new(0);
+    let resultados: std::sync::Mutex<Vec<Option<(Result<Vec<Asercion>, String>, f64)>>> =
+        std::sync::Mutex::new((0..repos.len()).map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..paralelo.min(repos.len().max(1)) {
+            s.spawn(|| loop {
+                let i = siguiente.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some(r) = repos.get(i) else { break };
+                let nombre = texto_toml(r, "nombre", "?");
+                let t0 = std::time::Instant::now();
+                let res = medir_uno(&nombre, r, &cache, &bin);
+                if let Ok(mut v) = resultados.lock() {
+                    v[i] = Some((res, t0.elapsed().as_secs_f64()));
+                }
+            });
+        }
+    });
+    let resultados = resultados.into_inner().unwrap_or_default();
+    for (r, hecho) in repos.iter().zip(resultados) {
         let nombre = texto_toml(r, "nombre", "?");
-        let t0 = std::time::Instant::now();
         println!("repo: {nombre}");
-        match medir_uno(&nombre, r, &cache, &bin) {
+        let (res, segundos) = hecho.unwrap_or_else(|| (Err("no se midió".into()), 0.0));
+        match res {
             Ok(lista) => {
                 for a in &lista {
                     println!("  [{}] {} ({})", if a.ok { "ok" } else { "FALLA" }, a.etiqueta, a.detalle);
@@ -625,23 +658,21 @@ pub fn run(args: &[String]) -> i32 {
                         malas += 1;
                     }
                 }
-                let nombres: Vec<&str> = lista.iter().map(|a| a.etiqueta.as_str()).collect();
-                let _ = nombres;
                 println!(
-                    "RESULTADO {nombre} ok={} falla={} ({:.1}s)",
+                    "RESULTADO {nombre} ok={} falla={} ({segundos:.1}s)",
                     lista.iter().filter(|a| a.ok).count(),
                     lista.iter().filter(|a| !a.ok).count(),
-                    t0.elapsed().as_secs_f64()
                 );
             }
             Err(e) => {
                 // Repo sin preparar o roto: se informa, no se falla raro.
                 println!("  [FALTA] {e}");
-                println!("RESULTADO {nombre} ok=0 falla=0 falta=1 ({:.1}s)", t0.elapsed().as_secs_f64());
+                println!("RESULTADO {nombre} ok=0 falla=0 falta=1 ({segundos:.1}s)");
                 malas += 1;
             }
         }
     }
+    println!("paralelo={paralelo} (MCVIEW_REGRESION_PARALELO)");
     println!(
         "TOTAL ok={buenas} falla={malas} tiempo_total={:.1}s (release {bin})",
         inicio.elapsed().as_secs_f64()

@@ -297,20 +297,6 @@ pub fn patron_match(patron: &str, cabeza: &str) -> bool {
     regex::Regex::new(&rx).is_ok_and(|r| r.is_match(cabeza))
 }
 
-/// ¿Cubre el `matcher` de Next (`/portal/:path*`, `/panel/:id`, `/a/*`)
-/// la ruta de navegación? Aproximación estructural: `:param*` traga cero o
-/// más segmentos, `:param` un segmento, `*` cualquier runa. Lo que no
-/// parsea no cubre.
-///
-/// Cuando el patrón trae grupos con `(?` (lookahead `(?!…)` / `(?=…)` de
-/// la receta "todo menos", `(?:…)`, etc.) se evalúa en modo regex con el
-/// mini-motor de abajo (`:` es literal ahí, no parámetro).
-/// Lo que el motor no soporta no cubre por aquí: la vista usa la versión
-/// tri-estado y nunca excluye sin saberlo.
-pub fn matcher_covers(patron: &str, ruta: &str) -> bool {
-    matcher_covers_opt(patron, ruta).unwrap_or(true)
-}
-
 /// Versión tri-estado de `matcher_covers`: `None` cuando el patrón no se
 /// puede decidir (sintaxis fuera del mini-motor). La vista incluye con
 /// aviso en ese caso, nunca excluye.
@@ -1291,12 +1277,12 @@ mod pruebas {
 
     #[test]
     fn matcher_cubre_parametricos_y_estrellas() {
-        assert!(matcher_covers("/portal/:path*", "/portal/planta/7"));
-        assert!(matcher_covers("/portal/:path*", "/portal"));
-        assert!(matcher_covers("/panel/:id", "/panel/7"));
-        assert!(!matcher_covers("/panel/:id", "/panel/7/detalle"));
-        assert!(!matcher_covers("/otro/:path*", "/portal/planta/7"));
-        assert!(!matcher_covers("no-es-patron", "/portal"));
+        assert!(matcher_covers_opt("/portal/:path*", "/portal/planta/7").unwrap_or(true));
+        assert!(matcher_covers_opt("/portal/:path*", "/portal").unwrap_or(true));
+        assert!(matcher_covers_opt("/panel/:id", "/panel/7").unwrap_or(true));
+        assert!(!matcher_covers_opt("/panel/:id", "/panel/7/detalle").unwrap_or(true));
+        assert!(!matcher_covers_opt("/otro/:path*", "/portal/planta/7").unwrap_or(true));
+        assert!(!matcher_covers_opt("no-es-patron", "/portal").unwrap_or(true));
     }
 
     /// Retorno 1, punto A: el matcher "todo menos" de la doc de Next
@@ -1307,25 +1293,25 @@ mod pruebas {
 
     #[test]
     fn matcher_lookahead_todo_menos_cubre_y_excluye() {
-        assert!(matcher_covers(TODO_MENOS, "/x/[id]"));
-        assert!(matcher_covers(TODO_MENOS, "/dashboard"));
-        assert!(matcher_covers(TODO_MENOS, "/portal/planta/7"));
-        assert!(!matcher_covers(TODO_MENOS, "/api/mcp/y"));
-        assert!(!matcher_covers(TODO_MENOS, "/api/ingest"));
-        assert!(!matcher_covers(TODO_MENOS, "/_next/static/chunk.js"));
-        assert!(!matcher_covers(TODO_MENOS, "/favicon.ico"));
-        assert!(!matcher_covers(TODO_MENOS, "/logo.svg"));
-        assert!(!matcher_covers(TODO_MENOS, "/foto.png"));
-        assert!(matcher_covers(TODO_MENOS, "/foto.jpg"));
+        assert!(matcher_covers_opt(TODO_MENOS, "/x/[id]").unwrap_or(true));
+        assert!(matcher_covers_opt(TODO_MENOS, "/dashboard").unwrap_or(true));
+        assert!(matcher_covers_opt(TODO_MENOS, "/portal/planta/7").unwrap_or(true));
+        assert!(!matcher_covers_opt(TODO_MENOS, "/api/mcp/y").unwrap_or(true));
+        assert!(!matcher_covers_opt(TODO_MENOS, "/api/ingest").unwrap_or(true));
+        assert!(!matcher_covers_opt(TODO_MENOS, "/_next/static/chunk.js").unwrap_or(true));
+        assert!(!matcher_covers_opt(TODO_MENOS, "/favicon.ico").unwrap_or(true));
+        assert!(!matcher_covers_opt(TODO_MENOS, "/logo.svg").unwrap_or(true));
+        assert!(!matcher_covers_opt(TODO_MENOS, "/foto.png").unwrap_or(true));
+        assert!(matcher_covers_opt(TODO_MENOS, "/foto.jpg").unwrap_or(true));
     }
 
     #[test]
     fn matcher_lookahead_simple_y_positivo() {
-        assert!(matcher_covers("/((?!api).*)", "/dashboard"));
-        assert!(!matcher_covers("/((?!api).*)", "/api/x"));
+        assert!(matcher_covers_opt("/((?!api).*)", "/dashboard").unwrap_or(true));
+        assert!(!matcher_covers_opt("/((?!api).*)", "/api/x").unwrap_or(true));
         // `(?=…)`: solo cubre si el prefijo está.
-        assert!(matcher_covers("/(?=portal).+", "/portal/x"));
-        assert!(!matcher_covers("/(?=portal).+", "/otro/x"));
+        assert!(matcher_covers_opt("/(?=portal).+", "/portal/x").unwrap_or(true));
+        assert!(!matcher_covers_opt("/(?=portal).+", "/otro/x").unwrap_or(true));
     }
 
     #[test]
@@ -1333,6 +1319,6 @@ mod pruebas {
         // Lookbehind fuera del motor: tri-estado dice None y el bool no
         // afirma que no cubre (fail-open documentado).
         assert!(matcher_covers_opt("/(?<=x)y", "/xy").is_none());
-        assert!(matcher_covers("/(?<=x)y", "/xy"));
+        assert!(matcher_covers_opt("/(?<=x)y", "/xy").unwrap_or(true));
     }
 }

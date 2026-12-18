@@ -6,7 +6,7 @@
 //! `assert!(…is_some())` of each test fails as an assertion — never as a
 //! panic or an import error.
 
-use mcview_extract::{entry_for_path, extract_astro, extract_by_extension, extract_for_path};
+use mcview_extract::{entry_for_path, extract_astro, extract_for_path};
 use std::path::Path;
 
 const LAYOUT: &str = "---\n\
@@ -101,10 +101,6 @@ fn astro_dispatches_as_its_own_row_reusing_typescript() {
         mcview_extract::language_for_path(Path::new("x.astro")).map(|e| e.id),
         Some("astro"),
         "Path dispatch also finds the row"
-    );
-    assert!(
-        extract_by_extension("astro", "<h1>solo markup</h1>\n").is_some(),
-        "extension hook serves .astro"
     );
     // A markup-only file is empty facts, never None: it counts for the
     // graph like any other registered file.

@@ -4,10 +4,13 @@ use super::cmd_common::{py_float};
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let index = &mut ctx.index;
-    let vgraph = index.views_graph();
     let pcfg = ctx.pcfg.clone();
     let rank = ctx.rank.clone();
-    let grupos = mcview_views::communities::cluster(vgraph, &pcfg, args.inflation);
+    let inflation = args.inflation;
+    let grupos: Vec<Vec<String>> = index.memo("modules", &inflation.to_bits().to_string(), |ix| {
+        mcview_views::communities::cluster(ix.views_graph(), &pcfg, inflation)
+    });
+    let vgraph = index.views_graph();
     let c = mcview_views::communities::contrast(vgraph, &pcfg, &grupos);
     let rows = mcview_views::heatmap::by_module(vgraph, &pcfg, &rank);
     if args.json {

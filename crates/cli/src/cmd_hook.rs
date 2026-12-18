@@ -77,6 +77,11 @@ const EDIT_TOOLS: &[&str] = &[
     "create_file",
 ];
 
+/// Tool names (lowercase) that read a file, across Claude Code, Grok and
+/// opencode: reading is when the agent decides what to touch, so the first
+/// read of a file gets the same orientation an edit would.
+const READ_TOOLS: &[&str] = &["read", "read_file"];
+
 /// Tool names (lowercase) that run a shell command, across Claude Code,
 /// Grok and opencode: what they change is found afterwards with git.
 const SHELL_TOOLS: &[&str] = &[
@@ -102,7 +107,9 @@ const HELP: &str =
 
 Events: SessionStart (short guide; a compaction or /clear resets what was shown,
 and after a compaction it also names the files already oriented), PreToolUse
-on an edit (orientation of the file, once per session; for a new
+on a read (orientation of the file, once per session, shared with the edit
+hooks: a file oriented on read is not repeated on edit) or on an edit
+(orientation of the file, once per session; for a new
 Python file, what already exists with that shape). PreToolUse on a shell
 command: the first file the command will write that this session has not
 seen yet, if the command names one (`sed -i`, `>`, heredocs, python).
@@ -117,6 +124,7 @@ the hook reads the main checkout's index and says when your copy differs,
 dropping the symbols your copy already deleted.
 MCVIEW_HOOK_VERBOSE=1 restores the full format: the liveness line always and
 the caveat on every orientation.
+MCVIEW_HOOK_READS=0 turns the read hook off (edits still orient).
 Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
 (default 3000) prints nothing and lets the agent go on.
 Speed: orientations are stored in .mcview/hooks/orient/ next to the index and
@@ -242,9 +250,9 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
         "PreToolUse" | "preToolUse" => {
             state.since();
             let index = index.as_ref()?;
-            let text = before_edit(&input, &cwd, &root, index, &state).or_else(|| {
-                before_shell(&input, &cwd, &cfg_path, &root, index, &state)
-            })?;
+            let text = before_edit(&input, &cwd, &root, index, &state)
+                .or_else(|| before_read(&input, &cwd, &root, index, &state))
+                .or_else(|| before_shell(&input, &cwd, &cfg_path, &root, index, &state))?;
             Some(context_reply("PreToolUse", &text))
         }
         "PostToolUse" | "postToolUse" => {
@@ -370,11 +378,14 @@ fn context_reply(event: &str, text: &str) -> String {
 fn session_guide() -> String {
     format!(
         "mcview is set up in this repository (structure computed from today's AST).\n\
-         - Before your first edit of each file, a hook adds who uses it, what it depends on and \
-         same-name copies elsewhere: read it before changing the file.\n\
+         - Before your first read or edit of each file, a hook adds who uses it, what it depends \
+         on and same-name copies elsewhere: read it before changing the file.\n\
          - Before writing new code: `mcview --exists FILE` shows what already exists \
          with that shape; `mcview --orient PATH|SYMBOL` orients you on any module; \
          `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
+         - Before opening or taking a ticket: paste in it the output of `mcview --orient \
+         TARGET --flow`, `mcview --exists FILE` and `mcview --duplicates TARGET`, and say \
+         what mcview did not resolve.\n\
          {CAVEAT}"
     )
 }
@@ -448,7 +459,9 @@ fn before_edit(
         state.mark(&key);
         return orient_file(index, &rel, &abs, None, budget, state);
     }
-    // A new file: only Python has an `--exists` query today.
+    // A new file: it is this session's creation, so reading it back does not
+    // orient; only Python has an `--exists` query today.
+    state.mark_created(&seen_key(root, &rel));
     if !rel.ends_with(".py") {
         return None;
     }
@@ -462,6 +475,44 @@ fn before_edit(
         budget,
     )?;
     render_exists(&rel, &view)
+}
+
+/// Orientation for a file an agent is about to read: the first read is where
+/// the agent decides what to touch, so it gets the same compact orientation
+/// an edit would. It shares the once-per-file keys with the edit hooks (a
+/// file oriented on read is not repeated on edit) and skips the files this
+/// session created. `MCVIEW_HOOK_READS=0` turns it off.
+fn before_read(
+    input: &Value,
+    cwd: &Path,
+    root: &Path,
+    index: &Index,
+    state: &State,
+) -> Option<String> {
+    if !reads_enabled() {
+        return None;
+    }
+    let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
+    if !READ_TOOLS.contains(&tool.as_str()) {
+        return None;
+    }
+    let tool_input = &input["tool_input"];
+    let target = PATH_KEYS
+        .iter()
+        .find_map(|k| tool_input[*k].as_str().filter(|s| !s.is_empty()))?;
+    let abs = absolute_under(cwd, target);
+    let rel = relative_to(root, &abs)?;
+    if !abs.is_file() {
+        return None;
+    }
+    let key = seen_key(root, &rel);
+    if state.created(&key) || state.seen(&key) {
+        return None;
+    }
+    // Marked before the view runs, like an edit: a slow view is not paid
+    // again on the next read or edit of the same file.
+    state.mark(&key);
+    orient_file(index, &rel, &abs, None, budget(), state)
 }
 
 /// Before a shell command: parse the paths it will write and orient the
@@ -494,6 +545,7 @@ fn before_shell(
             continue;
         };
         if !abs.is_file() {
+            state.mark_created(&seen_key(repo, &rel));
             continue;
         }
         let key = seen_key(repo, &rel);
@@ -1184,6 +1236,11 @@ fn budget() -> Duration {
     Duration::from_millis(ms)
 }
 
+/// The read hook runs unless `MCVIEW_HOOK_READS=0`; edits are unaffected.
+fn reads_enabled() -> bool {
+    std::env::var("MCVIEW_HOOK_READS").map_or(true, |v| v.trim() != "0")
+}
+
 /// `target` as an absolute path, resolved against the hook's `cwd`, with
 /// `.` and `..` folded (the file may not exist yet).
 fn absolute_under(cwd: &Path, target: &str) -> PathBuf {
@@ -1477,6 +1534,7 @@ struct State {
     file: PathBuf,
     since_file: PathBuf,
     caveat_file: PathBuf,
+    created_file: PathBuf,
 }
 
 impl State {
@@ -1496,11 +1554,13 @@ impl State {
         let file = dir.join(format!("{clean}.seen"));
         let since_file = dir.join(format!("{clean}.since"));
         let caveat_file = dir.join(format!("{clean}.caveat"));
+        let created_file = dir.join(format!("{clean}.created"));
         State {
             dir,
             file,
             since_file,
             caveat_file,
+            created_file,
         }
     }
 
@@ -1516,20 +1576,21 @@ impl State {
     }
 
     fn seen(&self, rel: &str) -> bool {
-        std::fs::read_to_string(&self.file)
-            .map(|s| s.lines().any(|l| l == rel))
-            .unwrap_or(false)
+        listed(&self.file, rel)
     }
 
     fn mark(&self, rel: &str) {
-        let _ = std::fs::create_dir_all(&self.dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.file)
-        {
-            let _ = writeln!(f, "{rel}");
-        }
+        append_line(&self.file, rel);
+    }
+
+    /// Whether this session created the file (a write to a path that did
+    /// not exist): reading it back adds nothing.
+    fn created(&self, rel: &str) -> bool {
+        listed(&self.created_file, rel)
+    }
+
+    fn mark_created(&self, rel: &str) {
+        append_line(&self.created_file, rel);
     }
 
     /// When this session first reached the hook (whole seconds, so a file
@@ -1582,11 +1643,32 @@ impl State {
             if old
                 && e.path()
                     .extension()
-                    .is_some_and(|x| x == "seen" || x == "since" || x == "caveat")
+                    .is_some_and(|x| x == "seen" || x == "since" || x == "caveat" || x == "created")
             {
                 let _ = std::fs::remove_file(e.path());
             }
         }
+    }
+}
+
+/// Whether the line `rel` is in a state file.
+fn listed(file: &Path, rel: &str) -> bool {
+    std::fs::read_to_string(file)
+        .map(|s| s.lines().any(|l| l == rel))
+        .unwrap_or(false)
+}
+
+/// Appends `rel` to a state file, creating it (and its folder) when needed.
+fn append_line(file: &Path, rel: &str) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+    {
+        let _ = writeln!(f, "{rel}");
     }
 }
 
@@ -1600,6 +1682,7 @@ fn setup(target: Option<&str>) -> i32 {
             let cfg = json!({"hooks": {
                 "SessionStart": [{"hooks": entry(10)}],
                 "PreToolUse": [
+                    {"matcher": "Read", "hooks": entry(10)},
                     {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": entry(10)},
                     {"matcher": "Bash", "hooks": entry(10)},
                 ],
@@ -1617,6 +1700,7 @@ fn setup(target: Option<&str>) -> i32 {
             let cfg = json!({"hooks": {
                 "PostCompact": [{"hooks": entry(10)}],
                 "PreToolUse": [
+                    {"matcher": "Read|read_file", "hooks": entry(10)},
                     {"matcher": "Edit|Write", "hooks": entry(10)},
                     {"matcher": "Bash", "hooks": entry(10)},
                 ],

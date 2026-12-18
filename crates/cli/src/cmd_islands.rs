@@ -3,9 +3,10 @@ use super::Ctx;
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let index = &mut ctx.index;
-    let vgraph = index.views_graph();
     let pcfg = ctx.pcfg.clone();
-    let r = mcview_views::communities::islands(vgraph, &pcfg);
+    let r = index.memo("islands", "", |ix| {
+        mcview_views::communities::islands(ix.views_graph(), &pcfg)
+    });
     if args.json {
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
         return;

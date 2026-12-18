@@ -370,22 +370,3 @@ pub fn page_datos(project: &str, datos_json: &str) -> String {
         .replace("__WARN_INK__", &warn("warn_ink"))
         .replace("__DATOS__", &datos)
 }
-
-/// The canvas's variable renaming, as `page` applies it.
-pub fn nombres_canvas() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("ground".to_owned(), "bg".to_owned()),
-        ("ink".to_owned(), "fg".to_owned()),
-        ("muted".to_owned(), "sub".to_owned()),
-        ("rule".to_owned(), "borde".to_owned()),
-    ])
-}
-
-/// Palette lookups the template inlines, exposed for the parity test.
-pub fn colores_js() -> String {
-    py_map(&STATUS)
-}
-
-pub fn tonos_js() -> String {
-    py_list(&TONES)
-}

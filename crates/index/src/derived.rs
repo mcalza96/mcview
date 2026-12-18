@@ -1125,6 +1125,7 @@ pub(crate) fn snapshot_from(
         symbols,
         dead: keys_of("DEAD_CANDIDATE"),
         weak: keys_of("ALIVE_PRODUCT_WEAK"),
+        alive_not_product: keys_of("ALIVE_NOT_PRODUCT"),
         rows,
         conc,
         esqueletos,

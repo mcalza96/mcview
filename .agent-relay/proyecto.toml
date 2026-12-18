@@ -10,6 +10,8 @@ junit = ".gate/junit.xml"
 skill_min = "0.10.0"
 # Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.
 motor = true
+# mcview no tiene interfaz web: sin esto cada merge exige `registrar-preview --sin-preview` (T-RUST-19CW).
+ui = false
 compartidos = ["pyproject.toml", "Cargo.toml", "Cargo.lock"]
 
 # Recursos de Cargo (T-RUST-01, D-10): un cache de compilación compartido por

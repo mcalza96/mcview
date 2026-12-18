@@ -449,6 +449,7 @@ fn bare_snapshot(symbols: Vec<SnapshotSymbol>) -> Snapshot {
         symbols,
         dead: Vec::new(),
         weak: Vec::new(),
+        alive_not_product: Vec::new(),
         rows: Vec::new(),
         conc: Concentration {
             archivos_50pct: None,

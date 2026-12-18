@@ -96,6 +96,10 @@ pub(crate) fn to_json(
         serde_json::to_value(&d.huerfanos_nuevos).unwrap(),
     );
     out.insert(
+        "perdieron_produccion".to_owned(),
+        serde_json::to_value(&d.perdieron_produccion).unwrap(),
+    );
+    out.insert(
         "new_edges".to_owned(),
         serde_json::to_value(&d.new_edges).unwrap(),
     );

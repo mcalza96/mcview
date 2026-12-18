@@ -27,7 +27,7 @@ requires = "sccache"
 env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}" }
 
 [resources.heavy]
-commands = ["cargo build", "cargo test"]
+commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy"]
 
 [firma]
 # Los selfchecks son el gate y el arnés de paridad de la migración: tocarlos exige firma.

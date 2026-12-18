@@ -383,6 +383,9 @@ fn session_guide() -> String {
          - Before writing new code: `mcview --exists FILE` shows what already exists \
          with that shape; `mcview --orient PATH|SYMBOL` orients you on any module; \
          `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
+         - Before opening or taking a ticket: paste in it the output of `mcview --orient \
+         TARGET --flow`, `mcview --exists FILE` and `mcview --duplicates TARGET`, and say \
+         what mcview did not resolve.\n\
          {CAVEAT}"
     )
 }

@@ -33,10 +33,30 @@ pub fn reach_with(
     }
     let by_id: BTreeMap<&str, &crate::graph::Symbol> =
         graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    let close = |seed: &BTreeSet<String>| -> BTreeSet<String> {
-        let mut seen: BTreeSet<String> = seed.clone();
-        let mut stack: Vec<String> = seed.iter().cloned().collect();
-        let edges = if strong { &graph.strong_edges } else { &graph.edges };
+    let edges = if strong { &graph.strong_edges } else { &graph.edges };
+    // Roots indexed by file ONCE, outside the per-service fixed point: a
+    // framework-invoked root joins only when its file is already reached.
+    let mut roots_by_file: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    for r in &graph.roots {
+        if let Some(s) = by_id.get(r.as_str()) {
+            roots_by_file.entry(s.file.as_str()).or_default().push(r);
+        }
+    }
+    let mut out: Vec<(String, BTreeSet<String>)> = Vec::new();
+    for (service, entry) in services {
+        let mut seen: BTreeSet<String> = graph
+            .symbols
+            .iter()
+            .filter(|s| &s.file == entry)
+            .map(|s| s.id.clone())
+            .collect();
+        if let Some(refs) = graph.module_refs.get(entry) {
+            seen.extend(refs.iter().cloned());
+        }
+        // The closure is monotone (T-RUST-19CT): it runs once from the
+        // entrypoint and then only continues from the new roots, on the
+        // same `seen`.
+        let mut stack: Vec<String> = seen.iter().cloned().collect();
         while let Some(cur) = stack.pop() {
             if let Some(ds) = edges.get(&cur) {
                 for d in ds {
@@ -46,42 +66,51 @@ pub fn reach_with(
                 }
             }
         }
-        seen
-    };
-    let mut out: Vec<(String, BTreeSet<String>)> = Vec::new();
-    for (service, entry) in services {
-        let mut seed: BTreeSet<String> = graph
-            .symbols
-            .iter()
-            .filter(|s| &s.file == entry)
-            .map(|s| s.id.clone())
-            .collect();
-        if let Some(refs) = graph.module_refs.get(entry) {
-            seed.extend(refs.iter().cloned());
-        }
-        let mut seen = close(&seed);
-        loop {
-            let files_seen: BTreeSet<&str> = seen
-                .iter()
-                .filter_map(|sid| by_id.get(sid.as_str()))
-                .map(|s| s.file.as_str())
-                .collect();
-            let nuevas: BTreeSet<String> = graph
-                .roots
-                .iter()
-                .filter(|r| {
-                    !seen.contains(*r)
-                        && by_id
-                            .get(r.as_str())
-                            .map(|s| files_seen.contains(s.file.as_str()))
-                            .unwrap_or(false)
-                })
-                .cloned()
-                .collect();
-            if nuevas.is_empty() {
-                break;
+        // Files reached so far, grown with `seen`; `pending` are the files
+        // whose roots have not been checked yet.
+        let mut files_seen: BTreeSet<&str> = BTreeSet::new();
+        let mut pending: Vec<&str> = Vec::new();
+        for sid in &seen {
+            if let Some(s) = by_id.get(sid.as_str()) {
+                if files_seen.insert(s.file.as_str()) {
+                    pending.push(s.file.as_str());
+                }
             }
-            seen = close(&seen.union(&nuevas).cloned().collect());
+        }
+        let mut next = 0;
+        while next < pending.len() {
+            let file = pending[next];
+            next += 1;
+            let mut nuevas: Vec<String> = roots_by_file
+                .get(file)
+                .map(|rs| {
+                    rs.iter()
+                        .copied()
+                        .filter(|r| !seen.contains(*r))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            if nuevas.is_empty() {
+                continue;
+            }
+            for n in &nuevas {
+                seen.insert(n.clone());
+            }
+            while let Some(cur) = nuevas.pop() {
+                if let Some(ds) = edges.get(&cur) {
+                    for d in ds {
+                        if seen.insert(d.clone()) {
+                            if let Some(s) = by_id.get(d.as_str()) {
+                                if files_seen.insert(s.file.as_str()) {
+                                    pending.push(s.file.as_str());
+                                }
+                            }
+                            nuevas.push(d.clone());
+                        }
+                    }
+                }
+            }
         }
         let files: BTreeSet<String> = seen
             .iter()

@@ -42,7 +42,9 @@ here exists; if you need one that is not here, do not invent it: run
 | `--sequence TARGET` | The turn narrative, step by step, pruned by mass (it says so). |
 | `--depth N` | How deep it descends (default `4`). |
 | `--to TARGET` | No pruning: everything leading to the destination and nothing else. |
-| `--all` | The full SET the entry reaches, with its weight per working line (incompatible with `--to`). |
+| `--all` | The full SET the entry reaches, with its weight per working line (incompatible with `--to`). It prints the firm count and how many more symbols arrive only through shared names. |
+| `--weak` | With `--all`: includes the symbols reached only through a shared name. An upper bound, not reach you can stand on. |
+| `--full` | With `--all`: lists every symbol, not only the ones above the visit threshold. |
 | `--runtime` | Marks what was seen running (`✓`) against what was not observed (`·`). |
 | `--decisions` | Tested forks (calls in different branches of the same conditional) apart from the reference-share ranking. |
 | `--no-collapse` | With `--to` and `--decisions`: does not collapse the output. |
@@ -76,9 +78,16 @@ here exists; if you need one that is not here, do not invent it: run
 
 | Flag | What for |
 |---|---|
-| `--diff REF` | What a change did to the repo, against a git ref. |
-| `--exists FILE` | Does this already exist, by name and by shape? The anti-duplication question, the cheapest one. |
+| `--diff REF [--fan-in N]` | What a change did to the repo, against a git ref. `--fan-in N` lists a new edge only when its destination already had N firm callers in the base (default `5`). |
+| `--exists FILE [--lang ID]` | Does this already exist, by name and by shape? The anti-duplication question, the cheapest one. Python, TypeScript, Rust and Go; `--lang` when the extension does not say which. |
 | `--reindex` | Rebuilds the cache. |
 | `--check-dead --root DIR [--symbols LIST\|--json-stdin] [--git]` | Checks death candidates in one pass, classifying each match (`code`, `str`, `doc`, `hom`). `--git` dates each symbol. |
 | `--walkthrough SPEC [--png FILE]` | Declared walkthrough; `--png` dumps it to an image. |
 | `--latency RUTA [--depth N]` | Which awaits block a Next navigation and from where. |
+
+## Agent hooks
+
+| Command | What for |
+|---|---|
+| `mcview hook` | Reads a harness event as JSON on stdin and answers with the orientation for it: a guide at session start, a reminder after a compaction, who uses a file on its first read or edit. Fail-open: it never blocks a tool. |
+| `mcview hook --setup claude\|grok\|opencode` | Prints the hook configuration for that harness, to merge by hand. |

@@ -4,10 +4,12 @@ description: >-
   Measure a repository and orient yourself before touching it, with the
   `mcview` binary (package `mcview-cli`) and its MCP server (`mcview --mcp`):
   where the system goes, what is alive, cold or duplicated, what happens in
-  what order, and whether something already exists. Reach for it when starting
-  in an area you do not have fresh, before writing new code, when asking what
-  is dead or duplicated, or what a change touched. It measures; it does not
-  decide for you and it never authorises deletions.
+  what order, and whether something already exists. Reach for it at session
+  start, again after a context compaction, before opening or taking a ticket,
+  before writing new code, and before delivering. Every ticket that changes
+  code carries its output as evidence that duplicates were searched and the
+  architecture was read. It measures; it does not decide for you and it never
+  authorises deletions.
 ---
 
 # mcview: the binary and the MCP as they are today
@@ -19,11 +21,28 @@ discovered by walking up from where you run; `--config` pins the file and
 exists: commands and flags come from `mcview -h` and tools from `tools/list`.
 Detail lives in `references/`: `references/cli.md` (commands and flags),
 `references/mcp.md` (tools), `references/instalar.md` (install the binary,
-derive the config, register the MCP server, verify it answers),
+derive the config, register the MCP server and the hooks, verify it answers),
 `references/procesos.md` (what happens and in what order),
 `references/diagramas.md` (diagrams for someone who will not read the code)
 and `references/copias-que-derivaron.md` (duplicates and copies that drifted
 apart).
+
+## When to run what
+
+| moment | run | what you keep |
+|---|---|---|
+| session start | `mcview` (census) and `mcview --map` | which part of the repo carries the system, and whether the numbers are credible |
+| after a compaction | `mcview --orient TARGET --no-twins` on each area you were working on | the users and dependencies the compaction erased from your context |
+| before opening or taking a ticket | `mcview --orient TARGET --flow`, `mcview --duplicates TARGET`, `mcview --locks` | the ticket evidence block below |
+| before writing a new function or file | `mcview --exists FILE` (`--lang ID` when the extension does not say) and the full `--orient` (twins) | does it already exist, by name or by shape |
+| before extending an entry point | `mcview --sequence ENTRY --all` | everything the entry reaches, with firm and ambiguous counts |
+| before delivering | `mcview --diff REF` | what the change did to the structure |
+
+If `mcview hook` is wired (`mcview hook --setup claude|grok|opencode`), the
+session start and the post-compaction reminder arrive on their own, and every
+first read or edit of a file brings its orientation. The hook orients files;
+it does not fill the ticket evidence, and it only checks new Python files for
+twins. Run the rest yourself.
 
 ## The three doors
 
@@ -44,7 +63,37 @@ apart).
 
 With no configuration: `mcview --init` proposes one from what the project
 already declares (scripts, Dockerfile, registering decorators); you review it
-before believing a number. `--force` rewrites it.
+before believing a number. `--force` rewrites it. The MCP cannot do this
+step: run the CLI.
+
+## Ticket evidence
+
+A ticket, or a delivery report, that changes code carries this block, with
+each command and its output pasted, not summarised:
+
+```markdown
+### mcview evidence
+- Duplicates: `mcview --exists <draft>` → <hits, or "no hits">;
+  `mcview --duplicates <target>` → <groups touching it, or "none">.
+- Architecture: `mcview --orient <target> --flow` → <firm users: N,
+  ambiguous: M>, entry and guards it crosses first.
+- Contracts: `mcview --locks` → <locks touching the area and their state>.
+- Reach (when extending an entry): `mcview --sequence <entry> --all` →
+  <firm symbols, ambiguous symbols>.
+- What mcview did not resolve, and how it was covered: <grep, reading
+  file:line, a log>.
+```
+
+Rules for the block:
+
+- A structural figure ("N callers", "reaches K symbols") comes from the query
+  run on the exact symbol, never from a grep of importers: importers count
+  modules that use any helper, not the callers of this one.
+- If a command failed, did not resolve the target, or answered mostly
+  ambiguous edges, write that in the block. "I followed it with mcview"
+  without output is not evidence.
+- A duplicate or a `DEAD_CANDIDATE` in the block is a finding to look at,
+  not a plan: the ticket says what you will do about it and why.
 
 ## How to read each number, and what it does NOT claim
 
@@ -68,6 +117,36 @@ before believing a number. `--force` rewrites it.
   several symbols share. Draw it dashed or leave it out.
 - **Where there is a cut (dispatch, seam), the target is picked by name and
   no edge crosses it.** A narrative bridging it invents a call.
+
+## When the answer is weak
+
+mcview detects; it does not interpret. These are the cases where it answered
+and the answer still could not be stood on. Recognise them and switch to
+reading the code.
+
+- **Ambiguous edges outnumber firm ones.** `--sequence ENTRY --all` prints
+  the firm count and how many more arrive only through shared names;
+  `--orient` says how many files are linked only by an ambiguous name. In
+  Rust, method calls on structs and traits (`self.x()`, `impl` blocks spread
+  over many files) mostly land there. When ambiguous is several times firm,
+  the set is not the reach: follow the chain with grep and reading. `--weak`
+  includes them only as an upper bound.
+- **No path found is not "no path".** If `--sequence A --to B` finds nothing,
+  run `mcview --orient B` on the destination: its users with firm evidence
+  are the callers, and you walk backwards from there.
+- **A broken lock across packages the build forbids.** A lock reported broken
+  through a dependency the package manager does not allow (a crate that
+  cannot depend on another) is a false break from name resolution. Check
+  `Cargo.toml` (or the equivalent) before reporting it.
+- **`--primitives` over-counts.** A primitive marker that is too broad matches
+  unrelated calls, and system calls with the same name show up as copies.
+  Open each hit before quoting the total.
+- **`--map` with one file on top** (a `main.rs` with a fifth of the mass)
+  usually means the roots funnel through it: check the roots before reading
+  the mass of anything else.
+- **The target does not resolve.** Say so, use the module list it prints to
+  pick a resolvable target, or fall back to grep. Do not report what it would
+  have said.
 
 ## Before writing code
 

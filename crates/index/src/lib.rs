@@ -56,6 +56,8 @@ use mcview_facts::{is_git_tree, Config, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
+use rayon::prelude::*;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -369,36 +371,99 @@ impl Index {
     }
 
     /// Deserialize the facts of a fast-path open from the loaded pack.
-    /// A value that is absent or no longer parses is re-extracted from its
-    /// file (the tree stamp says its content did not change), so a damaged
-    /// cache entry costs one file, never a wrong answer.
+    /// Parallel like the full collect path (main decoded at open): the
+    /// fast path must not be slower just because it decodes later.
     fn materialize_facts(&self) -> BTreeMap<String, FileFacts> {
         let Some(pending) = &self.pending else {
             return BTreeMap::new();
         };
         // This run observed these keys: keep them through any sweep.
         self.disk.note_live(pending.keys.values().cloned());
-        let mut out = BTreeMap::new();
-        for (rel, key) in &pending.keys {
-            let parsed = pending.pack.get(key).and_then(|value| {
-                let text = mcview_extract::cache::facts_text(value.as_bytes())?;
-                serde_json::from_str::<FileFacts>(&text).ok()
-            });
-            let facts = match parsed {
-                Some(f) => Some(f),
-                None => collect::extract_one(
-                    rel,
-                    &self.cfg.root.join(rel),
-                    &self.disk,
-                    !cache_disabled(),
-                )
-                .map(|(f, _)| f),
-            };
-            if let Some(f) = facts {
-                out.insert(rel.clone(), f);
+        pending
+            .keys
+            .par_iter()
+            .filter_map(|(rel, key)| {
+                self.decode_pending(pending, rel, key)
+                    .map(|f| (rel.clone(), f))
+            })
+            .collect()
+    }
+
+    /// One pending file: parse its facts from the loaded pack; a value
+    /// that is absent or no longer parses is re-extracted from its file
+    /// (the tree stamp says its content did not change), so a damaged
+    /// cache entry costs one file, never a wrong answer.
+    fn decode_pending(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<FileFacts> {
+        let parsed = pending.pack.get(key).and_then(|value| {
+            let text = mcview_extract::cache::facts_text(value.as_bytes())?;
+            serde_json::from_str::<FileFacts>(&text).ok()
+        });
+        parsed.or_else(|| {
+            collect::extract_one(
+                rel,
+                &self.cfg.root.join(rel),
+                &self.disk,
+                !cache_disabled(),
+            )
+            .map(|(f, _)| f)
+        })
+    }
+
+    /// Facts needed to build the homonym and cross-type entries of
+    /// `files`. Once facts are materialized it is all of them (the
+    /// previous behavior). On a fast-path open it decodes only the files
+    /// that can hold an entry named like one of `files`' own function
+    /// symbols: the views graph indexes every symbol by name, and a
+    /// group or copy touching `files` only contains entries with one of
+    /// those names, so it is reconstructed complete.
+    fn homonym_facts(&self, files: &BTreeSet<String>) -> Cow<'_, BTreeMap<String, FileFacts>> {
+        if let Some(facts) = self.facts.get() {
+            return Cow::Borrowed(facts);
+        }
+        let Some(pending) = &self.pending else {
+            return Cow::Borrowed(self.facts());
+        };
+        // The name index must describe these facts: a stale views graph
+        // cannot bound the decode, so fall back to everything.
+        let Some(d) = self
+            .derived
+            .as_ref()
+            .filter(|d| d.hash == self.facts_hash())
+        else {
+            return Cow::Borrowed(self.facts());
+        };
+        let names: BTreeSet<&str> = d
+            .views
+            .symbols
+            .iter()
+            .filter(|s| files.contains(&s.file) && s.kind == "function")
+            .map(|s| s.name.as_str())
+            .collect();
+        let mut wanted = files.clone();
+        for s in &d.views.symbols {
+            if names.contains(s.name.as_str()) {
+                wanted.insert(s.file.clone());
             }
         }
-        out
+        // Same live-marking as `materialize_facts`: a partial decode must
+        // not let the sweep drop the files it did not read.
+        self.disk.note_live(pending.keys.values().cloned());
+        Cow::Owned(
+            pending
+                .keys
+                .iter()
+                .filter(|(rel, _)| wanted.contains(*rel))
+                .filter_map(|(rel, key)| {
+                    self.decode_pending(pending, rel, key)
+                        .map(|f| (rel.clone(), f))
+                })
+                .collect(),
+        )
     }
 
     pub fn file_count(&self) -> usize {
@@ -740,7 +805,8 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::HomonymGroup> {
-        let entries = derived::homonym_entries(self.facts(), &self.cfg);
+        let facts = self.homonym_facts(files);
+        let entries = derived::homonym_entries(&facts, &self.cfg);
         let groups = mcview_views::homonyms::analyze(&entries);
         mcview_views::homonyms::homonyms_of_target(&groups, files)
     }
@@ -754,7 +820,8 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
-        let entries = derived::homonym_entries(self.facts(), &self.cfg);
+        let facts = self.homonym_facts(files);
+        let entries = derived::homonym_entries(&facts, &self.cfg);
         mcview_views::homonyms::cross_type_copies(&entries)
             .into_iter()
             .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
@@ -1658,7 +1725,15 @@ mod tests {
         };
         let warm = {
             let mut idx = Index::open(&toml).expect("tibio");
-            fingerprint(&mut idx)
+            let out = fingerprint(&mut idx);
+            // T-RUST-19CS retorno: un `--orient` tibio no materializa los
+            // hechos de todos los archivos; homónimos y copias entre tipos
+            // decodifican solo los nombres que tocan el objetivo.
+            assert!(
+                idx.facts.get().is_none(),
+                "orient tibio no materializa todos los hechos"
+            );
+            out
         };
         assert_eq!(cold, warm, "tibio == frío");
         // `MCVIEW_EXTRACT_NO_CACHE` es del proceso entero: se toma y se

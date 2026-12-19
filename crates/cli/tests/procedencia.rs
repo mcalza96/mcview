@@ -10,15 +10,14 @@
 //! el resultado — nunca como excepción (patrón T-RUST-18N `homonyms.rs`:
 //! todo se lee como `serde_json::Value`).
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn repo_fresco(prefijo: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

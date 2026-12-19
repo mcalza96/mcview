@@ -11,11 +11,14 @@
 //! Candados: (a) el `fmt`/`deref` de un tipo vivo pasa a ALIVE; (b) el de un
 //! tipo muerto sigue DEAD_CANDIDATE.
 
+mod common;
+use common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-use mcview_facts::{Config, FileFacts, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts};
 use mcview_graph::build;
+
+
 
 fn config() -> Config {
     Config {
@@ -61,40 +64,6 @@ fn config() -> Config {
             .collect(),
         ..Default::default()
     }
-}
-
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
-    }
-}
-
-fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
-        line,
-        name: name.to_owned(),
-        fuerza: 1.0,
-        lexico: true,
-        path: path.to_owned(),
-    }
-}
-
-fn nivel(g: &mcview_graph::Graph, id: &str) -> Vec<&'static str> {
-    g.levels()
-        .iter()
-        .filter(|(_, ids)| ids.contains(id))
-        .map(|(k, _)| match k.as_str() {
-            "ALIVE_PRODUCT_WEAK" => "ALIVE_PRODUCT_WEAK",
-            "ALIVE_PRODUCT" => "ALIVE_PRODUCT",
-            "ALIVE_NOT_PRODUCT" => "ALIVE_NOT_PRODUCT",
-            "ALIVE_BY_NESTING" => "ALIVE_BY_NESTING",
-            _ => "DEAD_CANDIDATE",
-        })
-        .collect()
 }
 
 #[test]

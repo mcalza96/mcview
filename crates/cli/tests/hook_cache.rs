@@ -1,21 +1,13 @@
 //! `mcview hook` keeps the orientations it computed, so the next session
 //! (or a worktree reading the same index) gets them without opening it.
 
+mod common;
+use common::*;
+
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn project(name: &str) -> Dir {
     let d = std::env::temp_dir().join(format!("mcview-hookc-{name}-{}", std::process::id()));

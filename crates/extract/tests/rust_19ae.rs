@@ -10,14 +10,10 @@
 //! cuerpo, ni símbolo/sitio de macro, ni tipos asociados registrados).
 //! Nombres sintéticos (`_ae`); nada de este archivo compila un crate real.
 
-use mcview_extract::{extract_rust, extract_rust_for_path};
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::{extract_rust, extract_rust_for_path};
 
 const FORMA_MACRO_RUTA_AE: &str = r#"macro_rules! envuelve_ae {
     ($x:expr) => { $crate::ayuda_ae::SendaAe::emite_ae($x) };

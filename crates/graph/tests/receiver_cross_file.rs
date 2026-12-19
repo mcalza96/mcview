@@ -6,11 +6,14 @@
 //! (`terminar`, llamado solo desde `calentar`) en cascada. El candado es
 //! que la función libre sigue viva (su llamante pelado no se mueve).
 
+mod common;
+use common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-use mcview_facts::{Config, FileFacts, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts, RefSite};
 use mcview_graph::build;
+
+
 
 fn config() -> Config {
     Config {
@@ -56,26 +59,6 @@ fn config() -> Config {
     }
 }
 
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
-    }
-}
-
-fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
-        line,
-        name: name.to_owned(),
-        fuerza: 1.0,
-        lexico: true,
-        path: path.to_owned(),
-    }
-}
-
 fn site_receptor(line: u32, name: &str) -> RefSite {
     // Llamada por receptor sobre un receptor concreto (`s.calentar()`): el
     // extractor la marca no léxica y sin ruta (T-RUST-04Q4).
@@ -86,20 +69,6 @@ fn site_receptor(line: u32, name: &str) -> RefSite {
         lexico: false,
         path: String::new(),
     }
-}
-
-fn nivel(g: &mcview_graph::Graph, id: &str) -> Vec<&'static str> {
-    g.levels()
-        .iter()
-        .filter(|(_, ids)| ids.contains(id))
-        .map(|(k, _)| match k.as_str() {
-            "ALIVE_PRODUCT_WEAK" => "ALIVE_PRODUCT_WEAK",
-            "ALIVE_PRODUCT" => "ALIVE_PRODUCT",
-            "ALIVE_NOT_PRODUCT" => "ALIVE_NOT_PRODUCT",
-            "ALIVE_BY_NESTING" => "ALIVE_BY_NESTING",
-            _ => "DEAD_CANDIDATE",
-        })
-        .collect()
 }
 
 #[test]

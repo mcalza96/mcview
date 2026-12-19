@@ -11,6 +11,9 @@
 //! intérprete que corre el oráculo, caso fijo de `condense`).
 //! Sin formas legacy: el golden compartido ya habla el contrato.
 
+mod common;
+use common::*;
+
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,10 +23,6 @@ use mcview_facts::Config;
 use mcview_graph::astx::{blocks as ast_blocks, AstMeta};
 use mcview_graph::blocks::{condense, Edge as CEdge, Node as CNode};
 use mcview_graph::{build, pagerank, BUILTIN_METHODS};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// Cada literal numérico `"key": <número>` del texto, en orden de documento,
 /// parseado con el parser std (el caveat de 1-ulp de `heatmap_parity.rs`:

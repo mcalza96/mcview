@@ -21,6 +21,9 @@
 //!   `Regable::regar`; the same call in an inherent `impl` (no trait to
 //!   indicate) keeps `""`.
 
+mod common;
+use common::*;
+
 use mcview_extract::extract_rust;
 
 const HUERTO: &str = r#"pub const LIMITE_SURCOS: u32 = 8;
@@ -90,13 +93,6 @@ pub fn ronda_libre(r: &mut dyn Regable) -> u32 {
     r.regar()
 }
 "#;
-
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
 
 fn sites_on_line<'a>(
     facts: &'a mcview_facts::FileFacts,

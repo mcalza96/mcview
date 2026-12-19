@@ -12,14 +12,10 @@
 //! Nombres inventados salvo el bloque `MIDULIVE_18G`, que reproduce los 3
 //! casos de `src/config.rs@9922901` (solo lectura, sin compilarlo).
 
-use mcview_extract::extract_rust;
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::extract_rust;
 
 const SERDE_HUERFANA: &str = r#"use serde::{Deserialize, Serialize};
 

@@ -6,11 +6,11 @@
 //! skeleton/blocks no van en ese golden; los cubre `tests/parity.rs`
 //! contra su oráculo.
 
+mod common;
+use common::*;
 use mcview_golden::{bless, Golden};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-
 use mcview_facts::{Config, FileFacts};
 use mcview_graph::{build, pagerank};
 
@@ -53,10 +53,6 @@ struct GoldenGraph {
     roots_by_reason: BTreeMap<String, Vec<String>>,
     levels: BTreeMap<String, Vec<String>>,
     pagerank: Vec<GoldenPagerank>,
-}
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn nonempty(m: &BTreeMap<String, BTreeSet<String>>) -> BTreeMap<String, BTreeSet<String>> {

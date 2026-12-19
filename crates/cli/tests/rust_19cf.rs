@@ -4,20 +4,12 @@
 //! a use of the project's `fn collect`. A glob over a project module keeps
 //! resolving plain calls as before.
 
+mod common;
+use common::*;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn project(name: &str, files: &[(&str, &str)]) -> Dir {
     let d = std::env::temp_dir().join(format!("mcview-19cf-{name}-{}", std::process::id()));

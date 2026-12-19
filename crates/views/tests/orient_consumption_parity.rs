@@ -20,6 +20,8 @@
 //! 2dp) differ from the golden by whole rounding steps when wrong —
 //! orders of magnitude above this tolerance.
 
+mod common;
+use common::*;
 use mcview_golden::{bless, Golden};
 use mcview_views::{
     no_consumer, orient, pagerank, resolve, resolve_with_seams, Duplicates, Graph, NoConsumerFinding,
@@ -35,10 +37,6 @@ use std::path::PathBuf;
 /// ~4 orders above that and ~9 orders below cohesion's 0.001 rounding
 /// step, so a wrong view still fails loudly.
 const FLOAT_TOL: f64 = 1e-12;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// Every `"key": <number>` literal of `text`, in document order, parsed
 /// with the std parser (the 1-ulp caveat of `heatmap_parity.rs`).

@@ -12,13 +12,12 @@
 //! Solo binario + sistema de archivos (`CARGO_BIN_EXE_mcview`): en main
 //! falla por `o1 != o2` (fantasma en caliente).
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn fixture() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

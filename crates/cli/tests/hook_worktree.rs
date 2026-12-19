@@ -1,14 +1,13 @@
 //! T-RUST-19BQ: `mcview hook` inside a git worktree that has no index of
 //! its own reads the main checkout's index.
 
+mod common;
+use common::*;
+
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")

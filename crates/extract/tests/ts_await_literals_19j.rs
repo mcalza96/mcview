@@ -5,6 +5,9 @@
 //! Solo usa la API del extractor (`extract_typescript`, `facts_json`);
 //! en main falla por aserción (los pasos no traen `literals`).
 
+mod common;
+use common::*;
+
 use mcview_extract::{extract_typescript, facts_json};
 use serde_json::Value;
 
@@ -12,14 +15,6 @@ fn json(src: &str) -> Value {
     let f = extract_typescript(src);
     assert!(f.is_some(), "no hubo hechos para el fixture");
     facts_json(&f.unwrap())
-}
-
-fn pasos(v: &Value, funcion: &str) -> Vec<Value> {
-    let waits = v.get("waits").and_then(|w| w.as_array());
-    assert!(waits.is_some(), "sin waits en {v}");
-    let fila = waits.unwrap().iter().find(|w| w["name"] == funcion);
-    assert!(fila.is_some(), "sin función {funcion} en {v}");
-    fila.unwrap()["steps"].as_array().unwrap().clone()
 }
 
 #[test]

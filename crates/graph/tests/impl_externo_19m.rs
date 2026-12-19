@@ -17,11 +17,14 @@
 //! (c) el método de un trait propio usado (`dyn`) vive;
 //! (d) una función privada sin uso real sigue DEAD (no-regresión).
 
+mod common;
+use common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-use mcview_facts::{Config, FileFacts, ImplMethod, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts, ImplMethod};
 use mcview_graph::build;
+
+
 
 fn config(producto: Vec<String>) -> Config {
     Config {
@@ -67,26 +70,6 @@ fn config(producto: Vec<String>) -> Config {
     }
 }
 
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
-    }
-}
-
-fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
-        line,
-        name: name.to_owned(),
-        fuerza: 1.0,
-        lexico: true,
-        path: path.to_owned(),
-    }
-}
-
 fn metodo(linea: u32, nombre: &str, rasgo: &str) -> ImplMethod {
     ImplMethod {
         line: linea,
@@ -94,20 +77,6 @@ fn metodo(linea: u32, nombre: &str, rasgo: &str) -> ImplMethod {
         trait_name: rasgo.to_owned(),
         trait_path: rasgo.to_owned(),
     }
-}
-
-fn nivel(g: &mcview_graph::Graph, id: &str) -> Vec<&'static str> {
-    g.levels()
-        .iter()
-        .filter(|(_, ids)| ids.contains(id))
-        .map(|(k, _)| match k.as_str() {
-            "ALIVE_PRODUCT_WEAK" => "ALIVE_PRODUCT_WEAK",
-            "ALIVE_PRODUCT" => "ALIVE_PRODUCT",
-            "ALIVE_NOT_PRODUCT" => "ALIVE_NOT_PRODUCT",
-            "ALIVE_BY_NESTING" => "ALIVE_BY_NESTING",
-            _ => "DEAD_CANDIDATE",
-        })
-        .collect()
 }
 
 #[test]

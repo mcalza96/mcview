@@ -4,14 +4,13 @@
 //! la invalida (la respuesta nueva vuelve a coincidir con la de sin caché).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
+mod common;
+use common::*;
 
-fn run(dir: &Path, args: &[&str], no_cache: bool) -> String {
+fn run_memo(dir: &Path, args: &[&str], no_cache: bool) -> String {
     let mut cmd = Command::new(bin());
     cmd.args(args).current_dir(dir);
     if no_cache {
@@ -52,11 +51,11 @@ fn communities_memo_answers_as_without_cache_and_invalidates() {
         &["--k", "--json"],
         &["--modules", "--json"],
     ];
-    let antes: Vec<String> = comandos.iter().map(|a| run(&dir, a, true)).collect();
+    let antes: Vec<String> = comandos.iter().map(|a| run_memo(&dir, a, true)).collect();
     for args in comandos {
-        let fresca = run(&dir, args, true);
-        let primera = run(&dir, args, false);
-        let guardada = run(&dir, args, false);
+        let fresca = run_memo(&dir, args, true);
+        let primera = run_memo(&dir, args, false);
+        let guardada = run_memo(&dir, args, false);
         assert_eq!(primera, fresca, "{args:?}: la caché no cambia la respuesta");
         assert_eq!(guardada, fresca, "{args:?}: leer lo guardado responde igual");
     }
@@ -65,8 +64,8 @@ fn communities_memo_answers_as_without_cache_and_invalidates() {
     fs::write(dir.join("app/gamma.py"), modulo("gamma", 8, "alfa")).unwrap();
     let mut cambiaron = 0;
     for (i, args) in comandos.iter().enumerate() {
-        let fresca = run(&dir, args, true);
-        let cacheada = run(&dir, args, false);
+        let fresca = run_memo(&dir, args, true);
+        let cacheada = run_memo(&dir, args, false);
         assert_eq!(cacheada, fresca, "{args:?}: tras un cambio no se lee el resultado viejo");
         cambiaron += usize::from(fresca != antes[i]);
     }

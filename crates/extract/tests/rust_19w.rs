@@ -11,14 +11,10 @@
 //!
 //! Nombres inventados (tema taller); cada candado cae por aserción.
 
-use mcview_extract::extract_rust_for_path;
+mod common;
+use common::*;
 
-fn sites_named<'a>(
-    facts: &'a mcview_facts::FileFacts,
-    name: &str,
-) -> Vec<&'a mcview_facts::RefSite> {
-    facts.ref_sites.iter().filter(|r| r.name == name).collect()
-}
+use mcview_extract::extract_rust_for_path;
 
 const REL: &str = "crates/taller/src/pieza.rs";
 

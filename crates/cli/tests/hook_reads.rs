@@ -2,31 +2,19 @@
 //! before its first edit, and shares the once-per-file registry with the
 //! edit hooks. `MCVIEW_HOOK_READS=0` turns the read hook off.
 
+mod common;
+use common::*;
+
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-fn run(dir: &Path, args: &[&str]) {
-    let st = Command::new(bin())
-        .args(args)
-        .current_dir(dir)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(st.success(), "mcview {args:?}");
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Como `common::run`, pero exige éxito: aquí no se mira la salida, solo que
+/// el comando termine bien.
+fn run_ok(dir: &Path, args: &[&str]) {
+    let (code, _out, err) = run(dir, args);
+    assert_eq!(code, 0, "mcview {args:?}: {err}");
 }
 
 fn project(name: &str) -> Dir {
@@ -43,8 +31,8 @@ fn project(name: &str) -> Dir {
         "from app.util import normalize_rows\n\ndef run(rows):\n    return normalize_rows(rows, 'id')\n",
     )
     .unwrap();
-    run(&d, &["--init"]);
-    run(&d, &["--reindex"]);
+    run_ok(&d, &["--init"]);
+    run_ok(&d, &["--reindex"]);
     Dir(d)
 }
 
@@ -148,7 +136,7 @@ fn d_a_file_created_this_session_is_not_oriented_when_read_back() {
     // The hook runs before the tool writes: the file does not exist yet.
     hook(&d.0, &write);
     std::fs::write(&f, "def nuevo():\n    return 1\n").unwrap();
-    run(&d.0, &["--reindex"]);
+    run_ok(&d.0, &["--reindex"]);
     let out = hook(&d.0, &read_event("n1", &f));
     assert!(out.is_empty(), "{out}");
     let other = hook(&d.0, &read_event("n1", &d.0.join("app/main.py")));

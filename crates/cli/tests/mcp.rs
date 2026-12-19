@@ -5,14 +5,13 @@
 //! cache behaviour of a long-lived server: editing `mcview.toml` must be
 //! picked up by the next call (mtime invalidation, as in `mcp_server.py`).
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 struct Server {
     child: Child,
@@ -316,7 +315,10 @@ fn process_with_to_routes_inside_the_project() {
 
 #[test]
 fn missing_config_payload_carries_next_step() {
-    let dir = std::env::temp_dir().join(format!("mcview-mcp-nocfg-{}", std::process::id()));
+    // `temp_base` esquiva el TMPDIR dentro del worktree que pone el arnés
+    // de relay: el walk-up del server encontraría el mcview.toml del repo
+    // y este caso dejaría de ser «sin config».
+    let dir = temp_base().join(format!("mcview-mcp-nocfg-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let mut srv = Server::start(&dir);

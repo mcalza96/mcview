@@ -12,6 +12,9 @@
 //! std parser. Values that originated as Python float32 are compared
 //! after a cast through `f32`, which recovers the exact widened value.
 
+mod common;
+use common::*;
+
 use mcview_views::communities::{
     adjacency, cluster, contrast, describe, islands, matrix, mcl_on, merges, modularity, nodes_of,
     submodules, sweep_k, Contrast, Describe, IslandRow, MergeRow, SubmoduleRow, SweepK,
@@ -27,27 +30,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn exact_floats(text: &str, key: &str) -> Vec<f64> {
-    let pat = format!("\"{key}\": ");
-    text.split(&pat)
-        .skip(1)
-        .map(|part| {
-            let lit: String = part
-                .chars()
-                .take_while(|c| {
-                    c.is_ascii_digit() || *c == '.' || *c == '-' || *c == 'e' || *c == '+'
-                })
-                .collect();
-            lit.parse::<f64>()
-                .unwrap_or_else(|e| panic!("float literal for {key}: {lit:?}: {e}"))
-        })
-        .collect()
-}
 
 fn graph() -> Graph {
     let path = repo_root().join("crates/facts/tests/golden/graph.json");

@@ -8,13 +8,12 @@
 //! En main estos tests fallan "no existe el flag" (el modo `--latency` y
 //! la herramienta `mcview_latency` no existen), nunca por compilación.
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn toml() -> String {
     "[project]\nname = \"tienda\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\

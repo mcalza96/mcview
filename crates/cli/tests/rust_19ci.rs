@@ -5,20 +5,10 @@
 //! never matched; and a homonym type in the caller's crate made the
 //! imported `Store` ambiguous.
 
-use serde_json::Value;
-use std::path::{Path, PathBuf};
+mod common;
+use common::*;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn workspace(name: &str) -> Dir {
     let d = std::env::temp_dir().join(format!("mcview-19ci-{name}-{}", std::process::id()));
@@ -64,28 +54,6 @@ fn workspace(name: &str) -> Dir {
         .unwrap();
     assert!(st.success(), "--init");
     Dir(d)
-}
-
-fn json(dir: &Path, args: &[&str]) -> Value {
-    let out = Command::new(bin())
-        .args(args)
-        .arg("--json")
-        .env("MCVIEW_EXTRACT_NO_CACHE", "1")
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&out.stdout)))
-}
-
-/// Files listed as firm users of `target`.
-fn firm_users(dir: &Path, target: &str) -> Vec<String> {
-    json(dir, &["--orient", target, "--no-twins"])["incoming"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|u| u["file"].as_str().unwrap().to_owned())
-        .collect()
 }
 
 #[test]

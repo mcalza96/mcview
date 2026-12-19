@@ -3,14 +3,13 @@
 //! by running the extractor. Acceptance (b) is the last test here plus
 //! the `rust_workspace` example over the repo's own `crates/`.
 
+mod common;
+use common::*;
+
 use mcview_extract::{extract_file, extract_rust, FileFacts, LocaleScope};
 use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn fixture(rel: &str) -> String {
     let path = repo_root()

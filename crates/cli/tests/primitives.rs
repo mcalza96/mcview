@@ -6,14 +6,13 @@
 //! `--primitives` y la herramienta `mcview_primitives` no existen), nunca
 //! por error de compilación ni de import.
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn fixture(name: &str, with_primitives: bool) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mcview-prim-{name}-{}", std::process::id()));

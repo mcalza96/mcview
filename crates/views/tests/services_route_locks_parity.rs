@@ -4,6 +4,8 @@
 //! `MCVIEW_BLESS=1 cargo test -p mcview-views --test services_route_locks_parity`; todo cambio se
 //! revisa en el diff del PR.
 
+mod common;
+use common::*;
 use mcview_golden::Golden;
 use mcview_views::{
     Graph, ProjectConfig, RouteOutcome, RouteSeam, locks_verify, pagerank, propose, read_rows,
@@ -12,10 +14,6 @@ use mcview_views::{
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn graph() -> Graph {
     let path = repo_root().join("crates/facts/tests/golden/graph.json");

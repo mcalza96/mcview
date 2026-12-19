@@ -6,6 +6,9 @@
 //! al fix, así que en main cae por aserción sobre aristas, no por
 //! compilación.
 
+mod common;
+use common::*;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_facts::Config;
@@ -51,17 +54,6 @@ fn config() -> Config {
             .collect(),
         ..Default::default()
     }
-}
-
-fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::FileFacts> {
-    ficheros
-        .into_iter()
-        .map(|(rel, src)| {
-            let f = mcview_extract::extract_typescript(src)
-                .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
-            (rel.to_owned(), f)
-        })
-        .collect()
 }
 
 fn aristas_de(g: &mcview_graph::Graph, id: &str) -> BTreeSet<String> {

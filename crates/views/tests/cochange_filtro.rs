@@ -12,10 +12,13 @@ use mcview_views::duplicates::{
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+use common::temp_base;
+
 static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn repo_fresco() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = temp_base().join(format!(
         "mcview-17c-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -153,7 +156,7 @@ fn tres_copias_pasan_sin_historia_comun() {
 
 #[test]
 fn sin_git_conserva_todo_y_lo_dice() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = temp_base().join(format!(
         "mcview-17c-nogit-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)

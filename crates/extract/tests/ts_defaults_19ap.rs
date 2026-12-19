@@ -3,12 +3,10 @@
 //! Solo API previa al fix (`extract_typescript`), así que en main caen por
 //! aserción sobre `locales`/`ref_sites`, no por compilación.
 
-use mcview_extract::extract_typescript;
+mod common;
+use common::*;
 use std::collections::BTreeSet;
 
-fn hechos(src: &str) -> mcview_facts::FileFacts {
-    extract_typescript(src).unwrap_or_else(|| panic!("no hubo hechos para el fixture"))
-}
 
 fn locales_de(src: &str, nombre: &str) -> BTreeSet<String> {
     hechos(src)

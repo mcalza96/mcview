@@ -9,7 +9,9 @@
 //! (d) cambiar `mcview.toml`: no se usa la huella vieja.
 //!
 //! Además: una corrida completa deja `.mcview/tree.meta` (en main no
-//! existe) y la corrida tibia responde lo mismo que el oráculo.
+//! existe) y la corrida tibia responde lo mismo que el oráculo. En Windows
+//! no hay metadato que delate una edición con el mtime repuesto, así que no
+//! se deja huella y cada corrida es el camino completo (T-RUST-19CZ).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -131,9 +133,15 @@ fn calienta(dir: &Path) {
 fn corrida_completa_deja_la_huella_y_la_tibia_responde_igual() {
     let dir = fixture("meta");
     calienta(&dir);
+    #[cfg(unix)]
     assert!(
         dir.join(".mcview/tree.meta").is_file(),
         "una corrida completa deja .mcview/tree.meta (en main no existe)"
+    );
+    #[cfg(windows)]
+    assert!(
+        !dir.join(".mcview/tree.meta").exists(),
+        "Windows: sin metadato fiable no se deja huella (T-RUST-19CZ)"
     );
     assert_eq!(
         respuestas(&dir, false),
@@ -171,6 +179,36 @@ fn candado_a_edicion_mismo_tamano_y_mtime_forzado() {
     assert_ne!(
         antes, sin_cache,
         "el candado sería vacío: la edición no cambia ninguna respuesta"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// (T-RUST-19CZ) Windows: sin ctime ni inodo fiables, la huella no se
+/// escribe ni se sirve; tras la misma edición del candado (a) la respuesta
+/// tibia es siempre la del oráculo.
+#[cfg(windows)]
+#[test]
+fn candado_windows_sin_huella_rapida() {
+    let dir = fixture("win");
+    calienta(&dir);
+    assert!(
+        !dir.join(".mcview/tree.meta").exists(),
+        "Windows no deja huella rápida (T-RUST-19CZ)"
+    );
+    let path = dir.join("src/b.rs");
+    let mtime = fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .expect("mtime");
+    let src = fs::read_to_string(&path).expect("lee b.rs");
+    fs::write(&path, src.replace("beta", "zeta")).expect("edita");
+    let f = fs::File::options().write(true).open(&path).expect("abre");
+    f.set_times(fs::FileTimes::new().set_modified(mtime))
+        .expect("repone mtime");
+    drop(f);
+    assert_eq!(
+        respuestas(&dir, false),
+        respuestas(&dir, true),
+        "sin camino rápido en Windows: tibio == MCVIEW_EXTRACT_NO_CACHE=1"
     );
     let _ = fs::remove_dir_all(&dir);
 }

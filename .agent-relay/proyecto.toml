@@ -8,7 +8,7 @@
 gate = "cargo run --quiet -p xtask -- ."
 junit = ".gate/junit.xml"
 skill_min = "0.10.0"
-# Registro determinista: el motor integra la entrega verde y abre la PR sin esperar a un PM.
+# Registro determinista: el motor integra la entrega verde y abre la PR sola (agent-relay ya no usa PM).
 motor = true
 # mcview no tiene interfaz web: sin esto cada merge exige `registrar-preview --sin-preview` (T-RUST-19CW).
 ui = false
@@ -33,19 +33,16 @@ commands = ["cargo build", "cargo test"]
 # Los selfchecks son el gate y el arnés de paridad de la migración: tocarlos exige firma.
 zonas = [".agent-relay/**", "selfcheck/**", "pyproject.toml", ".github/workflows/**"]
 
-# Harness y modelo de cada rol (dev, pm) NO van aquí: dependen de la cuota y
+# Harness y modelo de cada rol (dev) NO van aquí: dependen de la cuota y
 # las cuentas de cada máquina. Se declaran en `.agent-relay/local.toml`
 # (no versionado), por ejemplo:
 #   [roles.dev]
 #   harness = "opencode"
 #   modelo = "opencode-go/subq-savant-1.4-free"
-#   [roles.pm]
-#   harness = "opencode"
 
 [mapa]
-comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]
 consulta = "mcview --orient {q} --no-twins"
-alta = "mcview --orient {file}"
+alta = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file}"]
 duplicados = "mcview --diff {base}"
 preparar = [{ listo = "mcview.toml", comando = "mcview --init" }, { listo = ".codegraph", comando = "codegraph init -i" }]
 compactacion = ["codegraph context {files} -p {proyecto} --no-code -n 30", "mcview --orient {principal} --no-twins"]

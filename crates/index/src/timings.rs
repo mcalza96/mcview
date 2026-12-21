@@ -36,6 +36,7 @@ mod tests {
 
     #[test]
     fn habilitado_solo_con_variable() {
+        let _env = crate::test_env::lock();
         std::env::remove_var(ENV);
         assert!(!enabled());
         std::env::set_var(ENV, "1");
@@ -45,6 +46,7 @@ mod tests {
 
     #[test]
     fn stage_imprime_formato() {
+        let _env = crate::test_env::lock();
         std::env::set_var(ENV, "1");
         Stage::new("unit_stage").end();
         std::env::remove_var(ENV);

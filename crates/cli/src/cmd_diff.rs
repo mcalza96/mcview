@@ -19,10 +19,19 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
         }
     };
     if args.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&to_json(&d, &v)).unwrap()
-        );
+        let mut out = to_json(&d, &v);
+        match changed_symbols(Path::new(&repo), cfg_path, reference) {
+            Ok(cs) => {
+                if let serde_json::Value::Object(m) = &mut out {
+                    m.insert("changed_symbols".to_owned(), serde_json::Value::Array(cs));
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return;
     }
     println!("\n  DIFF vs {reference} — {}\n", v.label.to_uppercase());
@@ -122,4 +131,184 @@ pub(crate) fn to_json(
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
     serde_json::Value::Object(out)
+}
+
+/// `--diff REF --json`'s `changed_symbols` (T-RUST-19DC): one entry per
+/// function or method that existed at `reference` and whose text changed
+/// in the working tree, with the firm callers that sit outside the change.
+/// `change` is `signature` when the header changed (the compiler checks
+/// the callers) and `body` otherwise (same signature, new behaviour: the
+/// risk no compiler catches). Functions new in the tree are not listed:
+/// nothing called them before.
+pub(crate) fn changed_symbols(
+    repo: &Path,
+    cfg_path: &str,
+    reference: &str,
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut idx = Index::open(Path::new(cfg_path))?;
+    let root = idx.config().root.clone();
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let prefix = canon(&root)
+        .strip_prefix(canon(repo))
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+    let git = |args: &[&str]| -> Result<Vec<u8>, String> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+        if !out.status.success() {
+            return Err(format!(
+                "git {}: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(out.stdout)
+    };
+    let scope = if prefix.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        prefix.to_string_lossy().into_owned()
+    };
+    // Repo-relative path → project-relative path (the graph's `file`).
+    let rel = |p: &str| -> Option<String> {
+        Path::new(p)
+            .strip_prefix(&prefix)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+    };
+    let names = |raw: Vec<u8>| -> Vec<String> {
+        raw.split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect()
+    };
+    let modified = names(git(&["diff", "-z", "--name-only", "--diff-filter=M", reference, "--", &scope])?);
+    // Every file the change touches, new and untracked ones included: a
+    // caller there is part of the change, not outside it.
+    let mut touched: std::collections::BTreeSet<String> = names(git(&[
+        "diff", "-z", "--name-only", "--diff-filter=AMR", reference, "--", &scope,
+    ])?)
+    .iter()
+    .filter_map(|p| rel(p))
+    .collect();
+    touched.extend(
+        names(git(&["ls-files", "-z", "--others", "--exclude-standard", "--", &scope])?)
+            .iter()
+            .filter_map(|p| rel(p)),
+    );
+
+    let graph = idx.views_graph().clone();
+    let outside = mcview_views::orient::firm_callers_from_outside(&graph, &touched);
+    let mut out = Vec::new();
+    for repo_path in &modified {
+        let Some(file) = rel(repo_path) else { continue };
+        let Ok(before_raw) = git(&["show", &format!("{reference}:{repo_path}")]) else {
+            continue;
+        };
+        let before = String::from_utf8_lossy(&before_raw).into_owned();
+        let Ok(after) = std::fs::read_to_string(root.join(&file)) else { continue };
+        let (Some(bf), Some(af)) = (
+            mcview_extract::extract_for_path(&file, &before),
+            mcview_extract::extract_for_path(&file, &after),
+        ) else {
+            continue;
+        };
+        let funcs = |ff: &mcview_facts::FileFacts| -> Vec<(String, String, u32, u32)> {
+            ff.symbols
+                .iter()
+                .filter(|s| s.kind == "function" || s.kind == "method")
+                .map(|s| (s.name.clone(), s.kind.clone(), s.line, s.end))
+                .collect()
+        };
+        let (bfuncs, afuncs) = (funcs(&bf), funcs(&af));
+        // Same (name, kind) pairs by order of appearance: overloads and
+        // homonymous methods of different types stay apart.
+        let mut seen: std::collections::BTreeMap<(String, String), usize> = Default::default();
+        for (name, kind, line, end) in &afuncs {
+            let k = (name.clone(), kind.clone());
+            let nth = *seen.entry(k.clone()).and_modify(|n| *n += 1).or_insert(0);
+            let Some((_, _, bline, bend)) = bfuncs
+                .iter()
+                .filter(|(n, kd, _, _)| n == name && kd == kind)
+                .nth(nth)
+            else {
+                continue;
+            };
+            let old = slice(&before, *bline, *bend);
+            let new = slice(&after, *line, *end);
+            if old == new {
+                continue;
+            }
+            let change = if signature(&old) != signature(&new) {
+                "signature"
+            } else {
+                "body"
+            };
+            let id = graph
+                .symbols
+                .iter()
+                .find(|s| s.file == file && s.line == *line && &s.name == name)
+                .map(|s| s.id.clone());
+            let total = id
+                .as_deref()
+                .map(|id| {
+                    graph
+                        .strong_edges
+                        .iter()
+                        .filter(|(src, dsts)| src.as_str() != id && dsts.iter().any(|d| d == id))
+                        .count()
+                })
+                .unwrap_or(0);
+            let outside_sites = id
+                .as_deref()
+                .and_then(|id| outside.get(id))
+                .cloned()
+                .unwrap_or_default();
+            out.push(serde_json::json!({
+                "symbol": name,
+                "loc": format!("{file}:{line}"),
+                "end_line": end,
+                "change": change,
+                "callers_outside_diff": outside_sites,
+                "callers_total": total,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+/// Lines `line..=end` (1-based) of `text`.
+fn slice(text: &str, line: u32, end: u32) -> String {
+    let (a, b) = (line.max(1) as usize - 1, end.max(line) as usize);
+    text.lines()
+        .skip(a)
+        .take(b.saturating_sub(a))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The header of a definition, whitespace collapsed: everything before
+/// the first `{` (Rust, Go, TS/JS), or through the first line ending in
+/// `:` (Python), else the first line.
+fn signature(def: &str) -> String {
+    let mut head = String::new();
+    for l in def.lines() {
+        if let Some(i) = l.find('{') {
+            head.push_str(&l[..i]);
+            break;
+        }
+        head.push_str(l);
+        head.push(' ');
+        if l.trim_end().ends_with(':') {
+            break;
+        }
+    }
+    if head.trim().is_empty() {
+        head = def.lines().next().unwrap_or("").to_owned();
+    }
+    head.split_whitespace().collect::<Vec<_>>().join(" ")
 }

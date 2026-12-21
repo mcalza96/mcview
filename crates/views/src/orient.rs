@@ -681,62 +681,82 @@ pub struct Caliente {
 pub struct PublicFunction {
     pub symbol: String,
     pub loc: String,
-    /// Distinct calling symbols outside the target, firm edges only.
+    /// Last line of the definition, from the AST (T-RUST-19DC): a caller
+    /// that needs the range does not have to guess it by indentation.
+    #[serde(default)]
+    pub end_line: u32,
+    /// Distinct calling symbols outside the target, firm edges only: the
+    /// total, not the length of `first`.
     pub callers: usize,
-    /// The first three, `file:line` of the call when known.
+    /// The first three, `file:line` of the call when known (`callers` says
+    /// how many there are in all).
     pub first: Vec<String>,
+}
+
+/// For every symbol in `files`, the distinct symbols outside `files` that
+/// call it through a firm edge, each as the `file:line` of the call when
+/// known (else the caller's own `loc`), sorted by caller id. Shared by
+/// `public_functions` and `--diff`'s `changed_symbols` (T-RUST-19DC).
+pub fn firm_callers_from_outside(
+    graph: &Graph,
+    files: &BTreeSet<String>,
+) -> BTreeMap<String, Vec<String>> {
+    let inside: BTreeSet<&str> = graph
+        .symbols
+        .iter()
+        .filter(|s| files.contains(&s.file))
+        .map(|s| s.id.as_str())
+        .collect();
+    let mut callers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (src, dsts) in &graph.strong_edges {
+        if inside.contains(src.as_str()) {
+            continue;
+        }
+        for d in dsts {
+            if inside.contains(d.as_str()) {
+                callers.entry(d.as_str()).or_default().insert(src.as_str());
+            }
+        }
+    }
+    callers
+        .into_iter()
+        .map(|(target, srcs)| {
+            let sites = srcs
+                .into_iter()
+                .map(|src| {
+                    let site = graph.call_order.get(src).and_then(|calls| {
+                        calls.iter().find(|(_, t)| t == target).map(|(l, _)| *l)
+                    });
+                    match (graph.symbol(src), site) {
+                        (Some(c), Some(l)) => format!("{}:{l}", c.file),
+                        (Some(c), None) => c.loc(),
+                        (None, _) => src.to_owned(),
+                    }
+                })
+                .collect();
+            (target.to_owned(), sites)
+        })
+        .collect()
 }
 
 /// Every function or method in `files` whose name is not private by
 /// convention (`_x`), with its firm callers from outside those files,
 /// most called first.
 pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFunction> {
-    let inside: BTreeSet<String> = graph
-        .symbols
-        .iter()
-        .filter(|s| files.contains(&s.file))
-        .map(|s| s.id.clone())
-        .collect();
-    let mut callers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (src, dsts) in &graph.strong_edges {
-        if inside.contains(src) {
-            continue;
-        }
-        for d in dsts {
-            if inside.contains(d) {
-                callers.entry(d.as_str()).or_default().insert(src.as_str());
-            }
-        }
-    }
+    let callers = firm_callers_from_outside(graph, files);
     let mut out: Vec<PublicFunction> = graph
         .symbols
         .iter()
-        .filter(|s| inside.contains(&s.id))
+        .filter(|s| files.contains(&s.file))
         .filter(|s| (s.kind == "function" || s.kind == "method") && !s.name.starts_with('_'))
         .map(|s| {
-            let who = callers.get(s.id.as_str());
-            let first = who
-                .map(|w| {
-                    w.iter()
-                        .take(3)
-                        .map(|src| {
-                            let site = graph.call_order.get(*src).and_then(|calls| {
-                                calls.iter().find(|(_, t)| t == &s.id).map(|(l, _)| *l)
-                            });
-                            match (graph.symbol(src), site) {
-                                (Some(c), Some(l)) => format!("{}:{l}", c.file),
-                                (Some(c), None) => c.loc(),
-                                (None, _) => (*src).to_owned(),
-                            }
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let who = callers.get(&s.id);
             PublicFunction {
                 symbol: s.name.clone(),
                 loc: s.loc(),
+                end_line: s.end,
                 callers: who.map(|w| w.len()).unwrap_or(0),
-                first,
+                first: who.map(|w| w.iter().take(3).cloned().collect()).unwrap_or_default(),
             }
         })
         .collect();

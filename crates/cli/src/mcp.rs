@@ -473,8 +473,11 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
     };
     let (d, v) = crate::cmd_diff::compute(Path::new(&repo), cfg_path, &reference, fan_in)
         .map_err(CallErr::Fail)?;
+    let changed = crate::cmd_diff::changed_symbols(Path::new(&repo), cfg_path, &reference)
+        .map_err(CallErr::Fail)?;
     let mut res = crate::cmd_diff::to_json(&d, &v);
     if let Value::Object(m) = &mut res {
+        m.insert("changed_symbols".to_owned(), Value::Array(changed));
         m.insert("ref".to_owned(), Value::String(reference));
         m.insert("caveat".to_owned(), Value::String(CAVEAT_DIFF.to_owned()));
     }

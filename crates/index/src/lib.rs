@@ -1728,7 +1728,10 @@ mod tests {
             let out = fingerprint(&mut idx);
             // T-RUST-19CS retorno: un `--orient` tibio no materializa los
             // hechos de todos los archivos; homónimos y copias entre tipos
-            // decodifican solo los nombres que tocan el objetivo.
+            // decodifican solo los nombres que tocan el objetivo. Solo vale
+            // donde hay camino rápido: en Windows la huella no se confía y
+            // cada corrida va por el camino completo (T-RUST-19CZ).
+            #[cfg(unix)]
             assert!(
                 idx.facts.get().is_none(),
                 "orient tibio no materializa todos los hechos"

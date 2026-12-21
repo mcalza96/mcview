@@ -182,7 +182,7 @@ fn candado_a_edicion_mismo_tamano_y_mtime_forzado() {
 #[cfg(windows)]
 #[test]
 fn candado_windows_sin_huella_rapida() {
-    let dir = fixture("win");
+    let dir = fixture_git("win");
     calienta(&dir);
     assert!(
         !dir.join(".mcview/tree.meta").exists(),

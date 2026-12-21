@@ -13,11 +13,13 @@
 //! gate entry point is this binary (`cargo run -p xtask`), as declared
 //! in `.agent-relay/proyecto.toml` since T-RUST-14B. With a `corpus` first
 //! argument it instead runs the external DEAD corpus measurement (T-RUST-18Q),
-//! and with a `regresion` first argument the real-repo regression with fixed
-//! truth (T-RUST-19G, separate command, never gate).
+//! with a `regresion` first argument the real-repo regression with fixed
+//! truth (T-RUST-19G), and with `latencia` the timing table of the README
+//! (T-RUST-19CU); the last two are separate commands, never the gate.
 
 mod dead_names;
 mod golden_provenance;
+mod latencia;
 mod portability;
 mod python_ratchet;
 mod regresion;
@@ -229,6 +231,9 @@ fn main() {
     }
     if crudos.first().map(|s| s.as_str()) == Some("regresion") {
         std::process::exit(regresion::run(&crudos[1..]));
+    }
+    if crudos.first().map(|s| s.as_str()) == Some("latencia") {
+        std::process::exit(latencia::run(&crudos[1..]));
     }
     let root = root_arg();
     let mut results: Vec<(String, i32)> = Vec::new();

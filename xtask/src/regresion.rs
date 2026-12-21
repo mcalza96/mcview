@@ -53,7 +53,7 @@ fallar raro. Sale 1 si alguna aserción falla (es medición aparte, no gate).\n\
 
 const LIMITE: &str = "1000000";
 
-fn texto_toml(v: &toml::Value, clave: &str, defecto: &str) -> String {
+pub(crate) fn texto_toml(v: &toml::Value, clave: &str, defecto: &str) -> String {
     v.get(clave)
         .and_then(toml::Value::as_str)
         .unwrap_or(defecto)
@@ -76,7 +76,7 @@ fn lista_toml(v: &toml::Value, repo: &str, clave: &str) -> Result<Vec<String>, S
     }
 }
 
-fn cache_default() -> PathBuf {
+pub(crate) fn cache_default() -> PathBuf {
     if let Some(d) = std::env::var_os("MCVIEW_CORPUS_CACHE").filter(|s| !s.is_empty()) {
         return PathBuf::from(d);
     }
@@ -84,12 +84,12 @@ fn cache_default() -> PathBuf {
     home.join(".cache").join("mcview-corpus")
 }
 
-fn manifiesto_default() -> PathBuf {
+pub(crate) fn manifiesto_default() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("regresion.toml")
 }
 
 /// Raíz del workspace (el dir padre de `xtask/`).
-fn raiz_workspace() -> PathBuf {
+pub(crate) fn raiz_workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(Path::to_path_buf)
@@ -112,7 +112,7 @@ fn asegura_release(destino: &Path) -> Result<(), String> {
         return Ok(());
     }
     let raiz = raiz_workspace();
-    println!("compilando mcview en release (cargo build --release -p mcview-cli)...");
+    eprintln!("compilando mcview en release (cargo build --release -p mcview-cli)...");
     let estado = comando_cargo(&raiz)
         .status()
         .map_err(|e| format!("no se pudo lanzar cargo: {e}"))?;
@@ -127,7 +127,7 @@ fn asegura_release(destino: &Path) -> Result<(), String> {
 
 /// Resuelve el binario de mcview en release (M-464): flag > `$MCVIEW_BIN` >
 /// `target/release/mcview`, compilándolo si falta.
-fn resuelve_bin(flag: Option<&str>) -> Result<String, String> {
+pub(crate) fn resuelve_bin(flag: Option<&str>) -> Result<String, String> {
     if let Some(ruta) = flag
         .map(str::to_owned)
         .or_else(|| std::env::var("MCVIEW_BIN").ok().filter(|s| !s.is_empty()))

@@ -4,64 +4,21 @@
 //! de local. Sin tipo, el reparto entre homónimos sigue como hoy (débil).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
-use mcview_facts::{Config, FileFacts, MethodOwner, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts, MethodOwner, RefSite};
 use mcview_graph::{build, Graph};
 
-fn config() -> Config {
-    Config {
-        name: "fixture".to_owned(),
-        root: PathBuf::from("."),
-        language: "rust".to_owned(),
-        root_decorators: BTreeSet::new(),
-        route_methods: BTreeSet::new(),
-        route_objects: BTreeSet::new(),
-        route_object_prefixes: Vec::new(),
-        plugin_entrypoints: Default::default(),
-        root_dirs: Vec::new(),
-        product_dirs: Vec::new(),
-        external_dirs: Vec::new(),
-        excluded_patterns: Vec::new(),
-        ignored_dirs: BTreeSet::new(),
-        areas: BTreeMap::new(),
-        modules: BTreeMap::new(),
-        crosscutting_modules: Vec::new(),
-        exclude_duplicates: Vec::new(),
-        seams: toml::Value::Table(Default::default()),
-        services: toml::Value::Table(Default::default()),
-        observability: Vec::new(),
-        transport: Vec::new(),
-        locks: Vec::new(),
-        surfaces: [("bin".to_owned(), vec!["bin.rs:arrancar".to_owned()])]
-            .into_iter()
-            .collect(),
-        dispatch: toml::Value::Table(Default::default()),
-        min_statements: 4,
-        min_statements_block: 3,
-        jaccard_threshold: 0.80,
-        primitives: Default::default(),
-        generated_dirs: mcview_facts::generated::DEFAULT_GENERATED_DIRS
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        generated_files: mcview_facts::generated::DEFAULT_GENERATED_FILES
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        latency_sinks: Default::default(),
-    }
+mod common;
+use common::*;
+
+/// La config de `common` con el lenguaje y la superficie de este fixture.
+fn config_rust() -> Config {
+    let mut c = config(vec![("bin", vec!["bin.rs:arrancar".to_owned()])]);
+    c.language = "rust".to_owned();
+    c
 }
 
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
-    }
-}
+
 
 fn site(line: u32, name: &str, path: &str, lexico: bool) -> RefSite {
     RefSite {
@@ -86,7 +43,7 @@ fn grafo(files: &[(&str, FileFacts)]) -> Graph {
         .iter()
         .map(|(rel, f)| ((*rel).to_owned(), f.clone()))
         .collect();
-    build(&map, &config())
+    build(&map, &config_rust())
 }
 
 fn firmes(g: &Graph, src: &str) -> BTreeSet<String> {

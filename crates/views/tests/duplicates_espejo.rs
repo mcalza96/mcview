@@ -6,18 +6,10 @@
 //! se marcan (`espejo: true`) y van al final del reporte, sin esconderse:
 //! el total no cambia.
 
-use mcview_views::duplicates::{
-    analyze, grupo_es_espejo, DupSymbol, SkeletonEntry,
-};
+mod common;
+use common::*;
+use mcview_views::duplicates::{analyze, grupo_es_espejo, SkeletonEntry};
 
-fn sym(name: &str, file: &str) -> DupSymbol {
-    DupSymbol {
-        name: name.to_owned(),
-        file: file.to_owned(),
-        line: 1,
-        kind: "function".to_owned(),
-    }
-}
 
 fn entry(name: &str, file: &str, skeleton: &str) -> SkeletonEntry {
     SkeletonEntry {

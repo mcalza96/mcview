@@ -13,13 +13,12 @@
 //! no hay metadato que delate una edición con el mtime repuesto, así que no
 //! se deja huella y cada corrida es el camino completo (T-RUST-19CZ).
 
+mod common;
+use common::*;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -35,26 +34,20 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// Fixture git con un par de archivos Rust que se llaman entre sí.
-fn fixture(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-19cs-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("src")).expect("src/");
-    fs::write(
-        dir.join("mcview.toml"),
+fn fixture_git(tag: &str) -> PathBuf {
+    let dir = fixture(tag);
+    write(
+        &dir,
+        "mcview.toml",
         "[project]\nname = \"mini-19cs\"\nlanguage = \"rust\"\n\n\
          [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n",
-    )
-    .expect("mcview.toml");
-    fs::write(
-        dir.join("src/a.rs"),
-        "pub fn alfa() -> i64 {\n    beta()\n}\n",
-    )
-    .expect("a.rs");
-    fs::write(
-        dir.join("src/b.rs"),
+    );
+    write(&dir, "src/a.rs", "pub fn alfa() -> i64 {\n    beta()\n}\n");
+    write(
+        &dir,
+        "src/b.rs",
         "pub fn beta() -> i64 {\n    2\n}\n\npub fn gamma() -> i64 {\n    alfa() + beta()\n}\n",
-    )
-    .expect("b.rs");
+    );
     git(&dir, &["init", "-q"]);
     git(&dir, &["add", "-A"]);
     git(
@@ -72,7 +65,7 @@ fn fixture(tag: &str) -> PathBuf {
     dir
 }
 
-fn run(dir: &Path, args: &[&str], no_cache: bool) -> Vec<u8> {
+fn run_bytes(dir: &Path, args: &[&str], no_cache: bool) -> Vec<u8> {
     let mut cmd = Command::new(bin());
     cmd.args(args).current_dir(dir);
     if no_cache {
@@ -112,7 +105,7 @@ fn respuestas(dir: &Path, no_cache: bool) -> Vec<(String, Vec<u8>)> {
     comandos
         .into_iter()
         .map(|c| {
-            let out = run(dir, &c, no_cache);
+            let out = run_bytes(dir, &c, no_cache);
             let out = if c == ["--json"] {
                 sin_segundos(&out)
             } else {
@@ -131,7 +124,7 @@ fn calienta(dir: &Path) {
 
 #[test]
 fn corrida_completa_deja_la_huella_y_la_tibia_responde_igual() {
-    let dir = fixture("meta");
+    let dir = fixture_git("meta");
     calienta(&dir);
     #[cfg(unix)]
     assert!(
@@ -154,7 +147,7 @@ fn corrida_completa_deja_la_huella_y_la_tibia_responde_igual() {
 /// (a) mismo tamaño, mismo mtime, contenido distinto.
 #[test]
 fn candado_a_edicion_mismo_tamano_y_mtime_forzado() {
-    let dir = fixture("a");
+    let dir = fixture_git("a");
     calienta(&dir);
     let antes = respuestas(&dir, false);
     let path = dir.join("src/b.rs");
@@ -216,7 +209,7 @@ fn candado_windows_sin_huella_rapida() {
 /// (b) touch sin cambiar contenido.
 #[test]
 fn candado_b_touch_sin_contenido() {
-    let dir = fixture("b");
+    let dir = fixture_git("b");
     calienta(&dir);
     let antes = respuestas(&dir, false);
     let f = fs::File::options()
@@ -245,7 +238,7 @@ fn candado_b_touch_sin_contenido() {
 /// (c) borrar un archivo y agregar otro.
 #[test]
 fn candado_c_borrar_y_agregar() {
-    let dir = fixture("c");
+    let dir = fixture_git("c");
     calienta(&dir);
     let antes = respuestas(&dir, false);
     fs::remove_file(dir.join("src/b.rs")).expect("borra b.rs");
@@ -264,7 +257,7 @@ fn candado_c_borrar_y_agregar() {
 /// (d) cambiar `mcview.toml`.
 #[test]
 fn candado_d_config_cambiada() {
-    let dir = fixture("d");
+    let dir = fixture_git("d");
     calienta(&dir);
     let antes = respuestas(&dir, false);
     let toml = fs::read_to_string(dir.join("mcview.toml")).expect("lee toml");

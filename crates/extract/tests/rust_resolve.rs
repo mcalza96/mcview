@@ -12,6 +12,9 @@
 use mcview_extract::{extract_file, FileFacts};
 use std::path::{Path, PathBuf};
 
+mod common;
+use common::*;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/rust_resolve")
 }
@@ -33,10 +36,6 @@ fn module_of(f: &FileFacts, name: &str) -> String {
 
 fn names_of(f: &FileFacts) -> Vec<String> {
     f.symbols.iter().map(|s| s.name.clone()).collect()
-}
-
-fn sites_named<'a>(f: &'a FileFacts, name: &str) -> Vec<&'a mcview_facts::RefSite> {
-    f.ref_sites.iter().filter(|r| r.name == name).collect()
 }
 
 fn decorators_of(f: &FileFacts, name: &str) -> Vec<String> {

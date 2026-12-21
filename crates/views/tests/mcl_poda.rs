@@ -12,14 +12,13 @@
 //! at 95/100; main's growth moved it to 102/103; the three new RSProject
 //! transport methods of T-RUST-04S moved it to 103/104.)
 
-use mcview_views::communities::{
-    adjacency, cluster, cluster_with, mcl_on, mcl_on_run, mcl_on_with, mcl_on_with_poda,
-    nodes_of, ClusterOptions, PodaMcl,
-};
+mod common;
+use common::*;
+use mcview_views::communities::{adjacency, cluster, cluster_with, mcl_on, mcl_on_run, mcl_on_with, mcl_on_with_poda, nodes_of, ClusterOptions, PodaMcl};
 use mcview_views::graph::Graph;
 use mcview_views::ProjectConfig;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+
 
 /// Measured configuration: declared here, in the example, and in the report.
 pub const UMBRAL_PODA: f64 = 1e-5;
@@ -33,10 +32,6 @@ pub const TOP_K_DESTRUCTIVO: usize = 5;
 const INFLATION: f64 = 1.4;
 const ITERACIONES: usize = 20;
 const THRESHOLD: f64 = 1e-5;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn load_graph(name: &str) -> Graph {
     let path = repo_root().join(name);

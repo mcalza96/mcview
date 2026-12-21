@@ -7,19 +7,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn bin() -> PathBuf {
-    let exe = std::env::current_exe().expect("test executable path");
-    let mut dir: Option<&Path> = exe.parent();
-    for _ in 0..8 {
-        let Some(d) = dir else { break };
-        let cand = d.join(format!("mcview-extract{}", std::env::consts::EXE_SUFFIX));
-        if cand.is_file() {
-            return cand;
-        }
-        dir = d.parent();
-    }
-    panic!("mcview-extract binary not found above {}", exe.display());
-}
+mod common;
+use common::*;
 
 fn temp_project(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

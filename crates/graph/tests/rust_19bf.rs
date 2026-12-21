@@ -14,11 +14,14 @@
 //! (g) el dueño es el `impl` que envuelve, no el `type` anterior del archivo;
 //! (h) `impl<T> Trait for Wrapper<T>` ⇒ dueño `Wrapper`.
 
+mod common;
+use common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-use mcview_facts::{Config, FileFacts, ImplMethod, MethodOwner, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts, ImplMethod, MethodOwner};
 use mcview_graph::{build, Graph};
+
+
 
 fn config() -> Config {
     Config {
@@ -61,26 +64,6 @@ fn config() -> Config {
             .map(|s| s.to_string())
             .collect(),
         latency_sinks: Default::default(),
-    }
-}
-
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
-    }
-}
-
-fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
-        line,
-        name: name.to_owned(),
-        fuerza: 1.0,
-        lexico: true,
-        path: path.to_owned(),
     }
 }
 

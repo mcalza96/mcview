@@ -9,6 +9,9 @@
 //! Fixture con nombres inventados que replica el patrón guía
 //! (`scrapling/__init__.py:26` y `:35`, carga diferida a nivel de módulo).
 
+mod common;
+use common::*;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_facts::Config;
@@ -61,13 +64,6 @@ fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::FileFac
         .into_iter()
         .map(|(rel, src)| (rel.to_owned(), mcview_extract::extract_python(src)))
         .collect()
-}
-
-fn dead(g: &mcview_graph::Graph) -> BTreeSet<String> {
-    g.levels()
-        .get("DEAD_CANDIDATE")
-        .cloned()
-        .unwrap_or_default()
 }
 
 const PAQ_INIT: &str = "def __getattr__(nombre):\n    if nombre == \"diferido\":\n        return 1\n    raise AttributeError(nombre)\n\n\ndef __dir__():\n    return [\"diferido\"]\n\n\ndef getattr_ayuda(nombre):\n    return None\n";

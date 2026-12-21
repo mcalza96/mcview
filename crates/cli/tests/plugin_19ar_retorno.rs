@@ -8,25 +8,17 @@
 //!   sin la clave).
 //! - Nombre válido ⇒ no avisa y el punto de carga vive.
 
+mod common;
+use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn fixture(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mcview-cli-19ar-g-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn write(dir: &Path, rel: &str, content: &str) {
-    let path = dir.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
 }
 
 const ENCHUFE: &str = "import host\nclass P(host.Base):\n    def init(self):\n        return 1\ndef PLUGIN_ENTRY():\n    return P()\n";
@@ -38,19 +30,6 @@ fn toml_con(puntos: Option<&str>) -> String {
     format!(
         "[project]\nname = \"demo\"\nroot = \".\"\n\n\
          [roots]\ndirs = [\"paq/enchufe.py\"]\nproduct_dirs = [\"paq/enchufe.py\"]{clave}"
-    )
-}
-
-fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(bin())
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("mcview binary runs");
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
     )
 }
 

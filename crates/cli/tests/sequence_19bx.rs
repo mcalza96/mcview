@@ -2,21 +2,13 @@
 //! when a name is ambiguous lists that name's symbols (never the product's
 //! doors), and `--all` reaches through unambiguous edges unless asked.
 
+mod common;
+use common::*;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// `app/svc.py` holds a light function next to a heavy one; `handle` is
 /// defined twice; `start` calls `.save()`, a name two classes share.

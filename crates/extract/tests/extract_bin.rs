@@ -5,24 +5,11 @@
 
 use mcview_extract::FileFacts;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
-fn bin() -> PathBuf {
-    // The harness drops test executables under `target/.../out/`; walk up
-    // from there until `mcview-extract` appears (usually `target/debug/`).
-    let exe = std::env::current_exe().expect("test executable path");
-    let mut dir: Option<&Path> = exe.parent();
-    for _ in 0..8 {
-        let Some(d) = dir else { break };
-        let cand = d.join(format!("mcview-extract{}", std::env::consts::EXE_SUFFIX));
-        if cand.is_file() {
-            return cand;
-        }
-        dir = d.parent();
-    }
-    panic!("mcview-extract binary not found above {}", exe.display());
-}
+mod common;
+use common::*;
 
 fn fixture_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/rust_fixture")

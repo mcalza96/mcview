@@ -5,12 +5,11 @@
 //! fix (`extract_typescript`, `ref_sites`), así que en main caen por
 //! aserción sobre el resultado, no por compilación.
 
-use mcview_extract::{extract_typescript, RefSite};
+mod common;
+use common::*;
+use mcview_extract::RefSite;
 use std::collections::BTreeMap;
 
-fn hechos(src: &str) -> mcview_facts::FileFacts {
-    extract_typescript(src).unwrap_or_else(|| panic!("no hubo hechos para el fixture"))
-}
 
 fn sitios(src: &str) -> Vec<RefSite> {
     hechos(src).ref_sites

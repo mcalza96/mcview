@@ -13,32 +13,17 @@
 //! - `routeTree.gen.ts` sin marca: `--init` lo informa, `--status` lo omite.
 //! - `[generated] dirs` suma al defecto sin reemplazarlo.
 
+mod common;
+use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn fixture(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mcview-cli-gen18k-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(bin())
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("mcview binary runs");
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
 }
 
 /// El toml de estos fixtures lo deriva `--init` (la raíz es el

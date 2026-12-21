@@ -1,14 +1,13 @@
 //! `mcview hook` after a shell command: files changed outside the edit
 //! tools (sed, heredocs, scripts) get their orientation afterwards.
 
+mod common;
+use common::*;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn run(dir: &Path, prog: &Path, args: &[&str]) {
     let st = Command::new(prog)
@@ -25,13 +24,6 @@ fn git(dir: &Path, args: &[&str]) {
     let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
     all.extend_from_slice(args);
     run(dir, Path::new("git"), &all);
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 fn project(name: &str) -> Dir {

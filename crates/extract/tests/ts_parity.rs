@@ -12,16 +12,11 @@
 //! into the contract types, run the Rust extractor over the versioned
 //! fixture files, and compare field by field per file.
 
-use mcview_extract::{
-    entry_for_language, entry_for_path, extract_for_language, extract_for_path, extract_typescript,
-    FileFacts, LocaleScope, RefSite, SymbolFact,
-};
+mod common;
+use common::*;
+use mcview_extract::{entry_for_language, entry_for_path, extract_for_language, extract_for_path, extract_typescript, FileFacts, LocaleScope, RefSite, SymbolFact};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn fixture(rel: &str) -> String {
     let path = repo_root().join("crates/facts/tests/ts_fixture").join(rel);

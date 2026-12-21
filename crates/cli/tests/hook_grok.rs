@@ -3,14 +3,13 @@
 //! settings files. Before this the hook read only snake_case and stayed
 //! silent in every Grok session.
 
+mod common;
+use common::*;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
-}
 
 fn run(dir: &Path, prog: &Path, args: &[&str]) {
     let st = Command::new(prog)
@@ -21,13 +20,6 @@ fn run(dir: &Path, prog: &Path, args: &[&str]) {
         .status()
         .unwrap();
     assert!(st.success(), "{prog:?} {args:?}");
-}
-
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 fn project(name: &str) -> Dir {

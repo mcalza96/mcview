@@ -15,18 +15,15 @@
 //! relativo ≤ 1e-9 (la suma flotante en orden canónico difiere en los
 //! últimos bits de la de Python, que suma en orden de inserción).
 
+mod common;
+use common::*;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-
 use mcview_facts::Config;
 use mcview_graph::contracts::{self, Kind};
-use mcview_graph::markov;
-use mcview_graph::{build, paths};
+use mcview_graph::{markov, build, paths};
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+
 
 fn facts() -> BTreeMap<String, mcview_facts::FileFacts> {
     let path = repo_root().join("crates/facts/tests/golden/facts.json");

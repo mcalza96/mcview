@@ -8,11 +8,14 @@
 //! (Los candados 2 y 3 —`[package] build` propio y `[[bin]]` con `path`—
 //! viven en `crates/cli/tests/init.rs`, del lado que declara.)
 
+mod common;
+use common::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-use mcview_facts::{Config, FileFacts, RefSite, SymbolFact};
+use mcview_facts::{Config, FileFacts, RefSite};
 use mcview_graph::build;
+
+
 
 fn config() -> Config {
     Config {
@@ -54,16 +57,6 @@ fn config() -> Config {
             .map(|s| s.to_string())
             .collect(),
         ..Default::default()
-    }
-}
-
-fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
-    SymbolFact {
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        line,
-        end,
-        module: String::new(),
     }
 }
 

@@ -48,6 +48,8 @@
 pub mod collect;
 pub mod derived;
 mod blob;
+#[cfg(test)]
+mod test_env;
 mod timings;
 
 use collect::Collected;
@@ -1740,9 +1742,8 @@ mod tests {
         };
         assert_eq!(cold, warm, "tibio == frío");
         // `MCVIEW_EXTRACT_NO_CACHE` es del proceso entero: se toma y se
-        // restaura bajo un candado para no pisar tests paralelos.
-        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // restaura bajo el candado de entorno para no pisar tests paralelos.
+        let guard = crate::test_env::lock();
         std::env::set_var(mcview_extract::cache::NO_CACHE_ENV, "1");
         let no_cache = {
             let mut idx = Index::open(&toml).expect("sin caché");

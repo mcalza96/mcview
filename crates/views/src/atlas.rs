@@ -797,19 +797,24 @@ pub fn build(
                 };
                 let puerta_groups = groups_of(&seam.puerta);
                 let via_groups = groups_of(&seam.via);
+                // A group also reached by call is NOT "via dispatch" (T-RUST-19CT):
+                // one pass over the surface slice per level, then a set query per
+                // group, instead of walking every symbol for every group.
+                let reached_by_call: BTreeSet<String> = match only {
+                    Some(only) => only
+                        .iter()
+                        .filter(|sid| !seam.via.contains(*sid))
+                        .filter_map(|sid| {
+                            graph
+                                .symbol(sid)
+                                .and_then(|s| key_of(level, sid, &s.file, cfg, Some(only)))
+                        })
+                        .collect(),
+                    None => BTreeSet::new(),
+                };
                 let mut solo_via: BTreeSet<String> = BTreeSet::new();
                 for k in via_groups.difference(&puerta_groups) {
-                    // A group also reached by call is NOT "via dispatch".
-                    let reached_by_call = match only {
-                        Some(only) => graph.symbols.iter().any(|s| {
-                            only.contains(&s.id)
-                                && !seam.via.contains(&s.id)
-                                && key_of(level, &s.id, &s.file, cfg, Some(only)).as_deref()
-                                    == Some(k.as_str())
-                        }),
-                        None => false,
-                    };
-                    if !reached_by_call {
+                    if !reached_by_call.contains(k) {
                         solo_via.insert(k.clone());
                     }
                 }

@@ -54,8 +54,12 @@ pub(crate) fn wanted(rel: &str, language: &str) -> bool {
 /// of every wanted file, sorted by relpath. On unix `ctime` cannot be set
 /// by a user (unlike `mtime`, `touch -r` included), so an edited file with
 /// its mtime forced back still changes the stamp; a symlink also mixes in
-/// the stamp of its target. `None` when any file could not be stat'ed: the
-/// fast path is never served from a tree we could not describe.
+/// the stamp of its target. Windows has no such field through std (no
+/// change time; the file index and creation time survive an edit), so there
+/// is no stamp to trust and the fast path is never served there
+/// (T-RUST-19CZ): every run takes the full path. `None` when any file could
+/// not be stat'ed: the fast path is never served from a tree we could not
+/// describe.
 pub(crate) struct Walk {
     pub files: Vec<(String, PathBuf)>,
     pub walk_order: BTreeMap<String, usize>,
@@ -79,8 +83,9 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
     }
     #[cfg(not(unix))]
     fn fields(m: &std::fs::Metadata) -> (u64, i128, i128, u64, u64) {
-        // No ctime/inode through std elsewhere; mtime + len is the stamp
-        // there (the ticket's locks run on unix).
+        // No ctime/inode through std elsewhere; these fields only keep the
+        // row shape uniform (the stamp is not trusted here: see
+        // `stamp_trusted`).
         let ns = m
             .modified()
             .ok()
@@ -88,6 +93,14 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
             .map(|d| d.as_nanos() as i128)
             .unwrap_or(0);
         (m.len(), ns, 0, 0, 0)
+    }
+
+    /// Whether the stamp can be trusted to notice an in-place edit whose
+    /// mtime was put back. On unix `ctime` (which a user cannot set) changes;
+    /// Windows has no equivalent through std, so the fast path is never
+    /// served there (T-RUST-19CZ) and every run takes the full path.
+    const fn stamp_trusted() -> bool {
+        cfg!(unix)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -162,7 +175,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         &mut complete,
     );
     let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
-    let stamp = complete.then(|| {
+    let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut h = Sha256::new();
@@ -553,13 +566,15 @@ mod tests {
 
     /// Candado (a) en el mapa: una edición del mismo tamaño con el mtime
     /// repuesto a mano no puede dejar la huella igual (ctime/inodo en
-    /// unix la delatan).
+    /// unix la delatan). En Windows no hay huella que confiar: el camino
+    /// rápido no se sirve (T-RUST-19CZ).
     #[test]
     fn tree_stamp_changes_when_content_changes_with_mtime_restored() {
         let root = temp_root("stamp");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
         let antes = walk(&root, &cfg, &[]);
+        #[cfg(unix)]
         assert!(antes.stamp.is_some(), "un árbol legible tiene huella");
         let path = root.join("a.rs");
         let mtime = std::fs::metadata(&path)
@@ -574,7 +589,14 @@ mod tests {
             .expect("repone mtime");
         drop(f);
         let despues = walk(&root, &cfg, &[]);
+        #[cfg(unix)]
         assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
+        #[cfg(not(unix))]
+        assert_eq!(
+            (antes.stamp, despues.stamp),
+            (None, None),
+            "sin metadato fiable no hay huella: el camino rápido no se sirve"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -597,12 +619,20 @@ mod tests {
         .expect("touch");
         drop(f);
         let dos = walk(&root, &cfg, &[]);
-        assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");
         // Borrar + agregar: el conjunto de rutas cambia.
         std::fs::remove_file(root.join("a.rs")).expect("borra");
         std::fs::write(root.join("b.rs"), "pub fn beta() {}\n").expect("b.rs");
         let tres = walk(&root, &cfg, &[]);
-        assert_ne!(dos.stamp, tres.stamp, "otro conjunto de archivos, otra huella");
+        #[cfg(unix)]
+        {
+            assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");
+            assert_ne!(dos.stamp, tres.stamp, "otro conjunto de archivos, otra huella");
+        }
+        #[cfg(not(unix))]
+        assert!(
+            [&uno, &dos, &tres].iter().all(|w| w.stamp.is_none()),
+            "sin metadato fiable no hay huella: el camino rápido no se sirve"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

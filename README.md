@@ -59,6 +59,30 @@ split, and whether the change you just made added or removed disorder.
 repositories actually join — through HTTP routes, tool names, shared tables — which is exactly
 where call-graph analysis stops, because the junction is a string, not a call.
 
+### For agents: three moments, and evidence in every ticket
+
+An agent loses the repository twice: when the session starts, and every time its context is
+compacted. And it is about to write code at the moment it knows least about what is already
+there. mcview is built for those three moments:
+
+| moment | what the agent runs | what it gets |
+|---|---|---|
+| session start | `mcview` and `mcview --map` (or the `SessionStart` hook) | where the system goes, and whether the numbers are credible |
+| after a compaction | the hook's reminder, then `mcview --orient TARGET --no-twins` on the areas in play | the users and dependencies the compaction erased |
+| before a ticket | `mcview --orient TARGET --flow`, `mcview --exists FILE`, `mcview --duplicates TARGET`, `mcview --locks` | proof that it searched for duplicates and read the architecture before changing anything |
+
+The third moment leaves a trace. A ticket that changes code carries an **mcview evidence**
+block: each command and its pasted output, plus what mcview did not resolve and how that was
+covered instead. A structural figure in a ticket ("N callers", "reaches K symbols") comes from
+the query on the exact symbol, never from a grep of importers. The skill
+(`skills/mcview/SKILL.md`, "Ticket evidence") has the block to copy.
+
+Why the block and not a promise: on 2026-12-17, in a multi-agent repository, one ticket was
+scoped from "14 enqueue decisions" counted from importers of a module; the query on the symbol
+gave one decision called from three places, and a developer agent had been launched on the
+wrong scope. The same day, a session reported "I followed it with mcview" on a fix where the
+tool had in fact failed to resolve the target. Pasted output makes both visible.
+
 ---
 
 ## How it works
@@ -394,8 +418,9 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp
 ### The `mcview` skill: `skills/mcview/`
 
 The repo ships one skill, in English, for users of any agent: `SKILL.md`
-(the three doors, how to read each number and what it does not claim) plus
-seven references (`references/cli.md` commands and flags, `references/mcp.md`
+(when to run what — session start, after a compaction, before a ticket, before delivering —,
+the three doors, the ticket evidence block, how to read each number and what it does not
+claim, and when an answer is too weak to stand on) plus six references (`references/cli.md` commands and flags, `references/mcp.md`
 tools, `references/instalar.md` install and per-agent MCP setup,
 `references/procesos.md` processes in order, `references/diagramas.md`
 diagrams, `references/copias-que-derivaron.md` duplicates and drifted
@@ -794,8 +819,10 @@ a root is undeclared. Fix the `.toml` before reading anything else in that run.
 ## The pre-write gate
 
 Detecting duplication means cleaning it up later; the gate is about it not happening. The query
-behind it is the CLI's `--exists`: it checks a candidate file against the index by name and by
-shape before the code reaches disk (Python files today).
+behind it is the CLI's `--exists` (MCP `mcview_exists`): it checks a candidate file against the
+index by name and by shape before the code reaches disk. It reads Python, TypeScript, Rust and
+Go; pass `--lang ID` when the extension does not say which. The write hook asks it on its own
+only for new Python files; for the other languages the agent asks it.
 
 ```bash
 mcview --reindex          # build the cache
@@ -974,6 +1001,20 @@ drifted, not vulnerabilities.
 ## Limits
 
 - **Structure, not execution.** Dynamic dispatch and plugins loaded by name are invisible.
+- **Method calls in Rust stay mostly ambiguous.** A call on `self` or on a trait resolves by name,
+  and a name many `impl` blocks share is weak evidence. Measured on 2026-12-18 on a 416k-line
+  Rust GUI workspace: from the key-dispatch entry, 7,461 symbols reached through unambiguous
+  names and 25,185 more only through shared ones. `--sequence --all` prints both counts; when the
+  second is several times the first, the set is not the reach, and the path you need may not be
+  found at all (there, mcview found no path from the cursor handler to a function it
+  does call, while `--orient` on that function listed its callers correctly).
+- **Locks do not know the build graph.** On the same workspace, two locks came out BROKEN through
+  a path from one crate into another that Cargo does not let it depend on. A broken lock across
+  packages is checked against the manifest before it is reported.
+- **`--primitives` over-counts.** A marker broad enough to catch the copies also catches
+  unrelated calls, and same-named system calls show up as reimplementations; on 2026-12-17 one
+  run gave inflated totals and one false positive. Each hit is opened before the total is
+  quoted.
 - **Mass does not predict execution** (AUC 0.506 against a probe).
 - **The optimal partition `--k` returns is not identifiable**: exponentially many have almost equal
   Q. Q as a scalar compares well; "these are the N modules" does not hold.

@@ -9,6 +9,7 @@ name = "mcview"
 path = "src/main.rs"
 
 [dependencies]
+mcview-extract = { path = "../extract" }
 mcview-facts = { path = "../facts" }
 mcview-graph = { path = "../graph" }
 mcview-index = { path = "../index" }

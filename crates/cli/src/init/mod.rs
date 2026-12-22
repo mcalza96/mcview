@@ -1,11 +1,8 @@
-//! `mcview --init` en Rust (T-RUST-07D): gemelo de `extraction/bootstrap.py`
-//! congelado como oráculo para Python/TypeScript, más la lógica corregida del
-//! 04I para Rust (tomada de su rama/reporte como especificación, sin pasar por
-//! `bootstrap.py`). Propone lenguaje y raíces; no gobierna nada.
+//! `mcview --init`: propone lenguaje y raíces a partir de los manifiestos y
+//! del código; no gobierna nada.
 //!
-//! Determinismo: el recorrido usa el orden de `read_dir` (el mismo orden de
-//! `os.scandir` que ve el oráculo Python sobre el mismo árbol), nunca ordena
-//! la caminata. Los conteos con empates conservan el orden de primera
+//! Determinismo: el recorrido usa el orden de `read_dir`, nunca ordena la
+//! caminata. Los conteos con empates conservan el orden de primera
 //! aparición, como `Counter.most_common`.
 
 mod common;

@@ -7,8 +7,9 @@
 #   2. Si no hay respaldo, re-enlaza el `mcview` del venv de pipx
 #      ($HOME/.local/pipx/venvs/mcview/bin/mcview), que install.sh nunca
 #      tocó.
-#   3. Si tampoco existe el venv, deja los comandos exactos para
-#      reinstalar pipx editable y sale con código 1 (no quedó restaurado).
+#   3. Si tampoco existe el venv, no había versión anterior: el retiro
+#      queda completo y sale 0.
+# Sale con código 1 solo si falla retirar el binario o restaurar.
 #
 # Solo borra $PREFIX/bin/mcview si es un archivo regular que no es un
 # script python (un binario Rust); si ya hay un symlink de pipx, no hace

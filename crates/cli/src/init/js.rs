@@ -97,7 +97,7 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
                 .collect(),
         );
         out.notes.push(format!(
-            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, and `ts.py` already declares them: nothing to write here",
+            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, declared below",
             conv.len()
         ));
         out.convention_roots = Some(conv);

@@ -111,8 +111,7 @@ fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// El `.toml` propuesto, con la procedencia de cada raíz al lado. Gemelo de
-/// `bootstrap.py:render` (con el bloque Rust del 04I).
+/// El `.toml` propuesto, con la procedencia de cada raíz al lado.
 pub fn render(root: &Path, f: &Findings) -> String {
     let name = project_name(root);
     let src_root = &f.src_root;

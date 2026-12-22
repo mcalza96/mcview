@@ -16,7 +16,7 @@
 use crate::atlas::py_round;
 use crate::duplicates::{blake2b, ngrams};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `SIGNATURE_K` in `graph/index.py`: hashes kept per sketch.
 pub const SIGNATURE_K: usize = 48;
@@ -68,7 +68,9 @@ pub struct ShapeMatch {
     #[serde(default)]
     pub signal: String,
     /// Calls/fields overlap behind a `calls` or `both` match, rounded like
-    /// `jaccard`; `0.0` when the refs gave no evidence.
+    /// `jaccard`: the share of the smaller ref set that is shared. The
+    /// idf-weighted cosine decides the match and the order (T-RUST-19DH
+    /// retorno); this field keeps the old, readable number.
     #[serde(default)]
     pub overlap: f64,
 }
@@ -116,44 +118,86 @@ pub fn jaccard(a: &[u64], b: &[u64]) -> f64 {
     common as f64 / union.len() as f64
 }
 
-/// How many names two sorted, deduplicated sets share.
-fn intersection_len(a: &[String], b: &[String]) -> usize {
-    let (mut i, mut j, mut n) = (0usize, 0usize, 0usize);
+/// Inverse document frequency of a referenced name, smoothed so a tiny
+/// corpus still has weights: `ln((N + 1) / (df + 0.5))`, with `N` the
+/// indexed symbols and `df` how many of them reference the name. It is
+/// the reference formula `ln(N / (1 + df))` with the same asymptotics
+/// (a name every symbol uses weighs ~0, a name one symbol uses weighs
+/// ~ln N) but no zero or negative weight when `df >= N` and a defined
+/// value when the corpus is a single symbol.
+fn idf(n: usize, df: usize) -> f64 {
+    (((n + 1) as f64) / (df as f64 + 0.5)).ln()
+}
+
+/// Cosine over two ref sets with each shared name weighted by [`idf`]:
+/// `Σ w² / (‖a‖·‖b‖)` for the names both sets contain. Sharing five
+/// generic names (`map`, `clone`, `to_owned`) adds little; sharing one
+/// distinctive field (`strong_edges`) adds a lot. The norms come from the
+/// caller so each set is weighed once. Returns `(cosine, shared, heaviest
+/// shared weight)`.
+fn weighted_cosine(
+    a: &[String],
+    b: &[String],
+    a_norm: f64,
+    b_norm: f64,
+    b_w: &[f64],
+) -> (f64, usize, f64) {
+    if a_norm == 0.0 || b_norm == 0.0 {
+        return (0.0, 0, 0.0);
+    }
+    let (mut i, mut j, mut dot, mut shared, mut top) = (0usize, 0usize, 0.0f64, 0usize, 0.0f64);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
             std::cmp::Ordering::Less => i += 1,
             std::cmp::Ordering::Greater => j += 1,
             std::cmp::Ordering::Equal => {
-                n += 1;
+                let w = b_w[j];
+                dot += w * w;
+                top = top.max(w);
+                shared += 1;
                 i += 1;
                 j += 1;
             }
         }
     }
-    n
+    (dot / (a_norm * b_norm), shared, top)
 }
 
-/// How alike two ref sets are, given their intersection: `(jaccard,
-/// overlap)`. Overlap is the share of the SMALLER set that is shared
-/// (intersection / min), so a rewrite that drops refs still counts; the
-/// caller applies [`MIN_SHARED_REFS`] so two tiny sets cannot match on a
-/// couple of generic names (`unwrap`, `clone`).
-fn refs_scores(inter: usize, a: usize, b: usize) -> (f64, f64) {
-    let union = a + b - inter;
-    let jaccard = if union == 0 { 0.0 } else { inter as f64 / union as f64 };
-    let min = a.min(b);
-    let overlap = if min == 0 { 0.0 } else { inter as f64 / min as f64 };
-    (jaccard, overlap)
-}
+/// Minimum shared names before a weighted match counts as evidence: a
+/// couple of names in two tiny sets would otherwise score high. The
+/// weight, not the count, is what separates a copy from a coincidence.
+pub const MIN_SHARED_REFS: usize = 8;
 
-/// Minimum shared names before a refs overlap counts as evidence: a
-/// handful of generic names (`new`, `map`, `to_owned`) is a coincidence of
-/// vocabulary, not a copy. Below it a tiny old set would also score 1.0.
-pub const MIN_SHARED_REFS: usize = 5;
+/// Minimum weighted precision of a refs match: the share of the
+/// candidate's ref mass (idf²) that the old symbol contains. A rewrite
+/// that drops refs still counts; a draft that merely borrows a few names
+/// does not.
+pub const MIN_REF_PRECISION: f64 = 0.85;
+
+/// Minimum lead in weighted cosine over the next old symbol: the winner
+/// must be clearly closer than the runner-up. Precision says the old symbol
+/// contains the draft; the cosine lead says it is *the* one, not a tie.
+pub const MIN_LEAD_COS: f64 = 0.15;
+
+/// A match must share at least one name this distinctive: a weight of a
+/// third of the maximum idf (roughly, a name in the rarest tenth of the
+/// vocabulary). Rarity-weighted precision alone still lets a set made only
+/// of generic names score 1.0 against its own kind.
+pub const ANCHOR_DIVISOR: f64 = 2.0;
 
 /// How many refs matches one candidate reports: enough to show the family
 /// around a rewrite, few enough to stay a warning.
 pub const REFS_TOP: usize = 5;
+
+/// One refs match that passed the evidence rule, kept with its scores so
+/// the family can be ranked before it becomes a [`ShapeMatch`].
+struct RefHit {
+    idx: usize,
+    cos: f64,
+    prec: f64,
+    shape: f64,
+    shared: usize,
+}
 
 /// `index.py:query`: does what is about to be written already exist?
 /// `index` is `(file, entries)` pairs in walk order; `new` is the
@@ -162,10 +206,13 @@ pub const REFS_TOP: usize = 5;
 /// Two signals: the skeleton's shape (exact fingerprint first, else the
 /// best bottom-k estimate at or over `threshold`) and, since T-RUST-19DH,
 /// the calls/fields/types the body references. A rewrite can keep every
-/// call and field while changing `filter`/`map` into `for`, so a refs
-/// overlap at or over the same `threshold` (and at least
-/// [`MIN_SHARED_REFS`] shared names) is reported too, with `signal`
-/// saying which one found it.
+/// call and field while changing `filter`/`map` into `for`, so a refs match
+/// is reported when one old symbol contains at least [`MIN_REF_PRECISION`]
+/// of the candidate's weighted refs, with at least [`MIN_SHARED_REFS`]
+/// shared names, one of them distinctive ([`ANCHOR_DIVISOR`]), and a
+/// [`MIN_LEAD_COS`] lead over the next old symbol. Each shared name weighs
+/// by its rarity in the indexed corpus, so a handful of generic names does
+/// not match. `signal` says which signal found it.
 pub fn query(
     index: &[(String, Vec<IndexEntry>)],
     new: &[IndexEntry],
@@ -206,8 +253,44 @@ pub fn query(
         }
     }
 
+    // Rarity weights over the indexed refs (T-RUST-19DH retorno): a name
+    // half the repo uses says little, `strong_edges` says a lot. `df`
+    // counts entries, not occurrences, and the norms are per entry so the
+    // cosine of each pair is one pass over the shared names.
+    let n_old = olds.len();
+    // Inverted index over the old refs: it gives both the document
+    // frequency (its posting length) and the candidate generation below.
+    let mut by_ref: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, old) in olds.iter().enumerate() {
+        for r in &old.entry.refs {
+            by_ref.entry(r.as_str()).or_default().push(idx);
+        }
+    }
+    let weights: HashMap<&str, f64> = by_ref
+        .iter()
+        .map(|(&name, idxs)| (name, idf(n_old, idxs.len())))
+        .collect();
+    // A name the index never uses cannot be shared, so it carries no
+    // similarity evidence and adds nothing to a norm: the vocabulary is
+    // the index. Counting it at the maximum idf would punish every draft
+    // that introduces a new name, which is most of them.
+    let weigh = |refs: &[String]| -> Vec<f64> {
+        refs.iter()
+            .map(|r| weights.get(r.as_str()).copied().unwrap_or(0.0))
+            .collect()
+    };
+    let norm_of = |ws: &[f64]| -> f64 { ws.iter().map(|w| w * w).sum::<f64>().sqrt() };
+    let old_w: Vec<Vec<f64>> = olds.iter().map(|o| weigh(&o.entry.refs)).collect();
+    let old_norms: Vec<f64> = old_w.iter().map(|ws| norm_of(ws)).collect();
+    // The heaviest weight a name can have in this corpus: df = 1.
+    let max_w = idf(n_old, 1);
+
     let mut name_match: Vec<NameMatch> = Vec::new();
     let mut shape_match: Vec<ShapeMatch> = Vec::new();
+    // Scratch for the inverted-index pass, reused across the candidate's
+    // symbols: a counter per old entry and the entries it touched.
+    let mut count: Vec<u32> = vec![0; olds.len()];
+    let mut touched: Vec<usize> = Vec::new();
     for s in new {
         if let Some(idxs) = by_name.get(&s.name) {
             for &idx in idxs.iter().take(3) {
@@ -236,11 +319,13 @@ pub fn query(
         let sig_new = skel.map(|k| signature_of(k, SIGNATURE_K));
         let mut best_shape = 0.0f64;
         let mut shape_idx: Option<usize> = None;
-        // Every refs match over the threshold, `(old index, overlap,
-        // shape)`, kept as a list: the signal answers «check these», and
-        // the real twin is not always the single best-scoring one. Among
-        // equal overlaps the structurally closer entry goes first.
-        let mut ref_hits: Vec<(usize, f64, f64)> = Vec::new();
+        // Every refs match that passed the evidence rule, kept with its
+        // scores: the signal answers «check these», and the family is
+        // ranked by cosine after requiring a clear lead. `overlap` stays
+        // the unweighted share of the smaller set for the output.
+        let mut ref_hits: Vec<RefHit> = Vec::new();
+        let new_w = weigh(&s.refs);
+        let new_norm = norm_of(&new_w);
         for (idx, old) in olds.iter().enumerate() {
             let shape = match (&sig_new, &old.signature) {
                 (Some(a), Some(b)) => jaccard(a, b),
@@ -250,32 +335,78 @@ pub fn query(
                 best_shape = shape;
                 shape_idx = Some(idx);
             }
-            if !s.refs.is_empty() && !old.entry.refs.is_empty() {
-                let inter = intersection_len(&s.refs, &old.entry.refs);
-                // Below the evidence floor a pair is not even a candidate:
-                // a handful of generic names is a coincidence of
-                // vocabulary, and a tiny old set would score 1.0 on them.
-                if inter >= MIN_SHARED_REFS {
-                    let (_, overlap) = refs_scores(inter, s.refs.len(), old.entry.refs.len());
-                    if overlap >= threshold {
-                        ref_hits.push((idx, overlap, shape));
+        }
+        // Refs candidates come from the inverted index, not from every old
+        // symbol: only entries sharing a name are counted, and only those
+        // reaching the evidence floor pay for the weighted pass.
+        for name in &s.refs {
+            if let Some(idxs) = by_ref.get(name.as_str()) {
+                for &idx in idxs {
+                    if count[idx] == 0 {
+                        touched.push(idx);
                     }
+                    count[idx] += 1;
                 }
             }
         }
+        while let Some(idx) = touched.pop() {
+            let shared = count[idx] as usize;
+            count[idx] = 0;
+            if shared < MIN_SHARED_REFS {
+                continue;
+            }
+            let (cos, shared, top) =
+                weighted_cosine(&s.refs, &olds[idx].entry.refs, new_norm, old_norms[idx], &old_w[idx]);
+            let prec = if new_norm == 0.0 {
+                0.0
+            } else {
+                cos * old_norms[idx] / new_norm
+            };
+            if prec >= MIN_REF_PRECISION && top * ANCHOR_DIVISOR >= max_w {
+                let shape = match (&sig_new, &olds[idx].signature) {
+                    (Some(a), Some(b)) => jaccard(a, b),
+                    _ => 0.0,
+                };
+                ref_hits.push(RefHit {
+                    idx,
+                    cos,
+                    prec,
+                    shape,
+                    shared,
+                });
+            }
+        }
+        let overlap_of = |shared: usize, old: usize| -> f64 {
+            let min = s.refs.len().min(old);
+            if min == 0 {
+                0.0
+            } else {
+                shared as f64 / min as f64
+            }
+        };
+        // Strongest cosine first: it is the measure the lead is checked on,
+        // and the entry the user should look at first. Precision and shape
+        // break ties.
         ref_hits.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
+            b.cos
+                .partial_cmp(&a.cos)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
-                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| b.prec.partial_cmp(&a.prec).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| b.shape.partial_cmp(&a.shape).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| a.idx.cmp(&b.idx))
         });
+        // No clear winner: a list of tied lookalikes does not answer «this
+        // already exists», it only buries the real one.
+        if ref_hits.len() > 1 && ref_hits[0].cos < ref_hits[1].cos + MIN_LEAD_COS {
+            ref_hits.clear();
+        }
         ref_hits.truncate(REFS_TOP);
         if best_shape >= threshold {
             if let Some(idx) = shape_idx {
                 let both = ref_hits
                     .iter()
-                    .find(|(i, ..)| *i == idx)
-                    .map(|(_, o, _)| *o);
+                    .find(|h| h.idx == idx)
+                    .map(|h| overlap_of(h.shared, olds[idx].entry.refs.len()));
                 shape_match.push(ShapeMatch {
                     name: s.name.clone(),
                     jaccard: py_round(best_shape, 2),
@@ -284,10 +415,11 @@ pub fn query(
                     signal: if both.is_some() { "both" } else { "shape" }.to_owned(),
                     overlap: both.map(|o| py_round(o, 2)).unwrap_or(0.0),
                 });
-                ref_hits.retain(|(i, ..)| *i != idx);
+                ref_hits.retain(|h| h.idx != idx);
             }
         }
-        for (idx, overlap, _) in ref_hits {
+        for h in ref_hits {
+            let idx = h.idx;
             let j = match (&sig_new, &olds[idx].signature) {
                 (Some(a), Some(b)) => jaccard(a, b),
                 _ => 0.0,
@@ -298,7 +430,7 @@ pub fn query(
                 kind: "similar".to_owned(),
                 already_in: olds[idx].entry.loc(),
                 signal: "calls".to_owned(),
-                overlap: py_round(overlap, 2),
+                overlap: py_round(overlap_of(h.shared, olds[idx].entry.refs.len()), 2),
             });
         }
     }
@@ -429,5 +561,57 @@ mod tests {
         new.refs = refs(&["clone", "otra_cosa", "y_otra"]);
         let r = query(&index, &[new], "b.rs", DEFAULT_THRESHOLD);
         assert!(r.by_shape.is_empty(), "{r:?}");
+    }
+
+    /// An entry with refs and no skeleton: only the refs signal can see it.
+    fn ref_entry(name: &str, file: &str, line: u32, names: &[&str]) -> IndexEntry {
+        let mut e = entry(name, file, line, "function", None);
+        e.refs = refs(names);
+        e
+    }
+
+    /// The corpus both rarity tests share: twenty symbols all using the
+    /// same generic vocabulary, plus the original at `orient.rs:700`.
+    fn rare_corpus() -> Vec<(String, Vec<IndexEntry>)> {
+        let common = ["clone", "collect", "iter", "len", "map", "push", "to_owned", "unwrap"];
+        let mut index = Vec::new();
+        for i in 0..20 {
+            let mut names = common.to_vec();
+            names.push(["alpha", "beta", "gamma", "delta", "epsilon"][i % 5]);
+            index.push((format!("f{i}.rs"), vec![ref_entry(&format!("f{i}"), &format!("f{i}.rs"), 1, &names)]));
+        }
+        let mut original = common.to_vec();
+        original.extend(["call_order", "strong_edges", "symbols"]);
+        index.push(("orient.rs".to_owned(), vec![ref_entry("llamadores", "orient.rs", 700, &original)]));
+        index
+    }
+
+    #[test]
+    fn common_names_alone_do_not_warn() {
+        let index = rare_corpus();
+        // Shares only the generic vocabulary; its distinctive names are
+        // nowhere in the corpus.
+        let mut new = ref_entry("borrador", "draft.rs", 1, &[
+            "clone", "collect", "iter", "len", "map", "push", "to_owned", "unwrap", "drain",
+            "peek", "zip",
+        ]);
+        new.skeleton = Some(SKEL_FAR.to_owned());
+        let r = query(&index, &[new], "draft.rs", DEFAULT_THRESHOLD);
+        assert!(r.by_shape.is_empty(), "{r:?}");
+    }
+
+    #[test]
+    fn rare_field_names_match_and_the_original_goes_first() {
+        let index = rare_corpus();
+        // Same generic vocabulary plus the original's distinctive fields.
+        let mut new = ref_entry("reescritura", "draft.rs", 1, &[
+            "call_order", "clone", "collect", "iter", "len", "map", "push", "strong_edges",
+            "symbols", "to_owned", "unwrap",
+        ]);
+        new.skeleton = Some(SKEL_FAR.to_owned());
+        let r = query(&index, &[new], "draft.rs", DEFAULT_THRESHOLD);
+        assert!(!r.by_shape.is_empty(), "{r:?}");
+        assert_eq!(r.by_shape[0].already_in, "orient.rs:700", "{r:?}");
+        assert_eq!(r.by_shape[0].signal, "calls", "{r:?}");
     }
 }

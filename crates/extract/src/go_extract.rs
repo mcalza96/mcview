@@ -64,17 +64,6 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
-/// Preorder walk, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
-}
-
 fn line_of(node: Node) -> u32 {
     (node.start_position().row + 1) as u32
 }
@@ -176,7 +165,7 @@ fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
             }
             "range_clause" => {
                 if let Some(left) = n.child_by_field_name("left") {
-                    for w in walk(left) {
+                    for w in crate::walk_nodes(left) {
                         if w.kind() == "identifier" {
                             out.insert((line_of(w), text(w, src).to_owned()));
                         }
@@ -589,7 +578,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         return Some(FileFacts::default());
     };
     let root = tree.root_node();
-    let nodes = walk(root);
+    let nodes = crate::walk_nodes(root);
     let package = package_of(root, src);
 
     // Symbols: functions, methods (+owner), types, package-level

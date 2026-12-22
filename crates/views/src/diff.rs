@@ -273,6 +273,17 @@ pub struct NewEdge {
     pub callers: usize,
 }
 
+/// Un subcomando del propio proyecto que tenía una invocación de producción
+/// en la base y ninguna en HEAD (T-RUST-19CV): `palabras` son las palabras
+/// del subcomando (`config env-cache`) y `evidencia`, `archivo:línea` de cada
+/// invocación perdida en la base. La lectura de invocaciones vive en el CLI
+/// (`cmd_diff`), que llena la lista; `compare` la deja vacía.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InvocacionPerdida {
+    pub palabras: Vec<String>,
+    pub evidencia: Vec<String>,
+}
+
 /// The typed signals of `compare` — no single score, by design.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DiffReport {
@@ -305,6 +316,12 @@ pub struct DiffReport {
     /// goldens and old reports readable (T-RUST-19DG).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub movidas: usize,
+    /// Subcommands of this project that had a production invocation in the
+    /// base and none in HEAD (T-RUST-19CV). `compare` leaves it empty (the
+    /// scan needs the repository, not the snapshots) and the CLI fills it;
+    /// default keeps the goldens and old reports readable.
+    #[serde(default)]
+    pub invocaciones_perdidas: Vec<InvocacionPerdida>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -801,6 +818,9 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         change_heat_pct: round2(heat),
         files_touched,
         movidas,
+        // El escaneo de invocaciones necesita el repositorio, no las
+        // instantáneas: lo llena el CLI y `verdict` lo lee si viene.
+        invocaciones_perdidas: Vec::new(),
     }
 }
 
@@ -922,6 +942,22 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             "{} symbol(s) lost their last direct product use: {}",
             d.lost_last_product_use.len(),
             few_names(&names)
+        ));
+    }
+    if !d.invocaciones_perdidas.is_empty() {
+        revisar = true;
+        let rows: Vec<String> = d
+            .invocaciones_perdidas
+            .iter()
+            .map(|p| match p.evidencia.first() {
+                Some(e) => format!("{} ({e})", p.palabras.join(" ")),
+                None => p.palabras.join(" "),
+            })
+            .collect();
+        signals.push(format!(
+            "{} subcomando(s) del proyecto sin invocación de producción: {}",
+            d.invocaciones_perdidas.len(),
+            few_names(&rows)
         ));
     }
     if d.net_symbols.get("core").copied().unwrap_or(0) > 0 && d.change_heat_pct < 0.05 {

@@ -78,17 +78,6 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
-/// Preorder walk, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
-}
-
 fn line_of(node: Node) -> u32 {
     (node.start_position().row + 1) as u32
 }
@@ -535,7 +524,7 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
     let Some(tp) = fn_node.child_by_field_name("type_parameters") else {
         return out;
     };
-    for tpn in walk(tp) {
+    for tpn in crate::walk_nodes(tp) {
         if tpn.kind() != "type_parameter" {
             continue;
         }
@@ -546,7 +535,7 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
         if pname.is_empty() {
             continue;
         }
-        for b in walk(tpn) {
+        for b in crate::walk_nodes(tpn) {
             if b.kind() != "trait_bounds" {
                 continue;
             }
@@ -574,7 +563,7 @@ fn type_trait_of(
     src: &str,
     bounds: &BTreeMap<String, Vec<String>>,
 ) -> Option<Vec<String>> {
-    for t in walk(ty) {
+    for t in crate::walk_nodes(ty) {
         if t.kind() == "dynamic_type" {
             if let Some(tr) = t
                 .child_by_field_name("trait")
@@ -594,7 +583,7 @@ fn type_trait_of(
         }
     }
     if !bounds.is_empty() {
-        for t in walk(ty) {
+        for t in crate::walk_nodes(ty) {
             if t.kind() == "type_identifier" {
                 if let Some(segs) = bounds.get(text(t, src)) {
                     return Some(segs.clone());
@@ -667,7 +656,7 @@ fn type_use_site<'a>(
         // código lo usara. Los parámetros (`<W>`) siguen cubiertos por el
         // recorte de rol `name` y por `generic_params`.
         if let Some(tp) = p.child_by_field_name("type_parameters") {
-            for t in walk(tp) {
+            for t in crate::walk_nodes(tp) {
                 if t.kind() == "type_parameter" {
                     if let Some(nm) = t.child_by_field_name("name") {
                         generic_params.insert(text(nm, src).to_owned());
@@ -731,7 +720,7 @@ fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
         let sname = text(name_node, src).to_owned();
         out.names.insert(sname.clone());
         let bounds = generic_bounds(n, src);
-        for d in walk(n) {
+        for d in crate::walk_nodes(n) {
             if d.kind() != "field_declaration" {
                 continue;
             }
@@ -754,7 +743,7 @@ fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
 /// The same-file struct a type node names: first type segment (in walk
 /// order) that a `struct_item` in this file defines.
 fn struct_name_of_type(ty: Node, src: &str, names: &BTreeSet<String>) -> Option<String> {
-    for t in walk(ty) {
+    for t in crate::walk_nodes(ty) {
         if matches!(t.kind(), "type_identifier" | "scoped_type_identifier") {
             if let Some(segs) = path_segments(t, src) {
                 if let Some(last) = segs.last() {
@@ -800,7 +789,7 @@ fn enclosing_impl_type<'a>(
     while let Some(p) = parent_in(cur, parents) {
         if p.kind() == "impl_item" {
             let ty = p.child_by_field_name("type")?;
-            for t in walk(ty) {
+            for t in crate::walk_nodes(ty) {
                 if t.kind() == "type_identifier" {
                     return Some(text(t, src).to_owned());
                 }
@@ -3076,7 +3065,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         if name.is_empty() {
             continue;
         }
-        for sub in walk(n) {
+        for sub in crate::walk_nodes(n) {
             if sub.kind() != "macro_rule" {
                 continue;
             }
@@ -3229,7 +3218,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         if n.kind() != "use_declaration" {
             continue;
         }
-        for sub in walk(n) {
+        for sub in crate::walk_nodes(n) {
             if sub.kind() != "use_as_clause" {
                 continue;
             }
@@ -4178,7 +4167,7 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
     };
     let diff = changed_lines(before, after);
     let mut out = Vec::new();
-    for n in walk(tree.root_node()) {
+    for n in crate::walk_nodes(tree.root_node()) {
         match n.kind() {
             "match_expression" => {
                 let Some(body) = n.child_by_field_name("body") else { continue };
@@ -4269,4 +4258,846 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
         }
     }
     out
+}
+
+// ------------------------------------------------------------- invocaciones
+
+/// Un enlace `let`/`const`/`static` de un nombre a una expresión, con su
+/// ámbito y su posición: vale el último antes del uso.
+struct Enlace<'a> {
+    scope: Option<Node<'a>>,
+    name: String,
+    at: usize,
+    value: Node<'a>,
+}
+
+/// Ámbito de una expresión Rust: la función o closure que la contiene;
+/// `None` en el módulo (ahí viven los `const`/`static`).
+fn scope_de(n: Node<'_>) -> Option<Node<'_>> {
+    let mut cur = n.parent();
+    while let Some(x) = cur {
+        if matches!(x.kind(), "function_item" | "closure_expression") {
+            return Some(x);
+        }
+        cur = x.parent();
+    }
+    None
+}
+
+fn enlaces<'a>(root: Node<'a>, src: &str) -> Vec<Enlace<'a>> {
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        let (nombre, valor) = match n.kind() {
+            "let_declaration" => {
+                let (Some(p), Some(v)) = (
+                    n.child_by_field_name("pattern"),
+                    n.child_by_field_name("value"),
+                ) else {
+                    continue;
+                };
+                // `let mut c`: el patrón ya es el identificador; un patrón
+                // compuesto (`let (a, b)`) no liga un nombre solo.
+                if p.kind() != "identifier" {
+                    continue;
+                }
+                (p, v)
+            }
+            "const_item" | "static_item" => {
+                let (Some(p), Some(v)) = (
+                    n.child_by_field_name("name"),
+                    n.child_by_field_name("value"),
+                ) else {
+                    continue;
+                };
+                (p, v)
+            }
+            _ => continue,
+        };
+        out.push(Enlace {
+            scope: scope_de(n),
+            name: text(nombre, src).to_owned(),
+            at: n.start_byte(),
+            value: valor,
+        });
+    }
+    out
+}
+
+/// El último enlace de `name` antes de `at` en el mismo ámbito (o en el
+/// módulo, donde viven los `const`).
+fn enlace_antes<'n, 'e>(
+    enlaces: &'e [Enlace<'n>],
+    name: &str,
+    at: usize,
+    scope: Option<Node<'n>>,
+) -> Option<&'e Enlace<'n>> {
+    enlaces
+        .iter()
+        .filter(|e| e.name == name && e.at < at && (e.scope == scope || e.scope.is_none()))
+        .max_by_key(|e| (e.scope == scope, e.at))
+}
+
+/// Prefijo literal de un arreglo y si trae alguna opción (`-…`): un arreglo
+/// de argumentos de comando casi siempre la trae, una tabla de subcomandos
+/// no. Los comentarios no son elementos.
+fn arreglo_literal(n: Node, src: &str) -> (Vec<String>, bool) {
+    let mut palabras = Vec::new();
+    let mut flag = false;
+    let mut cortado = false;
+    for c in crate::invocaciones::named_children(n) {
+        if c.is_extra() {
+            continue;
+        }
+        let Some(w) = literal_rust(c, src) else {
+            cortado = true;
+            continue;
+        };
+        if w.starts_with('-') {
+            flag = true;
+            cortado = true;
+        } else if !cortado {
+            palabras.push(w);
+        }
+    }
+    (palabras, flag)
+}
+
+/// Las palabras de un arreglo, siguiendo `&[...]`, `vec![...]` y variables
+/// ligadas a un arreglo, y si trae alguna opción.
+fn palabras_arreglo<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    at: usize,
+    vistos: &mut BTreeSet<usize>,
+) -> Option<(Vec<String>, bool)> {
+    match n.kind() {
+        "array_expression" => Some(arreglo_literal(n, src)),
+        "macro_invocation" => {
+            // `vec![...]`: el arreglo construido por la macro.
+            let m = n.child_by_field_name("macro")?;
+            if text(m, src) != "vec" {
+                return None;
+            }
+            let tt = crate::invocaciones::named_children(n)
+                .into_iter()
+                .find(|c| c.kind() == "token_tree")?;
+            Some(arreglo_literal(tt, src))
+        }
+        "reference_expression" | "parenthesized_expression" => {
+            let inner = n
+                .child_by_field_name("value")
+                .or_else(|| n.named_child(0))?;
+            palabras_arreglo(inner, src, enlaces, at, vistos)
+        }
+        "identifier" => {
+            let e = enlace_antes(enlaces, text(n, src), at, scope_de(n))?;
+            if !vistos.insert(e.at) {
+                return None;
+            }
+            palabras_arreglo(e.value, src, enlaces, e.at, vistos)
+        }
+        _ => None,
+    }
+}
+
+/// Un `Command` evaluado: el binario, si es literal, y las palabras que su
+/// cadena de métodos agrega.
+#[derive(Default)]
+struct Comando {
+    binario: Option<String>,
+    palabras: Vec<String>,
+}
+
+/// Una llamada `c.arg(…)`/`c.args(…)` sobre una variable, con su ámbito y su
+/// posición: un `Command` armado por partes.
+struct Mutacion<'a> {
+    scope: Option<Node<'a>>,
+    name: String,
+    at: usize,
+    call: Node<'a>,
+}
+
+/// Las mutaciones `var.arg(…)`/`var.args(…)` del archivo, en orden.
+fn mutaciones<'a>(root: Node<'a>, src: &str) -> Vec<Mutacion<'a>> {
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        if n.kind() != "call_expression" {
+            continue;
+        }
+        let Some(func) = n.child_by_field_name("function") else {
+            continue;
+        };
+        if func.kind() != "field_expression" {
+            continue;
+        }
+        let Some(val) = func.child_by_field_name("value") else {
+            continue;
+        };
+        if val.kind() != "identifier" {
+            continue;
+        }
+        let campo = func
+            .child_by_field_name("field")
+            .map(|f| text(f, src))
+            .unwrap_or("");
+        if !matches!(campo, "arg" | "args") {
+            continue;
+        }
+        out.push(Mutacion {
+            scope: scope_de(n),
+            name: text(val, src).to_owned(),
+            at: val.start_byte(),
+            call: n,
+        });
+    }
+    out
+}
+
+/// Suma a `c` lo que una mutación previa de la misma variable agregó.
+fn suma_mutacion<'n>(
+    c: &mut Comando,
+    call: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    vistos: &mut BTreeSet<usize>,
+) {
+    let Some(func) = call.child_by_field_name("function") else {
+        return;
+    };
+    let campo = func
+        .child_by_field_name("field")
+        .map(|f| text(f, src))
+        .unwrap_or("");
+    match campo {
+        "arg" => {
+            if let Some(w) = primer_argumento(call).and_then(|a| literal_rust(a, src)) {
+                if !w.starts_with('-') {
+                    c.palabras.push(w);
+                }
+            }
+        }
+        "args" => {
+            if let Some(a) = primer_argumento(call) {
+                if let Some((ws, _)) = palabras_arreglo(a, src, enlaces, call.start_byte(), vistos) {
+                    c.palabras.extend(ws);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn es_command_new(func: Node, src: &str) -> bool {
+    if func.kind() != "scoped_identifier" {
+        return false;
+    }
+    let Some(name) = func.child_by_field_name("name") else {
+        return false;
+    };
+    text(name, src) == "new"
+        && func
+            .child_by_field_name("path")
+            .is_some_and(|p| last_segment(text(p, src)) == "Command")
+}
+
+/// Evalúa una expresión como comando: `Command::new(…)` más toda su cadena de
+/// métodos. Los métodos que no son `arg`/`args` (`env`, `current_dir`,
+/// `status`, …) conservan lo acumulado en vez de cortar la cadena.
+fn comando<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    muts: &[Mutacion<'n>],
+    vistos: &mut BTreeSet<usize>,
+) -> Option<Comando> {
+    match n.kind() {
+        "call_expression" => {
+            let func = n.child_by_field_name("function")?;
+            if func.kind() == "field_expression" {
+                let mut c = comando(func.child_by_field_name("value")?, src, enlaces, muts, vistos)?;
+                let field = func
+                    .child_by_field_name("field")
+                    .map(|f| text(f, src))
+                    .unwrap_or("");
+                match field {
+                    "arg" => {
+                        let Some(w) = primer_argumento(n).and_then(|a| literal_rust(a, src))
+                        else {
+                            return Some(c);
+                        };
+                        if w.starts_with('-') {
+                            return Some(c);
+                        }
+                        c.palabras.push(w);
+                    }
+                    "args" => {
+                        if let Some(a) = primer_argumento(n) {
+                            if let Some((ws, _)) =
+                                palabras_arreglo(a, src, enlaces, n.start_byte(), vistos)
+                            {
+                                c.palabras.extend(ws);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Some(c)
+            } else if es_command_new(func, src) {
+                Some(Comando {
+                    binario: primer_argumento(n).and_then(|a| literal_rust(a, src)),
+                    palabras: Vec::new(),
+                })
+            } else {
+                None
+            }
+        }
+        "identifier" => {
+            let name = text(n, src);
+            let e = enlace_antes(enlaces, name, n.start_byte(), scope_de(n))?;
+            if !vistos.insert(e.at) {
+                return None;
+            }
+            let mut c = comando(e.value, src, enlaces, muts, vistos)?;
+            // El `Command` se arma por partes: `c.arg("config"); c.arg("limpiar");`
+            // ya sumó lo anterior cuando se evalúa cada sentencia. Solo las
+            // mutaciones de este mismo enlace, antes de reasignar la variable.
+            let fin = enlaces
+                .iter()
+                .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+                .map(|x| x.at)
+                .min()
+                .unwrap_or(usize::MAX);
+            for m in muts.iter().filter(|m| {
+                m.name == name
+                    && m.scope == e.scope
+                    && m.at > e.at
+                    && m.at < fin
+                    && m.at < n.start_byte()
+            }) {
+                suma_mutacion(&mut c, m.call, src, enlaces, vistos);
+            }
+            Some(c)
+        }
+        "parenthesized_expression" => comando(n.named_child(0)?, src, enlaces, muts, vistos),
+        _ => None,
+    }
+}
+
+/// ¿`n` es el valor de un método de una cadena? Solo se procesa el extremo
+/// exterior de cada cadena: evaluarla desde ahí ya la recorre entera.
+fn es_eslabon(n: Node) -> bool {
+    let Some(fe) = n.parent() else {
+        return false;
+    };
+    if fe.kind() != "field_expression" || fe.child_by_field_name("value") != Some(n) {
+        return false;
+    }
+    fe.parent()
+        .is_some_and(|c| c.kind() == "call_expression" && c.child_by_field_name("function") == Some(fe))
+}
+
+/// La raíz de una cadena de métodos: `c` en `c.env(…).arg(…)`.
+fn raiz_de_cadena(mut n: Node) -> Option<Node> {
+    loop {
+        match n.kind() {
+            "identifier" => return Some(n),
+            "parenthesized_expression" => n = n.named_child(0)?,
+            "call_expression" => n = n.child_by_field_name("function")?,
+            "field_expression" => n = n.child_by_field_name("value")?,
+            _ => return None,
+        }
+    }
+}
+
+/// Palabras que una cadena de métodos sobre una variable agrega por encima de
+/// ella, en el orden del comando: `c.env(…).arg("x")` → `["x"]`.
+fn palabras_de_cadena<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    vistos: &mut BTreeSet<usize>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = n;
+    loop {
+        match cur.kind() {
+            "parenthesized_expression" => {
+                let Some(inner) = cur.named_child(0) else {
+                    break;
+                };
+                cur = inner;
+            }
+            "call_expression" => {
+                let Some(func) = cur.child_by_field_name("function") else {
+                    break;
+                };
+                if func.kind() != "field_expression" {
+                    break;
+                }
+                let campo = func
+                    .child_by_field_name("field")
+                    .map(|f| text(f, src))
+                    .unwrap_or("");
+                match campo {
+                    "arg" => {
+                        if let Some(w) = primer_argumento(cur).and_then(|a| literal_rust(a, src)) {
+                            if !w.starts_with('-') {
+                                out.push(w);
+                            }
+                        }
+                    }
+                    "args" => {
+                        if let Some(a) = primer_argumento(cur) {
+                            if let Some((ws, _)) =
+                                palabras_arreglo(a, src, enlaces, cur.start_byte(), vistos)
+                            {
+                                out.extend(ws);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                let Some(value) = func.child_by_field_name("value") else {
+                    break;
+                };
+                cur = value;
+            }
+            _ => break,
+        }
+    }
+    out.reverse();
+    out
+}
+
+/// Un `Command` ligado a una variable es una sola invocación: las palabras de
+/// su inicializador y de todas sus sentencias, con la línea del primer
+/// `arg`/`args` que agrega palabras (o la del inicializador). Devuelve también
+/// los nodos que el recorrido general ya no debe contar por separado.
+fn por_partes<'n>(
+    root: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    muts: &[Mutacion<'n>],
+    tree: &tree_sitter::Tree,
+) -> (Vec<crate::invocaciones::Lanzamiento>, BTreeSet<usize>) {
+    use crate::invocaciones::Lanzamiento;
+    let mut out = Vec::new();
+    let mut saltar = BTreeSet::new();
+    let llamadas: Vec<Node> = crate::walk_nodes(root)
+        .into_iter()
+        .filter(|n| n.kind() == "call_expression" && !es_eslabon(*n))
+        .collect();
+    for e in enlaces {
+        let fin = enlaces
+            .iter()
+            .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+            .map(|x| x.at)
+            .min()
+            .unwrap_or(usize::MAX);
+        let propias: Vec<&Mutacion> = muts
+            .iter()
+            .filter(|m| m.name == e.name && m.scope == e.scope && m.at > e.at && m.at < fin)
+            .collect();
+        if propias.is_empty() {
+            continue;
+        }
+        let Some(mut c) = comando(e.value, src, enlaces, &[], &mut BTreeSet::new()) else {
+            continue;
+        };
+        let mut linea = None;
+        for m in &propias {
+            let antes = c.palabras.len();
+            suma_mutacion(&mut c, m.call, src, enlaces, &mut BTreeSet::new());
+            if linea.is_none() && c.palabras.len() > antes {
+                linea = Some(line_of(m.call));
+            }
+        }
+        // Cadenas sobre la variable (`c.env(…).arg(…)`): suman palabras que
+        // ninguna sentencia suelta registra. Se suma una vez cada una, en orden.
+        for n in &llamadas {
+            let Some(raiz) = raiz_de_cadena(*n) else {
+                continue;
+            };
+            if raiz.kind() != "identifier"
+                || text(raiz, src) != e.name
+                || scope_de(*n) != e.scope
+                || enlace_antes(enlaces, &e.name, raiz.start_byte(), e.scope).map(|x| x.at)
+                    != Some(e.at)
+            {
+                continue;
+            }
+            saltar.insert(n.start_byte());
+            let directa = n
+                .child_by_field_name("function")
+                .and_then(|f| f.child_by_field_name("value"))
+                .is_some_and(|v| v.kind() == "identifier");
+            if directa {
+                continue;
+            }
+            for w in palabras_de_cadena(*n, src, enlaces, &mut BTreeSet::new()) {
+                if !c.palabras.contains(&w) {
+                    c.palabras.push(w);
+                }
+            }
+        }
+        if c.palabras.is_empty() {
+            continue;
+        }
+        saltar.insert(e.value.start_byte());
+        out.push(Lanzamiento {
+            line: linea.unwrap_or_else(|| line_of(e.value)),
+            binario: c.binario,
+            palabras: c.palabras,
+            test: en_test_rust(e.value, src, tree),
+        });
+    }
+    (out, saltar)
+}
+
+/// ¿El identificador llega como argumento de una llamada, sin pasar por otra
+/// cosa? `aux(&exe, &args)` sí; `args[0]`, `tabla[args]` o `x == args` no.
+fn es_argumento(mut n: Node) -> bool {
+    while let Some(p) = n.parent() {
+        match p.kind() {
+            "arguments" => return true,
+            "reference_expression" | "parenthesized_expression" => n = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Palabras que sobreviven como argumento de una llamada, no como tabla ni
+/// comparación: `let args = ["motor", "run", …]; aux(&exe, &args);` es un
+/// lanzamiento movido a un auxiliar, no una pérdida. Solo da holgura a HEAD:
+/// el llamador las usa para descartar avisos, nunca para crearlos.
+fn indirectas<'n>(
+    root: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    tree: &tree_sitter::Tree,
+) -> Vec<crate::invocaciones::Lanzamiento> {
+    let mut out = Vec::new();
+    let all = crate::walk_nodes(root);
+    // Posiciones donde cada nombre llega como argumento de una llamada, en
+    // orden: cada enlace pregunta por la primera después de él.
+    let mut usos: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for &n in &all {
+        if n.kind() == "identifier" && es_argumento(n) {
+            usos.entry(text(n, src).to_owned())
+                .or_default()
+                .push(n.start_byte());
+        }
+    }
+    for e in enlaces {
+        let mut vistos = BTreeSet::new();
+        let Some((palabras, flag)) = palabras_arreglo(e.value, src, enlaces, e.at, &mut vistos)
+        else {
+            continue;
+        };
+        // Sin una opción no parece un arreglo de argumentos: una tabla de
+        // subcomandos o de configuración no da holgura.
+        if palabras.is_empty() || !flag {
+            continue;
+        }
+        let fin = enlaces
+            .iter()
+            .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+            .map(|x| x.at)
+            .min()
+            .unwrap_or(usize::MAX);
+        let usado = usos.get(&e.name).is_some_and(|v| {
+            let i = v.partition_point(|p| *p <= e.at);
+            v.get(i).is_some_and(|p| *p < fin)
+        });
+        if usado {
+            out.push(crate::invocaciones::Lanzamiento {
+                line: line_of(e.value),
+                binario: None,
+                palabras,
+                test: en_test_rust(e.value, src, tree),
+            });
+        }
+    }
+    out
+}
+
+/// T-RUST-19CV: invocaciones `Command::new(…)` con su cadena de métodos
+/// (`.arg(…)`/`.args(…)`, también a través de una variable) y literales de
+/// cadena del archivo, leídos del AST.
+pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
+    use crate::invocaciones::{Lanzamiento, Lanzamientos, Literal};
+    let mut out = Lanzamientos::default();
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return out;
+    }
+    let Some(tree) = parser.parse(src, None) else {
+        return out;
+    };
+    let root = tree.root_node();
+    let all = crate::walk_nodes(root);
+    let enlaces = enlaces(root, src);
+    let muts = mutaciones(root, src);
+    let (partes, saltar) = por_partes(root, src, &enlaces, &muts, &tree);
+    // Tramos de las invocaciones: un literal dentro de una no es un literal
+    // aparte (`--diff` pregunta por literales que no sean otra invocación).
+    let mut tramos: Vec<(usize, usize)> = Vec::new();
+    for &n in &all {
+        if n.kind() != "call_expression" || es_eslabon(n) {
+            continue;
+        }
+        if saltar.contains(&n.start_byte()) {
+            tramos.push((n.start_position().row, n.end_position().row));
+            continue;
+        }
+        let mut vistos = BTreeSet::new();
+        let Some(c) = comando(n, src, &enlaces, &muts, &mut vistos) else {
+            continue;
+        };
+        if c.palabras.is_empty() {
+            continue;
+        }
+        tramos.push((n.start_position().row, n.end_position().row));
+        out.invocaciones.push(Lanzamiento {
+            line: line_of(n),
+            binario: c.binario,
+            palabras: c.palabras,
+            test: en_test_rust(n, src, &tree),
+        });
+    }
+    out.invocaciones.extend(partes);
+    out.indirectas = indirectas(root, src, &enlaces, &tree);
+    for &n in &all {
+        if n.kind() != "string_literal" && n.kind() != "raw_string_literal" {
+            continue;
+        }
+        if en_atributo_o_macro(n) {
+            continue;
+        }
+        if tramos
+            .iter()
+            .any(|(a, b)| n.start_position().row >= *a && n.end_position().row <= *b)
+        {
+            continue;
+        }
+        let Some(value) = string_value(text(n, src)) else {
+            continue;
+        };
+        out.literales.push(Literal {
+            line: line_of(n),
+            value,
+            test: en_test_rust(n, src, &tree),
+        });
+    }
+    out.invocaciones
+        .sort_by(|a, b| (a.line, &a.palabras).cmp(&(b.line, &b.palabras)));
+    out.indirectas
+        .sort_by(|a, b| (a.line, &a.palabras).cmp(&(b.line, &b.palabras)));
+    out.literales
+        .sort_by(|a, b| (a.line, &a.value).cmp(&(b.line, &b.value)));
+    out
+}
+
+/// El primer argumento de una llamada, desarmando el `expression_list`.
+fn primer_argumento(call: Node) -> Option<Node> {
+    let args = call.child_by_field_name("arguments")?;
+    let first = args.named_child(0)?;
+    Some(if first.kind() == "expression_list" {
+        first.named_child(0).unwrap_or(first)
+    } else {
+        first
+    })
+}
+
+/// Valor del literal de cadena en `n`, o `None` si no lo es.
+fn literal_rust(n: Node, src: &str) -> Option<String> {
+    match n.kind() {
+        "string_literal" | "raw_string_literal" => string_value(text(n, src)),
+        _ => None,
+    }
+}
+
+/// ¿El literal vive en un atributo (`#[doc = "..."]`) o en el token tree de
+/// una macro? No es código propio: no cuenta como literal.
+fn en_atributo_o_macro(mut n: Node) -> bool {
+    while let Some(p) = n.parent() {
+        if p.kind() == "attribute_item" {
+            return true;
+        }
+        if p.kind() == "token_tree" && p.parent().is_some_and(|g| g.kind() == "macro_invocation") {
+            return true;
+        }
+        n = p;
+    }
+    false
+}
+
+/// Test scope de una invocación: el archivo/módulo (`in_test_scope`), o
+/// `#[test]`/`#[cfg(test)]` en cualquier ítem que la contenga.
+fn en_test_rust(n: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
+    if in_test_scope(n, src, tree) {
+        return true;
+    }
+    let mut cur = n;
+    while let Some(p) = cur.parent() {
+        if matches!(p.kind(), "function_item" | "mod_item" | "impl_item")
+            && (has_cfg_test(p, src) || preceding_attributes(p, src).iter().any(|a| a == "test"))
+        {
+            return true;
+        }
+        cur = p;
+    }
+    false
+}
+
+#[cfg(test)]
+mod invocaciones_tests {
+    use super::invocaciones;
+
+    #[test]
+    fn command_new_con_cadena_de_args() {
+        let l = invocaciones(
+            "fn f() {\n    Command::new(\"relay\").arg(\"config\").arg(\"env-cache\").args([\"--json\", &d]);\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        let i = &l.invocaciones[0];
+        assert_eq!(i.binario.as_deref(), Some("relay"));
+        assert_eq!(i.palabras, ["config", "env-cache"]);
+        assert_eq!(i.line, 2);
+        assert!(!i.test);
+        assert!(!l.literales.iter().any(|x| x.value == "env-cache"), "{l:?}");
+    }
+
+    #[test]
+    fn binario_en_variable() {
+        let l = invocaciones("fn f(bin: &str) {\n    Command::new(bin).arg(\"limpiar\");\n}\n");
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].binario, None);
+        assert_eq!(l.invocaciones[0].palabras, ["limpiar"]);
+    }
+
+    #[test]
+    fn sin_palabras_no_hay_invocacion() {
+        let l = invocaciones("fn f() {\n    Command::new(\"relay\");\n    Command::new(\"relay\").arg(\"--json\");\n}\n");
+        assert!(l.invocaciones.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn otro_command_no_cuenta_si_no_es_command_new() {
+        let l = invocaciones("fn f() {\n    Command::from(\"relay\").arg(\"config\");\n}\n");
+        assert!(l.invocaciones.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn literales_fuera_de_invocaciones_y_de_atributos() {
+        let l = invocaciones(
+            "#[doc = \"env-cache\"]\nfn f() {\n    let x = \"env-cache\";\n    println!(\"env-cache\");\n    Command::new(\"relay\").arg(\"env-cache\");\n}\n",
+        );
+        let vals: Vec<&str> = l.literales.iter().map(|x| x.value.as_str()).collect();
+        assert_eq!(vals, ["env-cache"], "{l:?}");
+    }
+
+    #[test]
+    fn test_por_cfg_test_o_test() {
+        let under_cfg = invocaciones("#[cfg(test)]\nmod t {\n    fn f() { Command::new(\"relay\").arg(\"x\"); }\n}\n");
+        assert!(under_cfg.invocaciones[0].test, "{under_cfg:?}");
+        let under_test = invocaciones("#[test]\nfn t() { Command::new(\"relay\").arg(\"x\"); }\n");
+        assert!(under_test.invocaciones[0].test, "{under_test:?}");
+    }
+
+    #[test]
+    fn metodos_que_no_son_arg_no_cortan_la_cadena() {
+        for src in [
+            "fn f() { Command::new(b).env(\"A\", \"1\").args([\"config\", \"limpiar\"]).status(); }\n",
+            "fn f() { Command::new(b).current_dir(\"/\").args([\"config\", \"limpiar\"]).status(); }\n",
+        ] {
+            let l = invocaciones(src);
+            assert_eq!(l.invocaciones.len(), 1, "{src}: {l:?}");
+            assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{src}: {l:?}");
+        }
+    }
+
+    #[test]
+    fn args_con_referencia_y_comentarios() {
+        let l = invocaciones(
+            "fn f() { Command::new(b).args(&[\"config\", // c\n \"limpiar\"]); }\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn command_en_variable_sigue_sumando_palabras() {
+        let l = invocaciones(
+            "fn f() {\n    let mut c = Command::new(b);\n    c.args([\"config\", \"limpiar\"]);\n}\n",
+        );
+        assert!(
+            l.invocaciones
+                .iter()
+                .any(|i| i.palabras == ["config", "limpiar"]),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn el_arreglo_pasado_a_un_auxiliar_deja_holgura() {
+        // El caso real: los argumentos se mueven a un arreglo y se pasan a
+        // una función auxiliar que hace el `Command::new(...).args(...)`.
+        let l = invocaciones(
+            "fn f() {\n    let args = [\"motor\", \"run\", \"--casa\", casa];\n    reemplazar(&exe, &args);\n}\n",
+        );
+        assert!(
+            l.indirectas.iter().any(|i| i.palabras == ["motor", "run"]),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn una_tabla_o_un_match_no_deja_holgura() {
+        // El CLI que recibe el subcomando también nombra las palabras: eso no
+        // es un lanzamiento y no debe callar el aviso.
+        for src in [
+            "fn f(x: &[&str]) { match x { [\"config\", \"limpiar\"] => {}, _ => {} }; }\n",
+            "fn f() { let tabla = [\"config\", \"limpiar\"]; if tabla == args { return; } }\n",
+            "fn f() { let tabla = [\"config\", \"limpiar\"]; registra(&tabla); }\n",
+            "const SUBS: &[&str] = &[\"config\", \"limpiar\"];\n",
+        ] {
+            let l = invocaciones(src);
+            assert!(l.indirectas.is_empty(), "{src}: {l:?}");
+        }
+    }
+
+    #[test]
+    fn el_command_armado_por_partes_suma_todas_las_palabras() {
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn el_command_por_partes_con_if_y_dos_enlaces() {
+        let l = invocaciones(
+            "fn f(b: &str, x: bool) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    if x {\n        c.arg(\"limpiar\");\n    }\n    c.status();\n    let mut c = Command::new(b);\n    c.arg(\"otro\");\n}\n",
+        );
+        let mut palabras: Vec<Vec<String>> =
+            l.invocaciones.iter().map(|i| i.palabras.clone()).collect();
+        palabras.sort();
+        assert_eq!(palabras, [vec!["config", "limpiar"], vec!["otro"]], "{l:?}");
+    }
+
+    #[test]
+    fn args_con_vec_es_un_arreglo() {
+        let l = invocaciones(
+            "fn f(b: &str) {\n    Command::new(b).args(vec![\"config\", \"limpiar\"]);\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
 }

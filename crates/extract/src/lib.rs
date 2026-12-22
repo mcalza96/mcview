@@ -29,6 +29,7 @@ use tree_sitter::Node;
 pub mod builtins;
 pub mod cache;
 pub mod go_extract;
+pub mod invocaciones;
 pub mod py_ast;
 pub mod serialize;
 pub mod py_skeleton;
@@ -37,6 +38,7 @@ pub mod rust_extract;
 pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
+pub use invocaciones::{lanzamientos_for_path, Lanzamiento, Lanzamientos, Literal};
 pub use serialize::facts_json;
 pub use python_extract::extract_python;
 pub use go_extract::extract_go;
@@ -50,6 +52,9 @@ pub struct LanguageEntry {
     pub id: &'static str,
     pub extensions: &'static [&'static str],
     pub extract: fn(&str) -> Option<FileFacts>,
+    /// Process-launch scanner for T-RUST-19CV, when this language has one:
+    /// `None` is "this language is not seen", never an empty answer.
+    pub invocations: Option<fn(&str) -> invocaciones::Lanzamientos>,
 }
 
 /// Extensions of the Python row.
@@ -81,26 +86,31 @@ pub const LANGUAGES: &[LanguageEntry] = &[
         id: "python",
         extensions: PYTHON_EXTENSIONS,
         extract: extract_python_entry,
+        invocations: Some(python_extract::invocaciones),
     },
     LanguageEntry {
         id: "typescript",
         extensions: TYPESCRIPT_EXTENSIONS,
         extract: extract_typescript,
+        invocations: None,
     },
     LanguageEntry {
         id: "astro",
         extensions: ASTRO_EXTENSIONS,
         extract: extract_astro,
+        invocations: None,
     },
     LanguageEntry {
         id: "rust",
         extensions: RUST_EXTENSIONS,
         extract: extract_rust,
+        invocations: Some(rust_extract::invocaciones),
     },
     LanguageEntry {
         id: "go",
         extensions: GO_EXTENSIONS,
         extract: extract_go,
+        invocations: None,
     },
 ];
 
@@ -162,6 +172,19 @@ pub(crate) fn children_of<'a>(node: Node<'a>) -> Vec<Node<'a>> {
                 break;
             }
         }
+    }
+    out
+}
+
+/// Todos los nodos del árbol en preorden, con un solo cursor por nodo (ver
+/// [`children_of`]). El recorrido que comparten los lectores que necesitan el
+/// árbol entero.
+pub(crate) fn walk_nodes<'a>(root: Node<'a>) -> Vec<Node<'a>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        out.push(n);
+        stack.extend(children_of(n).into_iter().rev());
     }
     out
 }

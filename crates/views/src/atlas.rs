@@ -260,193 +260,6 @@ pub fn sort_rows(
     pos.into_iter().map(|(i, p)| (i, p as usize)).collect()
 }
 
-// ---------------------------------------------------------------- resolver
-
-/// `"cli.py:main"` → `("cli.py", "main")`; `"_handle_text"` → `("", "_handle_text")`.
-fn split_surface_target(target: &str) -> (String, String) {
-    match target.rsplit_once(':') {
-        Some((file, symbol)) if !file.is_empty() => (file.to_owned(), symbol.to_owned()),
-        _ => (String::new(), target.to_owned()),
-    }
-}
-
-struct Resolved {
-    files: BTreeSet<String>,
-    symbol_ids: Option<BTreeSet<String>>,
-}
-
-/// The slice of `views/orient.py:resolve` the atlas/blueprint need
-/// (declared surface → `file:symbol` → module → path → symbol name).
-/// Branch 4 of the Python resolver (seam *literals*, found by scanning
-/// sources) cannot run over the exported graph — the sources do not
-/// cross the border — so an unresolvable target reports the same
-/// `did not resolve` the Python returns when the literal search is empty.
-fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Resolved, String> {
-    let obj = target.trim().trim_end_matches('/');
-    let plegado = obj.to_lowercase();
-    let idx = graph.index();
-
-    let files_of = |ids: &BTreeSet<String>| -> BTreeSet<String> {
-        ids.iter()
-            .filter_map(|i| idx.get(i).map(|s| s.file.clone()))
-            .collect()
-    };
-    let by_module = |graph: &Graph, cfg: &ProjectConfig, name: &str| -> Resolved {
-        let files = graph
-            .symbols
-            .iter()
-            .filter(|s| cfg.module_of(&s.file) == name)
-            .map(|s| s.file.clone())
-            .collect::<BTreeSet<_>>();
-        Resolved {
-            files,
-            symbol_ids: None,
-        }
-    };
-
-    // 0 — declared surface (first: the most specific declaration).
-    for (name, targets) in &cfg.surfaces {
-        if name.to_lowercase() != plegado {
-            continue;
-        }
-        let mut archivos: BTreeSet<String> = BTreeSet::new();
-        let mut exactos: BTreeSet<String> = BTreeSet::new();
-        for t in targets {
-            if let Ok(d) = orient_resolve(graph, cfg, t) {
-                archivos.extend(d.files.iter().cloned());
-                match &d.symbol_ids {
-                    Some(ids) if !ids.is_empty() => exactos.extend(ids.iter().cloned()),
-                    _ => exactos.extend(
-                        graph
-                            .symbols
-                            .iter()
-                            .filter(|s| &s.name == t)
-                            .map(|s| s.id.clone()),
-                    ),
-                }
-            }
-        }
-        if !exactos.is_empty() {
-            let files = files_of(&exactos);
-            return Ok(Resolved {
-                files,
-                symbol_ids: Some(exactos),
-            });
-        }
-        if !archivos.is_empty() {
-            return Ok(Resolved {
-                files: archivos,
-                symbol_ids: None,
-            });
-        }
-    }
-
-    // 0.5 — `file.py:symbol`.
-    let (arch, simbolo) = split_surface_target(obj);
-    if !arch.is_empty() {
-        let ids: BTreeSet<String> = graph
-            .symbols
-            .iter()
-            .filter(|s| s.name == simbolo && s.file == arch)
-            .map(|s| s.id.clone())
-            .collect();
-        if !ids.is_empty() {
-            let files = files_of(&ids);
-            return Ok(Resolved {
-                files,
-                symbol_ids: Some(ids),
-            });
-        }
-    }
-
-    // 1 — declared module (exact, then a single substring match).
-    for name in cfg.modules.keys() {
-        if name.to_lowercase() == plegado {
-            return Ok(by_module(graph, cfg, name));
-        }
-    }
-    let coincidencias: Vec<&String> = cfg
-        .modules
-        .keys()
-        .filter(|name| name.to_lowercase().contains(plegado.as_str()))
-        .collect();
-    if coincidencias.len() == 1 {
-        return Ok(by_module(graph, cfg, coincidencias[0]));
-    }
-
-    // 2 — path: file or directory prefix over the files that carry symbols.
-    let mut all_files: BTreeSet<String> = BTreeSet::new();
-    for s in &graph.symbols {
-        all_files.insert(s.file.clone());
-    }
-    let with_prefix = format!("{obj}/");
-    let path_files: BTreeSet<String> = all_files
-        .iter()
-        .filter(|f| f.as_str() == obj || f.starts_with(with_prefix.as_str()))
-        .cloned()
-        .collect();
-    if !path_files.is_empty() {
-        return Ok(Resolved {
-            files: path_files,
-            symbol_ids: None,
-        });
-    }
-
-    // 3 — symbol name: orients on the files where it lives (no symbol_ids;
-    // the caller widens to whole files, exactly as Python's locks layer).
-    let ids: BTreeSet<String> = graph
-        .symbols
-        .iter()
-        .filter(|s| s.name == obj)
-        .map(|s| s.id.clone())
-        .collect();
-    if !ids.is_empty() {
-        let files = files_of(&ids);
-        return Ok(Resolved {
-            files,
-            symbol_ids: None,
-        });
-    }
-
-    Err(format!("did not resolve: {target}"))
-}
-
-/// `views/locks.py:_resolve`: declared target → symbol ids, or the error
-/// string. Exact `symbol_ids` win; otherwise the resolved files widen to
-/// every symbol in them.
-pub(crate) fn resolve_declared(
-    graph: &Graph,
-    cfg: &ProjectConfig,
-    target: &str,
-) -> (BTreeSet<String>, Option<String>) {
-    match orient_resolve(graph, cfg, target) {
-        Err(e) => (BTreeSet::new(), Some(e)),
-        Ok(d) => {
-            if let Some(ids) = d.symbol_ids {
-                if !ids.is_empty() {
-                    return (ids, None);
-                }
-            }
-            let ids: BTreeSet<String> = graph
-                .symbols
-                .iter()
-                .filter(|s| d.files.contains(&s.file))
-                .map(|s| s.id.clone())
-                .collect();
-            if ids.is_empty() {
-                // Python reads `d.get('class', '?')`; its resolver returns
-                // `kind`, never `class`, so the placeholder is always '?'.
-                (
-                    BTreeSet::new(),
-                    Some(format!("«{target}» resolved to ? with no symbols")),
-                )
-            } else {
-                (ids, None)
-            }
-        }
-    }
-}
-
 // ------------------------------------------------------------------- model
 
 /// The dispatch seam crossed by `from_surface`: door symbols reached by
@@ -493,11 +306,10 @@ pub fn from_surface(graph: &Graph, cfg: &ProjectConfig, surface: &str) -> Surfac
 
     let mut entries: BTreeSet<String> = BTreeSet::new();
     for o in targets {
-        let (ids, err) = resolve_declared(graph, cfg, o);
-        if let Some(err) = err {
-            return failure(err);
+        match crate::sequence::resolve(graph, cfg, o) {
+            Ok(ids) => entries.extend(ids),
+            Err(err) => return failure(err),
         }
-        entries.extend(ids);
     }
 
     let mut reachable: BTreeSet<String> = depths(graph, &entries).into_keys().collect();
@@ -508,8 +320,7 @@ pub fn from_surface(graph: &Graph, cfg: &ProjectConfig, surface: &str) -> Surfac
     let puerta = cfg.dispatch.get("at").filter(|s| !s.is_empty());
     let abre = cfg.dispatch.get("opens").cloned().unwrap_or_default();
     if puerta.is_some() && abre.starts_with("decorator:") {
-        let (ids, err) = resolve_declared(graph, cfg, puerta.unwrap());
-        if err.is_none() {
+        if let Ok(ids) = crate::sequence::resolve(graph, cfg, puerta.unwrap()) {
             let reached: BTreeSet<String> = ids.intersection(&reachable).cloned().collect();
             if !reached.is_empty() {
                 puerta_ids = reached;

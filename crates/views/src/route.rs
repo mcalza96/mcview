@@ -56,10 +56,13 @@ fn edge_sets(edges: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, BTreeSet
         .collect()
 }
 
-pub(crate) fn reachable(
-    edges: &BTreeMap<String, BTreeSet<String>>,
+pub(crate) fn reachable<'a, C>(
+    edges: &'a BTreeMap<String, C>,
     src: &BTreeSet<String>,
-) -> BTreeSet<String> {
+) -> BTreeSet<String>
+where
+    &'a C: IntoIterator<Item = &'a String>,
+{
     let mut seen: BTreeSet<String> = src.clone();
     let mut stack: VecDeque<String> = src.iter().cloned().collect();
     while let Some(cur) = stack.pop_front() {
@@ -74,9 +77,12 @@ pub(crate) fn reachable(
     seen
 }
 
-pub(crate) fn invert(
-    edges: &BTreeMap<String, BTreeSet<String>>,
-) -> BTreeMap<String, BTreeSet<String>> {
+pub(crate) fn invert<'a, C>(
+    edges: &'a BTreeMap<String, C>,
+) -> BTreeMap<String, BTreeSet<String>>
+where
+    &'a C: IntoIterator<Item = &'a String>,
+{
     let mut inv: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (o, ds) in edges {
         for d in ds {

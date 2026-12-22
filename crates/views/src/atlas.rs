@@ -20,6 +20,7 @@
 
 use crate::config::ProjectConfig;
 use crate::graph::{Graph, SymbolIndex};
+use crate::heatmap::py_sum;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -34,24 +35,6 @@ pub const PESO_MINIMO: usize = 3;
 pub const SUELTO: i64 = -1;
 /// The node where the system stops resolving by call.
 pub const DESPACHO: &str = "· dispatch ·";
-
-/// CPython's built-in `sum()` for floats (≥3.12) is Neumaier compensated
-/// summation — same helper as `heatmap.rs`, kept local so this module does
-/// not reach into a sibling for it.
-pub(crate) fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
-}
 
 /// Python `round(x, ndigits)`: round-half-even.
 pub(crate) fn py_round(x: f64, ndigits: i32) -> f64 {

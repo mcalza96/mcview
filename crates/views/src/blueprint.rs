@@ -16,9 +16,10 @@
 //! * `report` formatting follows Python's f-string widths counted in
 //!   codepoints ([`char_len`]/[`trunc_pad`]).
 
-use crate::atlas::{py_round, py_sum};
+use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
+use crate::heatmap::py_sum;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

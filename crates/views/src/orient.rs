@@ -27,9 +27,12 @@
 //! (`BTreeMap`) where Python lists it in toml order; the exact/prefix
 //! resolution that consumes it is unaffected.
 
+use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
+use crate::heatmap::py_sum;
 use crate::product::{archivo_es_producto, es_producto};
+use mcview_facts::split_surface_target;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,40 +43,6 @@ pub const FRIO: f64 = 1e-12;
 pub const COHESION_MINIMA: f64 = 0.15;
 /// Default number of rows kept per section (`orient`'s `top`).
 pub const DEFAULT_TOP: usize = 8;
-
-/// CPython's built-in `sum()` for floats (≥3.12): Neumaier compensated
-/// summation. Mirrors `heatmap::py_sum`; duplicated here so this module
-/// only touches its own file.
-fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
-}
-
-/// Python's `round(x, ndigits)`: round-half-even on the decimal value.
-fn py_round(x: f64, ndigits: i32) -> f64 {
-    let factor = 10f64.powi(ndigits);
-    (x * factor).round_ties_even() / factor
-}
-
-/// `"cli.py:main"` → `("cli.py", "main")`; `"_handle_text"` → `("", "_handle_text")`.
-/// Twin of `extraction/config.py:split_surface_target` (`rsplit(":", 1)`,
-/// including the empty-file case).
-pub fn split_surface_target(target: &str) -> (String, String) {
-    match target.rsplit_once(':') {
-        Some((file, symbol)) if !file.is_empty() => (file.to_owned(), symbol.to_owned()),
-        _ => (String::new(), target.to_owned()),
-    }
-}
 
 /// One seam hit: where a literal appears, on which side and of which kind.
 /// Mirror of a `seams.search` tuple `(side, kind, locs)`.

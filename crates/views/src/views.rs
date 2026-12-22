@@ -18,6 +18,7 @@
 //! within a unit.
 
 use crate::graph::Symbol;
+use crate::heatmap::py_sum;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -71,23 +72,6 @@ pub(crate) fn round_ndigits(x: f64, digits: i32) -> f64 {
         }
     };
     sign * (q as f64) / (scale10 as f64)
-}
-
-/// CPython >= 3.12 `sum()` for floats: Neumaier compensated summation
-/// (mirrors the helper in `heatmap.rs`).
-pub(crate) fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
 }
 
 // --------------------------------------------------------------------- CSR

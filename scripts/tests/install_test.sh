@@ -357,6 +357,22 @@ sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] && ok "uninstall sale 0" || falla "uninstall salió $code"
 [ ! -e "$P1/bin/mcview" ] && ok "retira mcview" || falla "dejó mcview"
 
+# --- 13b. Si el respaldo no se puede copiar, uninstall.sh sale 1 y no dice
+# que restauró.
+P11=$TMP/p11
+mkdir -p "$P11/bin" "$P11/share/mcview-rust" "$TMP/cpbin"
+printf 'binario\n' > "$P11/bin/mcview"
+printf '#!/usr/bin/env python\n' > "$P11/share/mcview-rust/prev-mcview"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/cpbin/cp"
+chmod 755 "$TMP/cpbin/cp"
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX=$P11 PATH=$TMP/cpbin:$PATH_BASE \
+  sh "$UNINSTALL" > "$OUT" 2>&1
+code=$?
+echo "## uninstall.sh sin poder restaurar (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 1 ] && ok "uninstall sale 1 si falla restaurar" || falla "uninstall salió $code"
+grep -q 'restaurado respaldo' "$OUT" && falla "dice que restauró" || ok "no dice que restauró"
+
 # --- 14. --help sin HOME.
 ( unset HOME; sh "$INSTALL" --help ) > "$OUT" 2>&1
 code=$?

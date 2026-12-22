@@ -136,3 +136,16 @@ fn astro_external_or_self_closing_script_has_no_inline_code() {
         facts.ref_sites
     );
 }
+
+#[test]
+fn astro_renamed_import_keeps_its_alias_like_ts() {
+    // AUD-14: el grafo busca `original` en `@/lib` a través de `alias`; sin
+    // él, lo importado con otro nombre desde un `.astro` salía muerto.
+    let code = "import { original as local } from \"@/lib\";\nlocal();\n";
+    let want = sites("src/a.ts", code).alias;
+    assert_eq!(want.get("local").map(String::as_str), Some("original"));
+    let frontmatter = sites("src/a.astro", &format!("---\n{code}---\n<p/>\n"));
+    assert_eq!(frontmatter.alias, want, "frontmatter");
+    let script = sites("src/b.astro", &format!("<script>\n{code}</script>\n"));
+    assert_eq!(script.alias, want, "script");
+}

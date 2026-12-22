@@ -414,7 +414,9 @@ fn compact_reminder(files: &[String]) -> Option<String> {
 }
 
 /// `guide` plus the reminder line, cut so the whole text stays within
-/// [`CAP`].
+/// [`CAP`]. The cut drops from the front, not the end: the last name is the
+/// file the session saw most recently, and after a compaction that is the
+/// one it must see again.
 fn with_reminder(guide: &str, reminder: Option<String>) -> String {
     let Some(line) = reminder else {
         return guide.to_owned();
@@ -426,8 +428,16 @@ fn with_reminder(guide: &str, reminder: Option<String>) -> String {
     if room < 2 {
         return guide.to_owned();
     }
-    let cut: String = line.chars().take(room - 1).collect();
-    format!("{guide}\n{cut}…")
+    let skip = line.chars().count() - (room - 1);
+    let mut cut: String = line.chars().skip(skip).collect();
+    // The cut may land inside a name: drop the fragment up to the next
+    // separator so every name kept is whole.
+    if line.chars().nth(skip - 1) != Some(' ') {
+        if let Some(i) = cut.find(", ") {
+            cut = cut[i + 2..].to_owned();
+        }
+    }
+    format!("{guide}\n…{cut}")
 }
 
 /// Orientation for the file an edit tool is about to write.
@@ -2014,5 +2024,31 @@ mod tests {
         assert!(text.contains("file-with-a-long-name-49.rs"), "{text}");
         assert!(!text.contains("file-with-a-long-name-00.rs"), "{text}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compact_reminder_keeps_the_newest_file_when_the_guide_grows() {
+        let files: Vec<String> = (0..50)
+            .map(|i| {
+                format!("crates/very/deep/module/number-{i:02}/file-with-a-long-name-{i:02}.rs")
+            })
+            .collect();
+        let line = compact_reminder(&files);
+        // The guide is longer than the real one, by a different amount each
+        // time: the newest name survives because the cut is structural
+        // (it drops the oldest names), not because the length fits exactly.
+        for extra in [0, 100, 200, 300, 400] {
+            let guide = format!("{}\n{}", session_guide(), "x".repeat(extra));
+            let text = with_reminder(&guide, line.clone());
+            assert!(
+                text.chars().count() <= CAP,
+                "extra {extra}: {}",
+                text.chars().count()
+            );
+            assert!(
+                text.contains("file-with-a-long-name-49.rs"),
+                "extra {extra}: {text}"
+            );
+        }
     }
 }

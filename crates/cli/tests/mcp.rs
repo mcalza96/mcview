@@ -413,6 +413,61 @@ fn toml_edit_invalidates_the_cached_project() {
     );
 }
 
+/// AUD-13: el servidor vivo nota la edición, el archivo nuevo y el borrado en
+/// cada extensión registrada. El borrado es de un archivo viejo: quitarlo no
+/// mueve el mtime más nuevo del árbol.
+#[test]
+fn a_live_server_sees_edits_new_files_and_deletions_in_every_language() {
+    let source = |lang: &str, name: &str| match lang {
+        "python" => format!("def {name}():\n    return 1\n"),
+        "typescript" => format!("export function {name}() {{ return 1 }}\n"),
+        "astro" => format!("---\nfunction {name}() {{ return 1 }}\n---\n"),
+        "rust" => format!("pub fn {name}() -> i32 {{ 1 }}\n"),
+        "go" => format!("package app\n\nfunc {name}() int {{ return 1 }}\n"),
+        other => panic!("lenguaje sin caso en este test: {other}"),
+    };
+    for lang in mcview_extract::LANGUAGES {
+        for ext in lang.extensions {
+            let dir = fixture(&format!("vivo{}", ext.replace('.', "-")));
+            fs::remove_file(dir.join("app/main.py")).unwrap();
+            // Los archivos `.astro` se leen en proyectos TypeScript.
+            let project = if lang.id == "astro" { "typescript" } else { lang.id };
+            let toml = dir.join("mcview.toml");
+            let text = fs::read_to_string(&toml)
+                .unwrap()
+                .replace("root = \".\"", &format!("root = \".\"\nlanguage = \"{project}\""));
+            fs::write(&toml, text).unwrap();
+            let one = dir.join(format!("app/one{ext}"));
+            let old = dir.join(format!("app/old{ext}"));
+            fs::write(&one, source(lang.id, "uno")).unwrap();
+            fs::write(&old, source(lang.id, "vieja")).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&old)
+                .unwrap()
+                .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+                .unwrap();
+
+            let mut srv = Server::start(&dir);
+            let mut resolves = |name: &str| {
+                let p = srv.call(1, "mcview_orient", serde_json::json!({"target": name}));
+                p.get("error").is_none()
+            };
+            assert!(resolves("uno") && resolves("vieja"), "{ext}: punto de partida");
+
+            fs::write(&one, source(lang.id, "editada")).unwrap();
+            assert!(resolves("editada"), "{ext}: no vio la edición");
+            assert!(!resolves("uno"), "{ext}: sigue dando el símbolo anterior");
+
+            fs::write(dir.join(format!("app/two{ext}")), source(lang.id, "nueva")).unwrap();
+            assert!(resolves("nueva"), "{ext}: no vio el archivo nuevo");
+
+            fs::remove_file(&old).unwrap();
+            assert!(!resolves("vieja"), "{ext}: no vio el borrado");
+        }
+    }
+}
+
 #[test]
 fn process_with_to_routes_inside_the_project() {
     // T-RUST-19CB: `mcview_process` con `to` narra la ruta dentro del

@@ -9,12 +9,12 @@
 //! (orient `flow`, Python-file twins, the cross-repo weave, and the tools
 //! still listed as not ported: `mcview_init` and a found `mcview_route`).
 //!
-//! Cache: one project per config path, invalidated by the newest mtime of
-//! `.py`/`.ts`/`.tsx`/`.toml` files under the config root (ignored dirs
-//! skipped), exactly the Python `_Cache` stamp rule. The config is reloaded
-//! on every call; a changed stamp rebuilds the project.
+//! Cache: one project per config path. Its stamp is the path, mtime and length
+//! of every file of a registered language and every `.toml` under the config
+//! root (excluded folders skipped). The config is reloaded on every call; a
+//! changed stamp rebuilds the project.
 
-use mcview_facts::{discover, Config as FactsConfig, DirExcludes};
+use mcview_facts::{discover, is_git_tree, Config as FactsConfig, DirExcludes};
 use mcview_graph::contracts::{self, Kind as ContractKind};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 const PROTOCOL: &str = "2024-11-05";
 const VERSION: &str = "1.0.0";
@@ -248,10 +248,16 @@ impl Project {
     }
 }
 
-/// Python `_Cache._newest`: max mtime over `.py`/`.ts`/`.tsx`/`.toml` files
-/// under the root, `[exclude].dirs` pruned by the one rule.
-fn newest_mtime(root: &Path, excludes: &mut DirExcludes) -> f64 {
-    let mut newest = 0.0f64;
+/// Every file an answer depends on, with its mtime and length. Comparing the
+/// whole map, and not only the newest mtime, is what notices a deleted, renamed
+/// or restored file.
+type Stamp = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
+
+/// The stamp of the tree under `root`: the files of every registered language
+/// plus the `.toml` ones, over the folders the index itself walks.
+/// `metadata` follows symlinks, so an edit to a link's target counts.
+fn tree_stamp(root: &Path, excludes: &mut DirExcludes) -> Stamp {
+    let mut stamp = Stamp::new();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
@@ -263,36 +269,29 @@ fn newest_mtime(root: &Path, excludes: &mut DirExcludes) -> f64 {
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir {
                 let rel = mcview_facts::relative_dir(root, &path);
-                if !excludes.is_excluded(&rel) {
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     stack.push(path);
                 }
                 continue;
             }
-            let fname = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if fname.ends_with(".py")
-                || fname.ends_with(".ts")
-                || fname.ends_with(".tsx")
-                || fname.ends_with(".astro")
-                || fname.ends_with(".toml")
-            {
-                if let Ok(meta) = entry.metadata() {
-                    if let Ok(modified) = meta.modified() {
-                        if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
-                            newest = newest.max(d.as_secs_f64());
-                        }
-                    }
-                }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".toml") || mcview_extract::entry_for_path(&name).is_some() {
+                stamp_file(&mut stamp, path);
             }
         }
     }
-    newest
+    stamp
+}
+
+fn stamp_file(stamp: &mut Stamp, path: PathBuf) {
+    if let Ok(meta) = std::fs::metadata(&path) {
+        stamp.insert(path, (meta.modified().ok(), meta.len()));
+    }
 }
 
 struct Server {
-    cache: BTreeMap<String, (f64, Project)>,
+    cache: BTreeMap<String, (Stamp, Project)>,
     tools: Value,
 }
 
@@ -309,7 +308,9 @@ impl Server {
     fn project(&mut self, cfg_path: &str) -> Result<&mut Project, CallErr> {
         let cfg = FactsConfig::load(Path::new(cfg_path)).map_err(|e| CallErr::Fail(e))?;
         let mut excludes = cfg.dir_excludes();
-        let stamp = newest_mtime(&cfg.root, &mut excludes);
+        let mut stamp = tree_stamp(&cfg.root, &mut excludes);
+        // The config can live outside the root it declares.
+        stamp_file(&mut stamp, PathBuf::from(cfg_path));
         excludes.warn_unmatched();
         let hit = match self.cache.get_mut(cfg_path) {
             Some((hit_stamp, project)) if *hit_stamp == stamp => {
@@ -1917,12 +1918,12 @@ pub fn serve() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     /// T-RUST-19DT: el sello de la caché del MCP poda `[exclude].dirs` con la
     /// misma regla (un archivo bajo una carpeta excluida no mueve el sello).
     #[test]
-    fn newest_mtime_prunes_exclude_dirs() {
+    fn tree_stamp_prunes_exclude_dirs() {
         let root = std::env::temp_dir().join(format!(
             "mcview-mcp-newest-{}-{}",
             std::process::id(),
@@ -1948,9 +1949,10 @@ mod tests {
 
         let mut excludes = DirExcludes::new();
         excludes.declare("target/");
+        let stamp = tree_stamp(&root, &mut excludes);
         assert_eq!(
-            newest_mtime(&root, &mut excludes),
-            1_000.0,
+            stamp.keys().collect::<Vec<_>>(),
+            [&root.join("src/a.py")],
             "gen.py en target/ no mueve el sello"
         );
         let _ = std::fs::remove_dir_all(&root);

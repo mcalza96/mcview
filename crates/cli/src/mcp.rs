@@ -18,6 +18,7 @@ use mcview_facts::{discover, Config as FactsConfig};
 use mcview_graph::contracts::{self, Kind as ContractKind};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
+use crate::cmd_common::{estados_validos, ORDEN};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
@@ -42,14 +43,6 @@ const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was g
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
 const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
-
-const ORDEN: [&str; 5] = [
-    "ALIVE_PRODUCT",
-    "ALIVE_PRODUCT_WEAK",
-    "ALIVE_NOT_PRODUCT",
-    "ALIVE_BY_NESTING",
-    "DEAD_CANDIDATE",
-];
 
 // ------------------------------------------------------------ python-flavoured args
 
@@ -555,6 +548,14 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     }
     let lim = py_int(args, "limit", 25)?;
     let level_name = level_v.and_then(Value::as_str).unwrap_or("");
+    // T-RUST-19DS: un nivel que no existe no puede volver como
+    // `total: 0` y parecer un nivel vacío; se nombran los válidos.
+    if !ORDEN.contains(&level_name) {
+        return fail(format!(
+            "unknown level: '{level_name}'; valid levels: {}",
+            estados_validos()
+        ));
+    }
     let mut chosen: Vec<&mcview_views::graph::Symbol> = match level_v.and_then(Value::as_str) {
         Some(level) => vgraph
             .levels

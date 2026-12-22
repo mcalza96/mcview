@@ -41,6 +41,16 @@ pub(crate) fn glosa(status: &str) -> &str {
         .unwrap_or("")
 }
 
+/// T-RUST-19DS: los estados que `--status` (y `mcview_status`) aceptan,
+/// en una sola línea para los mensajes de error. `ORDEN` es la única
+/// fuente: un nombre que no está ahí es un error, nunca un nivel vacío.
+///
+/// La comparación es exacta y sensible a mayúsculas: `dead_candidate` NO
+/// se acepta, y no hay alias (`dead` no es `DEAD_CANDIDATE`).
+pub(crate) fn estados_validos() -> String {
+    ORDEN.join(", ")
+}
+
 pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round_ties_even() / 100.0
 }

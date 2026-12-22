@@ -173,6 +173,14 @@ fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < raw.len() {
+        // T-RUST-19DS: sin valor también se nombran los estados válidos;
+        // el chequeo va antes del cierre que pide `i` prestado.
+        if raw[i] == "--status" && i + 1 >= raw.len() {
+            usage_error(&format!(
+                "--status needs a value; valid states: {}",
+                cmd_common::estados_validos()
+            ));
+        }
         let flag = raw[i].as_str();
         let mut next_value = |name: &str| -> String {
             i += 1;
@@ -234,7 +242,19 @@ fn parse_args() -> Args {
             }
             "--exists" => a.exists = Some(next_value("--exists")),
             "--lang" => a.lang = Some(next_value("--lang")),
-            "--status" => a.status = Some(next_value("--status")),
+            "--status" => {
+                // T-RUST-19DS: un estado desconocido no puede contestar
+                // «0 symbols» como si el nivel existiera vacío. La lista
+                // sale de `cmd_common::ORDEN`, la misma que usa el MCP.
+                let v = next_value("--status");
+                if !cmd_common::ORDEN.contains(&v.as_str()) {
+                    usage_error(&format!(
+                        "--status: unknown state '{v}'; valid states: {}",
+                        cmd_common::estados_validos()
+                    ));
+                }
+                a.status = Some(v);
+            }
             "--limit" => {
                 let v = next_value("--limit");
                 a.limit = v

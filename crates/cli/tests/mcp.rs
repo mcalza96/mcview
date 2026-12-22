@@ -303,6 +303,31 @@ fn map_and_status_payloads_on_fixture() {
 }
 
 #[test]
+fn status_unknown_level_is_an_error_naming_the_valid_levels() {
+    // T-RUST-19DS: `mcview_status {level}` tenía el mismo problema que
+    // `--status`: un nivel inexistente volvía como `total: 0`.
+    let dir = fixture("status-bad-level");
+    let mut srv = Server::start(&dir);
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+        "params": {"name": "mcview_status", "arguments": {"level": "INVENTADO"}},
+    });
+    let resp = srv.send(&req.to_string());
+    assert_eq!(resp["result"]["isError"], true, "{resp}");
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("INVENTADO"), "nombra lo pedido: {text:?}");
+    for level in [
+        "ALIVE_PRODUCT",
+        "ALIVE_PRODUCT_WEAK",
+        "ALIVE_NOT_PRODUCT",
+        "ALIVE_BY_NESTING",
+        "DEAD_CANDIDATE",
+    ] {
+        assert!(text.contains(level), "no nombra {level}: {text:?}");
+    }
+}
+
+#[test]
 fn toml_edit_invalidates_the_cached_project() {
     let dir = fixture("cache");
     let mut srv = Server::start(&dir);

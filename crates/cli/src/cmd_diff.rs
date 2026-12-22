@@ -51,7 +51,8 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
         }
         println!(
             "    (solo llamadas del AST en Python y Rust: scripts de shell, comandos armados en texto y otros lenguajes no se ven; \
-             tampoco un subcomando que el CLI declara sin literal (clap derive, una función decorada) ni `from subprocess import run`)"
+             tampoco un subcomando que el CLI declara sin literal (clap derive, una función decorada) ni `from subprocess import run`; \
+             una lista sin ninguna opción pasada a un auxiliar y las palabras sueltas como argumentos de un auxiliar tampoco)"
         );
     }
     println!("\n  net symbols per area:");

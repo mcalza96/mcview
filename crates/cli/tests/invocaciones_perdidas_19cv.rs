@@ -151,6 +151,7 @@ fn a_borrar_quien_lanza_lista_la_invocacion_perdida() {
     assert!(out.contains("SUBCOMANDOS DEL PROYECTO SIN INVOCACIÓN"), "{out}");
     assert!(out.contains("limpiar  ← app/worker.py:6"), "{out}");
     assert!(out.contains("scripts de shell"), "{out}");
+    assert!(out.contains("pasada a un auxiliar"), "{out}");
 }
 
 #[test]
@@ -484,6 +485,140 @@ fn j2_rust_borrar_args_con_referencia_se_ve() {
         CLI_DOS,
         "app/worker.rs",
         "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args(&[\"config\", \"limpiar\"]);\n}\n",
+    );
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].0, ["config", "limpiar"]);
+    assert!(filas[0].1[0].starts_with("app/worker.rs:"), "{filas:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Ronda 2: una ruta con espacios no rompe `--diff`, y las formas que todavía
+// avisaban de más (el `*args`, la lista a un auxiliar, el `Command` por partes
+// y `vec![...]`).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn k1_archivo_nuevo_con_espacios_no_rompe_el_diff() {
+    let dir = base("inv-k1", "app/worker.py", WORKER);
+    write(&dir.0, "app/mi archivo nuevo.py", "x = 1\n");
+    commit(&dir.0, "archivo nuevo con espacios");
+
+    // `diff_json` ya exige código 0 y JSON válido: la base no tiene la ruta y
+    // git repite el nombre tal cual en la respuesta de ausente.
+    let v = diff_json(&dir.0);
+    assert!(perdidas(&v).is_empty(), "{v}");
+}
+
+#[test]
+fn k2_archivo_con_espacios_que_existe_en_la_base_conserva_su_fila() {
+    let dir = base_cli("inv-k2", CLI_DOS, "app/mi worker.py", PY_BASE);
+    fs::remove_file(dir.0.join("app/mi worker.py")).unwrap();
+    commit(&dir.0, "borra el lanzador con espacios");
+
+    let v = diff_json(&dir.0);
+    let filas = perdidas(&v);
+    assert_eq!(filas.len(), 1, "{v}");
+    assert_eq!(filas[0].0, ["config", "limpiar"]);
+    assert!(filas[0].1[0].starts_with("app/mi worker.py:"), "{v}");
+}
+
+#[test]
+fn k3_nombre_con_mas_de_dos_espacios() {
+    let dir = base("inv-k3", "app/worker.py", WORKER);
+    // Nombre nuevo (ausente en la base) con varios espacios: la cabecera de
+    // `cat-file` repite la ruta entera antes de `missing`.
+    write(&dir.0, "app/mi  archivo   raro.py", "x = 1\n");
+    commit(&dir.0, "archivo nuevo con varios espacios");
+
+    let v = diff_json(&dir.0);
+    assert!(perdidas(&v).is_empty(), "{v}");
+}
+
+#[test]
+fn l1_python_splat_de_una_lista_conocida_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-l1",
+        CLI_DOS,
+        "app/worker.py",
+        PY_BASE,
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    args = [\"config\", \"limpiar\"]\n    subprocess.run([CLI, *args])\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn l2_python_lista_pasada_a_un_auxiliar_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-l2",
+        CLI_DOS,
+        "app/worker.py",
+        PY_BASE,
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    lanza(CLI, [\"config\", \"limpiar\", \"--json\"])\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn l3_rust_command_armado_por_partes_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-l3",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn l4_rust_args_con_vec_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-l4",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args(vec![\"config\", \"limpiar\"]).status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn j3_python_borrar_el_splat_se_ve() {
+    let filas = filas_tras_borrar(
+        "inv-j3",
+        CLI_DOS,
+        "app/worker.py",
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    args = [\"config\", \"limpiar\"]\n    subprocess.run([CLI, *args])\n",
+    );
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].0, ["config", "limpiar"]);
+    assert!(filas[0].1[0].starts_with("app/worker.py:"), "{filas:?}");
+}
+
+#[test]
+fn j4_rust_borrar_el_command_por_partes_se_ve() {
+    let filas = filas_tras_borrar(
+        "inv-j4",
+        CLI_DOS,
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n}\n",
+    );
+    // La última sentencia acumula la cadena entera; las anteriores son
+    // prefijos de ella.
+    let (_, evidencia) = filas
+        .iter()
+        .find(|f| f.0 == ["config", "limpiar"])
+        .unwrap_or_else(|| panic!("{filas:?}"));
+    assert!(evidencia[0].starts_with("app/worker.rs:"), "{filas:?}");
+}
+
+#[test]
+fn j5_rust_borrar_args_con_vec_se_ve() {
+    let filas = filas_tras_borrar(
+        "inv-j5",
+        CLI_DOS,
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args(vec![\"config\", \"limpiar\"]);\n}\n",
     );
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].0, ["config", "limpiar"]);

@@ -4362,8 +4362,8 @@ fn arreglo_literal(n: Node, src: &str) -> (Vec<String>, bool) {
     (palabras, flag)
 }
 
-/// Las palabras de un arreglo, siguiendo `&[...]` y variables ligadas a un
-/// arreglo, y si trae alguna opción.
+/// Las palabras de un arreglo, siguiendo `&[...]`, `vec![...]` y variables
+/// ligadas a un arreglo, y si trae alguna opción.
 fn palabras_arreglo<'n>(
     n: Node<'n>,
     src: &str,
@@ -4373,6 +4373,17 @@ fn palabras_arreglo<'n>(
 ) -> Option<(Vec<String>, bool)> {
     match n.kind() {
         "array_expression" => Some(arreglo_literal(n, src)),
+        "macro_invocation" => {
+            // `vec![...]`: el arreglo construido por la macro.
+            let m = n.child_by_field_name("macro")?;
+            if text(m, src) != "vec" {
+                return None;
+            }
+            let tt = crate::invocaciones::named_children(n)
+                .into_iter()
+                .find(|c| c.kind() == "token_tree")?;
+            Some(arreglo_literal(tt, src))
+        }
         "reference_expression" | "parenthesized_expression" => {
             let inner = n
                 .child_by_field_name("value")
@@ -4398,6 +4409,85 @@ struct Comando {
     palabras: Vec<String>,
 }
 
+/// Una llamada `c.arg(…)`/`c.args(…)` sobre una variable, con su ámbito y su
+/// posición: un `Command` armado por partes.
+struct Mutacion<'a> {
+    scope: Option<Node<'a>>,
+    name: String,
+    at: usize,
+    call: Node<'a>,
+}
+
+/// Las mutaciones `var.arg(…)`/`var.args(…)` del archivo, en orden.
+fn mutaciones<'a>(root: Node<'a>, src: &str) -> Vec<Mutacion<'a>> {
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        if n.kind() != "call_expression" {
+            continue;
+        }
+        let Some(func) = n.child_by_field_name("function") else {
+            continue;
+        };
+        if func.kind() != "field_expression" {
+            continue;
+        }
+        let Some(val) = func.child_by_field_name("value") else {
+            continue;
+        };
+        if val.kind() != "identifier" {
+            continue;
+        }
+        let campo = func
+            .child_by_field_name("field")
+            .map(|f| text(f, src))
+            .unwrap_or("");
+        if !matches!(campo, "arg" | "args") {
+            continue;
+        }
+        out.push(Mutacion {
+            scope: scope_de(n),
+            name: text(val, src).to_owned(),
+            at: val.start_byte(),
+            call: n,
+        });
+    }
+    out
+}
+
+/// Suma a `c` lo que una mutación previa de la misma variable agregó.
+fn suma_mutacion<'n>(
+    c: &mut Comando,
+    call: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    vistos: &mut BTreeSet<usize>,
+) {
+    let Some(func) = call.child_by_field_name("function") else {
+        return;
+    };
+    let campo = func
+        .child_by_field_name("field")
+        .map(|f| text(f, src))
+        .unwrap_or("");
+    match campo {
+        "arg" => {
+            if let Some(w) = primer_argumento(call).and_then(|a| literal_rust(a, src)) {
+                if !w.starts_with('-') {
+                    c.palabras.push(w);
+                }
+            }
+        }
+        "args" => {
+            if let Some(a) = primer_argumento(call) {
+                if let Some((ws, _)) = palabras_arreglo(a, src, enlaces, call.start_byte(), vistos) {
+                    c.palabras.extend(ws);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn es_command_new(func: Node, src: &str) -> bool {
     if func.kind() != "scoped_identifier" {
         return false;
@@ -4418,13 +4508,14 @@ fn comando<'n>(
     n: Node<'n>,
     src: &str,
     enlaces: &[Enlace<'n>],
+    muts: &[Mutacion<'n>],
     vistos: &mut BTreeSet<usize>,
 ) -> Option<Comando> {
     match n.kind() {
         "call_expression" => {
             let func = n.child_by_field_name("function")?;
             if func.kind() == "field_expression" {
-                let mut c = comando(func.child_by_field_name("value")?, src, enlaces, vistos)?;
+                let mut c = comando(func.child_by_field_name("value")?, src, enlaces, muts, vistos)?;
                 let field = func
                     .child_by_field_name("field")
                     .map(|f| text(f, src))
@@ -4462,13 +4553,33 @@ fn comando<'n>(
             }
         }
         "identifier" => {
-            let e = enlace_antes(enlaces, text(n, src), n.start_byte(), scope_de(n))?;
+            let name = text(n, src);
+            let e = enlace_antes(enlaces, name, n.start_byte(), scope_de(n))?;
             if !vistos.insert(e.at) {
                 return None;
             }
-            comando(e.value, src, enlaces, vistos)
+            let mut c = comando(e.value, src, enlaces, muts, vistos)?;
+            // El `Command` se arma por partes: `c.arg("config"); c.arg("limpiar");`
+            // ya sumó lo anterior cuando se evalúa cada sentencia. Solo las
+            // mutaciones de este mismo enlace, antes de reasignar la variable.
+            let fin = enlaces
+                .iter()
+                .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+                .map(|x| x.at)
+                .min()
+                .unwrap_or(usize::MAX);
+            for m in muts.iter().filter(|m| {
+                m.name == name
+                    && m.scope == e.scope
+                    && m.at > e.at
+                    && m.at < fin
+                    && m.at < n.start_byte()
+            }) {
+                suma_mutacion(&mut c, m.call, src, enlaces, vistos);
+            }
+            Some(c)
         }
-        "parenthesized_expression" => comando(n.named_child(0)?, src, enlaces, vistos),
+        "parenthesized_expression" => comando(n.named_child(0)?, src, enlaces, muts, vistos),
         _ => None,
     }
 }
@@ -4573,6 +4684,7 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
     let root = tree.root_node();
     let all = crate::walk_nodes(root);
     let enlaces = enlaces(root, src);
+    let muts = mutaciones(root, src);
     // Tramos de las invocaciones: un literal dentro de una no es un literal
     // aparte (`--diff` pregunta por literales que no sean otra invocación).
     let mut tramos: Vec<(usize, usize)> = Vec::new();
@@ -4581,7 +4693,7 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
             continue;
         }
         let mut vistos = BTreeSet::new();
-        let Some(c) = comando(n, src, &enlaces, &mut vistos) else {
+        let Some(c) = comando(n, src, &enlaces, &muts, &mut vistos) else {
             continue;
         };
         if c.palabras.is_empty() {
@@ -4794,5 +4906,27 @@ mod invocaciones_tests {
             let l = invocaciones(src);
             assert!(l.indirectas.is_empty(), "{src}: {l:?}");
         }
+    }
+
+    #[test]
+    fn el_command_armado_por_partes_suma_todas_las_palabras() {
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n",
+        );
+        assert!(
+            l.invocaciones
+                .iter()
+                .any(|i| i.palabras == ["config", "limpiar"]),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn args_con_vec_es_un_arreglo() {
+        let l = invocaciones(
+            "fn f(b: &str) {\n    Command::new(b).args(vec![\"config\", \"limpiar\"]);\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
     }
 }

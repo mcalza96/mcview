@@ -300,10 +300,17 @@ fn blobs_de_base(
             lector
                 .read_line(&mut cabecera)
                 .map_err(|e| format!("git cat-file: {e}"))?;
-            let mut partes = cabecera.trim_end_matches('\n').split(' ');
-            let _objeto = partes.next();
-            let (Some(tipo), Some(tam)) = (partes.next(), partes.next()) else {
-                // `<objeto> missing`: la ruta no existe en la base.
+            let cabecera = cabecera.trim_end_matches('\n');
+            // `<objeto> missing`: la ruta no existe en la base. Se reconoce
+            // antes de partir: el objeto es `ref:ruta` y la ruta puede traer
+            // espacios.
+            if cabecera.ends_with(" missing") {
+                continue;
+            }
+            // Tipo y tamaño se leen desde la derecha; del lado izquierdo
+            // queda el objeto, que puede tener espacios.
+            let mut partes = cabecera.rsplitn(3, ' ');
+            let (Some(tam), Some(tipo)) = (partes.next(), partes.next()) else {
                 continue;
             };
             let tam: usize = tam

@@ -802,13 +802,36 @@ fn lista<'a>(
 ) -> Option<(Vec<tree_sitter::Node<'a>>, bool)> {
     use crate::invocaciones::named_children;
     match n.kind() {
-        "list" => Some((
-            named_children(n)
-                .into_iter()
-                .filter(|c| !c.is_extra())
-                .collect(),
-            false,
-        )),
+        "list" => {
+            // Un `*args` dentro de la lista se abre con lo que la variable
+            // vale: `[b, *args]` es la misma invocación que la lista entera.
+            let mut elems = Vec::new();
+            let mut abierto = false;
+            for c in named_children(n).into_iter().filter(|c| !c.is_extra()) {
+                if c.kind() != "list_splat" {
+                    elems.push(c);
+                    continue;
+                }
+                let Some(inner) = c.named_child(0) else {
+                    abierto = true;
+                    break;
+                };
+                match lista(inner, src, asigs, at, vistos) {
+                    Some((mut resto, mas_abierto)) => {
+                        elems.append(&mut resto);
+                        if mas_abierto {
+                            abierto = true;
+                            break;
+                        }
+                    }
+                    None => {
+                        abierto = true;
+                        break;
+                    }
+                }
+            }
+            Some((elems, abierto))
+        }
         "parenthesized_expression" => lista(n.named_child(0)?, src, asigs, at, vistos),
         "identifier" => {
             let name = texto(n, src);
@@ -842,6 +865,61 @@ fn lista<'a>(
         }
         _ => None,
     }
+}
+
+/// Palabras de una lista literal que sigue viva como argumento de una llamada
+/// (`lanza(b, ["config", "limpiar", "--json"])`), con la misma condición que
+/// en Rust: la lista trae alguna opción. Solo da holgura a HEAD; nunca crea
+/// avisos. Una tabla o una comparación no son argumentos de una llamada.
+fn indirectas(
+    root: tree_sitter::Node<'_>,
+    src: &str,
+    asigs: &[Asignacion<'_>],
+) -> Vec<crate::invocaciones::Lanzamiento> {
+    use crate::invocaciones::{named_children, Lanzamiento};
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        if n.kind() != "call" {
+            continue;
+        }
+        let Some(args) = n.child_by_field_name("arguments") else {
+            continue;
+        };
+        for a in named_children(args) {
+            if matches!(
+                a.kind(),
+                "keyword_argument" | "list_splat" | "dictionary_splat" | "generator_expression"
+            ) {
+                continue;
+            }
+            let mut vistos = std::collections::BTreeSet::new();
+            let Some((elems, _)) = lista(a, src, asigs, n.start_byte(), &mut vistos) else {
+                continue;
+            };
+            let mut palabras = Vec::new();
+            let mut flag = false;
+            for e in &elems {
+                let Some(w) = literal(*e, src) else {
+                    break;
+                };
+                if w.starts_with('-') {
+                    flag = true;
+                    break;
+                }
+                palabras.push(w);
+            }
+            if palabras.is_empty() || !flag {
+                continue;
+            }
+            out.push(Lanzamiento {
+                line: n.start_position().row as u32 + 1,
+                binario: None,
+                palabras,
+                test: en_test(n, src),
+            });
+        }
+    }
+    out
 }
 
 /// T-RUST-19CV: invocaciones de proceso y literales de cadena de un archivo
@@ -923,6 +1001,7 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
             test: en_test(n, src),
         });
     }
+    out.indirectas = indirectas(tree.root_node(), src, &asigs);
     for &n in &all {
         if n.kind() != "string" || es_docstring(n) {
             continue;
@@ -1051,6 +1130,39 @@ mod invocaciones_tests {
         let l = invocaciones("@test\ndef limpia():\n    subprocess.run([\"relay\", \"x\"])\n");
         assert_eq!(l.invocaciones.len(), 1, "{l:?}");
         assert!(l.invocaciones[0].test, "{l:?}");
+    }
+
+    #[test]
+    fn el_splat_de_una_lista_conocida_se_abre() {
+        let l = invocaciones(
+            "import subprocess\nargs = [\"config\", \"limpiar\"]\nsubprocess.run([b, *args])\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn la_lista_pasada_a_un_auxiliar_deja_holgura() {
+        let l = invocaciones("lanza(b, [\"config\", \"limpiar\", \"--json\"])\n");
+        assert!(
+            l.indirectas
+                .iter()
+                .any(|i| i.palabras == ["config", "limpiar"]),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn una_comparacion_o_una_tabla_no_deja_holgura() {
+        // El CLI que recibe el subcomando también nombra las palabras: eso no
+        // es un lanzamiento y no debe callar el aviso.
+        for src in [
+            "import sys\nif sys.argv[1:] == [\"config\", \"limpiar\", \"--json\"]:\n    pass\n",
+            "tabla = [\"config\", \"limpiar\"]\nregistra(tabla)\n",
+        ] {
+            let l = invocaciones(src);
+            assert!(l.indirectas.is_empty(), "{src}: {l:?}");
+        }
     }
 }
 

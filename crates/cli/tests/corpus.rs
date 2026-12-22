@@ -2,14 +2,14 @@
 //!
 //! Cada test afirma sobre el RESULTADO (métricas exactas / error claro),
 //! nunca sobre "corrió": el motor vive en `xtask corpus` y estos tests lo
-//! manejan como caja negra con el manifiesto de ejemplo.
+//! llaman como biblioteca, en proceso, con el manifiesto de ejemplo (sin
+//! `cargo run` anidado: T-RUST-19CY).
 
 mod common;
 use common::*;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 fn raiz() -> PathBuf {
     let mut r = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -23,29 +23,19 @@ fn ejemplo() -> PathBuf {
 }
 
 fn corre(manifiesto: &std::path::Path) -> (i32, String, String) {
-    let salida = Command::new("cargo")
-        .arg("run")
-        .arg("-q")
-        .arg("-p")
-        .arg("xtask")
-        .arg("--")
-        .arg("corpus")
-        .arg("--manifiesto")
-        .arg(manifiesto)
-        .arg("--mcview-bin")
-        .arg(bin())
-        .current_dir(raiz())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output();
-    assert!(
-        salida.is_ok(),
-        "no se pudo lanzar el subcomando corpus de xtask"
-    );
-    let salida = salida.unwrap();
+    let args: Vec<String> = vec![
+        "--manifiesto".to_owned(),
+        manifiesto.to_string_lossy().into_owned(),
+        "--mcview-bin".to_owned(),
+        bin().to_string_lossy().into_owned(),
+    ];
+    let mut salida = Vec::new();
+    let mut errores = Vec::new();
+    let codigo = xtask::corpus::run_io(&args, &mut salida, &mut errores);
     (
-        salida.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&salida.stdout).into_owned(),
-        String::from_utf8_lossy(&salida.stderr).into_owned(),
+        codigo,
+        String::from_utf8_lossy(&salida).into_owned(),
+        String::from_utf8_lossy(&errores).into_owned(),
     )
 }
 

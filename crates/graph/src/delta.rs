@@ -42,7 +42,7 @@ impl BuildOut<'_> {
         self.idx.intern.resolve(id).to_owned()
     }
 
-    pub(crate) fn decorator_root(&mut self, reason: String, sid: SymId, productize: bool) {
+    pub(crate) fn add_root(&mut self, reason: String, sid: SymId, productize: bool) {
         let s = self.sid_str(sid);
         self.roots.roots.insert(s.clone());
         *self.roots.reasons.entry(reason.clone()).or_insert(0) += 1;
@@ -52,20 +52,6 @@ impl BuildOut<'_> {
             .or_default()
             .insert(s.clone());
         if productize {
-            self.roots.product_roots.insert(s);
-        }
-    }
-
-    pub(crate) fn reason(&mut self, reason: String, sid: SymId, producto: bool) {
-        let s = self.sid_str(sid);
-        self.roots.roots.insert(s.clone());
-        *self.roots.reasons.entry(reason.clone()).or_insert(0) += 1;
-        self.roots
-            .roots_by_reason
-            .entry(reason)
-            .or_default()
-            .insert(s.clone());
-        if producto {
             self.roots.product_roots.insert(s);
         }
     }

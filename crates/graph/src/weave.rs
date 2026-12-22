@@ -82,31 +82,22 @@ pub struct ProjectInput {
     pub catalog: SeamCatalog,
 }
 
-/// La `cfg` que ven las vistas: cada consulta se despacha a la `.toml`
-/// del proyecto que el prefijo nombra. Sin esto, `module_of`
-/// clasificaría un archivo de un repo con las líneas del otro.
+/// Lo que el weave recompone de las `Config`: el nombre y las superficies.
+/// El resto (módulos, áreas, dirs) lo prefija `index` desde `projects()`.
 #[derive(Debug, Clone)]
 pub struct WeaveConfig {
-    cfgs: BTreeMap<String, Config>,
     pub name: String,
-    /// Módulos recompuestos con prefijo: `"backend▸Svc" -> ["svc/"]`.
-    pub modules: BTreeMap<String, Vec<String>>,
     /// Superficies recompuestas, destinos prefijados incluidos: en el
     /// weave una ruta es `proyecto▸ruta`, y una puerta que apunte a una
     /// ruta desnuda no resuelve a nada.
     pub surfaces: BTreeMap<String, Vec<String>>,
-    pub root: String,
 }
 
 impl WeaveConfig {
-    fn new(cfgs: BTreeMap<String, Config>, name: String) -> Self {
-        let mut modules: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    fn new(projects: &BTreeMap<String, ProjectInput>) -> Self {
         let mut surfaces: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (e, c) in &cfgs {
-            for (m, v) in &c.modules {
-                modules.insert(format!("{e}{SEP}{m}"), v.clone());
-            }
-            for (s, targets) in &c.surfaces {
+        for (e, p) in projects {
+            for (s, targets) in &p.cfg.surfaces {
                 surfaces.insert(
                     format!("{e}{SEP}{s}"),
                     targets.iter().map(|t| format!("{e}{SEP}{t}")).collect(),
@@ -114,56 +105,8 @@ impl WeaveConfig {
             }
         }
         WeaveConfig {
-            cfgs,
-            name,
-            modules,
+            name: projects.keys().cloned().collect::<Vec<_>>().join(" + "),
             surfaces,
-            root: String::new(),
-        }
-    }
-
-    fn split<'a>(&'a self, rel: &'a str) -> (Option<&'a Config>, &'a str) {
-        match rel.split_once(SEP) {
-            Some((label, rest)) => (self.cfgs.get(label), rest),
-            None => (self.cfgs.get(rel), ""),
-        }
-    }
-
-    pub fn module_of(&self, rel: &str) -> String {
-        match self.split(rel) {
-            (Some(cfg), rest) => {
-                let label = rel.split(SEP).next().unwrap_or(rel);
-                format!("{label}{SEP}{}", cfg.module_of(rest))
-            }
-            (None, _) => rel.to_string(),
-        }
-    }
-
-    pub fn area_of(&self, rel: &str) -> String {
-        match self.split(rel) {
-            (Some(cfg), rest) => cfg.area_of(rest).to_string(),
-            (None, _) => "core".to_string(),
-        }
-    }
-
-    pub fn is_product_dir(&self, rel: &str) -> bool {
-        match self.split(rel) {
-            (Some(cfg), rest) => cfg.is_product_dir(rest),
-            (None, _) => true,
-        }
-    }
-
-    pub fn is_root_dir(&self, rel: &str) -> bool {
-        match self.split(rel) {
-            (Some(cfg), rest) => cfg.is_root_dir(rest),
-            (None, _) => false,
-        }
-    }
-
-    pub fn excluded_from_duplicates(&self, rel: &str) -> bool {
-        match self.split(rel) {
-            (Some(cfg), rest) => cfg.excluded_from_duplicates(rest),
-            (None, _) => false,
         }
     }
 }
@@ -285,12 +228,7 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
         .map(|e| (e.clone(), projects[&e].clone()))
         .collect();
 
-    let cfgs: BTreeMap<String, Config> = kept
-        .iter()
-        .map(|(e, p)| (e.clone(), p.cfg.clone()))
-        .collect();
-    let name = kept.keys().cloned().collect::<Vec<_>>().join(" + ");
-    let cfg = WeaveConfig::new(cfgs, name);
+    let cfg = WeaveConfig::new(&kept);
 
     let mut graph = Graph::default();
     let mut levels: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();

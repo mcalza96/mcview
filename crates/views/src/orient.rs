@@ -1003,12 +1003,6 @@ pub struct PublicFunction {
 /// owner→item, …) and that falls inside `src`'s definition. A dispatch edge
 /// carries the impl's line, not a call in the trait method: it is not a
 /// caller (T-RUST-19DI).
-pub fn call_site(graph: &Graph, src: &str, dst: &str) -> Option<u32> {
-    call_site_with(graph, &graph.index(), src, dst)
-}
-
-/// `call_site` with the `id -> symbol` index already built, for callers that
-/// query it in a loop.
 pub fn call_site_with(
     graph: &Graph,
     idx: &crate::graph::SymbolIndex,

@@ -438,19 +438,35 @@ fn es_modulo_ajeno(n: Node) -> bool {
 /// (augmentación de un tipo ajeno): algún ancestro es un `module` citado
 /// colgado de un `ambient_declaration`. Sus símbolos, ambientes y exports
 /// no son del archivo: los declara el módulo aumentado.
-fn bajo_augmentacion(n: Node) -> bool {
-    let mut cur = n.parent();
-    while let Some(p) = cur {
-        if p.kind() == "module"
-            && es_modulo_ajeno(p)
-            && p.parent()
-                .is_some_and(|g| g.kind() == "ambient_declaration")
-        {
-            return true;
-        }
-        cur = p.parent();
-    }
-    false
+///
+/// T-OPT-01: los `module` que aumentan se buscan una vez por archivo
+/// (`rangos_augmentacion`) y aquí solo se compara el rango de bytes. En
+/// tree-sitter cada `parent()` vuelve a bajar desde la raíz, así que la
+/// versión anterior costaba nodos × profundidad × descenso para un
+/// `declare module` que casi ningún archivo tiene.
+fn bajo_augmentacion(n: Node, rangos: &[(usize, usize)]) -> bool {
+    let (ini, fin) = (n.start_byte(), n.end_byte());
+    // Estrictamente dentro: el propio `module` no cuenta como bajo sí mismo
+    // (la búsqueda de ancestros partía en su padre).
+    rangos
+        .iter()
+        .any(|&(a, b)| a <= ini && fin <= b && (a, b) != (ini, fin))
+}
+
+/// T-OPT-01: rangos de bytes de los `declare module "spec"` del archivo, en
+/// orden de walk. Un único recorrido de la lista de nodos ya construida;
+/// con la lista vacía, `bajo_augmentacion` responde sin tocar el árbol.
+fn rangos_augmentacion(nodes: &[Node]) -> Vec<(usize, usize)> {
+    nodes
+        .iter()
+        .filter(|n| {
+            n.kind() == "module"
+                && es_modulo_ajeno(**n)
+                && n.parent()
+                    .is_some_and(|g| g.kind() == "ambient_declaration")
+        })
+        .map(|n| (n.start_byte(), n.end_byte()))
+        .collect()
 }
 
 /// T-RUST-19C: los enlaces de valor de una cláusula de import (`import D`,
@@ -1584,6 +1600,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let tree = parser.parse(src, None)?;
     let root = tree.root_node();
     let nodes = walk(root);
+    // T-OPT-01: una búsqueda de augmentación por archivo, no por nodo.
+    let augmentacion = rangos_augmentacion(&nodes);
     let mut decorators: Vec<DecoratorEntry> = Vec::new();
     if let Some(rel) = rel {
         if is_astro_endpoint_path(rel) {
@@ -1610,11 +1628,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
     let mut por_nodo: BTreeMap<(u32, String), Node> = BTreeMap::new();
     for &n in &nodes {
-        // T-RUST-19AG: la augmentación (`declare module "pkg"`) no declara
-        // nada del archivo: el módulo citado es el dueño.
-        if bajo_augmentacion(n) {
-            continue;
-        }
         let kind = if let Some(k) = declares_kind(n.kind()) {
             k
         } else if n.kind() == "variable_declarator" && is_functional(n, src) {
@@ -1622,6 +1635,13 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         } else {
             continue;
         };
+        // T-RUST-19AG: la augmentación (`declare module "pkg"`) no declara
+        // nada del archivo: el módulo citado es el dueño. T-OPT-01: la
+        // condición barata de arriba descarta casi todos los nodos antes de
+        // mirar la augmentación.
+        if bajo_augmentacion(n, &augmentacion) {
+            continue;
+        }
         let Some(name) = declared_name(n, src).filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -1952,7 +1972,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             "export_statement" => {
                 // T-RUST-19AG: el `export` bajo `declare module "pkg"` es
                 // del módulo citado, no superficie del archivo.
-                if bajo_augmentacion(n) {
+                if bajo_augmentacion(n, &augmentacion) {
                     continue;
                 }
                 if let Some(nm) = default_exported_name(n, src) {

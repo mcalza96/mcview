@@ -66,8 +66,37 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             .map(|n| n.to_string())
             .unwrap_or_else(|| "None".to_owned())
     );
-    for h in d.duplicacion_introducida.iter().take(8) {
-        println!("\n    ⚠ structural twin: {}  {}  [{}]", h.name, h.file, h.area);
+    for h in mcview_views::diff::best_twins(&d.duplicacion_introducida)
+        .into_iter()
+        .take(8)
+    {
+        let c = &h.components;
+        let clase = if h.confidence >= mcview_views::diff::ALTA_CONFIANZA {
+            "likely"
+        } else {
+            "shape-only"
+        };
+        let calls = if c.shared_calls.is_empty() {
+            "-".to_owned()
+        } else {
+            c.shared_calls.join(", ")
+        };
+        let fields = if c.shared_fields.is_empty() {
+            "-".to_owned()
+        } else {
+            c.shared_fields.join(", ")
+        };
+        println!(
+            "\n    ⚠ structural twin {:.2} {clase}: {}  {}  [{}]  twin {}  shape {:.2}  stmts {}/{}  calls {calls}  fields {fields}",
+            h.confidence,
+            h.name,
+            h.file,
+            h.area,
+            h.twin,
+            c.shape,
+            c.statements,
+            c.twin_statements
+        );
     }
     println!();
     return;
@@ -134,6 +163,7 @@ pub(crate) fn to_json(
         serde_json::json!(d.change_heat_pct),
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
+    out.insert("movidas".to_owned(), serde_json::json!(d.movidas));
     serde_json::Value::Object(out)
 }
 

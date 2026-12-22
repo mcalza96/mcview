@@ -117,3 +117,67 @@ fn augmentacion_declare_module_no_es_simbolo_local() {
         fn_.ambient
     );
 }
+
+#[test]
+fn augmentacion_anidada_y_borde_igual_que_hoy() {
+    // T-OPT-01: la augmentación se decide una vez por archivo, por rango de
+    // bytes. Lo de adentro no se declara (tampoco lo anidado en otro
+    // `declare module`), y lo de afuera o del espacio local del borde sí,
+    // igual que con la búsqueda de ancestros de antes.
+    let src = "interface FueraAntes {\n\
+               \ta: string;\n\
+               }\n\
+               declare module \"paquete\" {\n\
+               \tinterface Dentro {\n\
+               \t\tb: string;\n\
+               \t}\n\
+               \texport interface Exportada {\n\
+               \t\tc: string;\n\
+               \t}\n\
+               \tfunction dentro(): void {}\n\
+               \tdeclare module \"anidado\" {\n\
+               \t\tinterface MuyDentro {\n\
+               \t\t\td: string;\n\
+               \t\t}\n\
+               \t}\n\
+               }\n\
+               interface FueraDespues {\n\
+               \te: string;\n\
+               }\n\
+               declare module EspacioLocal {\n\
+               \tinterface LocalDentro {}\n\
+               }\n";
+    let f = extract_typescript(src).expect("hechos");
+    let nombres: Vec<&str> = f.symbols.iter().map(|s| s.name.as_str()).collect();
+    for afuera in ["FueraAntes", "FueraDespues", "LocalDentro"] {
+        assert!(
+            nombres.contains(&afuera),
+            "{afuera} se declara (afuera o borde local), símbolos: {:?}",
+            f.symbols
+        );
+    }
+    for adentro in ["Dentro", "Exportada", "dentro", "MuyDentro"] {
+        assert!(
+            !nombres.contains(&adentro),
+            "{adentro} es del módulo aumentado, no del archivo, símbolos: {:?}",
+            f.symbols
+        );
+    }
+    assert!(
+        !f.ambient
+            .iter()
+            .any(|a| a == "Dentro" || a == "Exportada" || a == "MuyDentro"),
+        "el módulo aumentado no aporta ambientes, ambiente: {:?}",
+        f.ambient
+    );
+    assert!(
+        f.ambient.iter().any(|a| a == "LocalDentro"),
+        "el espacio local del borde sí es ambiente, ambiente: {:?}",
+        f.ambient
+    );
+    assert!(
+        !f.named_exports.contains(&"Exportada".to_owned()),
+        "el export del módulo aumentado no es superficie del archivo, exports: {:?}",
+        f.named_exports
+    );
+}

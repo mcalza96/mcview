@@ -449,6 +449,10 @@ fn gram_entry(file: &str, name: &str, grams: &BTreeSet<String>) -> GramEntry {
         file: file.to_owned(),
         name: name.to_owned(),
         grams: grams.iter().cloned().collect(),
+        statements: 0,
+        calls: Vec::new(),
+        fields: Vec::new(),
+        test: false,
     }
 }
 
@@ -536,7 +540,7 @@ fn verdict_review_branches_on_synthetic_snapshots() {
     assert_eq!(
         v.signals,
         [
-            "introduces 1 function(s) with a structural twin already in the repo",
+            "introduces 0 likely duplicates, 1 shape-only",
             "adds 1 symbol(s) that nothing references",
         ]
     );

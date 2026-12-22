@@ -785,14 +785,110 @@ pub(crate) fn services_declared(cfg: &FactsConfig) -> Vec<(String, String)> {
     }
 }
 
+/// Nombres que el cuerpo de UN símbolo referencia (llamadas, accesos a
+/// métodos/campos, usos de tipos), ordenados y sin repetir: la segunda
+/// señal de `--exists` (T-RUST-19DH). El rango es el del símbolo
+/// (`line..=end`) con la regla de la función más interna que ya usan los
+/// homónimos: las referencias de un closure quedan en la función que lo
+/// contiene y las de una `fn` anidada no se filtran al padre. Los nombres
+/// que el propio símbolo liga (parámetros y locales) se descartan: una
+/// lectura de variable no es una llamada ni un acceso a campo o tipo.
+fn symbol_refs(facts: &FileFacts, sym: &mcview_facts::SymbolFact, lines: &[&str]) -> Vec<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for s in &facts.ref_sites {
+        if s.name.is_empty() || s.line < sym.line || s.line > sym.end {
+            continue;
+        }
+        if facts.symbols.iter().any(|o| {
+            o.kind == "function"
+                && (o.line, &o.name) != (sym.line, &sym.name)
+                && o.line <= s.line
+                && s.line <= o.end
+                && (o.end - o.line) < (sym.end - sym.line)
+        }) {
+            continue;
+        }
+        out.insert(s.name.clone());
+    }
+    if let Some(scope) = facts
+        .locales
+        .iter()
+        .find(|l| l.line == sym.line && l.name == sym.name)
+    {
+        for bound in &scope.names {
+            out.remove(bound);
+        }
+    }
+    out.extend(field_names(facts, sym, lines));
+    out.into_iter().collect()
+}
+
+/// Nombres de campo/método que el TEXTO del símbolo accede con `.nombre`
+/// (T-RUST-19DH retorno): `graph.symbols` y `graph.strong_edges` son los
+/// distintivos de un cuerpo y no viajan en `ref_sites`, que solo registra
+/// llamadas y tipos. Se derivan de los bytes que `build_exists_index` ya
+/// leyó, así que el contrato de hechos no cambia. Las líneas de una
+/// función anidada se saltan con la misma regla que `ref_sites`: sus
+/// accesos pertenecen a la función interna, no al padre.
+fn field_names(
+    facts: &FileFacts,
+    sym: &mcview_facts::SymbolFact,
+    lines: &[&str],
+) -> BTreeSet<String> {
+    let mut nested: Vec<(u32, u32)> = facts
+        .symbols
+        .iter()
+        .filter(|o| {
+            o.kind == "function"
+                && (o.line, &o.name) != (sym.line, &sym.name)
+                && (o.end - o.line) < (sym.end - sym.line)
+        })
+        .map(|o| (o.line, o.end))
+        .collect();
+    nested.sort_unstable();
+    let mut out: BTreeSet<&str> = BTreeSet::new();
+    if sym.end < sym.line {
+        return BTreeSet::new();
+    }
+    let first = sym.line.saturating_sub(1) as usize;
+    let count = (sym.end.saturating_sub(sym.line) + 1) as usize;
+    let mut next_nested = 0;
+    for (i, line) in lines.iter().enumerate().skip(first).take(count) {
+        let n = i as u32 + 1;
+        while next_nested < nested.len() && nested[next_nested].1 < n {
+            next_nested += 1;
+        }
+        if next_nested < nested.len() && nested[next_nested].0 <= n {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut j = 0;
+        while let Some(off) = line[j..].find('.') {
+            let dot = j + off;
+            if (dot == 0 || bytes[dot - 1] != b'.')
+                && dot + 1 < bytes.len()
+                && (bytes[dot + 1].is_ascii_alphabetic() || bytes[dot + 1] == b'_')
+            {
+                let mut k = dot + 1;
+                while k < bytes.len() && (bytes[k].is_ascii_alphanumeric() || bytes[k] == b'_') {
+                    k += 1;
+                }
+                out.insert(&line[dot + 1..k]);
+                j = k;
+            } else {
+                j = dot + 1;
+            }
+        }
+    }
+    out.into_iter().map(str::to_owned).collect()
+}
+
 /// Entradas del índice para un archivo (`graph/index.py:_analyze_source`):
 /// funciones y clases en orden de hechos (walk BFS, como `ast.walk`), con
 /// la huella solo si alcanza el mínimo duro del índice (4 statements).
-fn index_entries(
-    facts: &FileFacts,
-    rel: &str,
-) -> Vec<mcview_views::exists::IndexEntry> {
+fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::exists::IndexEntry> {
     use mcview_views::exists::IndexEntry;
+    let lines: Vec<&str> = src.lines().collect();
     let mut out = Vec::new();
     for sym in &facts.symbols {
         if sym.kind != "function" && sym.kind != "class" {
@@ -814,6 +910,7 @@ fn index_entries(
             line: sym.line,
             kind: sym.kind.clone(),
             skeleton,
+            refs: symbol_refs(facts, sym, &lines),
         });
     }
     out
@@ -906,7 +1003,7 @@ fn build_exists_index(
                 Some(f) => f,
                 None => extract_candidate(lang, rel, src),
             };
-            let entries = facts.map(|f| index_entries(&f, rel)).unwrap_or_default();
+            let entries = facts.map(|f| index_entries(&f, rel, src)).unwrap_or_default();
             Some((rel.clone(), entries))
         })
         .collect()
@@ -1135,6 +1232,80 @@ pub(crate) fn snapshot_from(
 
     let min_fn = cfg.min_statements.max(0) as usize;
     let python_row = cfg.language == "python";
+    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    // T-RUST-19DG: the evidence the twin confidence reads.
+    //
+    // Fields/attributes per (file, name): attribute reads (the 0.25 weight
+    // channel, non-lexical) inside the innermost function containing them.
+    // Rust records no plain field reads, so its list is usually empty.
+    let mut funcs_by_file: BTreeMap<&str, Vec<&mcview_views::graph::Symbol>> = BTreeMap::new();
+    for s in views.symbols.iter().filter(|s| s.kind == "function") {
+        funcs_by_file.entry(s.file.as_str()).or_default().push(s);
+    }
+    for funcs in funcs_by_file.values_mut() {
+        // Innermost first: the smallest span wins when ranges nest.
+        funcs.sort_by_key(|s| (s.end.saturating_sub(s.line), s.line));
+    }
+    let mut fields: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    // T-RUST-19DG: the symbols in test scope. The area says it for `tests/`
+    // trees, and the extractor adds the `test` decorator for `#[test]` and
+    // everything under `#[cfg(test)]`; the diff still checks callers, since
+    // a helper in test scope is not a test.
+    let test_scope: BTreeSet<(String, String)> = facts
+        .iter()
+        .flat_map(|(file, ff)| {
+            ff.decorators
+                .iter()
+                .filter(|d| d.decorators.iter().any(|a| a == "test"))
+                .map(move |d| (file.clone(), d.name.clone()))
+        })
+        .collect();
+    // (file, line, name) of each attribute read: a call-order row at the
+    // same line and name is that attribute, not a call.
+    let mut attr_sites: BTreeSet<(String, u32, String)> = BTreeSet::new();
+    for (file, ff) in facts {
+        let Some(funcs) = funcs_by_file.get(file.as_str()) else {
+            continue;
+        };
+        for site in ff.ref_sites.iter().filter(|r| !r.lexico && r.fuerza < 1.0) {
+            if let Some(sym) = funcs
+                .iter()
+                .find(|s| s.line <= site.line && site.line <= s.end)
+            {
+                attr_sites.insert((file.clone(), site.line, site.name.clone()));
+                fields
+                    .entry((sym.file.clone(), sym.name.clone()))
+                    .or_default()
+                    .insert(site.name.clone());
+            }
+        }
+    }
+    // Calls per (file, name) from the graph's call order, minus the links
+    // it adds for liveness (trait dispatch, owner→item, impl star, embedded
+    // promotion) and minus the attribute reads above: those are not calls.
+    let mut calls: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    for (origin, rows) in &views.call_order {
+        let Some(so) = by_id.get(origin.as_str()) else {
+            continue;
+        };
+        let synthetic = views.synthetic_call_order.get(origin);
+        for (line, target) in rows {
+            if synthetic.is_some_and(|s| s.contains(&(*line, target.clone()))) {
+                continue;
+            }
+            let Some(st) = by_id.get(target.as_str()) else {
+                continue;
+            };
+            if attr_sites.contains(&(so.file.clone(), *line, st.name.clone())) {
+                continue;
+            }
+            calls
+                .entry((so.file.clone(), so.name.clone()))
+                .or_default()
+                .insert(st.name.clone());
+        }
+    }
     let mut esqueletos: Vec<EsqueletoEntry> = Vec::new();
     let mut grams: Vec<GramEntry> = Vec::new();
     let mut epos: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -1159,10 +1330,24 @@ pub(crate) fn snapshot_from(
         let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
             .into_iter()
             .collect();
+        let statements = mcview_views::duplicates::statement_count(&esq);
+        let cs: Vec<String> = calls
+            .get(&key)
+            .map(|c| c.iter().cloned().collect())
+            .unwrap_or_default();
+        let fs: Vec<String> = fields
+            .get(&key)
+            .map(|f| f.iter().filter(|x| !cs.contains(x)).cloned().collect())
+            .unwrap_or_default();
+        let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
         match epos.get(&key) {
             Some(&i) => {
                 esqueletos[i].fingerprint = fp8;
                 grams[i].grams = gr;
+                grams[i].statements = statements;
+                grams[i].calls = cs;
+                grams[i].fields = fs;
+                grams[i].test = test;
             }
             None => {
                 epos.insert(key.clone(), esqueletos.len());
@@ -1175,14 +1360,16 @@ pub(crate) fn snapshot_from(
                     file: key.0,
                     name: key.1,
                     grams: gr,
+                    statements,
+                    calls: cs,
+                    fields: fs,
+                    test,
                 });
             }
         }
     }
     // Firm edges between resolved symbols, deduplicated by symbol pair and
     // carrying the smallest line of each end (a line shift is not a new edge).
-    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
-        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut edge_map: BTreeMap<(String, String, String, String), (u32, u32)> = BTreeMap::new();
     for (origin, targets) in &views.strong_edges {
         let Some(so) = by_id.get(origin.as_str()) else {
@@ -1241,7 +1428,7 @@ pub(crate) fn exists_query(
 ) -> mcview_views::exists::ExistsResult {
     let index = build_exists_index(root, cfg, excluded, lang);
     let new_entries = extract_candidate(lang, rel, src)
-        .map(|f| index_entries(&f, rel))
+        .map(|f| index_entries(&f, rel, src))
         .unwrap_or_default();
     mcview_views::exists::query(
         &index,
@@ -1253,7 +1440,40 @@ pub(crate) fn exists_query(
 
 #[cfg(test)]
 mod tests {
-    use super::statement_count;
+    use super::{field_names, statement_count};
+
+    #[test]
+    fn field_names_come_from_the_symbol_text_not_the_facts() {
+        use mcview_facts::{FileFacts, SymbolFact};
+        let sym = |name: &str, line, end| SymbolFact {
+            name: name.to_owned(),
+            kind: "function".to_owned(),
+            line,
+            end,
+            module: String::new(),
+        };
+        let facts = FileFacts {
+            symbols: vec![sym("outer", 1, 6), sym("inner", 4, 5)],
+            ..Default::default()
+        };
+        let src = "fn outer() {\n    let a = graph.symbols;\n    fn inner() {\n        x.private_field;\n    }\n    let b = graph.strong_edges;\n}\n";
+        let lines: Vec<&str> = src.lines().collect();
+        let fields = field_names(&facts, &facts.symbols[0], &lines);
+        assert!(fields.contains("symbols"), "{fields:?}");
+        assert!(fields.contains("strong_edges"), "{fields:?}");
+        assert!(!fields.contains("private_field"), "nested fn leaks: {fields:?}");
+
+        let src2 = "fn f() {\n    let t = pair.0;\n    let r = a..b;\n    let q = self.name;\n}\n";
+        let facts2 = FileFacts {
+            symbols: vec![sym("f", 1, 5)],
+            ..Default::default()
+        };
+        let lines2: Vec<&str> = src2.lines().collect();
+        let fields2 = field_names(&facts2, &facts2.symbols[0], &lines2);
+        assert!(fields2.contains("name"), "{fields2:?}");
+        assert!(!fields2.contains("0"), "{fields2:?}");
+        assert!(!fields2.contains("b"), "{fields2:?}");
+    }
 
     #[test]
     fn statement_count_reads_both_transports() {

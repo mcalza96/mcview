@@ -293,7 +293,8 @@ document.getElementById('leyenda').innerHTML = projects.length
   : Object.entries(COLOR).filter(([k]) => k)
       .map(([k,v]) => '<div><i style="background:'+v+'"></i>'+k+'</div>').join('');
 if (projects.length) document.getElementById('nota').innerHTML =
-  '<b>Three repositories in one map.</b> The dashed lines are SEAMS: a literal ' +
+  '<b>' + (projects.length === 1 ? '1 repository' : projects.length + ' repositories') +
+  ' in one map.</b> The dashed lines are SEAMS: a literal ' +
   '—a route, a tool name— that one project writes and another serves. They are not ' +
   'calls, and no call graph crosses them.';
 

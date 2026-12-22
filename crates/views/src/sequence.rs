@@ -8,12 +8,11 @@
 //! hiding the counter. `reach_all` is the exhaustive counterpart: two
 //! closures (complete graph, unambiguous names) and a Markov weighting.
 //!
-//! Scope notes vs the Python module, both forced by the export shape:
+//! Scope notes vs the Python module, forced by the export shape:
 //! - Resolution is the shared `orient` resolver (`crate::orient::resolve`,
 //!   the single copy of the rules since T-RUST-19DL: `ruta::símbolo`,
-//!   `ruta:línea`, `file:symbol`, module, path, symbol name). The surface
-//!   step and the seam-literal step come from that resolver; the 05A
-//!   config slice carries no `surfaces` and the export carries no seam
+//!   `ruta:línea`, `file:symbol`, module, path, symbol name, and
+//!   the surfaces the config declares). The export carries no seam
 //!   catalog, so a target only Python's seam step would resolve returns
 //!   the same `did not resolve: …` error here.
 //! - `--to` (`dst`) is ported over this resolver (route `inside` =
@@ -1001,9 +1000,9 @@ fn report_descend(
     }
 }
 
-/// `sequence.report` as text. The "no [surfaces] declared" warning fires
-/// whenever the entry had several candidates: the 05A config slice has
-/// no `surfaces` (Python's `getattr(cfg, "surfaces", None)` branch).
+/// `sequence.report` as text. With several candidates it says how to name
+/// another start: the qualified forms of the homonyms, or the declared
+/// `[surfaces]`, or that none is declared.
 pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> String {
     let r = match outcome {
         TraceOutcome::Error(e) => return format!("\n  {e}\n"),

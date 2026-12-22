@@ -67,7 +67,33 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             .unwrap_or_else(|| "None".to_owned())
     );
     for h in d.duplicacion_introducida.iter().take(8) {
-        println!("\n    ⚠ structural twin: {}  {}  [{}]", h.name, h.file, h.area);
+        let c = &h.components;
+        let clase = if h.confidence >= mcview_views::diff::ALTA_CONFIANZA {
+            "alta"
+        } else {
+            "solo forma"
+        };
+        let calls = if c.shared_calls.is_empty() {
+            "-".to_owned()
+        } else {
+            c.shared_calls.join(", ")
+        };
+        let fields = if c.shared_fields.is_empty() {
+            "-".to_owned()
+        } else {
+            c.shared_fields.join(", ")
+        };
+        println!(
+            "\n    ⚠ structural twin {:.2} {clase}: {}  {}  [{}]  twin {}  shape {:.2}  stmts {}/{}  calls {calls}  fields {fields}",
+            h.confidence,
+            h.name,
+            h.file,
+            h.area,
+            h.twin,
+            c.shape,
+            c.statements,
+            c.twin_statements
+        );
     }
     println!();
     return;

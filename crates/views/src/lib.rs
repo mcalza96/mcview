@@ -63,7 +63,7 @@ pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFindin
 pub use diff::{
     compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration, DiffReport,
     DupIntroducida, EsqueletoEntry, GramEntry, HuerfanoNuevo, NewEdge, Snapshot, SnapshotEdge,
-    SnapshotSymbol, SymKey, Verdict, DEFAULT_FAN_IN,
+    SnapshotSymbol, SymKey, TwinComponents, Verdict, ALTA_CONFIANZA, DEFAULT_FAN_IN,
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{

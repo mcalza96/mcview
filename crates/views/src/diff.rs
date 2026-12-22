@@ -12,9 +12,12 @@
 //! - Iteration follows the export's list order (the oracle's dict
 //!   insertion order), never a hash table. Python iterates *sets*
 //!   (`nuevos`, `dead - dead`, touched files), whose order depends on the
-//!   process hash seed; the emitted *contents* are exact either way, and
-//!   the twin tie-break (`j > best`, first maximum wins) follows the
-//!   exported `grams` order, as Python follows `before.grams.items()`.
+//!   process hash seed; the emitted *contents* are exact either way.
+//! - T-RUST-19DG: every old function over the jaccard threshold is a twin
+//!   (the oracle kept only the first maximum), each with a `confidence`,
+//!   and the list is sorted by confidence descending. The extra evidence
+//!   (statements, calls, fields) travels in the snapshot's `grams`
+//!   entries; an old snapshot without it still compares, with size 0.
 //! - `round(x, 2)` is Python's round-half-even on the decimal value,
 //!   mirrored with `round_ties_even` (as in `heatmap::deletion_risk`).
 //! - The heat sum goes through Neumaier compensated summation, like
@@ -42,12 +45,26 @@ pub struct SnapshotSymbol {
     pub area: String,
 }
 
-/// One `grams` entry: skeleton 5-grams of one (file, name), sorted.
+/// One `grams` entry: skeleton 5-grams of one (file, name), sorted, plus
+/// the evidence the twin confidence reads (T-RUST-19DG): the skeleton's
+/// top-level statements, the calls it makes and the fields/attributes it
+/// reads. Defaults keep the pre-19DG goldens and cached snapshots readable.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GramEntry {
     pub file: String,
     pub name: String,
     pub grams: Vec<String>,
+    /// Top-level statements of the skeleton (`duplicates::statement_count`).
+    #[serde(default)]
+    pub statements: usize,
+    /// Names of the functions this one calls, sorted and deduplicated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
+    /// Field/attribute names read inside the function (Python/TS
+    /// attributes), sorted and deduplicated; a name that is also a call
+    /// stays only in `calls`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 /// One `esqueletos` entry: the 8-hex-char skeleton fingerprint prefix.
@@ -115,6 +132,30 @@ impl Snapshot {
     }
 }
 
+/// The components behind one twin's [`DupIntroducida::confidence`], all
+/// visible in the report (T-RUST-19DG). Each score is in `0..=1`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TwinComponents {
+    /// Shape jaccard (`jaccard` before rounding): the skeleton n-gram overlap.
+    pub shape: f64,
+    /// Size agreement: statement-count ratio times how substantial the
+    /// smaller function is (`MIN_STATEMENTS_FN` statements saturate it).
+    pub size: f64,
+    /// Shared references: `1` when both make the same call, `0.5` when
+    /// they only share a field/attribute read, `0` otherwise.
+    pub refs: f64,
+    /// Top-level statements of the new function and of its twin.
+    pub statements: usize,
+    pub twin_statements: usize,
+    /// Calls both functions make (sorted).
+    #[serde(default)]
+    pub shared_calls: Vec<String>,
+    /// Fields/attributes both read (sorted); a name that is also a shared
+    /// call is not repeated here.
+    #[serde(default)]
+    pub shared_fields: Vec<String>,
+}
+
 /// A new function whose skeleton already existed before the change.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DupIntroducida {
@@ -124,6 +165,14 @@ pub struct DupIntroducida {
     pub jaccard: f64,
     /// `"{twin_name} ({twin_file})"`.
     pub twin: String,
+    /// `0..=1`: how much the twin looks like a real duplicate and not a
+    /// shape coincidence. At or above [`ALTA_CONFIANZA`] it is counted as
+    /// a likely duplicate; below, as shape-only.
+    #[serde(default)]
+    pub confidence: f64,
+    /// The components `confidence` is computed from.
+    #[serde(default)]
+    pub components: TwinComponents,
 }
 
 /// A symbol that is dead after the change and was not dead before.
@@ -216,6 +265,73 @@ fn round2(x: f64) -> f64 {
 /// Default `--fan-in`: a destination counts as shared from 5 firm callers.
 pub const DEFAULT_FAN_IN: usize = 5;
 
+/// At or above this confidence a structural twin is counted as a likely
+/// duplicate; below it, as shape-only (T-RUST-19DG).
+///
+/// The weights make the cut structural, not a taste: a 1-statement twin
+/// tops out at `0.4 + 0.35·0.25 + 0.25 = 0.7375` (shape and refs full, size
+/// at the `MIN_STATEMENTS_FN` floor), while a twin with full shape and full
+/// size already reaches `0.75`. So every getter stays shape-only and every
+/// same-shape same-size twin counts, without a magic number in between.
+pub const ALTA_CONFIANZA: f64 = 0.75;
+
+/// Weights of the confidence: shape is the base evidence, size tells a
+/// trivial match from a substantial one, refs (calls/fields) is what shape
+/// alone cannot see. They sum to 1.
+const PESO_FORMA: f64 = 0.4;
+const PESO_TAMANO: f64 = 0.35;
+const PESO_REFS: f64 = 0.25;
+
+/// The confidence of one twin and its components (T-RUST-19DG).
+fn twin_confidence(nuevo: &GramEntry, original: &GramEntry, shape: f64) -> (f64, TwinComponents) {
+    let (a, b) = (nuevo.statements, original.statements);
+    let (menor, mayor) = (a.min(b), a.max(b));
+    let acuerdo = if mayor == 0 {
+        0.0
+    } else {
+        menor as f64 / mayor as f64
+    };
+    // A 1-statement body matches everything: its substance caps at the
+    // same floor `duplicates` uses to decide a function is worth queuing.
+    let sustancia = (menor as f64 / crate::duplicates::MIN_STATEMENTS_FN as f64).min(1.0);
+    let size = acuerdo * sustancia;
+
+    let mut shared_calls: Vec<String> = nuevo
+        .calls
+        .iter()
+        .filter(|c| original.calls.contains(c))
+        .cloned()
+        .collect();
+    shared_calls.sort();
+    let mut shared_fields: Vec<String> = nuevo
+        .fields
+        .iter()
+        .filter(|f| original.fields.contains(f) && !shared_calls.contains(f))
+        .cloned()
+        .collect();
+    shared_fields.sort();
+    let refs = if !shared_calls.is_empty() {
+        1.0
+    } else if !shared_fields.is_empty() {
+        0.5
+    } else {
+        0.0
+    };
+    let confidence = PESO_FORMA * shape + PESO_TAMANO * size + PESO_REFS * refs;
+    (
+        confidence,
+        TwinComponents {
+            shape,
+            size,
+            refs,
+            statements: a,
+            twin_statements: b,
+            shared_calls,
+            shared_fields,
+        },
+    )
+}
+
 const ALIVE_PRODUCT: &str = "ALIVE_PRODUCT";
 const ALIVE_PRODUCT_WEAK: &str = "ALIVE_PRODUCT_WEAK";
 const ALIVE_NOT_PRODUCT: &str = "ALIVE_NOT_PRODUCT";
@@ -282,8 +398,10 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
             continue;
         }
         let g: BTreeSet<&str> = g_entry.grams.iter().map(String::as_str).collect();
-        let mut best = 0.0f64;
-        let mut contra: Option<&GramEntry> = None;
+        // Every old function over the threshold is a structural twin, not
+        // just the best one: the jaccard alone cannot tell a renamed copy
+        // from a getter, and hiding the rest would drop the real one when
+        // a trivial getter ties higher. Confidence orders them (19DG).
         for old in &before.grams {
             if old.file == sid.file && old.name == sid.name {
                 continue;
@@ -295,23 +413,30 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
             }
             let union = g.len() + gv.len() - inter;
             let j = inter as f64 / union as f64;
-            if j > best {
-                best = j;
-                contra = Some(old);
+            if j < threshold {
+                continue;
             }
-        }
-        if best >= threshold {
-            if let Some(contra) = contra {
-                dup_intro.push(DupIntroducida {
-                    name: s.name.clone(),
-                    file: s.file.clone(),
-                    area: s.area.clone(),
-                    jaccard: round2(best),
-                    twin: format!("{} ({})", contra.name, contra.file),
-                });
-            }
+            let (confidence, components) = twin_confidence(g_entry, old, j);
+            dup_intro.push(DupIntroducida {
+                name: s.name.clone(),
+                file: s.file.clone(),
+                area: s.area.clone(),
+                jaccard: round2(j),
+                twin: format!("{} ({})", old.name, old.file),
+                confidence,
+                components,
+            });
         }
     }
+    // Confidence descending; the rest only makes equal scores stable.
+    dup_intro.sort_by(|a, b| {
+        b.confidence
+            .total_cmp(&a.confidence)
+            .then_with(|| b.jaccard.total_cmp(&a.jaccard))
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.twin.cmp(&b.twin))
+    });
 
     // -- new orphans -----------------------------------------------------------
     let before_dead: BTreeSet<&SymKey> = before.dead.iter().collect();
@@ -484,9 +609,14 @@ pub struct Verdict {
 pub fn verdict(d: &DiffReport) -> Verdict {
     let mut signals: Vec<String> = Vec::new();
     if !d.duplicacion_introducida.is_empty() {
+        let altos = d
+            .duplicacion_introducida
+            .iter()
+            .filter(|h| h.confidence >= ALTA_CONFIANZA)
+            .count();
+        let solo_forma = d.duplicacion_introducida.len() - altos;
         signals.push(format!(
-            "introduces {} function(s) with a structural twin already in the repo",
-            d.duplicacion_introducida.len()
+            "introduces {altos} likely duplicates, {solo_forma} shape-only"
         ));
     }
     let nuevos_huerfanos = d.huerfanos_nuevos.iter().filter(|h| h.nuevo).count();

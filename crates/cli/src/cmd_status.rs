@@ -1,7 +1,36 @@
+use super::cmd_common::glosa;
 use super::Ctx;
-use super::cmd_common::{glosa};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+
+/// Facts `--status` reads (T-OPT-08): only the function skeletons that
+/// classify DEAD_CANDIDATE. The rest of each file is skipped on decode.
+#[derive(serde::Deserialize)]
+struct StatusFacts {
+    #[serde(default)]
+    skeletons: Vec<mcview_facts::SkeletonEntry>,
+}
+
+impl mcview_index::FactsSubset for StatusFacts {
+    type Out = mcview_facts::FileFacts;
+    const FIELDS: &'static [&'static str] = &["skeletons"];
+
+    fn from_facts(f: &mcview_facts::FileFacts) -> Self::Out {
+        mcview_facts::FileFacts {
+            skeletons: f.skeletons.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn from_json(text: &str) -> Option<Self::Out> {
+        serde_json::from_str::<StatusFacts>(text)
+            .ok()
+            .map(|s| mcview_facts::FileFacts {
+                skeletons: s.skeletons,
+                ..Default::default()
+            })
+    }
+}
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -109,7 +138,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let mut senal: BTreeMap<String, mcview_views::signals::Senal> = BTreeMap::new();
     if status == "DEAD_CANDIDATE" {
         use mcview_views::signals::Senal;
-        let facts = index.facts().clone();
+        let facts = index.facts_subset::<StatusFacts>();
         let muertos: BTreeSet<String> = chosen.iter().map(|s| (*s).clone()).collect();
         let mut esqueletos: BTreeMap<String, String> = BTreeMap::new();
         for (id, f) in &fichas {

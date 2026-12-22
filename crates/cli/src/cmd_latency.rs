@@ -14,6 +14,64 @@ use mcview_views::latency as lat;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// Facts `--latency` reads (T-OPT-08): the file directive, the import
+/// bindings (alias seeds), the awaits, the JSX suspense boundaries and the
+/// export names they resolve. Symbols, ref sites, skeletons and the rest
+/// are skipped on decode.
+#[derive(serde::Deserialize)]
+struct LatencyFacts {
+    #[serde(default)]
+    directive: String,
+    #[serde(default)]
+    imports: BTreeMap<String, mcview_facts::ImportBinding>,
+    #[serde(default)]
+    waits: Vec<mcview_facts::FunctionWaits>,
+    #[serde(default)]
+    suspense: Vec<mcview_facts::SuspenseBoundary>,
+    #[serde(default)]
+    named_exports: Vec<String>,
+    #[serde(default)]
+    default_exports: Vec<String>,
+}
+
+impl mcview_index::FactsSubset for LatencyFacts {
+    type Out = mcview_facts::FileFacts;
+    const FIELDS: &'static [&'static str] = &[
+        "default_exports",
+        "directive",
+        "imports",
+        "named_exports",
+        "suspense",
+        "waits",
+    ];
+
+    fn from_facts(f: &mcview_facts::FileFacts) -> Self::Out {
+        mcview_facts::FileFacts {
+            directive: f.directive.clone(),
+            imports: f.imports.clone(),
+            waits: f.waits.clone(),
+            suspense: f.suspense.clone(),
+            named_exports: f.named_exports.clone(),
+            default_exports: f.default_exports.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn from_json(text: &str) -> Option<Self::Out> {
+        serde_json::from_str::<LatencyFacts>(text)
+            .ok()
+            .map(|s| mcview_facts::FileFacts {
+                directive: s.directive,
+                imports: s.imports,
+                waits: s.waits,
+                suspense: s.suspense,
+                named_exports: s.named_exports,
+                default_exports: s.default_exports,
+                ..Default::default()
+            })
+    }
+}
+
 const CODE_EXTS: &[&str] = &["tsx", "ts", "jsx", "js", "mts", "cts", "mjs", "cjs"];
 const PAGE_NAMES: &[&str] = &["page.tsx", "page.ts", "page.jsx", "page.js"];
 const ROUTE_NAMES: &[&str] = &["route.ts", "route.tsx", "route.js", "route.jsx"];
@@ -662,9 +720,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let input = args.latency.clone().unwrap_or_default();
     let depth = args.depth.max(0) as usize;
     let root = ctx.facts_cfg.root.clone();
-    let facts = ctx.index.facts().clone();
     let sinks = ctx.index.config().latency_sinks.clone();
     let vgraph = ctx.index.views_graph().clone();
+    let facts = ctx.index.facts_subset::<LatencyFacts>();
     match latency_payload(&root, &facts, &sinks, &vgraph, &input, depth) {
         Err(e) => {
             eprintln!("mcview: {e}");

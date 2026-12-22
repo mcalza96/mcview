@@ -38,9 +38,9 @@
 //!   layers (in-memory caching still applies); every disk failure is a
 //!   miss, never an error.
 
+mod blob;
 pub mod collect;
 pub mod derived;
-mod blob;
 #[cfg(test)]
 mod test_env;
 mod timings;
@@ -48,7 +48,7 @@ mod timings;
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_facts::generated::AttrSource;
-use mcview_facts::{is_git_tree, Config, FileFacts};
+use mcview_facts::{is_git_tree, Config, DecoratorEntry, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -145,6 +145,48 @@ struct PendingFacts {
     keys: BTreeMap<String, String>,
 }
 
+/// A projection of one file's stored facts (T-OPT-08): a command declares
+/// the fields it reads and only those are built, both from the stored text
+/// and from already-materialized facts. `from_json` receives the compact
+/// canonical JSON of one file; unknown fields are skipped by serde, so the
+/// projection struct only names what it needs.
+pub trait FactsSubset {
+    /// What one file contributes. A command that consumes partial
+    /// [`FileFacts`] uses that type, so its readers stay unchanged.
+    type Out: Send;
+    /// Top-level fields this projection reads. On a fast-path open only
+    /// these chunks of the stored value are inflated.
+    const FIELDS: &'static [&'static str];
+    /// Projection of an in-memory file.
+    fn from_facts(f: &FileFacts) -> Self::Out;
+    /// Projection of the stored JSON text; `None` when it does not parse
+    /// (a damaged entry is a miss, never partial facts).
+    fn from_json(text: &str) -> Option<Self::Out>;
+}
+
+/// One stored facts value as the projection `S` (T-OPT-08): inflate only the
+/// chunks `S::FIELDS` names, assemble them into one small JSON object and
+/// parse that. `None` when a named chunk cannot be inflated: a damaged entry
+/// is a miss, never partial facts.
+pub(crate) fn subset_from_stored<S: FactsSubset>(stored: &[u8]) -> Option<S::Out> {
+    let mut field_json = String::from("{");
+    let mut first = true;
+    for name in S::FIELDS {
+        if let Some(text) = mcview_extract::cache::facts_field(stored, name)? {
+            if !first {
+                field_json.push(',');
+            }
+            first = false;
+            field_json.push('"');
+            field_json.push_str(name);
+            field_json.push_str("\":");
+            field_json.push_str(&text);
+        }
+    }
+    field_json.push('}');
+    S::from_json(&field_json)
+}
+
 /// The index. See the crate docs for the consumption pattern.
 pub struct Index {
     cfg: Config,
@@ -191,9 +233,13 @@ fn compile_excluded(cfg: &Config) -> Result<Vec<regex::Regex>, String> {
 
 /// `true` si los hechos del archivo marcan `(line, name)` con el decorador
 /// `test` (bajo `#[test]`/`#[cfg(test)]`).
-fn has_test_decorator(facts: Option<&FileFacts>, line: u32, name: &str) -> bool {
-    facts.is_some_and(|ff| {
-        ff.decorators.iter().any(|d| {
+fn has_test_decorator(
+    decorators: Option<&[DecoratorEntry]>,
+    line: u32,
+    name: &str,
+) -> bool {
+    decorators.is_some_and(|ds| {
+        ds.iter().any(|d| {
             d.line == line && d.name == name && d.decorators.iter().any(|x| x == "test")
         })
     })
@@ -204,14 +250,18 @@ fn has_test_decorator(facts: Option<&FileFacts>, line: u32, name: &str) -> bool 
 /// `--orient` tibio no materializa todos los hechos (T-RUST-19CS).
 pub struct TestScope<'a> {
     index: &'a Index,
-    decoded: RefCell<BTreeMap<String, FileFacts>>,
+    decoded: RefCell<BTreeMap<String, Vec<DecoratorEntry>>>,
     noted: Cell<bool>,
 }
 
 impl TestScope<'_> {
     pub fn is_test(&self, file: &str, line: u32, name: &str) -> bool {
         if let Some(facts) = self.index.facts.get() {
-            return has_test_decorator(facts.get(file), line, name);
+            return has_test_decorator(
+                facts.get(file).map(|f| f.decorators.as_slice()),
+                line,
+                name,
+            );
         }
         let Some(pending) = &self.index.pending else {
             return false;
@@ -224,11 +274,11 @@ impl TestScope<'_> {
             if !self.noted.replace(true) {
                 self.index.disk.note_live(pending.keys.values().cloned());
             }
-            if let Some(f) = self.index.decode_pending(pending, file, key) {
-                decoded.insert(file.to_owned(), f);
+            if let Some(d) = self.index.decode_pending_decorators(pending, file, key) {
+                decoded.insert(file.to_owned(), d);
             }
         }
-        has_test_decorator(decoded.get(file), line, name)
+        has_test_decorator(decoded.get(file).map(|d| d.as_slice()), line, name)
     }
 }
 
@@ -424,6 +474,59 @@ impl Index {
         self.facts.get_or_init(|| self.materialize_facts())
     }
 
+    /// The indexed facts projected to the fields of `S` (T-OPT-08): on a
+    /// fast-path open only the stored chunks `S::FIELDS` names are inflated
+    /// per file, so the fields nobody asked for are never decoded. Once
+    /// facts are materialized this clones only the projected fields. Same
+    /// keys, same live-marking and same damaged-entry recovery as
+    /// [`Index::facts`].
+    pub fn facts_subset<S: FactsSubset + Sync>(&self) -> BTreeMap<String, S::Out> {
+        if let Some(facts) = self.facts.get() {
+            return facts
+                .iter()
+                .map(|(rel, f)| (rel.clone(), S::from_facts(f)))
+                .collect();
+        }
+        let Some(pending) = &self.pending else {
+            return BTreeMap::new();
+        };
+        self.disk.note_live(pending.keys.values().cloned());
+        pending
+            .keys
+            .par_iter()
+            .filter_map(|(rel, key)| {
+                self.decode_pending_subset::<S>(pending, rel, key)
+                    .map(|f| (rel.clone(), f))
+            })
+            .collect()
+    }
+
+    /// One pending file as the projection `S`: inflate only the stored chunks
+    /// `S::FIELDS` names, assemble them into one small JSON object and parse
+    /// that. An absent or damaged value re-extracts the file (same recovery
+    /// as [`Index::decode_pending`]).
+    fn decode_pending_subset<S: FactsSubset>(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<S::Out> {
+        let parsed = pending
+            .pack
+            .get(key)
+            .and_then(|value| subset_from_stored::<S>(value.as_bytes()));
+        parsed.or_else(|| {
+            collect::extract_one_snapped(
+                rel,
+                &self.cfg.root.join(rel),
+                &self.disk,
+                !cache_disabled(),
+                &pending.pack,
+            )
+            .map(|((f, _), _, _)| S::from_facts(&f))
+        })
+    }
+
     /// Lazy test scope over the facts: on the fast path it decodes only the
     /// files the caller asks about (see [`TestScope`]).
     pub fn test_scope(&self) -> TestScope<'_> {
@@ -476,6 +579,31 @@ impl Index {
                 &pending.pack,
             )
             .map(|((f, _), _, _)| f)
+        })
+    }
+
+    /// One pending file's `decorators`, inflating only that MCF2 chunk: the
+    /// single field [`TestScope`] reads. An absent or damaged value
+    /// re-extracts the file (same recovery as [`Index::decode_pending`]).
+    fn decode_pending_decorators(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<Vec<DecoratorEntry>> {
+        let parsed = pending.pack.get(key).and_then(|value| {
+            let text = mcview_extract::cache::facts_field(value.as_bytes(), "decorators")??;
+            serde_json::from_str::<Vec<DecoratorEntry>>(&text).ok()
+        });
+        parsed.or_else(|| {
+            collect::extract_one_snapped(
+                rel,
+                &self.cfg.root.join(rel),
+                &self.disk,
+                !cache_disabled(),
+                &pending.pack,
+            )
+            .map(|((f, _), _, _)| f.decorators)
         })
     }
 
@@ -769,12 +897,17 @@ impl Index {
     }
 
     /// Desvíos de primitiva sobre los hechos indexados (T-RUST-17B):
-    /// funciones que usan un marcador crudo fuera del canónico. Sin
-    /// caché: el barrido es lineal y no toca el blob derivado.
+    /// funciones que usan un marcador crudo fuera del canónico. El
+    /// resultado es puro de los hechos y la config, así que se guarda con
+    /// [`Index::memo`] (T-OPT-08): la clave es el hash de hechos, que ya
+    /// incluye la config, y repetir el comando no recorre ni decodifica
+    /// nada.
     pub fn primitives(&mut self) -> mcview_views::primitives::PrimitivesReport {
-        let entries = derived::primitive_entries(self.facts());
-        let decls = derived::primitive_decls(&self.cfg);
-        mcview_views::primitives::analyze(&entries, &decls)
+        self.memo("primitives", "", |idx| {
+            let entries = derived::primitive_entries(idx.facts());
+            let decls = derived::primitive_decls(&idx.cfg);
+            mcview_views::primitives::analyze(&entries, &decls)
+        })
     }
 
     // -------------------------------------------------------------- queries
@@ -1001,8 +1134,10 @@ impl Index {
     /// index's current facts.
     pub fn snapshot(&mut self) -> mcview_views::diff::Snapshot {
         self.ensure_derived();
+        // T-OPT-08: only the fields the snapshot reads are decoded.
+        let facts = self.facts_subset::<derived::DiffSubset>();
         let d = self.derived.as_ref().expect("derived ensured");
-        derived::snapshot_from(self.facts(), &self.cfg, &d.views, &d.rank.clone())
+        derived::snapshot_from(&facts, &self.cfg, &d.views, &d.rank)
     }
 
     /// `views/diff.py:snapshot_of`: the snapshot at `ref` (a detached
@@ -1202,11 +1337,15 @@ impl Index {
             .collect();
         paths.sort();
         for path in paths {
-            let Ok(cfg) = Config::load(&path) else { continue };
+            let Ok(cfg) = Config::load(&path) else {
+                continue;
+            };
             if !Self::seams_declared(&cfg) {
                 continue;
             }
-            let Ok(idx) = Index::open(&path) else { continue };
+            let Ok(idx) = Index::open(&path) else {
+                continue;
+            };
             out.insert(cfg.name.clone(), derived::catalog_for(idx.config()));
         }
         out
@@ -1344,7 +1483,9 @@ impl Index {
         let excluded: Vec<regex::Regex> = cfg
             .excluded_patterns
             .iter()
-            .map(|p| regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}")))
+            .map(|p| {
+                regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut py_files: Vec<String> = Vec::new();
         fn walk(
@@ -1354,7 +1495,9 @@ impl Index {
             excludes: &mut mcview_facts::DirExcludes,
             out: &mut Vec<String>,
         ) {
-            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
             let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -1365,7 +1508,9 @@ impl Index {
                         subdirs.push(path);
                     }
                 } else if path.to_string_lossy().ends_with(".py") {
-                    let Ok(rel) = path.strip_prefix(root) else { continue };
+                    let Ok(rel) = path.strip_prefix(root) else {
+                        continue;
+                    };
                     let rel = rel.to_string_lossy().replace('\\', "/");
                     if excluded.iter().any(|rx| rx.is_match(&rel)) {
                         continue;
@@ -1555,7 +1700,9 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let Ok(bytes) = serde_json::to_vec(snap) else { return };
+    let Ok(bytes) = serde_json::to_vec(snap) else {
+        return;
+    };
     let tmp = dir.join(format!(".tmp-{}", std::process::id()));
     if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -1675,6 +1822,212 @@ mod tests {
                 "below-minimum twin must not queue"
             );
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A projection that keeps only one top-level field: the test's stand-in
+    /// for a command that asks for what it uses.
+    #[derive(serde::Deserialize)]
+    struct SoloSimbolos {
+        #[serde(default)]
+        symbols: Vec<mcview_facts::SymbolFact>,
+    }
+
+    impl FactsSubset for SoloSimbolos {
+        type Out = Vec<mcview_facts::SymbolFact>;
+        const FIELDS: &'static [&'static str] = &["symbols"];
+        fn from_facts(f: &FileFacts) -> Self::Out {
+            f.symbols.clone()
+        }
+        fn from_json(text: &str) -> Option<Self::Out> {
+            serde_json::from_str::<SoloSimbolos>(text)
+                .ok()
+                .map(|s| s.symbols)
+        }
+    }
+
+    #[test]
+    fn facts_subset_equals_the_projection_of_all_facts() {
+        // The subset path (fast open, fields inflated on demand) must equal
+        // projecting the fully materialized facts, file by file.
+        let root = temp_root("subset");
+        let toml = write_project(&root);
+        let full: BTreeMap<String, FileFacts> = {
+            let idx = Index::open(&toml).expect("open");
+            idx.facts().clone()
+        };
+        let idx = Index::open(&toml).expect("fast open");
+        let subset = idx.facts_subset::<SoloSimbolos>();
+        assert_eq!(subset.len(), full.len());
+        for (rel, symbols) in &subset {
+            assert_eq!(symbols, &full[rel].symbols, "{rel}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project with methods, an inline test module and attribute reads:
+    /// the three shapes `DiffSubset` must carry (method owners for the
+    /// product-use filter, `test` decorators and non-lexical ref sites).
+    fn write_diff_project(root: &Path) -> PathBuf {
+        std::fs::write(
+            root.join("src/caja.rs"),
+            "pub struct Caja {\n    pub valor: i64,\n}\n\n\
+             impl Caja {\n    \
+                 pub fn nuevo() -> Self {\n        Self { valor: 1 }\n    }\n\n    \
+                 pub fn lee(&self) -> i64 {\n        self.valor\n    }\n\n    \
+                 pub fn doble(&self) -> i64 {\n        self.lee() * 2\n    }\n}\n",
+        )
+        .expect("write caja.rs");
+        std::fs::write(
+            root.join("src/uso.rs"),
+            "use crate::caja::Caja;\n\n\
+             pub fn usa(c: &Caja) -> i64 {\n    c.doble() + c.valor\n}\n\n\
+             #[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    \
+             fn prueba() {\n        let c = Caja::nuevo();\n        let a = usa(&c);\n        \
+             let b = c.doble();\n        let d = c.lee();\n        assert_eq!(a, 4);\n        \
+             assert_eq!(b, 2);\n        assert_eq!(d, 1);\n    }\n}\n",
+        )
+        .expect("write uso.rs");
+        std::fs::write(root.join("src/lib.rs"), "pub mod caja;\npub mod uso;\n")
+            .expect("write lib.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-test\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n",
+        )
+        .expect("write toml");
+        toml
+    }
+
+    #[test]
+    fn diff_snapshot_from_the_fast_path_equals_the_one_from_all_facts() {
+        // T-OPT-08: the fast open inflates only DiffSubset's fields; the
+        // snapshot built from them must be identical to the one built from
+        // the fully materialized facts, `product_uses` included.
+        let root = temp_root("diff-subset");
+        let toml = write_diff_project(&root);
+        let full = {
+            let mut idx = Index::open(&toml).expect("open");
+            let _ = idx.facts(); // materialized route: DiffSubset::from_facts
+            idx.snapshot()
+        };
+        let fast = {
+            let mut idx = Index::open(&toml).expect("fast open");
+            let snap = idx.snapshot();
+            #[cfg(unix)]
+            assert!(
+                idx.facts.get().is_none(),
+                "el snapshot tibio no materializa todos los hechos"
+            );
+            snap
+        };
+        assert_eq!(fast, full);
+        assert!(
+            !full.product_uses.is_empty(),
+            "el fixture debe producir usos de producto: {:?}",
+            full.product_uses
+        );
+        assert!(
+            full.grams.iter().any(|g| g.test),
+            "el fixture debe tener un test en línea"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_scope_from_the_fast_path_equals_the_one_from_all_facts() {
+        // T-RUST-19DF: TestScope answers per file. On the fast path it
+        // decodes single files itself (`decode_pending`), so it must read
+        // the MCF2 chunks exactly like the fully materialized facts do.
+        // `MCVIEW_EXTRACT_NO_CACHE` is process-wide: hold the lock so no
+        // parallel test disables the cache under these opens.
+        let _env = crate::test_env::lock();
+        let root = temp_root("test-scope");
+        let toml = write_diff_project(&root);
+        let (symbols, full): (Vec<(String, u32, String)>, Vec<bool>) = {
+            let idx = Index::open(&toml).expect("open");
+            let symbols: Vec<(String, u32, String)> = idx
+                .facts()
+                .iter()
+                .flat_map(|(rel, f)| {
+                    f.symbols
+                        .iter()
+                        .map(move |s| (rel.clone(), s.line, s.name.clone()))
+                })
+                .collect();
+            let scope = idx.test_scope();
+            let full = symbols
+                .iter()
+                .map(|(file, line, name)| scope.is_test(file, *line, name))
+                .collect();
+            (symbols, full)
+        };
+        assert!(
+            symbols.len() > 3 && full.iter().any(|&t| t),
+            "el fixture debe traer símbolos y un test en línea: {symbols:?}"
+        );
+        let fast = Index::open(&toml).expect("fast open");
+        let scope = fast.test_scope();
+        for ((file, line, name), want) in symbols.iter().zip(&full) {
+            assert_eq!(scope.is_test(file, *line, name), *want, "{file}:{line} {name}");
+        }
+        #[cfg(unix)]
+        assert!(
+            fast.facts.get().is_none(),
+            "test_scope tibio no materializa todos los hechos"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn primitives_memo_matches_the_current_facts_after_comment_and_literal_edits() {
+        // The memo key is the facts hash: a comment-only edit changes the
+        // file bytes but not the facts (hit), a literal edit changes the
+        // facts (miss). Both must answer exactly like a direct run over the
+        // current facts (no environment juggling: the comparison is the
+        // un-memoized computation itself).
+        let root = temp_root("memo");
+        std::fs::write(
+            root.join("src/a.rs"),
+            "pub fn lanza() { let _ = std::process::Command::new(\"kill\"); }\n",
+        )
+        .expect("write a.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-test\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n\n\
+             [primitives.proceso]\ncanonical = \"std::process::Command::new\"\n\
+             raw = [\"Command::new(\\\"kill\\\")\"]\n",
+        )
+        .expect("write toml");
+        let memo_vs_direct = |toml: &Path| {
+            let mut idx = Index::open(toml).expect("open");
+            let memoizado = idx.primitives();
+            let directo = {
+                let entries = derived::primitive_entries(idx.facts());
+                let decls = derived::primitive_decls(&idx.cfg);
+                mcview_views::primitives::analyze(&entries, &decls)
+            };
+            assert_eq!(memoizado, directo);
+            directo.deviations.len()
+        };
+        // Warm the memo: the raw marker with its literal is one deviation.
+        assert_eq!(memo_vs_direct(&toml), 1);
+        // Comment only: same facts, the memo still answers the same.
+        let mut src = std::fs::read_to_string(root.join("src/a.rs")).expect("read");
+        src.push_str("// solo un comentario\n");
+        std::fs::write(root.join("src/a.rs"), &src).expect("write");
+        assert_eq!(memo_vs_direct(&toml), 1);
+        // Literal only: the facts move, so the memo must not serve the old
+        // answer (the marker no longer matches).
+        std::fs::write(
+            root.join("src/a.rs"),
+            src.replace("\"kill\"", "\"term\""),
+        )
+        .expect("write");
+        assert_eq!(memo_vs_direct(&toml), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1896,9 +2249,8 @@ mod tests {
     fn homonimo_metodos_tipos_distintos_no_agrupa() {
         let root = temp_root("ah-duenos");
         dos_lados(&root, "idx-ah-duenos", "rust");
-        let metodo = |tipo: &str, cuerpo: &str| {
-            format!("pub struct {tipo};\nimpl {tipo} {{\n{cuerpo}}}\n")
-        };
+        let metodo =
+            |tipo: &str, cuerpo: &str| format!("pub struct {tipo};\nimpl {tipo} {{\n{cuerpo}}}\n");
         std::fs::write(
             root.join("lado_a/a.rs"),
             metodo(

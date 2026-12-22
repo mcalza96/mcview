@@ -7,10 +7,12 @@
 //! of `key → value`, gzipped. The key is still
 //! `<sha256(content)>-<EXTRACTOR_CODE_HASH>-<sha256(relpath)[..16]>`; the
 //! value is the file's facts in canonical JSON, minified on the write path
-//! and then compressed and versioned (T-RUST-19BC: `MCF1` + deflate, see
-//! [`facts_bytes`]; the readers expand it back to the same text, so the
-//! driver re-pretties on a hit and `collect` parses to facts exactly as
-//! before). Packing only changes the container:
+//! and then stored per top-level field (T-OPT-08: `MCF2` + canonical hash +
+//! one deflated chunk per field, see [`facts_bytes`]; a reader inflates only
+//! the fields it asks for, and the canonical identity bytes behind the
+//! per-file hash did not change). The readers expand it back to the same
+//! text, so the driver re-pretties on a hit and `collect` parses to facts
+//! exactly as before. Packing only changes the container:
 //! ~16× fewer bytes and one file instead of thousands on real repos.
 //! Per-file `<key>.json` entries from older builds are never read again
 //! (old format: ignored, like any miss) and are deleted at flush. Packs
@@ -113,15 +115,21 @@ fn hex(bytes: &[u8]) -> String {
 /// still load through the legacy JSON path in [`read_pack_filtered`].
 const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 
-/// Magic + version of one stored facts value (T-RUST-19BC): `MCF1` followed
-/// by raw deflate of the compact JSON text. Facts dominate the pack
-/// (140.188.142 B of 161.893.786 in rscode) and compression was the only
-/// measured form that gets them under a third of that (deflate: 12,1 MB;
-/// a per-file string table: 102,6 MB; a generic binary encoding: 64,0 MB),
-/// while making the warm run cheaper: its hash is over ~12 MB instead of
-/// ~140 MB. A value without this magic under a live key is the old format:
-/// never served, it is a miss and gets re-extracted and overwritten.
-const FACTS_MAGIC: &[u8; 4] = b"MCF1";
+/// Magic + version of one stored facts value (T-OPT-08): `MCF2`, then the
+/// canonical hash (32 bytes), a chunk count and one deflated chunk per
+/// top-level field. A reader asks for the fields it needs and inflates only
+/// those: the saved facts are dominated by one field (`ref_sites` is ~86 %
+/// of a real repo), so decoding everything to use a fraction is the cost
+/// this format removes. The identity bytes below stay unchanged, so the
+/// per-file hash and every cache key derived from it survive the format
+/// change; an `MCF1` value is the old format: never served, it is a miss
+/// and gets re-extracted.
+const FACTS_MAGIC: &[u8; 4] = b"MCF2";
+
+/// Magic of the canonical identity bytes ([`facts_identity`]): the hash of
+/// a file's facts is the sha256 of `MCF1` + deflate of the compact JSON
+/// text, exactly as since T-RUST-19BC. Storage may change; this must not.
+const FACTS_IDENTITY_MAGIC: &[u8; 4] = b"MCF1";
 
 /// Deflate level for stored facts. rscode's 140 MB of facts: level 1 →
 /// 17,8 MB compressing in 0,40 s and expanding in 0,33 s; level 6 →
@@ -130,28 +138,244 @@ const FACTS_MAGIC: &[u8; 4] = b"MCF1";
 /// buys the faster read.
 const FACTS_LEVEL: u32 = 6;
 
-/// The stored form of one file's facts: [`FACTS_MAGIC`] + raw deflate of the
-/// compact JSON text. Deterministic for the same text (same backend, same
-/// level), which is what lets the per-file hash be the sha256 of these bytes
-/// both cold (just encoded) and warm (read back from the pack).
+/// The stored form of one file's facts: [`FACTS_MAGIC`], the canonical hash,
+/// and one deflated chunk per top-level JSON field (see [`facts_bytes`]).
+/// Deterministic for the same text, which is what lets the per-file hash be
+/// the sha256 of the identity bytes both cold (just encoded) and warm (read
+/// back from the header).
 pub fn facts_bytes(compacted: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(compacted.len() / 8 + 16);
+    let identity = facts_identity(compacted);
+    let hash = Sha256::digest(&identity);
+    // One chunk per top-level field, raw text preserved and in the original
+    // order (a canonical value round-trips byte-identical). Anything that is
+    // not a JSON object is stored as one unnamed chunk, so `facts_text`
+    // still returns it as-is.
+    let chunks: Vec<(String, Vec<u8>)> = match split_object(compacted) {
+        Some(members) => members
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), deflate_text(v)))
+            .collect(),
+        None => vec![(String::new(), deflate_text(compacted))],
+    };
+    let payload: usize = chunks.iter().map(|(k, c)| k.len() + c.len()).sum();
+    let mut out = Vec::with_capacity(4 + 32 + 2 + chunks.len() * 6 + payload);
     out.extend_from_slice(FACTS_MAGIC);
-    let mut enc = DeflateEncoder::new(out, Compression::new(FACTS_LEVEL));
-    // Writing to a Vec cannot fail; a failure here would be a bug, not I/O.
-    enc.write_all(compacted.as_bytes())
+    out.extend_from_slice(&hash);
+    out.extend_from_slice(&(chunks.len() as u16).to_le_bytes());
+    for (k, c) in &chunks {
+        out.extend_from_slice(&(k.len() as u16).to_le_bytes());
+        out.extend_from_slice(k.as_bytes());
+        out.extend_from_slice(&(c.len() as u32).to_le_bytes());
+    }
+    for (_, c) in &chunks {
+        out.extend_from_slice(c);
+    }
+    out
+}
+
+fn deflate_text(text: &str) -> Vec<u8> {
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::new(FACTS_LEVEL));
+    enc.write_all(text.as_bytes())
         .expect("facts encode into memory");
     enc.finish().expect("facts encode into memory")
 }
 
-/// Inverse of [`facts_bytes`]: the compact JSON text. `None` when the value
-/// carries another magic, an old format, or a corrupt stream — the caller
-/// treats it as a miss and re-extracts, never as wrong facts.
-pub fn facts_text(stored: &[u8]) -> Option<String> {
-    let body = stored.strip_prefix(FACTS_MAGIC)?;
+/// The members of a JSON object as `(raw key, raw value)` slices, in the
+/// original order and with the original bytes: reassembling them reproduces
+/// the text exactly. `None` when `text` is not one whole JSON object.
+fn split_object(text: &str) -> Option<Vec<(&str, &str)>> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let skip_ws = |i: &mut usize| {
+        while matches!(bytes.get(*i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            *i += 1;
+        }
+    };
+    skip_ws(&mut i);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    let mut out = Vec::new();
+    loop {
+        skip_ws(&mut i);
+        match bytes.get(i) {
+            Some(b'}') => {
+                i += 1;
+                break;
+            }
+            Some(b'"') => {}
+            _ => return None,
+        }
+        let key_start = i + 1;
+        i += 1;
+        while let Some(&b) = bytes.get(i) {
+            match b {
+                b'\\' => i += 2,
+                b'"' => break,
+                _ => i += 1,
+            }
+        }
+        if bytes.get(i) != Some(&b'"') {
+            return None;
+        }
+        let key = &text[key_start..i];
+        i += 1;
+        skip_ws(&mut i);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        skip_ws(&mut i);
+        let val_start = i;
+        let mut depth = 0usize;
+        let mut in_str = false;
+        while let Some(&b) = bytes.get(i) {
+            if in_str {
+                match b {
+                    b'\\' => i += 1,
+                    b'"' => in_str = false,
+                    _ => {}
+                }
+            } else {
+                match b {
+                    b'"' => in_str = true,
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        if depth == 0 {
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                    b',' if depth == 0 => break,
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        if i == val_start {
+            return None;
+        }
+        out.push((key, &text[val_start..i]));
+        skip_ws(&mut i);
+        match bytes.get(i) {
+            Some(b',') => i += 1,
+            Some(b'}') => {
+                i += 1;
+                break;
+            }
+            _ => return None,
+        }
+    }
+    skip_ws(&mut i);
+    (i == bytes.len()).then_some(out)
+}
+
+/// Whether a raw JSON key text names `name` (unescaping only when needed).
+fn key_is(raw: &str, name: &str) -> bool {
+    if raw == name {
+        return true;
+    }
+    if !raw.contains('\\') {
+        return false;
+    }
+    serde_json::from_str::<String>(&format!("\"{raw}\"")).is_ok_and(|k| k == name)
+}
+
+/// The canonical identity bytes of one file's facts: `MCF1` + deflate of the
+/// compact JSON text. [`facts_bytes`] changed the storage format; this did
+/// not, so a file's hash (sha256 of these bytes) and every cache key built
+/// from it are the same before and after.
+pub fn facts_identity(compacted: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(compacted.len() / 8 + 16);
+    out.extend_from_slice(FACTS_IDENTITY_MAGIC);
+    out.extend_from_slice(&deflate_text(compacted));
+    out
+}
+
+/// Header and chunks of one stored value: the canonical hash plus
+/// `(field name, deflated text)` in stored order.
+struct FactsFrame<'a> {
+    hash: [u8; 32],
+    chunks: Vec<(&'a str, &'a [u8])>,
+}
+
+fn facts_frame(stored: &[u8]) -> Option<FactsFrame<'_>> {
+    if stored.get(..4) != Some(FACTS_MAGIC.as_slice()) {
+        return None;
+    }
+    let hash: [u8; 32] = stored.get(4..36)?.try_into().ok()?;
+    let n = u16::from_le_bytes(stored.get(36..38)?.try_into().ok()?) as usize;
+    let mut pos = 38;
+    let mut lens: Vec<(&str, usize)> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let klen = u16::from_le_bytes(stored.get(pos..pos + 2)?.try_into().ok()?) as usize;
+        pos += 2;
+        let k = std::str::from_utf8(stored.get(pos..pos + klen)?).ok()?;
+        pos += klen;
+        let vlen = u32::from_le_bytes(stored.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        lens.push((k, vlen));
+    }
+    let mut chunks = Vec::with_capacity(n);
+    for (k, vlen) in lens {
+        let v = stored.get(pos..pos + vlen)?;
+        pos += vlen;
+        chunks.push((k, v));
+    }
+    if pos != stored.len() {
+        return None;
+    }
+    Some(FactsFrame { hash, chunks })
+}
+
+fn inflate_chunk(bytes: &[u8]) -> Option<String> {
     let mut out = String::new();
-    DeflateDecoder::new(body).read_to_string(&mut out).ok()?;
+    DeflateDecoder::new(bytes).read_to_string(&mut out).ok()?;
     Some(out)
+}
+
+/// Inverse of [`facts_bytes`]: the compact JSON text, reassembled from its
+/// chunks in canonical (sorted) order. `None` when the value carries another
+/// magic, an old format, or a corrupt stream — the caller treats it as a
+/// miss and re-extracts, never as wrong facts.
+pub fn facts_text(stored: &[u8]) -> Option<String> {
+    let frame = facts_frame(stored)?;
+    if let [(name, bytes)] = frame.chunks.as_slice() {
+        if name.is_empty() {
+            return inflate_chunk(bytes);
+        }
+    }
+    let mut out = String::from("{");
+    for (i, (k, v)) in frame.chunks.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(k);
+        out.push_str("\":");
+        out.push_str(&inflate_chunk(v)?);
+    }
+    out.push('}');
+    Some(out)
+}
+
+/// One top-level field of a stored value, inflated on demand: `Some(Some(text))`
+/// when present, `Some(None)` when absent, `None` when the value is corrupt or
+/// not this format. A subset reader pays only for the fields it asks for.
+pub fn facts_field(stored: &[u8], name: &str) -> Option<Option<String>> {
+    let frame = facts_frame(stored)?;
+    match frame.chunks.iter().find(|(k, _)| key_is(k, name)) {
+        Some((_, bytes)) => inflate_chunk(bytes).map(Some),
+        None => Some(None),
+    }
+}
+
+/// The canonical hash carried in the header (sha256 of [`facts_identity`]):
+/// the per-file hash the warm run reports without decoding anything.
+pub fn facts_identity_hash(stored: &[u8]) -> Option<String> {
+    let frame = facts_frame(stored)?;
+    Some(frame.hash.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// One stored value, classified by format:
@@ -927,9 +1151,8 @@ mod tests {
         let per_file = std::fs::read_dir(&dir)
             .expect("cache dir")
             .filter(|e| {
-                e.as_ref().is_ok_and(|e| {
-                    e.file_name().to_string_lossy().ends_with(".json")
-                })
+                e.as_ref()
+                    .is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".json"))
             })
             .count();
         assert_eq!(per_file, 0, "no per-file entries remain");
@@ -1181,9 +1404,58 @@ mod tests {
         assert_eq!(&packed[..4], FACTS_MAGIC);
         assert_eq!(facts_text(&packed).as_deref(), Some(text));
         assert_eq!(facts_bytes(text), packed, "codificación determinista");
-        assert_eq!(facts_text(b"MCF0otra-version"), None, "otra versión no se sirve");
-        assert_eq!(facts_text(&packed[..packed.len() - 1]), None, "truncado es miss");
-        assert_eq!(facts_text(b"{\"texto\":\"plano\"}"), None, "texto viejo no se sirve");
+        assert_eq!(
+            facts_text(b"MCF0otra-version"),
+            None,
+            "otra versión no se sirve"
+        );
+        assert_eq!(
+            facts_text(&packed[..packed.len() - 1]),
+            None,
+            "truncado es miss"
+        );
+        assert_eq!(
+            facts_text(b"{\"texto\":\"plano\"}"),
+            None,
+            "texto viejo no se sirve"
+        );
+    }
+
+    #[test]
+    fn facts_fields_are_read_one_at_a_time_and_the_hash_is_canonical() {
+        // T-OPT-08: cada campo se infla solo y el hash del encabezado es el
+        // de la identidad canónica (MCF1), no el de los bytes guardados.
+        let text = r#"{"a":[1,2],"b":"x","c":{"d":true}}"#;
+        let packed = facts_bytes(text);
+        assert_eq!(
+            facts_field(&packed, "a").flatten().as_deref(),
+            Some("[1,2]")
+        );
+        assert_eq!(
+            facts_field(&packed, "b").flatten().as_deref(),
+            Some("\"x\"")
+        );
+        assert_eq!(
+            facts_field(&packed, "c").flatten().as_deref(),
+            Some("{\"d\":true}")
+        );
+        assert_eq!(facts_field(&packed, "z"), Some(None), "ausente no es daño");
+        let want: String = Sha256::digest(facts_identity(text))
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(facts_identity_hash(&packed).as_deref(), Some(want.as_str()));
+        // Truncado: miss en el campo y en el texto completo.
+        assert_eq!(facts_field(&packed[..packed.len() - 1], "a"), None);
+        assert_eq!(facts_text(&packed[..packed.len() - 1]), None);
+    }
+
+    #[test]
+    fn old_facts_format_is_a_miss() {
+        // Un pack del formato anterior (MCF1) se descarta: el archivo se
+        // vuelve a extraer en vez de servir bytes viejos.
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        assert_eq!(classify_value(&key, b"MCF1viejo"), None);
     }
 
     #[test]

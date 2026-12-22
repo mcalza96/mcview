@@ -152,9 +152,7 @@ pub(crate) fn primitive_entries(
             });
         }
     }
-    out.sort_by(|a, b| {
-        (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name))
-    });
+    out.sort_by(|a, b| (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name)));
     out
 }
 
@@ -884,6 +882,47 @@ fn field_names(
     out.into_iter().map(str::to_owned).collect()
 }
 
+/// The facts `--exists` reads: the symbols, their skeletons, the reference
+/// sites and the local bindings. It is a `FileFacts` so the index builders
+/// stay unchanged; the projection only limits what the stored value
+/// inflates (T-OPT-08).
+pub(crate) struct ExistsSubset;
+
+/// The fields of [`FileFacts`] that `--exists` reads, with a default for
+/// each so a partial stored object parses: the required fields the command
+/// does not use (`alias`, `branches`, `decorators`) are never inflated.
+#[derive(serde::Deserialize)]
+struct ExistsFileFacts {
+    #[serde(default)]
+    symbols: Vec<mcview_facts::SymbolFact>,
+    #[serde(default)]
+    locales: Vec<mcview_facts::LocaleScope>,
+    #[serde(default)]
+    ref_sites: Vec<mcview_facts::RefSite>,
+    #[serde(default)]
+    skeletons: Vec<mcview_facts::SkeletonEntry>,
+}
+
+impl crate::FactsSubset for ExistsSubset {
+    type Out = FileFacts;
+    const FIELDS: &'static [&'static str] = &["symbols", "skeletons", "ref_sites", "locales"];
+
+    fn from_facts(f: &FileFacts) -> Self::Out {
+        f.clone()
+    }
+
+    fn from_json(text: &str) -> Option<Self::Out> {
+        let p: ExistsFileFacts = serde_json::from_str(text).ok()?;
+        Some(FileFacts {
+            symbols: p.symbols,
+            locales: p.locales,
+            ref_sites: p.ref_sites,
+            skeletons: p.skeletons,
+            ..FileFacts::default()
+        })
+    }
+}
+
 /// Entradas del índice para un archivo (`graph/index.py:_analyze_source`):
 /// funciones y clases en orden de hechos (walk BFS, como `ast.walk`), con
 /// la huella solo si alcanza el mínimo duro del índice (4 statements).
@@ -1475,8 +1514,9 @@ fn build_exists_index(
                 if hit.is_empty() {
                     return Some(None); // cached omission
                 }
-                let text = mcview_extract::cache::facts_text(hit)?;
-                serde_json::from_str::<FileFacts>(&text).ok().map(Some)
+                // T-OPT-08: only the fields `index_entries` reads are
+                // inflated, never the whole stored value.
+                crate::subset_from_stored::<ExistsSubset>(hit).map(Some)
             });
             let facts = match cached {
                 Some(f) => f,
@@ -1582,15 +1622,13 @@ pub(crate) fn weave_project_config(
 /// Symbols under `#[test]`/`#[cfg(test)]`, from the `test` decorator the
 /// extractor marks them with. Shared by `--diff` and `--orient` so both
 /// answer "is this symbol test?" the same way (T-RUST-19DF).
-fn test_symbols(
-    facts: &BTreeMap<String, FileFacts>,
+fn test_symbols<'a>(
+    decorators: impl IntoIterator<Item = (&'a String, &'a mcview_facts::DecoratorEntry)>,
 ) -> mcview_views::product::TestSymbols {
     let mut out = mcview_views::product::TestSymbols::new();
-    for (rel, ff) in facts {
-        for d in &ff.decorators {
-            if d.decorators.iter().any(|x| x == "test") {
-                out.insert(rel.clone(), d.line, d.name.clone());
-            }
+    for (rel, d) in decorators {
+        if d.decorators.iter().any(|x| x == "test") {
+            out.insert(rel.clone(), d.line, d.name.clone());
         }
     }
     out
@@ -1604,7 +1642,7 @@ fn test_symbols(
 /// produce a call site, so they never count.
 fn product_uses(
     views: &ViewsGraph,
-    facts: &BTreeMap<String, FileFacts>,
+    facts: &BTreeMap<String, DiffFileFacts>,
     cfg: &FactsConfig,
 ) -> Vec<mcview_views::diff::ProductUse> {
     use mcview_views::diff::ProductUse;
@@ -1625,7 +1663,11 @@ fn product_uses(
             .unwrap_or("")
     };
     let pcfg = to_project_config(cfg);
-    let test_sym = test_symbols(facts);
+    let test_sym = test_symbols(
+        facts
+            .iter()
+            .flat_map(|(rel, ff)| ff.decorators.iter().map(move |d| (rel, d))),
+    );
     let mut out: BTreeSet<ProductUse> = BTreeSet::new();
     for (origin, targets) in &views.strong_edges {
         let Some(so) = by_id.get(origin.as_str()) else {
@@ -1681,8 +1723,71 @@ fn product_uses(
 /// los hechos ya recogidos: símbolos por (file, name) con su área,
 /// niveles dead/weak sin línea, filas de calor y huellas/gramas de
 /// esqueleto de las funciones no excluidas.
+/// The facts `--diff` reads (T-OPT-08): attribute ref sites, function
+/// skeletons, decorators and the owner type of each method. Everything else
+/// in `FileFacts` is skipped by the projection, not built and dropped.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+pub(crate) struct DiffFileFacts {
+    #[serde(default)]
+    pub(crate) ref_sites: Vec<DiffRefSite>,
+    #[serde(default)]
+    pub(crate) skeletons: Vec<mcview_facts::SkeletonEntry>,
+    #[serde(default)]
+    pub(crate) decorators: Vec<mcview_facts::DecoratorEntry>,
+    #[serde(default)]
+    pub(crate) method_owners: Vec<mcview_facts::MethodOwner>,
+}
+
+/// A ref site without its `path`: the snapshot only reads line, name,
+/// weight and lexical flag.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub(crate) struct DiffRefSite {
+    pub(crate) line: u32,
+    pub(crate) name: String,
+    pub(crate) fuerza: f64,
+    pub(crate) lexico: bool,
+}
+
+/// Projection of `FileFacts` for [`snapshot_from`].
+pub(crate) struct DiffSubset;
+
+impl crate::FactsSubset for DiffSubset {
+    type Out = DiffFileFacts;
+    const FIELDS: &'static [&'static str] =
+        &["ref_sites", "skeletons", "decorators", "method_owners"];
+
+    fn from_facts(f: &FileFacts) -> Self::Out {
+        let mut out = DiffFileFacts {
+            ref_sites: f
+                .ref_sites
+                .iter()
+                .map(|r| DiffRefSite {
+                    line: r.line,
+                    name: r.name.clone(),
+                    fuerza: r.fuerza,
+                    lexico: r.lexico,
+                })
+                .collect(),
+            skeletons: f.skeletons.clone(),
+            decorators: f.decorators.clone(),
+            method_owners: f.method_owners.clone(),
+        };
+        // The snapshot only reads attribute reads: keep them and release
+        // the rest (most of the sites are plain lexical calls). The same
+        // filter as the stored-JSON path, so both routes agree.
+        out.ref_sites.retain(|r| !r.lexico && r.fuerza < 1.0);
+        out
+    }
+
+    fn from_json(text: &str) -> Option<Self::Out> {
+        let mut out: DiffFileFacts = serde_json::from_str(text).ok()?;
+        out.ref_sites.retain(|r| !r.lexico && r.fuerza < 1.0);
+        Some(out)
+    }
+}
+
 pub(crate) fn snapshot_from(
-    facts: &BTreeMap<String, FileFacts>,
+    facts: &BTreeMap<String, DiffFileFacts>,
     cfg: &FactsConfig,
     views: &ViewsGraph,
     rank: &BTreeMap<String, f64>,
@@ -2000,6 +2105,106 @@ mod tests {
         assert!(fields2.contains("name"), "{fields2:?}");
         assert!(!fields2.contains("0"), "{fields2:?}");
         assert!(!fields2.contains("b"), "{fields2:?}");
+    }
+
+    #[test]
+    fn diff_subset_projects_the_same_fields_from_facts_and_from_json() {
+        // T-OPT-08: the stored-JSON route and the in-memory route must
+        // apply the same ref-site filter and carry the same fields; the
+        // method owners feed `product_uses`, the decorators mark tests.
+        use super::DiffSubset;
+        use crate::FactsSubset;
+        use mcview_facts::{DecoratorEntry, FileFacts, MethodOwner, RefSite, SkeletonEntry};
+        let site = |name: &str, fuerza: f64, lexico: bool| RefSite {
+            line: 7,
+            name: name.to_owned(),
+            fuerza,
+            lexico,
+            path: "p".to_owned(),
+        };
+        let f = FileFacts {
+            ref_sites: vec![
+                site("llamada", 1.0, true),
+                site("macro", 0.25, true),
+                site("campo", 0.25, false),
+                site("metodo", 1.0, false),
+            ],
+            skeletons: vec![SkeletonEntry {
+                line: 1,
+                name: "f".to_owned(),
+                skeleton: Some("x".to_owned()),
+            }],
+            decorators: vec![DecoratorEntry {
+                line: 2,
+                name: "t".to_owned(),
+                decorators: vec!["test".to_owned()],
+            }],
+            method_owners: vec![MethodOwner {
+                line: 3,
+                name: "m".to_owned(),
+                owner: "T".to_owned(),
+            }],
+            ..FileFacts::default()
+        };
+        let from_facts = DiffSubset::from_facts(&f);
+        let from_json =
+            DiffSubset::from_json(&serde_json::to_string(&f).expect("facts json")).expect("parse");
+        assert_eq!(from_json, from_facts);
+        assert_eq!(
+            from_facts.ref_sites.len(),
+            1,
+            "solo la lectura de atributo sobrevive"
+        );
+        assert_eq!(from_facts.method_owners, f.method_owners);
+        assert_eq!(from_facts.decorators, f.decorators);
+        assert_eq!(from_facts.skeletons, f.skeletons);
+    }
+
+    #[test]
+    fn exists_subset_parses_a_partial_stored_object() {
+        // T-OPT-08: the stored projection carries only `FIELDS`; the
+        // required `FileFacts` fields the command does not read are absent
+        // and must not turn every hit into a re-extraction.
+        use super::ExistsSubset;
+        use crate::FactsSubset;
+        use mcview_facts::{DecoratorEntry, FileFacts, RefSite, SkeletonEntry};
+        let f = FileFacts {
+            ref_sites: vec![RefSite {
+                line: 3,
+                name: "campo".to_owned(),
+                fuerza: 0.25,
+                lexico: false,
+                path: String::new(),
+            }],
+            skeletons: vec![SkeletonEntry {
+                line: 1,
+                name: "f".to_owned(),
+                skeleton: Some("x".to_owned()),
+            }],
+            decorators: vec![DecoratorEntry {
+                line: 2,
+                name: "t".to_owned(),
+                decorators: vec!["test".to_owned()],
+            }],
+            ..FileFacts::default()
+        };
+        let parcial = format!(
+            "{{\"symbols\":{},\"skeletons\":{},\"ref_sites\":{},\"locales\":{}}}",
+            serde_json::to_string(&f.symbols).expect("symbols"),
+            serde_json::to_string(&f.skeletons).expect("skeletons"),
+            serde_json::to_string(&f.ref_sites).expect("ref sites"),
+            serde_json::to_string(&f.locales).expect("locales"),
+        );
+        let got = ExistsSubset::from_json(&parcial).expect("el objeto parcial parsea");
+        let full = ExistsSubset::from_facts(&f);
+        assert_eq!(got.symbols, full.symbols);
+        assert_eq!(got.skeletons, full.skeletons);
+        assert_eq!(got.ref_sites, full.ref_sites);
+        assert_eq!(got.locales, full.locales);
+        assert!(
+            got.decorators.is_empty() && got.alias.is_empty() && got.branches.is_empty(),
+            "los campos no pedidos quedan vacíos"
+        );
     }
 
     #[test]

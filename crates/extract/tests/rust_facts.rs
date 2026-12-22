@@ -285,8 +285,10 @@ fn unparseable_rust_yields_empty_facts_without_panic() {
     );
 }
 
-/// Acceptance (b), determinism half: extraction over the repo's own
-/// `crates/` twice in one process gives byte-identical facts per file.
+/// Acceptance (b), determinism half: extraction over a versioned multi-file
+/// fixture twice in one process gives byte-identical facts per file. The
+/// fixture is the crate's own `tests/` tree (test sources, not the live
+/// product code), so a change in `crates/*/src` never moves this test.
 /// The orphan table itself is the `rust_workspace` example's output,
 /// transcribed into the ticket report with a category per orphan.
 #[test]
@@ -309,9 +311,9 @@ fn workspace_extraction_is_deterministic() {
             }
         }
     }
-    collect(&root.join("crates"), &mut files);
+    collect(&root.join("crates/extract/tests"), &mut files);
     files.sort();
-    assert!(!files.is_empty(), "workspace .rs files found");
+    assert!(files.len() > 3, "multi-file fixture found: {files:?}");
 
     // One file's facts. The first run is sequential and the second one
     // parallel (rayon's global pool, so RAYON_NUM_THREADS caps it): besides

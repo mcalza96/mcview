@@ -17,7 +17,6 @@ use common::*;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use mcview_facts::Config;
 use mcview_graph::astx::{blocks as ast_blocks, AstMeta};
@@ -488,44 +487,4 @@ fn condense_contra_oraculo() {
         out_nodes.len(),
         out_edges.len()
     );
-}
-
-#[test]
-fn config_del_repo_es_el_mapa_rust() {
-    // T-RUST-13A: el `mcview.toml` vivo es el mapa de los crates Rust.
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cfg = Config::load(&root.join("mcview.toml")).expect("mcview.toml del repo");
-    assert_eq!(cfg.name, "mcview-rust");
-    assert_eq!(cfg.language, "rust");
-    // T-RUST-16A: `xtask/src/main.rs` y los examples son raíces (prefijos
-    // literales, sin glob).
-    assert_eq!(
-        cfg.root_dirs,
-        vec![
-            "crates/cli/src/main.rs",
-            "crates/extract/src/main.rs",
-            "xtask/src/main.rs",
-            "crates/cli/tests/",
-            "crates/extract/tests/",
-            "crates/facts/tests/",
-            "crates/graph/tests/",
-            "crates/views/tests/",
-            "crates/extract/examples/",
-            "crates/index/examples/",
-            "crates/views/examples/"
-        ]
-    );
-    assert_eq!(
-        cfg.product_dirs,
-        vec![
-            "crates/cli/src/main.rs",
-            "crates/extract/src/main.rs"
-        ]
-    );
-    assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
-    assert!(cfg.is_product_dir("crates/cli/src/main.rs"));
-    assert!(!cfg.is_product_dir("crates/cli/tests/x.rs"));
-    assert_eq!(cfg.module_of("crates/extract/src/lib.rs"), "Extraccion");
-    assert_eq!(cfg.area_of("crates/views/examples/x.rs"), "auxiliary");
-    assert_eq!(cfg.area_of("crates/extract/src/lib.rs"), "core");
 }

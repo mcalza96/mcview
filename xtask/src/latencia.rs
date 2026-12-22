@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use xtask::arnes;
+
 use crate::regresion;
 use crate::util;
 
@@ -131,13 +133,13 @@ fn ejecuta(args: &[String]) -> Result<(), String> {
         .unwrap_or_else(regresion::manifiesto_default);
     let repos = lee_repos(&ruta_manifiesto)?;
     let cache = cache_dir.map(PathBuf::from).unwrap_or_else(regresion::cache_default);
-    let bin = regresion::resuelve_bin(bin_flag.as_deref())?;
+    let bin = arnes::resuelve_bin(bin_flag.as_deref())?.ruta;
 
     // El repo más grande de la caché, por líneas de código soportado: la
     // misma vara para todos, antes de tener su mcview.toml.
     let mut elegido: Option<(u64, String, PathBuf)> = None;
     for r in &repos {
-        let nombre = regresion::texto_toml(r, "nombre", "?");
+        let nombre = arnes::texto_toml(r, "nombre", "?");
         let dir = cache.join(&nombre);
         if !dir.is_dir() {
             continue;
@@ -158,12 +160,12 @@ fn ejecuta(args: &[String]) -> Result<(), String> {
     // Una copia temporal por repo, como `regresion`: nada se mide sobre el
     // árbol real ni sobre la caché.
     let tmp_mcview = util::TempDir::new("latencia-mcview")?;
-    copia_medible(&regresion::raiz_workspace(), tmp_mcview.path())?;
+    copia_medible(&arnes::raiz_workspace(), tmp_mcview.path())?;
     prepara_git(tmp_mcview.path())?;
 
     let repo = repos
         .iter()
-        .find(|r| regresion::texto_toml(r, "nombre", "?") == nombre_repo)
+        .find(|r| arnes::texto_toml(r, "nombre", "?") == nombre_repo)
         .expect("elegido entre los repos del manifiesto");
     let tmp_repo = util::TempDir::new("latencia-repo")?;
     copia_medible(&dir_cache, tmp_repo.path())?;

@@ -679,6 +679,12 @@ impl Index {
         );
     }
 
+    /// Persist the disk cache before an exit that skips destructors (the
+    /// CLI's common exit): the same save `DiskCache`'s `Drop` would do.
+    pub fn save_cache(&self) {
+        self.disk.save();
+    }
+
     /// A pure result of the views graph and the config (`--hierarchy`,
     /// `--islands`, `--k`, the groups of `--modules`), kept in the pack next
     /// to the derived blob. The key is the facts hash (config, code and every
@@ -1391,6 +1397,10 @@ impl Index {
                 Err(_) => continue,
             }
         }
+        // Los memos de `--exists` de archivos borrados o renombrados no se
+        // limpian solos: la mantención barre el directorio; la consulta
+        // normal no paga ese listado.
+        derived::exists_memo_gc(&cfg.root);
         let mut idx = Index::open(config_path)?;
         idx.views_graph();
         idx.pagerank();

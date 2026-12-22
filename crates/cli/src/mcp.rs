@@ -19,6 +19,7 @@ use mcview_graph::contracts::{self, Kind as ContractKind};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
 use crate::cmd_common::{estados_validos, ORDEN};
+use mcview_views::orient::{qualified_choices, SymbolChoice};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
@@ -1036,18 +1037,30 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
                 // The user named the start; what is open is WHICH of the
                 // symbols it names. Say which one was taken and list the
                 // others, never the product's doors (T-RUST-19BX).
-                let mut cands: Vec<(f64, String)> =
+                let mut cands: Vec<(f64, SymbolChoice)> =
                     mcview_views::sequence::resolve(&vgraph, &pcfg, &target)
                         .unwrap_or_default()
                         .into_iter()
                         .filter_map(|id| {
                             let s = vgraph.symbol(&id)?;
                             let w = rank.get(&id).copied().unwrap_or(0.0);
-                            Some((w, format!("{}:{}", s.file, s.name)))
+                            Some((
+                                w,
+                                SymbolChoice {
+                                    file: s.file.clone(),
+                                    name: s.name.clone(),
+                                    line: s.line,
+                                    product: !pcfg.is_external(&s.file),
+                                },
+                            ))
                         })
                         .collect();
                 cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-                let names: Vec<String> = cands.into_iter().take(8).map(|(_, n)| n).collect();
+                let choices: Vec<SymbolChoice> = cands.into_iter().map(|(_, c)| c).collect();
+                let names: Vec<String> = qualified_choices(&vgraph, &choices)
+                    .into_iter()
+                    .take(8)
+                    .collect();
                 m.insert(
                     "ask_the_user".to_owned(),
                     obj(vec![
@@ -1064,7 +1077,8 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
                             "question",
                             Value::String(
                                 "Ask which one the user means, unless the context already \
-                                 says so; then call again with `file:symbol` as the target."
+                                 says so; then call again with `path::symbol` (or `path:line`) \
+                                 as the target."
                                     .to_owned(),
                             ),
                         ),

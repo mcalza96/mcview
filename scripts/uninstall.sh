@@ -46,9 +46,12 @@ restore_one() {
     ln -s "$HOME/.local/pipx/venvs/mcview/bin/mcview" "$dest"
     echo "mcview-rust: re-enlazado el venv de pipx -> $dest"
   elif [ "$name" = mcview ]; then
-    echo "mcview-rust: sin respaldo ni venv de pipx. Para volver al editable:" >&2
-    echo "  pipx install --force --editable $ROOT" >&2
-    return 1
+    # Instalación desde release (T-RUST-19DO): no hay versión anterior que
+    # restaurar, así que el retiro quedó completo.
+    echo "mcview-rust: sin respaldo ni venv de pipx; no había versión anterior que restaurar."
+    if command -v pipx >/dev/null 2>&1; then
+      echo "  (si venías de pipx: pipx install --force --editable $ROOT)" >&2
+    fi
   else
     echo "mcview-rust: $name retirado (no tenía versión pipx previa)"
   fi
@@ -57,6 +60,8 @@ restore_one() {
 status=0
 restore_one mcview || status=1
 restore_one mcview-extract || status=1
+rm -f "$STATE_DIR/installed-version.txt" "$STATE_DIR/installed-sha.txt" \
+  "$STATE_DIR/installed-origin.txt"
 
 echo
 echo "Estado en $BIN_DIR:"

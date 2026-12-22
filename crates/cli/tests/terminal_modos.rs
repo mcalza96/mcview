@@ -111,3 +111,30 @@ fn check_dead_ensena_la_evidencia_de_cada_veredicto() {
         out.lines().filter_map(|l| l.trim().strip_prefix("↳ ")).collect();
     assert_eq!(evidencia, ["./a.py:7", "./b.py:1", "./leeme.md:1"], "{out}");
 }
+
+#[test]
+fn check_dead_git_da_el_primer_commit_del_repositorio_de_root() {
+    let base = Dir(fixture("nacio"));
+    let (repo, fuera) = (base.0.join("repo"), base.0.join("fuera"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&fuera).unwrap();
+    git(&repo, &["init", "-q"]);
+    write(&repo, "src/a.py", "def muerta():\n    pass\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "nace"]);
+    write(&repo, "src/a.py", "def muerta():\n    pass\n\n# muerta otra vez\n");
+    git(&repo, &["commit", "-qam", "la nombra de nuevo"]);
+
+    let v = json(&fuera, &["--check-dead", "--root", "../repo/src", "--symbols", "muerta,jamas", "--git"]);
+    let nacio = |i: usize| v["symbols"][i]["nacio_en"].as_str().unwrap().to_owned();
+    assert_eq!(v["symbols"][1]["name"], "muerta", "{v}");
+    assert!(nacio(1).ends_with(" nace"), "{v}");
+    assert_eq!(nacio(0), "", "{v}");
+
+    // Sin repositorio se dice, y la verificación sigue.
+    write(&fuera, "a.py", "def muerta():\n    pass\n");
+    let (code, _, err) =
+        run(&fuera, &["--check-dead", "--root", ".", "--symbols", "muerta", "--git"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("not inside a git repository"), "{err}");
+}

@@ -5,6 +5,7 @@
 //! `doc`), so the verdict rests on what each match IS, not on how many a
 //! grep found, and the text and `--json` outputs show up to three of them.
 
+use crate::cmd_common::{git_capture, repo_of};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -423,24 +424,11 @@ struct Row {
     nacio_en: Option<String>,
 }
 
-fn git_birth(name: &str) -> String {
-    match std::process::Command::new("git")
-        .args(["log", "--oneline", "-1", "--reverse", "-S", name])
-        .output()
-    {
-        Ok(out) => {
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let trimmed = text.trim();
-            trimmed
-                .split('\n')
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(60)
-                .collect()
-        }
-        Err(_) => String::new(),
-    }
+/// The oldest commit that adds or removes `name`. The whole history is
+/// walked: git applies `-1` before `--reverse`, which gives the newest.
+fn git_birth(repo: &Path, name: &str) -> String {
+    let log = git_capture(repo, &["log", "--reverse", "--format=%h %s", "-S", name]);
+    log.unwrap_or_default().lines().next().unwrap_or("").chars().take(60).collect()
 }
 
 pub fn run(
@@ -524,6 +512,10 @@ pub fn run(
         &mut dinamicos,
     );
 
+    let repo = if git { Some(repo_of(Path::new(&root))) } else { None };
+    if let Some(Err(e)) = &repo {
+        eprintln!("--git: {e}");
+    }
     let mut rows: Vec<Row> = Vec::new();
     for (name, loc) in &target {
         let empty = BTreeMap::new();
@@ -597,7 +589,9 @@ pub fn run(
             comentario: get("comentario").len(),
             verdict,
             evidencia,
-            nacio_en: if git { Some(git_birth(name)) } else { None },
+            nacio_en: repo
+                .as_ref()
+                .map(|r| r.as_ref().map(|r| git_birth(r, name)).unwrap_or_default()),
         });
     }
 

@@ -200,23 +200,36 @@ impl Index {
     /// file's facts (disk-cached + parallel). Derivations stay lazy
     /// until the first query.
     pub fn open(config_path: &Path) -> Result<Index, String> {
+        Index::open_tree(config_path, true)
+    }
+
+    /// Like [`Index::open`] but the `[exclude].dirs` warning stays quiet:
+    /// for a copy mcview made itself (the base of `--diff`), where an entry
+    /// may not match only because the copy lacks git-ignored folders. The
+    /// warning speaks about the user's working tree.
+    fn open_quiet(config_path: &Path) -> Result<Index, String> {
+        Index::open_tree(config_path, false)
+    }
+
+    fn open_tree(config_path: &Path, announce_excludes: bool) -> Result<Index, String> {
         let cfg = Config::load(config_path)?;
         let fingerprint = std::fs::read(config_path)
             .map(|b| collect::sha256_hex(&b))
             .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
-        Index::build(cfg, fingerprint, None)
+        Index::build(cfg, fingerprint, None, announce_excludes)
     }
 
     /// Open from an already-loaded config (collects from disk).
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, None)
+        Index::build(cfg, fingerprint, None, true)
     }
 
     fn build(
         cfg: Config,
         config_fingerprint: String,
         given: Option<BTreeMap<String, FileFacts>>,
+        announce_excludes: bool,
     ) -> Result<Index, String> {
         let excluded = compile_excluded(&cfg)?;
         // One disk-cache instance per process (T-RUST-19E-retorno-2):
@@ -226,7 +239,7 @@ impl Index {
         let disk = DiskCache::new(&cfg.root);
         // One walk: wanted files (to collect), `os.walk` order and the
         // tree stamp the fast path compares (T-RUST-19CS).
-        let walk = collect::walk(&cfg.root, &cfg, &excluded);
+        let walk = collect::walk(&cfg.root, &cfg, &excluded, announce_excludes);
         let pcfg = derived::to_project_config(&cfg);
         if let Some(f) = given {
             let mut fs = BTreeMap::new();
@@ -1097,7 +1110,7 @@ impl Index {
                     }
                 }
             }
-            let mut idx = Index::open(&toml_tmp)?;
+            let mut idx = Index::open_quiet(&toml_tmp)?;
             Ok(idx.snapshot())
         })();
         cleanup(&tmp);

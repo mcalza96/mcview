@@ -75,14 +75,32 @@ struct Entry {
 
 /// Las entradas de `[exclude].dirs` (más las fijas del proyecto) y cuáles
 /// calzaron en un recorrido. Se usa con `&mut` porque recuerda lo calzado.
-#[derive(Default)]
 pub struct DirExcludes {
     entries: Vec<Entry>,
+    /// Si `warn_unmatched` habla. Apagado en las copias que mcview arma por
+    /// su cuenta (la base de `--diff`): el aviso habla del árbol del usuario.
+    announce: bool,
+}
+
+impl Default for DirExcludes {
+    fn default() -> DirExcludes {
+        DirExcludes {
+            entries: Vec::new(),
+            announce: true,
+        }
+    }
 }
 
 impl DirExcludes {
     pub fn new() -> DirExcludes {
         DirExcludes::default()
+    }
+
+    /// Las mismas reglas sin aviso: para una copia que mcview hizo (la base
+    /// de `--diff`), no para el árbol del usuario.
+    pub fn quiet(mut self) -> DirExcludes {
+        self.announce = false;
+        self
     }
 
     /// Suma una entrada declarada por el usuario: si no calza, avisa.
@@ -158,6 +176,9 @@ impl DirExcludes {
     /// Avisa por stderr de cada entrada que no calzó, una vez por entrada y
     /// proceso. stdout y el código de salida no cambian.
     pub fn warn_unmatched(&self) {
+        if !self.announce {
+            return;
+        }
         for entry in self.unmatched() {
             if announce_once(entry) {
                 eprintln!("aviso: [exclude].dirs: {entry:?} no calza con ninguna carpeta");

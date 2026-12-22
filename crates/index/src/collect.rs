@@ -67,7 +67,16 @@ pub(crate) struct Walk {
     pub stamp: Option<String>,
 }
 
-pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk {
+/// `announce_excludes`: si el aviso de `[exclude].dirs` habla. Es `false`
+/// cuando `root` es una copia que mcview armó (la base de `--diff`): una
+/// entrada puede no calzar ahí solo porque la copia no trae las carpetas
+/// ignoradas por git, y el aviso habla del árbol del usuario.
+pub(crate) fn walk(
+    root: &Path,
+    cfg: &Config,
+    excluded: &[regex::Regex],
+    announce_excludes: bool,
+) -> Walk {
     /// One stamp row: relpath, whether it is the symlink target's, fields.
     type Row = (String, bool, (u64, i128, i128, u64, u64));
 
@@ -167,6 +176,9 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
     let mut rows = Vec::new();
     let mut complete = true;
     let mut excludes = cfg.dir_excludes();
+    if !announce_excludes {
+        excludes = excludes.quiet();
+    }
     rec(
         root,
         root,
@@ -692,7 +704,7 @@ mod tests {
         let root = temp_root("stamp");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
-        let antes = walk(&root, &cfg, &[]);
+        let antes = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         assert!(antes.stamp.is_some(), "un árbol legible tiene huella");
         let path = root.join("a.rs");
@@ -707,7 +719,7 @@ mod tests {
         f.set_times(std::fs::FileTimes::new().set_modified(mtime))
             .expect("repone mtime");
         drop(f);
-        let despues = walk(&root, &cfg, &[]);
+        let despues = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
         #[cfg(not(unix))]
@@ -724,7 +736,7 @@ mod tests {
         let root = temp_root("stamp-set");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
-        let uno = walk(&root, &cfg, &[]);
+        let uno = walk(&root, &cfg, &[], true);
         // touch: mtime nuevo, mismo contenido ⇒ la huella cambia (el
         // camino completo responde igual; el candado vive en el CLI).
         let f = std::fs::File::options()
@@ -737,11 +749,11 @@ mod tests {
         )
         .expect("touch");
         drop(f);
-        let dos = walk(&root, &cfg, &[]);
+        let dos = walk(&root, &cfg, &[], true);
         // Borrar + agregar: el conjunto de rutas cambia.
         std::fs::remove_file(root.join("a.rs")).expect("borra");
         std::fs::write(root.join("b.rs"), "pub fn beta() {}\n").expect("b.rs");
-        let tres = walk(&root, &cfg, &[]);
+        let tres = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         {
             assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");

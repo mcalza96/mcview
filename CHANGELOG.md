@@ -5,7 +5,67 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-22
+
+Patch release, and the first one published since 0.3.0: 0.3.1 was tagged but
+its binaries never came out, so upgrading also brings everything listed under
+[0.3.1](https://github.com/mcalza96/mcview/blob/v0.3.2/CHANGELOG.md#031---2026-12-22),
+including the fix for the panic on Go code with non-ASCII text. On top of
+that, `--diff` notices subcommands nobody launches any more, `--init` reads
+each manifest one way, and four misreadings of Rust, Go and Astro are fixed.
+
+### Added
+
+- `--diff`: `invocaciones_perdidas` lists the project's own subcommands that
+  production code launched in the base and no longer launches in HEAD, with
+  the `file:line` of each lost invocation. It reads calls in Python and Rust;
+  shell scripts and commands built as text are not seen.
+
+### Changed
+
+- `--exists` names the modified copies of one function, not only the
+  identical ones: a copy with one extra statement or one changed call still
+  counts, and every entry named in a tie is a version of the first.
+- `--init` reads each manifest the same way at the root and in a package.
+  `[project.scripts]` is parsed as TOML (single quotes, inline tables,
+  `[extra]`, modules under `src/`) and `external` is written relative to
+  `[project] root`.
+- `--init`: an invalid `pyproject.toml` or `package.json` no longer
+  contributes entry points, and a root `main` that is not code (`.d.ts`,
+  `.css`, `.json`) is no longer listed.
+- `--init --json` also reports the convention folders the config already
+  declared, and the out-of-date config warning respects `[exclude]`.
+- `mcview-extract` no longer emits `depends`, `conditional` and `in_loop` on
+  await steps; no view read them.
+- `uninstall.sh` exits 1 when it cannot restore what it replaced.
+
+### Fixed
+
+These can change `--status`, `--duplicates` and `--decisions` in Rust, Go and
+Astro projects.
+
+- Rust: `#[cfg(test)]` is read as a predicate and per item. `not(test)` and
+  `feature = "test"` no longer count as test code, and only `#![cfg(test)]`
+  marks the whole file.
+- Go: in `// +build` lines a space means OR and a comma means AND.
+- Astro: a renamed import keeps its original name, so what it imports is no
+  longer reported dead.
+- Rust and Go: two independent `if` statements are no longer reported as one
+  fork; each branch names its `if` and its arm, as in Python.
+
+### Removed
+
+- Leftovers of the retired Python version and code no command used, with no
+  change in what the commands answer.
+
+### Performance
+
+- The out-of-date config check inside `--status` went from 288 ms to 65 ms
+  on a large TypeScript repository (smallest of three runs).
+
 ## [0.3.1] - 2026-12-22
+
+Tagged but never published; its changes ship in 0.3.2.
 
 Patch release: Go code with non-ASCII text no longer panics, and the round of
 work after 0.3.0 lands: sharper `--diff`, `--exists` and `--orient` answers,

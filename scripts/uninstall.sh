@@ -7,15 +7,14 @@
 #   2. Si no hay respaldo, re-enlaza el `mcview` del venv de pipx
 #      ($HOME/.local/pipx/venvs/mcview/bin/mcview), que install.sh nunca
 #      tocó.
-#   3. Si tampoco existe el venv, deja los comandos exactos para
-#      reinstalar pipx editable y sale con código 1 (no quedó restaurado).
+#   3. Si tampoco existe el venv, no hay versión anterior que restaurar y
+#      el retiro quedó completo.
 #
 # Solo borra $PREFIX/bin/mcview si es un archivo regular que no es un
 # script python (un binario Rust); si ya hay un symlink de pipx, no hace
 # nada. Override de pruebas: MCVIEW_INSTALL_PREFIX (mismo que install.sh).
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PREFIX=${MCVIEW_INSTALL_PREFIX:-$HOME/.local}
 BIN_DIR=$PREFIX/bin
 STATE_DIR=$PREFIX/share/mcview-rust
@@ -49,9 +48,6 @@ restore_one() {
     # Instalación desde release (T-RUST-19DO): no hay versión anterior que
     # restaurar, así que el retiro quedó completo.
     echo "mcview-rust: sin respaldo ni venv de pipx; no había versión anterior que restaurar."
-    if command -v pipx >/dev/null 2>&1; then
-      echo "  (si venías de pipx: pipx install --force --editable $ROOT)" >&2
-    fi
   else
     echo "mcview-rust: $name retirado (no tenía versión pipx previa)"
   fi

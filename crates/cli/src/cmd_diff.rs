@@ -66,12 +66,15 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             .map(|n| n.to_string())
             .unwrap_or_else(|| "None".to_owned())
     );
-    for h in d.duplicacion_introducida.iter().take(8) {
+    for h in mcview_views::diff::best_twins(&d.duplicacion_introducida)
+        .into_iter()
+        .take(8)
+    {
         let c = &h.components;
         let clase = if h.confidence >= mcview_views::diff::ALTA_CONFIANZA {
-            "alta"
+            "likely"
         } else {
-            "solo forma"
+            "shape-only"
         };
         let calls = if c.shared_calls.is_empty() {
             "-".to_owned()
@@ -156,6 +159,7 @@ pub(crate) fn to_json(
         serde_json::json!(d.change_heat_pct),
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
+    out.insert("movidas".to_owned(), serde_json::json!(d.movidas));
     serde_json::Value::Object(out)
 }
 

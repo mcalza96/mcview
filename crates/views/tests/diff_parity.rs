@@ -444,6 +444,7 @@ fn gram_entry(file: &str, name: &str, grams: &BTreeSet<String>) -> GramEntry {
         statements: 0,
         calls: Vec::new(),
         fields: Vec::new(),
+        test: false,
     }
 }
 

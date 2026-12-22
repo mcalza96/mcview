@@ -18,6 +18,9 @@
 //!   and the list is sorted by confidence descending. The extra evidence
 //!   (statements, calls, fields) travels in the snapshot's `grams`
 //!   entries; an old snapshot without it still compares, with size 0.
+//!   The headline counts new functions by their best twin; a twin whose
+//!   original left the head is a move (counted apart, never counted as a
+//!   duplicate), and a test-test pair is a shared template, not a duplicate.
 //! - `round(x, 2)` is Python's round-half-even on the decimal value,
 //!   mirrored with `round_ties_even` (as in `heatmap::deletion_risk`).
 //! - The heat sum goes through Neumaier compensated summation, like
@@ -65,6 +68,16 @@ pub struct GramEntry {
     /// stays only in `calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// True when the symbol lives in test scope at snapshot time: its area
+    /// is `test`, or it carries `#[test]`/`#[cfg(test)]`. The diff still
+    /// checks callers: a real test is an entry point nothing calls, while a
+    /// helper in test scope is called by tests (T-RUST-19DG).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub test: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// One `esqueletos` entry: the 8-hex-char skeleton fingerprint prefix.
@@ -141,8 +154,9 @@ pub struct TwinComponents {
     /// Size agreement: statement-count ratio times how substantial the
     /// smaller function is (`MIN_STATEMENTS_FN` statements saturate it).
     pub size: f64,
-    /// Shared references: `1` when both make the same call, `0.5` when
-    /// they only share a field/attribute read, `0` otherwise.
+    /// Shared references, weighted by rarity: a call only this pair makes is
+    /// full evidence (`1`), a call every function makes is almost none; a
+    /// field/attribute read counts half. `0` when they share nothing.
     pub refs: f64,
     /// Top-level statements of the new function and of its twin.
     pub statements: usize,
@@ -232,6 +246,16 @@ pub struct DiffReport {
     pub concentration: DiffConcentration,
     pub change_heat_pct: f64,
     pub files_touched: usize,
+    /// Twin pairs dropped because the original no longer exists in the head
+    /// (it moved file or was removed): a move is not a duplicate. Reported
+    /// apart and never counted as likely or shape-only. Default keeps the
+    /// goldens and old reports readable (T-RUST-19DG).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub movidas: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -269,10 +293,11 @@ pub const DEFAULT_FAN_IN: usize = 5;
 /// duplicate; below it, as shape-only (T-RUST-19DG).
 ///
 /// The weights make the cut structural, not a taste: a 1-statement twin
-/// tops out at `0.4 + 0.35·0.25 + 0.25 = 0.7375` (shape and refs full, size
-/// at the `MIN_STATEMENTS_FN` floor), while a twin with full shape and full
-/// size already reaches `0.75`. So every getter stays shape-only and every
-/// same-shape same-size twin counts, without a magic number in between.
+/// tops out at `0.4 + 0.35·0.25 + 0.25·1 = 0.7375` (shape full, refs at the
+/// pair-only maximum, size at the `MIN_STATEMENTS_FN` floor), while a twin
+/// with full shape and full size already reaches `0.75`. So every getter
+/// stays shape-only and every same-shape same-size twin counts, without a
+/// magic number in between.
 pub const ALTA_CONFIANZA: f64 = 0.75;
 
 /// Weights of the confidence: shape is the base evidence, size tells a
@@ -282,8 +307,53 @@ const PESO_FORMA: f64 = 0.4;
 const PESO_TAMANO: f64 = 0.35;
 const PESO_REFS: f64 = 0.25;
 
+/// How many functions call each name and how many read each field across
+/// both snapshots, so a shared reference weighs what it is worth: a call
+/// every function makes separates nothing, a call only the pair makes is the
+/// strongest evidence (T-RUST-19DG).
+#[derive(Default)]
+struct RefStats {
+    calls: BTreeMap<String, usize>,
+    fields: BTreeMap<String, usize>,
+}
+
+impl RefStats {
+    fn of(before: &Snapshot, after: &Snapshot) -> Self {
+        // One entry per function identity: a function alive on both sides
+        // appears in both snapshots and must not weigh twice.
+        let mut by_key: BTreeMap<(&str, &str), &GramEntry> = BTreeMap::new();
+        for g in before.grams.iter().chain(after.grams.iter()) {
+            by_key.insert((g.file.as_str(), g.name.as_str()), g);
+        }
+        let mut st = RefStats::default();
+        for g in by_key.values() {
+            for c in &g.calls {
+                *st.calls.entry(c.clone()).or_default() += 1;
+            }
+            for f in &g.fields {
+                *st.fields.entry(f.clone()).or_default() += 1;
+            }
+        }
+        st
+    }
+
+    /// Evidence of the shared names: `1/df` each, the fraction of functions
+    /// that make that call. A call only the pair makes is `0.5`.
+    fn shared(&self, names: &[String], df: &BTreeMap<String, usize>) -> f64 {
+        names
+            .iter()
+            .map(|n| 1.0 / df.get(n).copied().filter(|&d| d > 0).unwrap_or(1) as f64)
+            .sum()
+    }
+}
+
 /// The confidence of one twin and its components (T-RUST-19DG).
-fn twin_confidence(nuevo: &GramEntry, original: &GramEntry, shape: f64) -> (f64, TwinComponents) {
+fn twin_confidence(
+    nuevo: &GramEntry,
+    original: &GramEntry,
+    shape: f64,
+    stats: &RefStats,
+) -> (f64, TwinComponents) {
     let (a, b) = (nuevo.statements, original.statements);
     let (menor, mayor) = (a.min(b), a.max(b));
     let acuerdo = if mayor == 0 {
@@ -310,10 +380,15 @@ fn twin_confidence(nuevo: &GramEntry, original: &GramEntry, shape: f64) -> (f64,
         .cloned()
         .collect();
     shared_fields.sort();
+    // Two functions that share one call only the pair makes reach 1; the
+    // same call made by every function is worth `2/N`, not 1: a constructor
+    // everyone calls separates nothing. Fields count half.
+    let evidencia =
+        |names: &[String], df: &BTreeMap<String, usize>| (2.0 * stats.shared(names, df)).min(1.0);
     let refs = if !shared_calls.is_empty() {
-        1.0
+        evidencia(&shared_calls, &stats.calls)
     } else if !shared_fields.is_empty() {
-        0.5
+        0.5 * evidencia(&shared_fields, &stats.fields)
     } else {
         0.0
     };
@@ -363,6 +438,34 @@ fn levels(s: &Snapshot) -> BTreeMap<SymKey, &'static str> {
     out
 }
 
+/// The symbols that are real tests in one snapshot: their area is `test`,
+/// or they live in test scope and nothing calls them. A test is an entry
+/// point (the harness invokes it by name, no code calls it); a helper in
+/// test scope is called by tests, so it is not a test (T-RUST-19DG).
+fn test_symbols(s: &Snapshot) -> BTreeSet<SymKey> {
+    let areas: BTreeMap<(&str, &str), &str> = s
+        .symbols
+        .iter()
+        .map(|sym| ((sym.file.as_str(), sym.name.as_str()), sym.area.as_str()))
+        .collect();
+    let called: BTreeSet<(&str, &str)> = s
+        .edges
+        .iter()
+        .map(|e| (e.target_file.as_str(), e.target_name.as_str()))
+        .collect();
+    s.grams
+        .iter()
+        .filter(|g| {
+            let key = (g.file.as_str(), g.name.as_str());
+            areas.get(&key) == Some(&"test") || (g.test && !called.contains(&key))
+        })
+        .map(|g| SymKey {
+            file: g.file.clone(),
+            name: g.name.clone(),
+        })
+        .collect()
+}
+
 /// `views/diff.py:compare(before, after)` over the exported snapshots,
 /// with the default fan-in ([`DEFAULT_FAN_IN`]).
 pub fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
@@ -384,7 +487,11 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
 
     // -- duplication introduced: a new function whose skeleton ALREADY existed --
     let threshold = before.jaccard_threshold;
+    let stats = RefStats::of(before, after);
+    let before_tests = test_symbols(before);
+    let after_tests = test_symbols(after);
     let mut dup_intro: Vec<DupIntroducida> = Vec::new();
+    let mut movidas: usize = 0;
     for s in after.symbols.iter().filter(|s| nuevos.contains(&key_of(s))) {
         let sid = key_of(s);
         let Some(g_entry) = after
@@ -416,7 +523,23 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
             if j < threshold {
                 continue;
             }
-            let (confidence, components) = twin_confidence(g_entry, old, j);
+            let twin_key = SymKey {
+                file: old.file.clone(),
+                name: old.name.clone(),
+            };
+            // Two tests sharing a template (the same setup helpers) are a
+            // false positive, not a duplicate (T-RUST-19DG).
+            if before_tests.contains(&twin_key) && after_tests.contains(&sid) {
+                continue;
+            }
+            // A move is not a duplicate: if the original is not in the head
+            // anymore, the pair is a copy at another address, counted apart.
+            // If it is still alive, it is a twin.
+            if !after_keys.contains(&twin_key) {
+                movidas += 1;
+                continue;
+            }
+            let (confidence, components) = twin_confidence(g_entry, old, j, &stats);
             dup_intro.push(DupIntroducida {
                 name: s.name.clone(),
                 file: s.file.clone(),
@@ -577,6 +700,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         },
         change_heat_pct: round2(heat),
         files_touched,
+        movidas,
     }
 }
 
@@ -605,19 +729,37 @@ pub struct Verdict {
     pub signals: Vec<String>,
 }
 
+/// The best twin of each new function, in report order: the list is sorted
+/// by confidence, so the first row of each `(file, name)` is its best.
+/// The verdict and the text list share this so the headline and the list
+/// can never disagree (T-RUST-19DG).
+pub fn best_twins(dups: &[DupIntroducida]) -> Vec<&DupIntroducida> {
+    let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
+    dups.iter()
+        .filter(|h| seen.insert((h.file.as_str(), h.name.as_str())))
+        .collect()
+}
+
 /// `views/diff.py:verdict(d)`.
 pub fn verdict(d: &DiffReport) -> Verdict {
     let mut signals: Vec<String> = Vec::new();
     if !d.duplicacion_introducida.is_empty() {
-        let altos = d
-            .duplicacion_introducida
+        // One count per new function, once, by its best twin: a function
+        // matching four old ones is one duplicate, not four (T-RUST-19DG).
+        let mejores = best_twins(&d.duplicacion_introducida);
+        let altos = mejores
             .iter()
             .filter(|h| h.confidence >= ALTA_CONFIANZA)
             .count();
-        let solo_forma = d.duplicacion_introducida.len() - altos;
+        let solo_forma = mejores.len() - altos;
         signals.push(format!(
             "introduces {altos} likely duplicates, {solo_forma} shape-only"
         ));
+    }
+    // A move is not a duplicate: counted apart, and it never turns the
+    // verdict into review by itself.
+    if d.movidas > 0 {
+        signals.push(format!("{} moved twin(s), not counted", d.movidas));
     }
     let nuevos_huerfanos = d.huerfanos_nuevos.iter().filter(|h| h.nuevo).count();
     if nuevos_huerfanos > 0 {

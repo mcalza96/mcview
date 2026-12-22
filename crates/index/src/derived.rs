@@ -1063,6 +1063,19 @@ pub(crate) fn snapshot_from(
         funcs.sort_by_key(|s| (s.end.saturating_sub(s.line), s.line));
     }
     let mut fields: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    // T-RUST-19DG: the symbols in test scope. The area says it for `tests/`
+    // trees, and the extractor adds the `test` decorator for `#[test]` and
+    // everything under `#[cfg(test)]`; the diff still checks callers, since
+    // a helper in test scope is not a test.
+    let test_scope: BTreeSet<(String, String)> = facts
+        .iter()
+        .flat_map(|(file, ff)| {
+            ff.decorators
+                .iter()
+                .filter(|d| d.decorators.iter().any(|a| a == "test"))
+                .map(move |d| (file.clone(), d.name.clone()))
+        })
+        .collect();
     // (file, line, name) of each attribute read: a call-order row at the
     // same line and name is that attribute, not a call.
     let mut attr_sites: BTreeSet<(String, u32, String)> = BTreeSet::new();
@@ -1141,6 +1154,7 @@ pub(crate) fn snapshot_from(
             .get(&key)
             .map(|f| f.iter().filter(|x| !cs.contains(x)).cloned().collect())
             .unwrap_or_default();
+        let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
         match epos.get(&key) {
             Some(&i) => {
                 esqueletos[i].fingerprint = fp8;
@@ -1148,6 +1162,7 @@ pub(crate) fn snapshot_from(
                 grams[i].statements = statements;
                 grams[i].calls = cs;
                 grams[i].fields = fs;
+                grams[i].test = test;
             }
             None => {
                 epos.insert(key.clone(), esqueletos.len());
@@ -1163,6 +1178,7 @@ pub(crate) fn snapshot_from(
                     statements,
                     calls: cs,
                     fields: fs,
+                    test,
                 });
             }
         }

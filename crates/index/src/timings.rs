@@ -9,20 +9,20 @@ pub(crate) fn enabled() -> bool {
     std::env::var(ENV).ok().as_deref() == Some("1")
 }
 
-pub(crate) struct Stage {
+pub struct Stage {
     name: &'static str,
     start: Instant,
 }
 
 impl Stage {
-    pub(crate) fn new(name: &'static str) -> Self {
+    pub fn new(name: &'static str) -> Self {
         Stage {
             name,
             start: Instant::now(),
         }
     }
 
-    pub(crate) fn end(self) {
+    pub fn end(self) {
         if enabled() {
             let ms = self.start.elapsed().as_secs_f64() * 1000.0;
             let _ = writeln!(std::io::stderr(), "mcview_timing {} {:.1}ms", self.name, ms);

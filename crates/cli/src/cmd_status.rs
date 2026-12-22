@@ -38,7 +38,15 @@ pub(crate) fn run(ctx: &mut Ctx) {
     // en silencio. Si lo que `--init` detectaría hoy trae más raíces que
     // las declaradas (convención, API pública, bins/build.rs, tests y
     // ejemplos), una línea por stderr; el JSON de stdout queda intacto.
-    if let Some(aviso) = super::init::aviso_desfasada(&ctx.facts_cfg) {
+    // T-OPT-11: la etapa propia del aviso de config desfasada, para medir
+    // su CPU aparte del resto de `--status` con `MCVIEW_TIMINGS=1`.
+    let aviso = {
+        let t = mcview_index::timings::Stage::new("aviso_desfasada");
+        let aviso = super::init::aviso_desfasada(&ctx.facts_cfg, Some(&ctx.generated));
+        t.end();
+        aviso
+    };
+    if let Some(aviso) = aviso {
         eprintln!("  {aviso}");
     }
     let Some(status) = &args.status else { return };

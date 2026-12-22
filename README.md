@@ -987,8 +987,7 @@ the tree root and writes `.gate/junit.xml`. One run is `cargo test --workspace`,
 three are the Rust selfchecks in `xtask/` (`check_golden_provenance`, `check_portability`,
 `check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; the JUnit
 labels of the last two keep the historic `selfcheck/check_*.py` names so relay reads the same
-payload), and a
-rule that no generator lives in `crates/`. It exits nonzero if any of them does.
+payload). It exits nonzero if any of them does.
 
 To contribute, also run the regression corpus — real repositories pinned by
 commit, with hand-fixed truth:
@@ -1017,7 +1016,7 @@ part of the gate: it only measures, it never changes call resolution.
 Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
 since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
 produced, exercised by `cargo test` — every view, figures included, is parity-locked against
-its golden. A `crates/*/tests/gen_*.py` generator is rejected by the gate, because a second
+its golden. A versioned `.py` generator is rejected by `check_python_ratchet`, because a second
 source of truth is how a frozen spec quietly becomes a live one.
 
 Four lessons from the locks that shaped this suite still govern the Rust ones:

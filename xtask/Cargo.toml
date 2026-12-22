@@ -2,7 +2,7 @@
 name = "xtask"
 version.workspace = true
 edition.workspace = true
-description = "The strict gate in Rust (T-RUST-14A): cargo test plus the three selfcheck checks and the no-crate-generators rule, same labels, exit codes and JUnit as selfcheck/run_gate.py"
+description = "The strict gate in Rust (T-RUST-14A): cargo test plus the three selfchecks, with one exit code and a JUnit report"
 
 [[bin]]
 name = "xtask"

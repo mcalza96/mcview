@@ -1,9 +1,8 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
 # Gate estricto de 12 (D-5 + D-8 + D-10, OK del dueño vía PO): el crate `xtask`
-# corre `cargo test --workspace`, los tres selfchecks (check_golden_provenance,
-# check_portability y check_python_ratchet) y la regla
-# no-crate-generators. Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
+# corre `cargo test --workspace` y los tres selfchecks (check_golden_provenance,
+# check_portability y check_python_ratchet). Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
 # el JUnit se escribe siempre, también en rojo.
 gate = "cargo run --quiet -p xtask -- ."
 junit = ".gate/junit.xml"

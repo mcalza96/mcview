@@ -136,7 +136,7 @@ try {
   foreach ($k in @('PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432')) {
     $AntesEntorno[$k] = [Environment]::GetEnvironmentVariable($k)
   }
-  $r = Run-Install -InstallArgs @('-Prefix', (Join-Path $Tmp 'p4')) -Env @{ 'PROCESSOR_ARCHITECTURE' = 'ARM64'; 'PROCESSOR_ARCHITEW6432' = '' }
+  $r = Run-Install -InstallArgs @('-Prefix', (Join-Path $Tmp 'p4')) -Env @{ 'PROCESSOR_ARCHITECTURE' = 'ARM64'; 'PROCESSOR_ARCHITEW6432' = 'ARM64' }
   Write-Host "## sistema sin binario publicado (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo en un sistema sin binario' }

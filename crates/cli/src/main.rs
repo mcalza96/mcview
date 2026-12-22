@@ -526,6 +526,15 @@ fn main() {
         generated: BTreeSet::new(),
     };
 
+    run_modes(&mut ctx);
+    // Salida común: el índice no se destruye (el sistema recupera la
+    // memoria al salir) y la caché se guarda antes, porque saltar los
+    // destructores también salta el `Drop` de `DiskCache`.
+    finish(&ctx, 0);
+}
+
+/// Despacha el modo pedido por los flags sobre el índice ya abierto.
+fn run_modes(ctx: &mut Ctx) {
     // --duplicates [TARGET] [--all] (T-RUST-17A): TODOS los duplicados
     // del proyecto, o solo los que tocan TARGET, sin preview ni tope.
     // El `--all` (args.todas) se acepta; listar todo es el modo mismo.
@@ -533,7 +542,7 @@ fn main() {
         // T-RUST-18K (área `generated`, M-417): el conjunto se pide una vez
         // y solo aquí: los grupos generados van al final, marcados.
         ctx.generated = ctx.index.generated_files().clone();
-        cmd_duplicates::run(&mut ctx);
+        cmd_duplicates::run(ctx);
         return;
     }
 
@@ -543,7 +552,7 @@ fn main() {
     // que el modo responde siempre (delta declarado frente al oráculo
     // sin dependencias, que sale con el mensaje de instalación).
     if ctx.args.all_views {
-        cmd_views::run(&mut ctx);
+        cmd_views::run(ctx);
         return;
     }
 
@@ -551,90 +560,91 @@ fn main() {
     // habilita `--html`/`--mermaid` (mapa o secuencia), en ese orden de
     // precedencia, como `mcview.py`. Sin flow esos flags no hacen nada.
     if ctx.args.orient.is_some() {
-        cmd_orient::run(&mut ctx);
+        cmd_orient::run(ctx);
         return;
     }
 
     // El grafo se pide prestado tras la rama --orient (que muta el
     // índice vía `index.orient`) y sirve al resto de modos sin clonarlo.
     if ctx.args.no_consumer || ctx.args.primitives || ctx.args.services || ctx.args.bridges {
-        cmd_services::run(&mut ctx);
+        cmd_services::run(ctx);
         return;
     }
 
     if ctx.args.walkthrough.is_some() {
-        cmd_walkthrough::run(&mut ctx);
+        cmd_walkthrough::run(ctx);
         return;
     }
 
     if ctx.args.blueprint {
-        cmd_blueprint::run(&mut ctx);
+        cmd_blueprint::run(ctx);
         return;
     }
 
     if ctx.args.reach {
-        cmd_reach::run(&mut ctx);
+        cmd_reach::run(ctx);
         return;
     }
 
     if ctx.args.seams {
-        cmd_seams::run(&mut ctx);
+        cmd_seams::run(ctx);
         return;
     }
 
     if ctx.args.risk {
-        cmd_risk::run(&mut ctx);
+        cmd_risk::run(ctx);
         return;
     }
 
     if ctx.args.islands {
-        cmd_islands::run(&mut ctx);
+        cmd_islands::run(ctx);
         return;
     }
 
     if ctx.args.hierarchy {
-        cmd_hierarchy::run(&mut ctx);
+        cmd_hierarchy::run(ctx);
         return;
     }
 
     if ctx.args.k {
-        cmd_k::run(&mut ctx);
+        cmd_k::run(ctx);
         return;
     }
 
     if ctx.args.modules_flag {
-        cmd_modules::run(&mut ctx);
+        cmd_modules::run(ctx);
         return;
     }
 
     if ctx.args.locks || ctx.args.propose.is_some() {
-        std::process::exit(cmd_locks::run(&mut ctx));
+        let code = cmd_locks::run(ctx);
+        finish(ctx, code);
     }
 
     // --sequence + --decisions: el árbol de decisiones sobre el weave.
     if ctx.args.sequence.is_some() {
-        cmd_sequence::run(&mut ctx);
+        cmd_sequence::run(ctx);
         return;
     }
 
     if ctx.args.route.is_some() {
-        cmd_route::run(&mut ctx);
+        cmd_route::run(ctx);
         return;
     }
 
     // T-RUST-19J: `--latency RUTA` — cadena de navegación y sus costuras.
     if ctx.args.latency.is_some() {
-        cmd_latency::run(&mut ctx);
+        cmd_latency::run(ctx);
         return;
     }
 
     if ctx.args.atlas {
-        cmd_atlas::run(&mut ctx);
+        cmd_atlas::run(ctx);
         return;
     }
 
     if ctx.args.map {
-        cmd_map::run(&mut ctx);
+        cmd_map::run(ctx);
         return;
     }
 
@@ -650,10 +660,22 @@ fn main() {
         // T-RUST-18K (área `generated`, M-417): `--status` aparta el
         // generado (se cuenta aparte); ningún otro modo de aquí lo usa.
         ctx.generated = ctx.index.generated_files().clone();
-        cmd_status::run(&mut ctx);
+        cmd_status::run(ctx);
         return;
     }
 
-    cmd_summary::run(&mut ctx);
+    cmd_summary::run(ctx);
+}
+
+/// Salida común del CLI: vacía stdout, guarda la caché de forma explícita y
+/// termina sin destruir el índice. `process::exit` no corre destructores (el
+/// sistema recupera la memoria al salir), así que la caché se guarda acá:
+/// sin eso, el `Drop` de `DiskCache` no correría y el siguiente comando
+/// reharía el trabajo.
+fn finish(ctx: &Ctx, code: i32) -> ! {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    ctx.index.save_cache();
+    std::process::exit(code);
 }
 

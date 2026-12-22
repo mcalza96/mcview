@@ -836,6 +836,17 @@ impl DiskCache {
             }
         }
     }
+
+    /// Persist this instance's puts that no explicit
+    /// [`flush`](Self::flush) has saved yet: the same union-write [`Drop`]
+    /// does, callable before an exit that skips destructors (the CLI's
+    /// common exit). No-op when nothing was put.
+    pub fn save(&self) {
+        let dirty = self.state.lock().map(|state| state.dirty).unwrap_or(false);
+        if dirty {
+            self.persist_union();
+        }
+    }
 }
 
 /// Best-effort persistence for writers that never call [`DiskCache::flush`]
@@ -846,14 +857,7 @@ impl DiskCache {
 /// only costs re-extraction. Get-only instances never write at all.
 impl Drop for DiskCache {
     fn drop(&mut self) {
-        let dirty = self
-            .state
-            .lock()
-            .map(|state| state.dirty)
-            .unwrap_or(false);
-        if dirty {
-            self.persist_union();
-        }
+        self.save();
     }
 }
 
@@ -1000,6 +1004,44 @@ mod tests {
         let m2 = std::fs::metadata(&pack).expect("pack").modified().expect("mtime");
         assert_eq!(m1, m2, "warm flush rewrote an unchanged pack");
         assert_eq!(std::fs::read(&pack).expect("pack bytes"), bytes1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_persists_puts_without_running_drop() {
+        // T-OPT-10: la salida común del CLI termina sin destructores;
+        // `save` debe dejar en disco lo mismo que dejaría caer la instancia.
+        let root = temp_root("save");
+        let cache = DiskCache::new(&root);
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        cache.put(&key, "{\"symbols\":[]}");
+        cache.save();
+        std::mem::forget(cache);
+        let again = DiskCache::new(&root);
+        assert_eq!(again.get(&key).as_deref(), Some("{\"symbols\":[]}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_without_puts_leaves_the_pack_alone() {
+        // Una instancia de solo lecturas no tiene nada que guardar: `save`
+        // no reescribe el pack (misma garantía que el `Drop`).
+        let root = temp_root("save-noop");
+        let seed = DiskCache::new(&root);
+        let key = cache_key(b"x", "src/x.rs");
+        seed.put(&key, "{}");
+        seed.flush();
+        let pack = cache_dir(&root).join(PACK_NAME);
+        let bytes = std::fs::read(&pack).expect("seed pack");
+        let reads = DiskCache::new(&root);
+        assert_eq!(reads.get(&key).as_deref(), Some("{}"));
+        reads.save();
+        std::mem::forget(reads);
+        assert_eq!(
+            std::fs::read(&pack).expect("pack bytes"),
+            bytes,
+            "una instancia de solo lecturas no reescribe el pack"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -1093,6 +1093,23 @@ pub(crate) fn weave_project_config(
     pcfg
 }
 
+/// Symbols under `#[test]`/`#[cfg(test)]`, from the `test` decorator the
+/// extractor marks them with. Shared by `--diff` and `--orient` so both
+/// answer "is this symbol test?" the same way (T-RUST-19DF).
+fn test_symbols(
+    facts: &BTreeMap<String, FileFacts>,
+) -> mcview_views::product::TestSymbols {
+    let mut out = mcview_views::product::TestSymbols::new();
+    for (rel, ff) in facts {
+        for d in &ff.decorators {
+            if d.decorators.iter().any(|x| x == "test") {
+                out.insert(rel.clone(), d.line, d.name.clone());
+            }
+        }
+    }
+    out
+}
+
 /// Direct firm uses from product code, one per call site (T-RUST-19DM), for
 /// the diff snapshot: a real call (a `call_order` site that is not one of the
 /// synthetic links), from a product symbol (product file, not the `test`
@@ -1110,15 +1127,9 @@ fn product_uses(
     // Owner type of each method, and the symbols under `#[cfg(test)]` /
     // `#[test]` (the `test` decorator the extractor marks them with).
     let mut owner: BTreeMap<(&str, u32, &str), &str> = BTreeMap::new();
-    let mut test_sym: BTreeSet<(&str, u32, &str)> = BTreeSet::new();
     for (rel, ff) in facts {
         for m in &ff.method_owners {
             owner.insert((rel.as_str(), m.line, m.name.as_str()), m.owner.as_str());
-        }
-        for d in &ff.decorators {
-            if d.decorators.iter().any(|x| x == "test") {
-                test_sym.insert((rel.as_str(), d.line, d.name.as_str()));
-            }
         }
     }
     let owner_of = |s: &mcview_views::graph::Symbol| -> &str {
@@ -1127,17 +1138,16 @@ fn product_uses(
             .copied()
             .unwrap_or("")
     };
-    let es_producto = |s: &mcview_views::graph::Symbol| -> bool {
-        cfg.area_of(&s.file) != "test"
-            && !(cfg.is_root_dir(&s.file) && !cfg.is_product_dir(&s.file))
-            && !test_sym.contains(&(s.file.as_str(), s.line, s.name.as_str()))
-    };
+    let pcfg = to_project_config(cfg);
+    let test_sym = test_symbols(facts);
     let mut out: BTreeSet<ProductUse> = BTreeSet::new();
     for (origin, targets) in &views.strong_edges {
         let Some(so) = by_id.get(origin.as_str()) else {
             continue;
         };
-        if !es_producto(so) {
+        if !mcview_views::product::es_producto(&pcfg, so, |file, line, name| {
+            test_sym.contains(file, line, name)
+        }) {
             continue;
         }
         let sinteticos = views.synthetic_call_order.get(origin);

@@ -642,7 +642,7 @@ fn brief_page_over_this_repo_is_structurally_sound() {
         .and_then(|n| n.as_str())
         .expect("a golden target name")
         .to_owned();
-    let brief = orient(&g, cfg, &rank, &g.levels, None::<&Duplicates>, &BTreeSet::new(), &target, 8)
+    let brief = orient(&g, cfg, &rank, &g.levels, None::<&Duplicates>, &BTreeSet::new(), &|_: &str, _: u32, _: &str| false, &target, 8)
         .unwrap_or_else(|e| panic!("orient({target}) errored: {e:?}"));
     let files: BTreeSet<String> = brief.files.iter().cloned().collect();
     let inside: BTreeSet<String> = g

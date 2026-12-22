@@ -81,6 +81,7 @@ fn firm_users_counts_firm_files_and_the_production_tally_drops_tests() {
         &BTreeMap::new(),
         None,
         &BTreeSet::new(),
+        &|_: &str, _: u32, _: &str| false,
         "objetivo.rs",
         DEFAULT_TOP,
     )

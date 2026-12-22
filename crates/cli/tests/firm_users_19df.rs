@@ -1,8 +1,15 @@
 //! T-RUST-19DF: the text output starts with the firm-users line, and its
 //! numbers are exactly the ones `--json` carries.
+//!
+//! Fixture lock (the review's case): `decide` is used by `app.rs`, by a test
+//! inside `src/solo.rs` (`#[cfg(test)]`) and by `tests/t.rs`; `local` (same
+//! file as `decide`) calls `decide`; nobody calls `local`. So a file target
+//! counts 3 files with 1 production, the symbol `decide` counts 4 with 2
+//! (its own file through `local`), and `local` counts 0.
 
 mod common;
 use common::*;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn workspace(name: &str) -> Dir {
@@ -12,11 +19,15 @@ fn workspace(name: &str) -> Dir {
         "Cargo.toml",
         "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     );
-    write(&d, "src/lib.rs", "pub mod dec;\npub mod app;\n");
+    write(
+        &d,
+        "src/lib.rs",
+        "pub mod dec;\npub mod app;\npub mod solo;\n",
+    );
     write(
         &d,
         "src/dec.rs",
-        "pub fn decide(x: u32) -> bool {\n    x > 2\n}\n",
+        "pub fn decide(x: u32) -> bool {\n    x > 2\n}\n\npub fn local(x: u32) -> bool {\n    decide(x)\n}\n",
     );
     write(
         &d,
@@ -25,18 +36,38 @@ fn workspace(name: &str) -> Dir {
     );
     write(
         &d,
+        "src/solo.rs",
+        "use crate::dec::decide;\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn s() {\n        assert!(decide(3));\n    }\n}\n",
+    );
+    write(
+        &d,
         "tests/t.rs",
         "use fx::dec::decide;\n\n#[test]\nfn t() {\n    assert!(decide(3));\n}\n",
     );
+    init(&d);
+    Dir(d)
+}
+
+fn init(d: &Path) {
     let st = Command::new(bin())
         .arg("--init")
-        .current_dir(&d)
+        .current_dir(d)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .unwrap();
     assert!(st.success(), "--init");
-    Dir(d)
+}
+
+/// `(firm_users, firm_users_production)` for one target.
+fn counts(dir: &Path, target: &str) -> (u64, u64) {
+    let v = json(dir, &["--orient", target, "--no-twins"]);
+    let n = |key: &str| {
+        v[key]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no {key} for {target}: {v}"))
+    };
+    (n("firm_users"), n("firm_users_production"))
 }
 
 #[test]
@@ -64,4 +95,53 @@ fn the_text_starts_with_the_firm_users_line_of_the_json() {
         format!("firm users: {firm} ({prod} in production)"),
         "{t}"
     );
+}
+
+#[test]
+fn a_symbol_target_counts_users_of_that_symbol_not_of_its_file() {
+    let w = workspace("symbol");
+    // File target: app.rs, solo.rs and tests/t.rs use decide; only app.rs is
+    // production (solo.rs's use sits under `#[cfg(test)]`).
+    assert_eq!(counts(&w.0, "src/dec.rs"), (3, 1), "file target");
+    // Symbol target: app.rs, solo.rs, tests/t.rs and dec.rs itself (local);
+    // production is app.rs and dec.rs (local is product code).
+    assert_eq!(counts(&w.0, "decide"), (4, 2), "decide");
+    // Nobody calls local: its own file's calls are not users of local.
+    assert_eq!(counts(&w.0, "local"), (0, 0), "local");
+    assert_eq!(
+        counts(&w.0, "src/dec.rs:local"),
+        counts(&w.0, "local"),
+        "file:symbol agrees with the bare name"
+    );
+}
+
+#[test]
+fn deleting_the_product_and_test_users_leaves_only_the_inline_test() {
+    let w = workspace("only-inline");
+    std::fs::remove_file(w.0.join("src/app.rs")).unwrap();
+    std::fs::remove_file(w.0.join("tests/t.rs")).unwrap();
+    write(&w.0, "src/lib.rs", "pub mod dec;\npub mod solo;\n");
+    // solo.rs's `#[cfg(test)]` symbol is the only user left: firm, not
+    // production.
+    assert_eq!(counts(&w.0, "src/dec.rs"), (1, 0));
+}
+
+#[test]
+fn a_python_test_file_is_firm_but_not_production() {
+    let d = fixture("python");
+    write(&d, "pkg/target.py", "def target():\n    return 1\n");
+    write(
+        &d,
+        "src/a.py",
+        "from pkg.target import target\n\ndef a():\n    return target()\n",
+    );
+    write(
+        &d,
+        "tests/test_a.py",
+        "from pkg.target import target\n\ndef test_a():\n    assert target()\n",
+    );
+    init(&d);
+    // One product file and one test file both call target.
+    assert_eq!(counts(&d, "pkg/target.py"), (2, 1));
+    let _ = d;
 }

@@ -712,6 +712,7 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     };
     let (vgraph, rank, pcfg) = server.snapshot();
     let generated = server.index.generated_files().clone();
+    let test_scope = server.index.test_scope();
     let brief = mcview_views::orient::orient(
         &vgraph,
         &pcfg,
@@ -719,6 +720,7 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
         &vgraph.levels,
         dups.as_ref(),
         &generated,
+        &|file, line, name| test_scope.is_test(file, line, name),
         &target,
         8,
     );

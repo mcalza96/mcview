@@ -33,6 +33,7 @@ pub mod locks;
 pub mod orient;
 pub mod page;
 pub mod primitives;
+pub mod product;
 pub mod route;
 pub mod seams;
 pub mod services;

@@ -29,6 +29,7 @@
 
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
+use crate::product::es_producto;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -386,11 +387,14 @@ pub struct Neighbors {
     pub incoming_ambiguous: usize,
     pub outgoing_ambiguous: usize,
     /// Every incoming file with at least one firm reference, before the
-    /// `top` cap (T-RUST-19DF). A file linked only ambiguously is not
-    /// here; it is in `incoming_ambiguous`. Internal plumbing of
-    /// `orient`, kept out of the serialized shape.
+    /// `top` cap (T-RUST-19DF), mapped to the origin symbols that reference
+    /// the target firmly. A file linked only ambiguously is not here; it is
+    /// in `incoming_ambiguous`. The origins keep the production tally
+    /// honest: a test symbol inside a `src/` file does not make its file
+    /// production. Internal plumbing of `orient`, kept out of the
+    /// serialized shape.
     #[serde(skip)]
-    pub firm_incoming: BTreeSet<String>,
+    pub firm_incoming: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// `true` if `origin -> target` is firm evidence: a strong edge or a
@@ -406,6 +410,68 @@ fn firme(graph: &Graph, origin: &str, target: &str) -> bool {
             .strong_module_refs
             .get(origin)
             .is_some_and(|ts| ts.iter().any(|t| t == target))
+}
+
+/// Files that firmly reference any of `targets` from another symbol, and
+/// how many of them have at least one reference from a product symbol.
+/// The target's own file counts (a helper beside the symbol is a user);
+/// a symbol calling itself (recursion) does not. When a name lives in
+/// several files `targets` holds every id of it, so their users add up once
+/// per file.
+fn firm_users_of_symbols<F>(
+    graph: &Graph,
+    targets: &BTreeSet<String>,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+) -> (usize, usize)
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut users: BTreeSet<&str> = BTreeSet::new();
+    let mut production: BTreeSet<&str> = BTreeSet::new();
+    for (origin, destinations) in &graph.strong_edges {
+        let Some(so) = index.get(origin.as_str()) else {
+            continue;
+        };
+        for destination in destinations {
+            if destination == origin || !targets.contains(destination) {
+                continue;
+            }
+            users.insert(so.file.as_str());
+            if es_producto(cfg, so, test_sym) {
+                production.insert(so.file.as_str());
+            }
+        }
+    }
+    (users.len(), production.len())
+}
+
+/// The file/module tally over `neighbors`: same incoming files, with a file
+/// in production only when one of its firm references comes from a product
+/// symbol.
+fn firm_users_of_files<F>(
+    v: &Neighbors,
+    index: &BTreeMap<&str, &crate::graph::Symbol>,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+) -> (usize, usize)
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let production = v
+        .firm_incoming
+        .values()
+        .filter(|origins| {
+            origins.iter().any(|id| {
+                index
+                    .get(id.as_str())
+                    .is_some_and(|s| es_producto(cfg, s, test_sym))
+            })
+        })
+        .count();
+    (v.firm_incoming.len(), production)
 }
 
 /// Who enters the target and where it exits to, aggregated per file,
@@ -431,6 +497,7 @@ pub fn neighbors(
     let mut seen_out: Vec<String> = Vec::new();
     let mut incoming: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut outgoing: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    let mut firm_incoming: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for w in &graph.weights {
         let origin = w.origin.as_str();
@@ -448,12 +515,18 @@ pub fn neighbors(
         };
         let other = file_of(if d_inside { origin } else { target_node });
         let e = side.entry(other.clone()).or_insert_with(|| {
-            seen.push(other);
+            seen.push(other.clone());
             (0.0, 0.0)
         });
         e.0 += w.weight;
         if unambiguous {
             e.1 += w.weight;
+            if d_inside {
+                firm_incoming
+                    .entry(other.clone())
+                    .or_default()
+                    .insert(origin.to_owned());
+            }
         }
     }
 
@@ -486,11 +559,6 @@ pub fn neighbors(
 
     let (inbound, ent_amb) = rows(&incoming, &seen_in, file_mass);
     let (outbound, sal_amb) = rows(&outgoing, &seen_out, file_mass);
-    let firm_incoming: BTreeSet<String> = seen_in
-        .iter()
-        .filter(|a| incoming.get(*a).is_some_and(|&(_, f)| f > 0.0))
-        .cloned()
-        .collect();
     Neighbors {
         incoming: inbound,
         outgoing: outbound,
@@ -809,15 +877,6 @@ pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFu
     out
 }
 
-/// A user file is test for the production tally when its declared area is
-/// `test` or when the file conventions already mark it as a test
-/// ([`crate::signals::es_test`]). The exported graph carries no
-/// `#[cfg(test)]` scope, so a test inside a `src/` file still counts as
-/// production (T-RUST-19DF).
-fn es_archivo_test(cfg: &ProjectConfig, file: &str) -> bool {
-    cfg.area_of(file) == "test" || crate::signals::es_test("", file)
-}
-
 /// The complete brief for a target (`views/orient.py:orient`'s dict).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrientBrief {
@@ -826,11 +885,14 @@ pub struct OrientBrief {
     pub seam: Option<Vec<SeamHit>>,
     pub files: Vec<String>,
     pub symbols: usize,
-    /// Distinct files outside the target with at least one firm reference
-    /// into it (T-RUST-19DF): the number that answers "is any product use
-    /// left?". Weak-only homonyms do not count.
+    /// Files that firmly use the target (T-RUST-19DF): the number that
+    /// answers "is any product use left?". For a file or module target,
+    /// distinct files outside it. For a symbol target, distinct files with a
+    /// firm reference to that symbol from another symbol (its own file
+    /// counts; recursion does not). Weak-only homonyms never count.
     pub firm_users: usize,
-    /// The same users, minus test files ([`es_archivo_test`]).
+    /// The same users, but only files with at least one firm reference from
+    /// a product symbol ([`es_producto`]).
     pub firm_users_production: usize,
     pub mass_pct: f64,
     pub cohesion: f64,
@@ -871,16 +933,26 @@ pub struct OrientBrief {
 /// recompute. An unresolved target returns `resolve`'s error untouched.
 /// `generated` (T-RUST-18K) es el conjunto de archivos generados: las filas
 /// de duplicados con todas sus copias ahí van al final marcadas.
-pub fn orient(
+///
+/// `test_sym` answers `(archivo, línea, nombre)` for the symbols under
+/// `#[test]`/`#[cfg(test)]`: what keeps an inline test in a `src/` file from
+/// counting as production (T-RUST-19DF). A caller without facts passes
+/// `|_, _, _| false`; one on the fast path can decode only the files asked.
+#[allow(clippy::too_many_arguments)]
+pub fn orient<F>(
     graph: &Graph,
     cfg: &ProjectConfig,
     rank: &BTreeMap<String, f64>,
     levels: &BTreeMap<String, Vec<String>>,
     dups: Option<&Duplicates>,
     generated: &BTreeSet<String>,
+    test_sym: &F,
     target: &str,
     top: usize,
-) -> Result<OrientBrief, OrientError> {
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
     let target_node = match resolve(graph, cfg, target) {
         ResolveOutcome::Error(e) => {
             return Err(OrientError::Resolve {
@@ -960,13 +1032,27 @@ pub fn orient(
     });
     calientes.truncate(top);
 
+    // Un objetivo símbolo (por nombre o `archivo:símbolo`) cuenta referencias
+    // a ESE símbolo; un archivo o módulo sigue contando archivos de afuera.
+    let target_symbols: Option<BTreeSet<String>> = (target_node.kind == "symbol").then(|| {
+        target_node
+            .symbol_ids
+            .as_ref()
+            .map(|ids| ids.iter().cloned().collect())
+            .unwrap_or_else(|| {
+                graph
+                    .symbols
+                    .iter()
+                    .filter(|s| s.name == target_node.name)
+                    .map(|s| s.id.clone())
+                    .collect()
+            })
+    });
     let v = neighbors(graph, &inside, &files, &file_mass);
-    let firm_users = v.firm_incoming.len();
-    let firm_users_production = v
-        .firm_incoming
-        .iter()
-        .filter(|f| !es_archivo_test(cfg, f))
-        .count();
+    let (firm_users, firm_users_production) = match &target_symbols {
+        Some(ids) => firm_users_of_symbols(graph, ids, cfg, test_sym),
+        None => firm_users_of_files(&v, &index, cfg, test_sym),
+    };
 
     Ok(OrientBrief {
         target: target_node.name.clone(),

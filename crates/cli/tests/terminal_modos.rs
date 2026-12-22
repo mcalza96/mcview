@@ -1,8 +1,21 @@
 //! Lo que la terminal promete en cada modo: que no calle lo que calculó, que
 //! mire el repositorio de la configuración y que rechace lo que no lee.
 
+use std::path::Path;
+use std::process::Command;
+
 mod common;
 use common::*;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.email=dev@example.com", "-c", "user.name=dev"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
 
 /// `n` cadenas de cinco funciones que no se llaman entre sí.
 fn cadenas(n: usize) -> String {
@@ -26,4 +39,59 @@ fn islands_dice_donde_cortar() {
     assert!(out.contains("SPLIT along the islands (4)"), "{out}");
     let corte = out.split("Where to cut app/varias.py").nth(1).unwrap_or_else(|| panic!("{out}"));
     assert!(corte.contains("[ 5] c0_0, c0_1, c0_2, c0_3, c0_4"), "{out}");
+}
+
+/// Un repositorio con el proyecto en `sub/`, tres archivos y un commit que
+/// cambia dos de ellos juntos.
+fn repo_con_historia(dir: &Path) {
+    git(dir, &["init", "-q"]);
+    write(dir, ".gitignore", ".mcview/\n");
+    write(dir, "mcview.toml", "root = \"sub\"\nlanguage = \"python\"\n");
+    for m in ["uno", "dos", "tres"] {
+        write(dir, &format!("sub/{m}.py"), &format!("def {m}_a():\n    return 1\n"));
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-qm", m]);
+    }
+    for m in ["uno", "dos"] {
+        write(dir, &format!("sub/{m}.py"), &format!("def {m}_a():\n    return {m}_b()\n\ndef {m}_b():\n    return 1\n"));
+    }
+    git(dir, &["commit", "-qam", "juntos"]);
+}
+
+#[test]
+fn diff_y_views_miran_el_repositorio_de_la_configuracion() {
+    let base = Dir(fixture("repo-config"));
+    let (repo, fuera) = (base.0.join("repo"), base.0.join("fuera"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&fuera).unwrap();
+    repo_con_historia(&repo);
+    let dentro_diff = json(&repo, &["--diff", "HEAD~1"]);
+    assert_eq!(dentro_diff["net_symbols"]["sub"], 2, "{dentro_diff}");
+    let dentro_views = json(&repo, &["--views"]);
+    assert!(dentro_views["nnz"]["evolutiva"].as_u64() > Some(0), "{dentro_views}");
+
+    let cfg = "../repo/mcview.toml";
+    let sin_repo = |args: &[&str]| run(&fuera, &[&["--config", cfg], args].concat());
+    let (code, _, err) = sin_repo(&["--diff", "HEAD~1"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(json(&fuera, &["--config", cfg, "--diff", "HEAD~1"]), dentro_diff);
+    assert_eq!(json(&fuera, &["--config", cfg, "--views"]), dentro_views);
+
+    // Desde otro repositorio tampoco se mira el de quien escribe la orden.
+    git(&fuera, &["init", "-q"]);
+    assert_eq!(json(&fuera, &["--config", cfg, "--diff", "HEAD~1"]), dentro_diff);
+    assert_eq!(json(&fuera, &["--config", cfg, "--views"]), dentro_views);
+}
+
+#[test]
+fn sin_repositorio_se_nombra_el_directorio_de_la_configuracion() {
+    let dir = Dir(fixture("sin-repo"));
+    write(&dir.0, "mcview.toml", "language = \"python\"\n");
+    write(&dir.0, "a.py", "def a():\n    return 1\n");
+    for args in [&["--diff", "HEAD"][..], &["--views"]] {
+        let (code, _, err) = run(&dir.0, args);
+        assert_eq!(code, 1, "{args:?}: {err}");
+        assert!(err.contains("not inside a git repository"), "{args:?}: {err}");
+        assert!(err.contains("sin-repo"), "{args:?}: {err}");
+    }
 }

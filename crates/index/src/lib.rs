@@ -1770,6 +1770,7 @@ mod tests {
         )
         .expect("write toml");
         let mut idx = Index::open(&toml).expect("open");
+        assert_eq!(idx.census().files, 2);
         let punto = idx.orient(".").expect("orient . resuelve la raíz");
         assert_eq!(punto.files.len(), 2, "la raíz cubre ambas carpetas");
         let grupo = punto
@@ -1834,6 +1835,7 @@ mod tests {
         )
         .expect("write b.rs");
         let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
+        assert_eq!(idx.census().files, 2);
         let brief = idx.orient(".").expect("orient .");
         assert!(
             brief.homonyms.iter().all(|g| g.name != "next_is"),

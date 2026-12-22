@@ -59,6 +59,13 @@ pub struct Graph {
     pub strong_edges: BTreeMap<String, Vec<String>>,
     pub weights: Vec<Weight>,
     pub call_order: BTreeMap<String, Vec<(u32, String)>>,
+    /// Mirror of `mcview_graph::Graph::synthetic_call_order` (T-RUST-19DI):
+    /// links the graph adds for liveness (trait→impl dispatch, owner→item,
+    /// impl star, embedded promotion), not calls. Same `(line, target)`
+    /// pairs as their `call_order` entry; caller-counting views drop them.
+    /// Default keeps the oracle goldens and old snapshots readable.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub synthetic_call_order: BTreeMap<String, Vec<(u32, String)>>,
     pub branches: BTreeMap<String, String>,
     pub module_refs: BTreeMap<String, Vec<String>>,
     pub strong_module_refs: BTreeMap<String, Vec<String>>,

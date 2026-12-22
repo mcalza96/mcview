@@ -693,9 +693,29 @@ pub struct PublicFunction {
     pub first: Vec<String>,
 }
 
+/// The line of the real call `src -> dst`, if there is one: a `call_order`
+/// site that is not one of the graph's synthetic links (trait→impl dispatch,
+/// owner→item, …) and that falls inside `src`'s definition. A dispatch edge
+/// carries the impl's line, not a call in the trait method: it is not a
+/// caller (T-RUST-19DI).
+pub fn call_site(graph: &Graph, src: &str, dst: &str) -> Option<u32> {
+    let s = graph.symbol(src)?;
+    let sinteticos = graph.synthetic_call_order.get(src);
+    graph.call_order.get(src)?.iter().find_map(|(l, t)| {
+        if t != dst || *l < s.line || (s.end != 0 && *l > s.end) {
+            return None;
+        }
+        if sinteticos.is_some_and(|ss| ss.iter().any(|(sl, st)| sl == l && st == t)) {
+            return None;
+        }
+        Some(*l)
+    })
+}
+
 /// For every symbol in `files`, the distinct symbols outside `files` that
-/// call it through a firm edge, each as the `file:line` of the call when
-/// known (else the caller's own `loc`), sorted by caller id. Shared by
+/// call it through a firm edge, each as the `file:line` of the real call
+/// (T-RUST-19DI: a synthetic link or a site outside the caller is not a
+/// call, and a caller without a call site does not enter). Shared by
 /// `public_functions` and `--diff`'s `changed_symbols` (T-RUST-19DC).
 pub fn firm_callers_from_outside(
     graph: &Graph,
@@ -713,7 +733,7 @@ pub fn firm_callers_from_outside(
             continue;
         }
         for d in dsts {
-            if inside.contains(d.as_str()) {
+            if inside.contains(d.as_str()) && call_site(graph, src, d).is_some() {
                 callers.entry(d.as_str()).or_default().insert(src.as_str());
             }
         }
@@ -723,15 +743,10 @@ pub fn firm_callers_from_outside(
         .map(|(target, srcs)| {
             let sites = srcs
                 .into_iter()
-                .map(|src| {
-                    let site = graph.call_order.get(src).and_then(|calls| {
-                        calls.iter().find(|(_, t)| t == target).map(|(l, _)| *l)
-                    });
-                    match (graph.symbol(src), site) {
-                        (Some(c), Some(l)) => format!("{}:{l}", c.file),
-                        (Some(c), None) => c.loc(),
-                        (None, _) => src.to_owned(),
-                    }
+                .filter_map(|src| {
+                    let c = graph.symbol(src)?;
+                    let l = call_site(graph, src, target)?;
+                    Some(format!("{}:{l}", c.file))
                 })
                 .collect();
             (target.to_owned(), sites)

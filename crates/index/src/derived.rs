@@ -205,6 +205,11 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             .into_iter()
             .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
             .collect(),
+        synthetic_call_order: g
+            .synthetic_call_order
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
+            .collect(),
         branches: g.branches,
         module_refs: g
             .module_refs

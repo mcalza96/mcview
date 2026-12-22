@@ -259,7 +259,14 @@ pub(crate) fn changed_symbols(
                     graph
                         .strong_edges
                         .iter()
-                        .filter(|(src, dsts)| src.as_str() != id && dsts.iter().any(|d| d == id))
+                        .filter(|(src, dsts)| {
+                            src.as_str() != id
+                                && dsts.iter().any(|d| {
+                                    d == id
+                                        && mcview_views::orient::call_site(&graph, src, d)
+                                            .is_some()
+                                })
+                        })
                         .count()
                 })
                 .unwrap_or(0);

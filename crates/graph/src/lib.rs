@@ -206,6 +206,12 @@ pub struct Graph {
     pub strong_edges: BTreeMap<String, BTreeSet<String>>,
     pub weights: BTreeMap<(String, String), f64>,
     pub call_order: BTreeMap<String, Vec<(i64, String)>>,
+    /// Sitios de enlace que el grafo agrega para la vivacidad y que NO son
+    /// llamadas (despacho trait→impl, dueño→item, estrella del impl,
+    /// promoción de embebidos): el mismo par `(línea, destino)` que su
+    /// entrada de `call_order`. Quien cuenta llamadores los descarta
+    /// (T-RUST-19DI); las demás vistas los siguen leyendo de `call_order`.
+    pub synthetic_call_order: BTreeMap<String, Vec<(i64, String)>>,
     pub branches: BTreeMap<String, String>,
     pub roots: BTreeSet<String>,
     pub product_roots: BTreeSet<String>,
@@ -1441,6 +1447,20 @@ fn es_metodo_trait_externo(name: &str) -> bool {
     METODOS_TRAIT_EXTERNO.binary_search(&name).is_ok()
 }
 
+/// Arista de enlace del grafo (no una llamada): el destino vive mientras el
+/// origen viva. Entra a `edges`/`strong_edges`/`weights`/`call_order` como
+/// siempre y además a `synthetic_call_order`, la marca que usan las vistas
+/// de llamadores para no tomar un enlace por un sitio de llamada
+/// (T-RUST-19DI).
+fn enlazar_sintetica(g: &mut Graph, src: &str, linea: i64, dst: &str) {
+    let (o, d) = (src.to_owned(), dst.to_owned());
+    g.edges.entry(o.clone()).or_default().insert(d.clone());
+    g.strong_edges.entry(o.clone()).or_default().insert(d.clone());
+    *g.weights.entry((o.clone(), d.clone())).or_insert(0.0) += 1.0;
+    g.call_order.entry(o.clone()).or_default().push((linea, d.clone()));
+    g.synthetic_call_order.entry(o).or_default().push((linea, d));
+}
+
 /// Arista tipo → método de `impl <TraitExterno> for T` (T-RUST-18E): el
 /// método vive mientras su tipo viva. Sin campo de contrato que diga de qué
 /// trait es cada método (agregarlo es STOP: lo arbitra el PO), el dueño se
@@ -1470,16 +1490,7 @@ fn enlazar_impl_externa(g: &mut Graph) {
         }
     }
     for (src, linea, dst) in enlaces {
-        g.edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        g.strong_edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
-        g.call_order.entry(src).or_default().push((linea, dst));
+        enlazar_sintetica(g, &src, linea, &dst);
     }
 }
 
@@ -1616,16 +1627,7 @@ fn enlazar_impl_trait_19m(
         }
     }
     for (src, linea, dst) in aristas_trait {
-        g.edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        g.strong_edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
-        g.call_order.entry(src).or_default().push((linea, dst));
+        enlazar_sintetica(g, &src, linea, &dst);
     }
     // T-RUST-19AE (d): destino compartido por bloque `impl Trait for T`.
     // El dueño se calcula por item (el `type` más cercano que lo precede,
@@ -1682,16 +1684,7 @@ fn enlazar_impl_trait_19m(
         }
     }
     for (src, linea, dst) in enlaces_impl {
-        g.edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        g.strong_edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
-        g.call_order.entry(src).or_default().push((linea, dst));
+        enlazar_sintetica(g, &src, linea, &dst);
     }
 }
 
@@ -3844,16 +3837,7 @@ fn enlazar_embebidos_go(g: &mut Graph, go: &mut GoCtx) {
         }
     }
     for (src, linea, dst) in enlaces {
-        g.edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        g.strong_edges
-            .entry(src.clone())
-            .or_default()
-            .insert(dst.clone());
-        *g.weights.entry((src.clone(), dst.clone())).or_insert(0.0) += 1.0;
-        g.call_order.entry(src).or_default().push((linea, dst));
+        enlazar_sintetica(g, &src, linea, &dst);
     }
 }
 

@@ -11,8 +11,8 @@
         },
         "flow": {
           "type": "boolean",
-          "default": true,
-          "description": "Include the route: how you get in, what it crosses, where it reaches. Turn off for a faster census-only brief."
+          "default": false,
+          "description": "Include the route: how you get in, what it crosses, where it reaches. Off by default: turn it on for the route, leave it off for a faster census-only brief."
         },
         "twins": {
           "type": "boolean",

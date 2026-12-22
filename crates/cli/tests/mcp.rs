@@ -343,6 +343,47 @@ fn orient_payload_carries_the_same_firm_users_as_the_cli() {
     );
 }
 
+/// AUD-13: `mcview_orient` es la ficha de `--orient --json`, con los mismos
+/// gemelos y homónimos, y trae `flow` solo cuando se pide.
+#[test]
+fn orient_tool_gives_the_same_brief_as_the_cli() {
+    let dir = fixture("orientparity");
+    let copy = |name: &str| {
+        format!(
+            "def {name}(x):\n    a = compute(x)\n    b = compute(a)\n    if a > b:\n        \
+             return a\n    return a + b\n\ndef compute(x):\n    return x + 1\n"
+        )
+    };
+    fs::write(dir.join("app/a.py"), copy("first")).unwrap();
+    fs::write(dir.join("app/b.py"), copy("second")).unwrap();
+    let mut srv = Server::start(&dir);
+    let mut both = |target: &str, args: serde_json::Value, flags: &[&str]| {
+        let mut p = srv.call(1, "mcview_orient", args);
+        for own in ["_seconds", "caveat", "twins_caveat"] {
+            p.as_object_mut().unwrap().remove(own);
+        }
+        let mut cmd = vec!["--orient", target, "--json"];
+        cmd.extend(flags);
+        let (code, out, _) = run(&dir, &cmd);
+        assert_eq!(code, 0, "{out}");
+        let cli: serde_json::Value = serde_json::from_str(&out).expect("cli json");
+        assert_eq!(p, cli, "{target} {flags:?}");
+        p
+    };
+    for target in ["App", "app/a.py", "first"] {
+        let p = both(target, serde_json::json!({"target": target}), &["--no-twins"]);
+        assert!(p.get("flow").is_none(), "sin pedirlo no hay flow: {p}");
+        both(
+            target,
+            serde_json::json!({"target": target, "twins": true, "flow": true}),
+            &["--flow"],
+        );
+    }
+    let p = both("App", serde_json::json!({"target": "App", "twins": true}), &[]);
+    assert!(!p["duplicates"].as_array().unwrap().is_empty(), "{p}");
+    assert!(!p["public_functions"].as_array().unwrap().is_empty(), "{p}");
+}
+
 #[test]
 fn map_and_status_payloads_on_fixture() {
     let dir = fixture("payloads");

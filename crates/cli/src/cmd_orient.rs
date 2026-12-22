@@ -335,7 +335,7 @@ fn print_flow_rows(
 /// `usan`/`depende`/`target` y, si hay servicios, `services`/
 /// `compartidos`/`files_total` (en ese orden de inserción, como Python).
 /// `crossings` sale: solo existe con `--cross`, fuera de este recorte.
-fn flow_json(
+pub(crate) fn flow_json(
     outcome: &mcview_views::flow::FlowOutcome,
     target: &str,
     usan: &[mcview_views::flow::NeighborModule],

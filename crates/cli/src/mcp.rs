@@ -595,162 +595,50 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     ]))
 }
 
-/// `mcview_views::duplicates::analyze` over the facts' skeletons, reshaped
-/// to what `orient` consumes. Python-file skeletons are empty in the Rust
-/// extract (the delta the CLI already declares), so this yields no twins
-/// there; Rust-language files carry real skeletons.
-fn duplicates_for(server: &mut Project) -> mcview_views::orient::Duplicates {
-    let mut entries: Vec<mcview_views::duplicates::SkeletonEntry> = Vec::new();
-    for (rel, facts) in server.index.facts() {
-        if server.index.config().excluded_from_duplicates(rel) {
-            continue;
-        }
-        for skel in &facts.skeletons {
-            let kind = facts
-                .symbols
-                .iter()
-                .find(|s| s.line == skel.line && s.name == skel.name)
-                .map(|s| s.kind.clone())
-                .unwrap_or_default();
-            let blocks = facts
-                .blocks
-                .iter()
-                .filter(|b| b.name == skel.name)
-                .map(|b| mcview_views::duplicates::SkeletonBlock {
-                    line: b.start,
-                    label: b.label.clone(),
-                    skeleton: b.skeleton.clone(),
-                })
-                .collect();
-            entries.push(mcview_views::duplicates::SkeletonEntry {
-                name: skel.name.clone(),
-                file: rel.clone(),
-                line: skel.line,
-                kind,
-                skeleton: skel.skeleton.clone(),
-                blocks,
-            });
-        }
-    }
-    let report = mcview_views::duplicates::analyze(
-        &entries,
-        server.index.config().jaccard_threshold,
-        true,
-    );
-    mcview_views::orient::Duplicates {
-        type12: report
-            .type12
-            .into_iter()
-            .map(|g| mcview_views::orient::DupType12 {
-                symbols: g
-                    .symbols
-                    .into_iter()
-                    .map(|s| mcview_views::orient::DupSymbol {
-                        name: s.name,
-                        file: s.file,
-                        line: s.line,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        type3: report
-            .type3
-            .into_iter()
-            .map(|p| mcview_views::orient::DupType3 {
-                a: mcview_views::orient::DupSymbol {
-                    name: p.a.name,
-                    file: p.a.file,
-                    line: p.a.line,
-                },
-                b: mcview_views::orient::DupSymbol {
-                    name: p.b.name,
-                    file: p.b.file,
-                    line: p.b.line,
-                },
-                jaccard: p.jaccard,
-            })
-            .collect(),
-    }
-}
-
+/// `mcview_orient`: the brief of `--orient` (`Index::orient_with`), with its
+/// route under `flow` when asked, as `--orient --flow` gives it.
 fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     use mcview_views::orient::OrientError;
     let target = arg_string(args, "target")?;
-    let want_twins = args.get("twins").map(truthy).unwrap_or(false);
-    let dups = if want_twins {
-        Some(duplicates_for(server))
-    } else {
-        None
-    };
-    let (vgraph, rank, pcfg) = server.snapshot();
-    let generated = server.index.generated_files().clone();
-    let test_scope = server.index.test_scope();
-    let brief = mcview_views::orient::orient(
-        &vgraph,
-        &pcfg,
-        &rank,
-        &vgraph.levels,
-        dups.as_ref(),
-        &generated,
-        &|file, line, name| test_scope.is_test(file, line, name),
-        &target,
-        8,
-    );
-    match brief {
+    let want = |k: &str| args.get(k).is_some_and(truthy);
+    let brief = match server.index.orient_with(&target, want("twins")) {
         Err(OrientError::Resolve {
             error,
             modules,
             coincidencias,
-        }) => Err(CallErr::Tool(obj(vec![
-            ("error", Value::String(error)),
-            ("modules", serde_json::json!(modules)),
-            ("coincidencias", serde_json::json!(coincidencias)),
-            ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-        ]))),
-        Err(OrientError::Message { error }) => Ok(obj(vec![
-            ("error", Value::String(error)),
-            ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-        ])),
-        Ok(mut brief) => {
-            // Python's module/path resolution walks `project.by_file` —
-            // every parsed file, including symbol-less ones (app/tool.py);
-            // the views graph only knows files that carry symbols. The
-            // brief's `files` is recomposed from the facts' file set; the
-            // symbol counts inside the brief are unaffected (a symbol-less
-            // file contributes none).
-            if brief.kind == "module" || brief.kind == "path" {
-                let mut files: Vec<String> = server
-                    .index
-                    .facts()
-                    .keys()
-                    .filter(|a| {
-                        if brief.kind == "module" {
-                            pcfg.module_of(a) == brief.target
-                        } else {
-                            *a == &brief.target || a.starts_with(&format!("{}/", brief.target))
-                        }
-                    })
-                    .cloned()
-                    .collect();
-                files.sort();
-                brief.files = files;
-            }
-            let mut v = serde_json::to_value(&brief).unwrap_or(Value::Null);
-            if let Value::Object(m) = &mut v {
-                m.insert(
-                    "caveat".to_owned(),
-                    Value::String(format!("{CAVEAT_MASS} {CAVEAT_COHESION}")),
-                );
-                if want_twins {
-                    m.insert(
-                        "twins_caveat".to_owned(),
-                        Value::String(CAVEAT_TWINS.to_owned()),
-                    );
-                }
-            }
-            Ok(v)
+        }) => {
+            return Err(CallErr::Tool(obj(vec![
+                ("error", Value::String(error)),
+                ("modules", serde_json::json!(modules)),
+                ("coincidencias", serde_json::json!(coincidencias)),
+                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+            ])))
         }
+        Err(OrientError::Message { error }) => {
+            return Ok(obj(vec![
+                ("error", Value::String(error)),
+                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+            ]))
+        }
+        Ok(brief) => brief,
+    };
+    let mut v = serde_json::to_value(&brief).unwrap_or(Value::Null);
+    if want("flow") {
+        let fd = server.index.flow_for(&brief);
+        v["flow"] = crate::cmd_orient::flow_json(
+            &fd.outcome,
+            &brief.target,
+            &fd.usan,
+            &fd.depende,
+            fd.services.as_ref(),
+            None,
+        );
     }
+    v["caveat"] = Value::String(format!("{CAVEAT_MASS} {CAVEAT_COHESION}"));
+    if want("twins") {
+        v["twins_caveat"] = Value::String(CAVEAT_TWINS.to_owned());
+    }
+    Ok(v)
 }
 
 /// T-RUST-17A: `mcview_duplicates` — TODOS los duplicados del proyecto

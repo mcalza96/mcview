@@ -55,13 +55,30 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         return;
     }
     for c in &r.by_shape {
-        println!(
-            "  ⚠ {}: {} shape (jaccard {}) to {}",
-            c.name,
-            c.kind,
-            py_float(c.jaccard),
-            c.already_in
-        );
+        // T-RUST-19DH: say which signal found it. `shape` keeps the
+        // original line verbatim; `calls`/`both` name the second one.
+        match c.signal.as_str() {
+            "calls" => println!(
+                "  ⚠ {}: shares calls/fields with {} (overlap {})",
+                c.name,
+                c.already_in,
+                py_float(c.overlap)
+            ),
+            "both" => println!(
+                "  ⚠ {}: {} shape (jaccard {}) and shares calls/fields with {}",
+                c.name,
+                c.kind,
+                py_float(c.jaccard),
+                c.already_in
+            ),
+            _ => println!(
+                "  ⚠ {}: {} shape (jaccard {}) to {}",
+                c.name,
+                c.kind,
+                py_float(c.jaccard),
+                c.already_in
+            ),
+        }
     }
     for c in &r.by_name {
         println!(

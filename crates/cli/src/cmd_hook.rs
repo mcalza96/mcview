@@ -218,9 +218,9 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             // Read before the reset below: after a compaction the files are
             // named back, then forgotten so their next edit orients them again.
             let reminder = if source == "compact" {
-                compact_reminder(&shown_names(&root, &state.recent(RECENT_MAX)))
+                shown_names(&root, &state.recent(RECENT_MAX))
             } else {
-                None
+                Vec::new()
             };
             if matches!(source, "compact" | "clear") {
                 state.reset();
@@ -232,7 +232,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
                 refresh_in_background(ix);
             }
             let text = if let Some(ix) = &index {
-                let mut g = with_reminder(&session_guide(), reminder);
+                let mut g = with_reminder(&session_guide(), &reminder);
                 if ix.borrowed {
                     g.push_str(BORROWED_NOTE);
                 }
@@ -414,30 +414,41 @@ fn compact_reminder(files: &[String]) -> Option<String> {
 }
 
 /// `guide` plus the reminder line, cut so the whole text stays within
-/// [`CAP`]. The cut drops from the front, not the end: the last name is the
-/// file the session saw most recently, and after a compaction that is the
-/// one it must see again.
-fn with_reminder(guide: &str, reminder: Option<String>) -> String {
-    let Some(line) = reminder else {
+/// [`CAP`]. When not every name fits, the line keeps its head, marks that the
+/// oldest are missing and names the newest files whole: after a compaction
+/// those are the ones the session must see again. If not even the newest name
+/// fits next to the head, the guide goes alone.
+fn with_reminder(guide: &str, files: &[String]) -> String {
+    let Some(line) = compact_reminder(files) else {
         return guide.to_owned();
     };
     let room = CAP.saturating_sub(guide.chars().count() + 1);
     if line.chars().count() <= room {
         return format!("{guide}\n{line}");
     }
-    if room < 2 {
+    let sep = ", ";
+    // The head, the marker for the missing oldest ones and the final dot.
+    let fixed = REMINDER_HEAD.chars().count() + "…".chars().count() + 1;
+    let mut kept: Vec<&str> = Vec::new();
+    let mut used = 0;
+    for name in files.iter().rev() {
+        let add = name.chars().count()
+            + if kept.is_empty() {
+                0
+            } else {
+                sep.chars().count()
+            };
+        if fixed + used + add > room {
+            break;
+        }
+        kept.push(name);
+        used += add;
+    }
+    if kept.is_empty() {
         return guide.to_owned();
     }
-    let skip = line.chars().count() - (room - 1);
-    let mut cut: String = line.chars().skip(skip).collect();
-    // The cut may land inside a name: drop the fragment up to the next
-    // separator so every name kept is whole.
-    if line.chars().nth(skip - 1) != Some(' ') {
-        if let Some(i) = cut.find(", ") {
-            cut = cut[i + 2..].to_owned();
-        }
-    }
-    format!("{guide}\n…{cut}")
+    kept.reverse();
+    format!("{guide}\n{REMINDER_HEAD}…{}.", kept.join(sep))
 }
 
 /// Orientation for the file an edit tool is about to write.
@@ -2035,27 +2046,52 @@ mod tests {
 
     #[test]
     fn compact_reminder_keeps_the_newest_file_when_the_guide_grows() {
-        let files: Vec<String> = (0..50)
-            .map(|i| {
-                format!("crates/very/deep/module/number-{i:02}/file-with-a-long-name-{i:02}.rs")
-            })
-            .collect();
-        let line = compact_reminder(&files);
         // The guide is longer than the real one, by a different amount each
         // time: the newest name survives because the cut is structural
         // (it drops the oldest names), not because the length fits exactly.
-        for extra in [0, 100, 200, 300, 400] {
-            let guide = format!("{}\n{}", session_guide(), "x".repeat(extra));
-            let text = with_reminder(&guide, line.clone());
-            assert!(
-                text.chars().count() <= CAP,
-                "extra {extra}: {}",
-                text.chars().count()
-            );
-            assert!(
-                text.contains("file-with-a-long-name-49.rs"),
-                "extra {extra}: {text}"
-            );
+        for count in [12usize, 50] {
+            let files: Vec<String> = (0..count)
+                .map(|i| {
+                    format!(
+                        "crates/very/deep/module/number-{i:02}/file-with-a-long-name-{i:02}.rs"
+                    )
+                })
+                .collect();
+            for extra in [0, 100, 200, 300, 400] {
+                let guide = format!("{}\n{}", session_guide(), "x".repeat(extra));
+                let text = with_reminder(&guide, &files);
+                assert!(
+                    text.chars().count() <= CAP,
+                    "{count}/{extra}: {}",
+                    text.chars().count()
+                );
+                assert!(text.contains(REMINDER_HEAD), "{count}/{extra}: {text}");
+                let newest = files.last().unwrap();
+                assert!(text.contains(newest.as_str()), "{count}/{extra}: {text}");
+                if count == 50 {
+                    assert!(
+                        text.contains("file-with-a-long-name-49.rs"),
+                        "{count}/{extra}: {text}"
+                    );
+                }
+                // Every name shown is one of the original list, whole.
+                let body = text
+                    .split_once(REMINDER_HEAD)
+                    .unwrap_or_else(|| panic!("{count}/{extra}: {text}"))
+                    .1
+                    .trim_start_matches('…')
+                    .trim_end_matches('.');
+                for name in body.split(", ") {
+                    assert!(
+                        files.iter().any(|f| f == name),
+                        "{count}/{extra}: {name}"
+                    );
+                }
+            }
+            // With the guide at its largest no name fits next to the head:
+            // the guide goes alone.
+            let llena = format!("{}\n{}", session_guide(), "x".repeat(1400));
+            assert_eq!(with_reminder(&llena, &files), llena);
         }
     }
 }

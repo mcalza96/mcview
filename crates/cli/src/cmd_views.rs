@@ -63,8 +63,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
         }
         mcview_views::blake2b_hex(material.as_bytes(), 32)
     };
+    // `v2`: un memo guardado cuando la vista evolutiva solo contaba `.py` no
+    // responde por esta.
     let params = format!(
-        "{}|{}|{}|{}",
+        "v2|{}|{}|{}|{}",
         args.weights,
         root_rel,
         mcview_views::blake2b_hex(log_text.as_bytes(), 32),

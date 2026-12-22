@@ -162,3 +162,19 @@ fn check_dead_git_fecha_cada_simbolo_en_el_texto() {
     assert!(fechas[1].starts_with("born 2020-02-03 in "), "{out}");
     assert!(fechas[1].ends_with(" nace"), "{out}");
 }
+
+#[test]
+fn la_vista_evolutiva_cuenta_los_archivos_de_cualquier_lenguaje() {
+    let dir = Dir(fixture("evolutiva"));
+    git(&dir.0, &["init", "-q"]);
+    write(&dir.0, "mcview.toml", "language = \"rust\"\n");
+    // Juntos en un commit que además toca un archivo fuera del índice.
+    write(&dir.0, "leeme.md", "hola\n");
+    write(&dir.0, "src/uno.rs", "pub fn uno() -> i32 {\n    1\n}\n");
+    write(&dir.0, "src/dos.rs", "pub fn dos() -> i32 {\n    2\n}\n");
+    git(&dir.0, &["add", "."]);
+    git(&dir.0, &["commit", "-qm", "juntos"]);
+    let v = json(&dir.0, &["--views"]);
+    assert_eq!(v["symbols"], 2, "{v}");
+    assert_eq!(v["nnz"]["evolutiva"], 2, "{v}");
+}

@@ -6,8 +6,9 @@ here exists; if you need one that is not here, do not invent it: run
 
 A modifier the chosen command does not read is a usage error (exit 2) that
 says where it is read. A target that does not resolve also exits 2, with the
-message on stderr; with `--json` the error object goes to stdout. The one
-exception is `--sequence 'project▸target' --json`, which exits 0: read `error`.
+message on stderr; with `--json` the error object goes to stdout. Two commands
+exit 0 there, so read `error`: `--duplicates TARGET --json` and
+`--sequence 'project▸target' --json`.
 
 ## Output and project selection
 

@@ -135,6 +135,8 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
                             "coincidencias": e.coincidencias,
                         });
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                        // `duplicates_mode_lists_all_groups_and_pairs` lo fija en 0.
+                        return 0;
                     } else {
                         print_orient_error(
                             &mut std::io::stderr(),

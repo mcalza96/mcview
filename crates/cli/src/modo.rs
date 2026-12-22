@@ -80,11 +80,11 @@ pub(crate) fn modo(a: &Args) -> Modo {
     .unwrap_or(Resumen)
 }
 
-/// Con `--orient --flow`, la página gana sobre el diagrama y ambos sobre el
-/// JSON; con `--sequence` y `--route` gana el JSON.
 type Lee = fn(&Args, Modo) -> bool;
 
 /// Cada modificador, dónde se lee y si la orden dada lo lee.
+/// Con `--orient --flow`, la página gana sobre el diagrama y ambos sobre el
+/// JSON; con `--sequence` y `--route` gana el JSON.
 #[rustfmt::skip]
 const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--config", "every mode that reads a project; with --mcp each call picks its own with projectPath", lee_config),

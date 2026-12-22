@@ -216,8 +216,7 @@ fn con_json_un_objetivo_que_no_resuelve_conserva_la_forma_y_sale_2() {
     let dir = Dir(fixture("no-resuelve-json"));
     proyecto_sin_camino(&dir.0);
     for (args, claves) in [
-        (&["--duplicates", "nada", "--json"][..], &["coincidencias", "error", "modules"][..]),
-        (&["--propose", "nada", "entrada", "--json"], &["error"]),
+        (&["--propose", "nada", "entrada", "--json"][..], &["error"][..]),
         (&["--sequence", "nada", "--json"], &["error"]),
         (&["--sequence", "nada", "--all", "--json"], &["error"]),
         (

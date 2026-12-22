@@ -25,7 +25,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             file, f.symbols, f.cohesion, f.mayor_pct * 100.0, f.islands, f.verdict
         );
     }
-    let a_div = r.iter().find(|f| f.verdict.starts_with("DIVIDIR"));
+    let a_div = r.iter().find(|f| f.verdict.starts_with("SPLIT"));
     if let Some(f) = a_div {
         println!("\n  Where to cut {} — each island is a file:", f.file);
         for c in f.cortes.iter().take(6) {

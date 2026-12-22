@@ -49,12 +49,12 @@
 //! statement shapes with names and literals erased, `None` without a
 //! body), the same transport the TypeScript and Rust rows share
 //! (T-RUST-04S); the consumer applies its own minimum-statements rule.
-//! Branches mark `if`/`for` constructs `cond#i` in walk order, the Rust
+//! Branches mark the arms of every `if` with `<if line>#si|no`, the Rust
 //! row's shape.
 
 use crate::children_of;
 use mcview_facts::{
-    BranchMark, CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
+    CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
     SkeletonEntry, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,18 +113,8 @@ fn receiver_owner(recv: Node, src: &str) -> String {
     t.rsplit('.').next().unwrap_or("").trim().to_owned()
 }
 
-/// Declared names of one `parameter_declaration` (possibly several:
-/// `a, b int`): the named `identifier` children.
-fn param_names(decl: Node, src: &str) -> Vec<(u32, String)> {
-    (0..decl.child_count())
-        .filter_map(|i| decl.child(i))
-        .filter(|c| c.kind() == "identifier")
-        .map(|c| (line_of(c), text(c, src).to_owned()))
-        .collect()
-}
-
 /// Direct `identifier` children of a node (one `var a, b int`, one
-/// `x, y := …` left-hand side).
+/// `a, b int` parameter, one `x, y := …` left-hand side).
 fn direct_idents(node: Node, src: &str) -> Vec<(u32, String)> {
     (0..node.child_count())
         .filter_map(|i| node.child(i))
@@ -151,7 +141,7 @@ fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
             "parameter_list" => {
                 for c in children_of(n) {
                     if c.kind() == "parameter_declaration" {
-                        out.extend(param_names(c, src));
+                        out.extend(direct_idents(c, src));
                     }
                 }
             }
@@ -455,44 +445,15 @@ fn go_build_expr(src: &str) -> Option<String> {
     Some(out)
 }
 
-/// Una línea `// +build` como predicado `cfg`: espacios en AND,
-/// comas en OR. Un término desconocido en un grupo OR anula la
-/// línea entera (el grupo podría cubrirlo todo); una línea vacía
-/// tampoco demuestra nada.
+/// Una línea `// +build` como predicado `cfg`: el espacio es OR y la
+/// coma es AND, así que se lee como su `//go:build` equivalente. Un
+/// término vacío (`linux,`) está mal escrito y no demuestra nada.
 fn go_plus_line(line: &str) -> Option<String> {
-    let mut groups: Vec<String> = Vec::new();
-    for g in line.split_whitespace() {
-        let mut opts: Vec<String> = Vec::new();
-        for t in g.split(',') {
-            let t = t.trim();
-            if t.is_empty() {
-                return None;
-            }
-            let (neg, base) = match t.strip_prefix('!') {
-                Some(b) => (true, b),
-                None => (false, t),
-            };
-            let Some(p) = go_build_term(base) else {
-                return None;
-            };
-            opts.push(if neg { format!("not({p})") } else { p });
-        }
-        if opts.is_empty() {
-            return None;
-        }
-        groups.push(if opts.len() == 1 {
-            opts.into_iter().next().expect("uno")
-        } else {
-            format!("any({})", opts.join(", "))
-        });
-    }
-    if groups.is_empty() {
+    let groups: Vec<&str> = line.split_whitespace().collect();
+    if groups.iter().any(|g| g.split(',').any(str::is_empty)) {
         return None;
     }
-    if groups.len() == 1 {
-        return Some(groups.into_iter().next().expect("uno"));
-    }
-    Some(format!("all({})", groups.join(", ")))
+    go_build_expr(&groups.join(" || ").replace(',', " && "))
 }
 
 /// Las condiciones de plataforma del encabezado del archivo
@@ -823,19 +784,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         }
     }
 
-    // Branches: one `cond#i` per `if`/`for` in walk order, by line.
-    let mut cond = 0usize;
-    let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
-    for &n in &nodes {
-        if matches!(n.kind(), "if_statement" | "for_statement") {
-            branches_map.insert(line_of(n), format!("cond#{cond}"));
-            cond += 1;
-        }
-    }
-    let branches: Vec<BranchMark> = branches_map
-        .into_iter()
-        .map(|(line, mark)| BranchMark { line, mark })
-        .collect();
+    let branches = crate::if_branches(&nodes, "if_statement");
 
     // Skeletons, one per function symbol in walk order.
     let skeletons: Vec<SkeletonEntry> = symbols

@@ -197,7 +197,11 @@ pub(crate) fn run(ctx: &mut Ctx) {
     // su CPU aparte del resto de `--status` con `MCVIEW_TIMINGS=1`.
     let aviso = {
         let t = mcview_index::timings::Stage::new("aviso_desfasada");
-        let aviso = super::init::aviso_desfasada(&ctx.facts_cfg, Some(&ctx.generated));
+        let aviso = super::init::aviso_desfasada(
+            &ctx.facts_cfg,
+            std::path::Path::new(&ctx.cfg_path),
+            Some(&ctx.generated),
+        );
         t.end();
         aviso
     };

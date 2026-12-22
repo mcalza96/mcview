@@ -1,13 +1,12 @@
 //! Resolución cross-file y grafo — espejo Rust de `Project` en
 //! `extraction/core.py` (pasos 1-2 de `_build`, `_resolve`, `_refer`,
-//! `_seed_from_surfaces`, `levels`) y del PageRank de `views/heatmap.py`.
+//! `_seed_from_surfaces`, `levels`).
 //!
 //! Opera solo sobre el contrato de hechos por archivo (`FileFacts`, espejo
 //! serializable del de Python: sin `src` ni árbol) más la config. Sin
 //! `HashMap` en ningún camino que afecte salidas: todo `BTreeMap`/`BTreeSet`
 //! o vectores en el orden de los hechos.
 
-pub mod astx;
 pub mod blocks;
 pub mod contracts;
 pub mod markov;
@@ -62,44 +61,21 @@ struct Facts {
     /// `(name, kind, line, end, module)` en orden de walk (`module`: la ruta
     /// calificada del módulo definidor, T-RUST-04Q; `""` si no se conoce).
     symbols: Vec<(String, String, i64, i64, String)>,
-    /// `((line, name), bound)` — nombres ligados en ese scope (propios + heredados).
-    locales: Vec<((i64, String), Vec<String>)>,
-    /// alias → nombre real.
-    alias: BTreeMap<String, String>,
-    /// `(line, mark)` con mark `"cond#branch"` etc.
-    branches: Vec<(i64, String)>,
     /// `(line, name, fuerza, lexico, path)` en orden de walk.
     ref_sites: Vec<(i64, String, f64, bool, String)>,
     /// `((line, name), [decorator names])` para cada def/class.
     decorators: Vec<((i64, String), Vec<String>)>,
-    /// Nombres que el archivo default-exporta (fila TypeScript, T-RUST-18M):
-    /// el destino de la arista de `import()` dinámico.
-    default_exports: Vec<String>,
     /// Si el archivo es un módulo ES (fila TypeScript, T-RUST-19C).
     is_module: bool,
     /// Enlaces de valor importados por nombre local (fila TypeScript,
     /// T-RUST-19C): `local` → (`importado`, `especificador`).
     imports: BTreeMap<String, (String, String)>,
-    /// Nombres declarados en bloques ambientales (fila TypeScript,
-    /// T-RUST-19C): `declare global` / `declare module`.
-    ambient: Vec<String>,
-    /// Nombres que el archivo exporta por nombre (fila TypeScript,
-    /// T-RUST-18T): el filtro de locales de la regla 2 los consulta.
-    named_exports: Vec<String>,
     /// Re-exports a otro archivo (fila TypeScript, T-RUST-19C retorno 1):
     /// (`exportado`, `importado`, `spec`).
     reexports: Vec<(String, String, String)>,
-    /// Métodos dentro de `impl Trait for Tipo` (T-RUST-19M):
-    /// (`line`, `name`, `trait_name`, `trait_path`).
-    impl_methods: Vec<(i64, String, String, String)>,
     /// Invocaciones `nombre!` de macros que define otro archivo
     /// (T-RUST-19AE retorno M-722): (`line`, `name`) en orden de walk.
     macro_uses: Vec<(i64, String)>,
-    /// Dueños de métodos Go (`MethodOwner` de T-RUST-19AL): (`line`,
-    /// `name`, `owner` con `*` y calificación ya recortados). Solo las
-    /// filas con dueño viajan; la resolución Go (T-RUST-19AM) los usa
-    /// para interfaces implícitas y embedding.
-    method_owners: Vec<(i64, String, String)>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -117,22 +93,6 @@ impl From<&mcview_facts::FileFacts> for Facts {
                         s.module.clone(),
                     )
                 })
-                .collect(),
-            locales: f
-                .locales
-                .iter()
-                .map(|scope| {
-                    (
-                        (scope.line as i64, scope.name.clone()),
-                        scope.names.clone(),
-                    )
-                })
-                .collect(),
-            alias: f.alias.clone(),
-            branches: f
-                .branches
-                .iter()
-                .map(|b| (b.line as i64, b.mark.clone()))
                 .collect(),
             ref_sites: f
                 .ref_sites
@@ -157,41 +117,21 @@ impl From<&mcview_facts::FileFacts> for Facts {
                     )
                 })
                 .collect(),
-            default_exports: f.default_exports.clone(),
             is_module: f.is_module,
             imports: f
                 .imports
                 .iter()
                 .map(|(k, b)| (k.clone(), (b.imported.clone(), b.spec.clone())))
                 .collect(),
-            ambient: f.ambient.clone(),
-            named_exports: f.named_exports.clone(),
             reexports: f
                 .reexports
                 .iter()
                 .map(|r| (r.exported.clone(), r.imported.clone(), r.spec.clone()))
                 .collect(),
-            impl_methods: f
-                .impl_methods
-                .iter()
-                .map(|m| {
-                    (
-                        m.line as i64,
-                        m.name.clone(),
-                        m.trait_name.clone(),
-                        m.trait_path.clone(),
-                    )
-                })
-                .collect(),
             macro_uses: f
                 .macro_uses
                 .iter()
                 .map(|u| (u.line as i64, u.name.clone()))
-                .collect(),
-            method_owners: f
-                .method_owners
-                .iter()
-                .map(|m| (m.line as i64, m.name.clone(), m.owner.clone()))
                 .collect(),
         }
     }
@@ -588,8 +528,6 @@ fn cargo_section_value(txt: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
-/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
 fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -656,8 +594,6 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
     (names, glob)
 }
 
-/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
-/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
 /// T-RUST-19CF: whether a glob `use` can bring project names into the
 /// file's scope. `use super::*;` is the test-module idiom: it re-imports
 /// the names of the file that holds the module, which are in scope there
@@ -677,6 +613,8 @@ fn glob_trae_del_proyecto(stmt: &str) -> bool {
     !matches!(root, "super" | "std" | "core" | "alloc")
 }
 
+/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
+/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
 fn use_statements(src: &str) -> Vec<String> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -748,6 +686,8 @@ fn use_statements(src: &str) -> Vec<String> {
     out
 }
 
+/// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
+/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
 fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut in_dep = false;
@@ -1147,7 +1087,7 @@ fn resolve(
                 cfg.language == "rust" && decs.iter().any(|d| d == "test");
             let productize = (reason != "root_module" && reason != "test")
                 || (cfg.is_product_dir(rel) && !es_test);
-            out.decorator_root(reason, sid, productize);
+            out.add_root(reason, sid, productize);
         }
     }
 
@@ -1175,7 +1115,7 @@ fn resolve(
             }
         }
         for sid in cargas {
-            out.decorator_root("plugin_entrypoint".to_owned(), sid, true);
+            out.add_root("plugin_entrypoint".to_owned(), sid, true);
         }
     }
 
@@ -1352,7 +1292,7 @@ fn resolve(
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
-            refer_go(g, idx, out, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
+            refer_go(g, idx, out, rel, facts, go, *line, name, *fuerza, *lexico, path);
         } else {
             refer(
                 g,
@@ -1399,7 +1339,7 @@ fn resolve(
                 continue;
             }
             for &d in &destinos {
-                out.decorator_root("convention".to_owned(), d, true);
+                out.add_root("convention".to_owned(), d, true);
             }
             emitir_ts_resuelto(out, rel, 0, 1.0, &destinos);
         }
@@ -1495,29 +1435,9 @@ fn enlazar_impl_externa(g: &mut Graph) {
     }
 }
 
-/// Regla T-RUST-19M (superset de 18E): todo método de un `impl Trait for T`
-/// cuyo trait NO se define en el workspace es raíz implícita (lo invoca la
-/// crate dueña del trait: `Visit`/`VisitMut`/`Fold` de syn, serde, clap…),
-/// igual que `Drop`/`Display`. Sus callees dejan de morir en cascada por el
-/// fixpoint normal.
-///
-/// Para traits del propio workspace el método vive solo si el trait tiene
-/// algún uso vivo: arista trait → método (el trait se vuelve vivo por sus
-/// usos `dyn`/`impl Trait`/cotas, T-RUST-18F (b), y arrastra a sus impls).
-/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2 del
-/// 19M: ahí no hay tipo vivo que los salve).
-/// T-RUST-19AE (d): todo item asociado del `impl` (fns y tipos: `next`,
-/// `type Item`) vive si el impl lo está —arista del tipo implementado a
-/// cada item más destino compartido entre los items del mismo bloque—,
-/// valga para trait propio o externo.
-///
-/// El trait se considera propio cuando su último segmento coincide con un
-/// símbolo `type` del workspace (los `trait_item` se extraen como `type`);
-/// si no, es externo. La decisión es por nombre, documentada como
-/// aproximación: un homónimo tipo/trait externo colisiona a favor de
-/// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
-/// El tipo dueño también es aproximación por posición (T-RUST-18E): el
-/// `type` más cercano que precede a cada item en el mismo archivo.
+/// Traits del workspace a los que se enlaza un `impl trait_path for T` del
+/// archivo `rel`: con un solo `type` de ese nombre, ese; entre homónimos, los
+/// que calzan con la ruta escrita y, si no, los del mismo archivo.
 fn trait_defs_vinculados(
     g: &Graph,
     rel: &str,
@@ -1567,6 +1487,29 @@ fn trait_defs_vinculados(
         .collect()
 }
 
+/// Regla T-RUST-19M (superset de 18E): todo método de un `impl Trait for T`
+/// cuyo trait NO se define en el workspace es raíz implícita (lo invoca la
+/// crate dueña del trait: `Visit`/`VisitMut`/`Fold` de syn, serde, clap…),
+/// igual que `Drop`/`Display`. Sus callees dejan de morir en cascada por el
+/// fixpoint normal.
+///
+/// Para traits del propio workspace el método vive solo si el trait tiene
+/// algún uso vivo: arista trait → método (el trait se vuelve vivo por sus
+/// usos `dyn`/`impl Trait`/cotas, T-RUST-18F (b), y arrastra a sus impls).
+/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2 del
+/// 19M: ahí no hay tipo vivo que los salve).
+/// T-RUST-19AE (d): todo item asociado del `impl` (fns y tipos: `next`,
+/// `type Item`) vive si el impl lo está —arista del tipo implementado a
+/// cada item más destino compartido entre los items del mismo bloque—,
+/// valga para trait propio o externo.
+///
+/// El trait se considera propio cuando su último segmento coincide con un
+/// símbolo `type` del workspace (los `trait_item` se extraen como `type`);
+/// si no, es externo. La decisión es por nombre, documentada como
+/// aproximación: un homónimo tipo/trait externo colisiona a favor de
+/// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
+/// El tipo dueño también es aproximación por posición (T-RUST-18E): el
+/// `type` más cercano que precede a cada item en el mismo archivo.
 fn enlazar_impl_trait_19m(
     g: &mut Graph,
     impl_por_archivo: &BTreeMap<String, Vec<(i64, String, String, String)>>,
@@ -1767,6 +1710,12 @@ fn mismo_modulo(idx: &ResolveIndex, a: SymId, b: SymId) -> bool {
     }
 }
 
+fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
+    ids.into_iter()
+        .map(|s| idx.intern.get(&s))
+        .collect()
+}
+
 /// T-RUST-19BF: angosta los homónimos de `m` cuando la ruta calificada
 /// `X::m` nombra un tipo o un trait escrito. Devuelve `(candidatos, débil)`,
 /// o `None` si `X` no se puede leer (sin penúltimo segmento, o `Self` sin
@@ -1781,12 +1730,6 @@ fn mismo_modulo(idx: &ResolveIndex, a: SymId, b: SymId) -> bool {
 /// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
 /// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
 ///   repo; en otro caso, débil.
-fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
-    ids.into_iter()
-        .map(|s| idx.intern.get(&s))
-        .collect()
-}
-
 fn angostar_despacho_calificado(
     g: &Graph,
     idx: &ResolveIndex,
@@ -2062,73 +2005,9 @@ fn refer_rust(
                 None => (targets.to_vec(), targets.len() > 1, Vec::new()),
             }
         } else {
-            let pool: &[SymId] = if qhits.is_empty() {
-                targets
-            } else {
-                &qhits
-            };
-            let allowed: Vec<SymId> = pool
-                .iter()
-                .copied()
-                .filter(|&t| ctx.crate_ok(rel, idx.file(t)))
-                .collect();
-            if allowed.is_empty() {
-                return; // un crate que el llamante nunca declaró
-            }
-            let same: Vec<SymId> = allowed
-                .iter()
-                .copied()
-                .filter(|&t| idx.file(t) == rel)
-                .collect();
-            // T-RUST-19AV: una llamada por receptor a un método nativo
-            // (`v.push(..)`, `p.is_dir()`) sin tipo conocido no prueba que
-            // los homónimos del repo sean ese método. Sin ruta calificada
-            // con acierto, sin `use` del nombre, sin glob y sin homónimo en
-            // el mismo archivo no se reparte ni una arista: antes se creaba
-            // la débil y cualquier `Vec::push` mantenía vivo a un `fn push`
-            // que nadie llama. `is_builtin_method` cubre la fila Python y
-            // `es_metodo_std_rust` los métodos de std/core/alloc de Rust.
-            // A project glob (`use crate::m::*`, `use super::*`) keeps
-            // the call, as WEAK evidence only (the branch below): `x.m()`
-            // goes by the receiver's type, so the glob never makes it
-            // firm (T-RUST-19CF), but dropping it left a project type's
-            // own `insert`/`keys`/`pop` with no edge at all, read as dead.
-            let nativo_sin_evidencia = !lexico
-                && (is_builtin_method(name) || es_metodo_std_rust(name))
-                && qhits.is_empty()
-                && same.is_empty()
-                && !uses.contains(key)
-                && !has_glob;
-            if nativo_sin_evidencia {
-                return;
-            }
-            if !same.is_empty() {
-                // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
-                // única que llega con `lexico=false`) nunca invoca a una
-                // función libre: el homónimo del mismo archivo no puede
-                // quedarse con el sitio. Mantiene su arista firme (lo que
-                // ya estaba vivo no se mueve) y suma el resto permitido
-                // como evidencia débil, igual que el caso ambiguo de abajo.
-                let extra = if !lexico {
-                    allowed
-                        .iter()
-                        .copied()
-                        .filter(|t| !same.contains(t))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                (same, false, extra)
-            } else if qhits.len() == 1 {
-                (qhits.clone(), false, Vec::new())
-            } else if uses.contains(key) || has_glob {
-                // T-RUST-19CF: a `use` or glob proves a name is in scope,
-                // which settles a plain call `f()`; a receiver call
-                // (`x.f()`, `lexico=false`) goes by the receiver's type,
-                // so the name in scope is weak evidence there.
-                (allowed, !lexico, Vec::new())
-            } else {
-                (allowed, true, Vec::new())
+            match base {
+                Some(reparto) => reparto,
+                None => return,
             }
         };
     let unambiguous = chosen.len() == 1 && !weak_only;
@@ -2265,26 +2144,7 @@ fn resolver_ts_relativo(
     literal: &str,
     archivos: &BTreeMap<String, Vec<String>>,
 ) -> Option<String> {
-    let base = llamante.rfind('/').map(|i| &llamante[..i]).unwrap_or("");
-    let crudo = format!("{base}/{literal}");
-    let mut partes: Vec<&str> = Vec::new();
-    for seg in crudo.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                partes.pop();
-            }
-            otro => partes.push(otro),
-        }
-    }
-    let unido = partes.join("/");
-    let mut candidatos = vec![unido.clone()];
-    for ext in TS_SONDEO_EXTS {
-        candidatos.push(format!("{unido}{ext}"));
-        candidatos.push(format!("{unido}/index{ext}"));
-    }
-    candidatos.extend(candidatos_compilados(&unido));
-    candidatos.into_iter().find(|c| archivos.contains_key(c))
+    sondear_ts(&unir_rel(dir_de(llamante), literal), archivos)
 }
 
 /// Un `tsconfig.json`/`jsconfig.json` ya parseado (T-RUST-19B): solo lo que
@@ -2380,7 +2240,7 @@ fn aplanar_destino(v: &serde_json::Value, out: &mut Vec<String>) {
 }
 
 /// Une `base` (dir relativo a root) con `rel` y normaliza `.`/`..`
-/// léxicamente, como `resolver_ts_relativo`.
+/// léxicamente.
 fn unir_rel(base: &str, rel: &str) -> String {
     let crudo = if base.is_empty() {
         rel.to_owned()
@@ -2823,7 +2683,7 @@ impl TsCtx {
 }
 
 /// Sondea un candidato contra los archivos conocidos: exacto, con cada
-/// extensión TS o como `index` de directorio — igual que `resolver_ts_relativo`.
+/// extensión TS o como `index` de directorio.
 fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<String> {
     let mut cands = vec![cand.to_owned()];
     for ext in TS_SONDEO_EXTS {
@@ -3107,12 +2967,8 @@ fn emitir_ts_resuelto(
 /// que acota el ruido.
 /// T-RUST-19C retorno 1: el nombre (o el default con `name` vacío) se
 /// busca por la cadena de reexports del módulo.
-/// T-RUST-19J retorno 3, punto D: el `spec` no relativo (`@/…`, pelado)
-/// resuelve por tsconfig, como el estático no relativo de 19B; sin
-/// tsconfig aplicable o sin calce no hay arista (fail-closed). Así
-/// `const { f } = await import("spec")` es arista a `f` del módulo
-/// resuelto, y lo que `f` alcanza (sus costuras) entra a la cadena que
-/// lo nombra.
+/// Solo recibe `literal` relativo: `resolve` manda los no relativos (`@/…`,
+/// pelado) a `refer_ts_estatico`.
 fn refer_ts_dinamico(
     g: &Graph,
     idx: &ResolveIndex,
@@ -3360,19 +3216,6 @@ fn es_raiz_test_go(nombre: &str) -> bool {
         .any(|p| nombre.len() > p.len() && nombre.starts_with(p))
 }
 
-fn es_ident_go(s: &str) -> bool {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn es_borde(b: u8) -> bool {
-    !(b.is_ascii_alphanumeric() || b == b'_')
-}
-
 /// Cuerpos `{ … }` tras una palabra clave (`struct`, `interface`) con
 /// su previo de línea: `(previo, cuerpo)`. La llave abre en la misma
 /// línea; el cierre se aparea por profundidad. Aproximación léxica sin
@@ -3386,8 +3229,8 @@ fn cuerpos_tras(src: &str, palabra: &str) -> Vec<(String, String)> {
         // puede caer dentro de un carácter aunque `i` sea límite y no
         // debe paniquear (T-RUST-19DU).
         if src[i..].starts_with(palabra)
-            && (i == 0 || es_borde(bytes[i - 1]))
-            && (i + palabra.len() == bytes.len() || es_borde(bytes[i + palabra.len()]))
+            && (i == 0 || !is_word_byte(bytes[i - 1]))
+            && (i + palabra.len() == bytes.len() || !is_word_byte(bytes[i + palabra.len()]))
         {
             let mut j = i + palabra.len();
             while j < bytes.len() && bytes[j] != b'{' {
@@ -3453,7 +3296,7 @@ fn metodos_de_interfaces(src: &str) -> BTreeSet<String> {
             }
             let paren = ln.find('(').unwrap_or(ln.len());
             let nombre = ln[..paren].trim();
-            if es_ident_go(nombre) {
+            if is_ident(nombre) {
                 metodos.insert(nombre.to_owned());
             }
         }
@@ -3474,7 +3317,7 @@ fn embeds_de_structs(src: &str) -> Vec<(String, String)> {
             continue;
         }
         let exterior = resto.split_whitespace().next().unwrap_or("");
-        if !es_ident_go(exterior) {
+        if !is_ident(exterior) {
             continue;
         }
         // Solo profundidad 1: lo anidado (`X struct { … }`) no es campo.
@@ -3514,7 +3357,7 @@ fn embeds_de_structs(src: &str) -> Vec<(String, String)> {
                 base = base[..idx].trim();
             }
             base = base.rsplit('.').next().unwrap_or("").trim();
-            if es_ident_go(base) {
+            if is_ident(base) {
                 out.push((exterior.to_owned(), base.to_owned()));
             }
         }
@@ -3718,7 +3561,6 @@ fn refer_go(
     out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
-    _cfg: &Config,
     go: &mut GoCtx,
     linea: i64,
     nombre: &str,
@@ -3849,7 +3691,7 @@ fn sembrar_go(
     };
     let en_producto = cfg.is_product_dir(rel);
     let mut sembrar = |razon: &str, sid: SymId, producto: bool| {
-        out.reason(razon.to_owned(), sid, producto && en_producto);
+        out.add_root(razon.to_owned(), sid, producto && en_producto);
     };
     for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
         let sid = por_sitio
@@ -3969,115 +3811,11 @@ fn seed_from_surfaces(g: &mut Graph, cfg: &Config) {
     }
 }
 
-// ---------------------------------------------------------------- PageRank
-
-pub const ITERACIONES: usize = 60;
-pub const TOLERANCIA: f64 = 1e-9;
-
 fn is_product_file(cfg: &Config, file: &str) -> bool {
     if cfg.is_root_dir(file) && !cfg.is_product_dir(file) {
         return false;
     }
     true
-}
-
-/// Espejo de `views/heatmap.pagerank` (misma iteración, mismo tratamiento de
-/// sumideros: la masa sin salida vuelve a las entradas).
-pub fn pagerank(g: &Graph, cfg: &Config, d: f64, solo_producto: bool) -> BTreeMap<String, f64> {
-    let nodes: Vec<String> = g
-        .symbols
-        .keys()
-        .filter(|sid| {
-            if solo_producto {
-                is_product_file(cfg, &g.symbols[*sid].file)
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect();
-    let n = nodes.len();
-    if n == 0 {
-        return BTreeMap::new();
-    }
-    let idx: BTreeMap<&str, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.as_str(), i))
-        .collect();
-
-    let mut outgoing: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-    for ((origin, target), w) in &g.weights {
-        let (i, j) = match (idx.get(origin.as_str()), idx.get(target.as_str())) {
-            (Some(&i), Some(&j)) => (i, j),
-            _ => continue,
-        };
-        if i == j {
-            continue;
-        }
-        outgoing[i].push((j, *w));
-    }
-    for lst in outgoing.iter_mut() {
-        let total: f64 = lst.iter().map(|(_, w)| *w).sum();
-        if total != 0.0 {
-            for (_, w) in lst.iter_mut() {
-                *w /= total;
-            }
-        }
-    }
-
-    let mut roots: Vec<usize> = g
-        .product_roots
-        .iter()
-        .filter_map(|r| idx.get(r.as_str()).copied())
-        .collect();
-    if roots.is_empty() {
-        roots = g
-            .roots
-            .iter()
-            .filter_map(|r| idx.get(r.as_str()).copied())
-            .collect();
-        if roots.is_empty() {
-            roots = (0..n).collect();
-        }
-    }
-    let mut p = vec![0.0f64; n];
-    for &i in &roots {
-        p[i] = 1.0 / roots.len() as f64;
-    }
-
-    let mut rank = p.clone();
-    for _ in 0..ITERACIONES {
-        let mut nuevo = vec![0.0f64; n];
-        let mut colgante = 0.0f64;
-        for (i, r) in rank.iter().enumerate() {
-            if *r == 0.0 {
-                continue;
-            }
-            if !outgoing[i].is_empty() {
-                for &(j, w) in &outgoing[i] {
-                    nuevo[j] += d * r * w;
-                }
-            } else {
-                colgante += r;
-            }
-        }
-        let fuga = (1.0 - d) + d * colgante;
-        for i in 0..n {
-            nuevo[i] += fuga * p[i];
-        }
-        let delta: f64 = (0..n).map(|i| (nuevo[i] - rank[i]).abs()).sum();
-        rank = nuevo;
-        if delta < TOLERANCIA {
-            break;
-        }
-    }
-
-    nodes
-        .into_iter()
-        .enumerate()
-        .map(|(i, s)| (s, rank[i]))
-        .collect()
 }
 
 #[cfg(test)]

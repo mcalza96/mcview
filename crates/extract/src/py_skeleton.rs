@@ -338,7 +338,7 @@ pub fn dump_node(n: &PyNode) -> String {
                 ("ctx", ctx_leaf(ctx)),
             ],
         ),
-        Kind::Constant { .. } => ("Constant", vec![("value", Value::Str("_".to_owned()))]),
+        Kind::Constant => ("Constant", vec![("value", Value::Str("_".to_owned()))]),
         Kind::NoneLit => return "None".to_owned(),
         Kind::Import { aliases } => return dump_import(aliases),
         Kind::ImportFrom {
@@ -795,7 +795,7 @@ fn dump_generic(op: &str, n: &PyNode) -> String {
 fn is_bare_constant(stmt: &PyNode) -> bool {
     matches!(&stmt.kind, Kind::Generic { op } if *op == "Expr")
         && stmt.children.len() == 1
-        && matches!(stmt.children.first(), Some(c) if matches!(c.kind, Kind::Constant { .. }))
+        && matches!(stmt.children.first(), Some(c) if matches!(c.kind, Kind::Constant))
 }
 
 /// One body (function or block) → the anonymized shape. `None` when

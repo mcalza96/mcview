@@ -9,8 +9,8 @@
 //! `pub use` re-exports (single, grouped and aliased), qualified calls
 //! inside `format!`, and `#[test]`/`#[cfg(test)]` marking in `src/`.
 
-use mcview_extract::{extract_file, FileFacts};
-use std::path::{Path, PathBuf};
+use mcview_extract::{extract_for_path, extract_rust, FileFacts};
+use std::path::PathBuf;
 
 mod common;
 use common::*;
@@ -22,7 +22,7 @@ fn root() -> PathBuf {
 fn facts(rel: &str) -> FileFacts {
     let src =
         std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("missing {rel}: {e}"));
-    extract_file(Path::new(rel), &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"))
+    extract_for_path(rel, &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"))
 }
 
 fn module_of(f: &FileFacts, name: &str) -> String {
@@ -146,4 +146,58 @@ fn cfg_test_and_test_mark_test_code() {
         Vec::<String>::new(),
         "product code carries no test mark"
     );
+}
+
+/// Nombres marcados `test` en un archivo suelto.
+fn marcados(src: &str) -> Vec<String> {
+    let f = extract_rust(src).expect("rust extrae");
+    f.decorators
+        .iter()
+        .filter(|d| d.decorators.iter().any(|x| x == "test"))
+        .map(|d| d.name.clone())
+        .collect()
+}
+
+#[test]
+fn cfg_test_de_un_item_no_marca_el_resto_del_archivo() {
+    // AUD-14: `#[cfg(test)]` en la primera línea condiciona solo su ítem.
+    let vacio: Vec<String> = Vec::new();
+    assert_eq!(marcados("#[cfg(test)]\nmod pruebas;\n\npub fn producto() {}\n"), vacio);
+    assert_eq!(
+        marcados("#[cfg(test)]\nfn ayuda() {}\n\npub fn producto() {}\n"),
+        vec!["ayuda"]
+    );
+}
+
+#[test]
+fn cfg_test_interior_marca_todo_el_archivo() {
+    // `#![cfg(test)]`, también detrás de comentarios y de otro `#![…]`.
+    assert_eq!(marcados("#![cfg(test)]\n\nfn a() {}\nfn b() {}\n"), vec!["a", "b"]);
+    assert_eq!(
+        marcados("//! Doc.\n// nota\n/* otra */\n#![allow(dead_code)]\n#![cfg(test)]\nfn a() {}\n"),
+        vec!["a"]
+    );
+}
+
+#[test]
+fn un_comentario_entre_el_atributo_y_el_item_no_lo_corta() {
+    assert_eq!(marcados("#[test]\n// nota\nfn a() {}\n"), vec!["a"]);
+    assert_eq!(marcados("#[cfg(test)]\n/* nota */\nfn a() {}\n"), vec!["a"]);
+}
+
+#[test]
+fn cfg_test_se_lee_como_predicado_no_como_texto() {
+    let vacio: Vec<String> = Vec::new();
+    for producto in [
+        "not(test)",
+        "all(unix, not(test))",
+        "not(any(test, windows))",
+        "feature = \"latest\"",
+        "feature = \"test\"",
+    ] {
+        assert_eq!(marcados(&format!("#[cfg({producto})]\nfn a() {{}}\n")), vacio, "{producto}");
+    }
+    for prueba in ["test", "all(test, unix)", "any(test, feature = \"x\")", "all(not(windows), test)"] {
+        assert_eq!(marcados(&format!("#[cfg({prueba})]\nfn a() {{}}\n")), vec!["a"], "{prueba}");
+    }
 }

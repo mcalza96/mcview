@@ -49,9 +49,6 @@ pub enum Kind {
         /// Every parameter name (posonly+args+vararg+kwonly+kwarg): the union
         /// `_own_bound` and `_bound_only_inside` both read.
         params: Vec<String>,
-        /// Child indices of the *regular* defaults (not kw-only defaults):
-        /// `_own_bound` pushes exactly `args.defaults` for a lambda.
-        regular_defaults: Vec<usize>,
         /// Child ranges per `ast.arguments` field, in dump order:
         /// posonlyargs, args, [vararg], kwonlyargs, kw_defaults,
         /// [kwarg], defaults.
@@ -75,10 +72,7 @@ pub enum Kind {
         ctx: Ctx,
     },
     /// An anonymized literal: the dump is always `Constant('_')`.
-    /// `is_str` marks a real string (docstring filter + bytes check).
-    Constant {
-        is_str: bool,
-    },
+    Constant,
     /// A missing slot (`ast.dump` renders `None`): `**` keys in a `Dict`,
     /// absent bounds of a `Slice`.
     NoneLit,
@@ -388,9 +382,9 @@ impl<'a> Translator<'a> {
             .map(|(_, c)| *c)
     }
 
-    fn constant(&self, node: Node, is_str: bool) -> PyNode {
+    fn constant(&self, node: Node) -> PyNode {
         pynode(
-            Kind::Constant { is_str },
+            Kind::Constant,
             Some(self.line(node)),
             Some(self.end(node)),
             vec![],
@@ -416,7 +410,7 @@ impl<'a> Translator<'a> {
             "true" => pynode(Kind::MatchSingleton { value: "True" }, l, e, vec![]),
             "false" => pynode(Kind::MatchSingleton { value: "False" }, l, e, vec![]),
             _ => {
-                let c = self.constant(node, node.kind() == "string");
+                let c = self.constant(node);
                 pynode(
                     Kind::Generic { op: "MatchValue" },
                     l,
@@ -1283,7 +1277,6 @@ impl<'a> Translator<'a> {
             return pynode(
                 Kind::Arguments {
                     params: vec![],
-                    regular_defaults: vec![],
                     posonly: 0..0,
                     args: 0..0,
                     vararg: None,
@@ -1429,14 +1422,11 @@ impl<'a> Translator<'a> {
             None
         };
         let defaults_start = children.len();
-        let regular_defaults: Vec<usize> =
-            (defaults_start..defaults_start + defaults.len()).collect();
         children.extend(defaults);
         let defaults_range = defaults_start..children.len();
         pynode(
             Kind::Arguments {
                 params: names,
-                regular_defaults,
                 posonly: posonly_range,
                 args: args_range,
                 vararg,
@@ -1483,7 +1473,7 @@ impl<'a> Translator<'a> {
     /// Assignment/for/with/delete targets.
     pub fn translate_pattern(&self, node: Node, ctx: Ctx) -> PyNode {
         match node.kind() {
-            "identifier" | "keyword_identifier" => pynode(
+            "identifier" => pynode(
                 Kind::Name {
                     id: self.text(node),
                     ctx,
@@ -2028,7 +2018,7 @@ impl<'a> Translator<'a> {
 
     pub fn translate_expr(&self, node: Node) -> PyNode {
         match node.kind() {
-            "identifier" | "keyword_identifier" => pynode(
+            "identifier" => pynode(
                 Kind::Name {
                     id: self.text(node),
                     ctx: Ctx::Load,
@@ -2379,10 +2369,10 @@ impl<'a> Translator<'a> {
                         let (segs, n) = self.string_segments(c);
                         interps += n;
                         for s in segs {
-                            if matches!(s.kind, Kind::Constant { .. })
+                            if matches!(s.kind, Kind::Constant)
                                 && matches!(
                                     segments.last().map(|p| &p.kind),
-                                    Some(Kind::Constant { .. })
+                                    Some(Kind::Constant)
                                 )
                             {
                                 continue;
@@ -2392,7 +2382,7 @@ impl<'a> Translator<'a> {
                     }
                 }
                 if interps == 0 && !any_f {
-                    self.constant(node, !is_bytes_literal(&self.text(node)))
+                    self.constant(node)
                 } else {
                     pynode(
                         Kind::Generic { op: "JoinedStr" },
@@ -2425,7 +2415,7 @@ impl<'a> Translator<'a> {
                 if let Some(first) = inner.first() {
                     self.translate_expr(*first)
                 } else {
-                    self.constant(node, false)
+                    self.constant(node)
                 }
             }
             "type" => self.translate_type(node),
@@ -2460,7 +2450,7 @@ impl<'a> Translator<'a> {
                 // `X | Y`: left-associative BinOp over the operands.
                 let mut operands = self.named(node).into_iter().map(|c| self.translate_type(c));
                 let Some(mut acc) = operands.next() else {
-                    return self.constant(node, false);
+                    return self.constant(node);
                 };
                 for rhs in operands {
                     acc = pynode(
@@ -2496,7 +2486,7 @@ impl<'a> Translator<'a> {
                     .filter(|c| c.kind() == "identifier")
                     .collect();
                 if ids.is_empty() {
-                    return self.constant(node, false);
+                    return self.constant(node);
                 }
                 let mut cur = pynode(
                     Kind::Name {
@@ -2544,8 +2534,8 @@ impl<'a> Translator<'a> {
                     children,
                 )
             }
-            "integer" | "float" | "ellipsis" => self.constant(node, false),
-            "true" | "false" | "none" => self.constant(node, false),
+            "integer" | "float" | "ellipsis" => self.constant(node),
+            "true" | "false" | "none" => self.constant(node),
             _ => {
                 let children: Vec<PyNode> = self
                     .named(node)
@@ -2682,7 +2672,7 @@ impl<'a> Translator<'a> {
                     // Empty runs (e.g. the ghost between `}{`) leave no
                     // `Constant` in CPython's `JoinedStr`.
                     if !self.text(c).is_empty() {
-                        segments.push(self.constant(c, true));
+                        segments.push(self.constant(c));
                     }
                 }
                 "interpolation" => {
@@ -2701,10 +2691,10 @@ impl<'a> Translator<'a> {
     fn push_literal(&self, segments: &mut Vec<PyNode>, node: Node) {
         let consecutive = matches!(
             segments.last().map(|s| &s.kind),
-            Some(Kind::Constant { .. })
+            Some(Kind::Constant)
         );
         if !consecutive {
-            segments.push(self.constant(node, true));
+            segments.push(self.constant(node));
         }
     }
 
@@ -2806,7 +2796,7 @@ impl<'a> Translator<'a> {
         // interpolations (`f"abc"` → `JoinedStr([Constant])`, `f""` →
         // `JoinedStr([])`); plain strings collapse to one `Constant`.
         if interps == 0 && !is_fstring(&self.text(node)) {
-            self.constant(node, !is_bytes_literal(&self.text(node)))
+            self.constant(node)
         } else {
             pynode(
                 Kind::Generic { op: "JoinedStr" },
@@ -2833,13 +2823,6 @@ impl<'a> Translator<'a> {
         }
         self.translate_expr(node)
     }
-}
-
-/// A `b"…"` literal has a `b` in its prefix; every other string prefix
-/// (`r`, `u`, `f`, combinations) is a real `str`.
-fn is_bytes_literal(text: &str) -> bool {
-    let prefix: String = text.chars().take_while(|c| *c != '"' && *c != '\'').collect();
-    prefix.chars().any(|c| c == 'b' || c == 'B')
 }
 
 /// An `f"…"` (or `F`, `fr`, `rf`…) prefix forces `JoinedStr` semantics,

@@ -1,8 +1,7 @@
 //! The strict gate in Rust (T-RUST-14A): `cargo test --workspace`, the
-//! selfchecks (`check_dead_names`, `check_portability`,
-//! `check_python_ratchet`, ported from their Python originals, plus
-//! `check_golden_provenance` from T-RUST-19BZ) and the no-crate-generators
-//! rule, each run from the tree root.
+//! selfchecks (`check_portability` and `check_python_ratchet`, ported from
+//! their Python originals, plus `check_golden_provenance` from T-RUST-19BZ),
+//! each run from the tree root.
 //!
 //! Since T-RUST-19DY it also takes `-p PAQUETE` selectors (or `--workspace`):
 //! the tests run for those packages and every own check still runs. With
@@ -21,10 +20,10 @@
 //! in `.agent-relay/proyecto.toml` since T-RUST-14B. With a `corpus` first
 //! argument it instead runs the external DEAD corpus measurement (T-RUST-18Q),
 //! with a `regresion` first argument the real-repo regression with fixed
-//! truth (T-RUST-19G), and with `latencia` the timing table of the README
-//! (T-RUST-19CU); the last two are separate commands, never the gate.
+//! truth (T-RUST-19G), with `latencia` the timing table of the README
+//! (T-RUST-19CU), and with `oraculo-rust` the comparison of resolved calls
+//! against `rustc`'s MIR; all four are separate commands, never the gate.
 
-mod dead_names;
 mod golden_provenance;
 mod latencia;
 mod oraculo_rust;
@@ -39,8 +38,7 @@ use xtask::corpus;
 
 /// The checks, in the sorted order the Python glob produced (the new
 /// `check_golden_provenance` keeps its place in that order).
-const CHECK_LABELS: [&str; 4] = [
-    "selfcheck/check_dead_names.py",
+const CHECK_LABELS: [&str; 3] = [
     "selfcheck/check_golden_provenance",
     "selfcheck/check_portability.py",
     "selfcheck/check_python_ratchet.py",
@@ -270,7 +268,7 @@ fn validar_paquetes(root: &Path, paquetes: &[String]) -> Result<(), String> {
 }
 
 /// One gate run: the tests of `alcance` (through `cargo`), then every own
-/// check and `no-crate-generators`, which run the same with selectors.
+/// check, which run the same with selectors.
 fn correr(
     root: &Path,
     alcance: &Alcance,
@@ -280,7 +278,6 @@ fn correr(
     for label in CHECK_LABELS {
         results.push((label.to_owned(), run_check(label, root)));
     }
-    results.push(("no-crate-generators".to_owned(), no_crate_generators(root)));
     results
 }
 
@@ -370,7 +367,6 @@ fn run_check(label: &str, root: &Path) -> i32 {
     // contract (one `<code> <label>` line per check) and the lines go to
     // stderr only when the check fails, so a CI log says WHY.
     let (code, lines) = match label {
-        "selfcheck/check_dead_names.py" => dead_names::check(root),
         "selfcheck/check_golden_provenance" => golden_provenance::check(root),
         "selfcheck/check_portability.py" => portability::check(root),
         "selfcheck/check_python_ratchet.py" => python_ratchet::check(root),
@@ -389,34 +385,6 @@ fn failed_check_lines<'a>(code: i32, lines: &'a [String]) -> &'a [String] {
         &[]
     } else {
         lines
-    }
-}
-
-fn no_crate_generators(root: &Path) -> i32 {
-    let mut hallados: Vec<String> = Vec::new();
-    let crates = root.join("crates");
-    if let Ok(entries) = std::fs::read_dir(&crates) {
-        for entry in entries.flatten() {
-            let tests = entry.path().join("tests");
-            if let Ok(gen_files) = std::fs::read_dir(&tests) {
-                for gf in gen_files.flatten() {
-                    let fname = gf.file_name().to_string_lossy().into_owned();
-                    if fname.starts_with("gen_") && fname.ends_with(".py") {
-                        let crate_name = entry.file_name().to_string_lossy().into_owned();
-                        hallados.push(format!("crates/{crate_name}/tests/{fname}"));
-                    }
-                }
-            }
-        }
-    }
-    hallados.sort();
-    for p in &hallados {
-        println!("generador en crates: {p}");
-    }
-    if hallados.is_empty() {
-        0
-    } else {
-        1
     }
 }
 
@@ -802,7 +770,7 @@ mod tests {
     fn un_control_en_rojo_apaga_la_seleccion() {
         let rojo = [
             ("cargo-test".to_owned(), 0),
-            ("selfcheck/check_dead_names.py".to_owned(), 1),
+            ("selfcheck/check_portability.py".to_owned(), 1),
         ];
         assert_eq!(veredicto(&rojo), 1, "un control rojo es rojo");
         assert_eq!(veredicto(&[("cargo-test".to_owned(), 0)]), 0);

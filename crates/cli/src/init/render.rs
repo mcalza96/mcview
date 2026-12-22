@@ -111,23 +111,11 @@ fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// El `.toml` propuesto, con la procedencia de cada raíz al lado. Gemelo de
-/// `bootstrap.py:render` (con el bloque Rust del 04I).
+/// El `.toml` propuesto, con la procedencia de cada raíz al lado.
 pub fn render(root: &Path, f: &Findings) -> String {
     let name = project_name(root);
     let src_root = &f.src_root;
-    let pref = if src_root == "." {
-        String::new()
-    } else {
-        format!("{}/", src_root.trim_end_matches('/'))
-    };
-    let in_config = |rel: &str| -> String {
-        if !pref.is_empty() && rel.starts_with(&pref) {
-            rel[pref.len()..].to_string()
-        } else {
-            rel.to_string()
-        }
-    };
+    let in_config = |rel: &str| f.in_config(rel);
     let door_label = |rel: &str| -> String {
         let in_cfg = in_config(rel);
         let dirname = match in_cfg.rfind('/') {
@@ -188,9 +176,13 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push("# findings: no DEAD_CANDIDATE, no homonyms, no cross-type copies.".into());
         l.push("# Delete a line to count that folder as your own code again.".into());
         for (dir, why) in &f.external {
-            l.push(format!("#   {dir} — {why}"));
+            l.push(format!("#   {} — {why}", in_config(dir)));
         }
-        let ps: Vec<String> = f.external.iter().map(|(d, _)| format!("\"{d}\"")).collect();
+        let ps: Vec<String> = f
+            .external
+            .iter()
+            .map(|(d, _)| format!("\"{}\"", in_config(d)))
+            .collect();
         l.push(format!("external = [{}]", ps.join(", ")));
     }
 
@@ -317,8 +309,9 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
     for (d, _) in &f.rust_extra_dirs {
-        if !dirs.contains(d) {
-            dirs.push(d.clone());
+        let dir = in_config(d);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
         }
     }
     // Convención del framework (M-466): los directorios que el framework
@@ -844,14 +837,17 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
             map.insert("go_module".into(), json!(f.go_module));
         }
     } else if f.language == "typescript" {
-        if let Some(conv) = &f.convention_roots {
-            if !conv.is_empty() {
-                map.insert("convention_roots".into(), json!(conv));
-                map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
-                if let Some(doors) = &f.door_candidates {
-                    map.insert("door_candidates".into(), pairs(doors));
-                }
-            }
+        let conv = f.convention_roots.as_deref().unwrap_or_default();
+        if !conv.is_empty() {
+            map.insert("convention_roots".into(), json!(conv));
+        }
+        // Sin archivos de convención (react-router, astro, sveltekit) el
+        // toml declara igual estas carpetas.
+        if !conv.is_empty() || !f.convention_dirs.is_empty() {
+            map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
+        }
+        if let (false, Some(doors)) = (conv.is_empty(), &f.door_candidates) {
+            map.insert("door_candidates".into(), pairs(doors));
         }
     } else if let Some(doors) = &f.door_candidates {
         map.insert("door_candidates".into(), pairs(doors));
@@ -859,13 +855,10 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     if !f.latency_sinks.is_empty() {
         map.insert("latency_sinks".into(), pairs_s(&f.latency_sinks));
     }
-    // T-RUST-19AR: solo cuando el camino Python detectó algo o el toml
-    // previo declaró algo (como el resto de claves por camino).
+    // T-RUST-19AR: solo cuando el camino Python detectó algo (como el resto
+    // de claves por camino).
     if !f.plugin_candidates.is_empty() {
         map.insert("plugin_candidates".into(), pairs_s(&f.plugin_candidates));
-    }
-    if !f.plugin_entrypoints.is_empty() {
-        map.insert("plugin_entrypoints".into(), json!(f.plugin_entrypoints));
     }
     serde_json::Value::Object(map)
 }

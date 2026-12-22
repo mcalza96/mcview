@@ -339,7 +339,7 @@ fn blobs_de_base(
 
 /// ¿La ruta (archivo) cae bajo una carpeta podada? `DirExcludes` decide por
 /// carpeta, así que se prueban sus ancestros, de la más cercana a la raíz.
-fn podado(excludes: &mut DirExcludes, file: &str) -> bool {
+pub(crate) fn podado(excludes: &mut DirExcludes, file: &str) -> bool {
     let mut dir = file;
     while let Some((parent, _)) = dir.rsplit_once('/') {
         if excludes.is_excluded(parent) {

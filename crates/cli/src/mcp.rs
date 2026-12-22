@@ -455,7 +455,11 @@ fn tool_map(server: &mut Project, args: &Map<String, Value>) -> Result<Value, Ca
     ]))
 }
 
-fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+fn tool_status(
+    server: &mut Project,
+    args: &Map<String, Value>,
+    cfg_path: &str,
+) -> Result<Value, CallErr> {
     let level_v = args.get("level");
     let has_level = level_v.map(truthy).unwrap_or(false);
     let (vgraph, _rank, _pcfg) = server.snapshot();
@@ -510,7 +514,11 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     ]);
     // What `--status` says on stderr, where an MCP client never looks.
     let generated = server.index.generated_files().clone();
-    if let Some(aviso) = crate::init::aviso_desfasada(server.index.config(), Some(&generated)) {
+    if let Some(aviso) = crate::init::aviso_desfasada(
+        server.index.config(),
+        Path::new(cfg_path),
+        Some(&generated),
+    ) {
         v["aviso_config"] = Value::String(aviso);
     }
     Ok(v)
@@ -1148,7 +1156,7 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
     let project = srv.project(&cfg_path)?;
     match name {
         "mcview_map" => tool_map(project, args),
-        "mcview_status" => tool_status(project, args),
+        "mcview_status" => tool_status(project, args, &cfg_path),
         "mcview_orient" => tool_orient(project, args),
         "mcview_process" => tool_process(project, args, &cfg_path),
         "mcview_blueprint" => tool_blueprint(project),

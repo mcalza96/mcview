@@ -220,16 +220,6 @@ pub struct AwaitStep {
     /// Identificadores leídos en sus argumentos, en orden de aparición.
     #[serde(default)]
     pub uses: Vec<String>,
-    /// `true` cuando `uses` toca lo definido por un paso anterior de la
-    /// misma función (dependencia, aunque no sea la N-1 inmediata).
-    #[serde(default)]
-    pub depends: bool,
-    /// `true` dentro de un `if` (condicional).
-    #[serde(default)]
-    pub conditional: bool,
-    /// `true` dentro de un `for` / `for-in` / `while` / `do` (bucle).
-    #[serde(default)]
-    pub in_loop: bool,
     /// Hijas cuando el paso es `Promise.all` / `Promise.allSettled`: el
     /// callee de cada elemento del arreglo (`[]` si el argumento no es
     /// un arreglo literal). Vacío en los demás pasos.

@@ -56,11 +56,12 @@ pub(crate) fn run(ctx: &mut Ctx) {
     lits.sort();
     lits.dedup();
     let root_string = facts_cfg.root.to_string_lossy().into_owned();
-    let ignored: Vec<String> = facts_cfg.ignored_dirs.iter().cloned().collect();
+    let mut excludes = facts_cfg.dir_excludes();
     let mentions = mcview_views::seams::scan_mentions(
         &lits,
+        &facts_cfg.root,
         &[root_string],
-        &ignored,
+        &mut excludes,
         mcview_views::seams::DEFAULT_TOPE_BYTES,
     );
     let seams_table = match &facts_cfg.seams {

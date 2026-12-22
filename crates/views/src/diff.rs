@@ -29,7 +29,7 @@
 
 use crate::heatmap::{Concentration, FileMass};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A symbol identity without the line: `(file, name)`. This is the key
 /// `Snapshot` uses so that inserting one line above does not rename
@@ -148,10 +148,17 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    fn symbol(&self, key: &SymKey) -> Option<&SnapshotSymbol> {
-        self.symbols
-            .iter()
-            .find(|s| s.file == key.file && s.name == key.name)
+    /// `(file, name) -> symbol`, built once for the loops that look ids up:
+    /// a repeated key keeps the FIRST one, exactly what the old linear
+    /// `find` returned.
+    fn index(&self) -> HashMap<(&str, &str), &SnapshotSymbol> {
+        let mut by_key = HashMap::with_capacity(self.symbols.len());
+        for s in &self.symbols {
+            by_key
+                .entry((s.file.as_str(), s.name.as_str()))
+                .or_insert(s);
+        }
+        by_key
     }
 
     /// `Snapshot.by_area`: symbol count per area.
@@ -609,12 +616,13 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
 
     // -- new orphans -----------------------------------------------------------
     let before_dead: BTreeSet<&SymKey> = before.dead.iter().collect();
+    let after_idx = after.index();
     let mut huerfanos: Vec<HuerfanoNuevo> = Vec::new();
     for sid in &after.dead {
         if before_dead.contains(sid) {
             continue;
         }
-        let Some(sym) = after.symbol(sid) else {
+        let Some(sym) = after_idx.get(&(sid.file.as_str(), sid.name.as_str())) else {
             continue;
         };
         huerfanos.push(HuerfanoNuevo {

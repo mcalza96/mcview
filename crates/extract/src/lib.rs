@@ -24,6 +24,7 @@
 //! targets 0.23, so the Python, Rust and Go grammars pin 0.23 too (see `Cargo.toml`).
 
 use std::path::Path;
+use tree_sitter::Node;
 
 pub mod builtins;
 pub mod cache;
@@ -40,7 +41,7 @@ pub use serialize::facts_json;
 pub use python_extract::extract_python;
 pub use go_extract::extract_go;
 pub use go_extract::extract_go_for_path;
-pub use rust_extract::{extract_rust, extract_rust_for_path};
+pub use rust_extract::{extract_rust, extract_rust_for_path, untouched_arms, UntouchedArm};
 pub use typescript::{extract_astro, extract_typescript};
 
 /// One language entry in the registry table. Extensions carry their dot
@@ -141,6 +142,28 @@ pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
     LANGUAGES
         .iter()
         .find(|lang| lang.extensions.iter().any(|e| e.strip_prefix('.') == Some(ext)))
+}
+
+/// Children of `node`, left to right, in one cursor pass. `Node::child(i)`
+/// restarts the sibling scan from the first child on every index, so
+/// collecting all children that way is quadratic on wide nodes; the cursor
+/// visits each child once. Shared by every extractor: the fix lives here.
+pub(crate) fn children_of<'a>(node: Node<'a>) -> Vec<Node<'a>> {
+    let count = node.child_count();
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        loop {
+            out.push(cursor.node());
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the

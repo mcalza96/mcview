@@ -38,9 +38,10 @@ pub fn classify(rel: &str, obs: &[String], trans: &[String]) -> &'static str {
 /// module level (an `X.get()` in a file's body belongs to no symbol and
 /// is still a real reader).
 pub fn readers_by_symbol(graph: &Graph) -> BTreeMap<String, BTreeSet<String>> {
+    let idx = graph.index();
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (origin, targets) in &graph.edges {
-        let Some(sim_o) = graph.symbol(origin) else {
+        let Some(sim_o) = idx.get(origin) else {
             continue;
         };
         for d in targets {

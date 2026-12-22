@@ -35,6 +35,7 @@
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
 
+mod card;
 mod check_dead;
 mod init;
 mod mcp;
@@ -173,6 +174,14 @@ fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < raw.len() {
+        // T-RUST-19DS: sin valor también se nombran los estados válidos;
+        // el chequeo va antes del cierre que pide `i` prestado.
+        if raw[i] == "--status" && i + 1 >= raw.len() {
+            usage_error(&format!(
+                "--status needs a value; valid states: {}",
+                cmd_common::estados_validos()
+            ));
+        }
         let flag = raw[i].as_str();
         let mut next_value = |name: &str| -> String {
             i += 1;
@@ -234,7 +243,19 @@ fn parse_args() -> Args {
             }
             "--exists" => a.exists = Some(next_value("--exists")),
             "--lang" => a.lang = Some(next_value("--lang")),
-            "--status" => a.status = Some(next_value("--status")),
+            "--status" => {
+                // T-RUST-19DS: un estado desconocido no puede contestar
+                // «0 symbols» como si el nivel existiera vacío. La lista
+                // sale de `cmd_common::ORDEN`, la misma que usa el MCP.
+                let v = next_value("--status");
+                if !cmd_common::ORDEN.contains(&v.as_str()) {
+                    usage_error(&format!(
+                        "--status: unknown state '{v}'; valid states: {}",
+                        cmd_common::estados_validos()
+                    ));
+                }
+                a.status = Some(v);
+            }
             "--limit" => {
                 let v = next_value("--limit");
                 a.limit = v
@@ -460,10 +481,6 @@ fn main() {
     let pcfg = index.project_config().clone();
     let rank = index.pagerank().clone();
     let census = index.census();
-    // T-RUST-18K (área `generated`, M-417): el conjunto se calcula una vez
-    // por corrida (una lectura de cabecera por archivo, cacheada): la
-    // presentación lo aparta, el grafo queda intacto.
-    let generated = index.generated_files().clone();
     let proven = census.proven.clone();
     let window = census.window;
     // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
@@ -504,13 +521,18 @@ fn main() {
         dup_report,
         nfiles,
         elapsed,
-        generated,
+        // T-OPT-04: solo los modos que lo usan lo piden (abajo); el resto
+        // no paga la detección de generados.
+        generated: BTreeSet::new(),
     };
 
     // --duplicates [TARGET] [--all] (T-RUST-17A): TODOS los duplicados
     // del proyecto, o solo los que tocan TARGET, sin preview ni tope.
     // El `--all` (args.todas) se acepta; listar todo es el modo mismo.
     if ctx.args.duplicates_mode {
+        // T-RUST-18K (área `generated`, M-417): el conjunto se pide una vez
+        // y solo aquí: los grupos generados van al final, marcados.
+        ctx.generated = ctx.index.generated_files().clone();
         cmd_duplicates::run(&mut ctx);
         return;
     }
@@ -625,6 +647,9 @@ fn main() {
     // T-RUST-18S afina 'chequeo': solo funciones/métodos a mano no-test,
     // doc solo en su primera línea.
     if ctx.args.status.is_some() {
+        // T-RUST-18K (área `generated`, M-417): `--status` aparta el
+        // generado (se cuenta aparte); ningún otro modo de aquí lo usa.
+        ctx.generated = ctx.index.generated_files().clone();
         cmd_status::run(&mut ctx);
         return;
     }

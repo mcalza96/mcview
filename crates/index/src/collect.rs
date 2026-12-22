@@ -17,9 +17,10 @@
 
 use mcview_extract::cache::{cache_disabled, facts_bytes, facts_text, DiskCache, Value};
 use mcview_extract::{extract_for_path, facts_json};
+use mcview_facts::generated::AttrSource;
 use mcview_facts::{is_git_tree, Config, FileFacts};
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
@@ -66,7 +67,16 @@ pub(crate) struct Walk {
     pub stamp: Option<String>,
 }
 
-pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk {
+/// `announce_excludes`: si el aviso de `[exclude].dirs` habla. Es `false`
+/// cuando `root` es una copia que mcview armó (la base de `--diff`): una
+/// entrada puede no calzar ahí solo porque la copia no trae las carpetas
+/// ignoradas por git, y el aviso habla del árbol del usuario.
+pub(crate) fn walk(
+    root: &Path,
+    cfg: &Config,
+    excluded: &[regex::Regex],
+    announce_excludes: bool,
+) -> Walk {
     /// One stamp row: relpath, whether it is the symlink target's, fields.
     type Row = (String, bool, (u64, i128, i128, u64, u64));
 
@@ -109,6 +119,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         root: &Path,
         cfg: &Config,
         excluded: &[regex::Regex],
+        excludes: &mut mcview_facts::DirExcludes,
         seq: &mut Vec<String>,
         files: &mut Vec<(String, PathBuf)>,
         rows: &mut Vec<Row>,
@@ -123,8 +134,8 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         for entry in entries.flatten() {
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {
@@ -156,7 +167,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
             }
         }
         for d in dirs {
-            rec(&d, root, cfg, excluded, seq, files, rows, complete);
+            rec(&d, root, cfg, excluded, excludes, seq, files, rows, complete);
         }
     }
 
@@ -164,16 +175,22 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
     let mut files = Vec::new();
     let mut rows = Vec::new();
     let mut complete = true;
+    let mut excludes = cfg.dir_excludes();
+    if !announce_excludes {
+        excludes = excludes.quiet();
+    }
     rec(
         root,
         root,
         cfg,
         excluded,
+        &mut excludes,
         &mut seq,
         &mut files,
         &mut rows,
         &mut complete,
     );
+    excludes.warn_unmatched();
     let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
@@ -263,69 +280,20 @@ pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collecte
 }
 
 /// One file: disk-cache hit → parse its stored text; miss → extract,
-/// store, hash. Returns `None` exactly where the old serial collect
+/// store, hash. Returns `None` exactly where the serial collect
 /// inserted nothing: unreadable, non-UTF-8, or extractor `None`
 /// (a cached omission). A cache entry that fails to parse (shape drift)
 /// is treated as a miss and overwritten — the cache can only ever cost
 /// time, never correctness.
-pub(crate) fn extract_one(
-    rel: &str,
-    path: &Path,
-    disk: &DiskCache,
-    use_cache: bool,
-) -> Option<(FileFacts, String)> {
-    let bytes = std::fs::read(path).ok()?;
-    let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
-    if let Some(k) = &key {
-        // Raw stored bytes (no copy under the lock): the per-file hash is
-        // the sha256 of what the pack holds, so a warm hit hashes ~12 MB
-        // of compressed facts instead of ~140 MB of text, and the text is
-        // expanded outside the lock only to parse it.
-        if let Some(hit) = disk.get_bytes(k) {
-            if hit.is_empty() {
-                return None; // cached omission: the extractor emitted nothing
-            }
-            if let Some(text) = facts_text(&hit) {
-                if let Ok(facts) = serde_json::from_str::<FileFacts>(&text) {
-                    return Some((facts, sha256_hex(&hit)));
-                }
-            }
-            // Corrupt/drifted entry: fall through and re-extract over it.
-        }
-    }
-    let src = std::str::from_utf8(&bytes).ok()?;
-    match extract_for_path(rel, src) {
-        Some(facts) => {
-            // Compact directly: `to_string` of the same Value yields exactly
-            // the bytes `compact_value(to_string_pretty(..))` produced, with
-            // no pretty print and no re-parse in between.
-            let stored = serde_json::to_string(&facts_json(&facts))
-                .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            let hash = match &key {
-                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
-                None => sha256_hex(&facts_bytes(&stored)),
-            };
-            Some((facts, hash))
-        }
-        None => {
-            if let Some(k) = &key {
-                disk.put(k, "");
-            }
-            None
-        }
-    }
-}
-
-/// Bulk-loop variant of [`extract_one`]: the cache lookup hits the
-/// caller-held [`snapshot`](DiskCache::snapshot) with zero locks — the
-/// parallel warm loop never touches the mutex. Returns the pair, the pack
-/// key it lives under (`None` when the disk cache is disabled) and the
-/// observed key for the caller's batched [`note_live`](DiskCache::note_live)
-/// (`None` on misses: `put` marks live itself; `None` pairs carry no key).
-/// Single-file callers ([`update_file`](crate::Index::update_file)) keep
-/// using [`extract_one`].
+///
+/// The cache lookup hits the caller-held
+/// [`snapshot`](DiskCache::snapshot) with zero locks — the parallel warm
+/// loop never touches the mutex. Returns the pair, the pack key it lives
+/// under (`None` when the disk cache is disabled) and the observed key
+/// for the caller's batched [`note_live`](DiskCache::note_live) (`None`
+/// on misses: `put` marks live itself; `None` pairs carry no key).
 #[allow(clippy::type_complexity)]
-fn extract_one_snapped(
+pub(crate) fn extract_one_snapped(
     rel: &str,
     path: &Path,
     disk: &DiskCache,
@@ -398,7 +366,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 /// Name of the fast-path snapshot inside `<root>/.mcview/`.
 pub(crate) const FAST_META_NAME: &str = "tree.meta";
 
-const FAST_META_MAGIC: &[u8; 8] = b"MCVTRM1\0";
+const FAST_META_MAGIC: &[u8; 8] = b"MCVTRM2\0";
 
 /// Refuse absurd counts before allocating (a corrupt file is a miss).
 const FAST_META_MAX_FILES: u32 = 10_000_000;
@@ -420,7 +388,15 @@ pub(crate) struct FastMeta {
     pub config: String,
     pub tree: String,
     pub facts_hash: String,
+    /// Fuente de `.gitattributes` (directorio y contenido, o ausencia) con
+    /// la que se calculó `generated` (T-OPT-04): puede vivir fuera del
+    /// árbol recorrido, así que la huella del árbol no la cubre.
+    pub attrs: Option<AttrSource>,
     pub files: BTreeMap<String, FastFile>,
+    /// Conjunto de archivos generados de esta instantánea (T-OPT-04).
+    /// `None` cuando ningún comando de la corrida que la escribió lo pidió:
+    /// el próximo que lo necesite lo calcula y completa la instantánea.
+    pub generated: Option<BTreeSet<String>>,
 }
 
 fn put_text(out: &mut Vec<u8>, s: &str) {
@@ -444,11 +420,29 @@ impl FastMeta {
         put_text(&mut out, &self.config);
         put_text(&mut out, &self.tree);
         put_text(&mut out, &self.facts_hash);
+        match &self.attrs {
+            Some(a) => {
+                out.push(1);
+                put_text(&mut out, &a.dir);
+                put_text(&mut out, &a.text);
+            }
+            None => out.push(0),
+        }
         out.extend_from_slice(&(self.files.len() as u32).to_le_bytes());
         for (rel, f) in &self.files {
             put_text(&mut out, rel);
             put_text(&mut out, &f.facts_hash);
             put_text(&mut out, &f.cache_key);
+        }
+        match &self.generated {
+            Some(set) => {
+                out.push(1);
+                out.extend_from_slice(&(set.len() as u32).to_le_bytes());
+                for rel in set {
+                    put_text(&mut out, rel);
+                }
+            }
+            None => out.push(0),
         }
         out
     }
@@ -464,6 +458,19 @@ impl FastMeta {
         let config = take_text(bytes, &mut pos)?;
         let tree = take_text(bytes, &mut pos)?;
         let facts_hash = take_text(bytes, &mut pos)?;
+        let attrs = match *bytes.get(pos)? {
+            0 => {
+                pos += 1;
+                None
+            }
+            1 => {
+                pos += 1;
+                let dir = take_text(bytes, &mut pos)?;
+                let text = take_text(bytes, &mut pos)?;
+                Some(AttrSource { dir, text })
+            }
+            _ => return None,
+        };
         let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
         pos += 4;
         if n > FAST_META_MAX_FILES {
@@ -476,10 +483,44 @@ impl FastMeta {
             let cache_key = take_text(bytes, &mut pos)?;
             files.insert(rel, FastFile { facts_hash, cache_key });
         }
+        let generated = match *bytes.get(pos)? {
+            0 => {
+                pos += 1;
+                None
+            }
+            1 => {
+                pos += 1;
+                let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+                pos += 4;
+                if n > FAST_META_MAX_FILES {
+                    return None;
+                }
+                let mut set = BTreeSet::new();
+                for _ in 0..n {
+                    set.insert(take_text(bytes, &mut pos)?);
+                }
+                Some(set)
+            }
+            _ => return None,
+        };
         if pos != bytes.len() {
             return None;
         }
-        Some(FastMeta { code, config, tree, facts_hash, files })
+        // Un generado que no es archivo de la instantánea es corrupción.
+        if let Some(set) = &generated {
+            if !set.iter().all(|rel| files.contains_key(rel)) {
+                return None;
+            }
+        }
+        Some(FastMeta {
+            code,
+            config,
+            tree,
+            facts_hash,
+            attrs,
+            files,
+            generated,
+        })
     }
 }
 
@@ -508,6 +549,33 @@ pub(crate) fn write_fast_meta(root: &Path, meta: &FastMeta) {
     } else {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+/// Complete the snapshot with the generated set once a command asks for
+/// it (T-OPT-04), so the next one is a hit instead of another header pass.
+/// Only when the stored snapshot still describes this index (config and
+/// facts hash) and the attributes source is still the same; otherwise the
+/// old snapshot is left alone (a stale tree is a miss anyway).
+pub(crate) fn note_generated(
+    root: &Path,
+    config: &str,
+    facts_hash: &str,
+    generated: &BTreeSet<String>,
+) {
+    let Some(mut meta) = read_fast_meta(root) else {
+        return;
+    };
+    if meta.config != config || meta.facts_hash != facts_hash {
+        return;
+    }
+    if meta.attrs != AttrSource::read(root) {
+        return;
+    }
+    if meta.generated.as_ref() == Some(generated) {
+        return;
+    }
+    meta.generated = Some(generated.clone());
+    write_fast_meta(root, &meta);
 }
 
 #[cfg(test)]
@@ -546,11 +614,16 @@ mod tests {
             },
         );
         let meta = FastMeta {
-            code: "fast1|3|x|y".to_owned(),
+            code: "fast2|3|x|y".to_owned(),
             config: "cfg".to_owned(),
             tree: "t".repeat(64),
             facts_hash: "h".repeat(64),
+            attrs: Some(AttrSource {
+                dir: "/repo".to_owned(),
+                text: "gen/** linguist-generated\n".to_owned(),
+            }),
             files,
+            generated: Some(BTreeSet::from(["src/a.rs".to_owned()])),
         };
         let bytes = meta.encode();
         assert_eq!(FastMeta::decode(&bytes), Some(meta.clone()));
@@ -562,6 +635,15 @@ mod tests {
         assert_eq!(FastMeta::decode(&bytes[..bytes.len() - 1]), None);
         assert_eq!(FastMeta::decode(b"not a fast path"), None);
         assert_eq!(FastMeta::decode(&[]), None);
+        // Una instantánea del formato viejo (sin atributos ni generados)
+        // cae al camino completo por su magic.
+        let mut viejo = Vec::new();
+        viejo.extend_from_slice(b"MCVTRM1\0");
+        assert_eq!(FastMeta::decode(&viejo), None);
+        // Un generado que no es archivo de la instantánea es corrupción.
+        let mut roto = meta;
+        roto.generated = Some(BTreeSet::from(["src/fantasma.rs".to_owned()]));
+        assert_eq!(FastMeta::decode(&roto.encode()), None);
     }
 
     /// Candado (a) en el mapa: una edición del mismo tamaño con el mtime
@@ -573,7 +655,7 @@ mod tests {
         let root = temp_root("stamp");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
-        let antes = walk(&root, &cfg, &[]);
+        let antes = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         assert!(antes.stamp.is_some(), "un árbol legible tiene huella");
         let path = root.join("a.rs");
@@ -588,7 +670,7 @@ mod tests {
         f.set_times(std::fs::FileTimes::new().set_modified(mtime))
             .expect("repone mtime");
         drop(f);
-        let despues = walk(&root, &cfg, &[]);
+        let despues = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
         #[cfg(not(unix))]
@@ -605,7 +687,7 @@ mod tests {
         let root = temp_root("stamp-set");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
-        let uno = walk(&root, &cfg, &[]);
+        let uno = walk(&root, &cfg, &[], true);
         // touch: mtime nuevo, mismo contenido ⇒ la huella cambia (el
         // camino completo responde igual; el candado vive en el CLI).
         let f = std::fs::File::options()
@@ -618,11 +700,11 @@ mod tests {
         )
         .expect("touch");
         drop(f);
-        let dos = walk(&root, &cfg, &[]);
+        let dos = walk(&root, &cfg, &[], true);
         // Borrar + agregar: el conjunto de rutas cambia.
         std::fs::remove_file(root.join("a.rs")).expect("borra");
         std::fs::write(root.join("b.rs"), "pub fn beta() {}\n").expect("b.rs");
-        let tres = walk(&root, &cfg, &[]);
+        let tres = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         {
             assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");

@@ -50,7 +50,14 @@ auxiliary = ["crates/extract/examples/", "crates/views/examples/"]
 exclude = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
 
 [exclude]
-dirs = ["target/", "selfcheck/", "views/", "graph/", "render/", "extraction/", "scripts/", "skills/", "docs/", "crates/views/tests/golden/"]
+# Formas (T-RUST-19DT, regla única en crates/facts/src/exclude.rs): nombre
+# simple en cualquier profundidad; nombre con `/` final es lo mismo (la barra
+# solo marca directorio); ruta relativa a la raíz, exacta, con `/`.
+# `views/`, `graph/`, `render/` y `extraction/` eran carpetas del Python
+# retirado: como nombre habrían podado `crates/views` y `crates/graph`
+# enteros. `scripts/` se queda dentro porque `scripts/corpus_sintetico` está
+# declarado en [modules]; `docs/` y `skills/` son texto que --reach clasifica.
+dirs = ["target/", "selfcheck/", "crates/views/tests/golden/"]
 # Fixtures con código muerto a propósito para los tests: fuera del
 # análisis del repo (sus tests corren sobre otra raíz, sin este patrón).
 patterns = ["^selfcheck/(rust_fixture|rust_homonym|rust_init_fixture)/"]

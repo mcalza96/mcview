@@ -26,7 +26,7 @@
 //!   exclusion set is empty exactly as on a stub project.
 
 use crate::config::ProjectConfig;
-use crate::graph::Graph;
+use crate::graph::{Graph, SymbolIndex};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -140,9 +140,9 @@ pub fn count(n: &StepNode) -> (usize, usize) {
 }
 
 /// `_lane`: the line of work of a symbol.
-pub fn lane(graph: &Graph, cfg: &ProjectConfig, sid: &str) -> String {
-    let s = graph
-        .symbol(sid)
+pub fn lane(idx: &SymbolIndex, cfg: &ProjectConfig, sid: &str) -> String {
+    let s = idx
+        .get(sid)
         .unwrap_or_else(|| panic!("sequence: unknown symbol id {sid:?} (Python raises KeyError)"));
     cfg.module_of(&s.file)
 }
@@ -229,6 +229,7 @@ fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> Resolved {
 fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Resolved, String> {
     let obj = target.trim().trim_end_matches('/');
     let plegado = obj.to_lowercase();
+    let idx = graph.index();
 
     // 0 — declared surface: the symbols its targets name, as `--orient`
     // resolves it (T-RUST-19BX). Declared but unresolvable falls through.
@@ -261,7 +262,7 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
         if !ids.is_empty() {
             let mut files: Vec<String> = ids
                 .iter()
-                .filter_map(|id| graph.symbol(id))
+                .filter_map(|id| idx.get(id))
                 .map(|s| s.file.clone())
                 .collect();
             files.sort();
@@ -285,7 +286,7 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
         if !ids.is_empty() {
             let mut files: Vec<String> = ids
                 .iter()
-                .filter_map(|id| graph.symbol(id))
+                .filter_map(|id| idx.get(id))
                 .map(|s| s.file.clone())
                 .collect();
             files.sort();
@@ -379,15 +380,22 @@ struct StepCtx<'a> {
     obs: Option<&'a BTreeSet<String>>,
 }
 
-fn step(graph: &Graph, ctx: &StepCtx, sid: &str, depth: i64, seen: &BTreeSet<String>) -> StepNode {
+fn step(
+    graph: &Graph,
+    idx: &SymbolIndex,
+    ctx: &StepCtx,
+    sid: &str,
+    depth: i64,
+    seen: &BTreeSet<String>,
+) -> StepNode {
     let StepCtx {
         rank,
         top,
         inside,
         obs,
     } = *ctx;
-    let s = graph
-        .symbol(sid)
+    let s = idx
+        .get(sid)
         .unwrap_or_else(|| panic!("sequence: unknown symbol id {sid:?} (Python raises KeyError)"));
     let mut node = StepNode {
         id: sid.to_owned(),
@@ -450,7 +458,7 @@ fn step(graph: &Graph, ctx: &StepCtx, sid: &str, depth: i64, seen: &BTreeSet<Str
     let mut narrated = chosen;
     narrated.sort_by_key(|(line, _)| *line);
     for (line, target) in narrated {
-        let mut child = step(graph, ctx, &target, depth - 1, &seen2);
+        let mut child = step(graph, idx, ctx, &target, depth - 1, &seen2);
         child.line = Some(line);
         node.steps.push(child);
     }
@@ -648,14 +656,15 @@ fn trace_core(
         }
     }
     let sid = sid.expect("resolve returned no ids");
-    let starts_at = graph.symbol(&sid).expect("resolved id in symbols").loc();
+    let idx = graph.index();
+    let starts_at = idx.get(&sid).expect("resolved id in symbols").loc();
     let ctx = StepCtx {
         rank,
         top,
         inside: inside.as_ref(),
         obs,
     };
-    let tree0 = step(graph, &ctx, &sid, depth, &BTreeSet::new());
+    let tree0 = step(graph, &idx, &ctx, &sid, depth, &BTreeSet::new());
     let before = count_leaves(&tree0);
     let tree = collapse(tree0);
     let en_algun_camino = inside.as_ref().map(|s| s.len());
@@ -883,6 +892,7 @@ fn reach_all_core(
     firm_only: bool,
 ) -> ReachOutcome {
     let ids = ids.clone();
+    let sym_idx = graph.index();
 
     let closure = |edges: &BTreeMap<String, Vec<String>>| -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = ids.clone();
@@ -892,7 +902,7 @@ fn reach_all_core(
             for sid in &frontier {
                 if let Some(ds) = edges.get(sid) {
                     for d in ds {
-                        if !seen.contains(d) && graph.symbol(d).is_some() {
+                        if !seen.contains(d) && sym_idx.get(d).is_some() {
                             seen.insert(d.clone());
                             next.insert(d.clone());
                         }
@@ -939,7 +949,7 @@ fn reach_all_core(
     // sort by (-share, -symbols) keeps it on ties, as Python's does.
     let mut lines: Vec<ReachLine> = Vec::new();
     for sid in &reachable {
-        let linea = lane(graph, cfg, sid);
+        let linea = lane(&sym_idx, cfg, sid);
         let idx = match lines.iter().position(|r| r.line == linea) {
             Some(i) => i,
             None => {
@@ -974,12 +984,12 @@ fn reach_all_core(
         .iter()
         .filter(|(sid, v)| *v >= PISO_VISITAS && reachable.contains(sid.as_str()))
         .map(|(sid, v)| {
-            let s = graph.symbol(sid).expect("visited id is a symbol");
+            let s = sym_idx.get(sid).expect("visited id is a symbol");
             ReachSymbol {
                 id: sid.clone(),
                 name: s.name.clone(),
                 loc: s.loc(),
-                line: lane(graph, cfg, sid),
+                line: lane(&sym_idx, cfg, sid),
                 visits: (v * 10000.0).round_ties_even() / 10000.0,
                 unambiguous: unambiguous.contains(sid),
             }
@@ -1017,13 +1027,14 @@ fn reach_all_core(
 /// branch this crate can reach is not special-cased: `roots_by_reason`
 /// drives it, exactly as Python.
 fn door_candidates(graph: &Graph) -> (Vec<String>, String) {
+    let idx = graph.index();
     let mut puertas: Vec<(String, usize)> = Vec::new();
     for (razon, ids) in &graph.roots_by_reason {
         if razon == "root_module" {
             continue;
         }
         for sid in ids {
-            if let Some(s) = graph.symbol(sid) {
+            if let Some(s) = idx.get(sid) {
                 match puertas.iter_mut().find(|(a, _)| *a == s.file) {
                     Some(e) => e.1 += 1,
                     None => puertas.push((s.file.clone(), 1)),
@@ -1065,7 +1076,7 @@ fn door_candidates(graph: &Graph) -> (Vec<String>, String) {
 
 
 fn report_descend(
-    graph: &Graph,
+    idx: &SymbolIndex,
     cfg: &ProjectConfig,
     n: &StepNode,
     depth_lvl: usize,
@@ -1096,9 +1107,9 @@ fn report_descend(
             "{indent}{run}{mark}{} {}   [{}]{times}{echo_note}",
             pad_right(&p.name, 34),
             p.loc,
-            lane(graph, cfg, &p.id)
+            lane(idx, cfg, &p.id)
         ));
-        report_descend(graph, cfg, p, depth_lvl + 1, f);
+        report_descend(idx, cfg, p, depth_lvl + 1, f);
     }
     if let Some(off) = n.off_path {
         if off != 0 {
@@ -1124,6 +1135,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         TraceOutcome::Error(e) => return format!("\n  {e}\n"),
         TraceOutcome::Traced(r) => r,
     };
+    let idx = graph.index();
     let heaviest = if r.of_candidates > 1 {
         format!("  (the heaviest of {} symbols)", r.of_candidates)
     } else {
@@ -1143,7 +1155,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         resolve(graph, cfg, &r.entry)
             .unwrap_or_default()
             .iter()
-            .filter_map(|id| graph.symbol(id))
+            .filter_map(|id| idx.get(id))
             .filter(|s| s.name == r.entry.trim())
             .collect()
     } else {
@@ -1200,7 +1212,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         f.push(format!("    {question}"));
         f.push(String::new());
     }
-    report_descend(graph, cfg, &r.tree, 0, &mut f);
+    report_descend(&idx, cfg, &r.tree, 0, &mut f);
     f.join("\n") + "\n"
 }
 
@@ -1217,23 +1229,23 @@ pub fn mermaid_id(name: &str) -> String {
 }
 
 fn mermaid_descend(
-    graph: &Graph,
+    idx: &SymbolIndex,
     cfg: &ProjectConfig,
     n: &StepNode,
     lanes: &mut Vec<String>,
     messages: &mut Vec<(String, String, String, Option<bool>)>,
 ) {
-    let c_parent = lane(graph, cfg, &n.id);
+    let c_parent = lane(idx, cfg, &n.id);
     if !lanes.contains(&c_parent) {
         lanes.push(c_parent.clone());
     }
     for p in &n.steps {
-        let c = lane(graph, cfg, &p.id);
+        let c = lane(idx, cfg, &p.id);
         if !lanes.contains(&c) {
             lanes.push(c.clone());
         }
         messages.push((c_parent.clone(), c, p.name.clone(), p.repeats));
-        mermaid_descend(graph, cfg, p, lanes, messages);
+        mermaid_descend(idx, cfg, p, lanes, messages);
     }
 }
 
@@ -1243,9 +1255,10 @@ pub fn mermaid(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> St
         TraceOutcome::Error(e) => return e.clone(),
         TraceOutcome::Traced(r) => r,
     };
+    let idx = graph.index();
     let mut lanes: Vec<String> = Vec::new();
     let mut messages: Vec<(String, String, String, Option<bool>)> = Vec::new();
-    mermaid_descend(graph, cfg, &r.tree, &mut lanes, &mut messages);
+    mermaid_descend(&idx, cfg, &r.tree, &mut lanes, &mut messages);
     let mut lines: Vec<String> = vec!["sequenceDiagram".to_owned()];
     for c in &lanes {
         lines.push(format!("  participant {} as {}", mermaid_id(c), c));

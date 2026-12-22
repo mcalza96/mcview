@@ -33,6 +33,7 @@ pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
@@ -948,7 +949,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     };
     let idx = ResolveIndex::build(&g);
     let mut edge_build = EdgeStore::default();
-    let ts_seed = ts_ctx.as_ref().map(|_| TsCtx::nuevo(&cfg.root));
+    // T-OPT-03: un solo `TsCtx` para toda la construcción (antes se clonaba
+    // vacío por archivo): sus memos de resolución valen entre archivos.
     let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
     let mut root_acc = RootAccum::default();
     for (rel, file_facts) in facts_by_file {
@@ -960,7 +962,6 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             roots: &mut root_acc,
             idx: &idx,
         };
-        let mut ts = ts_seed.clone();
         let mut go = go_seed.clone();
         resolve(
             &g,
@@ -971,7 +972,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             cfg,
             &alias_by_file,
             rs_ctx.as_ref(),
-            ts.as_mut(),
+            ts_ctx.as_mut(),
             go.as_mut(),
         );
     }
@@ -1392,7 +1393,7 @@ fn resolve(
             };
             let destinos = sym_ids(
                 idx,
-                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig),
+                destinos_por_cadena(g, idx, &mut ts_ctx.as_deref_mut(), &archivo, orig),
             );
             if destinos.is_empty() {
                 continue;
@@ -1425,7 +1426,7 @@ fn resolve(
             };
             let destinos = sym_ids(
                 idx,
-                destinos_por_cadena(g, &mut ts_ctx.as_deref_mut(), &archivo, orig),
+                destinos_por_cadena(g, idx, &mut ts_ctx.as_deref_mut(), &archivo, orig),
             );
             if destinos.is_empty() {
                 continue;
@@ -1740,6 +1741,32 @@ fn ruta_de_tipo_concreto(
     g.dueno.values().any(|d| d == &x)
 }
 
+/// T-RUST-19DK: ¿la ruta `T::m` la sintetizó el extractor desde `self`? El
+/// dueño del llamante es `T`, así que la ruta solo puede despachar dentro de
+/// ese tipo (o de lo que su `Deref` alcance), nunca a un homónimo de otro
+/// módulo.
+fn ruta_de_self(idx: &ResolveIndex, source: Option<SymId>, path: &str) -> bool {
+    let Some(source) = source else { return false };
+    let Some(owner) = idx.dueno(source) else {
+        return false;
+    };
+    let mut segs = path.rsplit("::");
+    segs.next();
+    segs.next()
+        .is_some_and(|escrito| escrito == idx.sym_key(owner))
+}
+
+/// T-RUST-19DK: ¿`a` y `b` viven en el mismo módulo definidor? Rust no admite
+/// dos tipos homónimos en un módulo, así que el módulo identifica al tipo
+/// cuando se conoce. Sin módulo no se afirma nada: dos homónimos quedan
+/// ambiguos (evidencia débil), nunca firmes.
+fn mismo_modulo(idx: &ResolveIndex, a: SymId, b: SymId) -> bool {
+    match (idx.symmod(a), idx.symmod(b)) {
+        (Some(ma), Some(mb)) => ma == mb,
+        _ => false,
+    }
+}
+
 /// T-RUST-19BF: angosta los homónimos de `m` cuando la ruta calificada
 /// `X::m` nombra un tipo o un trait escrito. Devuelve `(candidatos, débil)`,
 /// o `None` si `X` no se puede leer (sin penúltimo segmento, o `Self` sin
@@ -1829,7 +1856,7 @@ fn angostar_despacho_calificado(
     }
     let tipos_x = idx
         .by_name_targets(&x)
-        .map(|ids| {
+        .map(|(_, ids)| {
             ids.iter()
                 .filter(|&&id| {
                     g.symbols
@@ -1882,7 +1909,7 @@ fn refer_rust(
         }
     }
     let targets = match targets {
-        Some(t) if !t.is_empty() => t,
+        Some((_, t)) if !t.is_empty() => t,
         _ => return,
     };
     // T-RUST-19BY: only a written path (`lexico`): a receiver call's path
@@ -1975,10 +2002,50 @@ fn refer_rust(
                     // reparto de siempre: no se pierde una arista que ya era
                     // firme, y si no había firme el conjunto angostado (más
                     // chico) baja el débil; vacío = ningún `m` es del tipo.
+                    // 19DK: si la ruta viene de `self` y ningún `impl` de su
+                    // tipo define `m`, se conserva el reparto de siempre.
                     match angostar_despacho_calificado(g, idx, source, path, alias, targets) {
+                        // 19DK: `self.m()` dentro de `impl T`. Si `T` es único
+                        // (`!debil`) el impl de `m` puede estar en otro archivo
+                        // y sigue firme. Si hay homónimos, solo el candidato
+                        // del mismo módulo que la llamada es ese `T`; cuando no
+                        // se puede distinguir se conserva el reparto de la
+                        // base como evidencia débil, nunca una arista firme al
+                        // homónimo.
+                        Some((quedan, debil))
+                            if !quedan.is_empty() && ruta_de_self(idx, source, path) =>
+                        {
+                            let propios: Vec<SymId> = if debil {
+                                let src = source.expect("ruta_de_self exige source");
+                                quedan
+                                    .iter()
+                                    .copied()
+                                    .filter(|&c| mismo_modulo(idx, src, c))
+                                    .collect()
+                            } else {
+                                quedan
+                            };
+                            if propios.len() == 1 {
+                                (propios, false, Vec::new())
+                            } else {
+                                match base {
+                                    Some((elegidos, _, resto)) => {
+                                        let mut todos = elegidos;
+                                        todos.extend(resto);
+                                        todos.sort_unstable();
+                                        todos.dedup();
+                                        (todos, true, Vec::new())
+                                    }
+                                    None => return,
+                                }
+                            }
+                        }
                         Some((quedan, _)) if quedan.len() == 1 => (quedan, false, Vec::new()),
                         Some((quedan, _)) => match base {
                             Some((elegidos, false, resto)) => (elegidos, false, resto),
+                            Some(reparto) if quedan.is_empty() && ruta_de_self(idx, source, path) => {
+                                reparto
+                            }
                             Some(_) if quedan.is_empty() => return,
                             Some((elegidos, _, _)) if quedan.len() < elegidos.len() => {
                                 (quedan, true, Vec::new())
@@ -2257,6 +2324,12 @@ struct TsCtx {
     /// cercano con `package.json`) y de sus `imports` ya parseados.
     paquete: BTreeMap<String, Option<String>>,
     importaciones: BTreeMap<String, Option<PaqueteImports>>,
+    /// dir → configuración efectiva ya armada (T-OPT-03): depende solo del
+    /// dir del llamante, no del archivo.
+    efectivas: BTreeMap<String, Option<Rc<TsEfectiva>>>,
+    /// dir → especificador → archivo resuelto (T-OPT-03): el mismo import
+    /// repetido en miles de archivos se resuelve una vez.
+    resoluciones: BTreeMap<String, BTreeMap<String, Option<String>>>,
 }
 
 /// T-RUST-19AP: los `imports` (`#…`) de un `package.json` ya parseados —
@@ -2343,6 +2416,8 @@ impl TsCtx {
             archivos: BTreeMap::new(),
             paquete: BTreeMap::new(),
             importaciones: BTreeMap::new(),
+            efectivas: BTreeMap::new(),
+            resoluciones: BTreeMap::new(),
         }
     }
 
@@ -2350,10 +2425,11 @@ impl TsCtx {
     /// más cercano con `package.json`, rel a root). Sin él no hay `imports`
     /// que valgan (`None`: el llamante sigue por tsconfig, como hoy).
     fn paquete_de(&mut self, llamante: &str) -> Option<String> {
-        if let Some(hit) = self.paquete.get(llamante) {
+        let dir = dir_de(llamante);
+        if let Some(hit) = self.paquete.get(dir) {
             return hit.clone();
         }
-        let mut d = dir_de(llamante);
+        let mut d = dir;
         let hallado: Option<String> = loop {
             let pj = if d.is_empty() {
                 "package.json".to_owned()
@@ -2368,8 +2444,7 @@ impl TsCtx {
             }
             d = padre_de(d);
         };
-        self.paquete
-            .insert(llamante.to_owned(), hallado.clone());
+        self.paquete.insert(dir.to_owned(), hallado.clone());
         hallado
     }
 
@@ -2481,14 +2556,13 @@ impl TsCtx {
         None
     }
 
-    /// El tsconfig/jsconfig aplicable al llamante (rel a root): el más
-    /// cercano subiendo desde su dir, sin pasar la raíz del paquete (el
+    /// El tsconfig/jsconfig aplicable a un dir (rel a root): el más
+    /// cercano subiendo desde él, sin pasar la raíz del paquete (el
     /// ancestro más cercano con `package.json`; sin él, el root).
-    fn tsconfig_para(&mut self, llamante: &str) -> Option<String> {
-        if let Some(hit) = self.aplicable.get(llamante) {
+    fn tsconfig_para(&mut self, dir: &str) -> Option<String> {
+        if let Some(hit) = self.aplicable.get(dir) {
             return hit.clone();
         }
-        let dir = dir_de(llamante);
         let mut raiz = "";
         {
             let mut d = dir;
@@ -2532,8 +2606,7 @@ impl TsCtx {
                 d = padre_de(d);
             }
         }
-        self.aplicable
-            .insert(llamante.to_owned(), hallado.clone());
+        self.aplicable.insert(dir.to_owned(), hallado.clone());
         hallado
     }
 
@@ -2584,13 +2657,25 @@ impl TsCtx {
         conf
     }
 
+    /// Configuración efectiva por dir, memoizada (T-OPT-03): depende solo
+    /// del dir del llamante, así que se arma una vez y se comparte.
+    fn efectiva(&mut self, llamante: &str) -> Option<Rc<TsEfectiva>> {
+        let dir = dir_de(llamante).to_owned();
+        if let Some(hit) = self.efectivas.get(&dir) {
+            return hit.clone();
+        }
+        let out = self.efectiva_sin_memo(&dir).map(Rc::new);
+        self.efectivas.insert(dir, out.clone());
+        out
+    }
+
     /// Configuración efectiva: los `paths` del tsconfig más cercano que los
     /// defina (la hija hereda los de la base) y el `baseUrl` más cercano;
     /// los substitutos resuelven contra el `baseUrl` (o el dir del tsconfig
     /// que aporta los `paths`). Ciclos y `extends` de paquete cortan la
     /// cadena sin loop (fail-open).
-    fn efectiva(&mut self, llamante: &str) -> Option<TsEfectiva> {
-        let mut conf_rel = self.tsconfig_para(llamante)?;
+    fn efectiva_sin_memo(&mut self, dir: &str) -> Option<TsEfectiva> {
+        let mut conf_rel = self.tsconfig_para(dir)?;
         let mut visitados: BTreeSet<String> = BTreeSet::new();
         let mut paths: Option<(String, TsPathsRaw)> = None;
         let mut base: Option<(String, String)> = None;
@@ -2601,15 +2686,15 @@ impl TsCtx {
             let Some(conf) = self.leer_conf(&conf_rel) else {
                 break;
             };
-            let dir = dir_de(&conf_rel).to_owned();
+            let conf_dir = dir_de(&conf_rel).to_owned();
             if paths.is_none() {
                 if let Some(p) = conf.paths.clone() {
-                    paths = Some((dir.clone(), p));
+                    paths = Some((conf_dir.clone(), p));
                 }
             }
             if base.is_none() {
                 if let Some(b) = conf.base_url.clone() {
-                    base = Some((dir.clone(), b));
+                    base = Some((conf_dir.clone(), b));
                 }
             }
             if paths.is_some() && base.is_some() {
@@ -2621,7 +2706,7 @@ impl TsCtx {
             if !(ext.starts_with("./") || ext.starts_with("../")) {
                 break;
             }
-            let mut sig = unir_rel(&dir, &ext);
+            let mut sig = unir_rel(&conf_dir, &ext);
             if !sig.ends_with(".json") {
                 let con_ext = format!("{sig}.json");
                 if self.root.join(&con_ext).is_file() {
@@ -2660,11 +2745,37 @@ impl TsCtx {
         })
     }
 
+    /// Resuelve un especificador (relativo léxico o no relativo por
+    /// tsconfig) al archivo conocido, con memo por (dir del llamante,
+    /// especificador) durante la construcción (T-OPT-03): el mismo import
+    /// repetido en miles de archivos del mismo dir se resuelve una vez.
+    fn resolver(
+        &mut self,
+        llamante: &str,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let dir = dir_de(llamante).to_owned();
+        if let Some(hit) = self.resoluciones.get(&dir).and_then(|m| m.get(spec)) {
+            return hit.clone();
+        }
+        let out = if spec.starts_with("./") || spec.starts_with("../") {
+            resolver_ts_relativo(llamante, spec, archivos)
+        } else {
+            self.resolver_tsconfig(llamante, spec, archivos)
+        };
+        self.resoluciones
+            .entry(dir)
+            .or_default()
+            .insert(spec.to_owned(), out.clone());
+        out
+    }
+
     /// Resuelve un especificador no relativo contra `paths`/`baseUrl` al
     /// archivo conocido (rel a root). Sin tsconfig aplicable, sin calce o
     /// sin archivo conocido no hay nada (`None`: el llamante cae al pase
     /// por nombre, como hoy).
-    fn resolver(
+    fn resolver_tsconfig(
         &mut self,
         llamante: &str,
         spec: &str,
@@ -2729,17 +2840,31 @@ fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<St
 const TOPE_REEXPORT: usize = 10;
 
 /// Resuelve un `spec` de reexport/import al archivo conocido: relativo
-/// léxico o por tsconfig. `ts` solo se re-presta (no se consume).
+/// léxico o por tsconfig, con el memo de `TsCtx` cuando está. `ts` solo se
+/// re-presta (no se consume).
 fn resolver_spec_ts(
     rel: &str,
     spec: &str,
     g: &Graph,
     ts: &mut Option<&mut TsCtx>,
 ) -> Option<String> {
-    if spec.starts_with("./") || spec.starts_with("../") {
-        resolver_ts_relativo(rel, spec, &g.by_file)
-    } else {
-        (*ts).as_deref_mut().and_then(|t| t.resolver(rel, spec, &g.by_file))
+    resolver_espec(rel, spec, &g.by_file, (*ts).as_deref_mut())
+}
+
+/// Resuelve `spec` con el memo de `TsCtx` (T-OPT-03); sin contexto, el
+/// relativo cae al sondeo léxico y el no relativo no resuelve, como antes.
+fn resolver_espec(
+    rel: &str,
+    spec: &str,
+    archivos: &BTreeMap<String, Vec<String>>,
+    ts: Option<&mut TsCtx>,
+) -> Option<String> {
+    match ts {
+        Some(t) => t.resolver(rel, spec, archivos),
+        None if spec.starts_with("./") || spec.starts_with("../") => {
+            resolver_ts_relativo(rel, spec, archivos)
+        }
+        None => None,
     }
 }
 
@@ -2772,16 +2897,6 @@ fn directos_por_default(g: &Graph, archivo: &str) -> Vec<String> {
         .collect()
 }
 
-/// `true` cuando el símbolo es exportado del archivo (por nombre o
-/// default); sin listas de export, fail-open (vale todo).
-fn es_exportado(g: &Graph, archivo: &str, nombre: &str) -> bool {
-    let tiene_listas = g.named_exports.contains_key(archivo) || g.default_exports.contains_key(archivo);
-    if !tiene_listas {
-        return true;
-    }
-    exportada(g, archivo, nombre)
-}
-
 /// `true` cuando el archivo lo carga el framework por lugar (T-RUST-19C
 /// retorno 2): el stem (base sin extensión) decide, igual que
 /// `is_convention_file` (M-474) en `views/homonyms.rs` — `page`, `layout`,
@@ -2810,6 +2925,7 @@ fn es_archivo_convenio(rel: &str) -> bool {
 /// llamante no debe caer al pase global (fail-closed).
 fn destinos_por_cadena(
     g: &Graph,
+    idx: &ResolveIndex,
     ts: &mut Option<&mut TsCtx>,
     primero: &str,
     importado: &str,
@@ -2833,7 +2949,7 @@ fn destinos_por_cadena(
             if let Some(lst) = g.by_file.get(&arch) {
                 for sid in lst {
                     if let Some(s) = g.symbols.get(sid) {
-                        if es_exportado(g, &arch, &s.name) {
+                        if idx.es_exportado(&arch, &s.name) {
                             destinos.insert(sid.clone());
                         }
                     }
@@ -2956,7 +3072,7 @@ fn refer_ts_estatico(
     // `ts` sigue vivo en el llamante vía reborrow del `&mut`.
     let destinos = sym_ids(
         idx,
-        destinos_por_cadena(g, &mut ts_opt, &archivo, importado),
+        destinos_por_cadena(g, idx, &mut ts_opt, &archivo, importado),
     );
     emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
     true
@@ -3011,16 +3127,11 @@ fn refer_ts_dinamico(
     if literal.is_empty() {
         return;
     }
-    let archivo = if literal.starts_with("./") || literal.starts_with("../") {
-        resolver_ts_relativo(rel, literal, &g.by_file)
-    } else {
-        (*ts).as_deref_mut().and_then(|t| t.resolver(rel, literal, &g.by_file))
-    };
-    let Some(archivo) = archivo else {
+    let Some(archivo) = resolver_espec(rel, literal, &g.by_file, (*ts).as_deref_mut()) else {
         return;
     };
     let buscado = if name.is_empty() { "default" } else { name };
-    let destinos = sym_ids(idx, destinos_por_cadena(g, ts, &archivo, buscado));
+    let destinos = sym_ids(idx, destinos_por_cadena(g, idx, ts, &archivo, buscado));
     emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
 }
 
@@ -3037,17 +3148,6 @@ struct TsFiltro {
     lexico: bool,
 }
 
-/// `true` cuando `(arch, name)` está exportado (por nombre o default).
-fn exportada(g: &Graph, arch: &str, name: &str) -> bool {
-    g.named_exports
-        .get(arch)
-        .is_some_and(|v| v.iter().any(|n| n == name))
-        || g
-            .default_exports
-            .get(arch)
-            .is_some_and(|v| v.iter().any(|n| n == name))
-}
-
 /// T-RUST-19C: el pase global por nombre de la fila TypeScript (reglas 0
 /// y 2). El mismo archivo siempre vale; fuera de él: sin nombres de una
 /// letra no importados, sin locales (no topes, o topes no exportados de
@@ -3057,59 +3157,47 @@ fn exportada(g: &Graph, arch: &str, name: &str) -> bool {
 /// módulo destino como hoy (18V): ya viene acotado por el receptor.
 /// Un nombre importado abraza como hoy (el módulo ya acotó o falló su
 /// resolución).
+///
+/// T-OPT-03: el predicado sobre un candidato externo ya no consulta el
+/// `Graph` por cadena; `ResolveIndex` trae las propiedades por símbolo y
+/// memoiza el resultado por (nombre, banderas), y aquí solo se separa el
+/// archivo propio (que siempre vale) y se conserva el orden de `targets`.
 fn filtrar_ts(
-    g: &Graph,
     idx: &ResolveIndex,
     rel: &str,
     name: &str,
+    clave: u32,
     targets: &[SymId],
     f: &TsFiltro,
 ) -> Vec<SymId> {
+    let rel_id = idx.file_sym(rel);
     let mut mismos: Vec<SymId> = Vec::new();
-    let mut fuera: Vec<SymId> = Vec::new();
-    for &t in targets {
-        if idx.file(t) == rel {
-            mismos.push(t);
-        } else {
-            fuera.push(t);
-        }
-    }
     if f.importado {
+        let mut fuera: Vec<SymId> = Vec::new();
+        for &t in targets {
+            if idx.file_of(t) == rel_id {
+                mismos.push(t);
+            } else {
+                fuera.push(t);
+            }
+        }
         mismos.extend(fuera);
         return mismos;
     }
-    let de_una_letra = name.chars().count() == 1;
-    fuera.retain(|&t| {
-        let s = &g.symbols[idx.sym_key(t)];
-        // Los ambientales resuelven por nombre aunque sean de una letra
-        // (`declare global { function h }`): declarados a propósito, nunca
-        // colisión accidental de un local. La regla 2 solo recorta lo no
-        // ambiental.
-        if g.ambient.contains(&(s.file.clone(), s.name.clone())) {
-            return true;
-        }
-        if de_una_letra {
-            return false;
-        }
-        if !idx.top_level(t) {
-            return false;
-        }
-        if g.es_modules.contains(&s.file)
-            && !exportada(g, &s.file, &s.name)
-            && !g.ambient.contains(&(s.file.clone(), s.name.clone()))
-        {
-            return false;
-        }
-        true
-    });
-    if f.es_modulo && f.lexico {
-        fuera.retain(|&t| {
-            let s = &g.symbols[idx.sym_key(t)];
-            g.ambient.contains(&(s.file.clone(), s.name.clone()))
-                || (!g.es_modules.contains(&s.file) && idx.top_level(t))
-        });
-    }
-    mismos.extend(fuera);
+    mismos.extend(
+        targets
+            .iter()
+            .copied()
+            .filter(|&t| idx.file_of(t) == rel_id),
+    );
+    let banderas = ResolveIndex::banderas(name.chars().count() == 1, f.es_modulo, f.lexico);
+    let externos = idx.candidatos_externos(clave, targets, banderas);
+    mismos.extend(
+        externos
+            .iter()
+            .copied()
+            .filter(|&t| idx.file_of(t) != rel_id),
+    );
     mismos
 }
 
@@ -3143,15 +3231,13 @@ fn refer_ts_importado(
             }
         }
     }
-    let archivo = if spec.starts_with("./") || spec.starts_with("../") {
-        resolver_ts_relativo(rel, spec, &g.by_file)
-    } else {
-        ts.as_deref_mut().and_then(|t| t.resolver(rel, spec, &g.by_file))
-    };
-    let Some(archivo) = archivo else {
+    let Some(archivo) = resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut()) else {
         return false;
     };
-    let destinos = sym_ids(idx, destinos_por_cadena(g, &mut ts, &archivo, importado));
+    let destinos = sym_ids(
+        idx,
+        destinos_por_cadena(g, idx, &mut ts, &archivo, importado),
+    );
     emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
     true
 }
@@ -3179,16 +3265,20 @@ fn refer(
         );
         return;
     }
-    let mut targets = idx.by_name_targets(name);
-    if targets.is_none() {
-        // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
-        let real = alias.and_then(|a| a.get(name));
-        targets = real.and_then(|r| idx.by_name_targets(r));
-    }
-    let targets = match targets {
-        Some(t) if !t.is_empty() => t.to_vec(),
-        _ => return,
+    // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
+    let (clave, targets) = match idx.by_name_targets(name) {
+        Some(hit) => hit,
+        None => match alias
+            .and_then(|a| a.get(name))
+            .and_then(|real| idx.by_name_targets(real))
+        {
+            Some(hit) => hit,
+            None => return,
+        },
     };
+    if targets.is_empty() {
+        return;
+    }
 
     let source = idx.owner(rel, line);
     if let Some(src) = source {
@@ -3203,13 +3293,13 @@ fn refer(
 
     // T-RUST-19C: la fila TypeScript filtra el pase global (reglas 0 y 2);
     // el resto de lenguajes entra intacto.
-    let targets = match ts {
-        Some(f) => {
-            let filtrados = filtrar_ts(g, idx, rel, name, &targets, f);
-            if filtrados.is_empty() {
+    let filtrados: Option<Vec<SymId>> = ts.map(|f| filtrar_ts(idx, rel, name, clave, targets, f));
+    let targets: &[SymId] = match &filtrados {
+        Some(v) => {
+            if v.is_empty() {
                 return;
             }
-            filtrados
+            v
         }
         None => targets,
     };
@@ -3220,7 +3310,7 @@ fn refer(
         source,
         rel,
         line,
-        &targets,
+        targets,
         &[],
         cuota,
         cuota,

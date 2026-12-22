@@ -14,10 +14,11 @@
 //! skipped), exactly the Python `_Cache` stamp rule. The config is reloaded
 //! on every call; a changed stamp rebuilds the project.
 
-use mcview_facts::{discover, Config as FactsConfig};
+use mcview_facts::{discover, Config as FactsConfig, DirExcludes};
 use mcview_graph::contracts::{self, Kind as ContractKind};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
+use crate::cmd_common::{estados_validos, ORDEN};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
@@ -28,6 +29,16 @@ const PROTOCOL: &str = "2024-11-05";
 const VERSION: &str = "1.0.0";
 const INSTRUCTIONS: &str = include_str!("mcp_instructions.txt");
 const TOOLS_JSON: &str = include_str!("mcp_tools.json");
+
+/// Where `mcp_instructions.txt` inserts the question→command card: the text
+/// keeps the marker, never a copy of the card (T-RUST-19DE).
+const CARD_MARKER: &str = "{{card}}";
+
+/// The server instructions with the card filled in from its single source
+/// (`crate::card::CARD`).
+fn instructions() -> String {
+    INSTRUCTIONS.replace(CARD_MARKER, crate::card::CARD)
+}
 
 const CAVEAT_MASS: &str = "mass is STRUCTURAL CENTRALITY, not importance and not real frequency. Measured against a runtime probe it does NOT predict execution (AUC 0.506). A file at the top is one that many paths from the roots cross — plumbing, usually.";
 const CAVEAT_DEAD: &str = "DEAD_CANDIDATE is a HYPOTHESIS, not a deletion order: it means no static evidence of use. Names reached only through a string (a registry, mock.patch, config dispatch) are invisible to it. Confirm with runtime or by hand before deleting.";
@@ -43,14 +54,6 @@ const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A 
 const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
-const ORDEN: [&str; 5] = [
-    "ALIVE_PRODUCT",
-    "ALIVE_PRODUCT_WEAK",
-    "ALIVE_NOT_PRODUCT",
-    "ALIVE_BY_NESTING",
-    "DEAD_CANDIDATE",
-];
-
 // ------------------------------------------------------------ python-flavoured args
 
 /// A `tools/call` failure the Python server would surface as `isError`
@@ -59,6 +62,9 @@ const ORDEN: [&str; 5] = [
 enum CallErr {
     Missing(String),
     Fail(String),
+    /// A tool-level failure that keeps the tool's own JSON payload: the
+    /// result carries `isError: true` and the payload as its text.
+    Tool(Value),
 }
 
 fn fail<T>(msg: String) -> Result<T, CallErr> {
@@ -242,8 +248,8 @@ impl Project {
 }
 
 /// Python `_Cache._newest`: max mtime over `.py`/`.ts`/`.tsx`/`.toml` files
-/// under the root, ignored directory names pruned.
-fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
+/// under the root, `[exclude].dirs` pruned by the one rule.
+fn newest_mtime(root: &Path, excludes: &mut DirExcludes) -> f64 {
     let mut newest = 0.0f64;
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -255,11 +261,8 @@ fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
             let path = entry.path();
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if !ignored.contains(&name) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) {
                     stack.push(path);
                 }
                 continue;
@@ -304,7 +307,9 @@ impl Server {
     /// Python `_Cache.get`: reload the config, stamp-check, reuse or rebuild.
     fn project(&mut self, cfg_path: &str) -> Result<&mut Project, CallErr> {
         let cfg = FactsConfig::load(Path::new(cfg_path)).map_err(|e| CallErr::Fail(e))?;
-        let stamp = newest_mtime(&cfg.root, &cfg.ignored_dirs);
+        let mut excludes = cfg.dir_excludes();
+        let stamp = newest_mtime(&cfg.root, &mut excludes);
+        excludes.warn_unmatched();
         let hit = match self.cache.get_mut(cfg_path) {
             Some((hit_stamp, project)) if *hit_stamp == stamp => {
                 project.fresh_cfg = cfg.clone();
@@ -552,6 +557,14 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     }
     let lim = py_int(args, "limit", 25)?;
     let level_name = level_v.and_then(Value::as_str).unwrap_or("");
+    // T-RUST-19DS: un nivel que no existe no puede volver como
+    // `total: 0` y parecer un nivel vacío; se nombran los válidos.
+    if !ORDEN.contains(&level_name) {
+        return fail(format!(
+            "unknown level: '{level_name}'; valid levels: {}",
+            estados_validos()
+        ));
+    }
     let mut chosen: Vec<&mcview_views::graph::Symbol> = match level_v.and_then(Value::as_str) {
         Some(level) => vgraph
             .levels
@@ -714,12 +727,12 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
             error,
             modules,
             coincidencias,
-        }) => Ok(obj(vec![
+        }) => Err(CallErr::Tool(obj(vec![
             ("error", Value::String(error)),
             ("modules", serde_json::json!(modules)),
             ("coincidencias", serde_json::json!(coincidencias)),
             ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-        ])),
+        ]))),
         Err(OrientError::Message { error }) => Ok(obj(vec![
             ("error", Value::String(error)),
             ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
@@ -1777,7 +1790,7 @@ pub fn serve() -> i32 {
                                     ("version", Value::String(VERSION.to_owned())),
                                 ]),
                             ),
-                            ("instructions", Value::String(INSTRUCTIONS.to_owned())),
+                            ("instructions", Value::String(instructions())),
                         ]),
                     ),
                 ]);
@@ -1847,6 +1860,17 @@ pub fn serve() -> i32 {
                             ),
                         ])
                     }
+                    Err(CallErr::Tool(payload)) => {
+                        let mut result = text_result(&payload);
+                        if let Value::Object(m) = &mut result {
+                            m.insert("isError".to_owned(), Value::Bool(true));
+                        }
+                        obj(vec![
+                            ("jsonrpc", Value::String("2.0".to_owned())),
+                            ("id", id_v),
+                            ("result", result),
+                        ])
+                    }
                 };
                 send(&mut out, &resp);
             }
@@ -1872,4 +1896,47 @@ pub fn serve() -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// T-RUST-19DT: el sello de la caché del MCP poda `[exclude].dirs` con la
+    /// misma regla (un archivo bajo una carpeta excluida no mueve el sello).
+    #[test]
+    fn newest_mtime_prunes_exclude_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "mcview-mcp-newest-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(root.join("target")).expect("target");
+        let set = |rel: &str, secs: u64| {
+            let path = root.join(rel);
+            std::fs::write(&path, "x = 1\n").expect("write");
+            let file = std::fs::File::options().write(true).open(&path).expect("open");
+            file.set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+            )
+            .expect("set mtime");
+        };
+        set("src/a.py", 1_000);
+        set("target/gen.py", 2_000);
+
+        let mut excludes = DirExcludes::new();
+        excludes.declare("target/");
+        assert_eq!(
+            newest_mtime(&root, &mut excludes),
+            1_000.0,
+            "gen.py en target/ no mueve el sello"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -46,7 +46,7 @@ fn islands_dice_donde_cortar() {
 fn repo_con_historia(dir: &Path) {
     git(dir, &["init", "-q"]);
     write(dir, ".gitignore", ".mcview/\n");
-    write(dir, "mcview.toml", "root = \"sub\"\nlanguage = \"python\"\n");
+    write(dir, "mcview.toml", "[project]\nname = \"p\"\nroot = \"sub\"\n");
     for m in ["uno", "dos", "tres"] {
         write(dir, &format!("sub/{m}.py"), &format!("def {m}_a():\n    return 1\n"));
         git(dir, &["add", "."]);
@@ -66,7 +66,7 @@ fn diff_y_views_miran_el_repositorio_de_la_configuracion() {
     std::fs::create_dir_all(&fuera).unwrap();
     repo_con_historia(&repo);
     let dentro_diff = json(&repo, &["--diff", "HEAD~1"]);
-    assert_eq!(dentro_diff["net_symbols"]["sub"], 2, "{dentro_diff}");
+    assert_eq!(dentro_diff["net_total"], 2, "{dentro_diff}");
     let dentro_views = json(&repo, &["--views"]);
     assert!(dentro_views["nnz"]["evolutiva"].as_u64() > Some(0), "{dentro_views}");
 
@@ -167,16 +167,18 @@ fn check_dead_git_fecha_cada_simbolo_en_el_texto() {
 fn la_vista_evolutiva_cuenta_los_archivos_de_cualquier_lenguaje() {
     let dir = Dir(fixture("evolutiva"));
     git(&dir.0, &["init", "-q"]);
-    write(&dir.0, "mcview.toml", "language = \"rust\"\n");
+    write(&dir.0, "mcview.toml", "[project]\nname = \"p\"\nlanguage = \"rust\"\n");
     // Juntos en un commit que además toca un archivo fuera del índice.
     write(&dir.0, "leeme.md", "hola\n");
-    write(&dir.0, "src/uno.rs", "pub fn uno() -> i32 {\n    1\n}\n");
-    write(&dir.0, "src/dos.rs", "pub fn dos() -> i32 {\n    2\n}\n");
+    write(&dir.0, "src/uno.rs", "pub fn uno() -> i32 {\n    uno_b()\n}\n\nfn uno_b() -> i32 {\n    1\n}\n");
+    write(&dir.0, "src/dos.rs", "pub fn dos() -> i32 {\n    dos_b()\n}\n\nfn dos_b() -> i32 {\n    2\n}\n");
     git(&dir.0, &["add", "."]);
     git(&dir.0, &["commit", "-qm", "juntos"]);
     let v = json(&dir.0, &["--views"]);
-    assert_eq!(v["symbols"], 2, "{v}");
-    assert_eq!(v["nnz"]["evolutiva"], 2, "{v}");
+    // Quedan tres de los cuatro: el de más grado se quita como hub. El que
+    // está solo en su archivo coincide con los dos del otro, en ambos sentidos.
+    assert_eq!(v["symbols"], 3, "{v}");
+    assert_eq!(v["nnz"]["evolutiva"], 4, "{v}");
 }
 
 fn proyecto_sin_camino(dir: &Path) {
@@ -336,6 +338,7 @@ fn un_modificador_que_el_modo_no_lee_es_error_de_uso() {
 fn los_modificadores_que_el_modo_lee_pasan() {
     let dir = Dir(fixture("modificadores-ok"));
     proyecto_sin_camino(&dir.0);
+    write(&dir.0, "mcview.toml", "[surfaces]\npuerta = \"entrada\"\n");
     for args in [
         &["--config", "mcview.toml", "--json", "--no-duplicates"][..],
         &["--duplicates", "--all", "--json"],
@@ -349,7 +352,7 @@ fn los_modificadores_que_el_modo_lee_pasan() {
         &["--reach", "--limit", "1"],
         &["--bridges", "--html"],
         &["--blueprint", "--runtime", "--json"],
-        &["--atlas", "--from", "entrada", "--json"],
+        &["--atlas", "--from", "puerta", "--json"],
         &["--atlas", "--workshop"],
         &["--modules", "--inflation", "1.5"],
         &["--check-dead", "--root", ".", "--symbols", "medio", "--git", "--json"],

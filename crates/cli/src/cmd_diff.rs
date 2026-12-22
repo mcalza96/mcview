@@ -278,6 +278,26 @@ pub(crate) fn changed_symbols(
             } else {
                 "body"
             };
+            // T-RUST-19DJ: a body change names the sibling match/if arms it
+            // did not touch. Only Rust knows arms; elsewhere the field is
+            // absent, never a false empty.
+            let untouched = if change == "body"
+                && mcview_extract::entry_for_path(&file).map(|e| e.id) == Some("rust")
+            {
+                Some(
+                    mcview_extract::untouched_arms(&old, &new)
+                        .into_iter()
+                        .map(|a| {
+                            serde_json::json!({
+                                "loc": format!("{file}:{}", *line + a.line - 1),
+                                "arm": a.arm,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            };
             let id = graph
                 .symbols
                 .iter()
@@ -305,14 +325,18 @@ pub(crate) fn changed_symbols(
                 .and_then(|id| outside.get(id))
                 .cloned()
                 .unwrap_or_default();
-            out.push(serde_json::json!({
+            let mut entry = serde_json::json!({
                 "symbol": name,
                 "loc": format!("{file}:{line}"),
                 "end_line": end,
                 "change": change,
                 "callers_outside_diff": outside_sites,
                 "callers_total": total,
-            }));
+            });
+            if let Some(arms) = untouched {
+                entry["untouched_arms"] = serde_json::Value::Array(arms);
+            }
+            out.push(entry);
         }
     }
     Ok(out)

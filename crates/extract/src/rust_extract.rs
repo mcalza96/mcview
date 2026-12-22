@@ -71,7 +71,7 @@
 
 use mcview_facts::{BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use tree_sitter::Node;
+use tree_sitter::{Node, Point};
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
@@ -2926,18 +2926,24 @@ fn fn_blocks(fn_node: Node) -> Vec<(u32, String, String)> {
     out
 }
 
+/// Parse `src` as Rust: `None` when the grammar cannot be loaded or the
+/// text yields no tree.
+fn rust_tree(src: &str) -> Option<tree_sitter::Tree> {
+    let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(&language).is_err() {
+        return None;
+    }
+    parser.parse(src, None)
+}
+
 /// Extract one Rust source text into [`FileFacts`], resolving module
 /// paths against the root-relative `rel` (`crates/mi-caja/src/ayuda.rs` →
 /// crate `mi_caja`, file module `[ayuda]`). A text the grammar only
 /// partly parses still yields the facts of its intact items
 /// (T-RUST-04Q3), never a panic.
 pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
-    let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Some(FileFacts::default());
-    }
-    let Some(tree) = parser.parse(src, None) else {
+    let Some(tree) = rust_tree(src) else {
         return Some(FileFacts::default());
     };
     let root = tree.root_node();
@@ -3904,4 +3910,304 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
 /// panic.
 pub fn extract_rust(src: &str) -> Option<FileFacts> {
     extract_rust_for_path("", src)
+}
+
+/// T-RUST-19DJ: a sibling arm the diff left untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UntouchedArm {
+    /// 1-based line of the arm inside the `after` text.
+    pub line: u32,
+    /// The arm's pattern (`match`, guard included) or condition (`if`).
+    pub arm: String,
+}
+
+/// Lines of `after` the diff rewrote, plus where it only removed lines.
+struct LineDiff {
+    /// 1-based line of `after` → column range (bytes) the rewrite changed
+    /// on it. Columns and not just lines: two arms of `if c { a } else { b }`
+    /// share one line, and only the range says which one moved.
+    changed: BTreeMap<u32, std::ops::Range<usize>>,
+    /// 0-based rows of `after` where `before` lost a line: the removal's
+    /// insertion point, so a deletion inside an arm still marks it.
+    removed_at: BTreeSet<usize>,
+}
+
+impl LineDiff {
+    /// Whether the node spanning `start..=end` holds a change.
+    fn touches(&self, start: Point, end: Point) -> bool {
+        // A pure deletion leaves no line to mark: its insertion point is
+        // the row after the deleted text, inside the arm it sat in.
+        if (start.row + 1..=end.row).any(|r| self.removed_at.contains(&r)) {
+            return true;
+        }
+        for (&line, span) in self
+            .changed
+            .range(((start.row + 1) as u32)..=((end.row + 1) as u32))
+        {
+            let row = line as usize - 1;
+            let hit = if row > start.row && row < end.row {
+                true
+            } else if row == start.row && row == end.row {
+                span.start < end.column && span.end > start.column
+            } else if row == start.row {
+                span.end > start.column
+            } else {
+                span.start < end.column
+            };
+            if hit {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Line diff of `before` → `after` by LCS, with the common prefix and
+/// suffix kept out of the table: a function body usually changes in a few
+/// lines, not everywhere. Above 4M cells the middle is marked changed
+/// wholesale rather than paid for with a huge table.
+fn changed_lines(before: &str, after: &str) -> LineDiff {
+    const LINE_DIFF_CELLS: usize = 4_000_000;
+    let a: Vec<&str> = before.lines().collect();
+    let b: Vec<&str> = after.lines().collect();
+    let mut pre = 0;
+    while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < a.len() - pre && suf < b.len() - pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf] {
+        suf += 1;
+    }
+    let (am, bm) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
+    let (n, m) = (am.len(), bm.len());
+    let mut diff = LineDiff {
+        changed: BTreeMap::new(),
+        removed_at: BTreeSet::new(),
+    };
+    if n == 0 || n.saturating_mul(m) > LINE_DIFF_CELLS {
+        diff.changed
+            .extend((0..m).map(|j| ((pre + j + 1) as u32, 0..bm[j].len())));
+        return diff;
+    }
+    if m == 0 {
+        // Everything left was deleted: no new line to mark, but the
+        // insertion point is what marks the arm the deletion sat in.
+        diff.removed_at.insert(pre);
+        return diff;
+    }
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in 1..=n {
+        for j in 1..=m {
+            dp[i][j] = if am[i - 1] == bm[j - 1] {
+                dp[i - 1][j - 1] + 1
+            } else {
+                dp[i - 1][j].max(dp[i][j - 1])
+            };
+        }
+    }
+    // Backtrack to a script of matches (0), deletions (1) and insertions
+    // (2); read it forward so each hunk is a run between two matches.
+    let mut ops: Vec<(u8, usize)> = Vec::new();
+    let (mut i, mut j) = (n, m);
+    while i > 0 && j > 0 {
+        if am[i - 1] == bm[j - 1] {
+            ops.push((0, 0));
+            i -= 1;
+            j -= 1;
+        } else if dp[i - 1][j] >= dp[i][j - 1] {
+            ops.push((1, i - 1));
+            i -= 1;
+        } else {
+            ops.push((2, j - 1));
+            j -= 1;
+        }
+    }
+    while i > 0 {
+        ops.push((1, i - 1));
+        i -= 1;
+    }
+    while j > 0 {
+        ops.push((2, j - 1));
+        j -= 1;
+    }
+    ops.reverse();
+    let mut hunk: Vec<(u8, usize)> = Vec::new();
+    let mut hunk_start = 0usize;
+    let mut row = 0usize;
+    for (kind, x) in ops {
+        if kind == 0 {
+            if !hunk.is_empty() {
+                diff_hunk(&mut diff, &hunk, hunk_start, pre, am, bm);
+                hunk.clear();
+            }
+            row += 1;
+        } else {
+            if hunk.is_empty() {
+                hunk_start = row;
+            }
+            if kind == 2 {
+                row += 1;
+            }
+            hunk.push((kind, x));
+        }
+    }
+    if !hunk.is_empty() {
+        diff_hunk(&mut diff, &hunk, hunk_start, pre, am, bm);
+    }
+    diff
+}
+
+/// One hunk of the diff script: consecutive deletions and insertions. The
+/// k-th deletion paired with the k-th insertion is a rewritten line, and
+/// its changed columns are what the two lines do not share; an inserted
+/// line with no pair is changed whole. Deletions past the insertions leave
+/// no line to mark, so their insertion point marks the arm they sat in.
+fn diff_hunk(
+    diff: &mut LineDiff,
+    hunk: &[(u8, usize)],
+    start: usize,
+    pre: usize,
+    am: &[&str],
+    bm: &[&str],
+) {
+    let dels: Vec<usize> = hunk.iter().filter(|(k, _)| *k == 1).map(|(_, x)| *x).collect();
+    let ins: Vec<usize> = hunk.iter().filter(|(k, _)| *k == 2).map(|(_, x)| *x).collect();
+    for (k, &j) in ins.iter().enumerate() {
+        let span = match dels.get(k) {
+            Some(&i) => changed_span(am[i], bm[j]),
+            None => 0..bm[j].len(),
+        };
+        diff.changed.insert((pre + j + 1) as u32, span);
+    }
+    if dels.len() > ins.len() {
+        diff.removed_at.insert(pre + start);
+    }
+}
+
+/// Byte range of `new` a rewrite of `old` into `new` changed: between the
+/// common prefix and the common suffix, counted in chars so a multibyte
+/// character is never split.
+fn changed_span(old: &str, new: &str) -> std::ops::Range<usize> {
+    let o: Vec<char> = old.chars().collect();
+    let n: Vec<char> = new.chars().collect();
+    let mut p = 0;
+    while p < o.len() && p < n.len() && o[p] == n[p] {
+        p += 1;
+    }
+    let mut s = 0;
+    while s < o.len() - p && s < n.len() - p && o[o.len() - 1 - s] == n[n.len() - 1 - s] {
+        s += 1;
+    }
+    let start = n[..p].iter().map(|c| c.len_utf8()).sum();
+    let end = n[..n.len() - s].iter().map(|c| c.len_utf8()).sum();
+    start..end
+}
+
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// T-RUST-19DJ: the sibling arms of a `match` or `if/else` that the diff
+/// between `before` and `after` did not touch, when another arm of the
+/// same construct did change. Lines are 1-based inside `after`. An arm
+/// counts as touched when the diff rewrites any of its lines (or deletes
+/// a line inside it); a construct with no touched arm, or with every arm
+/// touched, reports nothing. Empty for a change outside every arm.
+pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
+    let Some(tree) = rust_tree(after) else {
+        return Vec::new();
+    };
+    let diff = changed_lines(before, after);
+    let mut out = Vec::new();
+    for n in walk(tree.root_node()) {
+        match n.kind() {
+            "match_expression" => {
+                let Some(body) = n.child_by_field_name("body") else { continue };
+                let arms: Vec<Node> = children_of(body)
+                    .into_iter()
+                    .filter(|c| c.kind() == "match_arm")
+                    .collect();
+                if arms.len() < 2 {
+                    continue;
+                }
+                let hit: Vec<bool> = arms
+                    .iter()
+                    .map(|a| diff.touches(a.start_position(), a.end_position()))
+                    .collect();
+                if !hit.iter().any(|h| *h) || hit.iter().all(|h| *h) {
+                    continue;
+                }
+                for (arm, touched) in arms.iter().zip(hit) {
+                    if touched {
+                        continue;
+                    }
+                    let mut label = arm
+                        .child_by_field_name("pattern")
+                        .map(|p| norm(text(p, after)))
+                        .unwrap_or_default();
+                    // The guard is a sibling `match_guard` in this grammar,
+                    // not a field: `if cond` travels with the pattern.
+                    if let Some(g) = children_of(*arm).into_iter().find(|c| c.kind() == "match_guard") {
+                        label.push(' ');
+                        label.push_str(&norm(text(g, after)));
+                    }
+                    out.push(UntouchedArm {
+                        line: line_of(*arm),
+                        arm: label,
+                    });
+                }
+            }
+            "if_expression" => {
+                // `else if` is not a construct of its own: the chain is
+                // one `if` and all its branches are siblings.
+                if n.parent().is_some_and(|p| p.kind() == "else_clause") {
+                    continue;
+                }
+                let mut branches: Vec<(String, Node)> = Vec::new();
+                let mut last_else = None;
+                let mut cur = n;
+                while let Some(c) = cur.child_by_field_name("consequence") {
+                    let label = cur
+                        .child_by_field_name("condition")
+                        .map(|cond| norm(text(cond, after)))
+                        .unwrap_or_default();
+                    branches.push((label, c));
+                    let Some(alt) = cur.child_by_field_name("alternative") else { break };
+                    match code_children(alt).into_iter().next() {
+                        Some(inner) if inner.kind() == "if_expression" => cur = inner,
+                        Some(_) => {
+                            last_else = Some(alt);
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+                let hits: Vec<bool> = branches
+                    .iter()
+                    .map(|(_, c)| diff.touches(c.start_position(), c.end_position()))
+                    .collect();
+                let else_hit = last_else.map(|a| diff.touches(a.start_position(), a.end_position()));
+                let all: Vec<bool> = hits.iter().copied().chain(else_hit).collect();
+                if !all.iter().any(|h| *h) || all.iter().all(|h| *h) {
+                    continue;
+                }
+                for ((label, c), hit) in branches.iter().zip(hits) {
+                    if !hit {
+                        out.push(UntouchedArm {
+                            line: line_of(*c),
+                            arm: label.clone(),
+                        });
+                    }
+                }
+                if let (Some(a), Some(false)) = (last_else, else_hit) {
+                    out.push(UntouchedArm {
+                        line: line_of(a),
+                        arm: "else".to_owned(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }

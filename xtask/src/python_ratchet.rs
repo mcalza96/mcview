@@ -125,7 +125,7 @@ fn candados() -> Vec<String> {
     }
 }
 
-/// `(exit_code, stdout_lines)` — the gate discards the lines.
+/// `(exit_code, stdout_lines)` — the gate prints the lines when it fails.
 pub fn check(root: &Path) -> (i32, Vec<String>) {
     let fallos_candados = candados();
     let mut lines: Vec<String> = fallos_candados.iter().map(|f| format!("  ✗ {f}")).collect();

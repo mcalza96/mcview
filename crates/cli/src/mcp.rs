@@ -1,20 +1,16 @@
 //! `mcview --mcp` — stdio JSON-RPC 2.0 server (T-RUST-08).
 //!
-//! Hand-written protocol, mirror of `mcp_server.py` (no MCP framework crate):
-//! newline-delimited JSON-RPC with `initialize`, `tools/list` and `tools/call`.
-//! Tool payloads are assembled from the same computations the CLI uses
-//! (`mcview-views`/`mcview-graph` over `mcview-facts`) plus the caveats and
-//! wrapper errors of the Python server, so a client cannot tell the two
-//! servers apart except for the deltas declared in the ticket report
-//! (orient `flow`, Python-file twins, the cross-repo weave, and the tools
-//! still listed as not ported: `mcview_init` and a found `mcview_route`).
+//! Hand-written protocol (no MCP framework crate): newline-delimited JSON-RPC
+//! with `initialize`, `tools/list` and `tools/call`. Each tool calls the same
+//! function as its command and returns that `--json`, plus the caveats that
+//! must travel with it.
 //!
 //! Cache: one project per config path. Its stamp is the path, mtime and length
 //! of every file of a registered language and every `.toml` under the config
 //! root (excluded folders skipped). The config is reloaded on every call; a
 //! changed stamp rebuilds the project.
 
-use mcview_facts::{discover, is_git_tree, Config as FactsConfig, DirExcludes};
+use mcview_facts::{absolute, discover, is_git_tree, Config as FactsConfig, DirExcludes};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
 use crate::cmd_common::{estados_validos, ORDEN};
@@ -22,11 +18,11 @@ use mcview_views::orient::{qualified_choices, SymbolChoice};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 const PROTOCOL: &str = "2024-11-05";
-const VERSION: &str = "1.0.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INSTRUCTIONS: &str = include_str!("mcp_instructions.txt");
 const TOOLS_JSON: &str = include_str!("mcp_tools.json");
 
@@ -54,11 +50,11 @@ const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A 
 const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
-// ------------------------------------------------------------ python-flavoured args
+// ------------------------------------------------------------------------ args
 
-/// A `tools/call` failure the Python server would surface as `isError`
-/// (first line of `"{type}: {message}"`) or, for a missing config, as the
-/// `{"error": …, "next": "mcview_init"}` result.
+/// A `tools/call` failure: `isError` with a `"{type}: {message}"` text, `isError`
+/// with an object, or, for a missing config, the
+/// `{"error": …, "next": "mcview --init"}` result.
 enum CallErr {
     Missing(String),
     Fail(String),
@@ -99,7 +95,7 @@ fn type_name(v: &Value) -> &'static str {
     }
 }
 
-/// Python `str(value)` for the scalars that can show up in a name or a
+/// Text of the scalars that can show up in a name or a
 /// `method not found:` message.
 fn py_display(v: &Value) -> String {
     match v {
@@ -121,7 +117,7 @@ fn key_error<T>(key: &str) -> Result<T, CallErr> {
     fail(format!("KeyError: '{key}'"))
 }
 
-/// `a[key]` where Python then calls `.strip()` on it (`orient.resolve`).
+/// A required text argument.
 fn arg_string(args: &Map<String, Value>, key: &str) -> Result<String, CallErr> {
     match args.get(key) {
         None => key_error(key),
@@ -133,7 +129,7 @@ fn arg_string(args: &Map<String, Value>, key: &str) -> Result<String, CallErr> {
     }
 }
 
-/// Python `int(a.get(key, default))`.
+/// An integer argument; text that spells an integer counts.
 fn py_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, CallErr> {
     let v = match args.get(key) {
         None => return Ok(default),
@@ -174,13 +170,10 @@ fn py_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, Cal
 // --------------------------------------------------------------------- project
 
 struct Project {
-    /// Config reloaded on the latest call (Python loads it fresh per call).
+    /// Config reloaded on the latest call.
     fresh_cfg: FactsConfig,
-    /// Live index from `mcview-index` (T-RUST-10B): owns the fact
-    /// collection, the resolved/views graphs, PageRank and the runtime
-    /// census — exactly what the thin CLI consumes. The config the
-    /// index was built with is `index.config()` (`project.cfg` in
-    /// Python); `fresh_cfg` above is the per-call reload.
+    /// Live index: facts, views graph, PageRank and runtime census. The
+    /// config it was built with is `index.config()`.
     index: Index,
 }
 
@@ -263,7 +256,7 @@ impl Server {
         }
     }
 
-    /// Python `_Cache.get`: reload the config, stamp-check, reuse or rebuild.
+    /// Reload the config, stamp-check, reuse or rebuild.
     fn project(&mut self, cfg_path: &str) -> Result<&mut Project, CallErr> {
         let cfg = FactsConfig::load(Path::new(cfg_path)).map_err(|e| CallErr::Fail(e))?;
         let mut excludes = cfg.dir_excludes();
@@ -286,23 +279,6 @@ impl Server {
     }
 }
 
-fn normalise_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    if out.as_os_str().is_empty() {
-        out.push(".");
-    }
-    out
-}
-
 fn expanduser(s: &str) -> String {
     if s == "~" || s.starts_with("~/") {
         if let Ok(home) = std::env::var("HOME") {
@@ -312,8 +288,8 @@ fn expanduser(s: &str) -> String {
     s.to_owned()
 }
 
-/// Python `_resolve_config`: discover walking up from `projectPath` (or the
-/// cwd), else the `_Missing` error with its exact next step.
+/// Discover the config walking up from `projectPath` (or the cwd), else the
+/// `Missing` error with its exact next step.
 fn resolve_config(args: &Map<String, Value>) -> Result<String, CallErr> {
     let project_v = args.get("project");
     let project_name: Option<String> = match project_v {
@@ -340,12 +316,7 @@ fn resolve_config(args: &Map<String, Value>) -> Result<String, CallErr> {
                 }
             };
             let expanded = expanduser(&s);
-            let p = Path::new(&expanded);
-            let abs = if p.is_absolute() {
-                normalise_lexical(p)
-            } else {
-                normalise_lexical(&cwd.join(p))
-            };
+            let abs = absolute(Path::new(&expanded));
             src_display = Some(abs.to_string_lossy().into_owned());
             src_path = Some(PathBuf::from(expanded));
         }
@@ -723,10 +694,8 @@ fn tool_process(
 
     let want_runtime = args.get("runtime").map(truthy).unwrap_or(false);
     let obs_map = if want_runtime {
-        // The index caches the census against its facts hash; the
-        // Python server re-reads the liveness files on every call, so
-        // refresh first. New files landing without a source change
-        // are then seen, exactly as before.
+        // The index caches the census against its facts hash, and new
+        // liveness files can land without a source change.
         server.index.refresh_runtime();
         server.index.runtime().clone()
     } else {
@@ -756,7 +725,7 @@ fn tool_process(
     };
 
     // `all` branch. `all` and `to` do not compose, and that error is
-    // returned before any depth is read, exactly as Python.
+    // returned before any depth is read.
     if args.get("all").map(truthy).unwrap_or(false) {
         if has_to {
             return Ok(obj(vec![(
@@ -805,9 +774,7 @@ fn tool_process(
     }
 
     // Narrative branch. `to` shapes the walk inside this project
-    // (T-RUST-19CB): the same `route_inside` the CLI uses. A truthy
-    // non-string `to` is the AttributeError Python would raise on
-    // `.strip()`.
+    // (T-RUST-19CB): the same `route_inside` the CLI uses.
     let depth = py_int(args, "depth", 4)?;
     let dst: Option<String> = if has_to {
         match &to_v {
@@ -1157,7 +1124,8 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
             ),
         )]));
     }
-    let args: &Map<String, Value> = match args_v {
+    let none = Map::new();
+    let args = match args_v {
         Value::Object(m) => m,
         other if truthy(other) => {
             return fail(format!(
@@ -1165,27 +1133,8 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
                 type_name(other)
             ))
         }
-        _ => {
-            // `p.get("arguments") or {}` — a falsy value means no arguments.
-            // Leak-free path: use a static empty map via a thread-local is
-            // overkill; the empty map lives for the call in a local below.
-            return call_with_empty_args(srv, name_v);
-        }
+        _ => &none,
     };
-    call_inner(srv, name_v, args)
-}
-
-fn call_with_empty_args(srv: &mut Server, name_v: &Value) -> Result<Value, CallErr> {
-    let empty = Map::new();
-    call_inner(srv, name_v, &empty)
-}
-
-fn call_inner(
-    srv: &mut Server,
-    name_v: &Value,
-    args: &Map<String, Value>,
-) -> Result<Value, CallErr> {
-    let name = name_v.as_str().unwrap_or("");
     let cfg_path = resolve_config(args)?;
     // T-RUST-19CJ: exists and diff read the config, the files on disk and
     // git, and route weaves every project of the workspace; none needs this

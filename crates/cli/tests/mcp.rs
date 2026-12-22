@@ -92,13 +92,13 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
-fn initialize_and_tools_list_match_the_python_contract() {
+fn initialize_and_tools_list_keep_the_contract() {
     let dir = fixture("init");
     let mut srv = Server::start(&dir);
     let init = srv.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
     assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
     assert_eq!(init["result"]["serverInfo"]["name"], "mcview");
-    assert_eq!(init["result"]["serverInfo"]["version"], "1.0.0");
+    assert_eq!(init["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         init["result"]["capabilities"]["tools"],
         serde_json::json!({})

@@ -146,6 +146,18 @@ fn initialize_and_tools_list_match_the_python_contract() {
         .as_str()
         .unwrap()
         .contains("PRIMARY TOOL"));
+    // T-RUST-19DL: la forma del target se nombra en inglés y con la sintaxis
+    // del producto (`path::symbol` / `path:line`) en las tools que la aceptan.
+    for tool in [orient, &tools[1]] {
+        assert!(
+            tool["inputSchema"]["properties"]["target"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("path::symbol"),
+            "{} nombra las formas del target",
+            tool["name"]
+        );
+    }
 }
 
 #[test]

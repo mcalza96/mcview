@@ -1,9 +1,33 @@
 //! Vistas internadas para resolución (T-RUST-19BW retorno): `by_file`, `by_name` y
 //! `owner` sobre `SymId` sin clonar ids en el bucle caliente.
+//!
+//! T-OPT-03: las propiedades que el filtro TypeScript consulta (ambiental, en
+//! módulo ES, exportado, de nivel superior) se calculan una vez por símbolo y
+//! los candidatos externos se memoizan por (nombre, banderas); el filtro deja
+//! de clonar `(archivo, nombre)` y de buscar cadenas por cada referencia.
 
 use crate::intern::{InternTable, SymId};
 use crate::Graph;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// Banderas del filtro TS (T-OPT-03) que cambian el predicado sobre un
+/// candidato externo: nombre de una letra, llamante módulo ES y lectura
+/// léxica simple. `importado` no llega aquí: corta antes del filtro.
+const UNA_LETRA: u8 = 1;
+const ES_MODULO: u8 = 2;
+const LEXICO: u8 = 4;
+
+/// Propiedades de un símbolo que el filtro TS consulta (T-OPT-03), resueltas
+/// una vez contra los conjuntos del `Graph`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Props {
+    ambient: bool,
+    es_module: bool,
+    exportado: bool,
+    top_level: bool,
+}
 
 #[derive(Debug)]
 pub(crate) struct ResolveIndex {
@@ -11,21 +35,35 @@ pub(crate) struct ResolveIndex {
     // Solo se consultan por clave (nunca se iteran): el hash no cambia
     // ninguna salida y saca la comparación de Strings del bucle caliente.
     by_file: HashMap<String, Vec<SymId>>,
-    by_name: HashMap<String, Vec<SymId>>,
+    /// nombre → (ordinal estable del nombre, ids). El ordinal identifica el
+    /// nombre en la memo del filtro sin volver a hashear la cadena.
+    by_name: HashMap<String, (u32, Vec<SymId>)>,
     sym_line: Vec<i64>,
     sym_end: Vec<i64>,
     sym_file: Vec<String>,
+    /// Archivo de cada símbolo como id internado (T-OPT-03): compararlo con
+    /// el del llamante es comparar enteros.
+    sym_file_id: Vec<SymId>,
     sym_name: Vec<String>,
     symmod: Vec<Option<String>>,
     // `contains` sobre el nombre ligado en cada sitio: hash O(1) en vez de
     // comparar Strings en un árbol.
     locales: HashMap<SymId, HashSet<String>>,
-    top_level: HashSet<SymId>,
+    /// Propiedades por símbolo (T-OPT-03) indexadas por `SymId`, incluido
+    /// `top_level` (antes un conjunto consultado por id).
+    props: Vec<Props>,
     file_id: HashMap<String, SymId>,
     // Dueño y traits por símbolo con nombres internados (T-RUST-19BW): el
     // despacho calificado los consulta por target y comparaba Strings.
     dueno: HashMap<SymId, SymId>,
     impl_traits: HashMap<SymId, HashSet<SymId>>,
+    /// archivo → nombres exportados (por nombre o default) como conjunto
+    /// (T-OPT-03): `exportada` deja de recorrer listas.
+    exportados: HashMap<String, HashSet<String>>,
+    /// Candidatos externos ya filtrados por (ordinal del nombre, banderas)
+    /// (T-OPT-03): el filtro por símbolo no depende del llamante, así que se
+    /// calcula una vez y el archivo propio se separa después.
+    filtrados: RefCell<HashMap<(u32, u8), Rc<[SymId]>>>,
 }
 
 impl ResolveIndex {
@@ -42,45 +80,77 @@ impl ResolveIndex {
         let mut sym_line = vec![0; n];
         let mut sym_end = vec![0; n];
         let mut sym_file = vec![String::new(); n];
+        let mut sym_file_id = vec![0; n];
         let mut sym_name = vec![String::new(); n];
         let mut symmod = vec![None; n];
-        for (sid, s) in &g.symbols {
-            let id = intern.get(sid);
-            sym_line[id as usize] = s.line;
-            sym_end[id as usize] = s.end;
-            sym_file[id as usize] = s.file.clone();
-            sym_name[id as usize] = s.name.clone();
-            if let Some(m) = g.symmod.get(sid) {
-                symmod[id as usize] = Some(m.clone());
+        // Conjuntos prestados del grafo: las propiedades por símbolo se
+        // resuelven con hash y sin clonar las claves.
+        let ambient: HashSet<(&str, &str)> = g
+            .ambient
+            .iter()
+            .map(|(f, n)| (f.as_str(), n.as_str()))
+            .collect();
+        let es_modules: HashSet<&str> = g.es_modules.iter().map(|s| s.as_str()).collect();
+        let mut exportados: HashMap<String, HashSet<String>> = HashMap::new();
+        for (arch, nombres) in g.named_exports.iter().chain(g.default_exports.iter()) {
+            exportados
+                .entry(arch.clone())
+                .or_default()
+                .extend(nombres.iter().cloned());
+        }
+        let mut top = vec![false; n];
+        for sid in &g.top_level {
+            if let Some(id) = intern.try_get(sid) {
+                top[id as usize] = true;
             }
+        }
+        let mut props = vec![Props::default(); n];
+        for (sid, s) in &g.symbols {
+            let i = intern.get(sid) as usize;
+            sym_line[i] = s.line;
+            sym_end[i] = s.end;
+            sym_file[i] = s.file.clone();
+            sym_file_id[i] = if let Some(&fid) = file_id.get(&s.file) {
+                fid
+            } else {
+                let fid = intern.intern(&s.file);
+                file_id.insert(s.file.clone(), fid);
+                fid
+            };
+            sym_name[i] = s.name.clone();
+            if let Some(m) = g.symmod.get(sid) {
+                symmod[i] = Some(m.clone());
+            }
+            props[i] = Props {
+                ambient: ambient.contains(&(s.file.as_str(), s.name.as_str())),
+                es_module: es_modules.contains(s.file.as_str()),
+                exportado: exportados
+                    .get(&s.file)
+                    .is_some_and(|set| set.contains(&s.name)),
+                top_level: top[i],
+            };
         }
         let by_file = g
             .by_file
             .iter()
-            .map(|(rel, lst)| {
-                (
-                    rel.clone(),
-                    lst.iter().map(|s| intern.get(s)).collect(),
-                )
-            })
+            .map(|(rel, lst)| (rel.clone(), lst.iter().map(|s| intern.get(s)).collect()))
             .collect();
-        let by_name = g
-            .by_name
-            .iter()
-            .map(|(name, lst)| {
+        let mut by_name = HashMap::new();
+        for (ord, (name, lst)) in g.by_name.iter().enumerate() {
+            by_name.insert(
+                name.clone(),
                 (
-                    name.clone(),
-                    lst.iter().map(|s| intern.get(s)).collect(),
-                )
-            })
-            .collect();
+                    ord as u32,
+                    lst.iter().map(|s| intern.get(s)).collect::<Vec<_>>(),
+                ),
+            );
+        }
         let mut locales = HashMap::new();
         for (k, bound) in &g.locales {
             if let Some(id) = intern.try_get(k) {
                 locales.insert(id, bound.iter().cloned().collect());
             }
         }
-        let top_level: HashSet<SymId> = g.top_level.iter().map(|s| intern.get(s)).collect();
         // Nombres de dueño/trait: se internan después de fijar los ids de
         // símbolo (los de arriba ya no cambian) y se guardan como u32.
         let dueno: HashMap<SymId, SymId> = g
@@ -100,21 +170,31 @@ impl ResolveIndex {
             sym_line,
             sym_end,
             sym_file,
+            sym_file_id,
             sym_name,
             symmod,
             locales,
-            top_level,
+            props,
             file_id,
             dueno,
             impl_traits,
+            exportados,
+            filtrados: RefCell::new(HashMap::new()),
         }
     }
 
+    /// Banderas del filtro TS para la memo de candidatos (T-OPT-03).
+    pub(crate) fn banderas(una_letra: bool, es_modulo: bool, lexico: bool) -> u8 {
+        (una_letra as u8) * UNA_LETRA | (es_modulo as u8) * ES_MODULO | (lexico as u8) * LEXICO
+    }
+
     pub(crate) fn file_sym(&self, rel: &str) -> SymId {
-        *self
-            .file_id
-            .get(rel)
-            .expect("archivo conocido en resolve")
+        *self.file_id.get(rel).expect("archivo conocido en resolve")
+    }
+
+    /// Archivo del símbolo como id internado (T-OPT-03).
+    pub(crate) fn file_of(&self, id: SymId) -> SymId {
+        self.sym_file_id[id as usize]
     }
 
     pub(crate) fn owner(&self, rel: &str, line: i64) -> Option<SymId> {
@@ -128,8 +208,8 @@ impl ResolveIndex {
         None
     }
 
-    pub(crate) fn by_name_targets(&self, name: &str) -> Option<&[SymId]> {
-        self.by_name.get(name).map(|v| v.as_slice())
+    pub(crate) fn by_name_targets(&self, name: &str) -> Option<(u32, &[SymId])> {
+        self.by_name.get(name).map(|(ord, v)| (*ord, v.as_slice()))
     }
 
     pub(crate) fn file(&self, id: SymId) -> &str {
@@ -161,7 +241,65 @@ impl ResolveIndex {
     }
 
     pub(crate) fn top_level(&self, id: SymId) -> bool {
-        self.top_level.contains(&id)
+        self.props[id as usize].top_level
+    }
+
+    /// `true` cuando `(arch, name)` es exportado del archivo, con el
+    /// fail-open de la cadena de reexports: sin listas de export vale todo
+    /// (T-OPT-03: conjunto en vez de recorrer la lista).
+    pub(crate) fn es_exportado(&self, arch: &str, name: &str) -> bool {
+        match self.exportados.get(arch) {
+            None => true,
+            Some(set) => set.contains(name),
+        }
+    }
+
+    /// Candidatos externos del nombre `clave` que pasan el filtro TS con
+    /// estas banderas, memoizados (T-OPT-03). El llamante descarta después
+    /// los del archivo propio: esos siempre valen y se separan antes.
+    pub(crate) fn candidatos_externos(
+        &self,
+        clave: u32,
+        targets: &[SymId],
+        banderas: u8,
+    ) -> Rc<[SymId]> {
+        let k = (clave, banderas);
+        if let Some(hit) = self.filtrados.borrow().get(&k) {
+            return hit.clone();
+        }
+        let out: Rc<[SymId]> = targets
+            .iter()
+            .copied()
+            .filter(|&t| self.pasa_externo(t, banderas))
+            .collect();
+        self.filtrados.borrow_mut().insert(k, out.clone());
+        out
+    }
+
+    /// Reglas 0 y 2 del filtro TS sobre un candidato externo (T-OPT-03):
+    /// los ambientales resuelven por nombre aunque sean de una letra; una
+    /// letra suelta no importada no; solo un tope puede ser destino
+    /// cross-file; de un módulo ES, solo lo exportado; y la lectura simple
+    /// desde un módulo no abraza topes de scripts (el acceso calificado ya
+    /// viene acotado por el receptor).
+    fn pasa_externo(&self, t: SymId, banderas: u8) -> bool {
+        let p = self.props[t as usize];
+        if p.ambient {
+            return true;
+        }
+        if banderas & UNA_LETRA != 0 {
+            return false;
+        }
+        if !p.top_level {
+            return false;
+        }
+        if p.es_module {
+            if (banderas & (ES_MODULO | LEXICO)) == (ES_MODULO | LEXICO) {
+                return false;
+            }
+            return p.exportado;
+        }
+        true
     }
 
     pub(crate) fn sym_key(&self, id: SymId) -> &str {

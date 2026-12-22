@@ -35,7 +35,7 @@
 //! vectores ordenados; dos corridas sobre los mismos hechos dan la misma
 //! salida.
 
-use crate::graph::Graph;
+use crate::graph::{Graph, SymbolIndex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -747,6 +747,7 @@ fn steps_of<'a>(awaits: &'a [AwaitRef], file: &str, line: u32, name: &str) -> Ve
 /// (`alcanzados`): lo demás es ruido de otra navegación.
 fn seam_de_simbolo(
     graph: &Graph,
+    sym_idx: &SymbolIndex<'_>,
     awaits: &[AwaitRef],
     sinks: &[LatencySink],
     alcanzados: &BTreeSet<String>,
@@ -756,7 +757,6 @@ fn seam_de_simbolo(
     if !alcanzados.contains(inicio) {
         return None;
     }
-    let sym_idx = graph.index();
     let mut vistos: BTreeSet<String> = BTreeSet::new();
     let mut cola: VecDeque<(String, usize)> = VecDeque::from([(inicio.to_owned(), 0)]);
     while let Some((id, d)) = cola.pop_front() {
@@ -798,6 +798,7 @@ fn seam_efectiva(
     paso: &AwaitRef,
     propia_alcanzada: bool,
     graph: &Graph,
+    sym_idx: &SymbolIndex<'_>,
     awaits: &[AwaitRef],
     sinks: &[LatencySink],
     alcanzados: &BTreeSet<String>,
@@ -822,7 +823,7 @@ fn seam_efectiva(
     destinos.sort();
     destinos.dedup();
     destinos.into_iter().find_map(|dst| {
-        seam_de_simbolo(graph, awaits, sinks, alcanzados, dst, depth)
+        seam_de_simbolo(graph, sym_idx, awaits, sinks, alcanzados, dst, depth)
     })
 }
 
@@ -1029,6 +1030,7 @@ pub fn analyze(
                     primero,
                     en_cadena(primero),
                     graph,
+                    &sym_idx,
                     awaits,
                     sinks,
                     &alcanzados,
@@ -1038,6 +1040,7 @@ pub fn analyze(
                     segundo,
                     en_cadena(segundo),
                     graph,
+                    &sym_idx,
                     awaits,
                     sinks,
                     &alcanzados,

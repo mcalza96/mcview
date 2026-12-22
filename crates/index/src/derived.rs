@@ -1144,6 +1144,80 @@ pub(crate) fn snapshot_from(
 
     let min_fn = cfg.min_statements.max(0) as usize;
     let python_row = cfg.language == "python";
+    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    // T-RUST-19DG: the evidence the twin confidence reads.
+    //
+    // Fields/attributes per (file, name): attribute reads (the 0.25 weight
+    // channel, non-lexical) inside the innermost function containing them.
+    // Rust records no plain field reads, so its list is usually empty.
+    let mut funcs_by_file: BTreeMap<&str, Vec<&mcview_views::graph::Symbol>> = BTreeMap::new();
+    for s in views.symbols.iter().filter(|s| s.kind == "function") {
+        funcs_by_file.entry(s.file.as_str()).or_default().push(s);
+    }
+    for funcs in funcs_by_file.values_mut() {
+        // Innermost first: the smallest span wins when ranges nest.
+        funcs.sort_by_key(|s| (s.end.saturating_sub(s.line), s.line));
+    }
+    let mut fields: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    // T-RUST-19DG: the symbols in test scope. The area says it for `tests/`
+    // trees, and the extractor adds the `test` decorator for `#[test]` and
+    // everything under `#[cfg(test)]`; the diff still checks callers, since
+    // a helper in test scope is not a test.
+    let test_scope: BTreeSet<(String, String)> = facts
+        .iter()
+        .flat_map(|(file, ff)| {
+            ff.decorators
+                .iter()
+                .filter(|d| d.decorators.iter().any(|a| a == "test"))
+                .map(move |d| (file.clone(), d.name.clone()))
+        })
+        .collect();
+    // (file, line, name) of each attribute read: a call-order row at the
+    // same line and name is that attribute, not a call.
+    let mut attr_sites: BTreeSet<(String, u32, String)> = BTreeSet::new();
+    for (file, ff) in facts {
+        let Some(funcs) = funcs_by_file.get(file.as_str()) else {
+            continue;
+        };
+        for site in ff.ref_sites.iter().filter(|r| !r.lexico && r.fuerza < 1.0) {
+            if let Some(sym) = funcs
+                .iter()
+                .find(|s| s.line <= site.line && site.line <= s.end)
+            {
+                attr_sites.insert((file.clone(), site.line, site.name.clone()));
+                fields
+                    .entry((sym.file.clone(), sym.name.clone()))
+                    .or_default()
+                    .insert(site.name.clone());
+            }
+        }
+    }
+    // Calls per (file, name) from the graph's call order, minus the links
+    // it adds for liveness (trait dispatch, owner→item, impl star, embedded
+    // promotion) and minus the attribute reads above: those are not calls.
+    let mut calls: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    for (origin, rows) in &views.call_order {
+        let Some(so) = by_id.get(origin.as_str()) else {
+            continue;
+        };
+        let synthetic = views.synthetic_call_order.get(origin);
+        for (line, target) in rows {
+            if synthetic.is_some_and(|s| s.contains(&(*line, target.clone()))) {
+                continue;
+            }
+            let Some(st) = by_id.get(target.as_str()) else {
+                continue;
+            };
+            if attr_sites.contains(&(so.file.clone(), *line, st.name.clone())) {
+                continue;
+            }
+            calls
+                .entry((so.file.clone(), so.name.clone()))
+                .or_default()
+                .insert(st.name.clone());
+        }
+    }
     let mut esqueletos: Vec<EsqueletoEntry> = Vec::new();
     let mut grams: Vec<GramEntry> = Vec::new();
     let mut epos: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -1168,10 +1242,24 @@ pub(crate) fn snapshot_from(
         let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
             .into_iter()
             .collect();
+        let statements = mcview_views::duplicates::statement_count(&esq);
+        let cs: Vec<String> = calls
+            .get(&key)
+            .map(|c| c.iter().cloned().collect())
+            .unwrap_or_default();
+        let fs: Vec<String> = fields
+            .get(&key)
+            .map(|f| f.iter().filter(|x| !cs.contains(x)).cloned().collect())
+            .unwrap_or_default();
+        let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
         match epos.get(&key) {
             Some(&i) => {
                 esqueletos[i].fingerprint = fp8;
                 grams[i].grams = gr;
+                grams[i].statements = statements;
+                grams[i].calls = cs;
+                grams[i].fields = fs;
+                grams[i].test = test;
             }
             None => {
                 epos.insert(key.clone(), esqueletos.len());
@@ -1184,14 +1272,16 @@ pub(crate) fn snapshot_from(
                     file: key.0,
                     name: key.1,
                     grams: gr,
+                    statements,
+                    calls: cs,
+                    fields: fs,
+                    test,
                 });
             }
         }
     }
     // Firm edges between resolved symbols, deduplicated by symbol pair and
     // carrying the smallest line of each end (a line shift is not a new edge).
-    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
-        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut edge_map: BTreeMap<(String, String, String, String), (u32, u32)> = BTreeMap::new();
     for (origin, targets) in &views.strong_edges {
         let Some(so) = by_id.get(origin.as_str()) else {

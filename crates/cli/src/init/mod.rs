@@ -19,7 +19,7 @@ use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
-use self::render::{render, findings_json};
+use self::render::{declaradas, render, findings_json};
 use super::invocaciones::podado;
 
 // ------------------------------- T-RUST-19AL retorno (h/i, M-758)
@@ -610,9 +610,12 @@ pub fn run(json: bool, force: bool) -> i32 {
             "  rust · {} .rs files · {} crate(s) · {} bin(s) · {} published lib(s) · {} tests/ dir(s) · {} examples/benches dir(s)",
             findings.n_rs, rc.crates, rc.bins, rc.libs, rc.tests, rc.extra_dirs
         );
+        let d = declaradas(&findings);
         println!(
-            "  declared roots: {} product · {} test",
-            rc.product, rc.test
+            "  declared roots: {} product · {} test · {} other",
+            d.product.len(),
+            d.tests,
+            d.dirs.len() - d.product.len() - d.tests
         );
         // T-RUST-19AL retorno (h): si el manifiesto eligió y quedó una
         // carpeta de otro lenguaje, el resumen la nombra.

@@ -54,7 +54,7 @@ fn rust_fixture_proposes_rust_with_real_roots_no_false_warning() {
     assert!(out.contains("4 crate(s)"), "cuenta crates: {out}");
     assert!(out.contains("3 bin(s)"), "cuenta bins: {out}");
     assert!(
-        out.contains("declared roots: 6 product · 2 test"),
+        out.contains("declared roots: 3 product · 2 test · 3 other"),
         "desglose producto/test: {out}"
     );
     assert!(

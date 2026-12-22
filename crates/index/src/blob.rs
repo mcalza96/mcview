@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Version of the blob's meaning. A different one is a miss (the key
 /// carries the index version too, so old blobs are never even looked up).
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 
 const MAGIC: &[u8; 4] = b"MCIX";
 
@@ -336,6 +336,10 @@ pub(crate) fn encode(
         seen.insert(k);
         seen.extend(vs.iter().map(|(_, s)| s.as_str()));
     }
+    for (k, vs) in &views.synthetic_call_order {
+        seen.insert(k);
+        seen.extend(vs.iter().map(|(_, s)| s.as_str()));
+    }
     for (k, v) in &views.branches {
         seen.extend([k.as_str(), v.as_str()]);
     }
@@ -427,22 +431,9 @@ pub(crate) fn encode(
     }
 
     // call_order: key delta, then (line delta, symbol delta) per entry.
-    w.uvar(views.call_order.len() as u64);
-    let mut prev_key = 0u32;
-    for (k, vs) in &views.call_order {
-        let k = t.ix(k);
-        w.uvar((k - prev_key) as u64);
-        prev_key = k;
-        w.uvar(vs.len() as u64);
-        let (mut pl, mut ps) = (0i64, 0i64);
-        for (line, s) in vs {
-            w.svar(*line as i64 - pl);
-            pl = *line as i64;
-            let i = t.ix(s) as i64;
-            w.svar(i - ps);
-            ps = i;
-        }
-    }
+    write_call_order(&mut w, &views.call_order, &t);
+    // synthetic_call_order: same shape (T-RUST-19DI).
+    write_call_order(&mut w, &views.synthetic_call_order, &t);
 
     // branches: key delta + value index (map order is sorted).
     w.uvar(views.branches.len() as u64);
@@ -514,6 +505,27 @@ fn write_map_packed(w: &mut Writer, m: &[(u32, Vec<u32>)]) {
     }
 }
 
+/// `call_order`-shaped map: key delta, then (line delta, symbol delta) per
+/// entry. Shared by `call_order` and `synthetic_call_order` (T-RUST-19DI).
+fn write_call_order(w: &mut Writer, m: &BTreeMap<String, Vec<(u32, String)>>, t: &Strings) {
+    w.uvar(m.len() as u64);
+    let mut prev_key = 0u32;
+    for (k, vs) in m {
+        let k = t.ix(k);
+        w.uvar((k - prev_key) as u64);
+        prev_key = k;
+        w.uvar(vs.len() as u64);
+        let (mut pl, mut ps) = (0i64, 0i64);
+        for (line, s) in vs {
+            w.svar(*line as i64 - pl);
+            pl = *line as i64;
+            let i = t.ix(s) as i64;
+            w.svar(i - ps);
+            ps = i;
+        }
+    }
+}
+
 fn pack_map(m: &BTreeMap<String, Vec<String>>, t: &Strings) -> Vec<(u32, Vec<u32>)> {
     m.iter()
         .map(|(k, vs)| (t.ix(k), vs.iter().map(|v| t.ix(v)).collect()))
@@ -530,6 +542,36 @@ fn read_map_packed(r: &mut Reader) -> Option<Vec<(u32, Vec<u32>)>> {
     for _ in 0..n {
         prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
         out.push((prev_key, r.list()?));
+    }
+    Some(out)
+}
+
+/// Inverse of [`write_call_order`].
+fn read_call_order(
+    r: &mut Reader,
+    strings: &[String],
+) -> Option<BTreeMap<String, Vec<(u32, String)>>> {
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut out = BTreeMap::new();
+    let mut prev_key = 0u32;
+    for _ in 0..n {
+        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
+        let key = strings.get(prev_key as usize)?.clone();
+        let len = usize::try_from(r.uvar()?).ok()?;
+        if len > r.remaining() {
+            return None;
+        }
+        let mut vs = Vec::with_capacity(len);
+        let (mut pl, mut ps) = (0i64, 0i64);
+        for _ in 0..len {
+            pl = pl.checked_add(r.svar()?)?;
+            ps = ps.checked_add(r.svar()?)?;
+            vs.push((u32::try_from(pl).ok()?, strings.get(usize::try_from(ps).ok()?)?.clone()));
+        }
+        out.insert(key, vs);
     }
     Some(out)
 }
@@ -622,28 +664,8 @@ pub(crate) fn decode(
         _ => return None,
     };
 
-    let mut call_order = BTreeMap::new();
-    let n = usize::try_from(r.uvar()?).ok()?;
-    if n > r.remaining() {
-        return None;
-    }
-    let mut prev_key = 0u32;
-    for _ in 0..n {
-        prev_key = prev_key.checked_add(u32::try_from(r.uvar()?).ok()?)?;
-        let key = strings.get(prev_key as usize)?.clone();
-        let len = usize::try_from(r.uvar()?).ok()?;
-        if len > r.remaining() {
-            return None;
-        }
-        let mut vs = Vec::with_capacity(len);
-        let (mut pl, mut ps) = (0i64, 0i64);
-        for _ in 0..len {
-            pl = pl.checked_add(r.svar()?)?;
-            ps = ps.checked_add(r.svar()?)?;
-            vs.push((u32::try_from(pl).ok()?, strings.get(usize::try_from(ps).ok()?)?.clone()));
-        }
-        call_order.insert(key, vs);
-    }
+    let call_order = read_call_order(&mut r, &strings)?;
+    let synthetic_call_order = read_call_order(&mut r, &strings)?;
 
     let mut branches = BTreeMap::new();
     let n = usize::try_from(r.uvar()?).ok()?;
@@ -748,6 +770,7 @@ pub(crate) fn decode(
         strong_edges: map_from_packed(strong_edges, &strings)?,
         weights,
         call_order,
+        synthetic_call_order,
         branches,
         module_refs: map_from_packed(module_refs, &strings)?,
         strong_module_refs,
@@ -818,6 +841,7 @@ mod tests {
                 Weight { origin: b.clone(), target: main.clone(), weight: f64::NAN },
             ],
             call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
+            synthetic_call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
             branches: BTreeMap::from([(main.clone(), "else".to_owned())]),
             module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
             strong_module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
@@ -860,6 +884,7 @@ mod tests {
             && x.edges == y.edges
             && x.strong_edges == y.strong_edges
             && x.call_order == y.call_order
+            && x.synthetic_call_order == y.synthetic_call_order
             && x.branches == y.branches
             && x.module_refs == y.module_refs
             && x.strong_module_refs == y.strong_module_refs

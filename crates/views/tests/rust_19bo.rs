@@ -159,6 +159,7 @@ fn a_views_graph() -> Graph {
             })
             .collect(),
         call_order: Default::default(),
+        synthetic_call_order: Default::default(),
         branches: Default::default(),
         module_refs: g
             .module_refs

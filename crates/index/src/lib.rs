@@ -163,6 +163,29 @@ pub trait FactsSubset {
     fn from_json(text: &str) -> Option<Self::Out>;
 }
 
+/// One stored facts value as the projection `S` (T-OPT-08): inflate only the
+/// chunks `S::FIELDS` names, assemble them into one small JSON object and
+/// parse that. `None` when a named chunk cannot be inflated: a damaged entry
+/// is a miss, never partial facts.
+pub(crate) fn subset_from_stored<S: FactsSubset>(stored: &[u8]) -> Option<S::Out> {
+    let mut field_json = String::from("{");
+    let mut first = true;
+    for name in S::FIELDS {
+        if let Some(text) = mcview_extract::cache::facts_field(stored, name)? {
+            if !first {
+                field_json.push(',');
+            }
+            first = false;
+            field_json.push('"');
+            field_json.push_str(name);
+            field_json.push_str("\":");
+            field_json.push_str(&text);
+        }
+    }
+    field_json.push('}');
+    S::from_json(&field_json)
+}
+
 /// The index. See the crate docs for the consumption pattern.
 pub struct Index {
     cfg: Config,
@@ -436,25 +459,10 @@ impl Index {
         rel: &str,
         key: &str,
     ) -> Option<S::Out> {
-        let parsed = pending.pack.get(key).and_then(|value| {
-            let stored = value.as_bytes();
-            let mut field_json = String::from("{");
-            let mut first = true;
-            for name in S::FIELDS {
-                if let Some(text) = mcview_extract::cache::facts_field(stored, name)? {
-                    if !first {
-                        field_json.push(',');
-                    }
-                    first = false;
-                    field_json.push('"');
-                    field_json.push_str(name);
-                    field_json.push_str("\":");
-                    field_json.push_str(&text);
-                }
-            }
-            field_json.push('}');
-            S::from_json(&field_json)
-        });
+        let parsed = pending
+            .pack
+            .get(key)
+            .and_then(|value| subset_from_stored::<S>(value.as_bytes()));
         parsed.or_else(|| {
             collect::extract_one_snapped(
                 rel,
@@ -1755,6 +1763,76 @@ mod tests {
         for (rel, symbols) in &subset {
             assert_eq!(symbols, &full[rel].symbols, "{rel}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project with methods, an inline test module and attribute reads:
+    /// the three shapes `DiffSubset` must carry (method owners for the
+    /// product-use filter, `test` decorators and non-lexical ref sites).
+    fn write_diff_project(root: &Path) -> PathBuf {
+        std::fs::write(
+            root.join("src/caja.rs"),
+            "pub struct Caja {\n    pub valor: i64,\n}\n\n\
+             impl Caja {\n    \
+                 pub fn nuevo() -> Self {\n        Self { valor: 1 }\n    }\n\n    \
+                 pub fn lee(&self) -> i64 {\n        self.valor\n    }\n\n    \
+                 pub fn doble(&self) -> i64 {\n        self.lee() * 2\n    }\n}\n",
+        )
+        .expect("write caja.rs");
+        std::fs::write(
+            root.join("src/uso.rs"),
+            "use crate::caja::Caja;\n\n\
+             pub fn usa(c: &Caja) -> i64 {\n    c.doble() + c.valor\n}\n\n\
+             #[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    \
+             fn prueba() {\n        let c = Caja::nuevo();\n        let a = usa(&c);\n        \
+             let b = c.doble();\n        let d = c.lee();\n        assert_eq!(a, 4);\n        \
+             assert_eq!(b, 2);\n        assert_eq!(d, 1);\n    }\n}\n",
+        )
+        .expect("write uso.rs");
+        std::fs::write(root.join("src/lib.rs"), "pub mod caja;\npub mod uso;\n")
+            .expect("write lib.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-test\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n",
+        )
+        .expect("write toml");
+        toml
+    }
+
+    #[test]
+    fn diff_snapshot_from_the_fast_path_equals_the_one_from_all_facts() {
+        // T-OPT-08: the fast open inflates only DiffSubset's fields; the
+        // snapshot built from them must be identical to the one built from
+        // the fully materialized facts, `product_uses` included.
+        let root = temp_root("diff-subset");
+        let toml = write_diff_project(&root);
+        let full = {
+            let mut idx = Index::open(&toml).expect("open");
+            let _ = idx.facts(); // materialized route: DiffSubset::from_facts
+            idx.snapshot()
+        };
+        let fast = {
+            let mut idx = Index::open(&toml).expect("fast open");
+            let snap = idx.snapshot();
+            #[cfg(unix)]
+            assert!(
+                idx.facts.get().is_none(),
+                "el snapshot tibio no materializa todos los hechos"
+            );
+            snap
+        };
+        assert_eq!(fast, full);
+        assert!(
+            !full.product_uses.is_empty(),
+            "el fixture debe producir usos de producto: {:?}",
+            full.product_uses
+        );
+        assert!(
+            full.grams.iter().any(|g| g.test),
+            "el fixture debe tener un test en línea"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

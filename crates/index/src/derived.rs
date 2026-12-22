@@ -6,6 +6,7 @@
 
 use mcview_facts::{is_git_tree, Config as FactsConfig, FileFacts};
 use mcview_views::config::ProjectConfig;
+use mcview_views::duplicates::statement_count;
 use mcview_views::graph::Graph as ViewsGraph;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -319,49 +320,6 @@ pub(crate) fn read_runtime(
         }
     }
     out
-}
-
-/// Statements carried by one transported skeleton — the consumer-side
-/// minimum-statements rule (`python_extract`/`rust_extract` both leave
-/// it to the consumer; Python `RSProject._piezas` reads it off the
-/// transport the same way):
-///
-/// - Python row (`Module([s1, s2, …])`): separators are the commas at
-///   depth 2 (inside `Module( [ … ] )`, outside every nested dump).
-/// - Rust/TS rows: one shape per statement joined with `|`; shapes are
-///   node-kind trees (`kind(child,child)`), so `|` separators sit at
-///   paren depth 0 and kinds never contain one.
-pub(crate) fn statement_count(skeleton: &str) -> usize {
-    if skeleton.is_empty() {
-        return 0;
-    }
-    if let Some(rest) = skeleton.strip_prefix("Module([") {
-        if rest == "])" || rest.is_empty() {
-            return 0;
-        }
-        let mut depth = 0usize;
-        let mut commas = 0usize;
-        for c in skeleton.chars() {
-            match c {
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth = depth.saturating_sub(1),
-                ',' if depth == 2 => commas += 1,
-                _ => {}
-            }
-        }
-        return commas + 1;
-    }
-    let mut depth = 0i64;
-    let mut pipes = 0usize;
-    for c in skeleton.chars() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
-            '|' if depth == 0 => pipes += 1,
-            _ => {}
-        }
-    }
-    pipes + 1
 }
 
 /// Aplica el mínimo de statements de Python (`_fingerprint(body, min)`):
@@ -1936,7 +1894,7 @@ pub(crate) fn snapshot_from(
         let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
             .into_iter()
             .collect();
-        let statements = mcview_views::duplicates::statement_count(&esq);
+        let statements = statement_count(&esq);
         let cs: Vec<String> = calls
             .get(&key)
             .map(|c| c.iter().cloned().collect())
@@ -2032,7 +1990,7 @@ pub(crate) fn exists_query(
     rel: &str,
     lang: &str,
 ) -> mcview_views::exists::ExistsResult {
-    use mcview_views::duplicates::{statement_count, MIN_STATEMENTS_FN};
+    use mcview_views::duplicates::MIN_STATEMENTS_FN;
     let mut index = build_exists_index(root, cfg, excluded, lang);
     let mut new_entries = extract_candidate(lang, rel, src)
         .map(|f| index_entries(&f, rel, src))
@@ -2059,7 +2017,7 @@ pub(crate) fn exists_query(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_exists_index, field_names, statement_count};
+    use super::{build_exists_index, field_names};
 
     /// T-RUST-19DT: el recorrido de `--exists` poda con la misma regla.
     #[test]
@@ -2219,24 +2177,6 @@ mod tests {
         assert!(
             got.decorators.is_empty() && got.alias.is_empty() && got.branches.is_empty(),
             "los campos no pedidos quedan vacíos"
-        );
-    }
-
-    #[test]
-    fn statement_count_reads_both_transports() {
-        // Rust/TS row: `|`-joined shapes, kinds carry no pipe.
-        assert_eq!(statement_count(""), 0);
-        assert_eq!(statement_count("expression_statement"), 1);
-        assert_eq!(
-            statement_count("let_declaration|expression_statement(call_expression(a,b))"),
-            2
-        );
-        // Python row: Module([dump, dump]) — nested commas are deeper.
-        assert_eq!(statement_count("Module([])"), 0);
-        assert_eq!(statement_count("Module([Assign()])"), 1);
-        assert_eq!(
-            statement_count("Module([Assign(Call(Name(), Load()), BinOp()), Return(Name())])"),
-            2
         );
     }
 

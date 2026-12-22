@@ -887,4 +887,22 @@ mod tests {
         assert_eq!(statement_count("Assign|Return"), 2);
         assert_eq!(statement_count("Assign"), 1);
     }
+
+    #[test]
+    fn statement_count_reads_both_transports() {
+        // Rust/TS row: `|`-joined shapes, kinds carry no pipe.
+        assert_eq!(statement_count(""), 0);
+        assert_eq!(statement_count("expression_statement"), 1);
+        assert_eq!(
+            statement_count("let_declaration|expression_statement(call_expression(a,b))"),
+            2
+        );
+        // Python row: Module([dump, dump]) — nested commas are deeper.
+        assert_eq!(statement_count("Module([])"), 0);
+        assert_eq!(statement_count("Module([Assign()])"), 1);
+        assert_eq!(
+            statement_count("Module([Assign(Call(Name(), Load()), BinOp()), Return(Name())])"),
+            2
+        );
+    }
 }

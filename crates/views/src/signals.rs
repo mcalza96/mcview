@@ -25,6 +25,7 @@
 //! - La doc se lee del fuente en el CLI (los hechos no llevan docs y
 //!   tocar el extract cambiaría goldens).
 
+use crate::duplicates::statement_count;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Una señal de ordenamiento para un candidato ya listado.
@@ -200,14 +201,6 @@ pub fn resto_ids(
         }
     }
     out
-}
-
-/// Statements de un esqueleto transportado: la misma lectura que
-/// `duplicates::statement_count` (fila Python `Module([...])` o fila
-/// Rust/TS con `|`). Duplicada aquí para no exponerla allá: el conteo es
-/// la regla del mínimo, no un detalle de duplicados.
-pub fn statement_count(esqueleto: &str) -> usize {
-    super::duplicates::statement_count(esqueleto)
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
-- Who uses X? → `--orient X`
-- Does something like this already exist? → `--exists FILE`
-- What does this entry reach? → `--sequence X --all`
-- What did my change do? → `--diff main`
-- Is it dead? → `--status`
+- Who uses X? → `mcview --orient X`
+- Does something like this already exist? → `mcview --exists FILE`
+- What does this entry reach? → `mcview --sequence X --all`
+- What did my change do? → `mcview --diff main`
+- Is it dead? → `mcview --status DEAD_CANDIDATE`

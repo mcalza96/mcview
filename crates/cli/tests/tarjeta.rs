@@ -151,6 +151,106 @@ fn init_imprime_la_tarjeta() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Los cinco comandos de la tarjeta tal como se copian: el texto entre
+/// backticks de cada línea.
+fn comandos_de_la_tarjeta() -> Vec<String> {
+    CARD.lines()
+        .map(|linea| {
+            let abre = linea
+                .find('`')
+                .unwrap_or_else(|| panic!("la línea no trae comando: {linea}"));
+            let resto = &linea[abre + 1..];
+            let cierra = resto
+                .find('`')
+                .unwrap_or_else(|| panic!("el comando no cierra: {linea}"));
+            resto[..cierra].to_owned()
+        })
+        .collect()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=dev",
+            "-c",
+            "user.email=dev@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// El proyecto donde se corren los comandos: un símbolo con un llamador, un
+/// archivo que existe y git con un commit en `main` (lo pide `--diff main`).
+fn proyecto_comandos() -> PathBuf {
+    let d = temp_base().join(format!("mcview-tarjeta-comandos-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("app")).unwrap();
+    fs::write(
+        d.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("app/core.py"),
+        "def shared():\n    return 1\n\ndef caller():\n    return shared()\n",
+    )
+    .unwrap();
+    git(&d, &["init", "-q"]);
+    git(&d, &["add", "-A"]);
+    git(&d, &["commit", "-q", "-m", "base"]);
+    git(&d, &["branch", "-M", "main"]);
+    d
+}
+
+#[test]
+fn los_cinco_comandos_de_la_tarjeta_salen_con_codigo_cero() {
+    let d = proyecto_comandos();
+    let comandos = comandos_de_la_tarjeta();
+    assert_eq!(comandos.len(), 5, "{comandos:?}");
+    let mut fallas = Vec::new();
+    for comando in &comandos {
+        let argv: Vec<&str> = comando.split_whitespace().collect();
+        // Se corre con el binario del test: si la tarjeta ya lo nombra, no se
+        // pasa dos veces.
+        let argv = argv.strip_prefix(&["mcview"]).unwrap_or(&argv);
+        let argv: Vec<String> = argv
+            .iter()
+            .map(|a| match *a {
+                "X" => "shared".to_owned(),
+                "FILE" => "app/core.py".to_owned(),
+                otro => otro.to_owned(),
+            })
+            .collect();
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let (code, out, err) = run(&d, &refs);
+        if code != 0 {
+            fallas.push(format!("`{comando}` → {code}\n{out}{err}"));
+        }
+    }
+    assert!(
+        fallas.is_empty(),
+        "comandos que no salen 0:\n{}",
+        fallas.join("\n")
+    );
+    assert!(
+        comandos.iter().all(|c| c.starts_with("mcview ")),
+        "los comandos se copian con el binario delante: {comandos:?}"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[test]
 fn la_tarjeta_es_de_cinco_lineas_y_tiene_una_sola_fuente_versionada() {
     let lineas: Vec<&str> = CARD.lines().collect();

@@ -52,9 +52,9 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
         // al extractor), nunca la extensión del archivo local.
         let src = std::fs::read_to_string(corpus.join(format!("{file}.txt")))
             .unwrap_or_else(|e| panic!("read corpus file {file}: {e}"));
-        let got = hechos_una_vez(file, &src);
-        // Determinism: a second run over the same text is identical (direct,
-        // not from the shared fixture pack: the oracle stays uncached).
+        let got = extract_file(Path::new(file), &src)
+            .unwrap_or_else(|| panic!("{file}: .py must dispatch"));
+        // Determinism: a second run over the same text is identical.
         let again = extract_file(Path::new(file), &src).expect("dispatch again");
         assert_eq!(got, again, "{file}: extraction is not deterministic");
 

@@ -232,7 +232,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         ("src/util.rs", &expected_util),
     ] {
         let src = fixture(rel);
-        let got = hechos_una_vez(rel, &src);
+        let got = extract_file(Path::new(rel), &src)
+            .unwrap_or_else(|| panic!("{rel}: registry produced no facts"));
         assert_eq!(got.symbols, expected.symbols, "{rel}: symbols");
         assert_eq!(got.locales, expected.locales, "{rel}: locales");
         assert_eq!(got.alias, expected.alias, "{rel}: alias");

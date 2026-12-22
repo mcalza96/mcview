@@ -71,6 +71,63 @@ fn cfg_orient() -> ProjectConfig {
 }
 
 #[test]
+fn module_references_count_for_file_and_symbol_but_not_as_test_production() {
+    // The origin of a module reference is the file, not a symbol: it must
+    // count for a file target and for a symbol target, and a file whose only
+    // use of the target is an inline test stays out of production.
+    let objetivo = "objetivo.rs:1:usada";
+    let graph = Graph {
+        symbols: vec![
+            simbolo(objetivo, "objetivo.rs", "usada"),
+            simbolo("objetivo.rs:2:otra", "objetivo.rs", "otra"),
+            simbolo("prod.rs:1:p", "prod.rs", "p"),
+            simbolo("solo.rs:1:s", "solo.rs", "s"),
+            simbolo("tests/t.rs:1:t", "tests/t.rs", "t"),
+        ],
+        strong_edges: [("solo.rs:1:s".to_owned(), vec![objetivo.to_owned()])]
+            .into_iter()
+            .collect(),
+        strong_module_refs: [
+            ("prod.rs".to_owned(), vec![objetivo.to_owned()]),
+            ("solo.rs".to_owned(), vec![objetivo.to_owned()]),
+            ("tests/t.rs".to_owned(), vec![objetivo.to_owned()]),
+        ]
+        .into_iter()
+        .collect(),
+        weights: vec![
+            arista("prod.rs", objetivo, 1.0),
+            arista("solo.rs", objetivo, 1.0),
+            arista("tests/t.rs", objetivo, 1.0),
+            arista("solo.rs:1:s", objetivo, 1.0),
+        ],
+        ..Default::default()
+    };
+    let rank: BTreeMap<String, f64> = graph.symbols.iter().map(|s| (s.id.clone(), 1.0)).collect();
+    let cfg = cfg_orient();
+    // solo.rs's symbol is under #[cfg(test)]; tests/t.rs is a test area.
+    let es_test = |file: &str, _: u32, _: &str| file == "solo.rs";
+    let brief = |target: &str| {
+        let b = orient(
+            &graph,
+            &cfg,
+            &rank,
+            &BTreeMap::new(),
+            None,
+            &BTreeSet::new(),
+            &es_test,
+            target,
+            DEFAULT_TOP,
+        )
+        .expect("orient resolves");
+        (b.firm_users, b.firm_users_production)
+    };
+    assert_eq!(brief("objetivo.rs"), (3, 1), "file target");
+    assert_eq!(brief("usada"), (3, 1), "symbol target");
+    // A module reference to the file is not a use of every symbol in it.
+    assert_eq!(brief("otra"), (0, 0), "unused symbol");
+}
+
+#[test]
 fn firm_users_counts_firm_files_and_the_production_tally_drops_tests() {
     let graph = grafo_fixture();
     let rank: BTreeMap<String, f64> = graph.symbols.iter().map(|s| (s.id.clone(), 1.0)).collect();

@@ -145,3 +145,66 @@ fn a_python_test_file_is_firm_but_not_production() {
     assert_eq!(counts(&d, "pkg/target.py"), (2, 1));
     let _ = d;
 }
+
+#[test]
+fn a_module_level_python_use_is_production_for_file_and_symbol() {
+    let d = fixture("python-module");
+    write(
+        &d,
+        "pkg/target.py",
+        "def target():\n    return 1\n\ndef otra():\n    return 2\n",
+    );
+    write(
+        &d,
+        "pkg/config.py",
+        "from pkg.target import target\n\nVALOR = target()\n",
+    );
+    write(
+        &d,
+        "pkg/main.py",
+        "from pkg.target import target\n\nif __name__ == \"__main__\":\n    target()\n",
+    );
+    // The tests/ area must exist when the config is proposed (--init), or
+    // the file added below would not be declared as a test area.
+    std::fs::create_dir_all(d.join("tests")).unwrap();
+    init(&d);
+    // The import and its use sit at module level: the origin is the file,
+    // and both files are product files.
+    assert_eq!(counts(&d, "pkg/target.py"), (2, 2), "file target");
+    assert_eq!(counts(&d, "target"), (2, 2), "symbol target");
+    // Nobody uses otra: a module reference to the file is not a use of it.
+    assert_eq!(counts(&d, "otra"), (0, 0));
+    write(
+        &d,
+        "tests/test_mod.py",
+        "from pkg.target import target\n\nassert target() == 1\n",
+    );
+    // The test file is a firm user, not production.
+    assert_eq!(counts(&d, "pkg/target.py"), (3, 2), "file target + test");
+    assert_eq!(counts(&d, "target"), (3, 2), "symbol target + test");
+}
+
+#[test]
+fn a_module_level_typescript_use_is_production_for_file_and_symbol() {
+    let d = fixture("typescript-module");
+    write(
+        &d,
+        "src/target.ts",
+        "export function target(): number {\n  return 1;\n}\n\nexport function otra(): number {\n  return 2;\n}\n",
+    );
+    write(
+        &d,
+        "src/config.ts",
+        "import { target } from './target';\n\nexport const VALOR = target();\n",
+    );
+    write(
+        &d,
+        "src/main.ts",
+        "import { target } from './target';\n\nconsole.log(target());\n",
+    );
+    init(&d);
+    // src/ is the project root: paths are relative to it.
+    assert_eq!(counts(&d, "target.ts"), (2, 2), "file target");
+    assert_eq!(counts(&d, "target"), (2, 2), "symbol target");
+    assert_eq!(counts(&d, "otra"), (0, 0));
+}

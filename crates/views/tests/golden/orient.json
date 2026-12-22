@@ -1176,7 +1176,7 @@
         "seam": null,
         "symbols": 139,
         "firm_users": 24,
-        "firm_users_production": 10,
+        "firm_users_production": 15,
         "target": "Vistas",
         "temperatura": {
           "ALIVE_BY_NESTING": 3,
@@ -1418,7 +1418,7 @@
         "seam": null,
         "symbols": 139,
         "firm_users": 24,
-        "firm_users_production": 10,
+        "firm_users_production": 15,
         "target": "Vistas",
         "temperatura": {
           "ALIVE_BY_NESTING": 3,

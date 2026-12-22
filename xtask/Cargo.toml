@@ -14,6 +14,5 @@ mcview-facts = { path = "../crates/facts" }
 mcview-graph = { path = "../crates/graph" }
 mcview-index = { path = "../crates/index" }
 mcview-views = { path = "../crates/views" }
-serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.1"

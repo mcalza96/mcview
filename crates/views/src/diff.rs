@@ -5,8 +5,8 @@
 //! subprocess work (`snapshot_of`, out of scope for this ticket). The input
 //! is the serialized snapshot the oracle export carries — symbols by
 //! (file, name) with their area, dead/weak sets, heatmap rows and
-//! concentration, skeleton fingerprints (`esqueletos`) and skeleton
-//! n-grams (`grams`) — exactly what `Snapshot.__init__` computes once.
+//! concentration and skeleton n-grams
+//! (`grams`) — exactly what `Snapshot.__init__` computes once.
 //!
 //! Parity notes:
 //! - Iteration follows the export's list order (the oracle's dict
@@ -80,14 +80,6 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// One `esqueletos` entry: the 8-hex-char skeleton fingerprint prefix.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EsqueletoEntry {
-    pub file: String,
-    pub name: String,
-    pub fingerprint: String,
-}
-
 /// One FIRM edge (`strong_edges`) at snapshot time, with the line of each
 /// end. Identity across snapshots is `(origin file, origin name) ->
 /// (target file, target name)`: a line shift is not a new edge.
@@ -130,7 +122,6 @@ pub struct Snapshot {
     /// `heatmap.by_file` rows.
     pub rows: Vec<FileMass>,
     pub conc: Concentration,
-    pub esqueletos: Vec<EsqueletoEntry>,
     pub grams: Vec<GramEntry>,
     /// `cfg.jaccard_threshold` at snapshot time; `compare` reads the
     /// BEFORE snapshot's threshold, as Python does.

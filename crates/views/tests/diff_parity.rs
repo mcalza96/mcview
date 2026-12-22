@@ -468,7 +468,6 @@ fn bare_snapshot(symbols: Vec<SnapshotSymbol>) -> Snapshot {
             archivos_80pct: None,
             total: 0,
         },
-        esqueletos: Vec::new(),
         grams: Vec::new(),
         jaccard_threshold: 0.80,
         edges: Vec::new(),

@@ -1753,7 +1753,7 @@ pub(crate) fn snapshot_from(
     rank: &BTreeMap<String, f64>,
 ) -> mcview_views::diff::Snapshot {
     use mcview_views::diff::{
-        EsqueletoEntry, GramEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
+        GramEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
     };
     let mut symbols: Vec<SnapshotSymbol> = Vec::new();
     let mut pos: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -1870,7 +1870,6 @@ pub(crate) fn snapshot_from(
                 .insert(st.name.clone());
         }
     }
-    let mut esqueletos: Vec<EsqueletoEntry> = Vec::new();
     let mut grams: Vec<GramEntry> = Vec::new();
     let mut epos: BTreeMap<(String, String), usize> = BTreeMap::new();
     for s in &views.symbols {
@@ -1889,8 +1888,6 @@ pub(crate) fn snapshot_from(
             continue;
         };
         let key = (s.file.clone(), s.name.clone());
-        let fp = mcview_views::duplicates::blake2b_hex(esq.as_bytes(), 16);
-        let fp8: String = fp.chars().take(8).collect();
         let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
             .into_iter()
             .collect();
@@ -1906,7 +1903,6 @@ pub(crate) fn snapshot_from(
         let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
         match epos.get(&key) {
             Some(&i) => {
-                esqueletos[i].fingerprint = fp8;
                 grams[i].grams = gr;
                 grams[i].statements = statements;
                 grams[i].calls = cs;
@@ -1914,12 +1910,7 @@ pub(crate) fn snapshot_from(
                 grams[i].test = test;
             }
             None => {
-                epos.insert(key.clone(), esqueletos.len());
-                esqueletos.push(EsqueletoEntry {
-                    file: key.0.clone(),
-                    name: key.1.clone(),
-                    fingerprint: fp8,
-                });
+                epos.insert(key.clone(), grams.len());
                 grams.push(GramEntry {
                     file: key.0,
                     name: key.1,
@@ -1972,7 +1963,6 @@ pub(crate) fn snapshot_from(
         alive_not_product: keys_of("ALIVE_NOT_PRODUCT"),
         rows,
         conc,
-        esqueletos,
         grams,
         jaccard_threshold: cfg.jaccard_threshold,
         edges,

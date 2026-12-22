@@ -1032,7 +1032,7 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
                         .filter_map(|id| {
                             let s = vgraph.symbol(&id)?;
                             let w = rank.get(&id).copied().unwrap_or(0.0);
-                            Some((w, format!("{}:{}", s.file, s.name)))
+                            Some((w, format!("{}::{}", s.file, s.name)))
                         })
                         .collect();
                 cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -1053,7 +1053,8 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
                             "question",
                             Value::String(
                                 "Ask which one the user means, unless the context already \
-                                 says so; then call again with `file:symbol` as the target."
+                                 says so; then call again with `ruta::símbolo` (or `ruta:línea`) \
+                                 as the target."
                                     .to_owned(),
                             ),
                         ),

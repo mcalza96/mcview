@@ -9,11 +9,12 @@
 //! closures (complete graph, unambiguous names) and a Markov weighting.
 //!
 //! Scope notes vs the Python module, both forced by the export shape:
-//! - Resolution (`resolve`) mirrors `locks._resolve` over `orient.resolve`
-//!   steps 0.5–3 (file:symbol, declared module, path, symbol name). The
-//!   surface step (0) and the seam-literal step (4) are absent: the 05A
+//! - Resolution is the shared `orient` resolver (`crate::orient::resolve`,
+//!   the single copy of the rules since T-RUST-19DL: `ruta::símbolo`,
+//!   `ruta:línea`, `file:symbol`, module, path, symbol name). The surface
+//!   step and the seam-literal step come from that resolver; the 05A
 //!   config slice carries no `surfaces` and the export carries no seam
-//!   catalog. A target that only Python's seam step would resolve returns
+//!   catalog, so a target only Python's seam step would resolve returns
 //!   the same `did not resolve: …` error here.
 //! - `--to` (`dst`) is ported over this resolver (route `inside` =
 //!   forward ∩ backward over the strong graph, plus the no-path error).
@@ -197,153 +198,51 @@ fn collapse_inner(n: StepNode, already_told: &mut BTreeMap<Signature, String>) -
 
 // ------------------------------------------------------------- resolution
 
+/// Lo que el resolutor compartido devolvió para un entry, con lo que la
+/// salida necesita nombrar (T-RUST-19DL).
 struct Resolved {
-    files: Vec<String>,
-    symbol_ids: Option<Vec<String>>,
+    ids: BTreeSet<String>,
+    /// Formas calificadas de las definiciones conservadas, cuando hay varias.
+    candidates: Vec<String>,
+    /// Formas calificadas de las definiciones externas dejadas fuera.
+    excluded: Vec<String>,
 }
 
-/// `config.split_surface_target`: `"cli.py:main"` → `("cli.py", "main")`.
-fn split_surface_target(t: &str) -> (String, String) {
-    match t.rfind(':') {
-        Some(i) if i > 0 => (t[..i].to_owned(), t[i + 1..].to_owned()),
-        _ => (String::new(), t.to_owned()),
-    }
-}
-
-fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> Resolved {
-    let mut files: Vec<String> = Vec::new();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    for s in &graph.symbols {
-        if cfg.module_of(&s.file) == name && seen.insert(s.file.as_str()) {
-            files.push(s.file.clone());
-        }
-    }
-    files.sort();
-    Resolved {
-        files,
-        symbol_ids: None,
-    }
-}
-
-/// `orient.resolve` steps 0.5–3 (see the module note for 0 and 4).
-fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Resolved, String> {
-    let obj = target.trim().trim_end_matches('/');
-    let plegado = obj.to_lowercase();
-    let idx = graph.index();
-
-    // 0 — declared surface: the symbols its targets name, as `--orient`
-    // resolves it (T-RUST-19BX). Declared but unresolvable falls through.
-    for (name, targets) in &cfg.surfaces {
-        if name.to_lowercase() != plegado {
-            continue;
-        }
-        let mut ids: BTreeSet<String> = BTreeSet::new();
-        for t in targets {
-            if t.trim().trim_end_matches('/') == obj {
-                continue;
-            }
-            let Ok(r) = orient_resolve(graph, cfg, t) else {
-                continue;
-            };
-            match r.symbol_ids {
-                Some(v) => ids.extend(v),
-                None => {
-                    let wanted: BTreeSet<&str> = r.files.iter().map(String::as_str).collect();
-                    ids.extend(
-                        graph
-                            .symbols
-                            .iter()
-                            .filter(|s| wanted.contains(s.file.as_str()))
-                            .map(|s| s.id.clone()),
-                    );
-                }
-            }
-        }
-        if !ids.is_empty() {
-            let mut files: Vec<String> = ids
-                .iter()
-                .filter_map(|id| idx.get(id))
-                .map(|s| s.file.clone())
-                .collect();
-            files.sort();
-            files.dedup();
-            return Ok(Resolved {
-                files,
-                symbol_ids: Some(ids.into_iter().collect()),
-            });
-        }
-    }
-
-    // 0.5 — `file.py:symbol`
-    let (arch_obj, simbolo_obj) = split_surface_target(obj);
-    if !arch_obj.is_empty() {
-        let ids: Vec<String> = graph
+/// Resuelve por el resolutor compartido de `--orient` (`crate::orient`):
+/// una sola copia de las reglas, con `ruta::símbolo` y `ruta:línea`. Un
+/// nombre que matchea símbolos se fija a esos símbolos exactos
+/// (T-RUST-19BX: no al más pesado de su archivo); un área se ensancha a
+/// todos los símbolos de sus archivos.
+fn resolve_target(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Resolved, String> {
+    let d = match crate::orient::resolve(graph, cfg, target) {
+        crate::orient::ResolveOutcome::Target(d) => d,
+        crate::orient::ResolveOutcome::Error(e) => return Err(e.error),
+    };
+    let candidates: Vec<String> = d.choices.iter().map(|c| c.qualified()).collect();
+    let excluded: Vec<String> = d.excluded.iter().map(|c| c.qualified()).collect();
+    let ids: BTreeSet<String> = if let Some(ids) = d.symbol_ids.filter(|v| !v.is_empty()) {
+        ids.into_iter().collect()
+    } else if !d.choices.is_empty() {
+        crate::orient::ids_of_choices(graph, &d.choices)
+    } else {
+        let wanted: BTreeSet<&str> = d.files.iter().map(String::as_str).collect();
+        graph
             .symbols
             .iter()
-            .filter(|s| s.name == simbolo_obj && s.file == arch_obj)
+            .filter(|s| wanted.contains(s.file.as_str()))
             .map(|s| s.id.clone())
-            .collect();
-        if !ids.is_empty() {
-            let mut files: Vec<String> = ids
-                .iter()
-                .filter_map(|id| idx.get(id))
-                .map(|s| s.file.clone())
-                .collect();
-            files.sort();
-            files.dedup();
-            return Ok(Resolved {
-                files,
-                symbol_ids: Some(ids),
-            });
-        }
+            .collect()
+    };
+    if ids.is_empty() {
+        // Python reads `d.get('class', '?')` over orient dicts that carry
+        // "kind", never "class" — the '?' is the literal output. Mirrored.
+        return Err(format!("«{target}» resolved to ? with no symbols"));
     }
-
-    // 1 — declared module (exact casefold, then unique substring)
-    for name in cfg.modules.keys() {
-        if name.to_lowercase() == plegado {
-            return Ok(by_module(graph, cfg, name));
-        }
-    }
-    let coincidencias: Vec<&str> = cfg
-        .modules
-        .keys()
-        .map(String::as_str)
-        .filter(|n| n.to_lowercase().contains(&plegado))
-        .collect();
-    if coincidencias.len() == 1 {
-        return Ok(by_module(graph, cfg, coincidencias[0]));
-    }
-
-    // 2 — path: file or directory
-    let prefix = format!("{obj}/");
-    let mut files_set: BTreeSet<&str> = BTreeSet::new();
-    for s in &graph.symbols {
-        if s.file == obj || s.file.starts_with(&prefix) {
-            files_set.insert(s.file.as_str());
-        }
-    }
-    if !files_set.is_empty() {
-        return Ok(Resolved {
-            files: files_set.into_iter().map(str::to_owned).collect(),
-            symbol_ids: None,
-        });
-    }
-
-    // 3 — symbol name: exactly the symbols with that name. Python widened
-    // it to every symbol of their files, so a walk asked from a light
-    // function began at its file's heaviest symbol instead (T-RUST-19BX).
-    let named: Vec<&crate::graph::Symbol> = graph.symbols.iter().filter(|s| s.name == obj).collect();
-    if !named.is_empty() {
-        let mut files: Vec<String> = named.iter().map(|s| s.file.clone()).collect();
-        files.sort();
-        files.dedup();
-        return Ok(Resolved {
-            files,
-            symbol_ids: Some(named.iter().map(|s| s.id.clone()).collect()),
-        });
-    }
-
-    Err(format!("did not resolve: {target}"))
+    Ok(Resolved {
+        ids,
+        candidates,
+        excluded,
+    })
 }
 
 /// `locks._resolve` over the exported graph: declared target → symbol ids.
@@ -352,23 +251,7 @@ pub fn resolve(
     cfg: &ProjectConfig,
     target: &str,
 ) -> Result<BTreeSet<String>, String> {
-    let d = orient_resolve(graph, cfg, target)?;
-    if let Some(ids) = d.symbol_ids.filter(|v| !v.is_empty()) {
-        return Ok(ids.into_iter().collect());
-    }
-    let wanted: BTreeSet<&str> = d.files.iter().map(String::as_str).collect();
-    let ids: BTreeSet<String> = graph
-        .symbols
-        .iter()
-        .filter(|s| wanted.contains(s.file.as_str()))
-        .map(|s| s.id.clone())
-        .collect();
-    if ids.is_empty() {
-        // Python reads `d.get('class', '?')` over orient dicts that carry
-        // "kind", never "class" — the '?' is the literal output. Mirrored.
-        return Err(format!("«{target}» resolved to ? with no symbols"));
-    }
-    Ok(ids)
+    resolve_target(graph, cfg, target).map(|r| r.ids)
 }
 
 // ------------------------------------------------------------------- trace
@@ -559,6 +442,14 @@ pub struct TraceResult {
     /// `_count(tree)` = (observed, total) when observation was given
     /// (Python stores the whole tuple under `runtime.observados_en_el_relato`).
     pub runtime_observados: Option<(usize, usize)>,
+    /// T-RUST-19DL: con varias definiciones del mismo nombre, cada una con
+    /// la forma calificada que la elige (`ruta::símbolo`). Vacío con una.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
+    /// T-RUST-19DL: definiciones externas (`external = [...]`) que quedaron
+    /// fuera porque el nombre también existe en producto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -605,8 +496,8 @@ pub fn trace_with(
     options: &TraceOptions,
 ) -> TraceOutcome {
     let dst = options.dst;
-    let ids = match resolve(graph, cfg, entry) {
-        Ok(ids) => ids,
+    let resolved = match resolve_target(graph, cfg, entry) {
+        Ok(r) => r,
         Err(e) => return TraceOutcome::Error(e),
     };
     let inside = match dst {
@@ -616,7 +507,12 @@ pub fn trace_with(
             Err(e) => return TraceOutcome::Error(e),
         },
     };
-    trace_core(graph, rank, entry, &ids, inside, options)
+    let mut outcome = trace_core(graph, rank, entry, &resolved.ids, inside, options);
+    if let TraceOutcome::Traced(r) = &mut outcome {
+        r.candidates = resolved.candidates;
+        r.excluded = resolved.excluded;
+    }
+    outcome
 }
 
 /// `trace_with` with the entry (and the route's inside set) already
@@ -679,6 +575,8 @@ fn trace_core(
         tree,
         en_algun_camino,
         runtime_observados,
+        candidates: Vec::new(),
+        excluded: Vec::new(),
     }))
 }
 
@@ -840,6 +738,14 @@ pub struct ReachResult {
     /// JSON only when `--full` / `full: true` asks for it.
     #[serde(skip)]
     pub reachable_ids: Vec<String>,
+    /// T-RUST-19DL: con varias definiciones del mismo nombre, cada una con
+    /// la forma calificada que la elige (`ruta::símbolo`). Vacío con una.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
+    /// T-RUST-19DL: definiciones externas (`external = [...]`) que quedaron
+    /// fuera porque el nombre también existe en producto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -860,11 +766,16 @@ pub fn reach_all(
     narrated: Option<&BTreeSet<String>>,
     firm_only: bool,
 ) -> ReachOutcome {
-    let ids = match resolve(graph, cfg, entry) {
-        Ok(ids) => ids,
+    let resolved = match resolve_target(graph, cfg, entry) {
+        Ok(r) => r,
         Err(e) => return ReachOutcome::Error(e),
     };
-    reach_all_core(graph, cfg, entry, &ids, obs, narrated, firm_only)
+    let mut outcome = reach_all_core(graph, cfg, entry, &resolved.ids, obs, narrated, firm_only);
+    if let ReachOutcome::Reached(r) = &mut outcome {
+        r.candidates = resolved.candidates;
+        r.excluded = resolved.excluded;
+    }
+    outcome
 }
 
 /// `reach_all` with the entry already resolved by the caller
@@ -1018,6 +929,8 @@ fn reach_all_core(
         narrated: narrated.map(|n| n.intersection(&reachable).count()),
         weak_only,
         reachable_ids: reachable.iter().cloned().collect(),
+        candidates: Vec::new(),
+        excluded: Vec::new(),
     })
 }
 
@@ -1151,34 +1064,21 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         "  the order is the WRITTEN one, not the executed one: a call inside an `if`".to_owned(),
         "  shows up anyway, and a dynamically dispatched one does not\n".to_owned(),
     ];
-    let homonyms: Vec<&crate::graph::Symbol> = if r.of_candidates > 1 {
-        resolve(graph, cfg, &r.entry)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|id| idx.get(id))
-            .filter(|s| s.name == r.entry.trim())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    if r.of_candidates > 1 && homonyms.len() == r.of_candidates {
+    if r.of_candidates > 1 && !r.candidates.is_empty() {
         // A symbol name with homonyms: the user named the start, what is
         // open is which of them (T-RUST-19BX). The doors are not the question.
-        let mut names: Vec<String> =
-            homonyms.iter().map(|s| format!("{}:{}", s.file, s.name)).collect();
-        names.sort();
-        names.dedup();
+        // Each one is listed with the qualified form that selects it.
         f.push(format!(
             "  ⚠ «{}» names {} symbols; this walk began at the heaviest. To start at another,",
             r.entry, r.of_candidates
         ));
-        f.push("    give it as file:symbol:".to_owned());
+        f.push("    give it as ruta::símbolo:".to_owned());
         f.push(String::new());
-        for c in names.iter().take(8) {
+        for c in r.candidates.iter().take(8) {
             f.push(format!("      {c}"));
         }
-        if names.len() > 8 {
-            f.push(format!("      and {} more", names.len() - 8));
+        if r.candidates.len() > 8 {
+            f.push(format!("      and {} more", r.candidates.len() - 8));
         }
         f.push(String::new());
     } else if r.of_candidates > 1 && !cfg.surfaces.is_empty() {
@@ -1190,7 +1090,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
             r.entry, r.of_candidates
         ));
         f.push(format!(
-            "    give it as file:symbol, or name a declared surface: {}",
+            "    give it as ruta::símbolo (or file:symbol), or name a declared surface: {}",
             names.join(", ")
         ));
         f.push(String::new());
@@ -1210,6 +1110,20 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         }
         f.push(String::new());
         f.push(format!("    {question}"));
+        f.push(String::new());
+    }
+    if !r.excluded.is_empty() {
+        f.push(format!(
+            "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
+            r.entry,
+            r.excluded.len()
+        ));
+        for c in r.excluded.iter().take(8) {
+            f.push(format!("      {c}"));
+        }
+        if r.excluded.len() > 8 {
+            f.push(format!("      and {} more", r.excluded.len() - 8));
+        }
         f.push(String::new());
     }
     report_descend(&idx, cfg, &r.tree, 0, &mut f);
@@ -1313,6 +1227,34 @@ pub fn report_reach(graph: &Graph, cfg: &ProjectConfig, outcome: &ReachOutcome) 
         f.push(format!(
             "  the narrative (`--sequence` without `--all`) shows {narrated} of them — {pct_n:.1}%\n"
         ));
+    }
+    if !r.excluded.is_empty() {
+        f.push(format!(
+            "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
+            r.entry,
+            r.excluded.len()
+        ));
+        for c in r.excluded.iter().take(8) {
+            f.push(format!("      {c}"));
+        }
+        if r.excluded.len() > 8 {
+            f.push(format!("      and {} more", r.excluded.len() - 8));
+        }
+        f.push(String::new());
+    }
+    if r.candidates.len() > 1 {
+        f.push(format!(
+            "  «{}» names {} symbols; each one is chosen by:",
+            r.entry,
+            r.candidates.len()
+        ));
+        for c in r.candidates.iter().take(8) {
+            f.push(format!("      {c}"));
+        }
+        if r.candidates.len() > 8 {
+            f.push(format!("      and {} more", r.candidates.len() - 8));
+        }
+        f.push(String::new());
     }
     let ancho = r
         .lines

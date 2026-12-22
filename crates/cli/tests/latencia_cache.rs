@@ -130,6 +130,31 @@ fn exists_memo_answers_like_no_cache_and_follows_an_edited_file() {
 }
 
 #[test]
+fn reindex_sweeps_memos_of_deleted_files() {
+    let dir = project("exists-gc");
+    fs::write(dir.join("cand.py"), CANDIDATE).unwrap();
+    fs::write(dir.join("app/extra.py"), CORE).unwrap();
+    run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let memos = |d: &Path| -> usize {
+        fs::read_dir(d.join(".mcview/exists"))
+            .expect("el memo quedó escrito")
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "ent"))
+            .count()
+    };
+    assert_eq!(memos(&dir), 3, "un memo por archivo fuente");
+    fs::remove_file(dir.join("app/extra.py")).unwrap();
+    let (code, out, err) = run(&dir, &["--reindex"]);
+    assert_eq!(code, 0, "reindex: {out}{err}");
+    assert_eq!(
+        memos(&dir),
+        2,
+        "el memo del archivo borrado se limpia en --reindex"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn diff_keeps_the_base_snapshot_by_commit() {
     let dir = project("diff");
     fs::write(dir.join("app/extra.py"), CANDIDATE).unwrap();

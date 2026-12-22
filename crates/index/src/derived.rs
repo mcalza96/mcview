@@ -972,15 +972,18 @@ struct ExistsMemo {
 }
 
 /// Sello del código que deriva el memo: formato, código de las vistas y del
-/// índice. Se guarda en cada archivo y se compara al leer, así un binario
-/// nuevo nunca sirve entradas de uno viejo (la ruta rápida por sello no
-/// recalcula la clave de contenido, pero esto sí lo valida).
+/// índice, y código del extractor. Se guarda en cada archivo y se compara al
+/// leer, así un binario nuevo nunca sirve entradas de uno viejo (la ruta
+/// rápida por sello no recalcula la clave de contenido, pero esto sí lo
+/// valida). `INDEX_CODE_HASH` no cubre `crates/extract`: sin su hash, un
+/// binario con otro extractor seguiría sirviendo los símbolos del anterior.
 fn exists_memo_stamp() -> String {
     format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         EXISTS_MEMO_VERSION,
         crate::INDEX_CODE_HASH,
-        crate::INDEX_CACHE_VERSION
+        crate::INDEX_CACHE_VERSION,
+        mcview_extract::cache::EXTRACTOR_CODE_HASH
     )
 }
 
@@ -1266,6 +1269,62 @@ fn write_exists_memo(
     let _ = std::fs::remove_file(&tmp);
 }
 
+/// Guarda el memo solo si la fuente sigue igual que cuando se leyó su
+/// contenido: si cambió entremedio, las entradas no le corresponden y la
+/// próxima consulta las recalcula, en vez de dejar un sello nuevo sobre
+/// datos viejos que se serviría hasta la próxima edición.
+fn store_exists_memo(
+    memo: &Path,
+    src: &Path,
+    rel: &str,
+    key: &str,
+    seen: Option<Vec<MetaRow>>,
+    entries: &[mcview_views::exists::IndexEntry],
+) {
+    if meta_rows(src) != seen {
+        return;
+    }
+    write_exists_memo(memo, rel, key, seen, entries);
+}
+
+/// La ruta que nombra un memo, leída de su cabecera sin decodificar las
+/// entradas: alcanza para saber si su fuente sigue existiendo. Un memo con
+/// magia o sello viejo no se puede servir nunca más: también es basura.
+fn memo_rel(bytes: &[u8]) -> Option<String> {
+    let mut c = Cursor::new(bytes);
+    if c.take(8)? != EXISTS_MEMO_MAGIC || c.text()? != exists_memo_stamp() {
+        return None;
+    }
+    c.text()
+}
+
+/// Barre los memos que ya no pueden servirse: los de un archivo borrado o
+/// renombrado y los de un sello viejo. Corre en la mantención (`--reindex`),
+/// no en la consulta: el listado del directorio no se paga en cada
+/// `--exists`, y como cada memo guarda su ruta no importa el lenguaje del
+/// proyecto ni el del candidato.
+pub(crate) fn exists_memo_gc(root: &Path) -> usize {
+    let dir = root.join(".mcview").join("exists");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "ent") {
+            continue;
+        }
+        let live = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| memo_rel(&bytes))
+            .is_some_and(|rel| std::fs::symlink_metadata(root.join(rel)).is_ok());
+        if !live && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// El índice de `--exists`, en el orden de `os.walk`
 /// (`graph/index.py:build`): archivos en el orden del directorio, luego
 /// subdirectorios en el mismo orden, solo los del lenguaje del candidato,
@@ -1358,9 +1417,10 @@ fn build_exists_index(
                 let key = exists_memo_key(&mcview_extract::cache::cache_key(&bytes, rel));
                 if m.key == key {
                     // El contenido es el mismo aunque el sello haya cambiado
-                    // (touch): se refresca el sello para la próxima.
+                    // (touch): se refresca el sello para la próxima, solo si
+                    // la fuente no se movió desde que se leyó.
                     if let (Some(p), Some(now)) = (&memo, now) {
-                        write_exists_memo(p, rel, &key, Some(now), &m.entries);
+                        store_exists_memo(p, path, rel, &key, Some(now), &m.entries);
                     }
                     return Some(FileSlot {
                         rel: rel.clone(),
@@ -1394,6 +1454,10 @@ fn build_exists_index(
             if slot.entries.is_some() {
                 return;
             }
+            // El sello se toma ANTES de leer: si el archivo cambia entremedio
+            // el memo no se guarda (abajo se verifica), nunca un sello nuevo
+            // sobre entradas del contenido viejo.
+            let seen = meta_rows(&slot.path);
             let Ok(bytes) = std::fs::read(&slot.path) else {
                 slot.entries = Some(Vec::new());
                 return;
@@ -1417,7 +1481,7 @@ fn build_exists_index(
             let entries = facts.map(|f| index_entries(&f, &slot.rel, src)).unwrap_or_default();
             if let Some(p) = &slot.memo {
                 let key = exists_memo_key(&file_key);
-                write_exists_memo(p, &slot.rel, &key, meta_rows(&slot.path), &entries);
+                store_exists_memo(p, &slot.path, &slot.rel, &key, seen, &entries);
             }
             slot.entries = Some(entries);
         });
@@ -1862,5 +1926,65 @@ mod tests {
             exists_memo_path(std::path::Path::new("/r"), "src/a.rs"),
             std::path::Path::new(&format!("/r/.mcview/exists/{tag}.ent"))
         );
+    }
+
+    #[test]
+    fn memo_stamp_covers_the_extractor_code() {
+        // La ruta rápida del memo (sello de la fuente intacto) no recalcula
+        // la clave de contenido: si el sello no lleva el código del
+        // extractor, un binario nuevo sigue sirviendo los símbolos del
+        // anterior hasta que algún archivo cambie.
+        assert!(
+            super::exists_memo_stamp().contains(mcview_extract::cache::EXTRACTOR_CODE_HASH),
+            "el sello del memo no cubre crates/extract"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn memo_is_not_stored_when_the_source_moved_after_it_was_read() {
+        use super::{exists_memo_key, meta_rows, store_exists_memo};
+        let root = std::env::temp_dir().join(format!("mcview-memo-movido-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("a.rs");
+        let memo = root.join("a.ent");
+        std::fs::write(&src, "fn a() {}\n").unwrap();
+        // Lo que el lector vio antes de leer el contenido.
+        let seen = meta_rows(&src);
+        // Edición mientras corre la consulta (otro largo: el sello cambia
+        // sí o sí, sin depender del reloj).
+        std::fs::write(&src, "fn b() { let x = 1; }\n").unwrap();
+        store_exists_memo(&memo, &src, "a.rs", &exists_memo_key("k"), seen, &[]);
+        assert!(
+            !memo.exists(),
+            "no se guarda un sello que no corresponde al contenido leído"
+        );
+        // Con la fuente quieta, el mismo camino sí guarda.
+        let seen = meta_rows(&src);
+        store_exists_memo(&memo, &src, "a.rs", &exists_memo_key("k"), seen, &[]);
+        assert!(memo.exists(), "sin cambios el memo se guarda");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn exists_memo_gc_removes_gone_sources_and_unreadable_memos() {
+        use super::{exists_memo_gc, exists_memo_path, write_exists_memo};
+        let root = std::env::temp_dir().join(format!("mcview-memo-gc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/vivo.rs"), "fn a() {}\n").unwrap();
+        let vivo = exists_memo_path(&root, "src/vivo.rs");
+        write_exists_memo(&vivo, "src/vivo.rs", "k", None, &[]);
+        let ido = exists_memo_path(&root, "src/ido.rs");
+        write_exists_memo(&ido, "src/ido.rs", "k", None, &[]);
+        // Un memo con sello viejo (o roto) no se puede servir nunca más.
+        let viejo = root.join(".mcview/exists/viejo.ent");
+        std::fs::write(&viejo, b"MCVEXM2\0\0\0\0\x02v0").unwrap();
+        assert_eq!(exists_memo_gc(&root), 2);
+        assert!(vivo.exists());
+        assert!(!ido.exists());
+        assert!(!viejo.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

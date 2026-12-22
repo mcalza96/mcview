@@ -3,10 +3,7 @@
 //! One pass over the tree classifies every match of every candidate
 //! (`code` / `string` / `comentario` / `definition` / `declaracion` /
 //! `doc`), so the verdict rests on what each match IS, not on how many a
-//! grep found. Text and `--json` outputs reproduce the Python script
-//! literal for literal, quirks included (the text mode's evidence branch
-//! checks for `VIVO`/`REVISAR` prefixes its English verdicts never carry,
-//! so it never prints evidence — kept for parity).
+//! grep found, and the text and `--json` outputs show up to three of them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read as _;
@@ -655,12 +652,8 @@ pub fn run(
             "  {:32} {:4} {:4} {:4} {:4}  {}",
             short, r.codigo_externo, r.string, r.doc, r.homonimo, r.verdict
         );
-        // Literal port of the Python evidence branch: its prefixes never
-        // match the English verdicts, so this stays unreachable — parity.
-        if r.verdict.starts_with("VIVO") || r.verdict.starts_with("REVISAR") {
-            for e in &r.evidencia {
-                println!("       ↳ {e}");
-            }
+        for e in &r.evidencia {
+            println!("       ↳ {e}");
         }
     }
     if !dinamicos.is_empty() {

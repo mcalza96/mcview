@@ -95,3 +95,19 @@ fn sin_repositorio_se_nombra_el_directorio_de_la_configuracion() {
         assert!(err.contains("sin-repo"), "{args:?}: {err}");
     }
 }
+
+#[test]
+fn check_dead_ensena_la_evidencia_de_cada_veredicto() {
+    let dir = Dir(fixture("evidencia"));
+    write(&dir.0, "a.py", "def viva():\n    pass\n\ndef muerta():\n    pass\n\nviva()\n");
+    write(&dir.0, "b.py", "s = \"en_texto\"\n");
+    write(&dir.0, "leeme.md", "habla de citada\n");
+    let (code, out, err) = run(
+        &dir.0,
+        &["--check-dead", "--root", ".", "--symbols", "viva,en_texto,citada,muerta"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let evidencia: Vec<&str> =
+        out.lines().filter_map(|l| l.trim().strip_prefix("↳ ")).collect();
+    assert_eq!(evidencia, ["./a.py:7", "./b.py:1", "./leeme.md:1"], "{out}");
+}

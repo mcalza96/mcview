@@ -1900,7 +1900,7 @@ fn preceding_attr_items(node: Node) -> Vec<Node> {
     while let Some(sib) = cur.prev_sibling() {
         match sib.kind() {
             "attribute_item" => items.push(sib),
-            "comment" => {}
+            "line_comment" | "block_comment" => {}
             _ => break,
         }
         cur = sib;
@@ -1909,9 +1909,9 @@ fn preceding_attr_items(node: Node) -> Vec<Node> {
     items
 }
 
-/// Whether `attr` is `#[cfg(test)]` (any shape mentioning `test`): the
-/// head must be `cfg`, so `#[cfg(feature = "x")]` never matches, and the
-/// token tree must mention `test`.
+/// Whether `attr` is a `cfg` whose predicate asks for `test`: the token, at
+/// any depth, not under a `not(…)`. `#[cfg(not(test))]` is product code and
+/// `#[cfg(feature = "test")]` names a feature.
 fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
     let mut inner = None;
     for c in children_of(attr) {
@@ -1924,18 +1924,37 @@ fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
         return false;
     };
     let mut head_ok = false;
-    let mut test_mentioned = false;
+    let mut asks_test = false;
     for c in children_of(inner) {
         if !c.is_named() {
             continue;
         }
         if c.kind() == "identifier" && text(c, src) == "cfg" {
             head_ok = true;
-        } else if c.kind() == "token_tree" && text(c, src).contains("test") {
-            test_mentioned = true;
+        } else if c.kind() == "token_tree" {
+            asks_test = predicate_asks_test(c, src, false);
         }
     }
-    head_ok && test_mentioned
+    head_ok && asks_test
+}
+
+fn predicate_asks_test(tree: Node, src: &str, negated: bool) -> bool {
+    let mut head = "";
+    for c in children_of(tree) {
+        match c.kind() {
+            "identifier" => {
+                head = text(c, src);
+                if head == "test" && !negated {
+                    return true;
+                }
+            }
+            "token_tree" if predicate_asks_test(c, src, negated != (head == "not")) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `node` itself carries `#[cfg(test)]` on its preceding attrs.
@@ -2746,16 +2765,11 @@ fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
         if !c.is_named() {
             continue;
         }
-        if c.kind() == "attribute_item" {
-            if is_cfg_test_attr(c, src) {
-                return true;
-            }
-            continue;
+        match c.kind() {
+            "inner_attribute_item" if is_cfg_test_attr(c, src) => return true,
+            "inner_attribute_item" | "line_comment" | "block_comment" => {}
+            _ => break,
         }
-        if c.kind() == "comment" {
-            continue;
-        }
-        break;
     }
     false
 }

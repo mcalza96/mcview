@@ -449,7 +449,7 @@ fn candados() -> Vec<String> {
     }
 }
 
-/// `(exit_code, stdout_lines)` — the gate discards the lines.
+/// `(exit_code, stdout_lines)` — the gate prints the lines when it fails.
 pub fn check(root: &Path) -> (i32, Vec<String>) {
     // La raíz absoluta: el gate la pasa como `.`, y con rutas relativas
     // el binario y el `--config` se resolvían distinto según el sistema

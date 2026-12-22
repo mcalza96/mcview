@@ -112,8 +112,7 @@ fn py_files(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// `(exit_code, stdout_lines)` — the gate discards the lines, as it did
-/// with the Python subprocess's DEVNULL stdout.
+/// `(exit_code, stdout_lines)` — the gate prints the lines when it fails.
 pub fn check(root: &Path) -> (i32, Vec<String>) {
     let mut failures: Vec<String> = Vec::new();
     let mut parser = tree_sitter::Parser::new();

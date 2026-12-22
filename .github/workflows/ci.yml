@@ -26,6 +26,9 @@ jobs:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # el control de goldens compara contra origin/main, y un checkout de un solo commit no la crea
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # walkthrough_parity measures the PNG branch with the real converter,

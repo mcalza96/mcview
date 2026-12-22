@@ -123,16 +123,30 @@ fn failure_lines(text: &str) -> Vec<String> {
 
 fn run_check(label: &str, root: &Path) -> i32 {
     // The Python gate ran each check as a subprocess with DEVNULL
-    // stdout; the ported checks return their lines and the gate drops
-    // them the same way.
-    let (code, _lines) = match label {
+    // stdout; the ported checks return their lines. Stdout keeps its
+    // contract (one `<code> <label>` line per check) and the lines go to
+    // stderr only when the check fails, so a CI log says WHY.
+    let (code, lines) = match label {
         "selfcheck/check_dead_names.py" => dead_names::check(root),
         "selfcheck/check_golden_provenance" => golden_provenance::check(root),
         "selfcheck/check_portability.py" => portability::check(root),
         "selfcheck/check_python_ratchet.py" => python_ratchet::check(root),
         _ => (2, Vec::new()),
     };
+    for line in failed_check_lines(code, &lines) {
+        eprintln!("{line}");
+    }
     code
+}
+
+/// The check's lines to report: all of them when it failed, none when it
+/// passed (a green check stays as quiet as it was).
+fn failed_check_lines<'a>(code: i32, lines: &'a [String]) -> &'a [String] {
+    if code == 0 {
+        &[]
+    } else {
+        lines
+    }
 }
 
 fn no_crate_generators(root: &Path) -> i32 {
@@ -266,7 +280,14 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_lines;
+    use super::{failed_check_lines, failure_lines};
+
+    #[test]
+    fn failed_check_lines_reports_only_failures() {
+        let lines = vec!["  ✗ falta origin/main".to_owned()];
+        assert!(failed_check_lines(0, &lines).is_empty(), "un check verde calla");
+        assert_eq!(failed_check_lines(2, &lines), lines.as_slice());
+    }
 
     #[test]
     fn failure_lines_name_the_failing_test_and_drop_the_green_ones() {

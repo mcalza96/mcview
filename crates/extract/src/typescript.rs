@@ -2055,6 +2055,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut symbols = Vec::new();
     let mut locales = Vec::new();
     let mut ref_sites = Vec::new();
+    let mut alias: BTreeMap<String, String> = BTreeMap::new();
     let mut modulo = false;
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
@@ -2069,6 +2070,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             continue;
         };
         modulo = modulo || facts.is_module;
+        for (local, importado) in std::mem::take(&mut facts.alias) {
+            alias.entry(local).or_insert(importado);
+        }
         for (local, enlace) in std::mem::take(&mut facts.imports) {
             importes.entry(local).or_insert(enlace);
         }
@@ -2119,7 +2123,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     Some(FileFacts {
         symbols,
         locales,
-        alias: BTreeMap::new(),
+        alias,
         branches: Vec::new(),
         ref_sites,
         decorators: Vec::new(),

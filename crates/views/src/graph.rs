@@ -10,7 +10,7 @@
 //! and not noise (the oracle dump says the same).
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// One resolved symbol. Mirror of the oracle's per-symbol entry
 /// (`id`, `name`, `kind`, `file`, `line`, `end`).
@@ -77,10 +77,76 @@ pub struct Graph {
     pub pagerank: Vec<PageRankEntry>,
 }
 
+/// `id -> symbol`, built once from a [`Graph`] and borrowed for as long as
+/// it: queries inside loops over edges or weights take this instead of
+/// scanning `symbols` per id. Being a borrow, it cannot outlive the graph
+/// or go stale behind a mutation the compiler would have to see.
+pub struct SymbolIndex<'a> {
+    by_id: HashMap<&'a str, &'a Symbol>,
+}
+
+impl<'a> SymbolIndex<'a> {
+    /// Indexes every symbol. A repeated id keeps the FIRST one, exactly
+    /// what `Graph::symbol`'s `find` returns.
+    pub fn new(graph: &'a Graph) -> Self {
+        let mut by_id = HashMap::with_capacity(graph.symbols.len());
+        for s in &graph.symbols {
+            by_id.entry(s.id.as_str()).or_insert(s);
+        }
+        Self { by_id }
+    }
+
+    /// Symbol by id, or `None`.
+    pub fn get(&self, id: &str) -> Option<&'a Symbol> {
+        self.by_id.get(id).copied()
+    }
+}
+
 impl Graph {
     /// Symbol by id, or `None`. Lookup only; iteration goes through
     /// `symbols` so the export's order is the one accumulation follows.
     pub fn symbol(&self, id: &str) -> Option<&Symbol> {
         self.symbols.iter().find(|s| s.id == id)
+    }
+
+    /// The `id -> symbol` index for repeated queries: build it once and
+    /// pass it to whoever looks ids up in a loop.
+    pub fn index(&self) -> SymbolIndex<'_> {
+        SymbolIndex::new(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol(id: &str) -> Symbol {
+        Symbol {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind: "function".to_owned(),
+            file: "a.rs".to_owned(),
+            line: 1,
+            end: 2,
+        }
+    }
+
+    /// A repeated id resolves to the first entry, as the linear `find` did;
+    /// an id that is not there is `None`.
+    #[test]
+    fn index_keeps_first_of_repeated_ids_and_misses_none() {
+        let graph = Graph {
+            symbols: vec![symbol("x"), symbol("y"), symbol("x")],
+            ..Graph::default()
+        };
+        let idx = graph.index();
+        assert_eq!(idx.get("x").map(|s| s.id.as_str()), Some("x"));
+        assert!(std::ptr::eq(idx.get("x").unwrap(), &graph.symbols[0]));
+        assert_eq!(idx.get("y").map(|s| s.id.as_str()), Some("y"));
+        assert!(idx.get("z").is_none());
+        // Same answer as the linear lookup for every id.
+        for id in ["x", "y", "z"] {
+            assert_eq!(idx.get(id), graph.symbol(id));
+        }
     }
 }

@@ -142,15 +142,17 @@ fn to_unreachable_without_weave_says_no_path_and_how_far_a_gets() {
 fn unknown_target_does_not_resolve() {
     let dir = fixture("noresolve");
     write_toml(&dir);
-    let (code, out, _err) = run(&dir, &["--orient", "no-existe-xyz"]);
-    assert_eq!(code, 0, "did not resolve sale con código 0 como Python");
+    // T-RUST-19DD: no resolver es un error de uso (rc=2), con el mensaje
+    // en stderr; antes salía 0 y el mensaje iba a stdout.
+    let (code, _out, err) = run(&dir, &["--orient", "no-existe-xyz"]);
+    assert_eq!(code, 2, "did not resolve sale con 2, como los demás errores de uso");
     assert!(
-        out.contains("did not resolve: no-existe-xyz"),
-        "nombra el target, fue: {out:?}"
+        err.contains("did not resolve: no-existe-xyz"),
+        "nombra el target, fue: {err:?}"
     );
     assert!(
-        out.contains("declared modules: App"),
-        "lista los módulos declarados, fue: {out:?}"
+        err.contains("declared modules: App"),
+        "lista los módulos declarados, fue: {err:?}"
     );
 }
 

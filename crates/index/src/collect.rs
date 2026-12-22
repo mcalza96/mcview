@@ -67,7 +67,16 @@ pub(crate) struct Walk {
     pub stamp: Option<String>,
 }
 
-pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk {
+/// `announce_excludes`: si el aviso de `[exclude].dirs` habla. Es `false`
+/// cuando `root` es una copia que mcview armó (la base de `--diff`): una
+/// entrada puede no calzar ahí solo porque la copia no trae las carpetas
+/// ignoradas por git, y el aviso habla del árbol del usuario.
+pub(crate) fn walk(
+    root: &Path,
+    cfg: &Config,
+    excluded: &[regex::Regex],
+    announce_excludes: bool,
+) -> Walk {
     /// One stamp row: relpath, whether it is the symlink target's, fields.
     type Row = (String, bool, (u64, i128, i128, u64, u64));
 
@@ -110,6 +119,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         root: &Path,
         cfg: &Config,
         excluded: &[regex::Regex],
+        excludes: &mut mcview_facts::DirExcludes,
         seq: &mut Vec<String>,
         files: &mut Vec<(String, PathBuf)>,
         rows: &mut Vec<Row>,
@@ -124,8 +134,8 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         for entry in entries.flatten() {
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {
@@ -157,7 +167,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
             }
         }
         for d in dirs {
-            rec(&d, root, cfg, excluded, seq, files, rows, complete);
+            rec(&d, root, cfg, excluded, excludes, seq, files, rows, complete);
         }
     }
 
@@ -165,16 +175,22 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
     let mut files = Vec::new();
     let mut rows = Vec::new();
     let mut complete = true;
+    let mut excludes = cfg.dir_excludes();
+    if !announce_excludes {
+        excludes = excludes.quiet();
+    }
     rec(
         root,
         root,
         cfg,
         excluded,
+        &mut excludes,
         &mut seq,
         &mut files,
         &mut rows,
         &mut complete,
     );
+    excludes.warn_unmatched();
     let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
@@ -264,69 +280,20 @@ pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collecte
 }
 
 /// One file: disk-cache hit → parse its stored text; miss → extract,
-/// store, hash. Returns `None` exactly where the old serial collect
+/// store, hash. Returns `None` exactly where the serial collect
 /// inserted nothing: unreadable, non-UTF-8, or extractor `None`
 /// (a cached omission). A cache entry that fails to parse (shape drift)
 /// is treated as a miss and overwritten — the cache can only ever cost
 /// time, never correctness.
-pub(crate) fn extract_one(
-    rel: &str,
-    path: &Path,
-    disk: &DiskCache,
-    use_cache: bool,
-) -> Option<(FileFacts, String)> {
-    let bytes = std::fs::read(path).ok()?;
-    let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
-    if let Some(k) = &key {
-        // Raw stored bytes (no copy under the lock): the per-file hash is
-        // the sha256 of what the pack holds, so a warm hit hashes ~12 MB
-        // of compressed facts instead of ~140 MB of text, and the text is
-        // expanded outside the lock only to parse it.
-        if let Some(hit) = disk.get_bytes(k) {
-            if hit.is_empty() {
-                return None; // cached omission: the extractor emitted nothing
-            }
-            if let Some(text) = facts_text(&hit) {
-                if let Ok(facts) = serde_json::from_str::<FileFacts>(&text) {
-                    return Some((facts, sha256_hex(&hit)));
-                }
-            }
-            // Corrupt/drifted entry: fall through and re-extract over it.
-        }
-    }
-    let src = std::str::from_utf8(&bytes).ok()?;
-    match extract_for_path(rel, src) {
-        Some(facts) => {
-            // Compact directly: `to_string` of the same Value yields exactly
-            // the bytes `compact_value(to_string_pretty(..))` produced, with
-            // no pretty print and no re-parse in between.
-            let stored = serde_json::to_string(&facts_json(&facts))
-                .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            let hash = match &key {
-                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
-                None => sha256_hex(&facts_bytes(&stored)),
-            };
-            Some((facts, hash))
-        }
-        None => {
-            if let Some(k) = &key {
-                disk.put(k, "");
-            }
-            None
-        }
-    }
-}
-
-/// Bulk-loop variant of [`extract_one`]: the cache lookup hits the
-/// caller-held [`snapshot`](DiskCache::snapshot) with zero locks — the
-/// parallel warm loop never touches the mutex. Returns the pair, the pack
-/// key it lives under (`None` when the disk cache is disabled) and the
-/// observed key for the caller's batched [`note_live`](DiskCache::note_live)
-/// (`None` on misses: `put` marks live itself; `None` pairs carry no key).
-/// Single-file callers ([`update_file`](crate::Index::update_file)) keep
-/// using [`extract_one`].
+///
+/// The cache lookup hits the caller-held
+/// [`snapshot`](DiskCache::snapshot) with zero locks — the parallel warm
+/// loop never touches the mutex. Returns the pair, the pack key it lives
+/// under (`None` when the disk cache is disabled) and the observed key
+/// for the caller's batched [`note_live`](DiskCache::note_live) (`None`
+/// on misses: `put` marks live itself; `None` pairs carry no key).
 #[allow(clippy::type_complexity)]
-fn extract_one_snapped(
+pub(crate) fn extract_one_snapped(
     rel: &str,
     path: &Path,
     disk: &DiskCache,
@@ -688,7 +655,7 @@ mod tests {
         let root = temp_root("stamp");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
-        let antes = walk(&root, &cfg, &[]);
+        let antes = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         assert!(antes.stamp.is_some(), "un árbol legible tiene huella");
         let path = root.join("a.rs");
@@ -703,7 +670,7 @@ mod tests {
         f.set_times(std::fs::FileTimes::new().set_modified(mtime))
             .expect("repone mtime");
         drop(f);
-        let despues = walk(&root, &cfg, &[]);
+        let despues = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
         #[cfg(not(unix))]
@@ -720,7 +687,7 @@ mod tests {
         let root = temp_root("stamp-set");
         std::fs::write(root.join("a.rs"), "pub fn alfa() {}\n").expect("a.rs");
         let cfg = cfg(&root);
-        let uno = walk(&root, &cfg, &[]);
+        let uno = walk(&root, &cfg, &[], true);
         // touch: mtime nuevo, mismo contenido ⇒ la huella cambia (el
         // camino completo responde igual; el candado vive en el CLI).
         let f = std::fs::File::options()
@@ -733,11 +700,11 @@ mod tests {
         )
         .expect("touch");
         drop(f);
-        let dos = walk(&root, &cfg, &[]);
+        let dos = walk(&root, &cfg, &[], true);
         // Borrar + agregar: el conjunto de rutas cambia.
         std::fs::remove_file(root.join("a.rs")).expect("borra");
         std::fs::write(root.join("b.rs"), "pub fn beta() {}\n").expect("b.rs");
-        let tres = walk(&root, &cfg, &[]);
+        let tres = walk(&root, &cfg, &[], true);
         #[cfg(unix)]
         {
             assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");

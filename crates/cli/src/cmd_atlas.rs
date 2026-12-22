@@ -35,12 +35,13 @@ if args.atlas && args.workshop {
 
 if args.atlas {
     let status_map = status_map_from(&census.levels);
+    let sym_idx = vgraph.index();
     let mut roots: BTreeSet<String> = vgraph
         .product_roots
         .iter()
         .filter(|r| {
-            vgraph
-                .symbol(r)
+            sym_idx
+                .get(r)
                 .map(|s| pcfg.is_product(&s.file))
                 .unwrap_or(false)
         })

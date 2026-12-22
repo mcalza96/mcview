@@ -36,17 +36,16 @@
 //!   order depends on the process hash seed; the pair *set* is exact
 //!   either way (AllPairs prefix filtering is exact for any choice of
 //!   rarest grams), but tie order in the output list is not reproducible
-//!   across seeds. Here every set is a `BTreeSet`, gram ids are assigned
-//!   in sorted order, candidates ascend, and the final sort is stable —
-//!   so two Rust runs are bit-identical, and parity is asserted on the
-//!   groups/pairs themselves, not on hash-order accidents.
+//!   across seeds. Here tokens and 5-token windows are interned to dense
+//!   ids (exact: no hash collision can merge two grams), each signature is
+//!   a sorted, deduplicated `Vec<u64>`, candidates ascend, and the final
+//!   sort is stable — so two Rust runs are bit-identical, and parity is
+//!   asserted on the groups/pairs themselves, not on hash-order accidents.
 //! - `tokens` mirrors Python `len(skeleton)`: a count of characters
 //!   (Unicode scalar values), not bytes.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::process::Command;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `N_GRAMA` in the oracle: skeleton n-grams of this size.
 pub const N_GRAMA: usize = 5;
@@ -157,6 +156,32 @@ pub struct DuplicatesReport {
     pub type3: Vec<Type3Pair>,
 }
 
+/// Tokens of a skeleton, as `views/duplicates.py:_ngrams` sees them after
+/// `s.replace('(', " ( ").replace(')', " ) ").replace(',', " ")` and
+/// `split_whitespace`: parentheses are their own token, commas and
+/// whitespace separate, everything else is part of a token. Slices borrow
+/// from `s`, so no per-token allocation.
+fn tokens(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in s.char_indices() {
+        if c == '(' || c == ')' || c == ',' || c.is_whitespace() {
+            if let Some(st) = start.take() {
+                out.push(&s[st..i]);
+            }
+            if c == '(' || c == ')' {
+                out.push(&s[i..i + c.len_utf8()]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
 /// `views/duplicates.py:_ngrams`: tokenize by spacing parentheses and
 /// dropping commas, then every window of `N_GRAMA` tokens joined by a
 /// single space. A skeleton with fewer than 5 tokens yields no grams.
@@ -174,8 +199,7 @@ pub fn ngrams(s: &str) -> BTreeSet<String> {
 /// `BTreeSet<String>` was pure allocation. Same tokenization and same
 /// windows as [`ngrams`]; the buffer is only valid inside the call.
 pub(crate) fn for_each_ngram(s: &str, mut f: impl FnMut(&str)) {
-    let spaced = s.replace('(', " ( ").replace(')', " ) ").replace(',', " ");
-    let toks: Vec<&str> = spaced.split_whitespace().collect();
+    let toks = tokens(s);
     if toks.len() < N_GRAMA {
         return;
     }
@@ -190,6 +214,23 @@ pub(crate) fn for_each_ngram(s: &str, mut f: impl FnMut(&str)) {
         }
         f(&gram);
     }
+}
+
+/// Common elements of two sorted, duplicate-free slices (merge walk).
+fn intersection_count(a: &[u64], b: &[u64]) -> usize {
+    let (mut i, mut j, mut n) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                n += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    n
 }
 
 /// Top-level statements in a transported skeleton: the count the
@@ -519,65 +560,96 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
         out
     };
 
-    // Gram ids in sorted order (deterministic analogue of the oracle's
-    // set-iteration assignment; see the module note).
-    let mut gram_ids: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
-    let mut grams: Vec<BTreeSet<u32>> = Vec::with_capacity(unicos.len());
+    // Exact gram ids, dense: tokens are interned once (slices, no string
+    // per window), every 5-token window gets an id, and a signature is the
+    // sorted, deduplicated `Vec<u64>` of its window ids. Two windows are
+    // the same gram exactly when their token ids coincide, so no hash
+    // collision can merge distinct grams.
+    let mut token_ids: HashMap<&str, u32> = HashMap::new();
+    let mut window_ids: HashMap<[u32; N_GRAMA], u64> = HashMap::new();
+    let mut grams: Vec<Vec<u64>> = Vec::with_capacity(unicos.len());
     for (_, esq) in &unicos {
-        let mut set = BTreeSet::new();
-        for ng in ngrams(esq) {
-            let next = gram_ids.len() as u32;
-            let id = *gram_ids.entry(ng).or_insert(next);
-            set.insert(id);
+        let ids: Vec<u32> = tokens(esq)
+            .into_iter()
+            .map(|tok| {
+                let next = token_ids.len() as u32;
+                *token_ids.entry(tok).or_insert(next)
+            })
+            .collect();
+        let mut firma: Vec<u64> = Vec::with_capacity(ids.len().saturating_sub(N_GRAMA - 1));
+        for w in ids.windows(N_GRAMA) {
+            let key: [u32; N_GRAMA] = w.try_into().expect("N_GRAMA tokens");
+            let next = window_ids.len() as u64;
+            firma.push(*window_ids.entry(key).or_insert(next));
         }
-        grams.push(set);
+        firma.sort_unstable();
+        firma.dedup();
+        grams.push(firma);
     }
-    let mut freq: Vec<usize> = vec![0; gram_ids.len()];
+    let mut freq: Vec<usize> = vec![0; window_ids.len()];
     for g in &grams {
         for &id in g {
             freq[id as usize] += 1;
         }
     }
 
-    let mut index: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    // Postings by dense gram id: no hashing in the pair loop.
+    let mut index: Vec<Vec<usize>> = vec![Vec::new(); window_ids.len()];
     let mut pairs: Vec<Type3Pair> = Vec::new();
-    for (i, (s_i, esq_i)) in unicos.iter().enumerate() {
+    let chars: Vec<usize> = unicos.iter().map(|(_, e)| e.chars().count()).collect();
+    let largos: Vec<usize> = grams.iter().map(|g| g.len()).collect();
+    for (i, (s_i, _)) in unicos.iter().enumerate() {
         let g_i = &grams[i];
-        let mut candidatos: BTreeSet<usize> = BTreeSet::new();
+        let li = g_i.len();
+        // Size discard: the best possible Jaccard is min/max, so a pair
+        // outside [t*|g_i|, |g_i|/t] cannot reach the threshold.
+        let menor = t * li as f64;
+        let mayor = li as f64 / t;
+        let mut candidatos: Vec<usize> = Vec::new();
         for ng in g_i {
-            if let Some(posting) = index.get(ng) {
-                candidatos.extend(posting.iter().copied());
+            for &j in &index[*ng as usize] {
+                let lj = largos[j];
+                if menor <= lj as f64 && lj as f64 <= mayor {
+                    candidatos.push(j);
+                }
             }
         }
+        candidatos.sort_unstable();
+        candidatos.dedup();
         for j in candidatos {
             let g_j = &grams[j];
-            if !(t * g_i.len() as f64 <= g_j.len() as f64
-                && g_j.len() as f64 <= g_i.len() as f64 / t)
-            {
-                continue;
-            }
-            let comunes = g_i.intersection(g_j).count();
+            let lj = g_j.len();
+            debug_assert!(menor <= lj as f64 && lj as f64 <= mayor);
+            let comunes = intersection_count(g_i, g_j);
             if comunes < 3 {
                 continue;
             }
-            let union = g_i.len() + g_j.len() - comunes;
+            let union = li + lj - comunes;
             if union > 0 && comunes as f64 / union as f64 >= t {
-                let (s_j, esq_j) = &unicos[j];
+                let (s_j, _) = &unicos[j];
                 pairs.push(Type3Pair {
                     jaccard: comunes as f64 / union as f64,
                     a: s_j.clone(),
                     b: s_i.clone(),
-                    tokens: std::cmp::min(esq_i.chars().count(), esq_j.chars().count()) / 10,
+                    tokens: std::cmp::min(chars[i], chars[j]) / 10,
                     espejo: false,
                 });
             }
         }
         // Prefix: the globally rarest grams, `|g| - ceil(t*|g| - 1e-9) + 1` of them.
-        let prefijo = g_i.len() as i64 - (t * g_i.len() as f64 - 1e-9).ceil() as i64 + 1;
-        let mut sorted: Vec<u32> = g_i.iter().copied().collect();
-        sorted.sort_by_key(|&id| (freq[id as usize], id));
-        for ng in sorted.into_iter().take(prefijo.max(0) as usize) {
-            index.entry(ng).or_default().push(i);
+        let prefijo = li as i64 - (t * li as f64 - 1e-9).ceil() as i64 + 1;
+        let k = prefijo.max(0) as usize;
+        if k > 0 {
+            let mut ordenados: Vec<(usize, u64)> =
+                g_i.iter().map(|&id| (freq[id as usize], id)).collect();
+            if k < ordenados.len() {
+                ordenados.select_nth_unstable(k - 1);
+                ordenados.truncate(k);
+            }
+            ordenados.sort_unstable();
+            for (_, ng) in ordenados {
+                index[ng as usize].push(i);
+            }
         }
     }
 
@@ -669,534 +741,6 @@ pub fn sort_generated_last(report: &mut DuplicatesReport, generated: &BTreeSet<S
         group_is_generated(std::slice::from_ref(&p.a), generated)
             && group_is_generated(std::slice::from_ref(&p.b), generated)
     });
-}
-
-// ---------------------------------------------------------------------------
-// Co-change filter (T-RUST-17C): over `analyze`'s groups, keep only the
-// copies that changed together in git within a window, or groups with at
-// least `min_copies` copies; everything else is discarded WITH its reason
-// visible. Method (declared here, as the ticket requires): one
-// `git log -U0 -p` pass with the Rust funcname pattern pinned for this
-// pass alone (`core.attributesFile` points at a one-line `*.rs diff=rust`
-// file plus `-c diff.rust.xfuncname=fn …`, the `userdiff=rust` equivalent,
-// so the result does not depend on the repo's `.gitattributes` or the
-// user's git config), attributing each hunk to the function named in its
-// header — or, when the header carries no context (new-file hunks), to
-// the `fn` defined in its added lines — and timestamping it with the
-// commit. A pair of copies co-changed once per matched pair of events
-// that share a commit, or — when `window_days > 0` — whose timestamps
-// differ by at most that many days (greedy matching, each event used
-// once).
-//
-// `window_days`, the co-change threshold (`min_cochanges`) and `min_copies`
-// are DESIGN choices: there is deliberately NO `Default` here. The caller
-// must declare them (the PM decides after seeing the measurements per
-// option, T-RUST-17C pt. 3 — nobody tunes them to fit an expected outcome).
-// `window_days = 0` means same-commit only. `min_copies = usize::MAX`
-// disables the copies bypass; the ticket's rule is 3.
-//
-// Without git (no binary, or `root` is not a repository) the filter says so
-// in `notice`, keeps the whole report untouched and discards nothing:
-// it invents no co-change it could not measure.
-
-/// Explicit co-change parameters. No `Default` on purpose (see above).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CochangeOptions {
-    /// N: maximum gap in days between the two copies' change events.
-    /// `0` = only changes in the same commit count.
-    pub window_days: i64,
-    /// Co-change threshold: matched co-change events a pair needs.
-    /// `0` disables the threshold (every pair passes).
-    pub min_cochanges: usize,
-    /// Copies bypass: groups with at least this many copies are kept
-    /// without measuring co-change (ticket rule: 3; `usize::MAX` = off).
-    pub min_copies: usize,
-}
-
-/// One kept/discarded group or pair, with the visible reason.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CochangeRow {
-    /// `"type12"` or `"type3"`.
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fingerprint: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub jaccard: Option<f64>,
-    pub symbols: Vec<DupSymbol>,
-    pub reason: String,
-}
-
-/// `analyze`'s report after co-change filtering, plus the audit trail:
-/// every discarded group/pair appears in `discarded` with its reason, and
-/// every survivor in `kept` with its own. Without git, `git_available` is
-/// false, `notice` explains it and `report` is the input unchanged.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CochangeFiltered {
-    pub report: DuplicatesReport,
-    pub kept: Vec<CochangeRow>,
-    pub discarded: Vec<CochangeRow>,
-    pub git_available: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notice: Option<String>,
-}
-
-/// Change events per `(file, fn)`: `(commit timestamp, commit sha)` sorted,
-/// from one `git log -U0 -p` pass over `files` (paths relative to `root`).
-/// The funcname pattern is pinned (`diff.rust.xfuncname=fn …`) so the
-/// attribution does not depend on local git configuration.
-pub fn git_cochange_events(
-    root: &Path,
-    files: &[String],
-) -> Result<BTreeMap<(String, String), Vec<(i64, String)>>, String> {
-    // Where is `root` inside its repository? `git log` reports paths from
-    // the repo root; the report's paths are relative to `root`.
-    let prefix = {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["rev-parse", "--show-prefix"])
-            .output()
-            .map_err(|e| format!("sin git ejecutable: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "sin repositorio git en {}: {}",
-                root.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-    if files.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    // Attributes override (deterministic attribution): the pinned
-    // `diff.rust.xfuncname` pattern only applies where git assigns the
-    // `rust` driver. Pointing `core.attributesFile` at a one-line file
-    // (`*.rs diff=rust`) assigns it for this pass alone, so the hunk
-    // context does not depend on the repo's `.gitattributes` or the
-    // user's config. Only `.rs` files are logged, so overriding the
-    // attributes file cannot change any other driver's hunks. If the
-    // override file cannot be written, the pass still runs with the
-    // repo's own attribution.
-    static ATTR_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let attr_path = std::env::temp_dir().join(format!(
-        "mcview-cochange-{}.attrs",
-        std::process::id() as u64 * 1_000_000
-            + ATTR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let pinned = std::fs::write(&attr_path, "*.rs diff=rust\n").is_ok();
-    if !pinned {
-        let _ = std::fs::remove_file(&attr_path);
-    }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root);
-    if pinned {
-        // `core.attributesFile` debe ir antes del subcomando `log`.
-        cmd.arg("-c").arg(format!(
-            "core.attributesFile={}",
-            attr_path.display()
-        ));
-    }
-    cmd.args([
-        "-c",
-        "diff.rust.xfuncname=fn[[:space:]][A-Za-z_][A-Za-z0-9_]*",
-        "log",
-        "-U0",
-        "--format=%x00%ct%x00%H",
-        "-p",
-        "--diff-filter=AMRT",
-    ]);
-    let out = cmd
-        .arg("--")
-        .args(files)
-        .output()
-        .map_err(|e| format!("sin git ejecutable: {e}"))?;
-    let _ = std::fs::remove_file(&attr_path);
-    if !out.status.success() {
-        return Err(format!(
-            "git log fallo en {}: {}",
-            root.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut by_key: BTreeMap<(String, String), Vec<(i64, String)>> = BTreeMap::new();
-    let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new(); // (sha, file, fn)
-    let mut cur: Option<(i64, String)> = None;
-    let mut cur_file: Option<String> = None;
-    // Candidate functions of the hunk being read: the header context plus
-    // any `fn` defined in its added lines. New-file hunks carry no header
-    // context (`@@ -0,0 … @@` with nothing after it), so without the
-    // added-lines fallback a file's very first commit would be invisible.
-    let mut pending: BTreeSet<String> = BTreeSet::new();
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix('\0') {
-            flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
-            cur_file = None;
-            let mut it = rest.split('\0');
-            if let (Some(ts), Some(sha)) = (it.next(), it.next()) {
-                cur = ts.parse::<i64>().ok().map(|t| (t, sha.to_owned()));
-            }
-            continue;
-        }
-        if line.starts_with("diff --git ") {
-            flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
-            cur_file = None;
-            continue;
-        }
-        if let Some(path) = line.strip_prefix("+++ ") {
-            cur_file = path.strip_prefix("b/").filter(|p| *p != "/dev/null").map(str::to_owned);
-            continue;
-        }
-        if line.starts_with("@@") {
-            flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
-            if let Some(f_name) = fn_name_in_hunk_header(line) {
-                pending.insert(f_name);
-            }
-            continue;
-        }
-        if let Some(added) = line.strip_prefix('+') {
-            if let Some(f_name) = fn_defined_in_added_line(added) {
-                pending.insert(f_name);
-            }
-        }
-    }
-    flush_hunk(&mut pending, &cur, &cur_file, &prefix, &mut by_key, &mut seen);
-    for evs in by_key.values_mut() {
-        evs.sort();
-        evs.dedup();
-    }
-    Ok(by_key)
-}
-
-/// Record one event per candidate fn of the hunk just finished, stamped
-/// with its commit, deduplicated per `(sha, file, fn)`.
-#[allow(clippy::too_many_arguments)]
-fn flush_hunk(
-    pending: &mut BTreeSet<String>,
-    cur: &Option<(i64, String)>,
-    cur_file: &Option<String>,
-    prefix: &str,
-    by_key: &mut BTreeMap<(String, String), Vec<(i64, String)>>,
-    seen: &mut BTreeSet<(String, String, String)>,
-) {
-    let (Some((ts, sha)), Some(file)) = (cur, cur_file) else {
-        pending.clear();
-        return;
-    };
-    if pending.is_empty() {
-        return;
-    }
-    let file = file
-        .strip_prefix(prefix)
-        .filter(|p| !p.is_empty())
-        .unwrap_or(file.as_str())
-        .to_owned();
-    for f_name in std::mem::take(pending) {
-        if seen.insert((sha.clone(), file.clone(), f_name.clone())) {
-            by_key.entry((file.clone(), f_name)).or_default().push((*ts, sha.clone()));
-        }
-    }
-}
-
-/// `fn` defined by an added line of a `-U0` hunk (`pub`, `pub(…)`,
-/// `unsafe`, `async`, `extern` prefixes tolerated): the fallback that
-/// attributes new-file hunks, whose header carries no context.
-/// Comment lines (`//…`) never count; a `fn` inside a block comment or a
-/// string is noise the heuristic accepts and the doc declares.
-fn fn_defined_in_added_line(line: &str) -> Option<String> {
-    let t = line.trim_start();
-    if t.starts_with("//") {
-        return None;
-    }
-    let mut words = t.split(|c: char| {
-        c.is_whitespace() || c == '(' || c == '<' || c == ';' || c == ':'
-    });
-    while let Some(w) = words.next() {
-        if w == "fn" {
-            let name: String = words
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            if !name.is_empty() {
-                return Some(name);
-            }
-        }
-    }
-    None
-}
-
-/// Function name named in a `-U0` hunk header (`@@ … @@ <ctx>`): the word
-/// after `fn` in the context git picked with the pinned xfuncname pattern.
-fn fn_name_in_hunk_header(header: &str) -> Option<String> {
-    let ctx = header.rsplit("@@ ").next()?;
-    let mut words = ctx.split_whitespace();
-    while let Some(w) = words.next() {
-        if w == "fn" {
-            let name: String = words
-                .next()?
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            if !name.is_empty() {
-                return Some(name);
-            }
-        }
-    }
-    None
-}
-
-/// Events of one copy: its file + base function (`name` before `/`, then
-/// after the last `::`/`>` for qualified method names).
-fn events_for(
-    sym: &DupSymbol,
-    events: &BTreeMap<(String, String), Vec<(i64, String)>>,
-) -> Vec<(i64, String)> {
-    let base = sym.name.split('/').next().unwrap_or(&sym.name);
-    let tail = base
-        .rsplit("::")
-        .next()
-        .unwrap_or(base)
-        .rsplit('>')
-        .next()
-        .unwrap_or(base)
-        .trim();
-    let mut out: Vec<(i64, String)> = Vec::new();
-    for cand in [base, tail] {
-        if let Some(evs) = events.get(&(sym.file.clone(), cand.to_owned())) {
-            out.extend(evs.iter().cloned());
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-struct PairStat {
-    cochanges: usize,
-    same_commit: usize,
-    min_gap_secs: Option<i64>,
-    n_a: usize,
-    n_b: usize,
-}
-
-fn pair_stat(a: &[(i64, String)], b: &[(i64, String)], window_days: i64) -> PairStat {
-    let window_secs = window_days.saturating_mul(86_400);
-    let mut used = vec![false; b.len()];
-    let mut cochanges = 0usize;
-    for (ta, sa) in a {
-        for (j, (tb, sb)) in b.iter().enumerate() {
-            if used[j] {
-                continue;
-            }
-            let same = sa == sb;
-            let within = window_days > 0 && (ta - tb).abs() <= window_secs;
-            if same || within {
-                used[j] = true;
-                cochanges += 1;
-                break;
-            }
-            if *tb > ta + window_secs && window_days > 0 {
-                break;
-            }
-        }
-    }
-    let same_commit = {
-        let in_a: BTreeSet<&str> = a.iter().map(|(_, s)| s.as_str()).collect();
-        b.iter().map(|(_, s)| s.as_str()).filter(|s| in_a.contains(s)).collect::<BTreeSet<_>>().len()
-    };
-    let min_gap_secs = a
-        .iter()
-        .flat_map(|(ta, _)| b.iter().map(move |(tb, _)| (ta - tb).abs()))
-        .min();
-    PairStat {
-        cochanges,
-        same_commit,
-        min_gap_secs,
-        n_a: a.len(),
-        n_b: b.len(),
-    }
-}
-
-fn gap_text(secs: Option<i64>) -> String {
-    match secs {
-        Some(s) => format!("{:.1}", s as f64 / 86_400.0),
-        None => "sin eventos".to_owned(),
-    }
-}
-
-/// Filter `report` by git co-change over `root` (see module note). Groups
-/// with `>= opts.min_copies` copies are kept as-is; the rest need a pair of
-/// copies with at least `opts.min_cochanges` matched co-change events
-/// inside `opts.window_days` (0 = same commit only). Every kept and
-/// discarded group carries its reason. Without git: `git_available=false`,
-/// `notice` set, report untouched, nothing discarded.
-pub fn filter_by_cochange(
-    report: &DuplicatesReport,
-    root: &Path,
-    opts: &CochangeOptions,
-) -> CochangeFiltered {
-    let mut files: Vec<String> = Vec::new();
-    for g in &report.type12 {
-        for s in &g.symbols {
-            if s.file.ends_with(".rs") && !files.contains(&s.file) {
-                files.push(s.file.clone());
-            }
-        }
-    }
-    for p in &report.type3 {
-        for s in [&p.a, &p.b] {
-            if s.file.ends_with(".rs") && !files.contains(&s.file) {
-                files.push(s.file.clone());
-            }
-        }
-    }
-    files.sort();
-    let events = match git_cochange_events(root, &files) {
-        Ok(e) => e,
-        Err(why) => {
-            let reason = format!(
-                "conservado sin filtro (sin git): no se puede filtrar por co-cambio — {why}"
-            );
-            let mut kept = Vec::new();
-            for g in &report.type12 {
-                kept.push(CochangeRow {
-                    kind: "type12".to_owned(),
-                    fingerprint: Some(g.fingerprint.clone()),
-                    jaccard: None,
-                    symbols: g.symbols.clone(),
-                    reason: reason.clone(),
-                });
-            }
-            for p in &report.type3 {
-                kept.push(CochangeRow {
-                    kind: "type3".to_owned(),
-                    fingerprint: None,
-                    jaccard: Some(p.jaccard),
-                    symbols: vec![p.a.clone(), p.b.clone()],
-                    reason: reason.clone(),
-                });
-            }
-            return CochangeFiltered {
-                report: report.clone(),
-                kept,
-                discarded: Vec::new(),
-                git_available: false,
-                notice: Some(format!(
-                    "sin git en {}: no se puede filtrar por co-cambio; el reporte se conserva completo ({why})",
-                    root.display()
-                )),
-            };
-        }
-    };
-
-    let evaluate = |symbols: &[DupSymbol]| -> (bool, String) {
-        if opts.min_copies >= 2 && symbols.len() >= opts.min_copies {
-            return (
-                true,
-                format!(
-                    "conserva: {} copias (>= min_copias={})",
-                    symbols.len(),
-                    opts.min_copies
-                ),
-            );
-        }
-        let mut best: Option<(&DupSymbol, &DupSymbol, PairStat)> = None;
-        for (i, x) in symbols.iter().enumerate() {
-            for y in &symbols[i + 1..] {
-                let st = pair_stat(&events_for(x, &events), &events_for(y, &events), opts.window_days);
-                let better = match &best {
-                    None => true,
-                    Some((_, _, b)) => {
-                        st.cochanges > b.cochanges
-                            || (st.cochanges == b.cochanges && st.min_gap_secs < b.min_gap_secs)
-                    }
-                };
-                if better {
-                    best = Some((x, y, st));
-                }
-            }
-        }
-        let Some((x, y, st)) = best else {
-            return (false, "descarta: sin par de copias que evaluar".to_owned());
-        };
-        let window_desc = if opts.window_days == 0 {
-            "mismo commit".to_owned()
-        } else {
-            format!("ventana {} dias", opts.window_days)
-        };
-        let detail = format!(
-            "mejor par {} {} <-> {} {}: co-cambios={} (umbral {}), {} ; mismo commit={}; brecha minima={} dias; eventos {}/{}",
-            x.name,
-            x.loc(),
-            y.name,
-            y.loc(),
-            st.cochanges,
-            opts.min_cochanges,
-            window_desc,
-            st.same_commit,
-            gap_text(st.min_gap_secs),
-            st.n_a,
-            st.n_b
-        );
-        if opts.min_cochanges == 0 || st.cochanges >= opts.min_cochanges {
-            (true, format!("conserva: co-cambio suficiente — {detail}"))
-        } else {
-            (false, format!("descarta: sin co-cambio suficiente — {detail}"))
-        }
-    };
-
-    let mut kept = Vec::new();
-    let mut discarded = Vec::new();
-    let mut type12 = Vec::new();
-    for g in &report.type12 {
-        let (keep, reason) = evaluate(&g.symbols);
-        let row = CochangeRow {
-            kind: "type12".to_owned(),
-            fingerprint: Some(g.fingerprint.clone()),
-            jaccard: None,
-            symbols: g.symbols.clone(),
-            reason,
-        };
-        if keep {
-            type12.push(g.clone());
-            kept.push(row);
-        } else {
-            discarded.push(row);
-        }
-    }
-    let mut type3 = Vec::new();
-    for p in &report.type3 {
-        let pair = vec![p.a.clone(), p.b.clone()];
-        let (keep, reason) = evaluate(&pair);
-        let row = CochangeRow {
-            kind: "type3".to_owned(),
-            fingerprint: None,
-            jaccard: Some(p.jaccard),
-            symbols: pair,
-            reason,
-        };
-        if keep {
-            type3.push(p.clone());
-            kept.push(row);
-        } else {
-            discarded.push(row);
-        }
-    }
-    CochangeFiltered {
-        report: DuplicatesReport {
-            analizadas: report.analizadas,
-            blocks: report.blocks,
-            type12,
-            type3,
-        },
-        kept,
-        discarded,
-        git_available: true,
-        notice: None,
-    }
 }
 
 // ---------------------------------------------------------------------------

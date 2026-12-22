@@ -130,6 +130,50 @@ fn exists_memo_answers_like_no_cache_and_follows_an_edited_file() {
 }
 
 #[test]
+fn excluded_dir_after_memo_leaves_the_answer() {
+    let dir = project("exists-exclude");
+    fs::create_dir_all(dir.join("gen")).unwrap();
+    fs::write(dir.join("gen/dup.py"), CORE).unwrap();
+    fs::write(dir.join("cand.py"), CANDIDATE).unwrap();
+    // Primera consulta: gen/ entra y sus memos quedan escritos.
+    let before = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    assert!(
+        before["by_name"].as_array().is_some_and(|a| a
+            .iter()
+            .any(|m| m["already_in"].as_str().is_some_and(|s| s.starts_with("gen/")))),
+        "gen/dup.py se ve antes de excluir: {before}"
+    );
+    assert!(
+        fs::read_dir(dir.join(".mcview/exists"))
+            .expect("el memo quedó escrito")
+            .flatten()
+            .count()
+            > 0,
+        "hay memos antes de excluir"
+    );
+    // La carpeta pasa a la exclusión: su memo sigue en disco, pero no se
+    // puede servir.
+    fs::write(
+        dir.join("mcview.toml"),
+        "language = \"python\"\n\n[exclude]\ndirs = [\"gen/\"]\n",
+    )
+    .unwrap();
+    let cached = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let fresh = run_json(&dir, &["--exists", "cand.py", "--json"], true);
+    assert_eq!(
+        cached, fresh,
+        "un archivo excluido por carpeta no aparece aunque tenga memo"
+    );
+    assert!(
+        cached["by_name"].as_array().is_some_and(|a| a
+            .iter()
+            .all(|m| !m["already_in"].as_str().is_some_and(|s| s.starts_with("gen/")))),
+        "gen/dup.py ya no se ve: {cached}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn reindex_sweeps_memos_of_deleted_files() {
     let dir = project("exists-gc");
     fs::write(dir.join("cand.py"), CANDIDATE).unwrap();

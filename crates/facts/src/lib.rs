@@ -7,8 +7,10 @@
 //! crates; they consume these types, never the other way round.
 
 pub mod config;
+pub mod exclude;
 pub mod facts;
 pub mod generated;
 
 pub use config::{discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
+pub use exclude::{relative_dir, DirExcludes, DirRule};
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, FunctionWaits, ImplMethod, ImportBinding, LocaleScope, MacroUse, MethodOwner, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact};

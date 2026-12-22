@@ -339,8 +339,9 @@ pub fn deletion_risk(
     }
 
     let mut rows: Vec<DeletionRisk> = Vec::new();
+    let sym_idx = graph.index();
     for sid in dead {
-        let Some(s) = graph.symbol(sid) else { continue };
+        let Some(s) = sym_idx.get(sid) else { continue };
         let file_todos = todos.get(&s.file).copied().unwrap_or(0);
         let file_alive = alive.get(&s.file).copied().unwrap_or(0);
         let outgoing_sum = graph

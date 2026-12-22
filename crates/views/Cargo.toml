@@ -9,6 +9,9 @@ description = "View computations over the exported graph for the Rust port (heat
 # come from the graph crate (T-RUST-03D, PO M-2): consumed here, never
 # copied into views.
 mcview-graph = { path = "../graph" }
+# La regla única de `[exclude].dirs` (T-RUST-19DT) vive en facts: los
+# recorridos de views la usan, no la copian.
+mcview-facts = { path = "../facts" }
 serde = { version = "1.0", features = ["derive"] }
 # Approved for T-RUST-05G only (M-8): parallel MCL expansion / pruning.
 rayon = "1.12"
@@ -23,7 +26,6 @@ toml = "1.1"
 # Golden tests parse the exported graph and the heatmap oracle as JSON.
 [dev-dependencies]
 serde_json = "1.0"
-mcview-facts = { path = "../facts" }
 mcview-golden = { path = "../golden" }
 mcview-graph = { path = "../graph" }
 toml = "1.1"

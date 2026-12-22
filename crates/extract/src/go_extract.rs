@@ -52,6 +52,7 @@
 //! Branches mark `if`/`for` constructs `cond#i` in walk order, the Rust
 //! row's shape.
 
+use crate::children_of;
 use mcview_facts::{
     BranchMark, CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
     SkeletonEntry, SymbolFact,
@@ -61,12 +62,6 @@ use tree_sitter::Node;
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
-}
-
-fn children_of<'a>(node: Node<'a>) -> Vec<Node<'a>> {
-    (0..node.child_count())
-        .filter_map(|i| node.child(i))
-        .collect()
 }
 
 /// Preorder walk, children left to right.

@@ -248,14 +248,18 @@ fn trait_indicated_method_calls_carry_the_trait_path() {
 }
 
 #[test]
-fn inherent_impl_self_call_indicates_no_trait() {
+fn inherent_impl_self_call_names_the_impl_type_not_a_trait() {
     let facts = extract_rust(HUERTO).expect("huerto parses");
-    // `self.regar()` in the inherent `impl Aspersor` (line 56): no trait
-    // in scope, the old empty path stays — this locks the T2 boundary.
+    // `self.regar()` in the inherent `impl Aspersor` (line 56): no trait in
+    // scope. T-RUST-19DK: el dueño es el tipo del impl, no el trait.
     let sites: Vec<&mcview_facts::RefSite> = sites_on_line(&facts, 56)
         .into_iter()
         .filter(|r| r.name == "regar")
         .collect();
     assert_eq!(sites.len(), 1, "one regar site, got {sites:?}");
-    assert_eq!(sites[0].path, "", "no indicated trait, got {:?}", sites[0]);
+    assert_eq!(
+        sites[0].path, "Aspersor::regar",
+        "the impl's type, no trait, got {:?}",
+        sites[0]
+    );
 }

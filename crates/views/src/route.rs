@@ -141,9 +141,10 @@ pub fn trace(
         .collect();
     // Python sorts by `loc`; ids break a loc tie so the order cannot
     // depend on a set's iteration order.
+    let sym_idx = graph.index();
     chokes.sort_by(|a, b| {
-        let la = graph.symbol(a).map(|s| s.loc()).unwrap_or_default();
-        let lb = graph.symbol(b).map(|s| s.loc()).unwrap_or_default();
+        let la = sym_idx.get(a).map(|s| s.loc()).unwrap_or_default();
+        let lb = sym_idx.get(b).map(|s| s.loc()).unwrap_or_default();
         la.cmp(&lb).then_with(|| a.cmp(b))
     });
 

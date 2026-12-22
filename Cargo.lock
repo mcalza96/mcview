@@ -189,6 +189,7 @@ dependencies = [
  "mcview-views",
  "serde_json",
  "toml",
+ "xtask",
 ]
 
 [[package]]
@@ -567,6 +568,7 @@ version = "0.3.0"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
+ "mcview-graph",
  "mcview-index",
  "mcview-views",
  "serde",

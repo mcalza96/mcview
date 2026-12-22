@@ -23,3 +23,15 @@ opt-level = 2
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# T-OPT-15: perfil para mediciones intermedias (`cargo build --profile rapido`).
+# Hereda de release (dependencias externas incluidas, ya optimizadas), pero sin
+# LTO, con más codegen-units e incremental: recompilar tras un cambio pequeño
+# baja de ~172 s de CPU a ~8 s en esta máquina (ver el reporte del ticket). Sus
+# cifras NO se comparan con las de release ni van en la tabla final de un
+# ticket: el binario publicado sale de release.
+[profile.rapido]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 256

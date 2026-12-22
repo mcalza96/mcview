@@ -436,9 +436,11 @@ pub(crate) fn run(ctx: &mut Ctx) {
                 });
                 println!("{}", serde_json::to_string_pretty(&out).unwrap());
             } else {
-                print_orient_error(&error, &modules, &coincidencias);
+                print_orient_error(&mut std::io::stderr(), &error, &modules, &coincidencias);
             }
-            return;
+            // T-RUST-19DD: un target que no resuelve es un error de uso, no
+            // un orient vacío: el rc distingue el fallo para quien encadena.
+            std::process::exit(2);
         }
         Err(mcview_views::orient::OrientError::Message { error }) => {
             if args.json {

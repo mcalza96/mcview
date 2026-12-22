@@ -178,3 +178,76 @@ fn la_vista_evolutiva_cuenta_los_archivos_de_cualquier_lenguaje() {
     assert_eq!(v["symbols"], 2, "{v}");
     assert_eq!(v["nnz"]["evolutiva"], 2, "{v}");
 }
+
+fn proyecto_sin_camino(dir: &Path) {
+    write(dir, "mcview.toml", "language = \"python\"\n");
+    write(dir, "a.py", "def entrada():\n    return medio()\n\ndef medio():\n    return 1\n\ndef suelta():\n    return 2\n");
+}
+
+#[test]
+fn un_objetivo_que_no_resuelve_sale_2_por_stderr() {
+    let dir = Dir(fixture("no-resuelve"));
+    proyecto_sin_camino(&dir.0);
+    for args in [
+        &["--duplicates", "nada"][..],
+        &["--propose", "nada", "entrada"],
+        &["--propose", "entrada", "nada"],
+        &["--sequence", "nada"],
+        &["--sequence", "nada", "--all"],
+        &["--sequence", "nada", "--html"],
+        &["--sequence", "nada", "--mermaid"],
+        &["--sequence", "entrada", "--to", "nada"],
+        &["--sequence", "principal▸nada"],
+        &["--sequence", "principal▸nada", "--all"],
+        &["--sequence", "principal▸entrada", "--to", "principal▸nada"],
+        &["--sequence", "principal▸entrada", "--to", "principal▸nada", "--decisions"],
+    ] {
+        let (code, out, err) = run(&dir.0, args);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        assert_eq!(out, "", "{args:?}");
+        assert!(err.contains("did not resolve: nada"), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn con_json_un_objetivo_que_no_resuelve_conserva_la_forma_y_sale_2() {
+    let dir = Dir(fixture("no-resuelve-json"));
+    proyecto_sin_camino(&dir.0);
+    for (args, claves) in [
+        (&["--duplicates", "nada", "--json"][..], &["coincidencias", "error", "modules"][..]),
+        (&["--propose", "nada", "entrada", "--json"], &["error"]),
+        (&["--sequence", "nada", "--json"], &["error"]),
+        (&["--sequence", "nada", "--all", "--json"], &["error"]),
+        (
+            &["--sequence", "principal▸entrada", "--to", "principal▸nada", "--decisions", "--json"],
+            &["error"],
+        ),
+    ] {
+        let (code, out, err) = run(&dir.0, args);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["error"], "did not resolve: nada", "{args:?}");
+        let mut tiene: Vec<&String> = v.as_object().unwrap().keys().collect();
+        tiene.sort();
+        assert_eq!(tiene, claves, "{args:?}");
+    }
+}
+
+#[test]
+fn dos_extremos_que_resuelven_sin_camino_siguen_siendo_una_respuesta() {
+    let dir = Dir(fixture("sin-camino"));
+    proyecto_sin_camino(&dir.0);
+    for args in [
+        &["--propose", "entrada", "suelta"][..],
+        &["--sequence", "entrada", "--to", "suelta"],
+        &["--sequence", "principal▸entrada", "--to", "principal▸suelta"],
+        &["--sequence", "principal▸entrada", "--to", "principal▸suelta", "--decisions"],
+    ] {
+        for json in [&[][..], &["--json"]] {
+            let args = [args, json].concat();
+            let (code, out, err) = run(&dir.0, &args);
+            assert_eq!(code, 0, "{args:?}: {out}{err}");
+            assert_ne!(out, "", "{args:?}");
+        }
+    }
+}

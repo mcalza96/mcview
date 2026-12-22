@@ -110,7 +110,7 @@ fn print_duplicates(
     );
 }
 
-pub(crate) fn run(ctx: &mut Ctx) {
+pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let args = &ctx.args;
     let index = &mut ctx.index;
     let facts_cfg = ctx.facts_cfg.clone();
@@ -137,13 +137,13 @@ pub(crate) fn run(ctx: &mut Ctx) {
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
                     } else {
                         print_orient_error(
-                            &mut std::io::stdout(),
+                            &mut std::io::stderr(),
                             &e.error,
                             &e.modules,
                             &e.coincidencias,
                         );
                     }
-                    return;
+                    return 2;
                 }
             }
         }
@@ -157,5 +157,5 @@ pub(crate) fn run(ctx: &mut Ctx) {
         args.json,
         &generated,
     );
-    return;
+    0
 }

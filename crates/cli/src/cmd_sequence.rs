@@ -81,6 +81,8 @@ pub(crate) struct Unido {
     pub(crate) cfg: ProjectConfig,
     pub(crate) rank: BTreeMap<String, f64>,
     pub(crate) entrada: Result<Entrada, String>,
+    /// Los extremos resuelven, haya o no camino entre ellos.
+    resuelve: bool,
 }
 
 /// Los símbolos que nombra la entrada y, si hay destino, lo que queda en
@@ -88,6 +90,10 @@ pub(crate) struct Unido {
 pub(crate) struct Entrada {
     pub(crate) ids: BTreeSet<String>,
     inside: Option<BTreeSet<String>>,
+}
+
+fn extremos_resuelven(entry: &str, to: Option<&str>, resuelve: impl Fn(&str) -> bool) -> bool {
+    resuelve(entry) && to.is_none_or(resuelve)
 }
 
 pub(crate) fn unido(config_dir: &Path, entry: &str, to: Option<&str>) -> Result<Unido, String> {
@@ -106,7 +112,9 @@ pub(crate) fn unido(config_dir: &Path, entry: &str, to: Option<&str>) -> Result<
             Some(RouteOutcome::Error(e)) => Err(e),
         },
     };
+    let resuelve = extremos_resuelven(entry, to, |t| input.resolve(t).is_ok());
     Ok(Unido {
+        resuelve,
         graph,
         cfg,
         rank,
@@ -157,7 +165,13 @@ pub(crate) fn alcanzar(
     }
 }
 
-pub(crate) fn run(ctx: &mut Ctx) {
+/// Con `--sequence proyecto▸objetivo` el JSON sale 0 aunque traiga `error`: lo fija
+/// `workspace_answers_are_the_same_as_the_cli`.
+fn codigo_json(error: Option<&String>, entry: &str) -> i32 {
+    if error.is_some() && !entry.contains('▸') { 2 } else { 0 }
+}
+
+pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let args = &ctx.args;
     let index = &mut ctx.index;
     let vgraph = index.views_graph();
@@ -205,6 +219,19 @@ if args.sequence.is_some() && args.decisions {
         obs_map.as_ref(),
         !args.no_collapse,
     );
+    if let mcview_views::decisions::DecisionsOutcome::Error(e) = &outcome {
+        if !extremos_resuelven(&entry, Some(dst), |t| weave_input.resolve(t).is_ok()) {
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+                );
+            } else {
+                eprintln!("\n  {e}\n");
+            }
+            return 2;
+        }
+    }
     if args.json {
         match &outcome {
             mcview_views::decisions::DecisionsOutcome::Error(e) => {
@@ -233,7 +260,7 @@ if args.sequence.is_some() && args.decisions {
     } else {
         println!("{}", mcview_views::decisions::report(&outcome));
     }
-    return;
+    return 0;
 }
 
 if let Some(entry) = args.sequence.clone() {
@@ -274,10 +301,26 @@ if let Some(entry) = args.sequence.clone() {
         dst: args.to.as_deref(),
         obs: obs_set.as_ref(),
     };
+    // Un extremo que no resuelve es un error de uso, como en `--orient`; que
+    // resuelvan y no haya camino es una respuesta.
+    let resuelven = |to: Option<&str>| match &unido {
+        Some(u) => u.resuelve,
+        None => extremos_resuelven(&entry, to, |t| {
+            mcview_views::sequence::resolve(vgraph, &pcfg, t).is_ok()
+        }),
+    };
     if args.todas {
         let outcome = alcanzar(graph_ref, cfg_ref, rank_ref, &entry, entrada, &opts, args.weak);
+        let error = match &outcome {
+            ReachOutcome::Error(e) if !resuelven(None) => Some(e),
+            _ => None,
+        };
         if args.json {
             println!("{}", reach_json(&outcome, args.full));
+            return codigo_json(error, &entry);
+        } else if let Some(e) = error {
+            eprintln!("\n  {e}\n");
+            return 2;
         } else {
             println!(
                 "{}",
@@ -292,12 +335,20 @@ if let Some(entry) = args.sequence.clone() {
                 }
             }
         }
-        return;
+        return 0;
     }
     let outcome = trazar(graph_ref, cfg_ref, rank_ref, &entry, entrada, &opts);
+    let error = match &outcome {
+        TraceOutcome::Error(e) if !resuelven(opts.dst) => Some(e),
+        _ => None,
+    };
     if args.json {
         println!("{}", trace_json(&outcome));
-        return;
+        return codigo_json(error, &entry);
+    }
+    if let Some(e) = error {
+        eprintln!("\n  {e}\n");
+        return 2;
     }
     if args.html {
         let comando = std::env::args().collect::<Vec<_>>().join(" ");
@@ -308,19 +359,19 @@ if let Some(entry) = args.sequence.clone() {
                 mcview_views::sequence::lane(&idx, cfg_ref, sid)
             })
         );
-        return;
+        return 0;
     }
     if args.mermaid.is_some() {
         println!(
             "{}",
             mcview_views::sequence::mermaid(graph_ref, cfg_ref, &outcome)
         );
-        return;
+        return 0;
     }
     println!(
         "{}",
         mcview_views::sequence::report(graph_ref, cfg_ref, &outcome)
     );
-    return;
 }
+0
 }

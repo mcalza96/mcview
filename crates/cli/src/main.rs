@@ -543,8 +543,8 @@ fn run_modes(ctx: &mut Ctx) {
         // T-RUST-18K (área `generated`, M-417): el conjunto se pide una vez
         // y solo aquí: los grupos generados van al final, marcados.
         ctx.generated = ctx.index.generated_files().clone();
-        cmd_duplicates::run(ctx);
-        return;
+        let code = cmd_duplicates::run(ctx);
+        finish(ctx, code);
     }
 
     // --views: structural + lexical + evolutionary (T-RUST-07C).
@@ -624,8 +624,8 @@ fn run_modes(ctx: &mut Ctx) {
 
     // --sequence + --decisions: el árbol de decisiones sobre el weave.
     if ctx.args.sequence.is_some() {
-        cmd_sequence::run(ctx);
-        return;
+        let code = cmd_sequence::run(ctx);
+        finish(ctx, code);
     }
 
     if ctx.args.route.is_some() {

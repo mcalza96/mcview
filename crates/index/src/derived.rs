@@ -1622,15 +1622,13 @@ pub(crate) fn weave_project_config(
 /// Symbols under `#[test]`/`#[cfg(test)]`, from the `test` decorator the
 /// extractor marks them with. Shared by `--diff` and `--orient` so both
 /// answer "is this symbol test?" the same way (T-RUST-19DF).
-fn test_symbols(
-    facts: &BTreeMap<String, FileFacts>,
+fn test_symbols<'a>(
+    decorators: impl IntoIterator<Item = (&'a String, &'a mcview_facts::DecoratorEntry)>,
 ) -> mcview_views::product::TestSymbols {
     let mut out = mcview_views::product::TestSymbols::new();
-    for (rel, ff) in facts {
-        for d in &ff.decorators {
-            if d.decorators.iter().any(|x| x == "test") {
-                out.insert(rel.clone(), d.line, d.name.clone());
-            }
+    for (rel, d) in decorators {
+        if d.decorators.iter().any(|x| x == "test") {
+            out.insert(rel.clone(), d.line, d.name.clone());
         }
     }
     out
@@ -1665,7 +1663,11 @@ fn product_uses(
             .unwrap_or("")
     };
     let pcfg = to_project_config(cfg);
-    let test_sym = test_symbols(facts);
+    let test_sym = test_symbols(
+        facts
+            .iter()
+            .flat_map(|(rel, ff)| ff.decorators.iter().map(move |d| (rel, d))),
+    );
     let mut out: BTreeSet<ProductUse> = BTreeSet::new();
     for (origin, targets) in &views.strong_edges {
         let Some(so) = by_id.get(origin.as_str()) else {

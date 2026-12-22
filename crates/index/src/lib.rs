@@ -48,7 +48,7 @@ mod timings;
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_facts::generated::AttrSource;
-use mcview_facts::{is_git_tree, Config, FileFacts};
+use mcview_facts::{is_git_tree, Config, DecoratorEntry, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -233,9 +233,13 @@ fn compile_excluded(cfg: &Config) -> Result<Vec<regex::Regex>, String> {
 
 /// `true` si los hechos del archivo marcan `(line, name)` con el decorador
 /// `test` (bajo `#[test]`/`#[cfg(test)]`).
-fn has_test_decorator(facts: Option<&FileFacts>, line: u32, name: &str) -> bool {
-    facts.is_some_and(|ff| {
-        ff.decorators.iter().any(|d| {
+fn has_test_decorator(
+    decorators: Option<&[DecoratorEntry]>,
+    line: u32,
+    name: &str,
+) -> bool {
+    decorators.is_some_and(|ds| {
+        ds.iter().any(|d| {
             d.line == line && d.name == name && d.decorators.iter().any(|x| x == "test")
         })
     })
@@ -246,14 +250,18 @@ fn has_test_decorator(facts: Option<&FileFacts>, line: u32, name: &str) -> bool 
 /// `--orient` tibio no materializa todos los hechos (T-RUST-19CS).
 pub struct TestScope<'a> {
     index: &'a Index,
-    decoded: RefCell<BTreeMap<String, FileFacts>>,
+    decoded: RefCell<BTreeMap<String, Vec<DecoratorEntry>>>,
     noted: Cell<bool>,
 }
 
 impl TestScope<'_> {
     pub fn is_test(&self, file: &str, line: u32, name: &str) -> bool {
         if let Some(facts) = self.index.facts.get() {
-            return has_test_decorator(facts.get(file), line, name);
+            return has_test_decorator(
+                facts.get(file).map(|f| f.decorators.as_slice()),
+                line,
+                name,
+            );
         }
         let Some(pending) = &self.index.pending else {
             return false;
@@ -266,11 +274,11 @@ impl TestScope<'_> {
             if !self.noted.replace(true) {
                 self.index.disk.note_live(pending.keys.values().cloned());
             }
-            if let Some(f) = self.index.decode_pending(pending, file, key) {
-                decoded.insert(file.to_owned(), f);
+            if let Some(d) = self.index.decode_pending_decorators(pending, file, key) {
+                decoded.insert(file.to_owned(), d);
             }
         }
-        has_test_decorator(decoded.get(file), line, name)
+        has_test_decorator(decoded.get(file).map(|d| d.as_slice()), line, name)
     }
 }
 
@@ -571,6 +579,31 @@ impl Index {
                 &pending.pack,
             )
             .map(|((f, _), _, _)| f)
+        })
+    }
+
+    /// One pending file's `decorators`, inflating only that MCF2 chunk: the
+    /// single field [`TestScope`] reads. An absent or damaged value
+    /// re-extracts the file (same recovery as [`Index::decode_pending`]).
+    fn decode_pending_decorators(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<Vec<DecoratorEntry>> {
+        let parsed = pending.pack.get(key).and_then(|value| {
+            let text = mcview_extract::cache::facts_field(value.as_bytes(), "decorators")??;
+            serde_json::from_str::<Vec<DecoratorEntry>>(&text).ok()
+        });
+        parsed.or_else(|| {
+            collect::extract_one_snapped(
+                rel,
+                &self.cfg.root.join(rel),
+                &self.disk,
+                !cache_disabled(),
+                &pending.pack,
+            )
+            .map(|((f, _), _, _)| f.decorators)
         })
     }
 
@@ -1898,6 +1931,51 @@ mod tests {
         assert!(
             full.grams.iter().any(|g| g.test),
             "el fixture debe tener un test en línea"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_scope_from_the_fast_path_equals_the_one_from_all_facts() {
+        // T-RUST-19DF: TestScope answers per file. On the fast path it
+        // decodes single files itself (`decode_pending`), so it must read
+        // the MCF2 chunks exactly like the fully materialized facts do.
+        // `MCVIEW_EXTRACT_NO_CACHE` is process-wide: hold the lock so no
+        // parallel test disables the cache under these opens.
+        let _env = crate::test_env::lock();
+        let root = temp_root("test-scope");
+        let toml = write_diff_project(&root);
+        let (symbols, full): (Vec<(String, u32, String)>, Vec<bool>) = {
+            let idx = Index::open(&toml).expect("open");
+            let symbols: Vec<(String, u32, String)> = idx
+                .facts()
+                .iter()
+                .flat_map(|(rel, f)| {
+                    f.symbols
+                        .iter()
+                        .map(move |s| (rel.clone(), s.line, s.name.clone()))
+                })
+                .collect();
+            let scope = idx.test_scope();
+            let full = symbols
+                .iter()
+                .map(|(file, line, name)| scope.is_test(file, *line, name))
+                .collect();
+            (symbols, full)
+        };
+        assert!(
+            symbols.len() > 3 && full.iter().any(|&t| t),
+            "el fixture debe traer símbolos y un test en línea: {symbols:?}"
+        );
+        let fast = Index::open(&toml).expect("fast open");
+        let scope = fast.test_scope();
+        for ((file, line, name), want) in symbols.iter().zip(&full) {
+            assert_eq!(scope.is_test(file, *line, name), *want, "{file}:{line} {name}");
+        }
+        #[cfg(unix)]
+        assert!(
+            fast.facts.get().is_none(),
+            "test_scope tibio no materializa todos los hechos"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

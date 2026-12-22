@@ -125,7 +125,7 @@ fn an_ambiguous_name_asks_about_its_own_symbols_not_the_doors() {
         .collect();
     assert_eq!(cands.len(), 2, "{m}");
     assert!(cands.iter().all(|c| c.ends_with(":handle")), "{cands:?}");
-    assert!(cands.contains(&"other.py:handle"), "{cands:?}");
+    assert!(cands.contains(&"other.py::handle"), "{cands:?}");
     let exact = mcp(&d.0, json!({"target": "other.py:handle"}));
     assert_eq!(exact["of_candidates"], 1, "{exact}");
     assert!(exact.get("ask_the_user").is_none(), "{exact}");

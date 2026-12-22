@@ -26,6 +26,34 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         r.symbols,
         r.mass_pct
     );
+    if !r.excluded.is_empty() {
+        println!(
+            "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
+            r.target,
+            r.excluded.len()
+        );
+        for c in r.excluded.iter().take(8) {
+            println!("      {c}");
+        }
+        if r.excluded.len() > 8 {
+            println!("      and {} more", r.excluded.len() - 8);
+        }
+        println!();
+    }
+    if r.candidates.len() > 1 {
+        println!(
+            "  «{}» names {} symbols; each one is chosen by:",
+            r.target,
+            r.candidates.len()
+        );
+        for c in r.candidates.iter().take(8) {
+            println!("      {c}");
+        }
+        if r.candidates.len() > 8 {
+            println!("      and {} more", r.candidates.len() - 8);
+        }
+        println!();
+    }
     let mut note = String::new();
     if r.cohesion < mcview_views::orient::COHESION_MINIMA {
         note = if r.transversal_declarado {

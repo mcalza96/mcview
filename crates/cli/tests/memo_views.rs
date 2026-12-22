@@ -58,6 +58,57 @@ fn nnz_evolutiva(v: &serde_json::Value) -> u64 {
     v["nnz"]["evolutiva"].as_u64().expect("nnz evolutiva")
 }
 
+fn nnz_lexica(v: &serde_json::Value) -> u64 {
+    v["nnz"]["lexica"].as_u64().expect("nnz lexica")
+}
+
+/// Nombres de los 8 módulos, y una palabra distinta por módulo para el
+/// comentario y para el literal: `subtokens` descarta lo que mide menos de
+/// 3, así que las marcas tienen que ser palabras, no sufijos numéricos.
+const MODULOS: [&str; 8] = ["alfa", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
+const COMENTARIOS: [&str; 8] = ["rojo", "verde", "azul", "gris", "ocre", "vino", "tiza", "miel"];
+const LITERALES: [&str; 8] = ["luna", "sol", "mar", "rio", "valle", "monte", "cielo", "tierra"];
+
+/// Igual que `modulo`, pero cada función lleva un comentario y un literal:
+/// cambiar solo esas palabras mueve el texto que lee la vista léxica sin
+/// mover la forma del código (ni una línea).
+fn modulo_marcado(f: usize, n: usize) -> String {
+    let nombre = MODULOS[f];
+    let otro = MODULOS[(f + 1) % MODULOS.len()];
+    let mut s = format!("from {otro} import {otro}_0\n\n");
+    for i in 0..n {
+        let sig = if i + 1 < n {
+            format!("{nombre}_{}()", i + 1)
+        } else {
+            format!("{otro}_0()")
+        };
+        s.push_str(&format!(
+            "def {nombre}_{i}():\n    # nota {}\n    _ = \"literal {}\"\n    return {sig}\n\n",
+            COMENTARIOS[f], LITERALES[f]
+        ));
+    }
+    s
+}
+
+fn escribe_fixture(dir: &Path) {
+    for f in 0..MODULOS.len() {
+        fs::write(
+            dir.join(format!("app/{}.py", MODULOS[f])),
+            modulo_marcado(f, 6),
+        )
+        .unwrap();
+    }
+}
+
+/// Reemplaza `de` por `a` en un solo módulo; exige que el texto estuviera
+/// ahí (un fixture que no cambió no prueba nada).
+fn edita(dir: &Path, f: usize, de: &str, a: &str) {
+    let path = dir.join(format!("app/{}.py", MODULOS[f]));
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(de), "{} no contiene {de:?}", MODULOS[f]);
+    fs::write(&path, text.replace(de, a)).unwrap();
+}
+
 #[test]
 fn views_memo_answers_as_without_cache_and_invalidates() {
     let dir = std::env::temp_dir().join(format!("mcview-memo-views-{}", std::process::id()));
@@ -117,6 +168,54 @@ fn views_memo_answers_as_without_cache_and_invalidates() {
         nnz_evolutiva(&tras),
         nnz_evolutiva(&guardada),
         "el historial de git mueve la vista evolutiva"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn views_memo_se_invalida_cuando_cambia_solo_el_texto() {
+    let dir = std::env::temp_dir().join(format!(
+        "mcview-memo-views-texto-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(dir.join(".gitignore"), ".mcview/\n").unwrap();
+    fs::write(dir.join("mcview.toml"), "language = \"python\"\n").unwrap();
+    escribe_fixture(&dir);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+
+    let args = ["--views", "--json"];
+    let guardada = run_views(&dir, &args, false);
+    let fresca = run_views(&dir, &args, true);
+    assert_eq!(guardada, fresca, "la caché no cambia la respuesta");
+
+    // Solo el comentario: mismos hechos (el parser los descarta), otro texto.
+    // «verde» ya existe en beta, así que alfa y beta pasan a compartir token.
+    edita(&dir, 0, "# nota rojo", "# nota verde");
+    let con = run_views(&dir, &args, false);
+    let sin = run_views(&dir, &args, true);
+    assert_eq!(con, sin, "comentario: la caché no cambia la respuesta");
+    assert_ne!(
+        nnz_lexica(&con),
+        nnz_lexica(&guardada),
+        "un comentario editado entra en la vista léxica"
+    );
+
+    // Vuelve al texto base y cambia solo el literal (misma forma).
+    escribe_fixture(&dir);
+    edita(&dir, 0, "literal luna", "literal mar");
+    let con = run_views(&dir, &args, false);
+    let sin = run_views(&dir, &args, true);
+    assert_eq!(con, sin, "literal: la caché no cambia la respuesta");
+    assert_ne!(
+        nnz_lexica(&con),
+        nnz_lexica(&guardada),
+        "un literal editado entra en la vista léxica"
     );
     let _ = fs::remove_dir_all(&dir);
 }

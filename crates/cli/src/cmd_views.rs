@@ -33,14 +33,46 @@ pub(crate) fn run(ctx: &mut Ctx) {
         usage_error("--weights needs three numbers (structural,lexical,evolutionary)");
     }
     let (we, wl, wv) = (parts[0], parts[1], parts[2]);
-    // La clave del memo: los pesos, la raíz relativa y el historial de git
-    // (que no está en el hash de hechos) entran en los parámetros; el texto
-    // de los archivos y la configuración ya están en el hash de hechos.
+    // La clave del memo: los pesos, la raíz relativa, el historial de git y
+    // el texto de los archivos que lee la vista léxica entran en los
+    // parámetros. La configuración y los hechos extraídos ya están en
+    // `facts_hash` (la otra mitad de la clave, dentro de `Index::memo`),
+    // pero el texto NO: editar un comentario o un literal no cambia los
+    // hechos, y la vista léxica sí lee ese texto.
+    let (nodes, sources) = {
+        let vgraph = index.views_graph();
+        let nodes = mcview_views::communities::nodes_of(vgraph, &pcfg);
+        let mut files: Vec<&str> = Vec::new();
+        for sid in &nodes {
+            if let Some(s) = vgraph.symbol(sid) {
+                if !files.contains(&s.file.as_str()) {
+                    files.push(&s.file);
+                }
+            }
+        }
+        let mut sources: BTreeMap<String, String> = BTreeMap::new();
+        for f in files {
+            let text = std::fs::read_to_string(facts_cfg.root.join(f)).unwrap_or_default();
+            sources.insert(f.to_owned(), text);
+        }
+        (nodes, sources)
+    };
+    let text_hash = {
+        let mut material = String::new();
+        for (f, text) in &sources {
+            material.push_str(f);
+            material.push('\0');
+            material.push_str(&mcview_views::blake2b_hex(text.as_bytes(), 32));
+            material.push('\n');
+        }
+        mcview_views::blake2b_hex(material.as_bytes(), 32)
+    };
     let params = format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         args.weights,
         root_rel,
-        mcview_views::blake2b_hex(log_text.as_bytes(), 32)
+        mcview_views::blake2b_hex(log_text.as_bytes(), 32),
+        text_hash
     );
     // Una tupla en vez de una struct local: es serializable sin agregar
     // serde-derive a este crate. (view, inflation, k, purity, NMI).
@@ -48,24 +80,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let (symbols, nnz, rows): (usize, [usize; 3], Vec<MemoRow>) =
         index.memo("views", &params, |ix| {
             let vgraph = ix.views_graph();
-            let nodes = mcview_views::communities::nodes_of(vgraph, &pcfg);
             let e_mat = mcview_views::communities::adjacency(vgraph, &nodes);
-            let mut sources: BTreeMap<String, String> = BTreeMap::new();
-            {
-                let mut files: Vec<&str> = Vec::new();
-                for sid in &nodes {
-                    if let Some(s) = vgraph.symbol(sid) {
-                        if !files.contains(&s.file.as_str()) {
-                            files.push(&s.file);
-                        }
-                    }
-                }
-                for f in files {
-                    let text = std::fs::read_to_string(facts_cfg.root.join(f))
-                        .unwrap_or_default();
-                    sources.insert(f.to_owned(), text);
-                }
-            }
             let l_mat =
                 mcview_views::views::lexical_view(&vgraph.symbols, &nodes, &sources, 30);
             let v_mat = mcview_views::views::evolution_view(

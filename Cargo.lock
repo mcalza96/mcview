@@ -187,6 +187,7 @@ dependencies = [
  "mcview-graph",
  "mcview-index",
  "mcview-views",
+ "regex",
  "serde",
  "serde_json",
  "toml",

@@ -23,6 +23,7 @@ use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
 use self::render::{render, findings_json};
+use super::invocaciones::podado;
 
 // ------------------------------- T-RUST-19AL retorno (h/i, M-758)
 
@@ -113,8 +114,13 @@ fn notas_sin_medir(
 // ------------------------------------------------------------------ detect
 
 /// Detección de `--init`. `generados` es el conjunto que el índice ya tiene
-/// (T-OPT-11): si viene, no se releen cabeceras para resolverlo.
-pub fn detect(root: &Path, generados: Option<&BTreeSet<String>>) -> Findings {
+/// (T-OPT-11): si viene, no se releen cabeceras para resolverlo. `declarada`
+/// es el `[project] root` de una config que ya existe: si viene, no se elige.
+pub fn detect(
+    root: &Path,
+    generados: Option<&BTreeSet<String>>,
+    declarada: Option<&str>,
+) -> Findings {
     let walked = walk(root);
     // T-RUST-19AS: el código externo se aparta ANTES de contar: ni los
     // conteos por lenguaje, ni los crates/bins/libs, ni las raíces lo
@@ -161,7 +167,7 @@ pub fn detect(root: &Path, generados: Option<&BTreeSet<String>>) -> Findings {
         n_ts: ts.len(),
         n_rs: rs.len(),
         n_go: go.len(),
-        src_root: ".".to_string(),
+        src_root: declarada.unwrap_or(".").to_string(),
         external,
         ..Findings::default()
     };
@@ -210,7 +216,8 @@ pub fn detect(root: &Path, generados: Option<&BTreeSet<String>>) -> Findings {
         .map(|(d, _)| d)
         .collect();
     let files: &[String] = if !py.is_empty() { &py } else { &ts };
-    for cand in SRC_DIRS {
+    let candidatas = if declarada.is_none() { SRC_DIRS } else { &[] };
+    for cand in candidatas {
         let d = root.join(cand);
         if !d.is_dir() {
             continue;
@@ -236,7 +243,7 @@ pub fn detect(root: &Path, generados: Option<&BTreeSet<String>>) -> Findings {
     // T-RUST-19AB: proyecto anidado único con framework (p. ej. el `apps/web`
     // de un monorepo sin agregación): la raíz del proyecto es el paquete cuyo
     // manifiesto declara la dependencia, no el directorio actual.
-    if out.src_root == "." {
+    if declarada.is_none() && out.src_root == "." {
         if let Some(d) = out.js_extra_pkg.clone() {
             out.src_root = d.clone();
             out.notes.push(format!(
@@ -378,11 +385,37 @@ pub fn detect(root: &Path, generados: Option<&BTreeSet<String>>) -> Findings {
 /// Aviso de config desfasada sobre todas las raíces. `generados` es el
 /// conjunto que el índice ya tiene (T-OPT-11): si viene, la detección no
 /// relee cabeceras para decidir el aviso.
+///
+/// Se detecta desde la carpeta del toml, como `--init`: ahí está el
+/// manifiesto, que con `root = "src"` queda fuera de `cfg.root`. De lo
+/// detectado cuenta solo lo que el índice lee: lo que existe bajo
+/// `cfg.root` y `[exclude]` no aparta.
 pub(crate) fn aviso_desfasada(
     cfg: &mcview_facts::Config,
+    toml: &Path,
     generados: Option<&BTreeSet<String>>,
 ) -> Option<String> {
-    let derivadas = raices_derivadas(&detect(&cfg.root, generados));
+    let raiz = cfg.root.canonicalize().ok()?;
+    let carpeta = std::path::absolute(toml).ok()?.parent()?.canonicalize().ok()?;
+    let (base, declarada) = match raiz.strip_prefix(&carpeta) {
+        Ok(r) if r.as_os_str().is_empty() => (&carpeta, ".".to_string()),
+        Ok(r) => (&carpeta, r.to_string_lossy().replace('\\', "/")),
+        // `root = "../otro"`: el proyecto vive fuera de la carpeta del toml.
+        Err(_) => (&raiz, ".".to_string()),
+    };
+    let mut carpetas = cfg.dir_excludes();
+    let patrones: Vec<regex::Regex> = cfg
+        .excluded_patterns
+        .iter()
+        .filter_map(|p| regex::Regex::new(p).ok())
+        .collect();
+    let mut derivadas = raices_derivadas(&detect(base, generados, Some(&declarada)));
+    derivadas.retain(|r| {
+        let archivo = entry_file(r);
+        raiz.join(archivo).exists()
+            && !podado(&mut carpetas, archivo)
+            && !patrones.iter().any(|p| p.is_match(archivo))
+    });
     if derivadas.is_empty() {
         return None;
     }
@@ -398,9 +431,8 @@ pub(crate) fn aviso_desfasada(
 }
 
 /// Todas las raíces que `--init` derivaría hoy. Espeja lo que `render`
-/// pone en `dirs` más los objetivos calificados de `[surfaces]`; sin
-/// `in_config` porque aquí ya se detecta bajo la raíz de la config
-/// (`cfg.root`), no bajo el cwd de `--init`.
+/// pone en `dirs` más los objetivos calificados de `[surfaces]`, relativas
+/// a `[project] root` como ahí.
 fn raices_derivadas(f: &Findings) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     let mut push = |s: &str| {
@@ -410,27 +442,27 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
     };
     if let Some(conv) = &f.convention_roots {
         for c in conv {
-            push(c);
+            push(&f.in_config(c));
         }
     }
     for (rel, _) in &f.entrypoints {
-        push(rel);
+        push(&f.in_config(rel));
     }
     for (rel, _) in &f.rust_bins {
-        push(rel);
+        push(&f.in_config(rel));
     }
     for (rel, _) in &f.rust_libs {
-        push(rel);
+        push(&f.in_config(rel));
     }
     for (rel, _) in &f.rust_extra_dirs {
-        push(rel);
+        push(&f.in_config(rel));
     }
     // T-RUST-19Y: `render` escribe los directorios con `/` final.
     for t in &f.test_dirs {
         push(&format!("{t}/"));
     }
     for t in &f.test_files {
-        push(t);
+        push(&f.in_config(t));
     }
     for t in &f.example_dirs {
         push(&format!("{t}/"));
@@ -445,12 +477,14 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
     // vacío no avisaría y se perdería 19AA; contándolos siempre, una
     // config recién generada avisaría desfasada.
     for (d, _) in &f.convention_dirs {
-        let dir = if d.ends_with('/') {
-            d.clone()
+        let dir = f.in_config(d);
+        let dir = if dir.ends_with('/') {
+            dir
         } else {
-            format!("{d}/")
+            format!("{dir}/")
         };
-        if !v.iter().any(|r| r.starts_with(dir.as_str())) {
+        // `/`: la carpeta de convención es la raíz misma y lo cubre todo.
+        if !v.iter().any(|r| dir == "/" || r.starts_with(dir.as_str())) {
             v.push(dir);
         }
     }
@@ -519,7 +553,7 @@ fn classify_rel(dir_rel: &str, src_root: &str) -> String {
 // --------------------------------------------------------------------- CLI
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut findings = detect(&root, None);
+    let mut findings = detect(&root, None, None);
     if json {
         println!(
             "{}",
@@ -887,7 +921,7 @@ def inside_string(): pass
         w("b.py", "print(2)\n");
         w("c.ts", "// DO NOT EDIT\n");
         w(".gitattributes", "b.py linguist-generated\n");
-        let f = super::detect(&dir, None);
+        let f = super::detect(&dir, None, None);
         let fuentes: Vec<String> = ["a.py", "b.py", "c.ts"].iter().map(|s| s.to_string()).collect();
         let scan: Vec<String> = mcview_facts::generated::scan(&dir, &fuentes)
             .into_iter()
@@ -913,7 +947,7 @@ def inside_string(): pass
         w("src/b.ts", "export const b = 2;\n");
         w("src/c.gen.ts", "export const c = 3;\n");
         w(".gitattributes", "src/b.ts linguist-generated\n");
-        let f = super::detect(&dir, None);
+        let f = super::detect(&dir, None, None);
         let fuentes: Vec<String> = ["src/a.ts", "src/b.ts", "src/c.gen.ts"]
             .iter()
             .map(|s| s.to_string())
@@ -948,7 +982,7 @@ mod tests_19aq {
     }
 
     fn genera(dir: &std::path::Path) -> String {
-        let f = detect(dir, None);
+        let f = detect(dir, None, None);
         let t = render(dir, &f);
         std::fs::write(dir.join("mcview.toml"), &t).unwrap();
         t
@@ -956,7 +990,7 @@ mod tests_19aq {
 
     fn aviso(dir: &std::path::Path) -> Option<String> {
         let cfg = mcview_facts::Config::load(&dir.join("mcview.toml")).expect("el toml generado parsea");
-        aviso_desfasada(&cfg, None)
+        aviso_desfasada(&cfg, &dir.join("mcview.toml"), None)
     }
 
     /// T-RUST-19AQ (d): `--init` en un árbol limpio y luego `--status` ⇒

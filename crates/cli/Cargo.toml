@@ -20,6 +20,8 @@ serde_json = { version = "1.0", features = ["preserve_order"] }
 # rama `--seams`: el lector TOML es `mcview-facts`, ya en el workspace.
 # `preserve_order`: `--init` propone `[project.scripts]` en el orden del archivo.
 toml = { version = "1.1", features = ["preserve_order"] }
+# Los `[exclude] patterns` del aviso de config desfasada, como los del índice.
+regex = "1"
 
 [dev-dependencies]
 serde_json = "1.0"

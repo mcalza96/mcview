@@ -224,6 +224,54 @@ fn config_al_dia_python_no_avisa() {
     assert!(v.is_array(), "stdout es el array de siempre: {out}");
 }
 
+/// AUD-12: `[exclude]` (carpetas y patrones) aparta también del aviso.
+#[test]
+fn lo_excluido_no_cuenta_para_el_aviso() {
+    let dir = fixture("excluida");
+    write_rs_crate(&dir);
+    write(&dir, "fixtures/uno/tests/t.rs", "fn t() {}\n");
+    write(&dir, "muestras/examples/e.rs", "fn main() {}\n");
+    let base = "[project]\nname = \"demo\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+                [roots]\ndirs = [\"src/main.rs\", \"build.rs\"]\n";
+    write(&dir, "mcview.toml", base);
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(
+        err.contains("mcview.toml declara 2 raíces, hoy se detectan 4"),
+        "sin `[exclude]` cuentan: {err:?}"
+    );
+    write(
+        &dir,
+        "mcview.toml",
+        &format!("{base}\n[exclude]\ndirs = [\"fixtures/\"]\npatterns = [\"^muestras/\"]\n"),
+    );
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(!err.contains(AVISO), "excluidas no cuentan: {err:?}");
+}
+
+/// AUD-12: con `root = "src"` el manifiesto vive junto al toml, no bajo la
+/// raíz. Recién generada calla; sin raíces, avisa igual que el layout plano.
+#[test]
+fn layout_src_se_detecta_desde_la_carpeta_del_toml() {
+    let dir = fixture("src-layout");
+    write_py_pkg(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::rename(dir.join("pkg"), dir.join("src/pkg")).unwrap();
+    write(&dir, "tests/test_a.py", "def test_a():\n    pass\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = fs::read_to_string(dir.join("mcview.toml")).unwrap();
+    assert!(text.contains("root = \"src\""), "{text}");
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(!err.contains(AVISO), "recién generada no avisa: {err:?}");
+
+    write(&dir, "mcview.toml", "[project]\nname = \"pkg\"\nroot = \"src\"\n");
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(
+        err.contains("mcview.toml declara 0 raíces, hoy se detectan 9"),
+        "la API pública bajo src/ cuenta: {err:?}"
+    );
+}
+
 // ── Candado T-RUST-19CM (movido de `tests/helpers_en_common.rs`) ──────────
 // Los helpers de test compartidos viven UNA sola vez, en `tests/common/mod.rs`
 // de su crate. La lista de pendientes solo se achica.

@@ -310,8 +310,9 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
     for (d, _) in &f.rust_extra_dirs {
-        if !dirs.contains(d) {
-            dirs.push(d.clone());
+        let dir = in_config(d);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
         }
     }
     // Convención del framework (M-466): los directorios que el framework

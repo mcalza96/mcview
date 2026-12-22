@@ -218,8 +218,8 @@ fn resolve_target(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
         crate::orient::ResolveOutcome::Target(d) => d,
         crate::orient::ResolveOutcome::Error(e) => return Err(e.error),
     };
-    let candidates: Vec<String> = d.choices.iter().map(|c| c.qualified()).collect();
-    let excluded: Vec<String> = d.excluded.iter().map(|c| c.qualified()).collect();
+    let candidates: Vec<String> = crate::orient::qualified_choices(graph, &d.choices);
+    let excluded: Vec<String> = crate::orient::qualified_choices(graph, &d.excluded);
     let ids: BTreeSet<String> = if let Some(ids) = d.symbol_ids.filter(|v| !v.is_empty()) {
         ids.into_iter().collect()
     } else if !d.choices.is_empty() {
@@ -1061,7 +1061,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
             "  ⚠ «{}» names {} symbols; this walk began at the heaviest. To start at another,",
             r.entry, r.of_candidates
         ));
-        f.push("    give it as ruta::símbolo:".to_owned());
+        f.push("    give it as path::symbol:".to_owned());
         f.push(String::new());
         for c in r.candidates.iter().take(8) {
             f.push(format!("      {c}"));
@@ -1079,7 +1079,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
             r.entry, r.of_candidates
         ));
         f.push(format!(
-            "    give it as ruta::símbolo (or file:symbol), or name a declared surface: {}",
+            "    give it as path::symbol (or file:symbol), or name a declared surface: {}",
             names.join(", ")
         ));
         f.push(String::new());

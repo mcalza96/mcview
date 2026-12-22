@@ -7,7 +7,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "A declared module, a file/directory path, a symbol name (`ruta::símbolo` or `ruta:línea` pins one definition), or a seam literal (a table, an RPC, a route, a tool name)."
+          "description": "A declared module, a file/directory path, a symbol name (`path::symbol` or `path:line` pins one definition), or a seam literal (a table, an RPC, a route, a tool name)."
         },
         "flow": {
           "type": "boolean",
@@ -41,7 +41,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entry point: a symbol name, `ruta::símbolo` or `ruta:línea` to pin one definition, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories."
+          "description": "Entry point: a symbol name, `path::symbol` or `path:line` to pin one definition, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories."
         },
         "to": {
           "type": "string",

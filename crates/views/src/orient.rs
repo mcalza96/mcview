@@ -114,8 +114,8 @@ pub fn seam_search(catalog: &SeamCatalog, literal: &str) -> Vec<SeamHit> {
 }
 
 /// Una definición concreta de un nombre: dónde vive y si es producto.
-/// `qualified()` es la forma que la elige como target (`ruta::símbolo`,
-/// T-RUST-19DL).
+/// `qualified_choices` es la forma que la elige como target
+/// (`path::symbol` o `path:line`, T-RUST-19DL).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SymbolChoice {
     pub file: String,
@@ -127,9 +127,42 @@ pub struct SymbolChoice {
 }
 
 impl SymbolChoice {
+    /// La forma corta `path::symbol`. Solo elige una definición si el nombre
+    /// no se repite en el archivo: para un grupo usa `qualified_choices`.
     pub fn qualified(&self) -> String {
         format!("{}::{}", self.file, self.name)
     }
+}
+
+/// Las formas calificadas de un grupo de definiciones, cada una distinta de
+/// las demás y resolviendo a UNA sola: `path::symbol` cuando el par
+/// (archivo, nombre) es único en el grafo, `path:line` cuando dos homónimas
+/// comparten archivo (T-RUST-19DL). Una definición que ninguna de las dos
+/// formas puede distinguir de otra no se lista dos veces.
+pub fn qualified_choices(graph: &Graph, choices: &[SymbolChoice]) -> Vec<String> {
+    let mut homonyms: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for s in &graph.symbols {
+        *homonyms
+            .entry((s.file.as_str(), s.name.as_str()))
+            .or_default() += 1;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for c in choices {
+        let repeated = homonyms
+            .get(&(c.file.as_str(), c.name.as_str()))
+            .copied()
+            .unwrap_or(0)
+            > 1;
+        let qualified = if repeated {
+            format!("{}:{}", c.file, c.line)
+        } else {
+            c.qualified()
+        };
+        if !out.contains(&qualified) {
+            out.push(qualified);
+        }
+    }
+    out
 }
 
 /// A resolved target: an area (files), optionally pinned to exact symbols
@@ -1122,10 +1155,10 @@ pub fn orient(
         // T-RUST-19DL: la elección entre definiciones homónimas viaja al
         // brief; vacía (y omitida del JSON) cuando hay una sola.
         candidates: if target_node.choices.len() > 1 {
-            target_node.choices.iter().map(SymbolChoice::qualified).collect()
+            qualified_choices(graph, &target_node.choices)
         } else {
             Vec::new()
         },
-        excluded: target_node.excluded.iter().map(SymbolChoice::qualified).collect(),
+        excluded: qualified_choices(graph, &target_node.excluded),
     })
 }

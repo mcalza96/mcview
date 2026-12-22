@@ -190,3 +190,128 @@ fn the_mcp_tools_accept_the_same_forms() {
         "{o}"
     );
 }
+
+const RUST_CONFIG: &str = "[project]\nname = \"fx\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+[roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n";
+
+/// Dos `handle` en el MISMO archivo (ronda 1): `path::symbol` no alcanza
+/// para distinguirlas, `path:line` sí.
+fn rust_project(name: &str) -> Dir {
+    let d = fixture(&format!("19dl-mismo-archivo-{name}"));
+    write(&d, "mcview.toml", RUST_CONFIG);
+    write(
+        &d,
+        "Cargo.toml",
+        "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        &d,
+        "src/a.rs",
+        "struct A;\nstruct B;\n\nimpl A {\n    pub fn handle(&self) -> u32 {\n        first_step()\n    }\n}\n\nimpl B {\n    pub fn handle(&self) -> u32 {\n        second_step()\n    }\n}\n\nfn first_step() -> u32 { 1 }\nfn second_step() -> u32 { 2 }\n",
+    );
+    Dir(d)
+}
+
+/// Las líneas de seis espacios que siguen a `marker` en una salida de texto.
+fn listed_after(t: &str, marker: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in t.lines().skip_while(|l| !l.contains(marker)).skip(1) {
+        if let Some(rest) = line.strip_prefix("      ") {
+            if !rest.starts_with("and ") {
+                out.push(rest.to_owned());
+            }
+        } else if !line.trim().is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+fn distinct(names: &[String]) -> bool {
+    let set: std::collections::BTreeSet<&String> = names.iter().collect();
+    set.len() == names.len()
+}
+
+/// T-RUST-19DL ronda 1: con dos definiciones homónimas en el MISMO archivo,
+/// cada forma listada (texto, JSON, orient y MCP) es distinta de las demás
+/// y, pasada como target, fija UNA sola definición. `path::symbol` se
+/// conserva donde ya es única.
+#[test]
+fn same_file_homonyms_are_listed_once_each_and_each_pins_one() {
+    let d = rust_project("candidatas");
+    let v = json(&d.0, &["--sequence", "handle"]);
+    assert_eq!(v["of_candidates"], 2, "{v}");
+    let from_json = strings(&v, "candidates");
+    assert_eq!(from_json.len(), 2, "{v}");
+    assert!(distinct(&from_json), "distintas: {from_json:?}");
+
+    let t = text(&d.0, &["--sequence", "handle"]);
+    let from_text = listed_after(&t, "give it as path::symbol:");
+    assert_eq!(from_text, from_json, "el texto lista lo mismo:\n{t}");
+
+    // La ruta y el nombre juntos tampoco alcanzan: el mismo par se repite.
+    let by_path = json(&d.0, &["--sequence", "src/a.rs::handle"]);
+    assert_eq!(by_path["of_candidates"], 2, "{by_path}");
+    assert_eq!(strings(&by_path, "candidates"), from_json, "{by_path}");
+    // `--all` lista las mismas formas.
+    let all = json(&d.0, &["--sequence", "handle", "--all"]);
+    assert_eq!(strings(&all, "candidates"), from_json, "{all}");
+
+    let o = json(&d.0, &["--orient", "handle", "--no-twins"]);
+    let from_orient = strings(&o, "candidates");
+    assert_eq!(from_orient, from_json, "{o}");
+    let ot = text(&d.0, &["--orient", "handle", "--no-twins"]);
+    assert_eq!(
+        listed_after(&ot, "each one is chosen by:"),
+        from_json,
+        "{ot}"
+    );
+
+    let m = mcp(&d.0, "mcview_process", json!({"target": "handle"}));
+    let from_mcp = strings(&m["ask_the_user"], "candidates");
+    assert_eq!(from_mcp.len(), 2, "{m}");
+    assert!(distinct(&from_mcp), "distintas: {from_mcp:?}");
+    assert_eq!(
+        from_mcp.iter().collect::<std::collections::BTreeSet<_>>(),
+        from_json.iter().collect::<std::collections::BTreeSet<_>>(),
+        "MCP ofrece las mismas definiciones: {m}"
+    );
+
+    for cand in &from_json {
+        let r = json(&d.0, &["--sequence", cand]);
+        assert_eq!(r["of_candidates"], 1, "{cand} fija una: {r}");
+        assert_eq!(strings(&r, "candidates"), vec![cand.clone()], "{cand}: {r}");
+        let o = json(&d.0, &["--orient", cand, "--no-twins"]);
+        assert!(strings(&o, "candidates").is_empty(), "{cand}: {o}");
+    }
+    for cand in &from_mcp {
+        let r = mcp(&d.0, "mcview_process", json!({"target": cand}));
+        assert_eq!(r["of_candidates"], 1, "{cand} fija una: {r}");
+        assert!(r.get("ask_the_user").is_none(), "{cand}: {r}");
+    }
+}
+
+/// T-RUST-19DL ronda 1: lo mismo para las definiciones excluidas (externas):
+/// dos homónimas en el mismo archivo externo se listan por línea, distintas,
+/// y cada una fija una sola.
+#[test]
+fn same_file_externals_are_listed_once_each_and_each_pins_one() {
+    let d = fixture("19dl-externas");
+    write(&d, "mcview.toml", CONFIG);
+    write(&d, "src/wb/mod.py", "def dispatch_key(x):\n    return x\n");
+    write(
+        &d,
+        "vendor/gp/mod.py",
+        "def dispatch_key(x):\n    return x\n\n\ndef dispatch_key(y):\n    return y\n",
+    );
+    let d = Dir(d);
+    let v = json(&d.0, &["--sequence", "dispatch_key"]);
+    assert_eq!(v["of_candidates"], 1, "solo la de producto: {v}");
+    let excluded = strings(&v, "excluded");
+    assert_eq!(excluded.len(), 2, "{v}");
+    assert!(distinct(&excluded), "distintas: {excluded:?}");
+    for cand in &excluded {
+        let r = json(&d.0, &["--sequence", cand]);
+        assert_eq!(r["of_candidates"], 1, "{cand} fija una: {r}");
+    }
+}

@@ -267,7 +267,9 @@ fn parse_args() -> Args {
                 let v = next_value("--limit");
                 a.limit = v
                     .parse::<i64>()
-                    .unwrap_or_else(|_| usage_error("--limit needs an integer"));
+                    .ok()
+                    .filter(|n| *n >= 0)
+                    .unwrap_or_else(|| usage_error("--limit needs an integer, 0 or more"));
             }
             "--flow" => a.flow = true,
             "--html" => a.html = true,

@@ -358,3 +358,15 @@ fn los_modificadores_que_el_modo_lee_pasan() {
         assert_eq!(code, 0, "{args:?}: {err}");
     }
 }
+
+#[test]
+fn un_limite_negativo_es_error_de_uso() {
+    let dir = Dir(fixture("limite"));
+    proyecto_sin_camino(&dir.0);
+    for modo in [&["--risk", "--json"][..], &["--status", "DEAD_CANDIDATE"], &["--reach"]] {
+        let (code, out, err) = run(&dir.0, &[modo, &["--limit", "-1"]].concat());
+        assert_eq!(code, 2, "{modo:?}: {out}");
+        assert!(err.contains("--limit needs an integer, 0 or more"), "{modo:?}: {err}");
+    }
+    assert_eq!(run(&dir.0, &["--status", "DEAD_CANDIDATE", "--limit", "0"]).0, 0);
+}

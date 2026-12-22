@@ -1,8 +1,7 @@
 //! The strict gate in Rust (T-RUST-14A): `cargo test --workspace`, the
-//! selfchecks (`check_dead_names`, `check_portability`,
-//! `check_python_ratchet`, ported from their Python originals, plus
-//! `check_golden_provenance` from T-RUST-19BZ) and the no-crate-generators
-//! rule, each run from the tree root.
+//! selfchecks (`check_portability` and `check_python_ratchet`, ported from
+//! their Python originals, plus `check_golden_provenance` from T-RUST-19BZ)
+//! and the no-crate-generators rule, each run from the tree root.
 //!
 //! Since T-RUST-19DY it also takes `-p PAQUETE` selectors (or `--workspace`):
 //! the tests run for those packages and every own check still runs. With
@@ -24,7 +23,6 @@
 //! truth (T-RUST-19G), and with `latencia` the timing table of the README
 //! (T-RUST-19CU); the last two are separate commands, never the gate.
 
-mod dead_names;
 mod golden_provenance;
 mod latencia;
 mod oraculo_rust;
@@ -39,8 +37,7 @@ use xtask::corpus;
 
 /// The checks, in the sorted order the Python glob produced (the new
 /// `check_golden_provenance` keeps its place in that order).
-const CHECK_LABELS: [&str; 4] = [
-    "selfcheck/check_dead_names.py",
+const CHECK_LABELS: [&str; 3] = [
     "selfcheck/check_golden_provenance",
     "selfcheck/check_portability.py",
     "selfcheck/check_python_ratchet.py",
@@ -370,7 +367,6 @@ fn run_check(label: &str, root: &Path) -> i32 {
     // contract (one `<code> <label>` line per check) and the lines go to
     // stderr only when the check fails, so a CI log says WHY.
     let (code, lines) = match label {
-        "selfcheck/check_dead_names.py" => dead_names::check(root),
         "selfcheck/check_golden_provenance" => golden_provenance::check(root),
         "selfcheck/check_portability.py" => portability::check(root),
         "selfcheck/check_python_ratchet.py" => python_ratchet::check(root),
@@ -802,7 +798,7 @@ mod tests {
     fn un_control_en_rojo_apaga_la_seleccion() {
         let rojo = [
             ("cargo-test".to_owned(), 0),
-            ("selfcheck/check_dead_names.py".to_owned(), 1),
+            ("selfcheck/check_portability.py".to_owned(), 1),
         ];
         assert_eq!(veredicto(&rojo), 1, "un control rojo es rojo");
         assert_eq!(veredicto(&[("cargo-test".to_owned(), 0)]), 0);

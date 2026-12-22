@@ -984,9 +984,10 @@ cargo run --quiet -p xtask -- .
 
 That is the command `.agent-relay/proyecto.toml` declares (T-RUST-14B). It runs the checks from
 the tree root and writes `.gate/junit.xml`. One run is `cargo test --workspace`, the remaining
-three are the Rust selfchecks in `xtask/` (`check_dead_names`, `check_portability`,
-`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; their JUnit
-labels keep the historic `selfcheck/check_*.py` names so relay reads the same payload), and a
+three are the Rust selfchecks in `xtask/` (`check_golden_provenance`, `check_portability`,
+`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; the JUnit
+labels of the last two keep the historic `selfcheck/check_*.py` names so relay reads the same
+payload), and a
 rule that no generator lives in `crates/`. It exits nonzero if any of them does.
 
 To contribute, also run the regression corpus — real repositories pinned by
@@ -1026,9 +1027,9 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
   once ran the whole suite green while four checks had compared nothing. The gate therefore
   treats any nonzero exit, including a check that could not measure at all, as failure.
 - **A value computed and then dropped is this codebase's favourite defect.** Nothing crashes;
-  the only signal is an effect nobody was measuring. `check_dead_names` (in `xtask/`, Rust since
-  T-RUST-14A) still guards that shape, deliberately narrow (plain assignments only) so its few
-  rows are real findings a person will read.
+  the only signal is an effect nobody was measuring. The check that guarded that shape read only
+  Python and retired with it; in Rust the plain form is a compiler warning (`unused_variables`,
+  `unused_assignments`), which the gate does not turn into a failure.
 - **Determinism is a measurement property.** The same command over the same code must give the
   same answer, byte for byte. In Rust that is bought structurally — ordered (`BTreeMap`) maps
   and canonical accumulation order in `crates/views`/`crates/graph` — because floating-point

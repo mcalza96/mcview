@@ -575,8 +575,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
- "tree-sitter",
- "tree-sitter-python",
 ]
 
 [[package]]

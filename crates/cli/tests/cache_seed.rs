@@ -110,6 +110,9 @@ impl Repo {
         write(&main, "b/two.rs", "pub fn two() -> u32 {\n    2\n}\n");
         std::fs::write(main.join(".gitignore"), ".mcview/\n").unwrap();
         git(&main, &["init", "-q", "."]);
+        // Sin CRLF al crear worktrees en Windows (config global con
+        // autocrlf=true): el contenido debe ser el mismo que el principal.
+        git(&main, &["config", "core.autocrlf", "false"]);
         git(&main, &["add", "-A"]);
         git(&main, &["commit", "-q", "-m", "base"]);
         // Calienta el principal con este binario: paquete de hechos + blob

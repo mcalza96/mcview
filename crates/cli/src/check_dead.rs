@@ -421,14 +421,15 @@ struct Row {
     comentario: usize,
     verdict: &'static str,
     evidencia: Vec<String>,
-    nacio_en: Option<String>,
+    nacio_en: Option<(String, String)>,
 }
 
-/// The oldest commit that adds or removes `name`. The whole history is
+/// Date and `hash subject` of the oldest commit that touches `name`. The whole history is
 /// walked: git applies `-1` before `--reverse`, which gives the newest.
-fn git_birth(repo: &Path, name: &str) -> String {
-    let log = git_capture(repo, &["log", "--reverse", "--format=%h %s", "-S", name]);
-    log.unwrap_or_default().lines().next().unwrap_or("").chars().take(60).collect()
+fn git_birth(repo: &Path, name: &str) -> Option<(String, String)> {
+    let log = git_capture(repo, &["log", "--reverse", "--format=%cs %h %s", "-S", name])?;
+    let (date, commit) = log.lines().next()?.split_once(' ')?;
+    Some((date.to_owned(), commit.chars().take(60).collect()))
 }
 
 pub fn run(
@@ -589,9 +590,7 @@ pub fn run(
             comentario: get("comentario").len(),
             verdict,
             evidencia,
-            nacio_en: repo
-                .as_ref()
-                .map(|r| r.as_ref().map(|r| git_birth(r, name)).unwrap_or_default()),
+            nacio_en: repo.as_ref().and_then(|r| git_birth(r.as_ref().ok()?, name)),
         });
     }
 
@@ -616,8 +615,9 @@ pub fn run(
             m.insert("comentario".into(), serde_json::json!(r.comentario));
             m.insert("verdict".into(), serde_json::json!(r.verdict));
             m.insert("evidencia".into(), serde_json::json!(r.evidencia));
-            if let Some(n) = &r.nacio_en {
-                m.insert("nacio_en".into(), serde_json::json!(n));
+            if git {
+                let commit = r.nacio_en.as_ref().map_or("", |(_, commit)| commit);
+                m.insert("nacio_en".into(), serde_json::json!(commit));
             }
             out_rows.push(serde_json::Value::Object(m));
         }
@@ -648,6 +648,12 @@ pub fn run(
         );
         for e in &r.evidencia {
             println!("       ↳ {e}");
+        }
+        if let Some(Ok(_)) = &repo {
+            match &r.nacio_en {
+                Some((date, commit)) => println!("       born {date} in {commit}"),
+                None => println!("       born: no commit names it"),
+            }
         }
     }
     if !dinamicos.is_empty() {

@@ -138,3 +138,27 @@ fn check_dead_git_da_el_primer_commit_del_repositorio_de_root() {
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("not inside a git repository"), "{err}");
 }
+
+#[test]
+fn check_dead_git_fecha_cada_simbolo_en_el_texto() {
+    let dir = Dir(fixture("fecha"));
+    write(&dir.0, "a.py", "def muerta():\n    pass\n");
+    git(&dir.0, &["init", "-q"]);
+    git(&dir.0, &["add", "."]);
+    let out = Command::new("git")
+        .args(["-c", "user.email=dev@example.com", "-c", "user.name=dev", "commit", "-qm", "nace"])
+        .env("GIT_COMMITTER_DATE", "2020-02-03T12:00:00Z")
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let (code, out, err) =
+        run(&dir.0, &["--check-dead", "--root", ".", "--symbols", "muerta,jamas", "--git"]);
+    assert_eq!(code, 0, "{err}");
+    let fechas: Vec<&str> =
+        out.lines().map(str::trim).filter(|l| l.starts_with("born")).collect();
+    assert_eq!(fechas.len(), 2, "{out}");
+    assert_eq!(fechas[0], "born: no commit names it", "{out}");
+    assert!(fechas[1].starts_with("born 2020-02-03 in "), "{out}");
+    assert!(fechas[1].ends_with(" nace"), "{out}");
+}

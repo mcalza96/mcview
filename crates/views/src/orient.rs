@@ -113,6 +113,25 @@ pub fn seam_search(catalog: &SeamCatalog, literal: &str) -> Vec<SeamHit> {
     out
 }
 
+/// Una definición concreta de un nombre: dónde vive y si es producto.
+/// `qualified()` es la forma que la elige como target (`ruta::símbolo`,
+/// T-RUST-19DL).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolChoice {
+    pub file: String,
+    pub name: String,
+    pub line: u32,
+    /// `false` = código externo declarado (`external = [...]`): se lee
+    /// para resolver, pero no es producto.
+    pub product: bool,
+}
+
+impl SymbolChoice {
+    pub fn qualified(&self) -> String {
+        format!("{}::{}", self.file, self.name)
+    }
+}
+
 /// A resolved target: an area (files), optionally pinned to exact symbols
 /// (a surface door is usually a handler, not a file) or to a seam literal.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +143,13 @@ pub struct ResolvedTarget {
     pub symbol_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seam: Option<Vec<SeamHit>>,
+    /// Las definiciones que la resolución conservó (producto si hay
+    /// producto), en orden de grafo. Vacío para módulo, ruta y costura.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<SymbolChoice>,
+    /// Definiciones externas que se dejaron fuera porque había producto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<SymbolChoice>,
 }
 
 /// The unresolved-target error: declared modules named, coincidencias
@@ -178,7 +204,80 @@ fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> ResolvedTarget {
         files: files.into_iter().collect(),
         symbol_ids: None,
         seam: None,
+        choices: Vec::new(),
+        excluded: Vec::new(),
     }
+}
+
+/// El selector de un target calificado: `ruta::símbolo` o `ruta:línea`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QualifiedTarget<'a> {
+    Symbol { path: &'a str, symbol: &'a str },
+    Line { path: &'a str, line: u32 },
+}
+
+/// Parsea `ruta::símbolo` (doble dos puntos) o `ruta:línea` (un entero).
+/// `Tipo::método` sin archivo no resuelve en el paso calificado: la ruta no
+/// existe y el target sigue su curso como nombre. `file:símbolo` de un solo
+/// dos puntos no entra aquí (paso 0.5).
+pub fn parse_qualified_target(target: &str) -> Option<QualifiedTarget<'_>> {
+    let t = target.trim().trim_end_matches('/');
+    if let Some((path, symbol)) = t.rsplit_once("::") {
+        if !path.is_empty() && !symbol.is_empty() {
+            return Some(QualifiedTarget::Symbol { path, symbol });
+        }
+    }
+    let (path, selector) = t.rsplit_once(':')?;
+    if path.is_empty() || selector.is_empty() || !selector.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(QualifiedTarget::Line {
+        path,
+        line: selector.parse().ok()?,
+    })
+}
+
+/// Los símbolos de la ruta que el selector elige: por nombre, o por línea
+/// (el span que la contiene, el más ajustado). Orden de grafo.
+fn select_qualified<'g>(
+    graph: &'g Graph,
+    q: &QualifiedTarget<'_>,
+) -> Vec<&'g crate::graph::Symbol> {
+    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).to_owned();
+    match q {
+        QualifiedTarget::Symbol { path, symbol } => {
+            let path = norm(path);
+            graph
+                .symbols
+                .iter()
+                .filter(|s| s.file == path && s.name == *symbol)
+                .collect()
+        }
+        QualifiedTarget::Line { path, line } => {
+            let path = norm(path);
+            let mut inside: Vec<&crate::graph::Symbol> = graph
+                .symbols
+                .iter()
+                .filter(|s| s.file == path && s.line <= *line && *line <= s.end)
+                .collect();
+            if let Some(min) = inside.iter().map(|s| s.end.saturating_sub(s.line)).min() {
+                inside.retain(|s| s.end.saturating_sub(s.line) == min);
+            }
+            inside
+        }
+    }
+}
+
+/// Los ids de las definiciones que `choices` describe: el mismo par
+/// (archivo, nombre) sobre el grafo. Un solo criterio para
+/// `--sequence` y el paso de surfaces de `orient`.
+pub(crate) fn ids_of_choices(graph: &Graph, choices: &[SymbolChoice]) -> BTreeSet<String> {
+    graph
+        .symbols
+        .iter()
+        .filter(|s| choices.iter().any(|c| c.file == s.file && c.name == s.name))
+        .map(|s| s.id.clone())
+        .collect()
 }
 
 /// `views/orient.py:resolve` against an empty seam catalog (see the
@@ -188,9 +287,10 @@ pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutco
 }
 
 /// `views/orient.py:resolve`: a declared module, a path, or a symbol name,
-/// tried in that order — surfaces first, then `file:symbol`, module
-/// (exact, then prefix), path, symbol name, seam literal. Nothing is
-/// guessed: if nothing resolves, the candidates come back in the error.
+/// tried in that order — surfaces first, then `ruta::símbolo`/`ruta:línea`,
+/// `file:symbol`, module (exact, then prefix), path, symbol name, seam
+/// literal. Nothing is guessed: if nothing resolves, the candidates come
+/// back in the error.
 pub fn resolve_with_seams(
     graph: &Graph,
     cfg: &ProjectConfig,
@@ -218,6 +318,9 @@ pub fn resolve_with_seams(
                     archivos.extend(d.files.iter().cloned());
                     match d.symbol_ids {
                         Some(ids) => exactos.extend(ids),
+                        None if !d.choices.is_empty() => {
+                            exactos.extend(ids_of_choices(graph, &d.choices))
+                        }
                         None => exactos.extend(
                             graph
                                 .symbols
@@ -241,6 +344,8 @@ pub fn resolve_with_seams(
                 files: files.into_iter().collect(),
                 symbol_ids: Some(exactos.into_iter().collect()),
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
         if !archivos.is_empty() {
@@ -250,9 +355,40 @@ pub fn resolve_with_seams(
                 files: archivos.into_iter().collect(),
                 symbol_ids: None,
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
         // Declared but nothing under it resolved: fall through, as Python.
+    }
+
+    // 0.4 — `ruta::símbolo` / `ruta:línea`: la ruta elige la definición,
+    // sea producto o externa (T-RUST-19DL). Un `Tipo::método` sin archivo
+    // no matchea y sigue su curso como nombre.
+    if let Some(q) = parse_qualified_target(obj) {
+        let selected = select_qualified(graph, &q);
+        if !selected.is_empty() {
+            let ids: BTreeSet<String> = selected.iter().map(|s| s.id.clone()).collect();
+            let files: BTreeSet<String> = selected.iter().map(|s| s.file.clone()).collect();
+            let choices: Vec<SymbolChoice> = selected
+                .iter()
+                .map(|s| SymbolChoice {
+                    file: s.file.clone(),
+                    name: s.name.clone(),
+                    line: s.line,
+                    product: !cfg.is_external(&s.file),
+                })
+                .collect();
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "symbol".to_owned(),
+                name: obj.to_owned(),
+                files: files.into_iter().collect(),
+                symbol_ids: Some(ids.into_iter().collect()),
+                seam: None,
+                choices,
+                excluded: Vec::new(),
+            });
+        }
     }
 
     // 0.5 — `file.py:symbol`, a first-class target form.
@@ -276,6 +412,8 @@ pub fn resolve_with_seams(
                 files: files.into_iter().collect(),
                 symbol_ids: Some(ids.into_iter().collect()),
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
     }
@@ -308,6 +446,8 @@ pub fn resolve_with_seams(
                 files: all,
                 symbol_ids: None,
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
     }
@@ -325,23 +465,46 @@ pub fn resolve_with_seams(
             files: path_files,
             symbol_ids: None,
             seam: None,
+            choices: Vec::new(),
+            excluded: Vec::new(),
         });
     }
 
-    // 3 — symbol name: it orients on the file where it lives.
-    let name_files: BTreeSet<String> = graph
-        .symbols
-        .iter()
-        .filter(|s| s.name == obj)
-        .map(|s| s.file.clone())
-        .collect();
-    if !name_files.is_empty() {
+    // 3 — symbol name: it orients on the file where it lives. A name
+    // defined in product and in declared external code starts from the
+    // product one; the external definitions are named, not mixed in
+    // (T-RUST-19DL). With several product definitions, all stay.
+    let named: Vec<&crate::graph::Symbol> =
+        graph.symbols.iter().filter(|s| s.name == obj).collect();
+    if !named.is_empty() {
+        let mut kept: Vec<&crate::graph::Symbol> = Vec::new();
+        let mut left_out: Vec<&crate::graph::Symbol> = Vec::new();
+        for s in &named {
+            if cfg.is_external(&s.file) {
+                left_out.push(s);
+            } else {
+                kept.push(s);
+            }
+        }
+        if kept.is_empty() {
+            kept = left_out;
+            left_out = Vec::new();
+        }
+        let choice = |s: &crate::graph::Symbol| SymbolChoice {
+            file: s.file.clone(),
+            name: s.name.clone(),
+            line: s.line,
+            product: !cfg.is_external(&s.file),
+        };
+        let name_files: BTreeSet<String> = kept.iter().map(|s| s.file.clone()).collect();
         return ResolveOutcome::Target(ResolvedTarget {
             kind: "symbol".to_owned(),
             name: obj.to_owned(),
             files: name_files.into_iter().collect(),
             symbol_ids: None,
             seam: None,
+            choices: kept.iter().map(|s| choice(s)).collect(),
+            excluded: left_out.iter().map(|s| choice(s)).collect(),
         });
     }
 
@@ -359,6 +522,8 @@ pub fn resolve_with_seams(
             files: files.into_iter().collect(),
             symbol_ids: None,
             seam: Some(findings),
+            choices: Vec::new(),
+            excluded: Vec::new(),
         });
     }
 
@@ -819,6 +984,14 @@ pub struct OrientBrief {
     /// symbol target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_functions: Vec<PublicFunction>,
+    /// T-RUST-19DL: con varias definiciones del mismo nombre, cada una con
+    /// la forma calificada que la elige (`ruta::símbolo`). Vacío con una.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
+    /// T-RUST-19DL: definiciones externas (`external = [...]`) que quedaron
+    /// fuera porque el nombre también existe en producto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<String>,
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -946,5 +1119,13 @@ pub fn orient(
         // Filled by the caller, like the homonyms: `orient` keeps the
         // oracle's keys.
         public_functions: Vec::new(),
+        // T-RUST-19DL: la elección entre definiciones homónimas viaja al
+        // brief; vacía (y omitida del JSON) cuando hay una sola.
+        candidates: if target_node.choices.len() > 1 {
+            target_node.choices.iter().map(SymbolChoice::qualified).collect()
+        } else {
+            Vec::new()
+        },
+        excluded: target_node.excluded.iter().map(SymbolChoice::qualified).collect(),
     })
 }

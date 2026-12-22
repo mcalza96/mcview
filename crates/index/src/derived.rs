@@ -46,6 +46,7 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
         name: cfg.name.clone(),
         root_dirs: cfg.root_dirs.clone(),
         product_dirs: cfg.product_dirs.clone(),
+        external_dirs: cfg.external_dirs.clone(),
         modules: cfg.modules.clone(),
         areas: cfg.areas.clone(),
         surfaces: cfg.surfaces.clone(),
@@ -981,6 +982,8 @@ pub(crate) fn weave_project_config(
         pcfg.root_dirs.extend(cfg.root_dirs.iter().map(|p| pfx(p)));
         pcfg.product_dirs
             .extend(cfg.product_dirs.iter().map(|p| pfx(p)));
+        pcfg.external_dirs
+            .extend(cfg.external_dirs.iter().map(|p| pfx(p)));
         pcfg.crosscutting_modules
             .extend(cfg.crosscutting_modules.iter().map(|m| pfx(m)));
         pcfg.observability

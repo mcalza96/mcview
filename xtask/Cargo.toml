@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 mcview-extract = { path = "../crates/extract" }
 mcview-facts = { path = "../crates/facts" }
+mcview-graph = { path = "../crates/graph" }
 mcview-index = { path = "../crates/index" }
 mcview-views = { path = "../crates/views" }
 tree-sitter = "0.23"

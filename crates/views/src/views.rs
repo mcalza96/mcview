@@ -108,11 +108,13 @@ pub struct CsrMatrix {
     pub data: Vec<f64>,
 }
 
-/// Turns a worker's dense accumulator into a sorted, zero-free column and
-/// clears the touched slots. A dense touched set is scanned (O(n)) instead
-/// of sorted (O(t log t)); both give the same ascending order.
-fn take_touched(acc: &mut [f64], seen: &mut [bool], touched: &mut Vec<u32>) -> Column {
-    let mut out: Column = Vec::with_capacity(touched.len());
+/// Turns a worker's dense accumulator into a sorted, zero-free column in
+/// `out` and clears the touched slots. A dense touched set is scanned
+/// (O(n)) instead of sorted (O(t log t)); both give the same ascending
+/// order. `out` is the worker's scratch buffer, cleared and reused: its
+/// capacity is the worker's high-water mark, not one column's.
+fn take_touched(acc: &mut [f64], seen: &mut [bool], touched: &mut Vec<u32>, out: &mut Column) {
+    out.clear();
     if touched.len() * 4 >= acc.len() {
         for i in 0..acc.len() {
             if seen[i] {
@@ -135,7 +137,6 @@ fn take_touched(acc: &mut [f64], seen: &mut [bool], touched: &mut Vec<u32>) -> C
         }
     }
     touched.clear();
-    out
 }
 
 /// `csc @ csc` where `csc` is the transpose of the MCL matrix (`csc.row(j)`
@@ -153,8 +154,8 @@ pub(crate) fn matmat_post_csc(
     (0..n)
         .into_par_iter()
         .map_init(
-            || (vec![0.0f64; n], vec![false; n], Vec::<u32>::new()),
-            |(acc, seen, touched), j| {
+            || (vec![0.0f64; n], vec![false; n], Vec::<u32>::new(), Column::new()),
+            |(acc, seen, touched, scratch), j| {
                 let (ks, kvals) = csc.row(j);
                 for (&k, &b) in ks.iter().zip(kvals) {
                     // Column k, not row k: the term is self[i, k] * self[k, j].
@@ -168,9 +169,12 @@ pub(crate) fn matmat_post_csc(
                         acc[iu] += b * v;
                     }
                 }
-                let mut col = take_touched(acc, seen, touched);
-                post(&mut col);
-                col
+                take_touched(acc, seen, touched, scratch);
+                post(scratch);
+                // The worker's scratch keeps the high-water capacity for
+                // the next column; the finished column is copied exact so
+                // it does not retain memory of entries `post` dropped.
+                scratch.as_slice().to_vec()
             },
         )
         .collect()
@@ -319,12 +323,21 @@ impl CsrMatrix {
     pub(crate) fn from_rows(rows: Vec<Vec<(u32, f64)>>, ncols: usize) -> Self {
         assert!(ncols <= u32::MAX as usize, "CsrMatrix dimensions must fit u32");
         let nrows = rows.len();
+        // Reserve the exact size up front: growing `indices`/`data` by
+        // doubling would hold up to twice the final matrix at the peak,
+        // next to the columns it is built from (T-OPT-13). Row lengths are
+        // an upper bound (only explicit zeros are dropped), so the vectors
+        // are trimmed at the end if any zero was filtered.
+        let cap: usize = rows.iter().map(Vec::len).sum();
         let mut indptr = Vec::with_capacity(nrows + 1);
         indptr.push(0);
-        let mut indices = Vec::new();
-        let mut data = Vec::new();
-        for row in &rows {
-            for &(c, v) in row {
+        let mut indices = Vec::with_capacity(cap);
+        let mut data = Vec::with_capacity(cap);
+        // Rows are consumed, not borrowed: each column's buffer is freed
+        // as soon as its entries are copied, so they are not all alive at
+        // the peak.
+        for row in rows {
+            for (c, v) in row {
                 if v != 0.0 {
                     indices.push(c);
                     data.push(v);
@@ -332,6 +345,8 @@ impl CsrMatrix {
             }
             indptr.push(indices.len());
         }
+        indices.shrink_to_fit();
+        data.shrink_to_fit();
         CsrMatrix {
             nrows,
             ncols,
@@ -460,9 +475,10 @@ impl CsrMatrix {
                         vec![0.0f64; other.ncols],
                         vec![false; other.ncols],
                         Vec::<u32>::new(),
+                        Column::new(),
                     )
                 },
-                |(acc, seen, touched), i| {
+                |(acc, seen, touched, scratch), i| {
                     let (ks, kvals) = self.row(i);
                     for (&k, &a) in ks.iter().zip(kvals) {
                         let (js, jvals) = other.row(k as usize);
@@ -475,9 +491,9 @@ impl CsrMatrix {
                             acc[ju] += a * v;
                         }
                     }
-                    let mut row = take_touched(acc, seen, touched);
-                    post(i, &mut row);
-                    row
+                    take_touched(acc, seen, touched, scratch);
+                    post(i, scratch);
+                    scratch.as_slice().to_vec()
                 },
             )
             .collect();
@@ -1255,6 +1271,39 @@ mod tests {
         );
         // La poda realmente corta: sin ella cada columna tendría ~44 valores.
         assert!(referencia.data.len() < n * n);
+    }
+
+    /// T-OPT-13: tras el producto con una poda fuerte, la capacidad que
+    /// retiene cada columna terminada es proporcional a lo que quedó, no a
+    /// lo que se tocó al acumular.
+    #[test]
+    fn columnas_terminadas_no_retienen_lo_podado() {
+        let n = 64usize;
+        // Densa y positiva: cada columna del producto toca las n filas.
+        let triplets: Vec<(usize, usize, f64)> = (0..n)
+            .flat_map(|i| (0..n).map(move |j| (i, j, ((i * 7 + j * 3) % 13) as f64 + 1.0)))
+            .collect();
+        let a = CsrMatrix::from_triplets(n, n, &triplets);
+        let cols = matmat_post_csc(&a.transpose(), |col| {
+            col.truncate(2);
+        });
+        let capacidad: usize = cols.iter().map(|c| c.capacity()).sum();
+        let quedado: usize = cols.iter().map(|c| c.len()).sum();
+        assert_eq!(quedado, 2 * n, "la poda deja exactamente 2 por columna");
+        assert!(
+            capacidad <= 2 * quedado,
+            "capacidad retenida {capacidad} para {quedado} entradas: retiene lo tocado"
+        );
+    }
+
+    /// T-OPT-13: `from_rows` reserva el tamaño exacto de la matriz.
+    #[test]
+    fn from_rows_reserva_el_tamano_exacto() {
+        let rows: Vec<Column> = (0..32).map(|r| vec![(r as u32, 1.0); 8]).collect();
+        let m = CsrMatrix::from_rows(rows, 32);
+        assert_eq!(m.nnz(), 32 * 8);
+        assert_eq!(m.indices.capacity(), m.nnz());
+        assert_eq!(m.data.capacity(), m.nnz());
     }
 
     /// T-OPT-06: `from_columns` es exactamente `from_rows(...).transpose()`

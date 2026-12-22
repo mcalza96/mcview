@@ -205,6 +205,50 @@ fn la_reescritura_con_las_mismas_llamadas_encuentra_la_original() {
     assert!(m["overlap"].as_f64().unwrap() >= 0.75, "{v}");
 }
 
+/// Ronda 2: con una copia de la original en el repo, las dos ubicaciones
+/// salen antes que cualquier otra. Sin el arreglo, el empate entre copias
+/// borraba la lista entera.
+#[test]
+fn con_una_copia_en_el_repo_el_borrador_avisa_y_nombra_las_dos() {
+    let d = proyecto("dh-dos-copias");
+    write(
+        &d.0,
+        "src/zz_copia.rs",
+        &format!(
+            "use std::collections::{{BTreeMap, BTreeSet}};\n{}",
+            ORIGINAL.replacen("firm_callers_from_outside", "quien_llama_de_afuera", 1)
+        ),
+    );
+    // Relleno: en un repo real un nombre compartido por dos copias sigue
+    // siendo raro. En un corpus de dos símbolos el ancla los descartaría y
+    // el test mediría otra cosa que el empate entre copias.
+    let relleno: Vec<String> = (0..20)
+        .map(|i| {
+            format!(
+                "fn relleno_{i:02}(a: &mut Vec<u32>) -> usize {{ let b: Vec<u32> = a.iter().map(|x| x.clone()).collect(); a.push(b.len()); a.len() }}"
+            )
+        })
+        .collect();
+    write(&d.0, "src/relleno.rs", &relleno.join("\n"));
+    write(&d.0, "src/reescritura.rs", REWRITE);
+    let v = existe(&d.0, "src/reescritura.rs");
+    let shape = v["by_shape"].as_array().unwrap();
+    assert!(shape.len() >= 2, "{v}");
+    let primeras: Vec<&str> = shape
+        .iter()
+        .take(2)
+        .map(|m| m["already_in"].as_str().unwrap())
+        .collect();
+    assert!(
+        primeras.iter().any(|s| s.starts_with("src/orient.rs")),
+        "{v}"
+    );
+    assert!(
+        primeras.iter().any(|s| s.starts_with("src/zz_copia.rs")),
+        "{v}"
+    );
+}
+
 #[test]
 fn un_borrador_sin_relacion_sigue_sin_parecerse_a_nada() {
     let d = proyecto("dh-otro");

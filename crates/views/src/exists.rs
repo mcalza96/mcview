@@ -179,10 +179,10 @@ pub const MIN_REF_PRECISION: f64 = 0.85;
 /// contains the draft; the cosine lead says it is *the* one, not a tie.
 pub const MIN_LEAD_COS: f64 = 0.15;
 
-/// A match must share at least one name this distinctive: a weight of a
-/// third of the maximum idf (roughly, a name in the rarest tenth of the
-/// vocabulary). Rarity-weighted precision alone still lets a set made only
-/// of generic names score 1.0 against its own kind.
+/// A match must share at least one name this distinctive: a weight of
+/// half the maximum idf (roughly, a name used by at most the square root
+/// of the indexed symbols). Rarity-weighted precision alone still lets a
+/// set made only of generic names score 1.0 against its own kind.
 pub const ANCHOR_DIVISOR: f64 = 2.0;
 
 /// How many refs matches one candidate reports: enough to show the family
@@ -396,9 +396,16 @@ pub fn query(
                 .then_with(|| a.idx.cmp(&b.idx))
         });
         // No clear winner: a list of tied lookalikes does not answer «this
-        // already exists», it only buries the real one.
+        // already exists», it only buries the real one. The exception is a
+        // tie between copies of the same original (identical refs and
+        // skeleton): there the tie *is* the answer, and every copy is
+        // worth naming.
         if ref_hits.len() > 1 && ref_hits[0].cos < ref_hits[1].cos + MIN_LEAD_COS {
-            ref_hits.clear();
+            let first = &olds[ref_hits[0].idx].entry;
+            let second = &olds[ref_hits[1].idx].entry;
+            if first.refs != second.refs || first.skeleton != second.skeleton {
+                ref_hits.clear();
+            }
         }
         ref_hits.truncate(REFS_TOP);
         if best_shape >= threshold {
@@ -613,5 +620,28 @@ mod tests {
         assert!(!r.by_shape.is_empty(), "{r:?}");
         assert_eq!(r.by_shape[0].already_in, "orient.rs:700", "{r:?}");
         assert_eq!(r.by_shape[0].signal, "calls", "{r:?}");
+    }
+
+    #[test]
+    fn two_copies_of_the_original_both_warn() {
+        // The same original twice: a copy elsewhere in the repo. Both tie
+        // at the top, and a tie between copies is the answer, not noise.
+        let mut index = rare_corpus();
+        index.push((
+            "zz_copia.rs".to_owned(),
+            vec![ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, &[
+                "call_order", "clone", "collect", "iter", "len", "map", "push", "strong_edges",
+                "symbols", "to_owned", "unwrap",
+            ])],
+        ));
+        let mut new = ref_entry("reescritura", "draft.rs", 1, &[
+            "call_order", "clone", "collect", "iter", "len", "map", "push", "strong_edges",
+            "symbols", "to_owned", "unwrap",
+        ]);
+        new.skeleton = Some(SKEL_FAR.to_owned());
+        let r = query(&index, &[new], "draft.rs", DEFAULT_THRESHOLD);
+        let locs: Vec<&str> = r.by_shape.iter().map(|m| m.already_in.as_str()).collect();
+        assert_eq!(locs, ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
+        assert!(r.by_shape.iter().all(|m| m.signal == "calls"), "{r:?}");
     }
 }

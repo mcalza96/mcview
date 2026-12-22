@@ -1346,29 +1346,6 @@ fn defines_de(await_n: Node, src: &str) -> Vec<String> {
     Vec::new()
 }
 
-/// T-RUST-19H: `(condicional, en_bucle)` — si algún ancestro entre el
-/// `await` y el cuerpo (sin incluirlo) es `if_statement` / bucle
-/// (`for`, `for-in`, `while`, `do`).
-fn marcas_control(await_n: Node, cuerpo: Node) -> (bool, bool) {
-    let mut cond = false;
-    let mut bucle = false;
-    let mut cur = await_n;
-    while let Some(p) = cur.parent() {
-        if p == cuerpo {
-            break;
-        }
-        match p.kind() {
-            "if_statement" => cond = true,
-            "for_statement" | "for_in_statement" | "while_statement" | "do_statement" => {
-                bucle = true;
-            }
-            _ => {}
-        }
-        cur = p;
-    }
-    (cond, bucle)
-}
-
 /// T-RUST-19H: pasos de `await` del cuerpo, en orden de aparición, sin
 /// entrar a funciones anidadas (sus esperas son de su propio símbolo o
 /// de ninguno). El `await` anidado en el operando de otro
@@ -1389,7 +1366,7 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
         pila.extend(children_of(n).into_iter().rev());
     }
     espera.sort_by_key(|n| (n.start_position().row, n.start_position().column));
-    let mut pasos: Vec<AwaitStep> = espera
+    espera
         .iter()
         .map(|&a| {
             let linea = (a.start_position().row + 1) as u32;
@@ -1415,7 +1392,6 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                     Vec::new(),
                 ),
             };
-            let (condicional, en_bucle) = marcas_control(a, cuerpo);
             // T-RUST-19J: literales del operando completo (incluye la
             // cadena intermedia `supabase.from("t").select(…)`).
             let literales = operando.map(|o| literales_de(o, src)).unwrap_or_default();
@@ -1424,21 +1400,11 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                 callee,
                 defines: defines_de(a, src),
                 uses: usos,
-                depends: false, // se marca abajo, con los previos a la vista
-                conditional: condicional,
-                in_loop: en_bucle,
                 parallel: hijas,
                 literals: literales,
             }
         })
-        .collect();
-    // `depends`: el paso N depende cuando lee lo definido por un previo.
-    let mut definidas: BTreeSet<String> = BTreeSet::new();
-    for p in &mut pasos {
-        p.depends = p.uses.iter().any(|u| definidas.contains(u));
-        definidas.extend(p.defines.iter().cloned());
-    }
-    pasos
+        .collect()
 }
 
 /// T-RUST-19H: esperas por función (`kind == "function"` con al menos un

@@ -28,8 +28,8 @@ fn pasos(v: &Value, funcion: &str) -> Vec<Value> {
 }
 
 #[test]
-fn dos_await_independientes_son_dos_pasos_sin_dependencia() {
-    // Candado 1: dos esperas sin relación ⇒ dos pasos, ninguno depende.
+fn dos_await_son_dos_pasos_en_orden() {
+    // Candado 1: dos esperas ⇒ dos pasos con su línea y su llamada.
     let v = json(
         "async function carga(): Promise<void> {\n\
          \u{20} await fetch(\"/a\");\n\
@@ -50,21 +50,11 @@ fn dos_await_independientes_son_dos_pasos_sin_dependencia() {
         "callee del segundo, fue: {:?}",
         p[1]
     );
-    assert_eq!(
-        p[0]["depends"], false,
-        "el primero no depende, fue: {:?}",
-        p[0]
-    );
-    assert_eq!(
-        p[1]["depends"], false,
-        "independientes ⇒ sin dependencia, fue: {:?}",
-        p[1]
-    );
 }
 
 #[test]
-fn await_que_usa_lo_definido_marca_dependencia() {
-    // Candado 2: el segundo usa la variable del primero ⇒ dependencia.
+fn cada_paso_dice_lo_que_define_y_lo_que_usa() {
+    // Candado 2: el segundo usa la variable que define el primero.
     let v = json(
         "async function doble(id: string): Promise<void> {\n\
          \u{20} const usuario = await leeUsuario(id);\n\
@@ -89,16 +79,6 @@ fn await_que_usa_lo_definido_marca_dependencia() {
         p[1]["uses"],
         Value::Array(vec!["usuario".into()]),
         "lee usuario, fue: {:?}",
-        p[1]
-    );
-    assert_eq!(
-        p[0]["depends"], false,
-        "el primero no depende, fue: {:?}",
-        p[0]
-    );
-    assert_eq!(
-        p[1]["depends"], true,
-        "usa lo definido por el previo ⇒ depende, fue: {:?}",
         p[1]
     );
 }
@@ -156,8 +136,8 @@ fn promise_allsettled_tambien_agrupa_hijas() {
 }
 
 #[test]
-fn await_en_if_y_en_for_se_marcan() {
-    // Candado 4: dentro de `if` ⇒ condicional; dentro de `for` ⇒ bucle.
+fn await_en_if_y_en_for_tambien_son_pasos() {
+    // Candado 4: la espera dentro de un `if` o de un `for` también cuenta.
     let v = json(
         "async function cond(x: boolean, ids: string[]): Promise<void> {\n\
          \u{20} if (x) {\n\
@@ -170,14 +150,6 @@ fn await_en_if_y_en_for_se_marcan() {
     );
     let p = pasos(&v, "cond");
     assert_eq!(p.len(), 2, "dos await ⇒ dos pasos, fue: {p:?}");
-    assert_eq!(
-        p[0]["conditional"], true,
-        "en if ⇒ condicional, fue: {:?}",
-        p[0]
-    );
-    assert_eq!(p[0]["in_loop"], false, "fuera de bucle, fue: {:?}", p[0]);
-    assert_eq!(p[1]["conditional"], false, "fuera de if, fue: {:?}", p[1]);
-    assert_eq!(p[1]["in_loop"], true, "en for ⇒ bucle, fue: {:?}", p[1]);
     assert_eq!(
         p[1]["line"], 6,
         "línea del await en el for, fue: {:?}",

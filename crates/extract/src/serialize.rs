@@ -236,10 +236,6 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                                             serde_json::Value::String(s.callee.clone()),
                                         );
                                         p.insert(
-                                            "conditional".to_owned(),
-                                            serde_json::json!(s.conditional),
-                                        );
-                                        p.insert(
                                             "defines".to_owned(),
                                             serde_json::Value::Array(
                                                 s.defines
@@ -247,14 +243,6 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
                                                     .map(|d| serde_json::Value::String(d.clone()))
                                                     .collect(),
                                             ),
-                                        );
-                                        p.insert(
-                                            "depends".to_owned(),
-                                            serde_json::json!(s.depends),
-                                        );
-                                        p.insert(
-                                            "in_loop".to_owned(),
-                                            serde_json::json!(s.in_loop),
                                         );
                                         p.insert("line".to_owned(), serde_json::json!(s.line));
                                         // T-RUST-19J: literales del operando del `await`

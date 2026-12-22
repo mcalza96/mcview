@@ -151,9 +151,7 @@ pub(crate) fn primitive_entries(
             });
         }
     }
-    out.sort_by(|a, b| {
-        (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name))
-    });
+    out.sort_by(|a, b| (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name)));
     out
 }
 
@@ -400,11 +398,9 @@ fn homonym_exported(
     if lower.ends_with(".py") || lower.ends_with(".pyi") {
         return !name.starts_with('_');
     }
-    let is_ts = [
-        ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
-    ]
-    .iter()
-    .any(|e| lower.ends_with(e));
+    let is_ts = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"]
+        .iter()
+        .any(|e| lower.ends_with(e));
     if is_ts {
         return false;
     }
@@ -1003,7 +999,9 @@ fn build_exists_index(
                 Some(f) => f,
                 None => extract_candidate(lang, rel, src),
             };
-            let entries = facts.map(|f| index_entries(&f, rel, src)).unwrap_or_default();
+            let entries = facts
+                .map(|f| index_entries(&f, rel, src))
+                .unwrap_or_default();
             Some((rel.clone(), entries))
         })
         .collect()
@@ -1030,11 +1028,7 @@ fn extract_candidate(lang: &str, rel: &str, src: &str) -> Option<FileFacts> {
 /// Python desde las fuentes y aquí devuelve el catálogo vacío). Sin
 /// `[seams]` declarado el resultado es el mismo en ambos.
 pub(crate) fn catalog_for(cfg: &FactsConfig) -> mcview_views::seams::Catalog {
-    let seams: mcview_views::seams::SeamsConfig = cfg
-        .seams
-        .clone()
-        .try_into()
-        .unwrap_or_default();
+    let seams: mcview_views::seams::SeamsConfig = cfg.seams.clone().try_into().unwrap_or_default();
     let input = mcview_views::seams::ProjectInput {
         name: cfg.name.clone(),
         language: cfg.language.clone(),
@@ -1051,9 +1045,7 @@ pub(crate) fn catalog_for(cfg: &FactsConfig) -> mcview_views::seams::Catalog {
 /// la misma semántica que `WeaveConfig` de Python — módulo
 /// perteneciente gana por prefijo más largo y el fallback de dos
 /// niveles coincide (`<label>▸a/b` en ambos).
-pub(crate) fn weave_project_config(
-    weave: &mcview_graph::weave::Weave,
-) -> ProjectConfig {
+pub(crate) fn weave_project_config(weave: &mcview_graph::weave::Weave) -> ProjectConfig {
     let pre = mcview_graph::weave::SEP;
     let mut pcfg = ProjectConfig {
         name: weave.cfg.name.clone(),
@@ -1094,8 +1086,64 @@ pub(crate) fn weave_project_config(
 /// los hechos ya recogidos: símbolos por (file, name) con su área,
 /// niveles dead/weak sin línea, filas de calor y huellas/gramas de
 /// esqueleto de las funciones no excluidas.
+/// The facts `--diff` reads (T-OPT-08): attribute ref sites, function
+/// skeletons and decorators. Everything else in `FileFacts` is skipped by
+/// the projection, not built and dropped.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub(crate) struct DiffFileFacts {
+    #[serde(default)]
+    pub(crate) ref_sites: Vec<DiffRefSite>,
+    #[serde(default)]
+    pub(crate) skeletons: Vec<mcview_facts::SkeletonEntry>,
+    #[serde(default)]
+    pub(crate) decorators: Vec<mcview_facts::DecoratorEntry>,
+}
+
+/// A ref site without its `path`: the snapshot only reads line, name,
+/// weight and lexical flag.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub(crate) struct DiffRefSite {
+    pub(crate) line: u32,
+    pub(crate) name: String,
+    pub(crate) fuerza: f64,
+    pub(crate) lexico: bool,
+}
+
+/// Projection of `FileFacts` for [`snapshot_from`].
+pub(crate) struct DiffSubset;
+
+impl crate::FactsSubset for DiffSubset {
+    type Out = DiffFileFacts;
+    const FIELDS: &'static [&'static str] = &["ref_sites", "skeletons", "decorators"];
+
+    fn from_facts(f: &FileFacts) -> Self::Out {
+        DiffFileFacts {
+            ref_sites: f
+                .ref_sites
+                .iter()
+                .map(|r| DiffRefSite {
+                    line: r.line,
+                    name: r.name.clone(),
+                    fuerza: r.fuerza,
+                    lexico: r.lexico,
+                })
+                .collect(),
+            skeletons: f.skeletons.clone(),
+            decorators: f.decorators.clone(),
+        }
+    }
+
+    fn from_json(text: &str) -> Option<Self::Out> {
+        let mut out: DiffFileFacts = serde_json::from_str(text).ok()?;
+        // The snapshot only reads attribute reads: keep them and release
+        // the rest (most of the sites are plain lexical calls).
+        out.ref_sites.retain(|r| !r.lexico && r.fuerza < 1.0);
+        Some(out)
+    }
+}
+
 pub(crate) fn snapshot_from(
-    facts: &BTreeMap<String, FileFacts>,
+    facts: &BTreeMap<String, DiffFileFacts>,
     cfg: &FactsConfig,
     views: &ViewsGraph,
     rank: &BTreeMap<String, f64>,
@@ -1225,23 +1273,19 @@ pub(crate) fn snapshot_from(
         if s.kind != "function" || cfg.excluded_from_duplicates(&s.file) {
             continue;
         }
-        let raw = facts
-            .get(&s.file)
-            .and_then(|ff| {
-                ff.skeletons
-                    .iter()
-                    .find(|e| e.line as u32 == s.line && e.name == s.name)
-                    .and_then(|e| e.skeleton.clone())
-            });
+        let raw = facts.get(&s.file).and_then(|ff| {
+            ff.skeletons
+                .iter()
+                .find(|e| e.line as u32 == s.line && e.name == s.name)
+                .and_then(|e| e.skeleton.clone())
+        });
         let Some(esq) = fingerprinted(raw, min_fn, python_row) else {
             continue;
         };
         let key = (s.file.clone(), s.name.clone());
         let fp = mcview_views::duplicates::blake2b_hex(esq.as_bytes(), 16);
         let fp8: String = fp.chars().take(8).collect();
-        let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
-            .into_iter()
-            .collect();
+        let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq).into_iter().collect();
         let statements = mcview_views::duplicates::statement_count(&esq);
         let cs: Vec<String> = calls
             .get(&key)
@@ -1372,7 +1416,10 @@ mod tests {
         let fields = field_names(&facts, &facts.symbols[0], &lines);
         assert!(fields.contains("symbols"), "{fields:?}");
         assert!(fields.contains("strong_edges"), "{fields:?}");
-        assert!(!fields.contains("private_field"), "nested fn leaks: {fields:?}");
+        assert!(
+            !fields.contains("private_field"),
+            "nested fn leaks: {fields:?}"
+        );
 
         let src2 = "fn f() {\n    let t = pair.0;\n    let r = a..b;\n    let q = self.name;\n}\n";
         let facts2 = FileFacts {

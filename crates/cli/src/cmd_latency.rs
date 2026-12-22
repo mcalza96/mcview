@@ -14,6 +14,64 @@ use mcview_views::latency as lat;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// Facts `--latency` reads (T-OPT-08): the file directive, the import
+/// bindings (alias seeds), the awaits, the JSX suspense boundaries and the
+/// export names they resolve. Symbols, ref sites, skeletons and the rest
+/// are skipped on decode.
+#[derive(serde::Deserialize)]
+struct LatencyFacts {
+    #[serde(default)]
+    directive: String,
+    #[serde(default)]
+    imports: BTreeMap<String, mcview_facts::ImportBinding>,
+    #[serde(default)]
+    waits: Vec<mcview_facts::FunctionWaits>,
+    #[serde(default)]
+    suspense: Vec<mcview_facts::SuspenseBoundary>,
+    #[serde(default)]
+    named_exports: Vec<String>,
+    #[serde(default)]
+    default_exports: Vec<String>,
+}
+
+impl mcview_index::FactsSubset for LatencyFacts {
+    type Out = mcview_facts::FileFacts;
+    const FIELDS: &'static [&'static str] = &[
+        "default_exports",
+        "directive",
+        "imports",
+        "named_exports",
+        "suspense",
+        "waits",
+    ];
+
+    fn from_facts(f: &mcview_facts::FileFacts) -> Self::Out {
+        mcview_facts::FileFacts {
+            directive: f.directive.clone(),
+            imports: f.imports.clone(),
+            waits: f.waits.clone(),
+            suspense: f.suspense.clone(),
+            named_exports: f.named_exports.clone(),
+            default_exports: f.default_exports.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn from_json(text: &str) -> Option<Self::Out> {
+        serde_json::from_str::<LatencyFacts>(text)
+            .ok()
+            .map(|s| mcview_facts::FileFacts {
+                directive: s.directive,
+                imports: s.imports,
+                waits: s.waits,
+                suspense: s.suspense,
+                named_exports: s.named_exports,
+                default_exports: s.default_exports,
+                ..Default::default()
+            })
+    }
+}
+
 const CODE_EXTS: &[&str] = &["tsx", "ts", "jsx", "js", "mts", "cts", "mjs", "cjs"];
 const PAGE_NAMES: &[&str] = &["page.tsx", "page.ts", "page.jsx", "page.js"];
 const ROUTE_NAMES: &[&str] = &["route.ts", "route.tsx", "route.js", "route.jsx"];
@@ -22,10 +80,7 @@ const LOADING_NAMES: &[&str] = &["loading.tsx", "loading.ts", "loading.jsx", "lo
 const ROOT_NAMES: &[&str] = &["proxy", "middleware"];
 
 fn first_existing(dir: &Path, names: &[&str]) -> Option<PathBuf> {
-    names
-        .iter()
-        .map(|n| dir.join(n))
-        .find(|p| p.is_file())
+    names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }
 
 /// Hijos directorio (ordenados) de `dir`.
@@ -280,7 +335,11 @@ fn semillas_alias(
                 nombres.push(nombrado);
             }
             for nombre in nombres {
-                for s in vgraph.symbols.iter().filter(|s| s.file == rel && s.name == nombre) {
+                for s in vgraph
+                    .symbols
+                    .iter()
+                    .filter(|s| s.file == rel && s.name == nombre)
+                {
                     if vistos.insert(s.id.clone()) {
                         out.entry(link.file.clone()).or_default().push(s.id.clone());
                     }
@@ -305,7 +364,11 @@ struct Entrada {
 /// `app` y su archivo hoja.
 fn resolve_entrada(root: &Path, input: &str) -> Result<Entrada, String> {
     let limpio = input.trim().trim_end_matches('/').to_owned();
-    let limpio = if limpio.is_empty() { "/".to_owned() } else { limpio };
+    let limpio = if limpio.is_empty() {
+        "/".to_owned()
+    } else {
+        limpio
+    };
     // ¿Archivo? Relativo al root, con o sin `/` inicial, o absoluto.
     let mut candidatos: Vec<PathBuf> = Vec::new();
     let crudo = Path::new(input.trim()).to_path_buf();
@@ -502,7 +565,9 @@ fn build_chain(root: &Path, entrada: &Entrada) -> (Vec<lat::ChainLink>, Vec<Stri
             }
         }
         for o in otros {
-            avisos.push(format!("hay otro borde en {o}: se usa el más cercano ({rel})"));
+            avisos.push(format!(
+                "hay otro borde en {o}: se usa el más cercano ({rel})"
+            ));
         }
     }
 
@@ -551,7 +616,8 @@ fn build_chain(root: &Path, entrada: &Entrada) -> (Vec<lat::ChainLink>, Vec<Stri
             .unwrap_or_default();
         if let Some(layout) = first_existing(dir, LAYOUT_NAMES) {
             let lrel = rel_of(root, &layout).unwrap_or_default();
-            let mut link = lat::ChainLink::with_kind(&lrel, lat::LinkKind::Layout, &segmento, false);
+            let mut link =
+                lat::ChainLink::with_kind(&lrel, lat::LinkKind::Layout, &segmento, false);
             link.has_loading = LOADING_NAMES.iter().any(|n| dir.join(n).is_file());
             links.push(link);
         }
@@ -580,7 +646,9 @@ fn build_chain(root: &Path, entrada: &Entrada) -> (Vec<lat::ChainLink>, Vec<Stri
 }
 
 /// Convierte los `waits` de los hechos a las referencias que iguala la vista.
-fn await_refs(facts: &std::collections::BTreeMap<String, mcview_facts::FileFacts>) -> Vec<lat::AwaitRef> {
+fn await_refs(
+    facts: &std::collections::BTreeMap<String, mcview_facts::FileFacts>,
+) -> Vec<lat::AwaitRef> {
     let mut out = Vec::new();
     for (rel, ff) in facts {
         for w in &ff.waits {
@@ -646,7 +714,17 @@ pub(crate) fn latency_payload(
         .map(|(rel, _)| rel.clone())
         .collect();
     let extra = semillas_alias(root, facts, &vgraph, &links);
-    let mut informe = lat::analyze(&vgraph, &awaits, &sinks, &links, &envueltos, depth, &entrada.route, &extra, &cliente);
+    let mut informe = lat::analyze(
+        &vgraph,
+        &awaits,
+        &sinks,
+        &links,
+        &envueltos,
+        depth,
+        &entrada.route,
+        &extra,
+        &cliente,
+    );
     if sinks.is_empty() {
         avisos.push(
             "sin [latency] en el .toml: no hay costuras declaradas que igualar (las secciones salen vacías)"
@@ -662,9 +740,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let input = args.latency.clone().unwrap_or_default();
     let depth = args.depth.max(0) as usize;
     let root = ctx.facts_cfg.root.clone();
-    let facts = ctx.index.facts().clone();
     let sinks = ctx.index.config().latency_sinks.clone();
     let vgraph = ctx.index.views_graph().clone();
+    let facts = ctx.index.facts_subset::<LatencyFacts>();
     match latency_payload(&root, &facts, &sinks, &vgraph, &input, depth) {
         Err(e) => {
             eprintln!("mcview: {e}");

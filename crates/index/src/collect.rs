@@ -15,7 +15,9 @@
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.
 
-use mcview_extract::cache::{cache_disabled, facts_bytes, facts_text, DiskCache, Value};
+use mcview_extract::cache::{
+    cache_disabled, facts_identity, facts_identity_hash, facts_text, DiskCache, Value,
+};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::generated::AttrSource;
 use mcview_facts::{is_git_tree, Config, FileFacts};
@@ -133,7 +135,9 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
             }
         }
         for path in names {
-            let Ok(r) = path.strip_prefix(root) else { continue };
+            let Ok(r) = path.strip_prefix(root) else {
+                continue;
+            };
             let rel = r.to_string_lossy().replace('\\', "/");
             seq.push(rel.clone());
             if !wanted(&rel, &cfg.language) {
@@ -175,7 +179,11 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         &mut rows,
         &mut complete,
     );
-    let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
+    let walk_order = seq
+        .into_iter()
+        .enumerate()
+        .map(|(i, rel)| (rel, i))
+        .collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -293,7 +301,9 @@ pub(crate) fn extract_one_snapped(
             }
             if let Some(text) = facts_text(hit) {
                 if let Ok(facts) = serde_json::from_slice::<FileFacts>(text.as_bytes()) {
-                    return Some(((facts, sha256_hex(hit)), Some(k.clone()), Some(k.clone())));
+                    if let Some(hash) = facts_identity_hash(hit) {
+                        return Some(((facts, hash), Some(k.clone()), Some(k.clone())));
+                    }
                 }
             }
             // Corrupt/drifted entry: fall through and re-extract over it.
@@ -305,8 +315,14 @@ pub(crate) fn extract_one_snapped(
             let stored = serde_json::to_string(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
             let hash = match &key {
-                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
-                None => sha256_hex(&facts_bytes(&stored)),
+                Some(k) => {
+                    let stored_bytes = disk.put_precompacted(k, &stored);
+                    // The stored header carries the canonical hash: no need
+                    // to decode the value again to name it.
+                    facts_identity_hash(&stored_bytes)
+                        .unwrap_or_else(|| sha256_hex(&facts_identity(&stored)))
+                }
+                None => sha256_hex(&facts_identity(&stored)),
             };
             Some(((facts, hash), key, None))
         }
@@ -321,12 +337,12 @@ pub(crate) fn extract_one_snapped(
 
 /// Hash of one file's facts in canonical (driver) JSON shape, compacted and
 /// then compressed exactly as the pack stores it (T-RUST-19BC): the hash is
-/// the sha256 of the stored bytes, so pushed facts hash like collected ones
-/// (cold: just encoded; warm: read back from the pack).
+/// the sha256 of the identity bytes, so pushed facts hash like collected
+/// ones and the storage format (T-OPT-08) does not change it.
 pub(crate) fn facts_hash(facts: &FileFacts) -> String {
     let text = serde_json::to_string(&facts_json(facts))
         .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-    sha256_hex(&facts_bytes(&text))
+    sha256_hex(&facts_identity(&text))
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -465,7 +481,13 @@ impl FastMeta {
             let rel = take_text(bytes, &mut pos)?;
             let facts_hash = take_text(bytes, &mut pos)?;
             let cache_key = take_text(bytes, &mut pos)?;
-            files.insert(rel, FastFile { facts_hash, cache_key });
+            files.insert(
+                rel,
+                FastFile {
+                    facts_hash,
+                    cache_key,
+                },
+            );
         }
         let generated = match *bytes.get(pos)? {
             0 => {
@@ -594,7 +616,12 @@ mod tests {
             "src/a.rs".to_owned(),
             FastFile {
                 facts_hash: "f".repeat(64),
-                cache_key: format!("{}-{}-{}", "c".repeat(64), "e".repeat(64), "0123456789abcdef"),
+                cache_key: format!(
+                    "{}-{}-{}",
+                    "c".repeat(64),
+                    "e".repeat(64),
+                    "0123456789abcdef"
+                ),
             },
         );
         let meta = FastMeta {
@@ -656,7 +683,10 @@ mod tests {
         drop(f);
         let despues = walk(&root, &cfg, &[]);
         #[cfg(unix)]
-        assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
+        assert_ne!(
+            antes.stamp, despues.stamp,
+            "mismo tamaño y mtime, otro contenido"
+        );
         #[cfg(not(unix))]
         assert_eq!(
             (antes.stamp, despues.stamp),
@@ -692,7 +722,10 @@ mod tests {
         #[cfg(unix)]
         {
             assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");
-            assert_ne!(dos.stamp, tres.stamp, "otro conjunto de archivos, otra huella");
+            assert_ne!(
+                dos.stamp, tres.stamp,
+                "otro conjunto de archivos, otra huella"
+            );
         }
         #[cfg(not(unix))]
         assert!(

@@ -202,6 +202,7 @@ pub(crate) fn changed_symbols(
     );
 
     let graph = idx.views_graph().clone();
+    let sym_idx = graph.index();
     let outside = mcview_views::orient::firm_callers_from_outside(&graph, &touched);
     let mut out = Vec::new();
     for repo_path in &modified {
@@ -263,7 +264,7 @@ pub(crate) fn changed_symbols(
                             src.as_str() != id
                                 && dsts.iter().any(|d| {
                                     d == id
-                                        && mcview_views::orient::call_site(&graph, src, d)
+                                        && mcview_views::orient::call_site_with(&graph, &sym_idx, src, d)
                                             .is_some()
                                 })
                         })

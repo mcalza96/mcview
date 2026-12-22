@@ -1,7 +1,7 @@
 use super::Ctx;
 use super::cmd_common::{git_capture};
 use super::usage_error;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -22,10 +22,13 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let root_rel = root_str.replace(&format!("{repo}/"), "");
     let mut sources: BTreeMap<String, String> = BTreeMap::new();
     {
+        // First-seen order, kept by the Vec; membership answered by the set.
+        let sym_idx = vgraph.index();
         let mut files: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for sid in &nodes {
-            if let Some(s) = vgraph.symbol(sid) {
-                if !files.contains(&s.file.as_str()) {
+            if let Some(s) = sym_idx.get(sid) {
+                if seen.insert(s.file.as_str()) {
                     files.push(&s.file);
                 }
             }

@@ -756,13 +756,14 @@ fn seam_de_simbolo(
     if !alcanzados.contains(inicio) {
         return None;
     }
+    let sym_idx = graph.index();
     let mut vistos: BTreeSet<String> = BTreeSet::new();
     let mut cola: VecDeque<(String, usize)> = VecDeque::from([(inicio.to_owned(), 0)]);
     while let Some((id, d)) = cola.pop_front() {
         if !vistos.insert(id.clone()) {
             continue;
         }
-        if let Some(sym) = graph.symbol(&id) {
+        if let Some(sym) = sym_idx.get(&id) {
             for paso in steps_of(awaits, &sym.file, sym.line, &sym.name) {
                 if let Some(s) = seam_of(paso, sinks) {
                     return Some(s);
@@ -897,6 +898,7 @@ pub fn analyze(
     semillas_extra: &BTreeMap<String, Vec<String>>,
     archivos_cliente: &BTreeSet<String>,
 ) -> LatencyReport {
+    let sym_idx = graph.index();
     let mut hits: Vec<SeamHit> = Vec::new();
     let mut cliente: Vec<ClientWait> = Vec::new();
     let mut vistos: BTreeSet<(String, String, String, String, String)> = BTreeSet::new();
@@ -932,7 +934,7 @@ pub fn analyze(
             if !visitados.insert(id.clone()) {
                 continue;
             }
-            if let Some(sym) = graph.symbol(&id) {
+            if let Some(sym) = sym_idx.get(&id) {
                 for paso in steps_of(awaits, &sym.file, sym.line, &sym.name) {
                     if let Some((patron, clase, literales)) = seam_of(paso, sinks) {
                         // Módulo "use client": corre en el navegador tras
@@ -976,7 +978,7 @@ pub fn analyze(
             }
             if let Some(dsts) = graph.strong_edges.get(&id) {
                 for t in dsts {
-                    if graph.symbol(t).is_some() {
+                    if sym_idx.get(t).is_some() {
                         cola.push_back((t.clone(), d + 1));
                     }
                 }

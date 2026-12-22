@@ -314,10 +314,11 @@ if let Some(entry) = args.sequence.clone() {
     }
     if args.html {
         let comando = std::env::args().collect::<Vec<_>>().join(" ");
+        let idx = graph_ref.index();
         println!(
             "{}",
             mcview_views::page::render_sequence(&outcome, &comando, &|sid| {
-                mcview_views::sequence::lane(graph_ref, cfg_ref, sid)
+                mcview_views::sequence::lane(&idx, cfg_ref, sid)
             })
         );
         return;

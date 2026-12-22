@@ -19,10 +19,10 @@
 //!   deliberate divergence, and only where the oracle cannot run at all.
 
 use crate::config::ProjectConfig;
-use crate::graph::Graph;
+use crate::graph::{Graph, SymbolIndex};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 pub const MODULO: &str = "module";
 pub const ARCHIVO: &str = "file";
@@ -182,11 +182,14 @@ pub fn sort_rows(
     for (i, n) in levels_of {
         por_capa.entry(*n).or_default().push(i.clone());
     }
+    // Lookup-only maps: nothing here is ever iterated into the result.
+    let pct_of: HashMap<&str, f64> = pct.iter().map(|(k, v)| (k.as_str(), *v)).collect();
     let by_pct = |a: &String, b: &String| {
-        pct.get(b)
+        pct_of
+            .get(b.as_str())
             .copied()
             .unwrap_or(0.0)
-            .partial_cmp(&pct.get(a).copied().unwrap_or(0.0))
+            .partial_cmp(&pct_of.get(a.as_str()).copied().unwrap_or(0.0))
             .unwrap_or(Ordering::Equal)
             .then_with(|| a.cmp(b))
     };
@@ -194,19 +197,20 @@ pub fn sort_rows(
         layer.sort_by(|a, b| by_pct(a, b));
     }
 
-    let mut neighbors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Borrowed ids: the adjacency never copies a symbol id.
+    let mut neighbors: HashMap<&str, Vec<&str>> = HashMap::new();
     for e in edges {
         neighbors
-            .entry(e.origin.clone())
+            .entry(e.origin.as_str())
             .or_default()
-            .push(e.target.clone());
+            .push(e.target.as_str());
         neighbors
-            .entry(e.target.clone())
+            .entry(e.target.as_str())
             .or_default()
-            .push(e.origin.clone());
+            .push(e.origin.as_str());
     }
 
-    let mut pos: BTreeMap<String, f64> = BTreeMap::new();
+    let mut pos: HashMap<String, f64> = HashMap::new();
     for layer in por_capa.values() {
         for (k, i) in layer.iter().enumerate() {
             pos.insert(i.clone(), k as f64);
@@ -214,25 +218,31 @@ pub fn sort_rows(
     }
     for _ in 0..pasadas {
         for (n, layer) in por_capa.iter_mut() {
-            let mut bari: BTreeMap<String, f64> = BTreeMap::new();
+            let mut bari: HashMap<String, f64> = HashMap::new();
             for i in layer.iter() {
-                let vs: Vec<f64> = neighbors
-                    .get(i)
-                    .map(|ns| {
-                        ns.iter()
-                            .filter(|v| {
-                                pos.contains_key(v.as_str()) && levels_of.get(v.as_str()) != Some(n)
-                            })
-                            .map(|v| pos[v.as_str()])
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let value = if vs.is_empty() {
-                    pos[i]
+                // Same sequence as collecting a Vec and summing it, without
+                // the per-node allocation and the double `pos` lookup.
+                let (suma, cuenta) = match neighbors.get(i.as_str()) {
+                    Some(ns) => {
+                        let mut cuenta = 0usize;
+                        let suma = py_sum(ns.iter().filter_map(|v| {
+                            let p = pos.get(*v)?;
+                            if levels_of.get(*v) == Some(n) {
+                                return None;
+                            }
+                            cuenta += 1;
+                            Some(*p)
+                        }));
+                        (suma, cuenta)
+                    }
+                    None => (0.0, 0),
+                };
+                let value = if cuenta == 0 {
+                    pos[i.as_str()]
                 } else {
                     // Small integral floats: compensation never changes the result,
                     // but sum() is sum() — mirrored for principle.
-                    py_sum(vs.iter().copied()) / vs.len() as f64
+                    suma / cuenta as f64
                 };
                 bari.insert(i.clone(), value);
             }
@@ -274,10 +284,11 @@ struct Resolved {
 fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Resolved, String> {
     let obj = target.trim().trim_end_matches('/');
     let plegado = obj.to_lowercase();
+    let idx = graph.index();
 
-    let files_of = |graph: &Graph, ids: &BTreeSet<String>| -> BTreeSet<String> {
+    let files_of = |ids: &BTreeSet<String>| -> BTreeSet<String> {
         ids.iter()
-            .filter_map(|i| graph.symbol(i).map(|s| s.file.clone()))
+            .filter_map(|i| idx.get(i).map(|s| s.file.clone()))
             .collect()
     };
     let by_module = |graph: &Graph, cfg: &ProjectConfig, name: &str| -> Resolved {
@@ -316,7 +327,7 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
             }
         }
         if !exactos.is_empty() {
-            let files = files_of(graph, &exactos);
+            let files = files_of(&exactos);
             return Ok(Resolved {
                 files,
                 symbol_ids: Some(exactos),
@@ -340,7 +351,7 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
             .map(|s| s.id.clone())
             .collect();
         if !ids.is_empty() {
-            let files = files_of(graph, &ids);
+            let files = files_of(&ids);
             return Ok(Resolved {
                 files,
                 symbol_ids: Some(ids),
@@ -390,7 +401,7 @@ fn orient_resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
         .map(|s| s.id.clone())
         .collect();
     if !ids.is_empty() {
-        let files = files_of(graph, &ids);
+        let files = files_of(&ids);
         return Ok(Resolved {
             files,
             symbol_ids: None,
@@ -614,16 +625,17 @@ fn key_of(
     }
 }
 
-fn parent_of(level: &str, k: &str, cfg: &ProjectConfig, graph: &Graph) -> Option<String> {
+fn parent_of(level: &str, k: &str, cfg: &ProjectConfig, idx: &SymbolIndex) -> Option<String> {
     match level {
         MODULO => None,
         ARCHIVO => Some(cfg.module_of(k)),
-        _ => graph.symbol(k).map(|s| s.file.clone()),
+        _ => idx.get(k).map(|s| s.file.clone()),
     }
 }
 
 fn aggregated_edges(
     graph: &Graph,
+    idx: &SymbolIndex,
     cfg: &ProjectConfig,
     level: &str,
     only: Option<&BTreeSet<String>>,
@@ -632,12 +644,12 @@ fn aggregated_edges(
     let mut insertion: Vec<(String, String)> = Vec::new();
     let mut weight: BTreeMap<(String, String), usize> = BTreeMap::new();
     for (o, ds) in &graph.strong_edges {
-        let Some(so) = graph.symbol(o) else { continue };
+        let Some(so) = idx.get(o) else { continue };
         let Some(ko) = key_of(level, o, &so.file, cfg, only) else {
             continue;
         };
         for d in ds {
-            let Some(sd) = graph.symbol(d) else { continue };
+            let Some(sd) = idx.get(d) else { continue };
             let Some(kd) = key_of(level, d, &sd.file, cfg, only) else {
                 continue;
             };
@@ -682,6 +694,7 @@ pub fn build(
     seam: Option<&Seam>,
     eje: &str,
 ) -> AtlasModel {
+    let sym_idx = graph.index();
     let mut depth_map = depths(graph, roots);
     if let Some(only) = only {
         depth_map.retain(|k, _| only.contains(k));
@@ -718,7 +731,7 @@ pub fn build(
                 statuses: Some(BTreeMap::new()),
                 depth: depths_list.iter().min().copied().unwrap_or(SUELTO),
                 sueltos: Some(count - depths_list.len()),
-                parent: parent_of(level, k, cfg, graph),
+                parent: parent_of(level, k, cfg, &sym_idx),
                 level: Some(level.to_owned()),
                 project: if k.contains('▸') {
                     Some(k.split('▸').next().unwrap_or("").to_owned())
@@ -726,7 +739,7 @@ pub fn build(
                     None
                 },
                 name: if is_symbol {
-                    graph.symbol(k).map(|s| s.name.clone()).unwrap_or_default()
+                    sym_idx.get(k).map(|s| s.name.clone()).unwrap_or_default()
                 } else {
                     k.clone()
                 },
@@ -745,7 +758,7 @@ pub fn build(
             masses.push(*mass);
         }
         let node_ids: BTreeSet<String> = order.iter().cloned().collect();
-        let edges = aggregated_edges(graph, cfg, level, only, &node_ids);
+        let edges = aggregated_edges(graph, &sym_idx, cfg, level, only, &node_ids);
         accs.push(LevelAcc {
             nodes,
             edges,
@@ -785,7 +798,7 @@ pub fn build(
                 let groups_of = |set: &BTreeSet<String>| -> BTreeSet<String> {
                     let mut out = BTreeSet::new();
                     for sid in set {
-                        if let Some(s) = graph.symbol(sid) {
+                        if let Some(s) = sym_idx.get(sid) {
                             if let Some(k) = key_of(level, sid, &s.file, cfg, only) {
                                 if node_ids.contains(&k) {
                                     out.insert(k);
@@ -805,8 +818,8 @@ pub fn build(
                         .iter()
                         .filter(|sid| !seam.via.contains(*sid))
                         .filter_map(|sid| {
-                            graph
-                                .symbol(sid)
+                            sym_idx
+                                .get(sid)
                                 .and_then(|s| key_of(level, sid, &s.file, cfg, Some(only)))
                         })
                         .collect(),

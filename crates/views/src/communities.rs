@@ -686,12 +686,13 @@ pub fn submodules_with(
     inflaciones: &[f64],
     min_symbols: usize,
 ) -> Vec<SubmoduleRow> {
+    let sym_idx = graph.index();
     let (nodes, idx, a) = matrix(graph, cfg);
     let krows = row_sums(&a);
     let mut mod_order: Vec<String> = Vec::new();
     let mut porm: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for sid in &nodes {
-        let sym = graph.symbol(sid).expect("matrix node is a symbol");
+        let sym = sym_idx.get(sid).expect("matrix node is a symbol");
         let module = cfg.module_of(&sym.file);
         if !porm.contains_key(&module) {
             mod_order.push(module.clone());
@@ -773,6 +774,7 @@ pub struct MergeRow {
 
 /// `communities.py:merges` with explicit minimum module size.
 pub fn merges_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Vec<MergeRow> {
+    let sym_idx = graph.index();
     let (nodes, idx, a) = matrix(graph, cfg);
     let m2: f64 = a.data.iter().sum();
     if m2 == 0.0 {
@@ -782,7 +784,7 @@ pub fn merges_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Ve
     let mut mod_order: Vec<String> = Vec::new();
     let mut porm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for sid in &nodes {
-        let sym = graph.symbol(sid).expect("matrix node is a symbol");
+        let sym = sym_idx.get(sid).expect("matrix node is a symbol");
         let module = cfg.module_of(&sym.file);
         if !porm.contains_key(&module) {
             mod_order.push(module.clone());
@@ -848,12 +850,13 @@ pub struct IslandRow {
 
 /// `communities.py:islands` with explicit minimum file size.
 pub fn islands_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Vec<IslandRow> {
+    let sym_idx = graph.index();
     let (nodes, idx, a) = matrix(graph, cfg);
     let krows = row_sums(&a);
     let mut file_order: Vec<String> = Vec::new();
     let mut por_arch: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for sid in &nodes {
-        let sym = graph.symbol(sid).expect("matrix node is a symbol");
+        let sym = sym_idx.get(sid).expect("matrix node is a symbol");
         if !por_arch.contains_key(&sym.file) {
             file_order.push(sym.file.clone());
             por_arch.insert(sym.file.clone(), Vec::new());
@@ -926,7 +929,7 @@ pub fn islands_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> V
             .map(|c| {
                 let mut names: Vec<String> = c
                     .iter()
-                    .map(|&i| graph.symbol(&ms[i]).expect("island symbol").name.clone())
+                    .map(|&i| sym_idx.get(&ms[i]).expect("island symbol").name.clone())
                     .collect();
                 names.sort();
                 names

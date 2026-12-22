@@ -17,9 +17,10 @@
 
 use mcview_extract::cache::{cache_disabled, facts_bytes, facts_text, DiskCache, Value};
 use mcview_extract::{extract_for_path, facts_json};
+use mcview_facts::generated::AttrSource;
 use mcview_facts::{is_git_tree, Config, FileFacts};
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
@@ -398,7 +399,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 /// Name of the fast-path snapshot inside `<root>/.mcview/`.
 pub(crate) const FAST_META_NAME: &str = "tree.meta";
 
-const FAST_META_MAGIC: &[u8; 8] = b"MCVTRM1\0";
+const FAST_META_MAGIC: &[u8; 8] = b"MCVTRM2\0";
 
 /// Refuse absurd counts before allocating (a corrupt file is a miss).
 const FAST_META_MAX_FILES: u32 = 10_000_000;
@@ -420,7 +421,15 @@ pub(crate) struct FastMeta {
     pub config: String,
     pub tree: String,
     pub facts_hash: String,
+    /// Fuente de `.gitattributes` (directorio y contenido, o ausencia) con
+    /// la que se calculó `generated` (T-OPT-04): puede vivir fuera del
+    /// árbol recorrido, así que la huella del árbol no la cubre.
+    pub attrs: Option<AttrSource>,
     pub files: BTreeMap<String, FastFile>,
+    /// Conjunto de archivos generados de esta instantánea (T-OPT-04).
+    /// `None` cuando ningún comando de la corrida que la escribió lo pidió:
+    /// el próximo que lo necesite lo calcula y completa la instantánea.
+    pub generated: Option<BTreeSet<String>>,
 }
 
 fn put_text(out: &mut Vec<u8>, s: &str) {
@@ -444,11 +453,29 @@ impl FastMeta {
         put_text(&mut out, &self.config);
         put_text(&mut out, &self.tree);
         put_text(&mut out, &self.facts_hash);
+        match &self.attrs {
+            Some(a) => {
+                out.push(1);
+                put_text(&mut out, &a.dir);
+                put_text(&mut out, &a.text);
+            }
+            None => out.push(0),
+        }
         out.extend_from_slice(&(self.files.len() as u32).to_le_bytes());
         for (rel, f) in &self.files {
             put_text(&mut out, rel);
             put_text(&mut out, &f.facts_hash);
             put_text(&mut out, &f.cache_key);
+        }
+        match &self.generated {
+            Some(set) => {
+                out.push(1);
+                out.extend_from_slice(&(set.len() as u32).to_le_bytes());
+                for rel in set {
+                    put_text(&mut out, rel);
+                }
+            }
+            None => out.push(0),
         }
         out
     }
@@ -464,6 +491,19 @@ impl FastMeta {
         let config = take_text(bytes, &mut pos)?;
         let tree = take_text(bytes, &mut pos)?;
         let facts_hash = take_text(bytes, &mut pos)?;
+        let attrs = match *bytes.get(pos)? {
+            0 => {
+                pos += 1;
+                None
+            }
+            1 => {
+                pos += 1;
+                let dir = take_text(bytes, &mut pos)?;
+                let text = take_text(bytes, &mut pos)?;
+                Some(AttrSource { dir, text })
+            }
+            _ => return None,
+        };
         let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
         pos += 4;
         if n > FAST_META_MAX_FILES {
@@ -476,10 +516,44 @@ impl FastMeta {
             let cache_key = take_text(bytes, &mut pos)?;
             files.insert(rel, FastFile { facts_hash, cache_key });
         }
+        let generated = match *bytes.get(pos)? {
+            0 => {
+                pos += 1;
+                None
+            }
+            1 => {
+                pos += 1;
+                let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+                pos += 4;
+                if n > FAST_META_MAX_FILES {
+                    return None;
+                }
+                let mut set = BTreeSet::new();
+                for _ in 0..n {
+                    set.insert(take_text(bytes, &mut pos)?);
+                }
+                Some(set)
+            }
+            _ => return None,
+        };
         if pos != bytes.len() {
             return None;
         }
-        Some(FastMeta { code, config, tree, facts_hash, files })
+        // Un generado que no es archivo de la instantánea es corrupción.
+        if let Some(set) = &generated {
+            if !set.iter().all(|rel| files.contains_key(rel)) {
+                return None;
+            }
+        }
+        Some(FastMeta {
+            code,
+            config,
+            tree,
+            facts_hash,
+            attrs,
+            files,
+            generated,
+        })
     }
 }
 
@@ -508,6 +582,33 @@ pub(crate) fn write_fast_meta(root: &Path, meta: &FastMeta) {
     } else {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+/// Complete the snapshot with the generated set once a command asks for
+/// it (T-OPT-04), so the next one is a hit instead of another header pass.
+/// Only when the stored snapshot still describes this index (config and
+/// facts hash) and the attributes source is still the same; otherwise the
+/// old snapshot is left alone (a stale tree is a miss anyway).
+pub(crate) fn note_generated(
+    root: &Path,
+    config: &str,
+    facts_hash: &str,
+    generated: &BTreeSet<String>,
+) {
+    let Some(mut meta) = read_fast_meta(root) else {
+        return;
+    };
+    if meta.config != config || meta.facts_hash != facts_hash {
+        return;
+    }
+    if meta.attrs != AttrSource::read(root) {
+        return;
+    }
+    if meta.generated.as_ref() == Some(generated) {
+        return;
+    }
+    meta.generated = Some(generated.clone());
+    write_fast_meta(root, &meta);
 }
 
 #[cfg(test)]
@@ -546,11 +647,16 @@ mod tests {
             },
         );
         let meta = FastMeta {
-            code: "fast1|3|x|y".to_owned(),
+            code: "fast2|3|x|y".to_owned(),
             config: "cfg".to_owned(),
             tree: "t".repeat(64),
             facts_hash: "h".repeat(64),
+            attrs: Some(AttrSource {
+                dir: "/repo".to_owned(),
+                text: "gen/** linguist-generated\n".to_owned(),
+            }),
             files,
+            generated: Some(BTreeSet::from(["src/a.rs".to_owned()])),
         };
         let bytes = meta.encode();
         assert_eq!(FastMeta::decode(&bytes), Some(meta.clone()));
@@ -562,6 +668,15 @@ mod tests {
         assert_eq!(FastMeta::decode(&bytes[..bytes.len() - 1]), None);
         assert_eq!(FastMeta::decode(b"not a fast path"), None);
         assert_eq!(FastMeta::decode(&[]), None);
+        // Una instantánea del formato viejo (sin atributos ni generados)
+        // cae al camino completo por su magic.
+        let mut viejo = Vec::new();
+        viejo.extend_from_slice(b"MCVTRM1\0");
+        assert_eq!(FastMeta::decode(&viejo), None);
+        // Un generado que no es archivo de la instantánea es corrupción.
+        let mut roto = meta;
+        roto.generated = Some(BTreeSet::from(["src/fantasma.rs".to_owned()]));
+        assert_eq!(FastMeta::decode(&roto.encode()), None);
     }
 
     /// Candado (a) en el mapa: una edición del mismo tamaño con el mtime

@@ -61,44 +61,21 @@ struct Facts {
     /// `(name, kind, line, end, module)` en orden de walk (`module`: la ruta
     /// calificada del módulo definidor, T-RUST-04Q; `""` si no se conoce).
     symbols: Vec<(String, String, i64, i64, String)>,
-    /// `((line, name), bound)` — nombres ligados en ese scope (propios + heredados).
-    locales: Vec<((i64, String), Vec<String>)>,
-    /// alias → nombre real.
-    alias: BTreeMap<String, String>,
-    /// `(line, mark)` con mark `"cond#branch"` etc.
-    branches: Vec<(i64, String)>,
     /// `(line, name, fuerza, lexico, path)` en orden de walk.
     ref_sites: Vec<(i64, String, f64, bool, String)>,
     /// `((line, name), [decorator names])` para cada def/class.
     decorators: Vec<((i64, String), Vec<String>)>,
-    /// Nombres que el archivo default-exporta (fila TypeScript, T-RUST-18M):
-    /// el destino de la arista de `import()` dinámico.
-    default_exports: Vec<String>,
     /// Si el archivo es un módulo ES (fila TypeScript, T-RUST-19C).
     is_module: bool,
     /// Enlaces de valor importados por nombre local (fila TypeScript,
     /// T-RUST-19C): `local` → (`importado`, `especificador`).
     imports: BTreeMap<String, (String, String)>,
-    /// Nombres declarados en bloques ambientales (fila TypeScript,
-    /// T-RUST-19C): `declare global` / `declare module`.
-    ambient: Vec<String>,
-    /// Nombres que el archivo exporta por nombre (fila TypeScript,
-    /// T-RUST-18T): el filtro de locales de la regla 2 los consulta.
-    named_exports: Vec<String>,
     /// Re-exports a otro archivo (fila TypeScript, T-RUST-19C retorno 1):
     /// (`exportado`, `importado`, `spec`).
     reexports: Vec<(String, String, String)>,
-    /// Métodos dentro de `impl Trait for Tipo` (T-RUST-19M):
-    /// (`line`, `name`, `trait_name`, `trait_path`).
-    impl_methods: Vec<(i64, String, String, String)>,
     /// Invocaciones `nombre!` de macros que define otro archivo
     /// (T-RUST-19AE retorno M-722): (`line`, `name`) en orden de walk.
     macro_uses: Vec<(i64, String)>,
-    /// Dueños de métodos Go (`MethodOwner` de T-RUST-19AL): (`line`,
-    /// `name`, `owner` con `*` y calificación ya recortados). Solo las
-    /// filas con dueño viajan; la resolución Go (T-RUST-19AM) los usa
-    /// para interfaces implícitas y embedding.
-    method_owners: Vec<(i64, String, String)>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -116,22 +93,6 @@ impl From<&mcview_facts::FileFacts> for Facts {
                         s.module.clone(),
                     )
                 })
-                .collect(),
-            locales: f
-                .locales
-                .iter()
-                .map(|scope| {
-                    (
-                        (scope.line as i64, scope.name.clone()),
-                        scope.names.clone(),
-                    )
-                })
-                .collect(),
-            alias: f.alias.clone(),
-            branches: f
-                .branches
-                .iter()
-                .map(|b| (b.line as i64, b.mark.clone()))
                 .collect(),
             ref_sites: f
                 .ref_sites
@@ -156,41 +117,21 @@ impl From<&mcview_facts::FileFacts> for Facts {
                     )
                 })
                 .collect(),
-            default_exports: f.default_exports.clone(),
             is_module: f.is_module,
             imports: f
                 .imports
                 .iter()
                 .map(|(k, b)| (k.clone(), (b.imported.clone(), b.spec.clone())))
                 .collect(),
-            ambient: f.ambient.clone(),
-            named_exports: f.named_exports.clone(),
             reexports: f
                 .reexports
                 .iter()
                 .map(|r| (r.exported.clone(), r.imported.clone(), r.spec.clone()))
                 .collect(),
-            impl_methods: f
-                .impl_methods
-                .iter()
-                .map(|m| {
-                    (
-                        m.line as i64,
-                        m.name.clone(),
-                        m.trait_name.clone(),
-                        m.trait_path.clone(),
-                    )
-                })
-                .collect(),
             macro_uses: f
                 .macro_uses
                 .iter()
                 .map(|u| (u.line as i64, u.name.clone()))
-                .collect(),
-            method_owners: f
-                .method_owners
-                .iter()
-                .map(|m| (m.line as i64, m.name.clone(), m.owner.clone()))
                 .collect(),
         }
     }

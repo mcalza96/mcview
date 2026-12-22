@@ -16,6 +16,7 @@
 //! from the toml and matching belongs to the crate that proves it needs a
 //! regex engine.
 
+use crate::exclude::DirExcludes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -107,6 +108,9 @@ pub struct Config {
     pub external_dirs: Vec<String>,
     /// Regex pattern strings, verbatim (see module note).
     pub excluded_patterns: Vec<String>,
+    /// `[exclude].dirs` + los defaults del proyecto. Las formas (nombre,
+    /// nombre con barra final, ruta) y su una sola regla viven en
+    /// [`crate::exclude`]; usa [`Config::dir_excludes`] para podar.
     pub ignored_dirs: BTreeSet<String>,
     pub areas: BTreeMap<String, Vec<String>>,
     pub modules: BTreeMap<String, Vec<String>>,
@@ -475,6 +479,21 @@ impl Config {
         self.product_dirs
             .iter()
             .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    /// Las reglas de `[exclude].dirs` para podar un recorrido: los defaults
+    /// del proyecto no avisan si faltan, las entradas declaradas sí
+    /// (T-RUST-19DT).
+    pub fn dir_excludes(&self) -> DirExcludes {
+        let mut out = DirExcludes::new();
+        for entry in &self.ignored_dirs {
+            if DEFAULT_IGNORED.contains(&entry.as_str()) {
+                out.builtin(entry);
+            } else {
+                out.declare(entry);
+            }
+        }
+        out
     }
 
     /// Carpeta de código externo (T-RUST-19AS): la entrada se declara con

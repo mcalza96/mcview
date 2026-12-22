@@ -1349,8 +1349,8 @@ impl Index {
         fn walk(
             dir: &Path,
             root: &Path,
-            cfg: &Config,
             excluded: &[regex::Regex],
+            excludes: &mut mcview_facts::DirExcludes,
             out: &mut Vec<String>,
         ) {
             let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -1359,8 +1359,8 @@ impl Index {
                 let path = entry.path();
                 let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
                 if is_dir {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
+                    let rel = mcview_facts::relative_dir(root, &path);
+                    if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                         subdirs.push(path);
                     }
                 } else if path.to_string_lossy().ends_with(".py") {
@@ -1373,10 +1373,12 @@ impl Index {
                 }
             }
             for d in subdirs {
-                walk(&d, root, cfg, excluded, out);
+                walk(&d, root, excluded, excludes, out);
             }
         }
-        walk(&cfg.root, &cfg.root, &cfg, &excluded, &mut py_files);
+        let mut excludes = cfg.dir_excludes();
+        walk(&cfg.root, &cfg.root, &excluded, &mut excludes, &mut py_files);
+        excludes.warn_unmatched();
         let disk = DiskCache::new(&cfg.root);
         let disabled = cache_disabled();
         let mut reparsed = 0usize;

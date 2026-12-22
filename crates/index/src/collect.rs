@@ -110,6 +110,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         root: &Path,
         cfg: &Config,
         excluded: &[regex::Regex],
+        excludes: &mut mcview_facts::DirExcludes,
         seq: &mut Vec<String>,
         files: &mut Vec<(String, PathBuf)>,
         rows: &mut Vec<Row>,
@@ -124,8 +125,8 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         for entry in entries.flatten() {
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {
@@ -157,7 +158,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
             }
         }
         for d in dirs {
-            rec(&d, root, cfg, excluded, seq, files, rows, complete);
+            rec(&d, root, cfg, excluded, excludes, seq, files, rows, complete);
         }
     }
 
@@ -165,16 +166,19 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
     let mut files = Vec::new();
     let mut rows = Vec::new();
     let mut complete = true;
+    let mut excludes = cfg.dir_excludes();
     rec(
         root,
         root,
         cfg,
         excluded,
+        &mut excludes,
         &mut seq,
         &mut files,
         &mut rows,
         &mut complete,
     );
+    excludes.warn_unmatched();
     let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};

@@ -270,6 +270,13 @@ fn same_file_homonyms_are_listed_once_each_and_each_pins_one() {
     let m = mcp(&d.0, "mcview_process", json!({"target": "handle"}));
     let from_mcp = strings(&m["ask_the_user"], "candidates");
     assert_eq!(from_mcp.len(), 2, "{m}");
+    assert!(
+        m["ask_the_user"]["question"]
+            .as_str()
+            .unwrap()
+            .contains("path::symbol"),
+        "la pregunta habla la forma del producto: {m}"
+    );
     assert!(distinct(&from_mcp), "distintas: {from_mcp:?}");
     assert_eq!(
         from_mcp.iter().collect::<std::collections::BTreeSet<_>>(),

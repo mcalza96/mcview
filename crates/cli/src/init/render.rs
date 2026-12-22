@@ -113,7 +113,7 @@ fn char_len(s: &str) -> usize {
 
 /// Lo que `render` escribe en `dirs` y `product_dirs`. El resumen de `--init`
 /// cuenta esto mismo: con una cuenta aparte anunciaba otra cosa. Vacío si no
-/// hay ninguna raíz real.
+/// hay ninguna raíz que declarar.
 #[derive(Default)]
 pub(crate) struct Declaradas {
     pub dirs: Vec<String>,
@@ -123,7 +123,13 @@ pub(crate) struct Declaradas {
 }
 
 pub(crate) fn declaradas(f: &Findings) -> Declaradas {
-    if !has_real_root(f) {
+    // Páginas de Next cuyo paquete no declara directorio de convención ni
+    // entradas: con solo los tests en `dirs`, los tests serían las únicas
+    // raíces.
+    let sin_carpeta = f.convention_roots.as_ref().is_some_and(|v| !v.is_empty())
+        && f.entrypoints.is_empty()
+        && f.convention_dirs.is_empty();
+    if sin_carpeta || !has_real_root(f) {
         return Declaradas::default();
     }
     // Los ARCHIVOS entrypoint, no su directorio padre — TODOS, no solo 10:
@@ -359,19 +365,24 @@ pub fn render(root: &Path, f: &Findings) -> String {
             "# {} files are loaded BY NAME by the framework",
             conv.len()
         ));
-        l.push(
-            "#   (page/layout/route/loading/error/not-found/…). They are roots and they are product, and they"
-                .into(),
-        );
-        l.push(
-            "#   are found by convention: each framework directory below declares one, so"
-                .into(),
-        );
-        l.push(
-            "#   that what only it touches is not read as dead, and it is product so it is"
-                .into(),
-        );
-        l.push("#   not read as tests.".into());
+        if f.convention_dirs.is_empty() {
+            l.push("#   (page/layout/route/loading/error/not-found/…), but none of their directories is".into());
+            l.push("#   declared here: add the ones this project serves to `dirs` and `product_dirs`.".into());
+        } else {
+            l.push(
+                "#   (page/layout/route/loading/error/not-found/…). They are roots and they are product, and they"
+                    .into(),
+            );
+            l.push(
+                "#   are found by convention: each framework directory below declares one, so"
+                    .into(),
+            );
+            l.push(
+                "#   that what only it touches is not read as dead, and it is product so it is"
+                    .into(),
+            );
+            l.push("#   not read as tests.".into());
+        }
         for (rel, why) in f.convention_dirs.iter().take(10) {
             l.push(format!("#   {} — {why}", in_config(rel)));
         }
@@ -380,15 +391,6 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 "#   … and {} more framework directories, all listed in `dirs` and `product_dirs` below",
                 f.convention_dirs.len() - 10
             ));
-        }
-        // Con workspaces (`apps/*`, `packages/*`) las entradas declaradas
-        // YA están en `dirs`: pisarlas con `["./"]` borraba las 47 raíces y
-        // el candado «nada de fallback en un workspace» lo prohíbe. Solo sin
-        // entrypoints ni directorios de convención (Next.js puro sin
-        // dependencias declaradas) `dirs` sigue siendo todo el repo.
-        if f.entrypoints.is_empty() && f.convention_dirs.is_empty() {
-            dirs = vec!["./".to_string()];
-            product = dirs.clone();
         }
     }
 
@@ -400,23 +402,19 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push(
-            "#   entrypoint. Falling back to whole directories, which is the EXPENSIVE mistake —"
+            "#   entrypoint. NO ROOT IS DECLARED (`./` matches no file: `dirs` are path prefixes"
                 .into(),
         );
         l.push(
-            "#   measured on a 448-file project it gave 649 roots and the flow stopped saying"
+            "#   relative to `root`), so code nobody calls will read as dead. Find what really"
                 .into(),
         );
-        l.push(
-            "#   anything, because when everything is an entrance there is no 'how do you get in'."
-                .into(),
-        );
-        l.push(
-            "#   Find what really starts this project and replace this line. See the `mcview` skill (skills/mcview, references/instalar.md)."
-                .into(),
-        );
-        dirs = vec!["./".to_string()];
-        product = dirs.clone();
+        l.push("#   starts this project and declare those files here, e.g.".into());
+        l.push("#   dirs = [\"path/to/main_file\"]. See the `mcview` skill (skills/mcview, references/instalar.md).".into());
+        if f.convention_dirs.is_empty() {
+            dirs = vec!["./".to_string()];
+            product = dirs.clone();
+        }
     }
 
     if !dirs.is_empty() {

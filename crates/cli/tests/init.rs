@@ -215,6 +215,23 @@ fn python_tree_proposes_python_unchanged() {
     assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
 }
 
+/// AUD-23: sin entradas, ni el resumen ni el toml dicen que «todo es raíz»:
+/// dicen que no hay ninguna y qué escribir.
+#[test]
+fn sin_entradas_dice_que_no_hay_raices() {
+    let dir = fixture("sinraices");
+    write(&dir, "a.py", "X = 1\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{err}");
+    let text = toml(&dir);
+    assert!(out.contains("no root is declared"), "{out}");
+    assert!(text.contains("NO ROOT IS DECLARED"), "{text}");
+    assert!(text.contains("dirs = [\"path/to/main_file\"]"), "{text}");
+    for t in [&out, &text] {
+        assert!(!t.to_lowercase().contains("whole directories"), "{t}");
+    }
+}
+
 #[test]
 fn python_registry_routes_and_entrypoints() {
     let dir = fixture("pyreg");

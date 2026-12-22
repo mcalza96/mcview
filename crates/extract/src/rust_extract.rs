@@ -831,7 +831,6 @@ fn unwrap_receiver<'a>(mut v: Node<'a>, src: &str) -> Option<(Node<'a>, Vec<Stri
             }
             "parenthesized_expression"
             | "reference_expression"
-            | "dereference_expression"
             | "unary_expression" => {
                 v = transparent_base(v, src)?;
             }
@@ -1294,7 +1293,7 @@ fn receiver_local_type(
 fn transparent_base<'a>(mut v: Node<'a>, src: &str) -> Option<Node<'a>> {
     loop {
         match v.kind() {
-            "parenthesized_expression" | "reference_expression" | "dereference_expression" => {
+            "parenthesized_expression" | "reference_expression" => {
                 v = children_of(v).into_iter().find(|c| c.is_named())?;
             }
             "unary_expression" => {
@@ -1710,11 +1709,7 @@ fn use_argument(node: Node) -> Option<Node> {
         return Some(arg);
     }
     children_of(node).into_iter().find(|c| {
-        c.is_named()
-            && !matches!(
-                c.kind(),
-                "visibility_modifier" | "use" | "attribute_item" | "comment"
-            )
+        c.is_named() && !matches!(c.kind(), "visibility_modifier" | "use" | "attribute_item")
     })
 }
 
@@ -2781,7 +2776,7 @@ fn code_children(node: Node) -> Vec<Node> {
     children_of(node)
         .into_iter()
         .filter(|c| {
-            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment" | "comment")
+            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment")
         })
         .collect()
 }
@@ -4159,16 +4154,11 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
                     if touched {
                         continue;
                     }
-                    let mut label = arm
+                    // `match_pattern` trae la guarda: `x if cond`.
+                    let label = arm
                         .child_by_field_name("pattern")
                         .map(|p| norm(text(p, after)))
                         .unwrap_or_default();
-                    // The guard is a sibling `match_guard` in this grammar,
-                    // not a field: `if cond` travels with the pattern.
-                    if let Some(g) = children_of(*arm).into_iter().find(|c| c.kind() == "match_guard") {
-                        label.push(' ');
-                        label.push_str(&norm(text(g, after)));
-                    }
                     out.push(UntouchedArm {
                         line: line_of(*arm),
                         arm: label,
@@ -4873,15 +4863,9 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
     out
 }
 
-/// El primer argumento de una llamada, desarmando el `expression_list`.
+/// El primer argumento de una llamada.
 fn primer_argumento(call: Node) -> Option<Node> {
-    let args = call.child_by_field_name("arguments")?;
-    let first = args.named_child(0)?;
-    Some(if first.kind() == "expression_list" {
-        first.named_child(0).unwrap_or(first)
-    } else {
-        first
-    })
+    call.child_by_field_name("arguments")?.named_child(0)
 }
 
 /// Valor del literal de cadena en `n`, o `None` si no lo es.

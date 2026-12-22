@@ -14,7 +14,6 @@
 //! let outcome = index.process_with("entry", &opts);  // sequence trace
 //! let dups    = index.duplicates();             // clone-report (cached)
 //! let census  = index.census();                 // levels + runtime proof
-//! index.update_file("src/x.rs");                // on a file-change event
 //! ```
 //!
 //! Queries take `&mut self` because derivations are cached behind the
@@ -38,12 +37,6 @@
 //!   rebuilding them. `MCVIEW_EXTRACT_NO_CACHE=1` disables both disk
 //!   layers (in-memory caching still applies); every disk failure is a
 //!   miss, never an error.
-//!
-//! Per-file updates ([`Index::update_file`],
-//! [`Index::update_file_with_facts`], [`Index::remove_file`]) change
-//! exactly one file's facts and re-hash only that file; the next query
-//! pays for one graph rebuild (or a disk hit, if these facts were seen
-//! before) — never a re-collection.
 
 pub mod collect;
 pub mod derived;
@@ -374,15 +367,6 @@ impl Index {
         self.facts.get_or_init(|| self.materialize_facts())
     }
 
-    /// The facts, materialized and mutable (incremental updates).
-    fn facts_mut(&mut self) -> &mut BTreeMap<String, FileFacts> {
-        if self.facts.get().is_none() {
-            let facts = self.materialize_facts();
-            let _ = self.facts.set(facts);
-        }
-        self.facts.get_mut().expect("facts just materialized")
-    }
-
     /// Deserialize the facts of a fast-path open from the loaded pack.
     /// Parallel like the full collect path (main decoded at open): the
     /// fast path must not be slower just because it decodes later.
@@ -417,13 +401,14 @@ impl Index {
             serde_json::from_str::<FileFacts>(&text).ok()
         });
         parsed.or_else(|| {
-            collect::extract_one(
+            collect::extract_one_snapped(
                 rel,
                 &self.cfg.root.join(rel),
                 &self.disk,
                 !cache_disabled(),
+                &pending.pack,
             )
-            .map(|(f, _)| f)
+            .map(|((f, _), _, _)| f)
         })
     }
 
@@ -477,13 +462,6 @@ impl Index {
                 })
                 .collect(),
         )
-    }
-
-    pub fn file_count(&self) -> usize {
-        // `file_hashes` tracks the facts' relpaths exactly (both are
-        // inserted and removed together), so the count never forces the
-        // lazy deserialization.
-        self.file_hashes.len()
     }
 
     /// Archivos generados del proyecto (T-RUST-18K, área `generated`,
@@ -565,58 +543,6 @@ impl Index {
 
     fn derived_key(&self, hash: &str) -> String {
         format!("index-v{INDEX_CACHE_VERSION}-{hash}")
-    }
-
-    // ------------------------------------------------------------ updates
-
-    fn gate(&self, rel: &str) -> bool {
-        collect::wanted(rel, &self.cfg.language) && !self.excluded.iter().any(|rx| rx.is_match(rel))
-    }
-
-    fn set_file(&mut self, rel: &str, facts: FileFacts, hash: String) -> bool {
-        let changed = self.file_hashes.get(rel) != Some(&hash);
-        self.facts_mut().insert(rel.to_owned(), facts);
-        self.file_hashes.insert(rel.to_owned(), hash);
-        changed
-    }
-
-    /// Forget one file. Returns true iff it was indexed.
-    pub fn remove_file(&mut self, rel: &str) -> bool {
-        let had = self.facts_mut().remove(rel).is_some();
-        self.file_hashes.remove(rel);
-        had
-    }
-
-    /// Re-read one file from disk and re-index it (through the 10A
-    /// disk cache, so an unchanged file costs a hash). A file that
-    /// vanished, no longer parses, or falls outside the gate leaves
-    /// the index. Returns true iff the indexed facts changed.
-    pub fn update_file(&mut self, rel: &str) -> bool {
-        if !self.gate(rel) {
-            return self.remove_file(rel);
-        }
-        let path = self.cfg.root.join(rel);
-        let use_cache = !cache_disabled();
-        match collect::extract_one(rel, &path, &self.disk, use_cache) {
-            Some((facts, hash)) => self.set_file(rel, facts, hash),
-            None => self.remove_file(rel),
-        }
-    }
-
-    /// Push facts for one file directly (the embedder extracted it
-    /// itself); `None` forgets the file. Same gate as collection.
-    /// Returns true iff the indexed facts changed.
-    pub fn update_file_with_facts(&mut self, rel: &str, facts: Option<FileFacts>) -> bool {
-        if !self.gate(rel) {
-            return self.remove_file(rel);
-        }
-        match facts {
-            Some(ff) => {
-                let hash = collect::facts_hash(&ff);
-                self.set_file(rel, ff, hash)
-            }
-            None => self.remove_file(rel),
-        }
     }
 
     // --------------------------------------------------------- derivations
@@ -824,7 +750,7 @@ impl Index {
         Census {
             name: self.pcfg.name.clone(),
             symbols,
-            files: self.file_count(),
+            files: self.file_hashes.len(),
             reasons,
             levels,
             proven,
@@ -1572,7 +1498,6 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcview_facts::{RefSite, SymbolFact};
     use std::path::PathBuf;
 
     /// T-RUST-19CK: the derived cache key carries a hash of the code that
@@ -1637,11 +1562,10 @@ mod tests {
     }
 
     #[test]
-    fn open_queries_and_incremental_update() {
+    fn open_queries() {
         let root = temp_root("open");
         let toml = write_project(&root);
         let mut idx = Index::open(&toml).expect("open");
-        assert_eq!(idx.file_count(), 2);
         let census = idx.census();
         assert_eq!(census.files, 2);
         assert!(census.symbols >= 4, "symbols: {}", census.symbols);
@@ -1670,26 +1594,6 @@ mod tests {
                 "below-minimum twin must not queue"
             );
         }
-        let hash_before = idx.facts_hash();
-
-        // Comment-only edit: facts identical → hash identical → no change.
-        let mut src = std::fs::read_to_string(root.join("src/a.rs")).expect("read a");
-        src.push_str("// solo un comentario\n");
-        std::fs::write(root.join("src/a.rs"), &src).expect("append comment");
-        assert!(
-            !idx.update_file("src/a.rs"),
-            "comment-only edit changes no facts"
-        );
-        assert_eq!(idx.facts_hash(), hash_before);
-
-        // Real edit: a new function appears after updating that file only.
-        src.push_str("pub fn recien_llegado() -> i64 { 42 }\n");
-        std::fs::write(root.join("src/a.rs"), &src).expect("append fn");
-        assert!(idx.update_file("src/a.rs"), "new symbol must change facts");
-        assert_ne!(idx.facts_hash(), hash_before);
-        let census2 = idx.census();
-        assert_eq!(census2.symbols, census.symbols + 1);
-        assert!(idx.orient("recien_llegado").is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1824,36 +1728,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn pushed_facts_update_and_remove() {
-        let root = temp_root("push");
-        let toml = write_project(&root);
-        let mut idx = Index::open(&toml).expect("open");
-        let before = idx.census().symbols;
-        let mut ff = FileFacts::default();
-        ff.symbols.push(SymbolFact {
-            name: "empujado".to_owned(),
-            kind: "function".to_owned(),
-            line: 1,
-            end: 2,
-            module: String::new(),
-        });
-        ff.ref_sites.push(RefSite {
-            line: 1,
-            name: "gemelo".to_owned(),
-            fuerza: 1.0,
-            lexico: true,
-            path: String::new(),
-        });
-        assert!(idx.update_file_with_facts("src/c.rs", Some(ff)));
-        assert_eq!(idx.file_count(), 3);
-        assert_eq!(idx.census().symbols, before + 1);
-        assert!(idx.update_file_with_facts("src/c.rs", None));
-        assert_eq!(idx.file_count(), 2);
-        assert_eq!(idx.census().symbols, before);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
     /// Candado T-RUST-19R: dos carpetas con un homónimo divergente
     /// entre ellas; visible con `--orient .` y con `--orient` de
     /// cada carpeta, sin recortar los lugares.
@@ -1896,7 +1770,7 @@ mod tests {
         )
         .expect("write toml");
         let mut idx = Index::open(&toml).expect("open");
-        assert_eq!(idx.file_count(), 2);
+        assert_eq!(idx.census().files, 2);
         let punto = idx.orient(".").expect("orient . resuelve la raíz");
         assert_eq!(punto.files.len(), 2, "la raíz cubre ambas carpetas");
         let grupo = punto
@@ -1961,7 +1835,7 @@ mod tests {
         )
         .expect("write b.rs");
         let mut idx = Index::open(&root.join("mcview.toml")).expect("open");
-        assert_eq!(idx.file_count(), 2);
+        assert_eq!(idx.census().files, 2);
         let brief = idx.orient(".").expect("orient .");
         assert!(
             brief.homonyms.iter().all(|g| g.name != "next_is"),

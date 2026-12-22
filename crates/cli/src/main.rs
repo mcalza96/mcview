@@ -1,37 +1,8 @@
-//! `mcview` — thin CLI over `mcview-index` (T-RUST-10B): la unión
-//! hechos→grafo→vistas→censo vive en la biblioteca `mcview-index`
-//! (la misma que consumirá el MCP de T-RUST-08); aquí solo parseo de
-//! flags, resolución de la config, presentación y despacho de modos.
+//! `mcview`: lee las opciones, resuelve la configuración, abre el índice de
+//! `mcview-index` y despacha el modo (`modo.rs`) a su `cmd_*`, que presenta la
+//! respuesta. El cálculo vive en los otros crates; el servidor MCP (`mcp.rs`)
+//! usa las mismas funciones.
 //!
-//! T-RUST-07, recorte del PO (M-179, opción B): solo el subconjunto calculable.
-//! Modos: resumen/censo con REDUNDANCY (T-RUST-07B, salvo
-//! `--no-duplicates`), `--map`, `--sequence` (sin weave:
-//! `--to` narra la ruta dentro del repo y `▸` no resuelve), `--blueprint`, `--seams`,
-//! `--exists` y `--orient` con twins (salvo `--no-twins`), más `--flow`
-//! con `--mermaid`/`--html` sobre `--orient`. Más `--json` transversal y
-//! los modificadores `--depth`, `--all`, `--runtime`,
-//! `--mermaid` (secuencia). Además `--mcp` (T-RUST-08):
-//!
-//! T-RUST-07C suma el resto de los flags de `mcview.py --help`:
-//! `--diff`/`--risk`/`--status`/`--limit`/`--reindex`, la familia de
-//! comunidades (`--views`/`--weights`/`--k`/`--islands`/`--hierarchy`/
-//! `--modules`/`--inflation`), contratos y weave (`--locks`/`--propose`/
-//! `--route`/`--cross`/`--no-collapse`/`--decisions`, `--sequence` con
-//! `▸`/`--to`/`--html`), atlas (`--atlas`/`--workshop`/`--from`),
-//! servicios (`--services`/`--no-consumer`/`--primitives`/`--bridges`/
-//! `--reach`) y
-//! `--walkthrough`/`--png`. Solo quedan fuera `--init`/`--force`
-//! (T-RUST-07D). T-RUST-14A suma `--check-dead --root` (verificación de
-//! candidatos a muerte en una pasada, puerto del `check_dead.py` de la
-//! skill `mcview-repo`).
-//! el servidor MCP por stdio de `src/mcp.rs` (paridad de protocolo fijada
-//! por los tests Rust de `crates/cli/tests/mcp.rs`).
-//!
-//! Reglas de la biblioteca (M-171): la lógica vive en los crates; aquí solo
-//! parseo de flags, discovery, E/S y los `print_rows` de presentación que el
-//! propio epic asignó a este ticket (el encabezado de `views::orient` dice
-//! "minus print_rows (CLI presentation, T-RUST-07)"). Sin estado global,
-//! sin rutas propias del CLI dentro de los crates, sin Python en el camino.
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
 
@@ -160,7 +131,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");

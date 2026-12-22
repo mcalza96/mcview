@@ -335,6 +335,17 @@ pub const REFS_TOP: usize = 5;
 /// both high; two different functions with a shared vocabulary do not.
 pub const MIN_COPY_SIMILARITY: f64 = 0.9;
 
+/// How many statements one copy may have more than the other: a copy that
+/// gained a line. Counted, not divided: the same inserted statement is one
+/// unit in a short function and in a long one, while a proportion shrinks
+/// with the function's size.
+pub const MAX_COPY_ADDED_STATEMENTS: usize = 1;
+
+/// How many referenced names each side may change: a swapped call changes
+/// one on each side, an added call one on one side. Two different
+/// functions keep names of their own on both sides.
+pub const MAX_COPY_REFS_CHANGED: usize = 2;
+
 /// One refs match that passed the evidence rule, kept with its scores so
 /// the family can be ranked before it becomes a [`ShapeMatch`].
 struct RefHit {
@@ -367,12 +378,72 @@ fn refs_jaccard(a: &[String], b: &[String]) -> f64 {
     }
 }
 
-/// Whether two indexed symbols are versions of one same function: their
-/// skeletons overlap at or over [`MIN_COPY_SIMILARITY`] and so do their ref
-/// sets. Two different functions may share a vocabulary, but a copy that
-/// gained a line or swapped a call stays above both. Without a skeleton on
-/// both sides there is no shape evidence, and only the old exact equality
-/// answers.
+/// What one sorted set has that the other does not, both ways, in one
+/// merge: `(only in a, only in b)`. The absolute size of an edit, where a
+/// Jaccard gives only its share of the union.
+fn set_change<T: Ord>(a: &[T], b: &[T]) -> (usize, usize) {
+    let (mut i, mut j, mut only_a, mut only_b) = (0usize, 0usize, 0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => {
+                only_a += 1;
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                only_b += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    (only_a + a.len() - i, only_b + b.len() - j)
+}
+
+/// Whether one statement list is the other in order plus at most
+/// [`MAX_COPY_ADDED_STATEMENTS`]: the longer keeps every statement of the
+/// shorter. A function that swaps statements instead of adding one is a
+/// different function that shares a style.
+fn statements_contained(a: &str, b: &str) -> bool {
+    let sa: Vec<&str> = a.split('|').filter(|s| !s.is_empty()).collect();
+    let sb: Vec<&str> = b.split('|').filter(|s| !s.is_empty()).collect();
+    let (short, long) = if sa.len() <= sb.len() {
+        (&sa, &sb)
+    } else {
+        (&sb, &sa)
+    };
+    if long.len() - short.len() > MAX_COPY_ADDED_STATEMENTS {
+        return false;
+    }
+    // Longest common subsequence of the two statement lists; the shorter is
+    // contained when it equals the shorter's length.
+    let mut lcs = vec![0usize; short.len() + 1];
+    for x in long {
+        let mut prev = 0;
+        for (j, y) in short.iter().enumerate() {
+            let cur = lcs[j + 1];
+            lcs[j + 1] = if x == y {
+                prev + 1
+            } else {
+                lcs[j + 1].max(lcs[j])
+            };
+            prev = cur;
+        }
+    }
+    lcs[short.len()] == short.len()
+}
+
+/// Whether two indexed symbols are versions of one same function. Two ways:
+/// either both signals are alike at or over [`MIN_COPY_SIMILARITY`], as
+/// before, or it is a small edit: one statement list keeps the other in
+/// order with at most [`MAX_COPY_ADDED_STATEMENTS`] statement more and the
+/// refs unchanged, or the statements are identical and the ref sets differ
+/// by at most [`MAX_COPY_REFS_CHANGED`] names on each side. The second way
+/// counts the edit instead of dividing it by the function's size. Without a
+/// skeleton on both sides there is no shape evidence, and only the old
+/// exact equality answers.
 fn same_original(
     a: &IndexEntry,
     a_sig: Option<&[u64]>,
@@ -387,7 +458,20 @@ fn same_original(
     } else {
         jaccard(x, y)
     };
-    shape >= MIN_COPY_SIMILARITY && refs_jaccard(&a.refs, &b.refs) >= MIN_COPY_SIMILARITY
+    let refs_j = refs_jaccard(&a.refs, &b.refs);
+    if shape >= MIN_COPY_SIMILARITY && refs_j >= MIN_COPY_SIMILARITY {
+        return true;
+    }
+    let (refs_a, refs_b) = set_change(&a.refs, &b.refs);
+    let refs_tight = refs_a <= MAX_COPY_REFS_CHANGED && refs_b <= MAX_COPY_REFS_CHANGED;
+    match (a.skeleton.as_deref(), b.skeleton.as_deref()) {
+        // Same statements: a swapped call is the whole edit.
+        (Some(_), Some(_)) if a.skeleton == b.skeleton => refs_tight,
+        // One statement added: a copy of the same body, so the names it
+        // calls are exactly the same.
+        (Some(sa), Some(sb)) => refs_a == 0 && refs_b == 0 && statements_contained(sa, sb),
+        _ => false,
+    }
 }
 
 /// `index.py:query`: does what is about to be written already exist?
@@ -609,15 +693,28 @@ pub fn query(
         // line or swapped a call): there the tie *is* the answer, and every
         // copy is worth naming.
         if ref_hits.len() > 1 && ref_hits[0].cos < ref_hits[1].cos + MIN_LEAD_COS {
-            let first = &olds[ref_hits[0].idx];
-            let second = &olds[ref_hits[1].idx];
+            let first_idx = ref_hits[0].idx;
+            let second_idx = ref_hits[1].idx;
             if !same_original(
-                first.entry,
-                first.signature.as_deref(),
-                second.entry,
-                second.signature.as_deref(),
+                &olds[first_idx].entry,
+                olds[first_idx].signature.as_deref(),
+                &olds[second_idx].entry,
+                olds[second_idx].signature.as_deref(),
             ) {
                 ref_hits.clear();
+            } else {
+                // Only the tied entries that are versions of the first:
+                // the rest tie on shared vocabulary, not on being the
+                // same function, and naming them buries the copies.
+                ref_hits.retain(|h| {
+                    h.idx == first_idx
+                        || same_original(
+                            &olds[first_idx].entry,
+                            olds[first_idx].signature.as_deref(),
+                            &olds[h.idx].entry,
+                            olds[h.idx].signature.as_deref(),
+                        )
+                });
             }
         }
         ref_hits.truncate(REFS_TOP);
@@ -979,6 +1076,68 @@ mod tests {
         index.push(("b.rs".to_owned(), vec![eb]));
         let r = query(&index, &[rewrite()], "draft.rs", DEFAULT_THRESHOLD);
         assert!(r.by_shape.is_empty(), "{r:?}");
+    }
+
+    #[test]
+    fn a_short_copy_with_one_more_statement_still_names_both() {
+        // Four statements: the extra line is a large share of the windows,
+        // so a proportion calls it a different function, while the edit is
+        // the same few windows as in a long one. The absolute edit decides.
+        let mut index = rare_corpus();
+        let original = &mut index.last_mut().unwrap().1[0];
+        original.skeleton = Some(skel(4, false));
+        original.refs = refs(&REWRITE_REFS);
+        let mut copia = ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, &REWRITE_REFS);
+        copia.skeleton = Some(skel(4, true));
+        index.push(("zz_copia.rs".to_owned(), vec![copia]));
+        let r = query(&index, &[rewrite()], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(locs(&r), ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
+    }
+
+    #[test]
+    fn a_short_copy_with_one_changed_call_still_names_both() {
+        // Ten refs: one swapped call is a fifth of the union, below the
+        // proportion, but only one name changed on each side.
+        let mut index = rare_corpus();
+        let rare: Vec<String> = (0..10).map(|i| format!("raro_{i}")).collect();
+        let rare_refs: Vec<&str> = rare.iter().map(String::as_str).collect();
+        let original = &mut index.last_mut().unwrap().1[0];
+        original.skeleton = Some(skel(6, false));
+        original.refs = refs(&rare_refs);
+        let mut cambiados: Vec<&str> = rare_refs[..9].to_vec();
+        cambiados.push("otro_nombre");
+        let mut copia = ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, &cambiados);
+        copia.skeleton = Some(skel(6, false));
+        index.push(("zz_copia.rs".to_owned(), vec![copia]));
+        let mut borrador: Vec<&str> = rare_refs[..9].to_vec();
+        borrador.push("nombre_nuevo");
+        let mut new = ref_entry("reescritura", "draft.rs", 1, &borrador);
+        new.skeleton = Some(SKEL_FAR.to_owned());
+        let r = query(&index, &[new], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(locs(&r), ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
+    }
+
+    #[test]
+    fn a_three_way_tie_names_only_the_copies() {
+        // Three entries tie inside MIN_LEAD_COS: two are versions of the
+        // original and the third only borrows its vocabulary. The tie is
+        // the answer for the copies; the lookalike is not named.
+        let mut index = rare_corpus();
+        let original = &mut index.last_mut().unwrap().1[0];
+        original.skeleton = Some(skel(20, false));
+        original.refs = refs(&REWRITE_REFS);
+        let mut copia_refs: Vec<&str> = REWRITE_REFS.to_vec();
+        copia_refs[18] = "to_string";
+        let mut copia = ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, &copia_refs);
+        copia.skeleton = Some(skel(20, false));
+        index.push(("zz_copia.rs".to_owned(), vec![copia]));
+        let mut otro_refs: Vec<&str> = REWRITE_REFS.to_vec();
+        otro_refs.extend(["sort", "dedup", "retain", "truncate"]);
+        let mut otro = ref_entry("procesa_otro", "otro.rs", 7, &otro_refs);
+        otro.skeleton = Some(skel(20, false));
+        index.push(("otro.rs".to_owned(), vec![otro]));
+        let r = query(&index, &[rewrite()], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(locs(&r), ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
     }
 
     #[test]

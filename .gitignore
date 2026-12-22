@@ -21,6 +21,10 @@ dist/
 
 # agent-relay: datos de instalación de esta máquina
 .agent-relay/local.toml
+
+# Permisos y complementos de Claude Code de cada persona, e índice de codegraph.
+.claude/settings.local.json
+.codegraph/
 .gate/
 
 # Shims que `relay install` genera en este repo (T-RUST-14C, D-18: cero

@@ -329,6 +329,12 @@ pub const ANCHOR_DIVISOR: f64 = 2.0;
 /// around a rewrite, few enough to stay a warning.
 pub const REFS_TOP: usize = 5;
 
+/// How alike two tied entries must be, on both signals, to count as
+/// versions of one same function: the skeleton sketches and the ref sets
+/// each at or over this. A copy that gained a line or swapped a call keeps
+/// both high; two different functions with a shared vocabulary do not.
+pub const MIN_COPY_SIMILARITY: f64 = 0.9;
+
 /// One refs match that passed the evidence rule, kept with its scores so
 /// the family can be ranked before it becomes a [`ShapeMatch`].
 struct RefHit {
@@ -337,6 +343,51 @@ struct RefHit {
     prec: f64,
     shape: f64,
     shared: usize,
+}
+
+/// Jaccard of two sorted ref sets: names both keep over names either uses.
+fn refs_jaccard(a: &[String], b: &[String]) -> f64 {
+    let (mut i, mut j, mut shared) = (0usize, 0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                shared += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    let union = a.len() + b.len() - shared;
+    if union == 0 {
+        1.0
+    } else {
+        shared as f64 / union as f64
+    }
+}
+
+/// Whether two indexed symbols are versions of one same function: their
+/// skeletons overlap at or over [`MIN_COPY_SIMILARITY`] and so do their ref
+/// sets. Two different functions may share a vocabulary, but a copy that
+/// gained a line or swapped a call stays above both. Without a skeleton on
+/// both sides there is no shape evidence, and only the old exact equality
+/// answers.
+fn same_original(
+    a: &IndexEntry,
+    a_sig: Option<&[u64]>,
+    b: &IndexEntry,
+    b_sig: Option<&[u64]>,
+) -> bool {
+    let (Some(x), Some(y)) = (a_sig, b_sig) else {
+        return a.refs == b.refs && a.skeleton == b.skeleton;
+    };
+    let shape = if a.skeleton == b.skeleton {
+        1.0
+    } else {
+        jaccard(x, y)
+    };
+    shape >= MIN_COPY_SIMILARITY && refs_jaccard(&a.refs, &b.refs) >= MIN_COPY_SIMILARITY
 }
 
 /// `index.py:query`: does what is about to be written already exist?
@@ -554,13 +605,18 @@ pub fn query(
         });
         // No clear winner: a list of tied lookalikes does not answer «this
         // already exists», it only buries the real one. The exception is a
-        // tie between copies of the same original (identical refs and
-        // skeleton): there the tie *is* the answer, and every copy is
-        // worth naming.
+        // tie between versions of the same original (a copy that gained a
+        // line or swapped a call): there the tie *is* the answer, and every
+        // copy is worth naming.
         if ref_hits.len() > 1 && ref_hits[0].cos < ref_hits[1].cos + MIN_LEAD_COS {
-            let first = &olds[ref_hits[0].idx].entry;
-            let second = &olds[ref_hits[1].idx].entry;
-            if first.refs != second.refs || first.skeleton != second.skeleton {
+            let first = &olds[ref_hits[0].idx];
+            let second = &olds[ref_hits[1].idx];
+            if !same_original(
+                first.entry,
+                first.signature.as_deref(),
+                second.entry,
+                second.signature.as_deref(),
+            ) {
                 ref_hits.clear();
             }
         }
@@ -815,6 +871,114 @@ mod tests {
         let locs: Vec<&str> = r.by_shape.iter().map(|m| m.already_in.as_str()).collect();
         assert_eq!(locs, ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
         assert!(r.by_shape.iter().all(|m| m.signal == "calls"), "{r:?}");
+    }
+
+    /// A long skeleton of `n` statements, one more at the end when
+    /// `extra`: two versions of a function differ by an edit, not by shape.
+    fn skel(n: usize, extra: bool) -> String {
+        const KINDS: [&str; 5] = [
+            "Let()",
+            "If()",
+            "For()",
+            "Expr(value=Call(func=Name()))",
+            "Return(value=Name())",
+        ];
+        let mut parts: Vec<&str> = (0..n).map(|i| KINDS[i % KINDS.len()]).collect();
+        if extra {
+            parts.push("Expr(value=MacroInvocation())");
+        }
+        parts.join("|")
+    }
+
+    const REWRITE_REFS: [&str; 20] = [
+        "as_str", "call_order", "collect", "contains", "entry", "find", "firm_incoming", "graph",
+        "insert", "loc", "map", "module_refs", "or_default", "origin_file", "production",
+        "strong_edges", "symbol", "symbols", "to_owned", "targets",
+    ];
+
+    /// The original at `orient.rs:700` with a skeleton, plus one copy with
+    /// `copia_skel`/`copia_refs`: the corpus where two entries tie at the top.
+    fn copy_index(copia_refs: &[&str]) -> Vec<(String, Vec<IndexEntry>)> {
+        let mut index = rare_corpus();
+        let original = &mut index.last_mut().unwrap().1[0];
+        original.skeleton = Some(skel(20, false));
+        original.refs = refs(&REWRITE_REFS);
+        let mut copia = ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, copia_refs);
+        copia.skeleton = Some(skel(20, false));
+        index.push(("zz_copia.rs".to_owned(), vec![copia]));
+        index
+    }
+
+    /// A sketch and the same sketch with one hash swapped: the shape overlap
+    /// of a copy that changed one statement (47 of 48 kept, jaccard ~0.96).
+    fn near_sigs() -> (Vec<u64>, Vec<u64>) {
+        let a: Vec<u64> = (0..SIGNATURE_K as u64).map(|i| i * 13 + 1).collect();
+        let mut b = a.clone();
+        b[SIGNATURE_K / 2] = 1_000_000;
+        (a, b)
+    }
+
+    /// The draft that matches the original's calls and fields.
+    fn rewrite() -> IndexEntry {
+        let mut new = ref_entry("reescritura", "draft.rs", 1, &REWRITE_REFS);
+        new.skeleton = Some(SKEL_FAR.to_owned());
+        new
+    }
+
+    fn locs(r: &ExistsResult) -> Vec<&str> {
+        r.by_shape.iter().map(|m| m.already_in.as_str()).collect()
+    }
+
+    #[test]
+    fn a_copy_with_one_more_statement_still_names_both() {
+        // The copy gained a statement (an `eprintln!`): same refs, one more
+        // skeleton piece, so its sketch keeps almost every hash. It is a
+        // version of the original, so the tie is the answer and both are
+        // named.
+        let (sig, sig_copia) = near_sigs();
+        let mut index = rare_corpus();
+        let original = &mut index.last_mut().unwrap().1[0];
+        original.skeleton = Some(skel(20, false));
+        original.signature = Some(sig);
+        original.refs = refs(&REWRITE_REFS);
+        let mut copia = ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, &REWRITE_REFS);
+        copia.skeleton = Some(skel(20, true));
+        copia.signature = Some(sig_copia);
+        index.push(("zz_copia.rs".to_owned(), vec![copia]));
+        let r = query(&index, &[rewrite()], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(locs(&r), ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
+    }
+
+    #[test]
+    fn a_copy_with_one_changed_call_still_names_both() {
+        // `to_string()` instead of `to_owned()` in one branch: one ref
+        // changed, the skeleton is the same. Still a version of the original.
+        let mut copia: Vec<&str> = REWRITE_REFS.to_vec();
+        copia[18] = "to_string";
+        let index = copy_index(&copia);
+        let r = query(&index, &[rewrite()], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(locs(&r), ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
+    }
+
+    #[test]
+    fn a_tie_between_different_functions_stays_silent() {
+        // Two different functions that share the draft's vocabulary but
+        // keep names of their own: neither contains the other, so the tie
+        // says nothing about what already exists.
+        let mut index = rare_corpus();
+        index.pop(); // drop the original: only the two lookalikes compete
+        let mut a: Vec<&str> = REWRITE_REFS.to_vec();
+        a.extend(["sort", "dedup", "retain", "truncate", "split", "trim"]);
+        let mut b: Vec<&str> = REWRITE_REFS.to_vec();
+        b.extend(["min", "max", "sum", "zip", "rev", "last"]);
+        let mut ea = ref_entry("procesa_a", "a.rs", 3, &a);
+        ea.skeleton = Some(skel(20, false));
+        let mut eb = ref_entry("procesa_b", "b.rs", 5, &b);
+        eb.skeleton = Some(skel(20, false));
+        index.push(("a.rs".to_owned(), vec![ea]));
+        index.push(("b.rs".to_owned(), vec![eb]));
+        let r = query(&index, &[rewrite()], "draft.rs", DEFAULT_THRESHOLD);
+        assert!(r.by_shape.is_empty(), "{r:?}");
     }
 
     #[test]

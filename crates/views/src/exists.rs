@@ -4,9 +4,10 @@
 //! project walk; this crate only answers the query).
 //!
 //! An index entry is one function/class of one indexed file with its
-//! skeleton already filtered by the index's own minimum (`SIGNATURE_K` /
-//! the hardcoded 4 statements of `graph/index.py`, applied by whoever
-//! builds the entries from the facts). `query` answers by name (first 3
+//! skeleton already filtered by the minimum statements of a function
+//! (`[duplicates] min_statements`, never under
+//! `duplicates::MIN_STATEMENTS_FN`), applied by whoever builds the entries
+//! from the facts. `query` answers by name (first 3
 //! per name) and by shape (exact fingerprint, else the best bottom-k
 //! MinHash estimate at or over the threshold), never comparing a file
 //! against itself (`file == rel` skipped, string equality, as Python).
@@ -25,7 +26,7 @@ pub const SIGNATURE_K: usize = 48;
 pub const DEFAULT_THRESHOLD: f64 = 0.75;
 
 /// One indexed (or querying) function/class: `_analyze_source`'s dict —
-/// `skeleton` present only for functions over the index minimum.
+/// `skeleton` present only for functions over the minimum statements.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct IndexEntry {
     pub name: String,

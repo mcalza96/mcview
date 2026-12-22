@@ -925,7 +925,9 @@ impl crate::FactsSubset for ExistsSubset {
 
 /// Entradas del índice para un archivo (`graph/index.py:_analyze_source`):
 /// funciones y clases en orden de hechos (walk BFS, como `ast.walk`), con
-/// la huella solo si alcanza el mínimo duro del índice (4 statements).
+/// la huella solo si alcanza `MIN_STATEMENTS_FN`. Un mínimo mayor en la
+/// config lo aplica `exists_query`: estas entradas van al memo, que no
+/// depende de la config.
 fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::exists::IndexEntry> {
     use mcview_views::exists::IndexEntry;
     let lines: Vec<&str> = src.lines().collect();
@@ -940,7 +942,7 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
                 .iter()
                 .find(|e| e.line == sym.line && e.name == sym.name)
                 .and_then(|e| e.skeleton.clone());
-            fingerprinted(raw, 4, true)
+            fingerprinted(raw, mcview_views::duplicates::MIN_STATEMENTS_FN, true)
         } else {
             None
         };
@@ -2030,10 +2032,23 @@ pub(crate) fn exists_query(
     rel: &str,
     lang: &str,
 ) -> mcview_views::exists::ExistsResult {
-    let index = build_exists_index(root, cfg, excluded, lang);
-    let new_entries = extract_candidate(lang, rel, src)
+    use mcview_views::duplicates::{statement_count, MIN_STATEMENTS_FN};
+    let mut index = build_exists_index(root, cfg, excluded, lang);
+    let mut new_entries = extract_candidate(lang, rel, src)
         .map(|f| index_entries(&f, rel, src))
         .unwrap_or_default();
+    // Bajo el `min_statements` de la config una función no se compara por
+    // forma; sigue comparándose por nombre y por referencias.
+    let min = cfg.min_statements.max(0) as usize;
+    if min > MIN_STATEMENTS_FN {
+        let old = index.iter_mut().flat_map(|(_, entries)| entries);
+        for e in old.chain(&mut new_entries) {
+            if e.skeleton.as_deref().is_some_and(|s| statement_count(s) < min) {
+                e.skeleton = None;
+                e.prepare();
+            }
+        }
+    }
     mcview_views::exists::query(
         &index,
         &new_entries,

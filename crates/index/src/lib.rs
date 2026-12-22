@@ -863,8 +863,12 @@ impl Index {
         {
             let entries = derived::duplicate_entries(self.facts(), &self.cfg, &self.walk_pos);
             let _td = timings::Stage::new("duplicates");
-            let report =
-                mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
+            let report = mcview_views::duplicates::analyze(
+                &entries,
+                self.cfg.jaccard_threshold,
+                self.cfg.min_statements.max(0) as usize,
+                true,
+            );
             _td.end();
             self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
             self.save_derived();

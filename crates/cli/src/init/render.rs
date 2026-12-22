@@ -774,6 +774,14 @@ pub fn render(root: &Path, f: &Findings) -> String {
     l.push("#               this project joins others.".into());
     l.push("#   [[locks]]   the contracts over connections.".into());
     l.push("# See the `mcview` skill (skills/mcview, references/instalar.md).".into());
+    // T-RUST-19DE: la misma tarjeta del hook y del MCP, desde `card::CARD`
+    // (una fuente, sin copia a mano). Comentada línea por línea para que el
+    // toml siga siendo toml.
+    l.push("#".into());
+    l.push("# The command for each question (the same card the hook and the MCP carry):".into());
+    for linea in crate::card::CARD.lines() {
+        l.push(format!("# {linea}"));
+    }
     l.push("".into());
 
     l.join("\n")

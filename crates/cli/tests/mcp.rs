@@ -586,6 +586,53 @@ fn locks_tool_reports_broken_count() {
     assert_eq!(p["count"]["PASS"], 1, "{p}");
 }
 
+/// AUD-13: el MCP y `--locks`/`--propose` responden lo mismo. Un extremo o una
+/// garantía que no es texto da EMPTY con su motivo en los dos: nunca un PASS
+/// que no verificó nada, ni un BROKEN sobre el proyecto entero.
+#[test]
+fn locks_tool_gives_the_same_answer_as_the_cli() {
+    let missing = "missing `src` and/or `dst`";
+    let no_source = "the source did not resolve to any symbol in the project";
+    let no_sink = "the sink did not resolve to any symbol in the project";
+    let no_guarantee = "the guarantee did not resolve to any symbol in the project";
+    let (main, helper) = ("\"app/main.py:main\"", "\"app/main.py:helper\"");
+    let cases = [
+        (main, helper, "cannot_reach = true", "BROKEN", None),
+        (helper, main, "cannot_reach = true", "PASS", None),
+        ("[]", helper, "cannot_reach = true", "EMPTY", Some(missing)),
+        ("[\"main\"]", helper, "cannot_reach = true", "EMPTY", Some(no_source)),
+        (main, "[\"helper\"]", "cannot_reach = true", "EMPTY", Some(no_sink)),
+        (main, helper, "crosses = 3", "EMPTY", Some(no_guarantee)),
+        (main, helper, "requires = [\"helper\"]", "EMPTY", Some(no_guarantee)),
+    ];
+    let mut toml = String::new();
+    for (src, dst, kind, _, _) in &cases {
+        toml.push_str(&format!("\n[[locks]]\nsrc = {src}\ndst = {dst}\n{kind}\n"));
+    }
+    let dir = fixture_locks("locksparity", &toml);
+    let mut srv = Server::start(&dir);
+    let mut p = srv.call(1, "mcview_locks", serde_json::json!({}));
+    for (row, (src, dst, kind, verdict, why)) in p["locks"].as_array().unwrap().iter().zip(&cases) {
+        assert_eq!(row["verdict"], *verdict, "{src} {dst} {kind}: {row}");
+        if let Some(why) = why {
+            assert_eq!(row["why"], *why, "{src} {dst} {kind}");
+        }
+    }
+    let same = |p: &mut serde_json::Value, args: &[&str]| {
+        for own in ["_seconds", "caveat", "broken"] {
+            p.as_object_mut().unwrap().remove(own);
+        }
+        let (_, out, _) = run(&dir, args);
+        let cli: serde_json::Value = serde_json::from_str(&out).expect("cli json");
+        assert_eq!(*p, cli, "{args:?}");
+    };
+    same(&mut p, &["--locks", "--json"]);
+    for (from, to) in [("main", "helper"), ("helper", "main"), ("main", "no-existe")] {
+        let mut p = srv.call(2, "mcview_locks", serde_json::json!({"from": from, "to": to}));
+        same(&mut p, &["--propose", from, to, "--json"]);
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)

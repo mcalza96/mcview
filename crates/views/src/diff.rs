@@ -564,6 +564,15 @@ pub fn new_edges_section(edges: &[NewEdge]) -> Option<String> {
     Some(out)
 }
 
+/// At most five names in a signal line; the full list stays in the JSON field.
+fn few_names(names: &[String]) -> String {
+    const MAX: usize = 5;
+    if names.len() <= MAX {
+        return names.join(", ");
+    }
+    format!("{}, and {} more", names[..MAX].join(", "), names.len() - MAX)
+}
+
 /// The reading of a `DiffReport`: a label plus the signals that fired.
 /// NOT a score — see the module note.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -605,8 +614,8 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             .map(|h| format!("{} ({})", h.name, h.file))
             .collect();
         signals.push(format!(
-            "{viejos_huerfanos} símbolo(s) que ya existían quedaron sin referencias: {}",
-            names.join(", ")
+            "{viejos_huerfanos} existing symbol(s) lost every reference: {}",
+            few_names(&names)
         ));
     }
     if !d.perdieron_produccion.is_empty() {
@@ -630,9 +639,9 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             .map(|p| format!("{} ({})", p.symbol, p.path))
             .collect();
         signals.push(format!(
-            "{} símbolo(s) perdieron su último uso de producto: {}",
+            "{} symbol(s) lost their last direct product use: {}",
             d.lost_last_product_use.len(),
-            names.join(", ")
+            few_names(&names)
         ));
     }
     if d.net_symbols.get("core").copied().unwrap_or(0) > 0 && d.change_heat_pct < 0.05 {

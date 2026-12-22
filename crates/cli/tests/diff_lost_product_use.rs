@@ -143,7 +143,7 @@ fn a_last_product_use_lost_is_listed_even_with_a_live_homonym() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|s| s.as_str().unwrap().contains("último uso de producto")),
+            .any(|s| s.as_str().unwrap().contains("last direct product use")),
         "{v}"
     );
 

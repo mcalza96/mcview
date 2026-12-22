@@ -415,7 +415,7 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
     assert_eq!(
         v.signals,
         [
-            "3 símbolo(s) que ya existían quedaron sin referencias: _index_by_name (graph/paths.py), bypasses (graph/paths.py), resolve_sinks (graph/paths.py)",
+            "3 existing symbol(s) lost every reference: _index_by_name (graph/paths.py), bypasses (graph/paths.py), resolve_sinks (graph/paths.py)",
             "NET-REDUCE: 7 fewer symbols",
         ]
     );

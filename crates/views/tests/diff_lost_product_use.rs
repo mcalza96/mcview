@@ -113,9 +113,9 @@ fn losing_the_last_product_use_is_listed_with_the_base_sites() {
     let signal = v
         .signals
         .iter()
-        .find(|s| s.contains("último uso de producto"))
+        .find(|s| s.contains("last direct product use"))
         .unwrap_or_else(|| panic!("señal ausente: {:?}", v.signals));
-    assert!(signal.starts_with("1 símbolo(s)"), "{signal}");
+    assert!(signal.starts_with("1 symbol(s)"), "{signal}");
     assert!(signal.contains("f (app/a.py)"), "{signal}");
 }
 
@@ -160,7 +160,7 @@ fn an_existing_symbol_that_became_an_orphan_forces_review() {
     let v = verdict(&d);
     assert_eq!(v.label, "review", "{:?}", v.signals);
     assert!(
-        v.signals.iter().any(|s| s.contains("ya existían")),
+        v.signals.iter().any(|s| s.contains("lost every reference")),
         "{:?}",
         v.signals
     );
@@ -189,4 +189,41 @@ fn the_two_loss_lists_answer_different_questions_and_both_name_it() {
     let v = serde_json::to_value(&d).expect("report JSON");
     assert_eq!(v["perdieron_produccion"][0]["name"], json!("y"), "{v}");
     assert_eq!(v["lost_last_product_use"][0]["symbol"], json!("y"), "{v}");
+}
+
+#[test]
+fn more_than_five_losses_are_cut_in_the_signal_and_complete_in_the_json() {
+    let names = ["s0", "s1", "s2", "s3", "s4", "s5", "s6"];
+    let symbols: Vec<(&str, &str)> = names.iter().map(|n| ("app/a.py", *n)).collect();
+    // Un uso firme de producto en la base para cada uno; ninguno en el head.
+    let uses: Vec<(&str, &str, &str, &str, u32)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| ("app/a.py", *n, "app/main.py", "usa", i as u32 + 1))
+        .collect();
+    let before = snap(&symbols, &[], &[], &[], &uses);
+    let after = snap(&symbols, &[], &[], &[], &[]);
+
+    let d = compare(&before, &after);
+    let v = serde_json::to_value(&d).expect("report JSON");
+    let all: Vec<&str> = v["lost_last_product_use"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["symbol"].as_str().unwrap())
+        .collect();
+    assert_eq!(all, names, "el JSON no se recorta: {v}");
+
+    let signal = verdict(&d)
+        .signals
+        .into_iter()
+        .find(|s| s.contains("last direct product use"))
+        .unwrap_or_else(|| panic!("señal ausente"));
+    assert!(signal.starts_with("7 symbol(s)"), "{signal}");
+    for n in &names[..5] {
+        assert!(signal.contains(&format!("{n} (app/a.py)")), "{signal}");
+    }
+    assert!(!signal.contains("s5 (app/a.py)"), "{signal}");
+    assert!(!signal.contains("s6 (app/a.py)"), "{signal}");
+    assert!(signal.ends_with("and 2 more"), "{signal}");
 }

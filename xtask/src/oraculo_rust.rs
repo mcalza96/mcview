@@ -22,7 +22,9 @@
 //!    dan (sitio → símbolo resuelto);
 //! 4. cada llamada del compilador se cuenta una vez: `correcta` (mcview la
 //!    resolvió al mismo símbolo), `incorrecta` (la resolvió a otro),
-//!    `faltante` (no la resolvió) o `desconocida` (el destino no es una
+//!    `faltante` (no la resolvió), `ambigua` (la enlazó solo por nombre
+//!    compartido, con el destino correcto entre los candidatos débiles) o
+//!    `desconocida` (el destino no es una
 //!    definición del crate: std, dependencia, despacho dinámico, closure o
 //!    desugaring: no hay nada que comparar en el proyecto).
 //!
@@ -55,8 +57,15 @@ al gate (necesita toolchain y red).\n\
 const CORRECTA: usize = 0;
 const INCORRECTA: usize = 1;
 const FALTANTE: usize = 2;
-const DESCONOCIDA: usize = 3;
-const ETIQUETAS: [&str; 4] = ["correcta", "incorrecta", "faltante", "desconocida"];
+const AMBIGUA: usize = 3;
+const DESCONOCIDA: usize = 4;
+const ETIQUETAS: [&str; 5] = [
+    "correcta",
+    "incorrecta",
+    "faltante",
+    "ambigua",
+    "desconocida",
+];
 
 // ─────────────────────────── manifiesto ───────────────────────────
 
@@ -399,6 +408,32 @@ struct Indice {
     dueno: BTreeMap<String, String>,
     /// id de símbolo → traits de los `impl Trait for Tipo` que lo envuelven.
     rasgos: BTreeMap<String, BTreeSet<String>>,
+    /// id de símbolo → destinos que solo alcanza por nombre compartido (aristas
+    /// débiles: `edges` menos `strong_edges`). No entran a `sitios`: el grafo
+    /// no guarda la línea de las débiles, solo el par símbolo → símbolo.
+    debiles: BTreeMap<String, BTreeSet<String>>,
+    /// archivo → (línea inicial, línea final, id) de cada símbolo, para
+    /// atribuir a un sitio las aristas débiles de su símbolo contenedor.
+    rangos: BTreeMap<String, Vec<(i64, i64, String)>>,
+}
+
+impl Indice {
+    /// Candidatos débiles del sitio: el grafo guarda las aristas débiles por
+    /// símbolo, no por línea, así que se toman las del símbolo que la
+    /// resolución usa como origen (el primero que contiene la línea en
+    /// `by_file`, el más ajustado).
+    fn debiles_en(&self, archivo: &str, linea: i64) -> BTreeSet<String> {
+        let Some(rangos) = self.rangos.get(archivo) else {
+            return BTreeSet::new();
+        };
+        let contenedor = rangos
+            .iter()
+            .find(|(ini, fin, _)| *ini <= linea && linea <= *fin);
+        contenedor
+            .and_then(|(_, _, id)| self.debiles.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
@@ -460,6 +495,31 @@ fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
     for (id, s) in &simbolos {
         por_nombre.entry(s.nombre.clone()).or_default().push(id.clone());
     }
+    // Aristas débiles por símbolo: las que no están en `strong_edges`. Es la
+    // única granularidad que el grafo guarda (no hay línea para ellas).
+    let mut debiles: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (origen, destinos) in &grafo.edges {
+        let firmes = grafo.strong_edges.get(origen);
+        let solo_debiles: BTreeSet<String> = destinos
+            .iter()
+            .filter(|d| !firmes.is_some_and(|f| f.contains(*d)))
+            .cloned()
+            .collect();
+        if !solo_debiles.is_empty() {
+            debiles.insert(origen.clone(), solo_debiles);
+        }
+    }
+    let mut rangos: BTreeMap<String, Vec<(i64, i64, String)>> = BTreeMap::new();
+    for (archivo, ids) in &grafo.by_file {
+        for id in ids {
+            if let Some(s) = grafo.symbols.get(id) {
+                rangos
+                    .entry(archivo.clone())
+                    .or_default()
+                    .push((s.line, s.end.max(s.line), id.clone()));
+            }
+        }
+    }
     println!(
         "índice de {}: {} archivos con hechos, {} símbolos, {} sitios resueltos",
         entrada.nombre,
@@ -474,6 +534,8 @@ fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
         por_nombre,
         dueno: grafo.dueno.clone(),
         rasgos: grafo.impl_traits.clone(),
+        debiles,
+        rangos,
     })
 }
 
@@ -749,8 +811,6 @@ struct DefCrudo {
     nombre: String,
     /// Para `…<impl at archivo:línea:…>::m`: dónde está el `impl` en la fuente.
     impl_en: Option<(String, i64)>,
-    /// Tipos candidatos del receptor (`_1: &T` → T; sin `_1`, el `_0`).
-    tipos: BTreeSet<String>,
 }
 
 /// Definiciones locales del crate, vistas en las cabeceras del volcado: son
@@ -764,60 +824,11 @@ struct Defs {
     propietarios: BTreeMap<String, BTreeSet<String>>,
     /// Nombre → traits que lo declaran (`<P as ParserI>::error` → ParserI).
     rasgos_de: BTreeMap<String, BTreeSet<String>>,
+    /// Pares (trait, tipo) con `impl` escrito en este crate: un trait
+    /// implementado acá no vuelve local a un método del mismo trait sobre un
+    /// tipo ajeno (`char::from` aunque `impl From<char> for Literal` exista).
+    pares: BTreeSet<(String, String)>,
     crudos: Vec<DefCrudo>,
-}
-
-/// El tipo escrito tras `patrón` (`_1: &mut Pila<u32>, …` → `&mut Pila<u32>`):
-/// se corta en la primera coma o cierre de nivel 0.
-fn tipo_tras(texto: &str, patron: &str) -> Option<String> {
-    let i = texto.find(patron)?;
-    let resto = &texto[i + patron.len()..];
-    let mut tipo = String::new();
-    let mut profundidad = 0i32;
-    for c in resto.chars() {
-        match c {
-            '<' | '(' | '[' => profundidad += 1,
-            '>' | ')' | ']' => {
-                if profundidad == 0 {
-                    break;
-                }
-                profundidad -= 1;
-            }
-            ',' if profundidad == 0 => break,
-            _ => {}
-        }
-        tipo.push(c);
-    }
-    Some(tipo)
-}
-
-/// Identificadores con mayúscula inicial dentro de un tipo (los que podrían
-/// ser un nombre de tipo): `&mut Pila<u32>` → Pila.
-fn nombres_de_tipo(tipo: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let mut actual = String::new();
-    for c in tipo.chars().chain(std::iter::once(' ')) {
-        if c.is_alphanumeric() || c == '_' {
-            actual.push(c);
-        } else {
-            if actual.chars().next().is_some_and(char::is_uppercase) {
-                out.insert(actual.clone());
-            }
-            actual.clear();
-        }
-    }
-    out
-}
-
-/// Candidatos de tipo receptor de un cuerpo: `_1: <tipo>` (el self de un
-/// método) o, si no hay `_1` (función asociada sin self), `_0: <tipo>` (el
-/// retorno, que en un constructor suele ser el propio tipo).
-fn tipos_receptor(texto: &str) -> BTreeSet<String> {
-    let mut out = nombres_de_tipo(&tipo_tras(texto, "_1: ").unwrap_or_default());
-    if out.is_empty() {
-        out = nombres_de_tipo(&tipo_tras(texto, "_0: ").unwrap_or_default());
-    }
-    out
 }
 
 /// Si la cabecera es de un `impl`, dónde está el `impl` en la fuente
@@ -859,19 +870,45 @@ fn parsea_impl(texto: &str) -> (Option<String>, Option<String>) {
     }
 }
 
+/// Nombre de un tipo o trait declarado en la línea (`pub struct State {` →
+/// State): la ubicación de un `impl` derivado apunta al ítem que lo declara,
+/// no a un `impl` escrito.
+fn declara_tipo(texto: &str) -> Option<String> {
+    for clave in ["struct", "enum", "union", "trait", "type"] {
+        let mut desde = 0;
+        while let Some(i) = texto[desde..].find(clave) {
+            let i = desde + i;
+            let antes_ok = texto[..i]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            let resto = &texto[i + clave.len()..];
+            let tras_ok = resto.chars().next().is_some_and(char::is_whitespace);
+            if antes_ok && tras_ok {
+                let nombre: String = resto
+                    .trim_start()
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if nombre.chars().next().is_some_and(char::is_uppercase) {
+                    return Some(nombre);
+                }
+            }
+            desde = i + clave.len();
+        }
+    }
+    None
+}
+
 impl Defs {
-    fn agrega(&mut self, def: &str, texto: &str) {
+    fn agrega(&mut self, def: &str) {
         let nombre = nombre_final(def);
         if nombre.is_empty() {
             return;
         }
         let impl_en = ubicacion_impl(def);
         if impl_en.is_some() {
-            self.crudos.push(DefCrudo {
-                nombre,
-                impl_en,
-                tipos: tipos_receptor(texto),
-            });
+            self.crudos.push(DefCrudo { nombre, impl_en });
             return;
         }
         self.caminos.insert(sin_genericos(def));
@@ -885,7 +922,7 @@ impl Defs {
     fn cerrar(&mut self, raiz: &Path) {
         let mut fuentes: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for crudo in std::mem::take(&mut self.crudos) {
-            let mut tipos = crudo.tipos;
+            let mut tipos = BTreeSet::new();
             let mut rasgo = None;
             if let Some((archivo, linea)) = &crudo.impl_en {
                 let lineas = fuentes.entry(archivo.clone()).or_insert_with(|| {
@@ -894,25 +931,40 @@ impl Defs {
                         .unwrap_or_default()
                 });
                 let desde = (*linea as usize).saturating_sub(1);
-                let texto = lineas
-                    .iter()
-                    .skip(desde)
-                    .take(5)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                // Hasta la primera `{` (o 40 líneas): la cabecera de un impl
+                // puede venir partida y el tipo es la única fuente del dueño.
+                let mut texto = String::new();
+                for l in lineas.iter().skip(desde).take(40) {
+                    texto.push_str(l);
+                    texto.push(' ');
+                    if l.contains('{') {
+                        break;
+                    }
+                }
                 let (tipo, tr) = parsea_impl(&texto);
+                let tipo = tipo.or_else(|| declara_tipo(&texto));
+                if let (Some(t), Some(r)) = (&tipo, &tr) {
+                    self.pares.insert((r.clone(), t.clone()));
+                }
                 tipos.extend(tipo);
                 rasgo = tr;
             }
-            self.propietarios
-                .entry(crudo.nombre.clone())
-                .or_default()
-                .extend(tipos);
+            if !tipos.is_empty() {
+                self.propietarios
+                    .entry(crudo.nombre.clone())
+                    .or_default()
+                    .extend(tipos);
+            }
             if let Some(r) = rasgo {
                 self.rasgos_de.entry(crudo.nombre).or_default().insert(r);
             }
         }
+    }
+
+    /// ¿El par (trait, tipo) tiene un `impl` escrito en este crate? Un trait
+    /// implementado acá no hace local a un método de un tipo ajeno.
+    fn par_local(&self, rasgo: &str, tipo: &str) -> bool {
+        self.pares.contains(&(rasgo.to_owned(), tipo.to_owned()))
     }
 }
 
@@ -935,7 +987,7 @@ fn leer_dumps(dir: &Path, raiz: &Path) -> Result<(Vec<Llamada>, Defs), String> {
         let Some((def, _)) = resto.split_once('`') else {
             continue;
         };
-        defs.agrega(def, &texto);
+        defs.agrega(def);
         leidos += 1;
         for linea in texto.lines() {
             let Some(llamada) = llamada_de_linea(linea) else {
@@ -1221,10 +1273,7 @@ fn es_local(clave: &Clave, defs: &Defs) -> bool {
             defs.propietarios
                 .get(&clave.nombre)
                 .is_some_and(|s| s.contains(&clave.dueno))
-                || defs
-                    .rasgos_de
-                    .get(&clave.nombre)
-                    .is_some_and(|s| s.contains(&clave.rasgo))
+                || defs.par_local(&clave.rasgo, &clave.dueno)
         }
         Forma::Directa => {
             let camino = clave
@@ -1424,10 +1473,12 @@ fn causa_desconocida(clave: &Clave) -> &'static str {
 #[derive(Default)]
 struct Fila {
     nombre: String,
-    counts: [usize; 4],
+    counts: [usize; 5],
     desconocidas: BTreeMap<String, usize>,
     /// causa de faltante → ejemplos `archivo:línea`.
     causas: BTreeMap<String, Vec<String>>,
+    /// ejemplos de «ambigua» (mcview enlaza solo por nombre compartido).
+    ambiguas: Vec<String>,
     discrepancias: Vec<serde_json::Value>,
 }
 
@@ -1470,6 +1521,7 @@ fn clasificar_paquete(
             .get(&(llamada.archivo.clone(), llamada.linea))
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default();
+        let debiles = idx.debiles_en(&llamada.archivo, llamada.linea);
         let linea_src = fuentes.linea(&llamada.archivo, llamada.linea);
         let (categoria, causa) = if !es_local(clave, &defs) {
             (DESCONOCIDA, causa_desconocida(clave))
@@ -1488,6 +1540,11 @@ fn clasificar_paquete(
                     .is_some_and(|s| s.nombre == clave.nombre)
             }) {
                 (INCORRECTA, "destino-distinto")
+            } else if !debiles.is_disjoint(&cands) {
+                // mcview sí enlaza la llamada, pero solo como nombre compartido
+                // (`--weak`): el destino correcto está entre los candidatos
+                // débiles. Se corrige distinto que un faltante sin enlace.
+                (AMBIGUA, "candidato-debil")
             } else {
                 (FALTANTE, causa_faltante(clave))
             }
@@ -1503,9 +1560,12 @@ fn clasificar_paquete(
                     .or_default()
                     .push(format!("{}:{}", llamada.archivo, llamada.linea));
             }
+            AMBIGUA => fila
+                .ambiguas
+                .push(format!("{}:{}", llamada.archivo, llamada.linea)),
             _ => {}
         }
-        if categoria == INCORRECTA || categoria == FALTANTE {
+        if matches!(categoria, INCORRECTA | FALTANTE | AMBIGUA) {
             fila.discrepancias.push(serde_json::json!({
                 "categoria": ETIQUETAS[categoria],
                 "paquete": paquete,
@@ -1516,7 +1576,10 @@ fn clasificar_paquete(
                     "callee": callee,
                     "forma": clave.forma.nombre(),
                 },
-                "mcview": { "destinos": destinos },
+                "mcview": {
+                    "destinos": destinos,
+                    "debiles": debiles.into_iter().collect::<Vec<_>>(),
+                },
                 "causa": causa,
             }));
         }
@@ -1585,6 +1648,7 @@ fn medir_entrada(
             "correcta": fila.counts[CORRECTA],
             "incorrecta": fila.counts[INCORRECTA],
             "faltante": fila.counts[FALTANTE],
+            "ambigua": fila.counts[AMBIGUA],
             "desconocida": fila.counts[DESCONOCIDA],
         },
         "desconocida_por_causa": &fila.desconocidas,
@@ -1615,23 +1679,23 @@ fn imprimir_tabla(filas: &[Fila]) {
     println!();
     println!("{}", version_rustc());
     println!(
-        "{:<16}{:>10}{:>12}{:>10}{:>12}",
-        "crate", "correcta", "incorrecta", "faltante", "desconocida"
+        "{:<16}{:>10}{:>12}{:>10}{:>10}{:>12}",
+        "crate", "correcta", "incorrecta", "faltante", "ambigua", "desconocida"
     );
-    let mut total = [0usize; 4];
+    let mut total = [0usize; 5];
     for f in filas {
         for (i, n) in f.counts.iter().enumerate() {
             total[i] += n;
         }
         println!(
-            "{:<16}{:>10}{:>12}{:>10}{:>12}",
-            f.nombre, f.counts[0], f.counts[1], f.counts[2], f.counts[3]
+            "{:<16}{:>10}{:>12}{:>10}{:>10}{:>12}",
+            f.nombre, f.counts[0], f.counts[1], f.counts[2], f.counts[3], f.counts[4]
         );
     }
     if filas.len() > 1 {
         println!(
-            "{:<16}{:>10}{:>12}{:>10}{:>12}",
-            "total", total[0], total[1], total[2], total[3]
+            "{:<16}{:>10}{:>12}{:>10}{:>10}{:>12}",
+            "total", total[0], total[1], total[2], total[3], total[4]
         );
     }
 }
@@ -1651,6 +1715,15 @@ fn imprimir_causas(filas: &[Fila]) {
             );
         }
         let causas = top_causas(f);
+        if f.counts[AMBIGUA] > 0 {
+            println!(
+                "\nambigua · {}: {} (mcview enlaza solo por nombre compartido)",
+                f.nombre, f.counts[AMBIGUA]
+            );
+            if let Some(ejemplo) = f.ambiguas.first() {
+                println!("  p.ej. {ejemplo}");
+            }
+        }
         if causas.is_empty() {
             continue;
         }
@@ -1738,17 +1811,143 @@ mod tests {
         assert_eq!(p.prefijo, vec!["core", "fmt", "rt", "Argument"]);
     }
 
+    /// Árbol mínimo en un temporal: `m.rs` con el texto dado, para que
+    /// `Defs::cerrar` lea la línea del `impl` como en el árbol medido.
+    fn arbol_con(texto: &str) -> util::TempDir {
+        let td = util::TempDir::new("oraculo-test").expect("tempdir");
+        std::fs::write(td.path().join("m.rs"), texto).expect("escribir m.rs");
+        td
+    }
+
     #[test]
     fn local_solo_si_la_definicion_es_del_crate() {
+        let td = arbol_con("impl T {\n    fn m(&self) {}\n}\n");
         let mut defs = Defs::default();
-        defs.agrega("a::uno", "fn a::uno(_1: u32) -> u32 {");
-        defs.agrega("<impl at m.rs:2:1: 2:7>::m", "fn <impl at m.rs:2:1: 2:7>::m(_1: &T) -> u32 {");
-        defs.cerrar(Path::new("."));
+        defs.agrega("a::uno");
+        defs.agrega("<impl at m.rs:1:1: 1:7>::m");
+        defs.cerrar(td.path());
         assert!(es_local(&clave_de("a::uno"), &defs));
         assert!(es_local(&clave_de("T::m"), &defs));
         assert!(!es_local(&clave_de("std::io::_print"), &defs));
         assert!(!es_local(&clave_de("Vec::<u32>::push"), &defs));
         assert!(!es_local(&clave_de("copy _1"), &defs));
+    }
+
+    #[test]
+    fn un_trait_local_no_hace_local_al_metodo_de_un_tipo_ajeno() {
+        let td = arbol_con(
+            "impl From<MiError> for MiTipo {\n    fn from(e: MiError) -> MiTipo { MiTipo }\n}\nimpl Bound for char {\n    fn bound(self) {}\n}\n",
+        );
+        let mut defs = Defs::default();
+        defs.agrega("<impl at m.rs:1:1: 1:7>::from");
+        defs.agrega("<impl at m.rs:4:1: 4:7>::bound");
+        defs.cerrar(td.path());
+        // `char` implementa `Bound` acá, pero `char::from` lo define std.
+        assert!(!es_local(&clave_de("<char as From<u8>>::from"), &defs));
+        // El par (trait, tipo) implementado acá sí es local.
+        assert!(es_local(&clave_de("<MiTipo as From<MiError>>::from"), &defs));
+        assert!(es_local(&clave_de("<char as Bound>::bound"), &defs));
+    }
+
+    #[test]
+    fn un_impl_derivado_es_local_por_su_declaracion() {
+        let td = arbol_con("#[derive(Debug, Default)]\npub struct Estado {\n    n: u32,\n}\n");
+        let mut defs = Defs::default();
+        defs.agrega("<impl at m.rs:2:1: 2:6>::default");
+        defs.cerrar(td.path());
+        // La ubicación del impl derivado es el ítem, no un `impl` escrito.
+        assert!(es_local(&clave_de("<Estado as Default>::default"), &defs));
+    }
+
+    #[test]
+    fn la_firma_no_hace_local_al_metodo() {
+        let td = arbol_con(
+            "impl MiTipo {\n    fn new(x: Vec<u32>) -> MiTipo { MiTipo }\n    fn desde() -> Vec<u32> { Vec::new() }\n}\n",
+        );
+        let mut defs = Defs::default();
+        defs.agrega("<impl at m.rs:1:1: 1:7>::new");
+        defs.agrega("<impl at m.rs:1:1: 1:7>::desde");
+        defs.cerrar(td.path());
+        // El caso de la devolución: `fn new(x: Vec<u32>)` no hace dueño a Vec.
+        assert!(!es_local(&clave_de("Vec::<u32>::new"), &defs));
+        // El retorno tampoco: `fn desde() -> Vec<u32>` (el `_0` del cuerpo).
+        assert!(!es_local(&clave_de("Vec::<u32>::desde"), &defs));
+        // El tipo del impl sí: es lo que el compilador define en el crate.
+        assert!(es_local(&clave_de("MiTipo::new"), &defs));
+        assert!(es_local(&clave_de("MiTipo::desde"), &defs));
+    }
+
+    #[test]
+    fn un_metodo_compartido_es_ambigua_no_faltante() {
+        let td = util::TempDir::new("oraculo-ambigua").expect("tempdir");
+        std::fs::write(
+            td.path().join("caller.rs"),
+            "fn caller() {\n    A::m();\n    B::m();\n}\n",
+        )
+        .expect("escribir caller.rs");
+        let mut idx = Indice {
+            sitios: BTreeMap::new(),
+            archivos: ["caller.rs".to_owned()].into(),
+            simbolos: BTreeMap::new(),
+            por_nombre: BTreeMap::new(),
+            dueno: BTreeMap::new(),
+            rasgos: BTreeMap::new(),
+            debiles: BTreeMap::new(),
+            rangos: BTreeMap::new(),
+        };
+        for (id, dueno) in [("a.rs:1:m", "A"), ("b.rs:1:m", "B")] {
+            idx.simbolos.insert(
+                id.to_owned(),
+                Simbolo {
+                    nombre: "m".to_owned(),
+                    modulo: String::new(),
+                    tipo: "function".to_owned(),
+                    archivo: "m.rs".to_owned(),
+                },
+            );
+            idx.por_nombre
+                .entry("m".to_owned())
+                .or_default()
+                .push(id.to_owned());
+            idx.dueno.insert(id.to_owned(), dueno.to_owned());
+        }
+        let llamador = "caller.rs:1:caller";
+        idx.rangos
+            .insert("caller.rs".to_owned(), vec![(1, 4, llamador.to_owned())]);
+        // El grafo guarda la débil por símbolo, no por línea: `m` es alcanzable
+        // desde el llamador por nombre compartido, con `A::m` como candidato.
+        idx.debiles
+            .insert(llamador.to_owned(), ["a.rs:1:m".to_owned()].into());
+        let mut defs = Defs::default();
+        defs.propietarios
+            .entry("m".to_owned())
+            .or_default()
+            .extend(["A".to_owned(), "B".to_owned()]);
+        let mut fuentes = Fuentes {
+            raiz: td.path().to_path_buf(),
+            cache: BTreeMap::new(),
+        };
+        let mut fila = Fila::default();
+        let llamada = |linea: i64, callee: &str| Llamada {
+            archivo: "caller.rs".to_owned(),
+            linea,
+            columna: 5,
+            callees: [callee.to_owned()].into(),
+        };
+        clasificar_paquete(
+            &mut fila,
+            "p",
+            "",
+            vec![llamada(2, "A::m"), llamada(3, "B::m")],
+            defs,
+            &idx,
+            &mut fuentes,
+        );
+        // La 2 enlaza el destino correcto solo como nombre compartido: ambigua.
+        assert_eq!(fila.counts[AMBIGUA], 1);
+        // La 3 enlaza por nombre compartido pero a otro tipo: faltante.
+        assert_eq!(fila.counts[FALTANTE], 1);
+        assert_eq!(fila.counts[DESCONOCIDA], 0);
     }
 
     #[test]

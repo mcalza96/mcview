@@ -410,6 +410,60 @@ fn map_and_status_payloads_on_fixture() {
     assert_eq!(status["levels"]["DEAD_CANDIDATE"], 0);
 }
 
+/// AUD-13: `mcview_status` lista las mismas filas que `--status --json`
+/// (señal, estado y orden), cuenta aparte el generado y trae como campo el
+/// aviso de config desfasada que la terminal da por stderr.
+#[test]
+fn status_tool_lists_the_same_rows_as_the_cli() {
+    let dir = fixture("statusparity");
+    fs::write(
+        dir.join("app/a.py"),
+        "def zeta():\n    return 2\n\ndef check_input():\n    return 3\n",
+    )
+    .unwrap();
+    fs::write(dir.join("app/b_pb2.py"), "def made():\n    return 4\n").unwrap();
+    // `app/main.py` queda como única raíz: lo demás está muerto.
+    let toml = fs::read_to_string(dir.join("mcview.toml")).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        toml.replace("dirs = [\"app/\"]", "dirs = [\"app/main.py\"]")
+            .replace("[modules]", "[generated]\nfiles = [\"app/b_pb2.py\"]\n\n[modules]"),
+    )
+    .unwrap();
+    // Una raíz que `--init` detecta y la config no declara.
+    fs::write(dir.join("pyproject.toml"), "[project]\nname = \"app\"\n").unwrap();
+    fs::write(
+        dir.join("app/__init__.py"),
+        "from .a import zeta\n__all__ = [\"zeta\"]\n",
+    )
+    .unwrap();
+    let mut srv = Server::start(&dir);
+    for level in ["DEAD_CANDIDATE", "ALIVE_PRODUCT"] {
+        for limit in [0, 1, 25] {
+            let p = srv.call(
+                1,
+                "mcview_status",
+                serde_json::json!({"level": level, "limit": limit}),
+            );
+            let (code, out, err) = run(
+                &dir,
+                &["--status", level, "--limit", &limit.to_string(), "--json"],
+            );
+            assert_eq!(code, 0, "{err}");
+            let cli: serde_json::Value = serde_json::from_str(&out).expect("cli json");
+            assert_eq!(p["symbols"], cli, "{level} {limit}");
+            let aviso = p["aviso_config"].as_str().expect("aviso de config desfasada");
+            assert!(aviso.contains("hoy se detectan"), "{aviso}");
+            assert!(err.contains(aviso), "{err}");
+        }
+    }
+    let dead = srv.call(2, "mcview_status", serde_json::json!({"level": "DEAD_CANDIDATE"}));
+    assert_eq!(dead["omitidos_generado"], 1, "{dead}");
+    assert_eq!(dead["symbols"][0]["name"], "check_input", "la señal va primero: {dead}");
+    assert_eq!(dead["symbols"][0]["señal"], "chequeo");
+    assert_eq!(dead["symbols"][1]["señal"], serde_json::Value::Null);
+}
+
 #[test]
 fn status_unknown_level_is_an_error_naming_the_valid_levels() {
     // T-RUST-19DS: `mcview_status {level}` tenía el mismo problema que

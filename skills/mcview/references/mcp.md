@@ -16,7 +16,7 @@ than one project; otherwise it works on the directory where it started.
 | `mcview_route` | `name`, `projectPath` | The DAG holding every path between two workspace points, exact chokepoints and crossings between repos. Without `name` it lists the declared ones. |
 | `mcview_blueprint` | `project`, `projectPath` | Nodes, edges with both counts, doors and cuts, with `responsibility` empty: that field is your work. Contract: do not add a node or an edge that is not here. |
 | `mcview_map` | `limit`, `project`, `projectPath` | Mass per file. Read it with its caveat: centrality, not importance. |
-| `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). Without `level`, the summary census. |
+| `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`), with the rows and order of `--status`. `aviso_config` appears when `mcview.toml` declares fewer roots than `--init` would detect today. Without `level`, the summary census. |
 | `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. |
 | `mcview_primitives` | `project`, `projectPath` | Functions reimplementing a primitive declared outside its canonical implementation. |
 | `mcview_seams` | `workspace`, `limit`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds shared state (same table touched without calling each other). |

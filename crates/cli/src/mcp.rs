@@ -171,17 +171,6 @@ fn py_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, Cal
     }
 }
 
-/// `rows[:lim]` with Python's negative-index semantics.
-fn py_slice<T>(items: &[T], lim: i64) -> &[T] {
-    let n = items.len() as i64;
-    let end = if lim >= 0 {
-        lim.min(n)
-    } else {
-        (n + lim).max(0)
-    };
-    &items[..end as usize]
-}
-
 // --------------------------------------------------------------------- project
 
 struct Project {
@@ -466,7 +455,7 @@ fn tool_map(server: &mut Project, args: &Map<String, Value>) -> Result<Value, Ca
     let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
     let conc = mcview_views::heatmap::concentration(&rows);
     let lim = py_int(args, "limit", 25)?;
-    let files: Vec<Value> = py_slice(&rows, lim)
+    let files: Vec<Value> = rows[..crate::cmd_common::py_slice_len(rows.len(), lim)]
         .iter()
         .map(|f| {
             obj(vec![
@@ -537,62 +526,30 @@ fn tool_status(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
             estados_validos()
         ));
     }
-    let mut chosen: Vec<&mcview_views::graph::Symbol> = match level_v.and_then(Value::as_str) {
-        Some(level) => vgraph
-            .levels
-            .get(level)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| vgraph.symbol(id))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        None => Vec::new(),
-    };
-    // T-RUST-18K (área `generated`, M-417): los DEAD_CANDIDATE de código
-    // generado no se listan; se cuentan aparte. El grafo los conserva,
-    // así que lo que solo el generado usa sigue vivo.
-    let mut omitidos_generado = 0usize;
-    if level_name == "DEAD_CANDIDATE" {
-        let generated = server.index.generated_files().clone();
-        let mut fuera = Vec::new();
-        let mut dentro = Vec::new();
-        for s in chosen {
-            if generated.contains(s.file.as_str()) {
-                fuera.push(s);
-            } else {
-                dentro.push(s);
-            }
-        }
-        omitidos_generado = fuera.len();
-        chosen = dentro;
-    }
-    // Python sorts by file over a set (hash order breaks the ties); the sort
-    // here is (file, name, id) so the answer is reproducible.
-    chosen.sort_by(|a, b| {
-        a.file
-            .cmp(&b.file)
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    let total = chosen.len();
-    let symbols: Vec<Value> = py_slice(&chosen, lim)
+    // The runtime census is not part of the stamp: read it again.
+    server.index.refresh_runtime();
+    let crate::cmd_status::Listado {
+        filas,
+        omitidos_generado,
+    } = crate::cmd_status::listado(&mut server.index, level_name);
+    let symbols: Vec<Value> = filas
         .iter()
-        .map(|s| {
-            obj(vec![
-                ("name", Value::String(s.name.clone())),
-                ("kind", Value::String(s.kind.clone())),
-                ("loc", Value::String(s.loc())),
-            ])
-        })
+        .take(usize::try_from(lim.max(0)).unwrap_or(usize::MAX))
+        .map(|f| Value::Object(f.json(level_name)))
         .collect();
-    Ok(obj(vec![
-        ("level", level_v.cloned().unwrap_or(Value::Null)),
-        ("total", serde_json::json!(total)),
+    let mut v = obj(vec![
+        ("level", Value::String(level_name.to_owned())),
+        ("total", serde_json::json!(filas.len())),
         ("symbols", Value::Array(symbols)),
         ("omitidos_generado", serde_json::json!(omitidos_generado)),
         ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
-    ]))
+    ]);
+    // What `--status` says on stderr, where an MCP client never looks.
+    let generated = server.index.generated_files().clone();
+    if let Some(aviso) = crate::init::aviso_desfasada(server.index.config(), Some(&generated)) {
+        v["aviso_config"] = Value::String(aviso);
+    }
+    Ok(v)
 }
 
 /// `mcview_orient`: the brief of `--orient` (`Index::orient_with`), with its

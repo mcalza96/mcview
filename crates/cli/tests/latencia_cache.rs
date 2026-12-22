@@ -77,6 +77,128 @@ fn exists_reads_the_cache_and_answers_as_without_it() {
 }
 
 #[test]
+fn exists_memo_answers_like_no_cache_and_follows_an_edited_file() {
+    let dir = project("exists-memo");
+    fs::write(dir.join("cand.py"), CANDIDATE).unwrap();
+    // First run writes the memo, second reads it.
+    let first = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let second = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    assert_eq!(first, second, "el memo no cambia la respuesta");
+    assert_eq!(
+        second,
+        run_json(&dir, &["--exists", "cand.py", "--json"], true),
+        "el memo responde igual que sin caché"
+    );
+    assert!(
+        fs::read_dir(dir.join(".mcview/exists"))
+            .expect("el memo quedó escrito")
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x == "ent")),
+        "hay al menos un memo por archivo"
+    );
+    // Editing a file must show through: its key changes and only it is
+    // recomputed, never serving the old entry.
+    let stamps = |d: &Path| -> std::collections::BTreeMap<String, std::time::SystemTime> {
+        fs::read_dir(d.join(".mcview/exists"))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                Some((
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.metadata().ok()?.modified().ok()?,
+                ))
+            })
+            .collect()
+    };
+    let before = stamps(&dir);
+    fs::write(dir.join("app/core.py"), CORE.replace("total += x", "total -= x")).unwrap();
+    let cached = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let fresh = run_json(&dir, &["--exists", "cand.py", "--json"], true);
+    assert_eq!(cached, fresh, "el memo viejo no se sirve tras editar");
+    let after = stamps(&dir);
+    let rewritten: Vec<&String> = after
+        .iter()
+        .filter(|(k, t)| before.get(*k) != Some(t))
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(
+        rewritten.len(),
+        1,
+        "solo el memo del archivo editado se reescribe: {rewritten:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn excluded_dir_after_memo_leaves_the_answer() {
+    let dir = project("exists-exclude");
+    fs::create_dir_all(dir.join("gen")).unwrap();
+    fs::write(dir.join("gen/dup.py"), CORE).unwrap();
+    fs::write(dir.join("cand.py"), CANDIDATE).unwrap();
+    // Primera consulta: gen/ entra y sus memos quedan escritos.
+    let before = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    assert!(
+        before["by_name"].as_array().is_some_and(|a| a
+            .iter()
+            .any(|m| m["already_in"].as_str().is_some_and(|s| s.starts_with("gen/")))),
+        "gen/dup.py se ve antes de excluir: {before}"
+    );
+    assert!(
+        fs::read_dir(dir.join(".mcview/exists"))
+            .expect("el memo quedó escrito")
+            .flatten()
+            .count()
+            > 0,
+        "hay memos antes de excluir"
+    );
+    // La carpeta pasa a la exclusión: su memo sigue en disco, pero no se
+    // puede servir.
+    fs::write(
+        dir.join("mcview.toml"),
+        "language = \"python\"\n\n[exclude]\ndirs = [\"gen/\"]\n",
+    )
+    .unwrap();
+    let cached = run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let fresh = run_json(&dir, &["--exists", "cand.py", "--json"], true);
+    assert_eq!(
+        cached, fresh,
+        "un archivo excluido por carpeta no aparece aunque tenga memo"
+    );
+    assert!(
+        cached["by_name"].as_array().is_some_and(|a| a
+            .iter()
+            .all(|m| !m["already_in"].as_str().is_some_and(|s| s.starts_with("gen/")))),
+        "gen/dup.py ya no se ve: {cached}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reindex_sweeps_memos_of_deleted_files() {
+    let dir = project("exists-gc");
+    fs::write(dir.join("cand.py"), CANDIDATE).unwrap();
+    fs::write(dir.join("app/extra.py"), CORE).unwrap();
+    run_json(&dir, &["--exists", "cand.py", "--json"], false);
+    let memos = |d: &Path| -> usize {
+        fs::read_dir(d.join(".mcview/exists"))
+            .expect("el memo quedó escrito")
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "ent"))
+            .count()
+    };
+    assert_eq!(memos(&dir), 3, "un memo por archivo fuente");
+    fs::remove_file(dir.join("app/extra.py")).unwrap();
+    let (code, out, err) = run(&dir, &["--reindex"]);
+    assert_eq!(code, 0, "reindex: {out}{err}");
+    assert_eq!(
+        memos(&dir),
+        2,
+        "el memo del archivo borrado se limpia en --reindex"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn diff_keeps_the_base_snapshot_by_commit() {
     let dir = project("diff");
     fs::write(dir.join("app/extra.py"), CANDIDATE).unwrap();

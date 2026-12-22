@@ -1335,6 +1335,10 @@ impl Index {
                 Err(_) => continue,
             }
         }
+        // Los memos de `--exists` de archivos borrados o renombrados no se
+        // limpian solos: la mantención barre el directorio; la consulta
+        // normal no paga ese listado.
+        derived::exists_memo_gc(&cfg.root);
         let mut idx = Index::open(config_path)?;
         idx.views_graph();
         idx.pagerank();

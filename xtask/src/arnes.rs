@@ -241,6 +241,11 @@ fn asegura_release(raiz: &Path, destino: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// Componente a componente, como el código: Windows muestra `\`.
+    fn bin_de(raiz: &Path) -> PathBuf {
+        raiz.join("target").join("release").join("mcview")
+    }
+
     fn escribe_bin(ruta: &Path) {
         std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
         std::fs::write(ruta, "#!/bin/sh\necho '[]'\n").unwrap();
@@ -258,7 +263,7 @@ mod tests {
         let td = util::TempDir::new("arnes-bin").unwrap();
         let raiz = td.path().join("arbol");
         let (flag, entorno) = (td.path().join("flag"), td.path().join("entorno"));
-        let arbol = raiz.join("target/release/mcview");
+        let arbol = bin_de(&raiz);
         for b in [&flag, &entorno, &arbol] {
             escribe_bin(b);
         }
@@ -275,7 +280,7 @@ mod tests {
     #[test]
     fn binario_pedido_que_falta_dice_que_hacer() {
         let td = util::TempDir::new("arnes-falta").unwrap();
-        escribe_bin(&td.path().join("target/release/mcview"));
+        escribe_bin(&bin_de(td.path()));
         for (flag, entorno, origen) in [
             (Some("/no/existe"), None, "--mcview-bin"),
             (None, Some("/no/existe"), "MCVIEW_BIN"),
@@ -293,7 +298,7 @@ mod tests {
         let td = util::TempDir::new("arnes-sin-cargo").unwrap();
         let _candado = util::candado_env();
         let e = elige_bin(None, None, td.path()).unwrap_err();
-        assert!(e.contains("target/release/mcview"), "{e}");
+        assert!(e.contains(&bin_de(td.path()).display().to_string()), "{e}");
         assert!(e.contains("cargo build --release -p mcview-cli"), "{e}");
         assert!(e.contains("--mcview-bin o MCVIEW_BIN"), "{e}");
     }

@@ -824,6 +824,125 @@ fn locks_tool_gives_the_same_answer_as_the_cli() {
     }
 }
 
+/// Un solo contrato, por la terminal y por el MCP: (código, stderr, fila).
+/// La fila tiene que ser la misma en los dos.
+fn one_lock(tag: &str, lock: &str) -> (i32, String, serde_json::Value) {
+    let dir = fixture_locks(tag, &format!("\n[[locks]]\nname = \"mi contrato\"\n{lock}\n"));
+    let (code, out, err) = run(&dir, &["--locks", "--json"]);
+    let cli: serde_json::Value = serde_json::from_str(&out).expect("cli json");
+    let mcp = Server::start(&dir).call(1, "mcview_locks", serde_json::json!({}));
+    assert_eq!(mcp["locks"], cli["locks"], "{lock}");
+    let (plain_code, _, plain_err) = run(&dir, &["--locks"]);
+    assert_eq!((plain_code, &plain_err), (code, &err), "{lock}: con y sin --json");
+    (code, err, cli["locks"][0].clone())
+}
+
+/// AUD-13: un contrato mal escrito no verifica nada, así que `--locks` no
+/// puede salir en verde. Sale 1 y nombra el contrato y el campo.
+fn assert_badly_written(tag: &str, lock: &str, fields: &[&str]) {
+    let (code, err, row) = one_lock(tag, lock);
+    assert_eq!(row["verdict"], "EMPTY", "{lock}: {row}");
+    assert!(row["why"].is_string(), "{lock}: {row}");
+    assert_eq!(code, 1, "{lock}: {err}");
+    assert_eq!(row["mistyped"], serde_json::json!(fields), "{lock}");
+    for field in fields {
+        let says = format!("«mi contrato» is badly written: `{field}` must be text");
+        assert!(err.contains(&says), "{lock}: {err}");
+    }
+}
+
+#[test]
+fn a_lock_whose_src_is_a_list_fails_the_gate() {
+    assert_badly_written(
+        "lockssrclist",
+        "src = [\"main\"]\ndst = \"helper\"\ncannot_reach = true",
+        &["src"],
+    );
+}
+
+#[test]
+fn a_lock_whose_dst_is_a_list_fails_the_gate() {
+    assert_badly_written(
+        "locksdstlist",
+        "src = \"main\"\ndst = [\"helper\"]\ncannot_reach = true",
+        &["dst"],
+    );
+}
+
+#[test]
+fn a_lock_whose_src_is_a_number_fails_the_gate() {
+    assert_badly_written(
+        "lockssrcnum",
+        "src = 3\ndst = \"helper\"\ncannot_reach = true",
+        &["src"],
+    );
+}
+
+#[test]
+fn a_lock_whose_dst_is_a_bool_fails_the_gate() {
+    assert_badly_written(
+        "locksdstbool",
+        "src = \"main\"\ndst = true\ncannot_reach = true",
+        &["dst"],
+    );
+}
+
+#[test]
+fn a_lock_whose_guarantee_is_not_text_fails_the_gate() {
+    assert_badly_written(
+        "locksreqlist",
+        "src = \"main\"\ndst = \"helper\"\nrequires = [\"main\"]",
+        &["requires"],
+    );
+    assert_badly_written(
+        "lockscrossnum",
+        "src = \"main\"\ndst = \"helper\"\ncrosses = 3",
+        &["crosses"],
+    );
+}
+
+/// `[]`, `0` y `false` tampoco son texto: en la 0.3.1 valían por el proyecto
+/// entero y salían 1.
+#[test]
+fn a_lock_with_an_empty_non_text_endpoint_fails_the_gate() {
+    for (tag, src, dst, fields) in [
+        ("locksemptylist", "[]", "\"helper\"", &["src"][..]),
+        ("lockszero", "0", "\"helper\"", &["src"]),
+        ("locksfalse", "\"main\"", "false", &["dst"]),
+        ("locksboth", "[]", "0", &["src", "dst"]),
+    ] {
+        assert_badly_written(
+            tag,
+            &format!("src = {src}\ndst = {dst}\ncannot_reach = true"),
+            fields,
+        );
+    }
+}
+
+/// Lo que ya salía 0 o 1 con todos los campos en texto sigue igual, y nunca
+/// se anuncia como mal escrito.
+#[test]
+fn a_lock_written_in_text_keeps_its_verdict_and_exit_code() {
+    for (tag, lock, verdict, expected) in [
+        ("lockstxtbroken", "src = \"main\"\ndst = \"helper\"\ncannot_reach = true", "BROKEN", 1),
+        (
+            "lockstxtpass",
+            "src = \"app/main.py:helper\"\ndst = \"app/main.py:main\"\ncannot_reach = true",
+            "PASS",
+            0,
+        ),
+        ("lockstxtsrc", "src = \"no_existe\"\ndst = \"helper\"\ncannot_reach = true", "EMPTY", 0),
+        ("lockstxtdst", "src = \"main\"\ndst = \"no_existe\"\ncannot_reach = true", "EMPTY", 0),
+        ("lockstxtreq", "src = \"main\"\ndst = \"helper\"\nrequires = \"no_existe\"", "EMPTY", 0),
+        ("lockstxtnosrc", "dst = \"helper\"\ncannot_reach = true", "EMPTY", 0),
+    ] {
+        let (code, err, row) = one_lock(tag, lock);
+        assert_eq!((row["verdict"].as_str(), code), (Some(verdict), expected), "{lock}: {row}");
+        assert!(row.get("mistyped").is_none(), "{lock}: {row}");
+        assert!(!err.contains("badly written"), "{lock}: {err}");
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)

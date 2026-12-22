@@ -66,7 +66,23 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
         .and_then(|m| m.get(mcview_graph::contracts::BROKEN))
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
-    let code = if broken > 0 { 1 } else { 0 };
+    let display_val = |v: &serde_json::Value| match v {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    // A badly written contract verifies nothing, so the gate cannot be green.
+    let mut mistyped = false;
+    for c in report["locks"].as_array().into_iter().flatten() {
+        for field in c.get("mistyped").and_then(serde_json::Value::as_array).into_iter().flatten() {
+            mistyped = true;
+            eprintln!(
+                "mcview: [[locks]] «{}» is badly written: `{}` must be text",
+                display_val(&c["name"]),
+                display_val(field)
+            );
+        }
+    }
+    let code = i32::from(broken > 0 || mistyped);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
         return code;
@@ -76,10 +92,6 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
     println!("\n  LOCKS ON CONNECTIONS — {project}\n");
-    let display_val = |v: &serde_json::Value| match v {
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
     if let Some(rows) = report.get("locks").and_then(serde_json::Value::as_array) {
         for c in rows {
             println!(

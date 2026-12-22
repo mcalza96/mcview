@@ -71,7 +71,9 @@ fn blank(v: &Value) -> bool {
 }
 
 /// The `[[locks]]` from `cfg`, normalized. A contract with no kind, or
-/// with two, is a declaration error reported as such.
+/// with two, is a declaration error reported as such. `mistyped` lists the
+/// endpoints and guarantees that are not text: a badly written contract, not
+/// a name that resolves to nothing. `--locks` fails on it.
 pub fn read_rows(cfg: &ProjectConfig) -> Vec<Value> {
     let mut out = Vec::new();
     for (i, c) in cfg.locks.iter().enumerate() {
@@ -110,6 +112,14 @@ pub fn read_rows(cfg: &ProjectConfig) -> Vec<Value> {
                 get(kind).unwrap_or(Value::Null)
             };
             d.insert("guarantee".to_owned(), guarantee);
+        }
+        let mistyped: Vec<Value> = ["src", "dst", "requires", "crosses"]
+            .into_iter()
+            .filter(|k| get(k).is_some_and(|v| !v.is_string()))
+            .map(Value::from)
+            .collect();
+        if !mistyped.is_empty() {
+            d.insert("mistyped".to_owned(), Value::Array(mistyped));
         }
         out.push(Value::Object(d));
     }

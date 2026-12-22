@@ -17,7 +17,7 @@ than one project; otherwise it works on the directory where it started.
 | `mcview_blueprint` | `project`, `projectPath` | Nodes, edges with both counts, doors and cuts, with `responsibility` empty: that field is your work. Contract: do not add a node or an edge that is not here. |
 | `mcview_map` | `limit`, `project`, `projectPath` | Mass per file. Read it with its caveat: centrality, not importance. |
 | `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`), with the rows and order of `--status`. `aviso_config` appears when `mcview.toml` declares fewer roots than `--init` would detect today. Without `level`, the summary census. |
-| `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. |
+| `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. A row with `mistyped` is badly written: it names the fields that are not text. |
 | `mcview_primitives` | `project`, `projectPath` | Functions reimplementing a primitive declared outside its canonical implementation. |
 | `mcview_seams` | `workspace`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds `bridges`, the same as `--bridges --json`, with the shared state (same table touched without calling each other). |
 | `mcview_duplicates` | `target`, `all`, `project`, `projectPath` | EVERY duplicate (Type-1/2 groups and Type-3 pairs), or only the ones touching `target`. |

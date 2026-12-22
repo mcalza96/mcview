@@ -110,8 +110,11 @@ $ grep -n "FAIL\|ERROR" /tmp/suite.txt
 - The full suite runs once per tree, in the gate. The dev runs only the affected files
   (`-p`/`-k` or the affected-module list), until the closing verification. The supervisor verifies
   with the gate row and never re-runs the suite. It re-runs every other pasted command anyway.
-- Never wait with `sleep N` in a loop. Wait once, in the foreground: `wait <pid>`, the command
-  itself with a long enough timeout, or a script that blocks on its own lock. If it takes longer
-  than the timeout, raise the timeout.
+- Never wait with `sleep N` in a loop. Do not raise the timeout: anything
+  past ~2 min (`entregar`, tests, clippy) goes only to the background.
+  Continue with what does not depend on its result (the report, the next
+  edit) and, if nothing is left, end the turn: the session resumes with
+  the result. Wait in the foreground only for `wait <pid>` or a script
+  that blocks on its own lock.
 - Why: on one project, three days of dev sessions spent 66 minutes in `sleep` polling and 36
   minutes re-running a suite that had already passed, against 235 minutes writing code.

@@ -243,17 +243,6 @@ fn clasificar(line: &str, col: usize, name: &str, ext: &str) -> &'static str {
             }
         }
         for cand in candidates {
-            for kw in ["def ", "class "] {
-                if let Some(after) = cand.strip_prefix(kw) {
-                    let after = after.trim_start();
-                    if let Some(tail) = after.strip_prefix(name) {
-                        if tail.chars().next().is_none_or(|c| !is_word(c)) {
-                            return "definition";
-                        }
-                    }
-                }
-            }
-            // keyword followed by a tab/other whitespace run, not just ' '.
             for kw in ["def", "class"] {
                 if let Some(after) = cand.strip_prefix(kw) {
                     if after.chars().next().is_some_and(|c| c.is_whitespace()) {

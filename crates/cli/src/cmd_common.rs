@@ -70,6 +70,12 @@ pub(crate) fn print_orient_error(
     let _ = writeln!(out);
 }
 
+pub(crate) fn print_no_modules() {
+    println!("\n  \u{26a0} no [modules] in the .toml: grouping by DIRECTORY. Every row below");
+    println!("    is a folder, so this measures proximity, not lines of work. Declaring");
+    println!("    them by responsibility is what makes this table mean something.");
+}
+
 /// `str(float)` de Python para los jaccards de `--exists`: `1.0` no `1`.
 pub(crate) fn py_float(v: f64) -> String {
     let s = format!("{v}");

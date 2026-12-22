@@ -33,6 +33,13 @@ pub struct IndexEntry {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skeleton: Option<String>,
+    /// Names this symbol's body references (calls, method/field accesses,
+    /// type uses), sorted and deduplicated (T-RUST-19DH). Shape alone misses
+    /// a rewrite that keeps the logic but changes `filter/map` into `for`;
+    /// these sets are the second signal. Empty when the file carried no
+    /// refs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 impl IndexEntry {
@@ -57,6 +64,13 @@ pub struct ShapeMatch {
     pub jaccard: f64,
     pub kind: String,
     pub already_in: String,
+    /// Which signal found it (T-RUST-19DH): `shape`, `calls` or `both`.
+    #[serde(default)]
+    pub signal: String,
+    /// Calls/fields overlap behind a `calls` or `both` match, rounded like
+    /// `jaccard`; `0.0` when the refs gave no evidence.
+    #[serde(default)]
+    pub overlap: f64,
 }
 
 /// `query`'s result dict, key for key.
@@ -102,9 +116,56 @@ pub fn jaccard(a: &[u64], b: &[u64]) -> f64 {
     common as f64 / union.len() as f64
 }
 
+/// How many names two sorted, deduplicated sets share.
+fn intersection_len(a: &[String], b: &[String]) -> usize {
+    let (mut i, mut j, mut n) = (0usize, 0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                n += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    n
+}
+
+/// How alike two ref sets are, given their intersection: `(jaccard,
+/// overlap)`. Overlap is the share of the SMALLER set that is shared
+/// (intersection / min), so a rewrite that drops refs still counts; the
+/// caller applies [`MIN_SHARED_REFS`] so two tiny sets cannot match on a
+/// couple of generic names (`unwrap`, `clone`).
+fn refs_scores(inter: usize, a: usize, b: usize) -> (f64, f64) {
+    let union = a + b - inter;
+    let jaccard = if union == 0 { 0.0 } else { inter as f64 / union as f64 };
+    let min = a.min(b);
+    let overlap = if min == 0 { 0.0 } else { inter as f64 / min as f64 };
+    (jaccard, overlap)
+}
+
+/// Minimum shared names before a refs overlap counts as evidence: a
+/// handful of generic names (`new`, `map`, `to_owned`) is a coincidence of
+/// vocabulary, not a copy. Below it a tiny old set would also score 1.0.
+pub const MIN_SHARED_REFS: usize = 5;
+
+/// How many refs matches one candidate reports: enough to show the family
+/// around a rewrite, few enough to stay a warning.
+pub const REFS_TOP: usize = 5;
+
 /// `index.py:query`: does what is about to be written already exist?
 /// `index` is `(file, entries)` pairs in walk order; `new` is the
 /// candidate's entries; `rel` is excluded by string equality.
+///
+/// Two signals: the skeleton's shape (exact fingerprint first, else the
+/// best bottom-k estimate at or over `threshold`) and, since T-RUST-19DH,
+/// the calls/fields/types the body references. A rewrite can keep every
+/// call and field while changing `filter`/`map` into `for`, so a refs
+/// overlap at or over the same `threshold` (and at least
+/// [`MIN_SHARED_REFS`] shared names) is reported too, with `signal`
+/// saying which one found it.
 pub fn query(
     index: &[(String, Vec<IndexEntry>)],
     new: &[IndexEntry],
@@ -118,7 +179,6 @@ pub fn query(
     // order, with fingerprint and signature precomputed once.
     struct Old<'a> {
         entry: &'a IndexEntry,
-        hash: Option<String>,
         signature: Option<Vec<u64>>,
     }
     let mut olds: Vec<Old> = Vec::new();
@@ -131,17 +191,16 @@ pub fn query(
         for e in entries {
             let idx = olds.len();
             by_name.entry(e.name.clone()).or_default().push(idx);
-            let (hash, signature) = match &e.skeleton {
+            let signature = match &e.skeleton {
                 Some(skel) if !skel.is_empty() => {
                     let h = crate::duplicates::blake2b_hex(skel.as_bytes(), 8);
-                    by_fingerprint.entry(h.clone()).or_default().push(idx);
-                    (Some(h), Some(signature_of(skel, SIGNATURE_K)))
+                    by_fingerprint.entry(h).or_default().push(idx);
+                    Some(signature_of(skel, SIGNATURE_K))
                 }
-                _ => (None, None),
+                _ => None,
             };
             olds.push(Old {
                 entry: e,
-                hash,
                 signature,
             });
         }
@@ -159,43 +218,88 @@ pub fn query(
                 });
             }
         }
-        let Some(skel) = &s.skeleton else { continue };
-        if skel.is_empty() {
-            continue;
-        }
-        let h = crate::duplicates::blake2b_hex(skel.as_bytes(), 8);
-        if let Some(exact) = by_fingerprint.get(&h) {
-            shape_match.push(ShapeMatch {
-                name: s.name.clone(),
-                jaccard: 1.0,
-                kind: "identical".to_owned(),
-                already_in: olds[exact[0]].entry.loc(),
-            });
-            continue;
-        }
-        let sig_new = signature_of(skel, SIGNATURE_K);
-        let mut best = 0.0f64;
-        let mut where_idx: Option<usize> = None;
-        for (idx, old) in olds.iter().enumerate() {
-            let Some(sig_old) = &old.signature else {
-                continue;
-            };
-            let _ = &old.hash;
-            let j = jaccard(&sig_new, sig_old);
-            if j > best {
-                best = j;
-                where_idx = Some(idx);
-            }
-        }
-        if best >= threshold {
-            if let Some(idx) = where_idx {
+        let skel = s.skeleton.as_deref().filter(|k| !k.is_empty());
+        if let Some(skel) = skel {
+            let h = crate::duplicates::blake2b_hex(skel.as_bytes(), 8);
+            if let Some(exact) = by_fingerprint.get(&h) {
                 shape_match.push(ShapeMatch {
                     name: s.name.clone(),
-                    jaccard: py_round(best, 2),
+                    jaccard: 1.0,
+                    kind: "identical".to_owned(),
+                    already_in: olds[exact[0]].entry.loc(),
+                    signal: "shape".to_owned(),
+                    overlap: 0.0,
+                });
+                continue;
+            }
+        }
+        let sig_new = skel.map(|k| signature_of(k, SIGNATURE_K));
+        let mut best_shape = 0.0f64;
+        let mut shape_idx: Option<usize> = None;
+        // Every refs match over the threshold, `(old index, overlap,
+        // shape)`, kept as a list: the signal answers «check these», and
+        // the real twin is not always the single best-scoring one. Among
+        // equal overlaps the structurally closer entry goes first.
+        let mut ref_hits: Vec<(usize, f64, f64)> = Vec::new();
+        for (idx, old) in olds.iter().enumerate() {
+            let shape = match (&sig_new, &old.signature) {
+                (Some(a), Some(b)) => jaccard(a, b),
+                _ => 0.0,
+            };
+            if shape > best_shape {
+                best_shape = shape;
+                shape_idx = Some(idx);
+            }
+            if !s.refs.is_empty() && !old.entry.refs.is_empty() {
+                let inter = intersection_len(&s.refs, &old.entry.refs);
+                // Below the evidence floor a pair is not even a candidate:
+                // a handful of generic names is a coincidence of
+                // vocabulary, and a tiny old set would score 1.0 on them.
+                if inter >= MIN_SHARED_REFS {
+                    let (_, overlap) = refs_scores(inter, s.refs.len(), old.entry.refs.len());
+                    if overlap >= threshold {
+                        ref_hits.push((idx, overlap, shape));
+                    }
+                }
+            }
+        }
+        ref_hits.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        ref_hits.truncate(REFS_TOP);
+        if best_shape >= threshold {
+            if let Some(idx) = shape_idx {
+                let both = ref_hits
+                    .iter()
+                    .find(|(i, ..)| *i == idx)
+                    .map(|(_, o, _)| *o);
+                shape_match.push(ShapeMatch {
+                    name: s.name.clone(),
+                    jaccard: py_round(best_shape, 2),
                     kind: "similar".to_owned(),
                     already_in: olds[idx].entry.loc(),
+                    signal: if both.is_some() { "both" } else { "shape" }.to_owned(),
+                    overlap: both.map(|o| py_round(o, 2)).unwrap_or(0.0),
                 });
+                ref_hits.retain(|(i, ..)| *i != idx);
             }
+        }
+        for (idx, overlap, _) in ref_hits {
+            let j = match (&sig_new, &olds[idx].signature) {
+                (Some(a), Some(b)) => jaccard(a, b),
+                _ => 0.0,
+            };
+            shape_match.push(ShapeMatch {
+                name: s.name.clone(),
+                jaccard: py_round(j, 2),
+                kind: "similar".to_owned(),
+                already_in: olds[idx].entry.loc(),
+                signal: "calls".to_owned(),
+                overlap: py_round(overlap, 2),
+            });
         }
     }
     ExistsResult {
@@ -216,12 +320,23 @@ mod tests {
             line,
             kind: kind.to_owned(),
             skeleton: skeleton.map(str::to_owned),
+            refs: Vec::new(),
         }
+    }
+
+    /// A sorted ref set, as the index builder delivers it.
+    fn refs(names: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     const SKEL: &str = "Module([Assign(), Assign(), Return(value=Name(id='_'))])";
     const SKEL_SIMILAR: &str =
         "Module([Assign(), Assign(), Assign(), Return(value=Name(id='_'))])";
+    /// A skeleton far enough that shape alone answers nothing.
+    const SKEL_FAR: &str = "Module([For(), If(), Expr(value=Call(func=Attribute()))])";
 
     #[test]
     fn identical_shape_and_name_match_exclude_self() {
@@ -266,5 +381,53 @@ mod tests {
         let other = signature_of(SKEL_SIMILAR, SIGNATURE_K);
         let j = jaccard(&sig, &other);
         assert!(j > 0.5 && j < 1.0, "j={j}");
+    }
+
+    #[test]
+    fn refs_find_a_rewrite_the_shape_misses() {
+        let mut old = entry("firm_callers_from_outside", "orient.rs", 700, "function", Some(SKEL));
+        old.refs = refs(&[
+            "as_str", "collect", "contains", "entry", "find", "graph", "insert", "loc", "map",
+            "or_default", "strong_edges", "symbol", "symbols", "to_owned",
+        ]);
+        let index = vec![("orient.rs".to_owned(), vec![old])];
+        // The rewrite: same calls and fields, a different shape.
+        let mut new = entry("llamadores_externos", "draft.rs", 1, "function", Some(SKEL_FAR));
+        new.refs = refs(&[
+            "as_str", "contains", "entry", "graph", "insert", "loc", "map", "or_default", "push",
+            "strong_edges", "symbol", "symbols", "to_owned", "unwrap_or_else",
+        ]);
+        let r = query(&index, &[new], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(r.by_shape.len(), 1, "{r:?}");
+        assert_eq!(r.by_shape[0].signal, "calls", "{r:?}");
+        assert_eq!(r.by_shape[0].already_in, "orient.rs:700");
+        assert!(r.by_shape[0].overlap >= DEFAULT_THRESHOLD, "{r:?}");
+    }
+
+    #[test]
+    fn a_tiny_old_set_is_not_a_match() {
+        // 3 shared names out of 3 old ones is overlap 1.0, but below the
+        // evidence floor: a short helper must not shadow the real twin.
+        let mut old = entry("helper_corto", "a.rs", 9, "function", None);
+        old.refs = refs(&["entry", "or_default", "symbol"]);
+        let index = vec![("a.rs".to_owned(), vec![old])];
+        let mut new = entry("llamadores", "b.rs", 1, "function", Some(SKEL_FAR));
+        new.refs = refs(&[
+            "as_str", "contains", "entry", "graph", "insert", "loc", "map", "or_default", "symbol",
+            "to_owned",
+        ]);
+        let r = query(&index, &[new], "b.rs", DEFAULT_THRESHOLD);
+        assert!(r.by_shape.is_empty(), "{r:?}");
+    }
+
+    #[test]
+    fn one_shared_ref_is_not_evidence() {
+        let mut old = entry("viejo", "a.rs", 3, "function", Some(SKEL));
+        old.refs = refs(&["clone", "len", "push"]);
+        let index = vec![("a.rs".to_owned(), vec![old])];
+        let mut new = entry("nuevo", "b.rs", 1, "function", Some(SKEL_FAR));
+        new.refs = refs(&["clone", "otra_cosa", "y_otra"]);
+        let r = query(&index, &[new], "b.rs", DEFAULT_THRESHOLD);
+        assert!(r.by_shape.is_empty(), "{r:?}");
     }
 }

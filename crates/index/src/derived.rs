@@ -780,6 +780,43 @@ pub(crate) fn services_declared(cfg: &FactsConfig) -> Vec<(String, String)> {
     }
 }
 
+/// Nombres que el cuerpo de UN símbolo referencia (llamadas, accesos a
+/// métodos/campos, usos de tipos), ordenados y sin repetir: la segunda
+/// señal de `--exists` (T-RUST-19DH). El rango es el del símbolo
+/// (`line..=end`) con la regla de la función más interna que ya usan los
+/// homónimos: las referencias de un closure quedan en la función que lo
+/// contiene y las de una `fn` anidada no se filtran al padre. Los nombres
+/// que el propio símbolo liga (parámetros y locales) se descartan: una
+/// lectura de variable no es una llamada ni un acceso a campo o tipo.
+fn symbol_refs(facts: &FileFacts, sym: &mcview_facts::SymbolFact) -> Vec<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for s in &facts.ref_sites {
+        if s.name.is_empty() || s.line < sym.line || s.line > sym.end {
+            continue;
+        }
+        if facts.symbols.iter().any(|o| {
+            o.kind == "function"
+                && (o.line, &o.name) != (sym.line, &sym.name)
+                && o.line <= s.line
+                && s.line <= o.end
+                && (o.end - o.line) < (sym.end - sym.line)
+        }) {
+            continue;
+        }
+        out.insert(s.name.clone());
+    }
+    if let Some(scope) = facts
+        .locales
+        .iter()
+        .find(|l| l.line == sym.line && l.name == sym.name)
+    {
+        for bound in &scope.names {
+            out.remove(bound);
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Entradas del índice para un archivo (`graph/index.py:_analyze_source`):
 /// funciones y clases en orden de hechos (walk BFS, como `ast.walk`), con
 /// la huella solo si alcanza el mínimo duro del índice (4 statements).
@@ -809,6 +846,7 @@ fn index_entries(
             line: sym.line,
             kind: sym.kind.clone(),
             skeleton,
+            refs: symbol_refs(facts, sym),
         });
     }
     out

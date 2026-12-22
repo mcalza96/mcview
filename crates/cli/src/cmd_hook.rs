@@ -1472,13 +1472,20 @@ pub(crate) fn render_exists(rel: &str, v: &Value) -> Option<String> {
     )];
     let mut optional = Vec::new();
     for c in &by_shape {
-        optional.push(format!(
-            "- {}: {} shape (jaccard {:.2}) to {}",
-            c["name"].as_str().unwrap_or("?"),
-            c["kind"].as_str().unwrap_or("?"),
-            c["jaccard"].as_f64().unwrap_or(0.0),
-            c["already_in"].as_str().unwrap_or("?")
-        ));
+        let name = c["name"].as_str().unwrap_or("?");
+        let kind = c["kind"].as_str().unwrap_or("?");
+        let jaccard = c["jaccard"].as_f64().unwrap_or(0.0);
+        let already = c["already_in"].as_str().unwrap_or("?");
+        optional.push(match c["signal"].as_str().unwrap_or("shape") {
+            "calls" => format!(
+                "- {name}: shares calls/fields with {already} (overlap {:.2})",
+                c["overlap"].as_f64().unwrap_or(0.0)
+            ),
+            "both" => format!(
+                "- {name}: {kind} shape (jaccard {jaccard:.2}) and shares calls/fields with {already}"
+            ),
+            _ => format!("- {name}: {kind} shape (jaccard {jaccard:.2}) to {already}"),
+        });
     }
     for c in &by_name {
         optional.push(format!(

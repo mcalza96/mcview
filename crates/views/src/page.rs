@@ -695,9 +695,7 @@ fn to_journey(node: &StepNode) -> JourneyNode {
         loc: node.loc.clone(),
         id: node.id.clone(),
         steps: node.steps.iter().map(to_journey).collect(),
-        // Python's journey reads `veces`; sequence nodes carry `times`,
-        // so on this path the count is always 1 — preserved as-is.
-        veces: 1,
+        veces: node.times.unwrap_or(1) as i64,
         ejecutado: node.ejecutado,
         already_told: node
             .already_told

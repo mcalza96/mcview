@@ -1184,22 +1184,18 @@ fn plat_cross(t: &str, u: &str) -> bool {
 /// `return c.json(...)`, so returns are deaf by design). Tokens are
 /// whole node names (never substrings: `formattedValue` and
 /// `qualified_identifier` carry no `for`/`if`); a token counts when
-/// it starts with a hint and either holds an underscore
+/// it starts with a keyword and either holds an underscore
 /// (`if_statement`, `for_in_statement`) or is a bare keyword
 /// (`If`, `while`, …). Covers tree rows, Rust rows and Python
 /// elements in one pass, nested shapes included.
 fn is_control_token(token: &str) -> bool {
-    const HINTS: &[&str] = &[
+    const KEYWORDS: &[&str] = &[
         "if", "throw", "raise", "try", "except", "catch", "finally", "for", "while", "loop",
         "switch", "match", "break", "continue",
     ];
-    const BARE: &[&str] = &[
-        "if", "throw", "raise", "try", "except", "catch", "finally", "for", "while", "loop",
-        "switch", "match", "break", "continue",
-    ];
-    HINTS
+    KEYWORDS
         .iter()
-        .any(|h| token.starts_with(h) && (token.contains('_') || BARE.contains(&token)))
+        .any(|k| token.starts_with(k) && (token.contains('_') || KEYWORDS.contains(&token)))
 }
 
 /// The control-flow signature of one copy: the sorted multiset of

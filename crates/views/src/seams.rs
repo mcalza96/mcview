@@ -10,8 +10,7 @@
 //! real Python functions, and `crates/views/tests/seams_parity.rs` checks
 //! this module against them.
 //!
-//! `print_rows`/`print_bridges`/`print_crossings`/`print_reach` are CLI
-//! presentation and stay in Python (T-RUST-07).
+//! The text output is CLI presentation: `cmd_seams.rs` and `cmd_reach.rs`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -667,12 +666,6 @@ pub fn crossings(
 
 pub const DEFAULT_TOPE_BYTES: u64 = 2_000_000;
 
-/// Where each literal appears, in ANY text file under the given dirs.
-/// Directories starting with `.` or excluded by `[exclude].dirs` (the one
-/// rule in `mcview_facts::exclude`) are pruned; files over `tope_bytes`,
-/// unreadable or not valid UTF-8 are skipped — binaries are skipped by
-/// decoding failure, not by an extension list. `root` is the project root
-/// that path-form entries are relative to.
 /// La ruta con `/` en todo sistema: las menciones se comparan con
 /// patrones escritos con `/` (`inert`, prefijos del repo).
 fn ruta_con_barras(path: &std::path::Path) -> String {
@@ -684,6 +677,12 @@ fn ruta_con_barras(path: &std::path::Path) -> String {
     }
 }
 
+/// Where each literal appears, in ANY text file under the given dirs.
+/// Directories starting with `.` or excluded by `[exclude].dirs` (the one
+/// rule in `mcview_facts::exclude`) are pruned; files over `tope_bytes`,
+/// unreadable or not valid UTF-8 are skipped — binaries are skipped by
+/// decoding failure, not by an extension list. `root` is the project root
+/// that path-form entries are relative to.
 pub fn scan_mentions(
     literals: &[String],
     root: &Path,

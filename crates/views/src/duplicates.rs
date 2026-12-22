@@ -436,7 +436,6 @@ pub fn grupo_es_espejo(symbols: &[DupSymbol]) -> bool {
 ///
 /// Espejos (T-RUST-18P): los grupos/pares marcados con [`grupo_es_espejo`]
 /// van al final de su lista (orden estable, sin descartar nada).
-/// van al final de su lista (orden estable, sin descartar nada).
 pub fn analyze(
     entries: &[SkeletonEntry],
     threshold: f64,

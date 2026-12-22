@@ -1,5 +1,5 @@
-//! Which process each thing runs in — `views/services.py` minus
-//! `print_rows` (CLI presentation, like every view here).
+//! Which process each thing runs in — mirror of `views/services.py`; the
+//! text output lives in the CLI, like every view here.
 //!
 //! A service is not declared by directory: each process declares its
 //! entrypoint file in `[services]`, and the reach is the forward closure

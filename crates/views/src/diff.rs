@@ -847,8 +847,9 @@ pub fn best_twins(dups: &[DupIntroducida]) -> Vec<&DupIntroducida> {
 ///
 /// `clean` is not "no signals": a report with any orphan, any lost product
 /// reachability or any lost last product use is `review` even if the label
-/// would otherwise be clean (T-RUST-19DM). Other signals (NET-REDUCE, cold
-/// surface) stay informative without forcing review, as before.
+/// would otherwise be clean (T-RUST-19DM). New core surface in a cold zone
+/// also forces review (its signal starts with `adds`); NET-REDUCE and moved
+/// twins stay informative.
 pub fn verdict(d: &DiffReport) -> Verdict {
     let mut signals: Vec<String> = Vec::new();
     let mut revisar = false;

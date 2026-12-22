@@ -1,0 +1,39 @@
+# Manifiesto congelado del oráculo de compilador (T-RUST-19DA).
+#
+# Se congela ANTES de la primera corrida: la verdad contra la que se mide
+# (crate, commit y features) se decide de antemano y no se ajusta después
+# de ver los resultados. Cambiarlo es un ticket aparte, no un retoque.
+#
+#   cargo run -p xtask -- oraculo-rust
+#
+# La entrada `local` se mide sobre el árbol donde corre el comando (el
+# commit queda como procedencia: la corrida imprime el HEAD actual y avisa
+# si difiere). Las entradas `git` se traen a una carpeta temporal, fijadas
+# al commit de abajo, y se borran al terminar.
+version = 1
+
+# mcview mismo: todas las cajas de biblioteca del workspace. `xtask` queda
+# fuera porque el oráculo vive ahí y medirse a sí mismo mezcla causa y
+# efecto.
+[[crates]]
+nombre = "mcview"
+tipo = "local"
+commit = "cbbc92a83ba9cee8c5adb7114511e2cf97f49914"
+paquetes = [
+  "mcview-facts",
+  "mcview-extract",
+  "mcview-graph",
+  "mcview-views",
+  "mcview-index",
+  "mcview-cli",
+]
+
+# Crate externo chico y estable (el ejemplo del ticket): regex-syntax del
+# repo de regex, tag 1.11.1 (commit pelado del tag).
+[[crates]]
+nombre = "regex-syntax"
+tipo = "git"
+url = "https://github.com/rust-lang/regex"
+commit = "9870c06e6c772daaad7ab612faab29130753e41c"
+paquete = "regex-syntax"
+features = []

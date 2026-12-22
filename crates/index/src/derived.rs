@@ -936,6 +936,7 @@ fn build_exists_index(
         root: &Path,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
+        excludes: &mut mcview_facts::DirExcludes,
         lang: &str,
         out: &mut Vec<(String, PathBuf)>,
     ) {
@@ -948,8 +949,8 @@ fn build_exists_index(
         for entry in entries.flatten() {
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {
@@ -972,11 +973,13 @@ fn build_exists_index(
             out.push((rel, path));
         }
         for d in dirs {
-            walk(&d, root, cfg, excluded, lang, out);
+            walk(&d, root, cfg, excluded, excludes, lang, out);
         }
     }
     let mut files = Vec::new();
-    walk(root, root, cfg, excluded, lang, &mut files);
+    let mut excludes = cfg.dir_excludes();
+    walk(root, root, cfg, excluded, &mut excludes, lang, &mut files);
+    excludes.warn_unmatched();
     // Read the facts the index already holds instead of parsing every file
     // again: the pack is keyed by content and path, so a hit is exactly what
     // the extractor would produce now. Read only: no put, no flush, so the
@@ -1354,7 +1357,35 @@ pub(crate) fn exists_query(
 
 #[cfg(test)]
 mod tests {
-    use super::{field_names, statement_count};
+    use super::{build_exists_index, field_names, statement_count};
+
+    /// T-RUST-19DT: el recorrido de `--exists` poda con la misma regla.
+    #[test]
+    fn exists_index_prunes_exclude_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "mcview-derived-exclude-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(root.join("target/debug")).expect("target");
+        std::fs::write(root.join("src/a.py"), "def alfa():\n    return 1\n").expect("a");
+        std::fs::write(root.join("target/debug/gen.py"), "def basura():\n    return 0\n")
+            .expect("gen");
+        let mut cfg = mcview_facts::Config {
+            root: root.clone(),
+            language: "python".to_owned(),
+            ..mcview_facts::Config::default()
+        };
+        cfg.ignored_dirs.insert("target/".to_owned());
+        let files = build_exists_index(&root, &cfg, &[], "python");
+        let rels: Vec<&str> = files.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert_eq!(rels, vec!["src/a.py"], "target/ queda fuera del índice de --exists");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn field_names_come_from_the_symbol_text_not_the_facts() {

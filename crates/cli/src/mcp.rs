@@ -14,7 +14,7 @@
 //! skipped), exactly the Python `_Cache` stamp rule. The config is reloaded
 //! on every call; a changed stamp rebuilds the project.
 
-use mcview_facts::{discover, Config as FactsConfig};
+use mcview_facts::{discover, Config as FactsConfig, DirExcludes};
 use mcview_graph::contracts::{self, Kind as ContractKind};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -30,6 +30,16 @@ const PROTOCOL: &str = "2024-11-05";
 const VERSION: &str = "1.0.0";
 const INSTRUCTIONS: &str = include_str!("mcp_instructions.txt");
 const TOOLS_JSON: &str = include_str!("mcp_tools.json");
+
+/// Where `mcp_instructions.txt` inserts the question→command card: the text
+/// keeps the marker, never a copy of the card (T-RUST-19DE).
+const CARD_MARKER: &str = "{{card}}";
+
+/// The server instructions with the card filled in from its single source
+/// (`crate::card::CARD`).
+fn instructions() -> String {
+    INSTRUCTIONS.replace(CARD_MARKER, crate::card::CARD)
+}
 
 const CAVEAT_MASS: &str = "mass is STRUCTURAL CENTRALITY, not importance and not real frequency. Measured against a runtime probe it does NOT predict execution (AUC 0.506). A file at the top is one that many paths from the roots cross — plumbing, usually.";
 const CAVEAT_DEAD: &str = "DEAD_CANDIDATE is a HYPOTHESIS, not a deletion order: it means no static evidence of use. Names reached only through a string (a registry, mock.patch, config dispatch) are invisible to it. Confirm with runtime or by hand before deleting.";
@@ -239,8 +249,8 @@ impl Project {
 }
 
 /// Python `_Cache._newest`: max mtime over `.py`/`.ts`/`.tsx`/`.toml` files
-/// under the root, ignored directory names pruned.
-fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
+/// under the root, `[exclude].dirs` pruned by the one rule.
+fn newest_mtime(root: &Path, excludes: &mut DirExcludes) -> f64 {
     let mut newest = 0.0f64;
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -252,11 +262,8 @@ fn newest_mtime(root: &Path, ignored: &BTreeSet<String>) -> f64 {
             let path = entry.path();
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if !ignored.contains(&name) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) {
                     stack.push(path);
                 }
                 continue;
@@ -301,7 +308,9 @@ impl Server {
     /// Python `_Cache.get`: reload the config, stamp-check, reuse or rebuild.
     fn project(&mut self, cfg_path: &str) -> Result<&mut Project, CallErr> {
         let cfg = FactsConfig::load(Path::new(cfg_path)).map_err(|e| CallErr::Fail(e))?;
-        let stamp = newest_mtime(&cfg.root, &cfg.ignored_dirs);
+        let mut excludes = cfg.dir_excludes();
+        let stamp = newest_mtime(&cfg.root, &mut excludes);
+        excludes.warn_unmatched();
         let hit = match self.cache.get_mut(cfg_path) {
             Some((hit_stamp, project)) if *hit_stamp == stamp => {
                 project.fresh_cfg = cfg.clone();
@@ -1795,7 +1804,7 @@ pub fn serve() -> i32 {
                                     ("version", Value::String(VERSION.to_owned())),
                                 ]),
                             ),
-                            ("instructions", Value::String(INSTRUCTIONS.to_owned())),
+                            ("instructions", Value::String(instructions())),
                         ]),
                     ),
                 ]);
@@ -1901,4 +1910,47 @@ pub fn serve() -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// T-RUST-19DT: el sello de la caché del MCP poda `[exclude].dirs` con la
+    /// misma regla (un archivo bajo una carpeta excluida no mueve el sello).
+    #[test]
+    fn newest_mtime_prunes_exclude_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "mcview-mcp-newest-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(root.join("target")).expect("target");
+        let set = |rel: &str, secs: u64| {
+            let path = root.join(rel);
+            std::fs::write(&path, "x = 1\n").expect("write");
+            let file = std::fs::File::options().write(true).open(&path).expect("open");
+            file.set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+            )
+            .expect("set mtime");
+        };
+        set("src/a.py", 1_000);
+        set("target/gen.py", 2_000);
+
+        let mut excludes = DirExcludes::new();
+        excludes.declare("target/");
+        assert_eq!(
+            newest_mtime(&root, &mut excludes),
+            1_000.0,
+            "gen.py en target/ no mueve el sello"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

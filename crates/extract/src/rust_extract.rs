@@ -69,18 +69,13 @@
 //! discarding was turning one bad binding into a file with no facts at
 //! all, absolute cross-crate calls included.
 
+use crate::children_of;
 use mcview_facts::{BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
-}
-
-fn children_of<'a>(node: Node<'a>) -> Vec<Node<'a>> {
-    (0..node.child_count())
-        .filter_map(|i| node.child(i))
-        .collect()
 }
 
 /// Preorder walk, children left to right.
@@ -390,28 +385,30 @@ fn outermost_path<'a>(mut node: Node<'a>, parents: &HashMap<usize, Node<'a>>) ->
 /// (call arguments, array elements, block statements, operands…): a use.
 /// Only the excluding roles are named; everything else falls open.
 fn role_field(parent: Node, child: Node) -> Option<&'static str> {
-    for i in 0..parent.child_count() {
-        let Some(c) = parent.child(i) else {
-            continue;
-        };
-        if c != child {
-            continue;
-        }
-        return match parent.field_name_for_child(i as u32) {
-            Some("name") => Some("name"),
-            Some("function") => Some("function"),
-            Some("macro") => Some("macro"),
-            Some("pattern") => Some("pattern"),
-            Some("parameters") => Some("parameters"),
-            Some("type") => Some("type"),
-            Some("return_type") => Some("return_type"),
-            Some("trait") => Some("trait"),
-            Some("alias") => Some("alias"),
-            Some("path") => Some("path"),
-            _ => None,
-        };
+    let mut cursor = parent.walk();
+    if !cursor.goto_first_child() {
+        return None;
     }
-    None
+    loop {
+        if cursor.node() == child {
+            return match cursor.field_name() {
+                Some("name") => Some("name"),
+                Some("function") => Some("function"),
+                Some("macro") => Some("macro"),
+                Some("pattern") => Some("pattern"),
+                Some("parameters") => Some("parameters"),
+                Some("type") => Some("type"),
+                Some("return_type") => Some("return_type"),
+                Some("trait") => Some("trait"),
+                Some("alias") => Some("alias"),
+                Some("path") => Some("path"),
+                _ => None,
+            };
+        }
+        if !cursor.goto_next_sibling() {
+            return None;
+        }
+    }
 }
 
 /// Whether an expression-position identifier is a use of a symbol: every
@@ -936,6 +933,27 @@ fn local_bindings<'a>(
     (traits, types)
 }
 
+/// One function's locals: trait-indicating names and declared type nodes.
+type LocalBindings<'a> = (
+    BTreeMap<String, Vec<String>>,
+    BTreeMap<String, Node<'a>>,
+);
+
+/// [`local_bindings`] memoized per function. It is a full walk of the
+/// function body, and the site loop asks for it once per method call with an
+/// identifier receiver: without the memo a function pays its own subtree
+/// again for every call it contains (quadratic in the number of calls).
+fn local_bindings_cached<'a, 'c>(
+    cache: &'c mut HashMap<usize, LocalBindings<'a>>,
+    fn_node: Node<'a>,
+    src: &str,
+) -> (&'c BTreeMap<String, Vec<String>>, &'c BTreeMap<String, Node<'a>>) {
+    let entry = cache
+        .entry(fn_node.id())
+        .or_insert_with(|| local_bindings(fn_node, src));
+    (&entry.0, &entry.1)
+}
+
 /// The trait a `for` iterable's elements indicate: unwrap `&`, parens
 /// and `iter()`/`iter_mut()`/`into_iter()` calls to the base, read the
 /// base's declared type (parameter, let-bound, or a same-file struct
@@ -1002,6 +1020,7 @@ fn method_receiver_trait<'a>(
     src: &str,
     parents: &HashMap<usize, Node<'a>>,
     fields: &StructFields<'a>,
+    bindings: &mut HashMap<usize, LocalBindings<'a>>,
 ) -> Option<Vec<String>> {
     let func = call.child_by_field_name("function")?;
     if func.kind() != "field_expression" {
@@ -1021,7 +1040,7 @@ fn method_receiver_trait<'a>(
         "identifier" => {
             let name = text(base, src).to_owned();
             let fnode = enclosing_fn(call, parents)?;
-            let (traits, types) = local_bindings(fnode, src);
+            let (traits, types) = local_bindings_cached(bindings, fnode, src);
             if chain.is_empty() {
                 return traits.get(&name).cloned();
             }
@@ -1335,11 +1354,12 @@ fn local_type_env(
     free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
     method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
     parents: &HashMap<usize, Node>,
+    // Nombres que la función liga en cualquier punto (parámetros, lets,
+    // patrones): un local así sombrea a la función libre homónima. El
+    // llamante ya lo recorrió una vez por función y lo reusa.
+    bound_here: &BTreeSet<String>,
 ) -> BTreeMap<String, String> {
     let generics: BTreeSet<String> = generic_bounds(fn_node, src).into_keys().collect();
-    // Nombres que la función liga en cualquier punto (parámetros, lets,
-    // patrones): un local así sombrea a la función libre homónima.
-    let bound_here: BTreeSet<String> = own_bound(fn_node, src);
     // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
     // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
     // sobrevive el nombre con UN evento y de tipo conocido.
@@ -1886,20 +1906,15 @@ fn inline_mods<'a>(
 /// (comments between attribute and item don't break it): the shared walk
 /// behind `preceding_attributes` and the `cfg(test)` check.
 fn preceding_attr_items(node: Node) -> Vec<Node> {
-    let Some(parent) = node.parent() else {
-        return Vec::new();
-    };
-    let siblings = children_of(parent);
-    let Some(idx) = siblings.iter().position(|&s| s == node) else {
-        return Vec::new();
-    };
     let mut items = Vec::new();
-    for sib in siblings[..idx].iter().rev() {
+    let mut cur = node;
+    while let Some(sib) = cur.prev_sibling() {
         match sib.kind() {
-            "attribute_item" => items.push(*sib),
-            "comment" => continue,
+            "attribute_item" => items.push(sib),
+            "comment" => {}
             _ => break,
         }
+        cur = sib;
     }
     items.reverse();
     items
@@ -2759,34 +2774,20 @@ fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
 /// Attribute names carried by the `attribute_item` siblings immediately
 /// preceding `node` (comments between attribute and item don't break it).
 fn preceding_attributes(node: Node, src: &str) -> Vec<String> {
-    let Some(parent) = node.parent() else {
-        return Vec::new();
-    };
-    let siblings = children_of(parent);
-    let Some(idx) = siblings.iter().position(|&s| s == node) else {
-        return Vec::new();
-    };
     let mut names = Vec::new();
-    for sib in siblings[..idx].iter().rev() {
-        match sib.kind() {
-            "attribute_item" => {
-                if let Some(attr) = children_of(*sib)
-                    .into_iter()
-                    .find(|c| c.is_named() && c.kind() == "attribute")
-                {
-                    if let Some(head) = children_of(attr).into_iter().find(|c| c.is_named()) {
-                        let name = last_segment(text(head, src));
-                        if !name.is_empty() {
-                            names.push(name);
-                        }
-                    }
+    for sib in preceding_attr_items(node) {
+        if let Some(attr) = children_of(sib)
+            .into_iter()
+            .find(|c| c.is_named() && c.kind() == "attribute")
+        {
+            if let Some(head) = children_of(attr).into_iter().find(|c| c.is_named()) {
+                let name = last_segment(text(head, src));
+                if !name.is_empty() {
+                    names.push(name);
                 }
             }
-            "comment" => continue,
-            _ => break,
         }
     }
-    names.reverse();
     names
 }
 
@@ -3024,10 +3025,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             } else {
                 child_under
             };
-            for i in (0..n.child_count()).rev() {
-                let Some(c) = n.child(i) else {
-                    continue;
-                };
+            for c in children_of(n).into_iter().rev() {
                 parents.insert(c.id(), n);
                 stack.push((c, child_under));
             }
@@ -3131,6 +3129,13 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         sym.module = mods.join("::");
     }
 
+    // `own_bound` es un recorrido completo del cuerpo: se hace una vez por
+    // función y sirve a los ámbitos léxicos y al tipo de cada local.
+    let fn_bound: HashMap<usize, BTreeSet<String>> = function_nodes
+        .iter()
+        .map(|&n| (n.id(), own_bound(n, src)))
+        .collect();
+
     // T-RUST-19M: métodos dentro de `impl Trait for Tipo`, en orden de
     // walk. T-RUST-19AE (d): también los tipos y consts asociados
     // (`type Item`, `const N`) del mismo `impl`: el grafo los mantiene
@@ -3207,7 +3212,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             .child_by_field_name("name")
             .map(|m| text(m, src).to_owned())
             .unwrap_or_default();
-        locales_map.insert((line_of(n), name), own_bound(n, src));
+        locales_map.insert((line_of(n), name), fn_bound[&n.id()].clone());
     }
     let locales: Vec<LocaleScope> = locales_map
         .into_iter()
@@ -3322,6 +3327,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             &free_returns,
             &method_returns,
             &parents,
+            &fn_bound[&n.id()],
         );
         fn_types.insert(n.id(), env);
     }
@@ -3334,6 +3340,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // ANOTHER file of the crate, in walk order (same-file invocations
     // travel as firm `ref_sites` above and are never recorded here).
     let mut usos_macro: Vec<MacroUse> = Vec::new();
+    // `local_bindings` por función, calculado en el primer sitio que lo pide
+    // y reusado por el resto de los sitios de esa misma función.
+    let mut local_bindings_memo: HashMap<usize, LocalBindings> = HashMap::new();
     for &n in &nodes {
         match n.kind() {
             "call_expression" => {
@@ -3379,7 +3388,13 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             }
                         }
                         if segs.is_none() {
-                            if let Some(tr) = method_receiver_trait(n, src, &parents, &sfields) {
+                            if let Some(tr) = method_receiver_trait(
+                                n,
+                                src,
+                                &parents,
+                                &sfields,
+                                &mut local_bindings_memo,
+                            ) {
                                 let mut full = tr;
                                 full.push(name.clone());
                                 segs = Some(full);

@@ -530,7 +530,7 @@ fn es_hija_directa(parent: &str, rel: &str) -> bool {
 /// Valores `path = "..."` de un `Cargo.toml` (T-RUST-19AS): la forma en que
 /// el proyecto usa código ajeno como dependencia por ruta (también dentro
 /// de `[patch]`). Solo la clave exacta `path` con cadena.
-fn cargo_path_deps(texto: &str) -> Vec<String> {
+pub(crate) fn cargo_path_deps(texto: &str) -> Vec<String> {
     let doc: toml::Value = match toml::from_str(texto) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
@@ -765,6 +765,19 @@ pub(crate) fn glob_rel(root: &Path, pattern: &str) -> Vec<String> {
         }
     }
     cur
+}
+
+/// Miembros de un workspace: las carpetas que calzan con algún patrón y
+/// traen `manifiesto`. Ordenadas y sin repetir.
+pub(crate) fn workspace_dirs(root: &Path, patrones: &[String], manifiesto: &str) -> Vec<String> {
+    let mut dirs: Vec<String> = patrones
+        .iter()
+        .flat_map(|p| glob_rel(root, p))
+        .filter(|d| root.join(d).join(manifiesto).is_file())
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
 }
 
 // --------------------------------------------- detect: workflow scripts

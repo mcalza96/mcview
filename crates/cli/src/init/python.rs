@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, module_file, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match, Lector};
+use super::common::{Findings, read, is_aux, module_file, workspace_dirs, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, join_rel, normpath, seg_match, Lector};
 
 
 
@@ -1615,21 +1615,7 @@ fn workspace_member_dirs(root: &Path, doc: &toml::Value) -> Vec<String> {
             }
         }
     }
-    let mut dirs: Vec<String> = Vec::new();
-    for pat in patterns {
-        let mut hits = glob_rel(root, &pat);
-        hits.sort();
-        for hit in hits {
-            if root.join(&hit).is_dir()
-                && root.join(&hit).join("pyproject.toml").is_file()
-                && !dirs.contains(&hit)
-            {
-                dirs.push(hit);
-            }
-        }
-    }
-    dirs.sort();
-    dirs
+    workspace_dirs(root, &patterns, "pyproject.toml")
 }
 
 /// `mod:func` de consola: `None` si el módulo está malformado; sin `:` solo

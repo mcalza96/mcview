@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, glob_rel, Lector, cabecera_generada};
+use mcview_extract::typescript::{
+    ASTRO_ROUTE_DECORATOR, ASTRO_VERBS, REACT_ROUTER_ROOT_DECORATOR, REACT_ROUTER_ROOT_EXPORTS,
+};
+use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, workspace_dirs, Lector, cabecera_generada};
 
 
 
@@ -634,20 +637,10 @@ pub(crate) fn js_package_dirs(root: &Path) -> Vec<String> {
     if let Ok(src) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
         patterns.extend(pnpm_workspace_patterns(&src));
     }
-    let mut dirs: Vec<String> = vec![String::new()];
-    for pat in patterns {
-        let mut hits = glob_rel(root, &pat);
-        hits.sort();
-        for hit in hits {
-            if root.join(&hit).is_dir()
-                && root.join(&hit).join("package.json").is_file()
-                && !dirs.contains(&hit)
-            {
-                dirs.push(hit);
-            }
-        }
+    let mut dirs = workspace_dirs(root, &patterns, "package.json");
+    if !dirs.contains(&String::new()) {
+        dirs.insert(0, String::new());
     }
-    dirs.sort();
     dirs
 }
 
@@ -1539,11 +1532,6 @@ fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(Str
 
 // ------------------------------------------------- detect: astro endpoints
 
-/// Astro endpoint verbs (T-RUST-18B): `src/pages/**/*.ts` files exporting one
-/// of these are HTTP endpoints — Astro calls them by name and location,
-/// exactly like a page.
-const ASTRO_VERBS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "ALL"];
-
 /// `export const GET` / `export [async] function GET` with a word boundary
 /// after the verb (so `GETTER` does not count).
 fn has_exported_verb(src: &str, verb: &str) -> bool {
@@ -1618,7 +1606,7 @@ fn detect_astro_endpoints(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     }
     let example = files.iter().next().cloned().unwrap_or_default();
     out.decorators
-        .push(("astro_route".to_string(), uses, files.len(), example));
+        .push((ASTRO_ROUTE_DECORATOR.to_string(), uses, files.len(), example));
     out.notes.push(format!(
         "{} Astro endpoint file(s) under pages/ export HTTP verbs (GET/POST/…) — rooted as product via the `astro_route` decorator below",
         files.len()
@@ -1849,23 +1837,6 @@ fn detect_react_router_routes(root: &Path, walked: &[WalkDir], out: &mut Finding
 
 // ------------------------------------------------- detect: react-router root.tsx
 
-/// Exports de framework que React Router v7 llama por nombre y ubicación
-/// en `app/root.tsx` (T-RUST-18Z). Espejo de
-/// `REACT_ROUTER_ROOT_EXPORTS` en `crates/extract/src/typescript.rs`: el
-/// extractor emite sobre ellos el decorador de abajo y aquí se declara.
-const RR_ROOT_NAMED: &[&str] = &[
-    "Layout",
-    "ErrorBoundary",
-    "meta",
-    "links",
-    "loader",
-    "HydrateFallback",
-];
-
-/// Nombre del decorador que el extractor emite sobre esos exports.
-/// Declarado en `[roots] decorators`, los enraíza como producto.
-const RR_ROOT_DECORATOR: &str = "react_router_root";
-
 /// Si `rel` es el `root.tsx` de React Router (`app/root.tsx` a cualquier
 /// profundidad): el basename decide y el padre debe ser `app`.
 fn is_rr_root_rel(rel: &str) -> bool {
@@ -1902,7 +1873,7 @@ fn rr_root_exports(stripped: &str) -> Vec<String> {
     };
     // 1) `export const NOMBRE` / `export [async] function NOMBRE`, con
     // frontera de palabra tras el nombre (`LayoutX` no es `Layout`).
-    for name in RR_ROOT_NAMED {
+    for name in REACT_ROUTER_ROOT_EXPORTS {
         for prefix in [
             "export const ",
             "export let ",
@@ -1950,7 +1921,7 @@ fn rr_root_exports(stripped: &str) -> Vec<String> {
                         } else {
                             (toks[0], None)
                         };
-                        if RR_ROOT_NAMED.contains(&local) {
+                        if REACT_ROUTER_ROOT_EXPORTS.contains(&local) {
                             push(local);
                         }
                         if alias == Some("default") {
@@ -2002,7 +1973,7 @@ fn detect_react_router_root(root: &Path, walked: &[WalkDir], out: &mut Findings)
     }
     let example = files.iter().next().cloned().unwrap_or_default();
     out.decorators
-        .push((RR_ROOT_DECORATOR.to_string(), uses, files.len(), example));
+        .push((REACT_ROUTER_ROOT_DECORATOR.to_string(), uses, files.len(), example));
     out.notes.push(format!(
         "{} root.tsx file(s) export React Router framework names (Layout/ErrorBoundary/…) — rooted as product via the `react_router_root` decorator below",
         files.len()

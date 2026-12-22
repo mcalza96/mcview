@@ -223,6 +223,59 @@ fn missing_target_is_an_iserror_keyerror() {
     );
 }
 
+/// T-RUST-19DD: un target de `--orient` que no resuelve es un error, no un
+/// orient vacío: rc=2 por CLI (mensaje en stderr, objeto con `error` en
+/// `--json`) e `isError` por MCP. Un target válido sigue en rc=0.
+#[test]
+fn unresolved_orient_is_exit_2_over_cli_and_iserror_over_mcp() {
+    let dir = fixture("orient-noresolve");
+
+    let (code, _out, err) = run(&dir, &["--orient", "no-existe-xyz"]);
+    assert_eq!(code, 2, "CLI: mismo código que los demás errores de uso");
+    assert!(
+        err.contains("did not resolve: no-existe-xyz"),
+        "el mensaje va a stderr, fue: {err:?}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--orient", "no-existe-xyz", "--json"]);
+    assert_eq!(code, 2, "--json también sale con 2");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("--json mantiene su objeto");
+    assert!(
+        v["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no-existe-xyz")),
+        "el objeto conserva el campo de error: {v}"
+    );
+
+    let (code, _out, _err) = run(&dir, &["--orient", "App"]);
+    assert_eq!(code, 0, "un target válido sigue en 0");
+
+    let mut srv = Server::start(&dir);
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "mcview_orient", "arguments": {"target": "no-existe-xyz"}},
+    });
+    let resp = srv.send(&req.to_string());
+    assert_eq!(resp["result"]["isError"], true, "MCP: {resp}");
+    let p = payload(&resp);
+    assert!(
+        p["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no-existe-xyz")),
+        "el payload conserva el error: {p}"
+    );
+
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "mcview_orient", "arguments": {"target": "App"}},
+    });
+    let resp = srv.send(&req.to_string());
+    assert_ne!(
+        resp["result"]["isError"], true,
+        "un target válido no es error: {resp}"
+    );
+}
+
 #[test]
 fn map_and_status_payloads_on_fixture() {
     let dir = fixture("payloads");

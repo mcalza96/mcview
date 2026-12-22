@@ -59,6 +59,9 @@ const ORDEN: [&str; 5] = [
 enum CallErr {
     Missing(String),
     Fail(String),
+    /// A tool-level failure that keeps the tool's own JSON payload: the
+    /// result carries `isError: true` and the payload as its text.
+    Tool(Value),
 }
 
 fn fail<T>(msg: String) -> Result<T, CallErr> {
@@ -714,12 +717,12 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
             error,
             modules,
             coincidencias,
-        }) => Ok(obj(vec![
+        }) => Err(CallErr::Tool(obj(vec![
             ("error", Value::String(error)),
             ("modules", serde_json::json!(modules)),
             ("coincidencias", serde_json::json!(coincidencias)),
             ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-        ])),
+        ]))),
         Err(OrientError::Message { error }) => Ok(obj(vec![
             ("error", Value::String(error)),
             ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
@@ -1845,6 +1848,17 @@ pub fn serve() -> i32 {
                                     ),
                                 ]),
                             ),
+                        ])
+                    }
+                    Err(CallErr::Tool(payload)) => {
+                        let mut result = text_result(&payload);
+                        if let Value::Object(m) = &mut result {
+                            m.insert("isError".to_owned(), Value::Bool(true));
+                        }
+                        obj(vec![
+                            ("jsonrpc", Value::String("2.0".to_owned())),
+                            ("id", id_v),
+                            ("result", result),
                         ])
                     }
                 };

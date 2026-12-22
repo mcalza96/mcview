@@ -136,7 +136,12 @@ pub(crate) fn run(ctx: &mut Ctx) {
                         });
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
                     } else {
-                        print_orient_error(&e.error, &e.modules, &e.coincidencias);
+                        print_orient_error(
+                            &mut std::io::stdout(),
+                            &e.error,
+                            &e.modules,
+                            &e.coincidencias,
+                        );
                     }
                     return;
                 }

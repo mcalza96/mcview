@@ -2699,3 +2699,35 @@ fn project_scripts_conserva_orden_extras_y_layout_src() {
         "orden del archivo, `[extra]` como archivo entero y módulo bajo src/"
     );
 }
+
+#[test]
+fn package_json_de_la_raiz_se_lee_como_el_de_un_paquete() {
+    let dir = fixture("aud12-pkg");
+    let entrada = "\"main\": \"./lib/index.ts\", \"config\": {\"main\": \"lib/otro.ts\"}, \"bin\": \"./bin/cli\"";
+    write(
+        &dir,
+        "package.json",
+        &format!("{{\"name\": \"r\", \"workspaces\": [\"packages/*\"], {entrada}}}"),
+    );
+    write(&dir, "packages/p/package.json", &format!("{{\"name\": \"p\", {entrada}}}"));
+    for base in ["", "packages/p/"] {
+        write(&dir, &format!("{base}lib/index.ts"), "export function a() { return 1; }\n");
+        write(&dir, &format!("{base}lib/otro.ts"), "export const b = 2;\n");
+        write(&dir, &format!("{base}bin/cli"), "#!/usr/bin/env node\n");
+    }
+    assert_eq!(
+        entradas(&dir),
+        [
+            "lib/index.ts",
+            "bin/cli",
+            "packages/p/lib/index.ts",
+            "packages/p/bin/cli",
+        ],
+        "sin `./`, sin claves anidadas y con el bin sin extensión"
+    );
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("lib/index.ts"), "la raíz declarada vive: {out}");
+}

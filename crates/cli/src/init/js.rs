@@ -6,48 +6,6 @@ use super::common::{Findings, read, is_aux, workflow_roots, under_external, join
 
 
 
-/// `"(?:main|module|bin)"\s*:\s*"([^"]+)"` con finditer (package.json).
-fn package_json_entrypoints(src: &str) -> Vec<String> {
-    let chars: Vec<char> = src.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '"' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '"' {
-                j += 1;
-            }
-            let key: String = chars[i + 1..j].iter().collect();
-            if ["main", "module", "bin"].contains(&key.as_str()) && j < chars.len() {
-                let mut k = j + 1;
-                while k < chars.len() && chars[k].is_whitespace() {
-                    k += 1;
-                }
-                if k < chars.len() && chars[k] == ':' {
-                    k += 1;
-                    while k < chars.len() && chars[k].is_whitespace() {
-                        k += 1;
-                    }
-                    if k < chars.len() && chars[k] == '"' {
-                        let start = k + 1;
-                        let mut m = start;
-                        while m < chars.len() && chars[m] != '"' {
-                            m += 1;
-                        }
-                        if m > start {
-                            out.push(chars[start..m].iter().collect());
-                            i = m + 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
 // -------------------------------------------------------------- detect: ts
 
 /// Nombres que Next.js carga por NOMBRE dentro del App Router (T-RUST-19D):
@@ -146,33 +104,11 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
     detect_astro_endpoints(root, walked, out);
     detect_react_router_routes(root, walked, out);
     detect_react_router_root(root, walked, out);
-    let pkg = root.join("package.json");
-    if pkg.exists() {
-        for entry in package_json_entrypoints(&read(&pkg)) {
-            // Solo archivos reales: un `main` que apunta a `dist/` (salida
-            // de build) o a un archivo que no existe no es una raíz
-            // (retorno 18H: con convención ya no se pisa con `./` y el
-            // fantasma quedaría en `dirs`).
-            if root.join(&entry).is_file() {
-                out.entrypoints
-                    .push((entry, "declared in package.json".to_string()));
-            }
-        }
-    }
-    // Paquetes del workspace (T-RUST-18H): cada package.json declara sus
-    // propias entradas (`exports`, además de `main`/`module`/`bin`). Sin
-    // esto, un monorepo como runonweb (19 entradas en
-    // `packages/runonweb`) no propone ninguna raíz y cae al fallback caro.
-    // La raíz keeps su escáner literal (paridad con el oráculo); los
-    // paquetes del workspace exigen que el archivo exista.
-    let legacy: BTreeSet<String> = package_json_entrypoints(&read(&pkg))
-        .into_iter()
-        .map(|s| {
-            s.strip_prefix("./")
-                .unwrap_or(&s)
-                .to_string()
-        })
-        .collect();
+    // Entradas declaradas en cada package.json (T-RUST-18H), la raíz y los
+    // paquetes del workspace: sin las de los paquetes, un monorepo como
+    // runonweb (19 entradas en `packages/runonweb`) no propone ninguna raíz
+    // y cae al fallback caro. Solo archivos reales: un `main` que apunta a
+    // `dist/` (salida de build) no es una raíz.
     let extra_pkg = out.js_extra_pkg.clone();
     for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
         let manifest = if pkg_dir.is_empty() {
@@ -180,9 +116,6 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
         } else {
             root.join(&pkg_dir).join("package.json")
         };
-        // La raíz ya aportó `main`/`module`/`bin` por el escáner literal
-        // (paridad con el oráculo); aquí solo suma sus `exports`, si tiene.
-        let skip_legacy = manifest == pkg;
         let Ok(src) = std::fs::read_to_string(&manifest) else {
             continue;
         };
@@ -193,10 +126,6 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
         };
         let mut seen_here: BTreeSet<String> = BTreeSet::new();
         for target in js_package_entry_targets(&src) {
-            // En la raíz el escáner literal ya aportó main/module/bin.
-            if skip_legacy && legacy.contains(&target) {
-                continue;
-            }
             let rel = normpath(&join_rel(&pkg_dir, &target));
             if rel.starts_with("..") || rel == "." {
                 continue;
@@ -913,7 +842,8 @@ fn js_package_declared_entries(pkg_src: &str) -> Vec<(String, String)> {
 /// `bin` (string o mapa nombre→ruta) y cada string bajo `exports` (sea
 /// ruta directa o mapa de condiciones `types`/`import`/`default`).
 /// Rutas relativas al directorio del paquete, con `./` inicial quitado.
-/// Solo código JS/TS: fuera quedan `package.json` (patrón
+/// Un `bin` es un ejecutable por definición y vale con cualquier extensión
+/// o sin ella; del resto, solo código JS/TS: fuera quedan `package.json` (patrón
 /// `"./package.json": "./package.json"`), `.css` y `.d.ts` — existen en el
 /// árbol pero no son raíces del grafo (openship: `packages/ui` exporta
 /// `globals.css`, `packages/openship` expone su manifiesto).
@@ -928,7 +858,7 @@ fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
     }
     js_package_declared_entries(pkg_src)
         .into_iter()
-        .filter(|(s, _)| code_ext_ok(s))
+        .filter(|(s, origin)| origin.starts_with("package.json bin") || code_ext_ok(s))
         .map(|(s, _)| s)
         .collect()
 }

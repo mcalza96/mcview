@@ -1,0 +1,192 @@
+# Tests de scripts/install.ps1 contra una release falsa local, sin red
+# (T-RUST-19DO).
+#
+# Uso: pwsh -NoProfile -File scripts/tests/install_test.ps1
+#
+# Nunca toca el PATH del usuario: corre el instalador con
+# MCVIEW_NO_PATH_UPDATE=1 y prefijos temporales.
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Install = Join-Path $Root 'scripts\install.ps1'
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("mcview-install-test-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
+
+$Fallos = 0
+function Ok($m) { Write-Host "ok - $m" }
+function Falla($m) { Write-Host "FALLA - $m"; $script:Fallos++ }
+
+try {
+  $Triple = 'x86_64-pc-windows-msvc'
+  $Exe = @('target\debug\mcview.exe', 'target\release\mcview.exe') |
+    ForEach-Object { Join-Path $Root $_ } |
+    Where-Object { Test-Path -LiteralPath $_ } |
+    Select-Object -First 1
+  if (-not $Exe) {
+    Write-Host 'install_test: falta mcview.exe; compila con: cargo build -p mcview-cli -p mcview-extract'
+    exit 1
+  }
+  $ExtractExe = Join-Path (Split-Path -Parent $Exe) 'mcview-extract.exe'
+
+  $esperada = (Select-String -Path (Join-Path $Root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+
+  $Rel = Join-Path $Tmp 'releases'
+  New-Item -ItemType Directory -Path $Rel -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $Rel 'LATEST') -Value '0.3.0' -Encoding ASCII
+
+  function New-Release($v) {
+    $stage = Join-Path $Tmp "stage\mcview-$v-$Triple"
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    Copy-Item -LiteralPath $Exe -Destination (Join-Path $stage 'mcview.exe') -Force
+    if (Test-Path -LiteralPath $ExtractExe) {
+      Copy-Item -LiteralPath $ExtractExe -Destination (Join-Path $stage 'mcview-extract.exe') -Force
+    }
+    $dir = Join-Path $Rel "v$v"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $zip = Join-Path $dir "mcview-$v-${Triple}.zip"
+    Compress-Archive -Path $stage -DestinationPath $zip -Force
+    $h = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+    Set-Content -LiteralPath "${zip}.sha256" -Value "$h  mcview-$v-${Triple}.zip" -Encoding ASCII
+    return $zip
+  }
+  $Zip = New-Release 0.3.0
+  New-Release 0.2.0 | Out-Null
+
+  $Pwsh = (Get-Process -Id $PID).Path
+  $env:MCVIEW_NO_PATH_UPDATE = '1'
+  $env:MCVIEW_RELEASE_BASE = $Rel
+
+  function Run-Install {
+    param([string[]]$InstallArgs = @(), [hashtable]$Env = @{})
+    $viejas = @{}
+    foreach ($k in $Env.Keys) {
+      $viejas[$k] = [Environment]::GetEnvironmentVariable($k)
+      [Environment]::SetEnvironmentVariable($k, $Env[$k])
+    }
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $out = & $Pwsh -NoProfile -File $Install @InstallArgs 2>&1 | Out-String
+      $code = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $eap
+      foreach ($k in $viejas.Keys) { [Environment]::SetEnvironmentVariable($k, $viejas[$k]) }
+    }
+    return @{ Code = $code; Out = $out }
+  }
+
+  # --- 1. Instalacion correcta de la ultima release, sin compilar.
+  $P1 = Join-Path $Tmp 'p1'
+  $r = Run-Install @('-Prefix', $P1)
+  Write-Host "## instala la ultima release (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -eq 0) { Ok 'sale 0' } else { Falla "salio $($r.Code)" }
+  $exe1 = Join-Path $P1 'bin\mcview.exe'
+  if (Test-Path -LiteralPath $exe1) { Ok "deja $exe1" } else { Falla 'no quedo mcview.exe' }
+  if ((Test-Path -LiteralPath $exe1) -and ((& $exe1 --version | Out-String).Trim() -eq $esperada)) {
+    Ok "mcview --version = $esperada"
+  } else { Falla 'mcview --version no coincide' }
+  if ($r.Out -match 'mcview --init') { Ok 'sugiere mcview --init' } else { Falla 'no sugiere mcview --init' }
+  if ($r.Out -match 'PATH') { Ok 'habla del PATH' } else { Falla 'no habla del PATH' }
+
+  # --- 2. sha256 que no coincide: falla y el binario anterior queda intacto.
+  $P2 = Join-Path $Tmp 'p2'
+  $r = Run-Install @('-Prefix', $P2)
+  $antes = (Get-FileHash -LiteralPath (Join-Path $P2 'bin\mcview.exe') -Algorithm SHA256).Hash
+  Set-Content -LiteralPath "${Zip}.sha256" -Value (('0' * 64) + "  mcview-0.3.0-${Triple}.zip") -Encoding ASCII
+  $r = Run-Install @('-Prefix', $P2)
+  Write-Host "## sha256 malo (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo con sha256 malo' }
+  if ($r.Out -match 'sha256 no coincide') { Ok 'dice que el sha256 no coincide' } else { Falla 'no dijo que el sha256 no coincide' }
+  $despues = (Get-FileHash -LiteralPath (Join-Path $P2 'bin\mcview.exe') -Algorithm SHA256).Hash
+  if ($antes -eq $despues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
+  New-Release 0.3.0 | Out-Null
+
+  # --- 3. Descarga cortada: falla sin instalar nada.
+  $P3 = Join-Path $Tmp 'p3'
+  New-Item -ItemType Directory -Path (Join-Path $P3 'bin') -Force | Out-Null
+  Copy-Item -LiteralPath $ExtractExe -Destination (Join-Path $P3 'bin\mcview.exe') -Force
+  $antes = (Get-FileHash -LiteralPath (Join-Path $P3 'bin\mcview.exe') -Algorithm SHA256).Hash
+  $bytes = [System.IO.File]::ReadAllBytes($Zip)
+  [System.IO.File]::WriteAllBytes($Zip, $bytes[0..199])
+  $h = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLower()
+  Set-Content -LiteralPath "${Zip}.sha256" -Value "$h  mcview-0.3.0-${Triple}.zip" -Encoding ASCII
+  $r = Run-Install @('-Prefix', $P3)
+  Write-Host "## descarga cortada (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo con la descarga cortada' }
+  if ($r.Out -match 'descomprimir|cortada') { Ok 'dice que llego cortada' } else { Falla 'no dijo que llego cortada' }
+  $despues = (Get-FileHash -LiteralPath (Join-Path $P3 'bin\mcview.exe') -Algorithm SHA256).Hash
+  if ($antes -eq $despues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
+  New-Release 0.3.0 | Out-Null
+
+  # --- 4. Sistema sin binario publicado.
+  $r = Run-Install -InstallArgs @('-Prefix', (Join-Path $Tmp 'p4')) -Env @{ 'PROCESSOR_ARCHITECTURE' = 'ARM64'; 'PROCESSOR_ARCHITEW6432' = '' }
+  Write-Host "## sistema sin binario publicado (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo en un sistema sin binario' }
+  if ($r.Out -match 'no hay binario publicado') { Ok 'dice que no hay binario publicado' } else { Falla 'no dijo que no hay binario' }
+  if (-not (Test-Path -LiteralPath (Join-Path $Tmp 'p4\bin\mcview.exe'))) { Ok 'no dejo nada instalado' } else { Falla 'dejo algo instalado' }
+
+  # --- 5. Reinstalar sobre una version anterior.
+  $P5 = Join-Path $Tmp 'p5'
+  New-Item -ItemType Directory -Path (Join-Path $P5 'bin') -Force | Out-Null
+  Copy-Item -LiteralPath $ExtractExe -Destination (Join-Path $P5 'bin\mcview.exe') -Force
+  $r = Run-Install @('-Prefix', $P5)
+  Write-Host "## reinstalar sobre una version anterior (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -eq 0) { Ok 'sale 0' } else { Falla "salio $($r.Code)" }
+  $h = (Get-FileHash -LiteralPath (Join-Path $P5 'bin\mcview.exe') -Algorithm SHA256).Hash
+  $hReal = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+  if ($h -eq $hReal) { Ok 'reemplaza el binario anterior' } else { Falla 'no reemplazo el binario anterior' }
+
+  # --- 6. PATH sin la carpeta.
+  $P6 = Join-Path $Tmp 'p6'
+  $r = Run-Install @('-Prefix', $P6)
+  Write-Host "## PATH sin la carpeta (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Out -match 'no esta en el PATH del usuario') { Ok 'avisa que la carpeta no esta en el PATH' } else { Falla 'no aviso del PATH' }
+  if ($r.Out.Contains($P6)) { Ok 'nombra la carpeta a agregar' } else { Falla 'no nombro la carpeta' }
+
+  # --- 7. Otro mcview delante en el PATH.
+  $Otro = Join-Path $Tmp 'otro'
+  New-Item -ItemType Directory -Path $Otro -Force | Out-Null
+  Copy-Item -LiteralPath $Exe -Destination (Join-Path $Otro 'mcview.exe') -Force
+  $r = Run-Install -InstallArgs @('-Prefix', (Join-Path $Tmp 'p7')) -Env @{ 'Path' = "$Otro;$env:Path" }
+  Write-Host "## con otro mcview delante (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Out -match 'otro mcview') { Ok 'avisa que otro mcview tapa' } else { Falla 'no aviso del otro mcview' }
+  if ($r.Out.Contains($Otro)) { Ok 'nombra el mcview que tapa' } else { Falla 'no nombro el que tapa' }
+
+  # --- 8. Version fija.
+  $P8 = Join-Path $Tmp 'p8'
+  $r = Run-Install @('-Prefix', $P8, '-Version', '0.2.0')
+  Write-Host "## version fija (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -eq 0) { Ok 'sale 0' } else { Falla "salio $($r.Code)" }
+  $originFile = Join-Path $P8 'share\mcview-rust\installed-origin.txt'
+  if (Test-Path -LiteralPath $originFile) {
+    $origin = Get-Content -LiteralPath $originFile -Raw
+    if ($origin -match '/v0\.2\.0/') { Ok 'instala la 0.2.0 aunque la ultima sea 0.3.0' } else { Falla "instalo otra: $origin" }
+  } else { Falla 'no escribio installed-origin.txt' }
+
+  # --- 9. Prefijo por variable de entorno.
+  $P9 = Join-Path $Tmp 'p9'
+  $r = Run-Install -Env @{ 'MCVIEW_INSTALL_PREFIX' = $P9 }
+  Write-Host "## prefijo por MCVIEW_INSTALL_PREFIX (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $P9 'bin\mcview.exe'))) {
+    Ok 'acepta MCVIEW_INSTALL_PREFIX'
+  } else { Falla 'MCVIEW_INSTALL_PREFIX no funciono' }
+} finally {
+  Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host ''
+if ($Fallos -eq 0) {
+  Write-Host 'install_test: todo OK'
+  exit 0
+}
+Write-Host "install_test: $Fallos fallas"
+exit 1

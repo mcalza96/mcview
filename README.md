@@ -349,15 +349,54 @@ needs no interpreter and no package-manager modules — the Python, TypeScript,
 Rust and Go parsers are compiled into `mcview-extract`, including for
 TypeScript projects.
 
-### From a release binary (no Rust toolchain needed)
+### One command (release binary, no Rust toolchain)
 
-Each `v*` tag publishes one `.tar.gz` per supported target with its `sha256`
-(see the [releases page](https://github.com/mcalza96/mcview/releases)):
+macOS and Linux:
 
 ```bash
-VERSION=0.2.0
-# pick your target: aarch64-apple-darwin (macOS ARM), x86_64-apple-darwin
-# (macOS Intel), x86_64-unknown-linux-gnu (Linux x86_64)
+curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex
+```
+
+Both download the latest release for this system, check its `sha256` and
+install it in `~/.local/bin` (`MCVIEW_INSTALL_PREFIX` changes the prefix;
+on Windows the folder is added to your user `PATH`). They end by printing
+the installed version, the path, whether `PATH` finds it (and the exact
+line to add if not), whether another `mcview` shadows it, and the next
+step: `mcview --init`.
+
+With the script saved on disk you can pin a version, a prefix or compile:
+
+```bash
+sh scripts/install.sh --version 0.3.0     # a fixed release
+sh scripts/install.sh --prefix /opt/mcview  # binaries go to /opt/mcview/bin
+sh scripts/install.sh --from-source       # compile this checkout with cargo
+scripts/uninstall.sh                     # remove what it installed
+```
+
+`install.ps1` takes the same options as `-Version`, `-Prefix`, `-FromSource`.
+`install.sh` is POSIX shell and does not run on Windows: there, use
+`install.ps1`.
+
+### Manual download
+
+Each `v*` tag publishes one archive per supported target with its `sha256`
+(see the [releases page](https://github.com/mcalza96/mcview/releases)).
+Pick your target: `aarch64-apple-darwin` (macOS ARM), `x86_64-apple-darwin`
+(macOS Intel), `x86_64-unknown-linux-gnu` (Linux x86_64) or
+`x86_64-pc-windows-msvc` (Windows x86_64, a `.zip`).
+
+macOS and Linux:
+
+```bash
+# the latest tag, without hard-coding a version
+VERSION=$(curl -fsSL https://api.github.com/repos/mcalza96/mcview/releases/latest |
+  sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 TRIPLE=aarch64-apple-darwin
 
 curl -LO "https://github.com/mcalza96/mcview/releases/download/v${VERSION}/mcview-${VERSION}-${TRIPLE}.tar.gz"
@@ -368,15 +407,10 @@ tar -xzf "mcview-${VERSION}-${TRIPLE}.tar.gz"
 ./mcview-${VERSION}-${TRIPLE}/mcview --version   # prints the VERSION above
 ```
 
-Move the two binaries somewhere on your `PATH` (e.g. `~/.local/bin`).
-
-### Windows (x86_64)
-
-From the first release after 0.2.0, the Windows target ships as a `.zip`
-(`x86_64-pc-windows-msvc`) with its `sha256`. In PowerShell:
+Windows (x86_64), in PowerShell:
 
 ```powershell
-$Version = "X.Y.Z"   # a release that lists the Windows .zip
+$Version = (Invoke-RestMethod https://api.github.com/repos/mcalza96/mcview/releases/latest).tag_name.TrimStart('v')
 $Triple  = "x86_64-pc-windows-msvc"
 $Base    = "https://github.com/mcalza96/mcview/releases/download/v$Version"
 Invoke-WebRequest "$Base/mcview-$Version-$Triple.zip" -OutFile "mcview-$Version-$Triple.zip"
@@ -388,12 +422,10 @@ Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
 .\mcview-$Version-$Triple\mcview.exe --version   # prints $Version
 ```
 
-Put `mcview.exe` in a folder on your user `PATH`; it is self-contained (the
-extractor is compiled in). `mcview-extract.exe` is the standalone extractor,
+Move the binaries somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
+the folder you add to your user `PATH`). `mcview.exe` is self-contained (the
+extractor is compiled in); `mcview-extract` is the standalone extractor,
 only needed if you call it yourself.
-`scripts/install.sh` is POSIX shell and does not run on Windows; register
-the MCP server with the full path to `mcview.exe`
-(`"command": "C:\\Users\\you\\bin\\mcview.exe", "args": ["--mcp"]`).
 
 ### From source
 
@@ -403,11 +435,11 @@ Building them needs a Rust toolchain (`cargo`):
 git clone https://github.com/mcalza96/mcview
 cd mcview
 
-# recommended: build the release workspace and install both binaries
-# into ~/.local/bin (override with MCVIEW_INSTALL_PREFIX). The script
-# verifies the install: `mcview --mcp` answers tools/list and
-# `mcview-extract` emits {} over an empty directory.
-scripts/install.sh
+# build the release workspace and install both binaries into ~/.local/bin
+# (override with MCVIEW_INSTALL_PREFIX). --from-source is the old behavior:
+# it verifies the install (`mcview --mcp` answers tools/list and
+# `mcview-extract` emits {} over an empty directory).
+scripts/install.sh --from-source
 
 # or install just the CLI binary from the workspace path
 cargo install --path crates/cli
@@ -416,7 +448,7 @@ cargo install --path crates/cli
 scripts/uninstall.sh
 ```
 
-`cargo install --path crates/cli` installs the same `mcview` binary; `scripts/install.sh`
+`cargo install --path crates/cli` installs the same `mcview` binary; `scripts/install.sh --from-source`
 additionally installs `mcview-extract` and verifies the MCP tool list against the versioned
 `crates/cli/src/mcp_tools.json`.
 

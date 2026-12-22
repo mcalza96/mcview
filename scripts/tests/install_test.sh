@@ -1,0 +1,289 @@
+#!/bin/sh
+# Tests de scripts/install.sh contra una release falsa servida en local
+# (file://), sin red (T-RUST-19DO).
+#
+# Uso: sh scripts/tests/install_test.sh
+#
+# Nunca toca el HOME real: cada corrida usa un HOME y un prefijo temporales.
+set -u
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+INSTALL=$ROOT/scripts/install.sh
+UNINSTALL=$ROOT/scripts/uninstall.sh
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/mcview-install-test.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM HUP
+
+fallos=0
+ok() { echo "ok - $*"; }
+falla() { echo "FALLA - $*"; fallos=$((fallos + 1)); }
+
+case $(uname -s)/$(uname -m) in
+  Darwin/arm64|Darwin/aarch64) TRIPLE=aarch64-apple-darwin ;;
+  Darwin/x86_64) TRIPLE=x86_64-apple-darwin ;;
+  Linux/x86_64|Linux/amd64) TRIPLE=x86_64-unknown-linux-gnu ;;
+  *) echo "install_test: sin release falsa para $(uname -s)/$(uname -m)"; exit 0 ;;
+esac
+
+# PATH acotado pero con todo lo que usan el instalador y el test.
+PATH_BASE=/usr/bin:/bin:/usr/sbin:/sbin
+HOME_DIR=$TMP/home
+mkdir -p "$HOME_DIR"
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    openssl dgst -sha256 "$1" | sed 's/.*= *//'
+  fi
+}
+
+REL=$TMP/releases
+mkdir -p "$REL"
+printf '0.3.0\n' > "$REL/LATEST"
+
+make_release() { # <version> [triple]
+  _v=$1
+  _t=${2:-$TRIPLE}
+  _dir=$REL/v$_v
+  _stage=$TMP/stage/mcview-$_v-$_t
+  mkdir -p "$_dir" "$_stage"
+  cat > "$_stage/mcview" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = "--version" ]; then
+  echo "$_v"
+  exit 0
+fi
+echo "mcview falso $_v"
+EOF
+  cat > "$_stage/mcview-extract" <<EOF
+#!/bin/sh
+echo "{}"
+EOF
+  chmod 755 "$_stage/mcview" "$_stage/mcview-extract"
+  ( cd "$TMP/stage" && tar -czf "$_dir/mcview-$_v-$_t.tar.gz" "mcview-$_v-$_t" )
+  _h=$(sha256_of "$_dir/mcview-$_v-$_t.tar.gz")
+  printf '%s  %s\n' "$_h" "mcview-$_v-$_t.tar.gz" > "$_dir/mcview-$_v-$_t.tar.gz.sha256"
+}
+
+make_release 0.3.0
+make_release 0.2.0
+
+OUT=$TMP/out.txt
+
+# Una corrida del instalador con HOME y release falsos (prefijo por --prefix).
+instala() { # <args...>
+  HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' MCVIEW_VERSION='' MCVIEW_TARGET='' \
+    MCVIEW_RELEASE_BASE="file://$REL" PATH=${TEST_PATH:-$PATH_BASE} \
+    sh "$INSTALL" "$@"
+}
+
+# --- 1. Instalación correcta de la última release, sin compilar.
+P1=$TMP/p1
+instala --prefix "$P1" > "$OUT" 2>&1
+code=$?
+echo "## instala la última release (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "instalar la última release salió $code"
+[ -x "$P1/bin/mcview" ] && ok "deja $P1/bin/mcview ejecutable" || falla "no quedó mcview en $P1/bin"
+v=$("$P1/bin/mcview" --version 2>&1)
+[ "$v" = "0.3.0" ] && ok "mcview --version = 0.3.0" || falla "mcview --version dio '$v'"
+grep -q 'no está en tu PATH' "$OUT" && ok "avisa que la carpeta no está en el PATH" || falla "no avisó del PATH"
+grep -q "export PATH=\"$P1/bin:" "$OUT" && ok "imprime la línea exacta del PATH" || falla "no imprimió la línea del PATH"
+grep -q 'mcview --init' "$OUT" && ok "sugiere mcview --init" || falla "no sugiere mcview --init"
+
+# --- 2. La carpeta ya está en el PATH.
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' MCVIEW_VERSION='' MCVIEW_TARGET='' \
+  MCVIEW_RELEASE_BASE="file://$REL" PATH=$P1/bin:$PATH_BASE \
+  sh "$INSTALL" --prefix "$P1" > "$OUT" 2>&1
+code=$?
+echo "## con la carpeta ya en el PATH (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "reinstalar con PATH correcto salió $code"
+grep -q 'PATH: OK' "$OUT" && ok "reconoce el PATH correcto" || falla "no reconoció el PATH correcto"
+
+# --- 3. Otro mcview delante en el PATH.
+mkdir -p "$TMP/otro"
+printf '#!/bin/sh\necho 9.9.9\n' > "$TMP/otro/mcview"
+chmod 755 "$TMP/otro/mcview"
+TEST_PATH=$TMP/otro:$PATH_BASE
+instala --prefix "$P1" > "$OUT" 2>&1
+code=$?
+echo "## con otro mcview delante (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "instalar con otro mcview delante salió $code"
+grep -q "$TMP/otro/mcview" "$OUT" && ok "nombra el mcview que tapa" || falla "no nombró el mcview que tapa"
+TEST_PATH=
+
+# --- 4. sha256 que no coincide: falla y el binario anterior queda intacto.
+P2=$TMP/p2
+instala --prefix "$P2" > "$OUT" 2>&1 || falla "instalación previa para el caso sha"
+antes=$(sha256_of "$P2/bin/mcview")
+printf '%064d  mcview-0.3.0-%s.tar.gz\n' 0 "$TRIPLE" > "$REL/v0.3.0/mcview-0.3.0-$TRIPLE.tar.gz.sha256"
+instala --prefix "$P2" > "$OUT" 2>&1
+code=$?
+echo "## sha256 malo (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló con sha256 malo"
+grep -q 'sha256 no coincide' "$OUT" && ok "dice que el sha256 no coincide" || falla "no dijo qué pasó con el sha256"
+despues=$(sha256_of "$P2/bin/mcview")
+[ "$antes" = "$despues" ] && ok "el binario anterior queda intacto" || falla "el binario anterior cambió"
+make_release 0.3.0
+
+# --- 5. Descarga cortada: falla sin instalar nada.
+P3=$TMP/p3
+mkdir -p "$P3/bin"
+printf '#!/bin/sh\necho 0.1.0\n' > "$P3/bin/mcview"
+chmod 755 "$P3/bin/mcview"
+antes=$(sha256_of "$P3/bin/mcview")
+dd if="$REL/v0.3.0/mcview-0.3.0-$TRIPLE.tar.gz" of="$TMP/cortado.tar.gz" bs=1 count=200 2>/dev/null
+cp "$TMP/cortado.tar.gz" "$REL/v0.3.0/mcview-0.3.0-$TRIPLE.tar.gz"
+h=$(sha256_of "$REL/v0.3.0/mcview-0.3.0-$TRIPLE.tar.gz")
+printf '%s  %s\n' "$h" "mcview-0.3.0-$TRIPLE.tar.gz" > "$REL/v0.3.0/mcview-0.3.0-$TRIPLE.tar.gz.sha256"
+instala --prefix "$P3" > "$OUT" 2>&1
+code=$?
+echo "## descarga cortada (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló con la descarga cortada"
+grep -qi 'cortada\|descomprimir' "$OUT" && ok "dice que llegó cortada" || falla "no dijo que llegó cortada"
+despues=$(sha256_of "$P3/bin/mcview")
+[ "$antes" = "$despues" ] && ok "el binario anterior queda intacto" || falla "el binario anterior cambió"
+make_release 0.3.0
+
+# --- 6. Sistema sin binario publicado.
+mkdir -p "$TMP/fakeuname"
+cat > "$TMP/fakeuname/uname" <<'EOF'
+#!/bin/sh
+case $1 in
+  -m) echo sparc ;;
+  *) echo SunOS ;;
+esac
+EOF
+chmod 755 "$TMP/fakeuname/uname"
+TEST_PATH=$TMP/fakeuname:$PATH_BASE
+instala --prefix "$TMP/p6" > "$OUT" 2>&1
+code=$?
+TEST_PATH=
+echo "## sistema sin binario publicado (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló en un sistema sin binario"
+grep -q 'no hay binario publicado' "$OUT" && ok "dice que no hay binario publicado" || falla "no dijo que no hay binario"
+grep -q 'x86_64-unknown-linux-gnu' "$OUT" && ok "lista los objetivos publicados" || falla "no listó los objetivos"
+[ ! -e "$TMP/p6/bin/mcview" ] && ok "no dejó nada instalado" || falla "dejó algo instalado"
+
+# --- 7. Reinstalar sobre una versión anterior.
+P4=$TMP/p4
+mkdir -p "$P4/bin"
+printf '#!/bin/sh\necho 0.1.0\n' > "$P4/bin/mcview"
+chmod 755 "$P4/bin/mcview"
+instala --prefix "$P4" > "$OUT" 2>&1
+code=$?
+echo "## reinstalar sobre una versión anterior (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "reinstalar salió $code"
+v=$("$P4/bin/mcview" --version 2>&1)
+[ "$v" = "0.3.0" ] && ok "reemplaza 0.1.0 por 0.3.0" || falla "quedó la versión '$v'"
+
+# --- 8. Versión fija.
+P5=$TMP/p5
+instala --prefix "$P5" --version 0.2.0 > "$OUT" 2>&1
+code=$?
+echo "## versión fija (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "instalar --version 0.2.0 salió $code"
+v=$("$P5/bin/mcview" --version 2>&1)
+[ "$v" = "0.2.0" ] && ok "instala la 0.2.0 aunque la última sea 0.3.0" || falla "instaló '$v'"
+
+# --- 9. Prefijo por variable de entorno.
+P6=$TMP/p6env
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX=$P6 MCVIEW_VERSION='' MCVIEW_TARGET='' \
+  MCVIEW_RELEASE_BASE="file://$REL" PATH=$PATH_BASE sh "$INSTALL" > "$OUT" 2>&1
+code=$?
+echo "## prefijo por MCVIEW_INSTALL_PREFIX (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "acepta MCVIEW_INSTALL_PREFIX" || falla "MCVIEW_INSTALL_PREFIX salió $code"
+[ -x "$P6/bin/mcview" ] && ok "instala en el prefijo pedido" || falla "no instaló en el prefijo pedido"
+
+# --- 10. Sin el repo: curl | sh (stdin), $0 no es un archivo.
+P7=$TMP/p7
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' MCVIEW_VERSION='' MCVIEW_TARGET='' \
+  MCVIEW_RELEASE_BASE="file://$REL" PATH=$PATH_BASE \
+  sh -s -- --prefix "$P7" < "$INSTALL" > "$OUT" 2>&1
+code=$?
+echo "## por stdin: sh -s -- --prefix (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "funciona sin el repo (curl | sh)" || falla "por stdin salió $code"
+[ -x "$P7/bin/mcview" ] && ok "instaló por stdin" || falla "no instaló por stdin"
+
+# --- 11. --from-source por stdin: pide el repo.
+HOME=$HOME_DIR PATH=$PATH_BASE sh -s -- --from-source < "$INSTALL" > "$OUT" 2>&1
+code=$?
+echo "## --from-source por stdin (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -ne 0 ] && ok "falla sin el repo" || falla "no falló sin el repo"
+grep -q 'necesita el repo' "$OUT" && ok "explica que necesita el repo" || falla "no explicó"
+
+# --- 12. --from-source sin compilar: árbol falso con cargo falso.
+FAKE=$TMP/fake-repo
+mkdir -p "$FAKE/scripts" "$FAKE/crates/cli/src" "$FAKE/crates/extract" \
+  "$FAKE/target/release" "$TMP/fakebin"
+cp "$INSTALL" "$FAKE/scripts/install.sh"
+printf '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "1.2.3"\n' > "$FAKE/Cargo.toml"
+printf '[package]\nname = "mcview-cli"\nversion.workspace = true\n' > "$FAKE/crates/cli/Cargo.toml"
+printf '[package]\nname = "mcview-extract"\nversion.workspace = true\n' > "$FAKE/crates/extract/Cargo.toml"
+printf '{"tools": [{"name": "mcview_x"}]}\n' > "$FAKE/crates/cli/src/mcp_tools.json"
+cat > "$FAKE/target/release/mcview" <<'EOF'
+#!/bin/sh
+case ${1:-} in
+  --version) echo 1.2.3 ;;
+  --help) echo "usage: mcview" ;;
+  --mcp)
+    while IFS= read -r linea; do
+      case $linea in
+        *tools/list*) echo '{"result": {"tools": [{"name": "mcview_x"}]}}' ;;
+        *initialize*) echo '{"result": {}}' ;;
+      esac
+    done
+    ;;
+  *) echo "mcview falso" ;;
+esac
+EOF
+printf '#!/bin/sh\necho "{}"\n' > "$FAKE/target/release/mcview-extract"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/fakebin/cargo"
+chmod 755 "$FAKE/target/release/mcview" "$FAKE/target/release/mcview-extract" "$TMP/fakebin/cargo"
+P10=$TMP/p10
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' PATH=$TMP/fakebin:$PATH_BASE \
+  sh "$FAKE/scripts/install.sh" --from-source --prefix "$P10" > "$OUT" 2>&1
+code=$?
+echo "## --from-source (cargo falso, sin compilar) (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "--from-source instala" || falla "--from-source salió $code"
+[ -x "$P10/bin/mcview" ] && ok "deja mcview" || falla "no dejó mcview"
+grep -q 'mcview --mcp tools/list OK' "$OUT" && ok "verifica el MCP" || falla "no verificó el MCP"
+grep -q 'mcview-extract OK' "$OUT" && ok "verifica el extractor" || falla "no verificó el extractor"
+
+# --- 13. uninstall.sh retira lo instalado y sale 0.
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX=$P1 PATH=$PATH_BASE \
+  sh "$UNINSTALL" > "$OUT" 2>&1
+code=$?
+echo "## uninstall.sh sobre lo instalado (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "uninstall sale 0" || falla "uninstall salió $code"
+[ ! -e "$P1/bin/mcview" ] && ok "retira mcview" || falla "dejó mcview"
+
+# --- 14. --help sin HOME.
+( unset HOME; sh "$INSTALL" --help ) > "$OUT" 2>&1
+code=$?
+echo "## --help sin HOME (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "--help sale 0 sin HOME" || falla "--help salió $code"
+grep -q -- '--from-source' "$OUT" && ok "la ayuda lista las opciones" || falla "la ayuda no lista --from-source"
+
+echo
+if [ "$fallos" -eq 0 ]; then
+  echo "install_test: todo OK"
+  exit 0
+fi
+echo "install_test: $fallos fallas"
+exit 1

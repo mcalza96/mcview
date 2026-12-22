@@ -255,10 +255,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     if args.procedencia {
                         obj.insert(
                             "procedencia".to_owned(),
-                            procedencia
-                                .get(*sid)
-                                .cloned()
-                                .unwrap_or(serde_json::Value::Null),
+                            procedencia.get(*sid).cloned().unwrap_or(serde_json::Value::Null),
                         );
                     }
                     serde_json::Value::Object(obj)

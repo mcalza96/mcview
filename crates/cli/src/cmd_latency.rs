@@ -80,7 +80,10 @@ const LOADING_NAMES: &[&str] = &["loading.tsx", "loading.ts", "loading.jsx", "lo
 const ROOT_NAMES: &[&str] = &["proxy", "middleware"];
 
 fn first_existing(dir: &Path, names: &[&str]) -> Option<PathBuf> {
-    names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+    names
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())
 }
 
 /// Hijos directorio (ordenados) de `dir`.
@@ -335,11 +338,7 @@ fn semillas_alias(
                 nombres.push(nombrado);
             }
             for nombre in nombres {
-                for s in vgraph
-                    .symbols
-                    .iter()
-                    .filter(|s| s.file == rel && s.name == nombre)
-                {
+                for s in vgraph.symbols.iter().filter(|s| s.file == rel && s.name == nombre) {
                     if vistos.insert(s.id.clone()) {
                         out.entry(link.file.clone()).or_default().push(s.id.clone());
                     }
@@ -364,11 +363,7 @@ struct Entrada {
 /// `app` y su archivo hoja.
 fn resolve_entrada(root: &Path, input: &str) -> Result<Entrada, String> {
     let limpio = input.trim().trim_end_matches('/').to_owned();
-    let limpio = if limpio.is_empty() {
-        "/".to_owned()
-    } else {
-        limpio
-    };
+    let limpio = if limpio.is_empty() { "/".to_owned() } else { limpio };
     // ¿Archivo? Relativo al root, con o sin `/` inicial, o absoluto.
     let mut candidatos: Vec<PathBuf> = Vec::new();
     let crudo = Path::new(input.trim()).to_path_buf();
@@ -565,9 +560,7 @@ fn build_chain(root: &Path, entrada: &Entrada) -> (Vec<lat::ChainLink>, Vec<Stri
             }
         }
         for o in otros {
-            avisos.push(format!(
-                "hay otro borde en {o}: se usa el más cercano ({rel})"
-            ));
+            avisos.push(format!("hay otro borde en {o}: se usa el más cercano ({rel})"));
         }
     }
 
@@ -616,8 +609,7 @@ fn build_chain(root: &Path, entrada: &Entrada) -> (Vec<lat::ChainLink>, Vec<Stri
             .unwrap_or_default();
         if let Some(layout) = first_existing(dir, LAYOUT_NAMES) {
             let lrel = rel_of(root, &layout).unwrap_or_default();
-            let mut link =
-                lat::ChainLink::with_kind(&lrel, lat::LinkKind::Layout, &segmento, false);
+            let mut link = lat::ChainLink::with_kind(&lrel, lat::LinkKind::Layout, &segmento, false);
             link.has_loading = LOADING_NAMES.iter().any(|n| dir.join(n).is_file());
             links.push(link);
         }
@@ -646,9 +638,7 @@ fn build_chain(root: &Path, entrada: &Entrada) -> (Vec<lat::ChainLink>, Vec<Stri
 }
 
 /// Convierte los `waits` de los hechos a las referencias que iguala la vista.
-fn await_refs(
-    facts: &std::collections::BTreeMap<String, mcview_facts::FileFacts>,
-) -> Vec<lat::AwaitRef> {
+fn await_refs(facts: &std::collections::BTreeMap<String, mcview_facts::FileFacts>) -> Vec<lat::AwaitRef> {
     let mut out = Vec::new();
     for (rel, ff) in facts {
         for w in &ff.waits {
@@ -714,17 +704,7 @@ pub(crate) fn latency_payload(
         .map(|(rel, _)| rel.clone())
         .collect();
     let extra = semillas_alias(root, facts, &vgraph, &links);
-    let mut informe = lat::analyze(
-        &vgraph,
-        &awaits,
-        &sinks,
-        &links,
-        &envueltos,
-        depth,
-        &entrada.route,
-        &extra,
-        &cliente,
-    );
+    let mut informe = lat::analyze(&vgraph, &awaits, &sinks, &links, &envueltos, depth, &entrada.route, &extra, &cliente);
     if sinks.is_empty() {
         avisos.push(
             "sin [latency] en el .toml: no hay costuras declaradas que igualar (las secciones salen vacías)"

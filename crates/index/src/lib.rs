@@ -477,7 +477,12 @@ impl Index {
     /// that is absent or no longer parses is re-extracted from its file
     /// (the tree stamp says its content did not change), so a damaged
     /// cache entry costs one file, never a wrong answer.
-    fn decode_pending(&self, pending: &PendingFacts, rel: &str, key: &str) -> Option<FileFacts> {
+    fn decode_pending(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<FileFacts> {
         let parsed = pending.pack.get(key).and_then(|value| {
             let text = mcview_extract::cache::facts_text(value.as_bytes())?;
             serde_json::from_str::<FileFacts>(&text).ok()
@@ -602,7 +607,10 @@ impl Index {
     /// [`facts_hash`](Self::facts_hash) over explicit inputs: the
     /// fast-path snapshot stores it and checks it against its own file
     /// hashes before serving them.
-    fn facts_hash_of(config_fingerprint: &str, file_hashes: &BTreeMap<String, String>) -> String {
+    fn facts_hash_of(
+        config_fingerprint: &str,
+        file_hashes: &BTreeMap<String, String>,
+    ) -> String {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
         h.update(config_fingerprint.as_bytes());
@@ -684,8 +692,11 @@ impl Index {
         // The new blob supersedes any older derived blob in the pack
         // (same facts, new hash; or an older index version): keep only
         // it, so the pack stays bounded.
-        self.disk
-            .put_unique_by_prefix_bytes("index-v", &self.derived_key(&d.hash), &bytes);
+        self.disk.put_unique_by_prefix_bytes(
+            "index-v",
+            &self.derived_key(&d.hash),
+            &bytes,
+        );
     }
 
     /// A pure result of the views graph and the config (`--hierarchy`,
@@ -1031,10 +1042,7 @@ impl Index {
         // instead of checking the whole tree out again.
         let memo = base_snapshot_memo(repo, r, toml_path);
         if let Some(p) = &memo {
-            if let Some(snap) = std::fs::read(p)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-            {
+            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
                 return Ok(snap);
             }
         }
@@ -1055,14 +1063,7 @@ impl Index {
                 .output()
                 .map_err(|e| format!("git: {e}"))
         };
-        let add = run(&[
-            "worktree",
-            "add",
-            "--detach",
-            "-q",
-            tmp.to_str().unwrap_or(""),
-            r,
-        ])?;
+        let add = run(&["worktree", "add", "--detach", "-q", tmp.to_str().unwrap_or(""), r])?;
         if !add.status.success() {
             return Err(format!(
                 "git worktree add failed: {}",
@@ -1132,7 +1133,8 @@ impl Index {
     /// principal index is not reused — the weave is its own union.
     pub fn weave_for(config_dir: &Path) -> Result<mcview_graph::weave::Weave, String> {
         let configs = mcview_graph::weave::workspace_configs(config_dir);
-        let mut projects: BTreeMap<String, mcview_graph::weave::ProjectInput> = BTreeMap::new();
+        let mut projects: BTreeMap<String, mcview_graph::weave::ProjectInput> =
+            BTreeMap::new();
         for (label, path) in &configs {
             let idx = Index::open(path)?;
             let graph = mcview_graph::build(idx.facts(), idx.config());
@@ -1156,7 +1158,9 @@ impl Index {
 
     /// The weave as views inputs: exported graph + composed
     /// `ProjectConfig` (`derived::weave_project_config`).
-    pub fn weave_views(weave: &mcview_graph::weave::Weave) -> (ViewsGraph, ProjectConfig) {
+    pub fn weave_views(
+        weave: &mcview_graph::weave::Weave,
+    ) -> (ViewsGraph, ProjectConfig) {
         (
             derived::to_views_graph(weave.graph.clone()),
             derived::weave_project_config(weave),
@@ -1168,7 +1172,9 @@ impl Index {
     /// applied seams as `RouteSeam`s. The per-label configs are the
     /// same conversion `weave_views` composes; prefixing them is
     /// `WeaveInput`'s own (`combined_cfg`).
-    pub fn weave_input(weave: &mcview_graph::weave::Weave) -> mcview_views::decisions::WeaveInput {
+    pub fn weave_input(
+        weave: &mcview_graph::weave::Weave,
+    ) -> mcview_views::decisions::WeaveInput {
         let cfgs = weave
             .projects()
             .iter()
@@ -1197,7 +1203,9 @@ impl Index {
     /// Catalogs of every workspace project declaring `[seams]`, by
     /// project name (`mcview.py --bridges` / `--cross` inputs;
     /// `views/seams.py:workspace_catalogs`).
-    pub fn bridges_catalogs(config_dir: &Path) -> BTreeMap<String, mcview_views::seams::Catalog> {
+    pub fn bridges_catalogs(
+        config_dir: &Path,
+    ) -> BTreeMap<String, mcview_views::seams::Catalog> {
         let mut out: BTreeMap<String, mcview_views::seams::Catalog> = BTreeMap::new();
         let Ok(entries) = std::fs::read_dir(config_dir) else {
             return out;
@@ -1244,9 +1252,12 @@ impl Index {
     /// The workshop model (`--atlas --workshop`): every workspace
     /// project's module level and their seams, combined by
     /// `mcview_views::workshop::combine`.
-    pub fn workshop_for(config_dir: &Path) -> Result<serde_json::Value, String> {
+    pub fn workshop_for(
+        config_dir: &Path,
+    ) -> Result<serde_json::Value, String> {
         let configs = mcview_graph::weave::workspace_configs(config_dir);
-        let mut inputs: BTreeMap<String, mcview_views::workshop::WorkshopProject> = BTreeMap::new();
+        let mut inputs: BTreeMap<String, mcview_views::workshop::WorkshopProject> =
+            BTreeMap::new();
         for (label, path) in &configs {
             let mut idx = Index::open(path)?;
             let graph = idx.views_graph().clone();
@@ -1268,8 +1279,11 @@ impl Index {
                     }
                 }
             }
-            let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
-                graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+            let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> = graph
+                .symbols
+                .iter()
+                .map(|s| (s.id.as_str(), s))
+                .collect();
             let roots: BTreeSet<String> = graph
                 .product_roots
                 .iter()
@@ -1285,7 +1299,14 @@ impl Index {
             // default axis ("layer"), module level only — the combine
             // (T-RUST-05I API) takes that level as exported input.
             let modelo = mcview_views::atlas::build(
-                &graph, &pcfg, &rank, &statuses, &roots, None, None, "layer",
+                &graph,
+                &pcfg,
+                &rank,
+                &statuses,
+                &roots,
+                None,
+                None,
+                "layer",
             );
             inputs.insert(
                 label.clone(),
@@ -1297,29 +1318,16 @@ impl Index {
                 },
             );
         }
-        let mut modelo = serde_json::to_value(mcview_views::workshop::combine(&inputs))
-            .map_err(|e| e.to_string())?;
+        let mut modelo =
+            serde_json::to_value(mcview_views::workshop::combine(&inputs))
+                .map_err(|e| e.to_string())?;
         // Python's node dicts carry `project` LAST (workshop.py appends
         // it after the atlas built the node); the Rust struct serializes
         // it after `level`. The canvas page embeds this JSON verbatim,
         // so restore the insertion order here, at the presentation seam.
         const NODE_ORDER: [&str; 16] = [
-            "id",
-            "symbols",
-            "statuses",
-            "depth",
-            "sueltos",
-            "parent",
-            "level",
-            "name",
-            "status",
-            "via_despacho",
-            "dispatch",
-            "hidden",
-            "pct",
-            "layer",
-            "col",
-            "project",
+            "id", "symbols", "statuses", "depth", "sueltos", "parent", "level", "name",
+            "status", "via_despacho", "dispatch", "hidden", "pct", "layer", "col", "project",
         ];
         if let Some(nodes) = modelo
             .get_mut("levels")
@@ -1407,9 +1415,7 @@ impl Index {
             match std::fs::read(cfg.root.join(rel)) {
                 Ok(bytes) => {
                     if disabled
-                        || disk
-                            .get(&mcview_extract::cache::cache_key(&bytes, rel))
-                            .is_none()
+                        || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
                     {
                         reparsed += 1;
                     }
@@ -1498,9 +1504,7 @@ impl Index {
     ) -> Result<mcview_views::exists::ExistsResult, String> {
         let cfg = Config::load(config_path)?;
         let excluded = compile_excluded(&cfg)?;
-        Ok(derived::exists_query(
-            &cfg.root, &cfg, &excluded, src, rel, lang,
-        ))
+        Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
     }
 
     /// Sequence trace from one entry (the `--sequence`/`process`
@@ -1528,6 +1532,7 @@ impl Index {
     }
 }
 
+
 /// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,
 /// keyed by the resolved commit, the code that derives it (extractor and
 /// index hashes) and the config bytes. `None` when the cache is off or the
@@ -1540,12 +1545,7 @@ fn base_snapshot_memo(repo: &Path, r: &str, toml_path: &Path) -> Option<std::pat
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args([
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{r}^{{commit}}"),
-        ])
+        .args(["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -1566,11 +1566,7 @@ fn base_snapshot_memo(repo: &Path, r: &str, toml_path: &Path) -> Option<std::pat
         h.update([0u8]);
     }
     let key: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Some(
-        root.join(".mcview")
-            .join("diff-base")
-            .join(format!("{}.snap", &key[..32])),
-    )
+    Some(root.join(".mcview").join("diff-base").join(format!("{}.snap", &key[..32])))
 }
 
 /// Keep at most this many base snapshots; the oldest go first.
@@ -1627,10 +1623,7 @@ mod tests {
         // `facts_hash` delegates to it); the code hash must be mixed there.
         let body = &src[src.find("fn facts_hash_of").unwrap()..];
         let body = &body[..body.find("\n    }\n").unwrap()];
-        assert!(
-            body.contains("INDEX_CODE_HASH"),
-            "facts_hash must mix the code hash"
-        );
+        assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");
     }
 
     fn temp_root(tag: &str) -> PathBuf {
@@ -1836,11 +1829,7 @@ mod tests {
         drop(idx);
 
         let cache = DiskCache::new(&root);
-        assert_eq!(
-            cache.get("index-v2-viejo"),
-            None,
-            "el blob viejo se descarta"
-        );
+        assert_eq!(cache.get("index-v2-viejo"), None, "el blob viejo se descarta");
         let blobs: Vec<String> = cache
             .snapshot()
             .keys()
@@ -1848,10 +1837,7 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(blobs.len(), 1, "queda un solo blob: {blobs:?}");
-        assert!(
-            blobs[0].starts_with("index-v3-"),
-            "el blob es v3: {blobs:?}"
-        );
+        assert!(blobs[0].starts_with("index-v3-"), "el blob es v3: {blobs:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1924,18 +1910,11 @@ mod tests {
             let mut idx = Index::open(&toml).expect("frío");
             idx.generated_files().clone()
         };
-        assert!(
-            generado.contains("src/gen.rs"),
-            "la cabecera marca: {generado:?}"
-        );
+        assert!(generado.contains("src/gen.rs"), "la cabecera marca: {generado:?}");
         #[cfg(unix)]
         {
             let meta = collect::read_fast_meta(&root).expect("la corrida deja huella");
-            assert_eq!(
-                meta.generated,
-                Some(generado.clone()),
-                "el conjunto queda guardado"
-            );
+            assert_eq!(meta.generated, Some(generado.clone()), "el conjunto queda guardado");
             let mut idx = Index::open(&toml).expect("tibio");
             assert!(
                 idx.generated.is_some(),
@@ -2139,7 +2118,8 @@ mod tests {
     fn homonimo_mismo_dueno_diverge() {
         let root = temp_root("ah-mismo");
         dos_lados(&root, "idx-ah-mismo", "rust");
-        let metodo = |cuerpo: &str| format!("pub struct Lexer;\nimpl Lexer {{\n{cuerpo}}}\n");
+        let metodo =
+            |cuerpo: &str| format!("pub struct Lexer;\nimpl Lexer {{\n{cuerpo}}}\n");
         std::fs::write(
             root.join("lado_a/a.rs"),
             metodo("pub fn next_is(&self) -> bool {\nlet a = 1;\nif a > 0 { true } else { false }\n}\n"),

@@ -398,9 +398,11 @@ fn homonym_exported(
     if lower.ends_with(".py") || lower.ends_with(".pyi") {
         return !name.starts_with('_');
     }
-    let is_ts = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"]
-        .iter()
-        .any(|e| lower.ends_with(e));
+    let is_ts = [
+        ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
+    ]
+    .iter()
+    .any(|e| lower.ends_with(e));
     if is_ts {
         return false;
     }
@@ -999,9 +1001,7 @@ fn build_exists_index(
                 Some(f) => f,
                 None => extract_candidate(lang, rel, src),
             };
-            let entries = facts
-                .map(|f| index_entries(&f, rel, src))
-                .unwrap_or_default();
+            let entries = facts.map(|f| index_entries(&f, rel, src)).unwrap_or_default();
             Some((rel.clone(), entries))
         })
         .collect()
@@ -1028,7 +1028,11 @@ fn extract_candidate(lang: &str, rel: &str, src: &str) -> Option<FileFacts> {
 /// Python desde las fuentes y aquí devuelve el catálogo vacío). Sin
 /// `[seams]` declarado el resultado es el mismo en ambos.
 pub(crate) fn catalog_for(cfg: &FactsConfig) -> mcview_views::seams::Catalog {
-    let seams: mcview_views::seams::SeamsConfig = cfg.seams.clone().try_into().unwrap_or_default();
+    let seams: mcview_views::seams::SeamsConfig = cfg
+        .seams
+        .clone()
+        .try_into()
+        .unwrap_or_default();
     let input = mcview_views::seams::ProjectInput {
         name: cfg.name.clone(),
         language: cfg.language.clone(),
@@ -1045,7 +1049,9 @@ pub(crate) fn catalog_for(cfg: &FactsConfig) -> mcview_views::seams::Catalog {
 /// la misma semántica que `WeaveConfig` de Python — módulo
 /// perteneciente gana por prefijo más largo y el fallback de dos
 /// niveles coincide (`<label>▸a/b` en ambos).
-pub(crate) fn weave_project_config(weave: &mcview_graph::weave::Weave) -> ProjectConfig {
+pub(crate) fn weave_project_config(
+    weave: &mcview_graph::weave::Weave,
+) -> ProjectConfig {
     let pre = mcview_graph::weave::SEP;
     let mut pcfg = ProjectConfig {
         name: weave.cfg.name.clone(),
@@ -1273,19 +1279,23 @@ pub(crate) fn snapshot_from(
         if s.kind != "function" || cfg.excluded_from_duplicates(&s.file) {
             continue;
         }
-        let raw = facts.get(&s.file).and_then(|ff| {
-            ff.skeletons
-                .iter()
-                .find(|e| e.line as u32 == s.line && e.name == s.name)
-                .and_then(|e| e.skeleton.clone())
-        });
+        let raw = facts
+            .get(&s.file)
+            .and_then(|ff| {
+                ff.skeletons
+                    .iter()
+                    .find(|e| e.line as u32 == s.line && e.name == s.name)
+                    .and_then(|e| e.skeleton.clone())
+            });
         let Some(esq) = fingerprinted(raw, min_fn, python_row) else {
             continue;
         };
         let key = (s.file.clone(), s.name.clone());
         let fp = mcview_views::duplicates::blake2b_hex(esq.as_bytes(), 16);
         let fp8: String = fp.chars().take(8).collect();
-        let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq).into_iter().collect();
+        let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
+            .into_iter()
+            .collect();
         let statements = mcview_views::duplicates::statement_count(&esq);
         let cs: Vec<String> = calls
             .get(&key)
@@ -1416,10 +1426,7 @@ mod tests {
         let fields = field_names(&facts, &facts.symbols[0], &lines);
         assert!(fields.contains("symbols"), "{fields:?}");
         assert!(fields.contains("strong_edges"), "{fields:?}");
-        assert!(
-            !fields.contains("private_field"),
-            "nested fn leaks: {fields:?}"
-        );
+        assert!(!fields.contains("private_field"), "nested fn leaks: {fields:?}");
 
         let src2 = "fn f() {\n    let t = pair.0;\n    let r = a..b;\n    let q = self.name;\n}\n";
         let facts2 = FileFacts {

@@ -179,11 +179,7 @@ pub(crate) fn walk(root: &Path, cfg: &Config, excluded: &[regex::Regex]) -> Walk
         &mut rows,
         &mut complete,
     );
-    let walk_order = seq
-        .into_iter()
-        .enumerate()
-        .map(|(i, rel)| (rel, i))
-        .collect();
+    let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -481,13 +477,7 @@ impl FastMeta {
             let rel = take_text(bytes, &mut pos)?;
             let facts_hash = take_text(bytes, &mut pos)?;
             let cache_key = take_text(bytes, &mut pos)?;
-            files.insert(
-                rel,
-                FastFile {
-                    facts_hash,
-                    cache_key,
-                },
-            );
+            files.insert(rel, FastFile { facts_hash, cache_key });
         }
         let generated = match *bytes.get(pos)? {
             0 => {
@@ -616,12 +606,7 @@ mod tests {
             "src/a.rs".to_owned(),
             FastFile {
                 facts_hash: "f".repeat(64),
-                cache_key: format!(
-                    "{}-{}-{}",
-                    "c".repeat(64),
-                    "e".repeat(64),
-                    "0123456789abcdef"
-                ),
+                cache_key: format!("{}-{}-{}", "c".repeat(64), "e".repeat(64), "0123456789abcdef"),
             },
         );
         let meta = FastMeta {
@@ -683,10 +668,7 @@ mod tests {
         drop(f);
         let despues = walk(&root, &cfg, &[]);
         #[cfg(unix)]
-        assert_ne!(
-            antes.stamp, despues.stamp,
-            "mismo tamaño y mtime, otro contenido"
-        );
+        assert_ne!(antes.stamp, despues.stamp, "mismo tamaño y mtime, otro contenido");
         #[cfg(not(unix))]
         assert_eq!(
             (antes.stamp, despues.stamp),
@@ -722,10 +704,7 @@ mod tests {
         #[cfg(unix)]
         {
             assert_ne!(uno.stamp, dos.stamp, "el mtime entra en la huella");
-            assert_ne!(
-                dos.stamp, tres.stamp,
-                "otro conjunto de archivos, otra huella"
-            );
+            assert_ne!(dos.stamp, tres.stamp, "otro conjunto de archivos, otra huella");
         }
         #[cfg(not(unix))]
         assert!(

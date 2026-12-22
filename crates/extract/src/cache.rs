@@ -917,44 +917,44 @@ impl DiskCache {
                         Some(state.map.clone())
                     }
                 } else {
-                    let (_disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
-                    // Merge over the fresh pack; our puts win (same key always
-                    // carries the same value — both sides derive it from the
-                    // same bytes — so there is no real conflict to resolve).
-                    let mut merged = fresh;
-                    for (k, v) in state.map.iter() {
-                        merged.insert(k.clone(), v.clone());
-                    }
-                    // Sweep only our own stale keys; derived blobs are carried.
-                    let stale: Vec<String> = state
-                        .base
-                        .difference(&state.live)
-                        .filter(|k| !key_is_derived(k))
-                        .cloned()
-                        .collect();
-                    let mut swept = false;
-                    for k in &stale {
-                        swept |= merged.remove(k).is_some();
-                    }
-                    // The fresh read still holds the siblings this instance
-                    // dropped from memory when it wrote its unique blob:
-                    // keep one per prefix here too, or the slow path revives
-                    // them (T-RUST-19AU, candado (a)).
-                    let pruned = Self::retain_unique_prefixes(&state, &mut merged);
-                    // Skip the rewrite when nothing changed: no puts and
-                    // nothing swept. The slow path already runs on a fresh
-                    // read, so there is nothing else to persist — a warm run
-                    // leaves the pack — mtime included — untouched.
-                    let skip = !state.dirty && !swept && !pruned;
-                    state.map = merged.clone();
-                    state.base = merged.keys().cloned().collect();
-                    state.dirty = false;
-                    state.unique.clear();
-                    if skip {
-                        None
-                    } else {
-                        Some(merged)
-                    }
+                let (_disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
+                // Merge over the fresh pack; our puts win (same key always
+                // carries the same value — both sides derive it from the
+                // same bytes — so there is no real conflict to resolve).
+                let mut merged = fresh;
+                for (k, v) in state.map.iter() {
+                    merged.insert(k.clone(), v.clone());
+                }
+                // Sweep only our own stale keys; derived blobs are carried.
+                let stale: Vec<String> = state
+                    .base
+                    .difference(&state.live)
+                    .filter(|k| !key_is_derived(k))
+                    .cloned()
+                    .collect();
+                let mut swept = false;
+                for k in &stale {
+                    swept |= merged.remove(k).is_some();
+                }
+                // The fresh read still holds the siblings this instance
+                // dropped from memory when it wrote its unique blob:
+                // keep one per prefix here too, or the slow path revives
+                // them (T-RUST-19AU, candado (a)).
+                let pruned = Self::retain_unique_prefixes(&state, &mut merged);
+                // Skip the rewrite when nothing changed: no puts and
+                // nothing swept. The slow path already runs on a fresh
+                // read, so there is nothing else to persist — a warm run
+                // leaves the pack — mtime included — untouched.
+                let skip = !state.dirty && !swept && !pruned;
+                state.map = merged.clone();
+                state.base = merged.keys().cloned().collect();
+                state.dirty = false;
+                state.unique.clear();
+                if skip {
+                    None
+                } else {
+                    Some(merged)
+                }
                 }
             }
             Err(_) => return,
@@ -1052,7 +1052,10 @@ impl DiskCache {
             }
             // Retired pack name (retorno-2 went uncompressed): never read
             // again, always swept.
-            if name == "pack.json.gz" || name.ends_with(".json") || name.starts_with(".tmp-") {
+            if name == "pack.json.gz"
+                || name.ends_with(".json")
+                || name.starts_with(".tmp-")
+            {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -1067,7 +1070,11 @@ impl DiskCache {
 /// only costs re-extraction. Get-only instances never write at all.
 impl Drop for DiskCache {
     fn drop(&mut self) {
-        let dirty = self.state.lock().map(|state| state.dirty).unwrap_or(false);
+        let dirty = self
+            .state
+            .lock()
+            .map(|state| state.dirty)
+            .unwrap_or(false);
         if dirty {
             self.persist_union();
         }
@@ -1112,21 +1119,13 @@ mod tests {
             )),
             "content hash + code hash lead the key: {abc}"
         );
-        assert_ne!(
-            cache_key(b"abc", "a.rs"),
-            cache_key(b"abd", "a.rs"),
-            "one byte changes the key"
-        );
+        assert_ne!(cache_key(b"abc", "a.rs"), cache_key(b"abd", "a.rs"), "one byte changes the key");
         assert_ne!(
             cache_key(b"abc", "a/m.rs"),
             cache_key(b"abc", "b/m.rs"),
             "the path-aware extractor forbids sharing one entry across paths"
         );
-        assert_eq!(
-            cache_key(b"abc", "m.rs"),
-            cache_key(b"abc", "m.rs"),
-            "same file, same key"
-        );
+        assert_eq!(cache_key(b"abc", "m.rs"), cache_key(b"abc", "m.rs"), "same file, same key");
     }
 
     #[test]
@@ -1215,19 +1214,13 @@ mod tests {
         cache.put(&key, "{}");
         cache.flush();
         let pack = cache_dir(&root).join(PACK_NAME);
-        let m1 = std::fs::metadata(&pack)
-            .expect("pack")
-            .modified()
-            .expect("mtime");
+        let m1 = std::fs::metadata(&pack).expect("pack").modified().expect("mtime");
         let bytes1 = std::fs::read(&pack).expect("pack bytes");
         // Segunda "corrida": solo hits, sin puts.
         let warm = DiskCache::new(&root);
         assert_eq!(warm.get(&key).as_deref(), Some("{}"));
         warm.flush();
-        let m2 = std::fs::metadata(&pack)
-            .expect("pack")
-            .modified()
-            .expect("mtime");
+        let m2 = std::fs::metadata(&pack).expect("pack").modified().expect("mtime");
         assert_eq!(m1, m2, "warm flush rewrote an unchanged pack");
         assert_eq!(std::fs::read(&pack).expect("pack bytes"), bytes1);
         let _ = std::fs::remove_dir_all(&root);
@@ -1269,26 +1262,19 @@ mod tests {
             k.clone(),
             Value::Bytes(Arc::from(facts_bytes("{\"symbols\":[]}"))),
         );
-        map.insert(
-            "index-v1-abc".to_owned(),
-            Value::Text(Arc::from("{\"rank\":{}}")),
-        );
+        map.insert("index-v1-abc".to_owned(), Value::Text(Arc::from("{\"rank\":{}}")));
         let back = decode_frame(&encode_frame(&map)).expect("frame round-trips");
         assert_eq!(back, map);
         let mut foreign: BTreeMap<String, Value> = BTreeMap::new();
         foreign.insert("v1-de-otro-build".to_owned(), Value::Text(Arc::from("{}")));
         assert!(
-            decode_frame(&encode_frame(&foreign))
-                .expect("decodes")
-                .is_empty(),
+            decode_frame(&encode_frame(&foreign)).expect("decodes").is_empty(),
             "foreign keys never survive the frame"
         );
         let mut old: BTreeMap<String, Value> = BTreeMap::new();
         old.insert(k, Value::Text(Arc::from("{\"symbols\":[]}")));
         assert!(
-            decode_frame(&encode_frame(&old))
-                .expect("decodes")
-                .is_empty(),
+            decode_frame(&encode_frame(&old)).expect("decodes").is_empty(),
             "old facts text is never served"
         );
         let raw = encode_frame(&map);
@@ -1324,12 +1310,8 @@ mod tests {
         raw.insert("index-v1-abc".to_owned(), "{\"rank\":{}}".to_owned());
         let mut enc = GzEncoder::new(Vec::new(), Compression::default());
         use std::io::Write as _;
-        enc.write_all(
-            serde_json::to_string(&raw)
-                .expect("pack serializes")
-                .as_bytes(),
-        )
-        .expect("gzip");
+        enc.write_all(serde_json::to_string(&raw).expect("pack serializes").as_bytes())
+            .expect("gzip");
         std::fs::write(dir.join(PACK_NAME), enc.finish().expect("gzip finish"))
             .expect("plant legacy pack");
         let cache = DiskCache::new(&root);
@@ -1449,10 +1431,7 @@ mod tests {
         drop(cold);
         let warm = DiskCache::new(&root);
         let again = warm.get_bytes(&key).expect("hit");
-        assert_eq!(
-            &*again, &*stored,
-            "caliente lee los bytes que guardó el frío"
-        );
+        assert_eq!(&*again, &*stored, "caliente lee los bytes que guardó el frío");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1495,8 +1474,8 @@ mod tests {
                 let Some(facts) = crate::extract_for_path(&rel, src) else {
                     return;
                 };
-                let text =
-                    serde_json::to_string(&crate::facts_json(&facts)).expect("facts serialize");
+                let text = serde_json::to_string(&crate::facts_json(&facts))
+                    .expect("facts serialize");
                 let packed = facts_bytes(&text);
                 let back = facts_text(&packed).expect("el formato nuevo decodifica");
                 let read: mcview_facts::FileFacts =

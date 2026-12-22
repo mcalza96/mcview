@@ -44,8 +44,7 @@ fn ts_fixture_facts_match_golden_field_by_field() {
     let mut total_ref_sites = 0usize;
     for (rel, expected) in &golden {
         let src = fixture(rel);
-        let got = extract_for_path(rel, &src)
-            .unwrap_or_else(|| panic!("{rel}: registry produced no facts"));
+        let got = hechos_una_vez(rel, &src);
 
         assert_eq!(got.symbols, expected.symbols, "{rel}: symbols");
         assert_eq!(got.locales, expected.locales, "{rel}: locales");

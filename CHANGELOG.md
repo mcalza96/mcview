@@ -5,6 +5,108 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-22
+
+Patch release: Go code with non-ASCII text no longer panics, and the round of
+work after 0.3.0 lands: sharper `--diff`, `--exists` and `--orient` answers,
+a one-command install, and a faster analysis with less memory.
+
+### Added
+
+- `--diff --json`: `lost_last_product_use` (symbols defined in both sides
+  with a direct product use in the base and none in the head, plus their
+  base evidence lines), `movidas` (moved twins, counted apart) and, per
+  changed body in Rust, `changed_symbols[].untouched_arms` (the sibling
+  `match`/`if` arms the diff did not touch, as `{loc, arm}`). Each
+  introduced twin carries its `confidence` and the `components` behind it.
+- `--exists`: a second signal besides the skeleton's shape, from the names a
+  symbol references (calls, methods and fields, types); each match says
+  which one found it (`signal`: `shape`, `calls` or `both`) and its
+  `overlap`.
+- One-command install without a Rust toolchain: `scripts/install.sh`
+  (macOS/Linux) and the new `scripts/install.ps1` (Windows) download the
+  latest release, check its `sha256` and report the version, `PATH` and the
+  next step; `--from-source` keeps the build-from-checkout path.
+- `xtask oraculo-rust`: a compiler oracle that measures Rust call
+  resolution against `rustc`'s MIR over pinned crates (a measurement apart,
+  never part of the gate).
+
+### Changed
+
+- `--orient`: the text starts with `firm users: N (M in production)` and
+  `--json` adds `firm_users` and `firm_users_production`. A symbol target
+  counts firm references to that symbol (a module-level reference counts
+  when it comes from a product file) and production counts only origins in
+  product code.
+- Targets accept `path::symbol` and `path:line` to pin one definition, in
+  `--orient`, `--sequence`, `--process` and the MCP (its tool descriptions
+  say so); product definitions come before external homonyms, and a name
+  with several definitions lists each candidate (`candidates`/`excluded` in
+  the JSON) instead of guessing.
+- `--diff`: the headline counts one row per new function by its best twin
+  and reads `N likely duplicates, M shape-only`; a moved original is
+  reported apart (`N moved twin(s), not counted`), test-test pairs are not
+  listed (also under `#[cfg(test)]` in `src`), and shared calls and fields
+  weigh by rarity. The signals are in English and capped at five names.
+  `perdieron_produccion` (reachability from product roots) stays apart from
+  the new direct-call list.
+- `--status` with an unknown state exits 2 and names the valid states (also
+  when the value is missing), and `mcview_status` returns an error instead
+  of an empty level.
+- `[exclude].dirs` entries with a trailing slash or a path now exclude for
+  real, by one rule shared by the index, `--exists`, `--reindex`, `--reach`,
+  the MCP stamp and `mcview-extract`; an entry that matches nothing warns
+  once on stderr.
+- The hook's session guide, the MCP instructions and `--init` share one
+  five-line question→command card (`skills/mcview/references/card.md`), and
+  the compaction reminder keeps its label and the most recent file names
+  when it is trimmed.
+- Rust resolution: `self.m()` inside `impl T` resolves as `T::m` when the
+  impl lives in another file, and does not stay firm on a homonym `T` from
+  another module; a trait method declared in the local crate is local for
+  generic, `Self` and associated-type receivers.
+- The on-disk caches changed format: the first command after upgrading
+  analyzes once and later ones are warm again.
+- The release profile uses thin LTO and one codegen unit.
+
+### Fixed
+
+- Go: non-ASCII text in comments, strings, struct tags, interfaces or
+  identifiers no longer panics the graph or the extractor (the scan cut
+  `&str` in the middle of a character). Both scans advance by whole
+  characters now.
+- `--orient <target>` that does not resolve exits 2 with the message on
+  stderr, instead of printing an empty orientation and exiting 0;
+  `mcview_orient` returns `isError: true` with the same error payload.
+- `--diff`: `callers_outside_diff` and `callers_total` count only real call
+  sites, with the caller's real line; synthetic graph links (trait→impl
+  dispatch, owner→item, impl star, Go embedding) are not callers.
+- `--exists`: a tie between two copies of the same original no longer
+  silences every warning; all copies are named before any other look-alike.
+
+### Performance
+
+The optimization round after 0.3.0. Each row is the smallest of three runs
+in its ticket's report, against that ticket's own base, on a 1.4M-line
+TypeScript repository (the `--views` row on the project's workspace), so the
+rows do not add up to one before/after:
+
+| command | before | after |
+|---|---|---|
+| cold analysis | 240.05 s CPU | 47.59 s CPU |
+| `--atlas` | 21.60 s | 2.88 s |
+| `--services` | 4.07 s | 0.91 s |
+| `--exists` | 2.32 s | 0.41 s |
+| `--hierarchy` peak memory | 1785 MB | 507 MB |
+| `--views` peak memory | 1484 MB | 1095 MB |
+
+`--orient --flow` went from 8.64 s to 0.66 s and `--blueprint` from 7.07 s
+to 0.43 s. Generated files are detected once per tree stamp, not per
+command; facts are stored per field and decoded only as used; `--exists`
+reads its fingerprint and signature from a per-file memo; `--views`
+memoizes its result; duplicates use dense signatures, sequence walks a
+cursor, and matrix products no longer retain pruned memory.
+
 ## [0.3.0] - 2026-12-21
 
 Performance release: the round of 2026-12-17 made the daily commands faster

@@ -245,7 +245,7 @@ pub(crate) fn read_runtime(
     symbols: &[mcview_views::graph::Symbol],
 ) -> BTreeMap<String, i64> {
     let mut rows: BTreeMap<String, BTreeMap<String, (i64, i64)>> = BTreeMap::new();
-    for dir in ["mcview", "salud"] {
+    for dir in [".mcview", ".salud"] {
         let dir_path = root.join(dir);
         let entries = match std::fs::read_dir(&dir_path) {
             Ok(e) => e,

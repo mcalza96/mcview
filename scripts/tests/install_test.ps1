@@ -70,7 +70,16 @@ try {
       $code = $LASTEXITCODE
     } finally {
       $ErrorActionPreference = $eap
-      foreach ($k in $viejas.Keys) { [Environment]::SetEnvironmentVariable($k, $viejas[$k]) }
+      # Una variable que no existia vuelve a no existir: SetEnvironmentVariable
+      # con $null la dejaria definida como cadena vacia y el siguiente caso
+      # veria una arquitectura vacia en vez de la real.
+      foreach ($k in $viejas.Keys) {
+        if ($null -eq $viejas[$k]) {
+          Remove-Item -LiteralPath "env:$k" -ErrorAction SilentlyContinue
+        } else {
+          [Environment]::SetEnvironmentVariable($k, $viejas[$k])
+        }
+      }
     }
     return @{ Code = $code; Out = $out }
   }
@@ -122,12 +131,25 @@ try {
   New-Release 0.3.0 | Out-Null
 
   # --- 4. Sistema sin binario publicado.
+  # Se guarda el entorno real para comprobar que Run-Install lo deja igual.
+  $AntesEntorno = @{}
+  foreach ($k in @('PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432')) {
+    $AntesEntorno[$k] = [Environment]::GetEnvironmentVariable($k)
+  }
   $r = Run-Install -InstallArgs @('-Prefix', (Join-Path $Tmp 'p4')) -Env @{ 'PROCESSOR_ARCHITECTURE' = 'ARM64'; 'PROCESSOR_ARCHITEW6432' = '' }
   Write-Host "## sistema sin binario publicado (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo en un sistema sin binario' }
   if ($r.Out -match 'no hay binario publicado') { Ok 'dice que no hay binario publicado' } else { Falla 'no dijo que no hay binario' }
+  if ($r.Out -match 'sistema \(ARM64\)') { Ok 'nombra ARM64' } else { Falla 'no nombro ARM64 en el mensaje' }
+  if ($r.Out -notmatch 'sistema \(\s*\)') { Ok 'no deja la arquitectura vacia' } else { Falla 'la arquitectura salio vacia' }
   if (-not (Test-Path -LiteralPath (Join-Path $Tmp 'p4\bin\mcview.exe'))) { Ok 'no dejo nada instalado' } else { Falla 'dejo algo instalado' }
+  foreach ($k in @('PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432')) {
+    $Ahora = [Environment]::GetEnvironmentVariable($k)
+    $AntesTxt = if ($null -eq $AntesEntorno[$k]) { '(sin definir)' } else { "'$($AntesEntorno[$k])'" }
+    $AhoraTxt = if ($null -eq $Ahora) { '(sin definir)' } else { "'$Ahora'" }
+    if ($AntesEntorno[$k] -eq $Ahora) { Ok "$k queda como estaba: $AhoraTxt" } else { Falla "$k quedo $AhoraTxt y estaba $AntesTxt" }
+  }
 
   # --- 5. Reinstalar sobre una version anterior.
   $P5 = Join-Path $Tmp 'p5'

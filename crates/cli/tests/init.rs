@@ -2731,3 +2731,22 @@ fn package_json_de_la_raiz_se_lee_como_el_de_un_paquete() {
     assert_eq!(code, 0, "{out} {err}");
     assert!(!out.contains("lib/index.ts"), "la raíz declarada vive: {out}");
 }
+
+#[test]
+fn external_se_escribe_relativo_a_root() {
+    let dir = fixture("aud12-external");
+    write(&dir, "pyproject.toml", "[project]\nname = \"demo\"\n");
+    write(&dir, "src/demo/__init__.py", "");
+    write(&dir, "src/demo/a.py", "x = 1\n");
+    write(&dir, "src/demo/b.py", "y = 1\n");
+    write(&dir, "src/demo/vendor/lib/pyproject.toml", "[project]\nname = \"lib\"\n");
+    write(&dir, "src/demo/vendor/lib/l.py", "def ajena():\n    return 1\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "{text}");
+    assert_eq!(line_starting(&text, "external = "), "external = [\"demo/vendor/\"]");
+    let (code, out, err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("ajena"), "lo externo no da hallazgos: {out}");
+}

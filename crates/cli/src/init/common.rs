@@ -140,6 +140,21 @@ pub struct Findings {
     pub external: Vec<(String, String)>,
 }
 
+impl Findings {
+    /// Ruta del proyecto → ruta relativa a `[project] root`, que es como el
+    /// lector del toml compara todas las suyas. Lo de fuera queda igual.
+    pub(crate) fn in_config(&self, rel: &str) -> String {
+        if self.src_root == "." {
+            return rel.to_string();
+        }
+        let base = self.src_root.trim_end_matches('/');
+        rel.strip_prefix(base)
+            .and_then(|r| r.strip_prefix('/'))
+            .unwrap_or(rel)
+            .to_string()
+    }
+}
+
 /// Una definición, compartida por el fallback de `render` y el resumen: cada
 /// copia que olvidaba un finder (`rust_bins`) le decía a un proyecto con
 /// raíces reales que no había encontrado nada.

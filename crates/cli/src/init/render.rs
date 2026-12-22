@@ -116,18 +116,7 @@ fn char_len(s: &str) -> usize {
 pub fn render(root: &Path, f: &Findings) -> String {
     let name = project_name(root);
     let src_root = &f.src_root;
-    let pref = if src_root == "." {
-        String::new()
-    } else {
-        format!("{}/", src_root.trim_end_matches('/'))
-    };
-    let in_config = |rel: &str| -> String {
-        if !pref.is_empty() && rel.starts_with(&pref) {
-            rel[pref.len()..].to_string()
-        } else {
-            rel.to_string()
-        }
-    };
+    let in_config = |rel: &str| f.in_config(rel);
     let door_label = |rel: &str| -> String {
         let in_cfg = in_config(rel);
         let dirname = match in_cfg.rfind('/') {
@@ -188,9 +177,13 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push("# findings: no DEAD_CANDIDATE, no homonyms, no cross-type copies.".into());
         l.push("# Delete a line to count that folder as your own code again.".into());
         for (dir, why) in &f.external {
-            l.push(format!("#   {dir} — {why}"));
+            l.push(format!("#   {} — {why}", in_config(dir)));
         }
-        let ps: Vec<String> = f.external.iter().map(|(d, _)| format!("\"{d}\"")).collect();
+        let ps: Vec<String> = f
+            .external
+            .iter()
+            .map(|(d, _)| format!("\"{}\"", in_config(d)))
+            .collect();
         l.push(format!("external = [{}]", ps.join(", ")));
     }
 

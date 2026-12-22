@@ -181,6 +181,9 @@ regenerated, not trusted:
 `--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of mcview: `crates/graph/src/lib.rs`.
 `--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of openship: `packages/adapters/src/runtime/docker.ts`.
 
+These times were taken while other processes were running on the machine: wall-clock time can be
+lower on an idle one, and CPU time is the steadier figure to compare.
+
 The first run in a new repository is the cold analysis (last row): there is no cache yet, so it
 pays extraction and global resolution once — about five minutes on the 1.4M-line repository,
 seconds here. Every other row runs warm, after one prior run: that is the cost of a query in an

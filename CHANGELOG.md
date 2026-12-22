@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.0] - 2026-12-21
 
 Performance release: the round of 2026-12-17 made the daily commands faster
-(some by two orders of magnitude) and a few visible changes ride along, which
-is why this is a minor and not a patch. The full timing table, regenerated
-with `xtask latencia`, is in the README's «How fast».
+and a few visible changes ride along, which is why this is a minor and not a
+patch. The full timing table, regenerated with `xtask latencia`, is in the
+README's «How fast».
 
 ### Added
 
@@ -22,7 +22,7 @@ with `xtask latencia`, is in the README's «How fast».
 - `--sequence --all --full` (every reached symbol) and `--sequence --all --weak`
   (follow the weak edges too), `--exists --lang ID` (the candidate's language)
   and `--diff --fan-in N` (new edges into symbols that already had N callers).
-- Go extraction, and `google/shlex` joins the regression corpus.
+- `google/shlex` joins the regression corpus.
 - Windows: the binaries build and ship as `.exe` in the release `.zip`, and
   the install script checks the real MCP configuration instead of assuming it.
 
@@ -46,14 +46,13 @@ with `xtask latencia`, is in the README's «How fast».
   evidence no longer spreads edges.
 - Homonyms: a project's own `use super` is not delegation, and delegation is
   no longer read as an identical body.
-- `--init` derives the config from what the project declares and skips build
-  output marked with `CACHEDIR.TAG`; `mcview.toml` declares `[surfaces]`.
+- `--init` skips build output marked with `CACHEDIR.TAG`.
 
 ### Fixed
 
 - The derived cache is invalidated when the code that derives it changes, and
   indexing no longer enters worktrees or nested repositories.
-- The extractor cache is packed per file, compressed and versioned (MCF1); the
+- The per-file facts in the pack are now compressed and versioned (MCF1); the
   derived cache is a compact blob with interned strings.
 
 ### Performance
@@ -72,6 +71,42 @@ the ratio, not the decimals.
 | `--exists <file>` | 161 s | 4.35 s |
 
 `--json` and `--map` before come from the T-RUST-19CS report; `--hierarchy`
-and `--exists` from the ticket. `--exists` after runs on the largest file of
-the repository, so its ratio is a lower bound for a bigger input. The other
-commands of the round are in the README table.
+and `--exists` from the ticket. The ticket does not say which file `--exists`
+was measured on, and the "after" uses the largest file of the repository: the
+inputs may differ, so that ratio is not exact. The other commands of the round
+are in the README table.
+
+## [0.2.0] - 2026-12-15
+
+First public release: mcview measures a repository you have not read and tells
+you what shape it has, from today's AST, in seconds.
+
+### Added
+
+- Two Rust binaries with no runtime interpreter: `mcview` (all views, CLI and
+  MCP server) and `mcview-extract` (per-file fact extraction for Python,
+  TypeScript, Go and Rust, compiled in).
+- Views over the measured graph: census, `--map` (usage mass), `--orient`
+  (what an area is and how it works), `--sequence` (what happens, in what
+  order), `--blueprint`, `--seams`/`--bridges` (how repositories join),
+  `--locks`/`--propose` (whether a connection still holds), `--diff` (what a
+  change did), `--services`, `--latency`, `--walkthrough`, `--status`
+  (`DEAD_CANDIDATE` hypotheses, never deletion orders), duplicates, modules
+  and communities. Every number ships with what it does not claim.
+- MCP server (`mcview --mcp`, 14 tools) over the same index as the CLI, plus
+  the `skills/mcview/` agent skill.
+- `mcview --init`: derives `mcview.toml` (entry points, surfaces) from what
+  the project already declares instead of from memory.
+- `mcview --version` prints the workspace version.
+- Warm queries in ~0.1 s via the packed per-file facts cache
+  (`.mcview/cache/pack.frm`); the cache holds facts, never the resolved graph.
+- CI on every PR and push to `main` (Linux + macOS) and downloadable release
+  binaries with `sha256` checksums (see `## Install` in the README).
+
+### Changed
+
+- The Rust binary pair replaces the old Python script: installing and running
+  mcview no longer needs an interpreter or package-manager modules — only the
+  build needs a Rust toolchain.
+- The pre-write gate, the strict gate (`cargo run -p xtask -- .`) and the
+  19-check real-repo regression run on the Rust workspace.

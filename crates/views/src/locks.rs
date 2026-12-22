@@ -119,10 +119,10 @@ fn graph_view(graph: &Graph) -> mcview_graph::Graph {
     g
 }
 
-fn locs(graph: &Graph, ids: &[String]) -> Vec<Value> {
+fn locs(idx: &crate::graph::SymbolIndex, ids: &[String]) -> Vec<Value> {
     ids.iter()
         .map(|id| {
-            let s = graph.symbol(id).unwrap_or_else(|| {
+            let s = idx.get(id).unwrap_or_else(|| {
                 panic!("locks: unknown symbol id {id:?} (Python raises KeyError)")
             });
             Value::String(s.loc())
@@ -132,6 +132,7 @@ fn locs(graph: &Graph, ids: &[String]) -> Vec<Value> {
 
 /// Run every declared lock: `{project, locks, count}`.
 pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
+    let idx = graph.index();
     let declared = read_rows(cfg);
     let view = graph_view(graph);
     let mut results: Vec<Value> = Vec::new();
@@ -180,7 +181,7 @@ pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
         let mut merged = obj.clone();
         merged.insert("verdict".to_owned(), Value::String(r.verdict));
         if let Some(path) = &r.path {
-            merged.insert("path".to_owned(), Value::Array(locs(graph, path)));
+            merged.insert("path".to_owned(), Value::Array(locs(&idx, path)));
         }
         if let Some(evidence) = &r.evidence {
             merged.insert("evidence".to_owned(), Value::String(evidence.clone()));
@@ -246,6 +247,7 @@ pub fn propose(
     };
     let edges = edge_sets(&graph.strong_edges);
     let empty = BTreeSet::new();
+    let idx = graph.index();
     if mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty).is_none() {
         return serde_json::json!({"error": format!(
             "there is no unambiguous path from «{src}» to «{dst}» — \
@@ -281,7 +283,7 @@ pub fn propose(
             let guarantee: BTreeSet<String> = std::iter::once(sid.clone()).collect();
             if mcview_graph::contracts::evaluate(&edges, &origin, &sink, kind, &guarantee).is_none()
             {
-                let sym = graph.symbol(sid).unwrap_or_else(|| {
+                let sym = idx.get(sid).unwrap_or_else(|| {
                     panic!("locks: unknown symbol id {sid:?} (Python raises KeyError)")
                 });
                 // Python `round(x, 3)`: round-half-even on the decimal value.
@@ -320,7 +322,7 @@ pub fn propose(
         );
         r.insert(
             "direct_path".to_owned(),
-            Value::Array(direct.map(|p| locs(graph, &p)).unwrap_or_default()),
+            Value::Array(direct.map(|p| locs(&idx, &p)).unwrap_or_default()),
         );
         return Value::Object(r);
     }

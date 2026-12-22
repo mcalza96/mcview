@@ -845,8 +845,9 @@ fn unwrap_receiver<'a>(mut v: Node<'a>, src: &str) -> Option<(Node<'a>, Vec<Stri
             }
             "parenthesized_expression"
             | "reference_expression"
-            | "dereference_expression" => {
-                v = children_of(v).into_iter().find(|c| c.is_named())?;
+            | "dereference_expression"
+            | "unary_expression" => {
+                v = transparent_base(v, src)?;
             }
             _ => break,
         }
@@ -1271,19 +1272,52 @@ fn receiver_local_type(
     if func.kind() != "field_expression" {
         return None;
     }
-    let mut v = func.child_by_field_name("value")?;
+    let v = transparent_base(func.child_by_field_name("value")?, src)?;
+    if v.kind() != "identifier" {
+        return None;
+    }
+    env.get(text(v, src)).cloned()
+}
+
+/// T-RUST-19DK: la base de un receptor a través de paréntesis, referencias y
+/// desreferencias (`(&self).m()`, `(*self).m()`). El `*` de tree-sitter-rust
+/// es un `unary_expression`, no un `dereference_expression`: solo ese
+/// operador es transparente (`-x`/`!x` no nombran un receptor).
+fn transparent_base<'a>(mut v: Node<'a>, src: &str) -> Option<Node<'a>> {
     loop {
         match v.kind() {
             "parenthesized_expression" | "reference_expression" | "dereference_expression" => {
                 v = children_of(v).into_iter().find(|c| c.is_named())?;
             }
-            _ => break,
+            "unary_expression" => {
+                let ch = children_of(v);
+                if !ch.iter().any(|c| !c.is_named() && text(*c, src) == "*") {
+                    return None;
+                }
+                v = ch.into_iter().find(|c| c.is_named())?;
+            }
+            _ => return Some(v),
         }
     }
-    if v.kind() != "identifier" {
+}
+
+/// T-RUST-19DK: el tipo de `self` dentro de un `impl` (`T` en `impl T` y en
+/// `impl Trait for T`), para que `self.m()` viaje como `T::m` igual que el
+/// receptor tipado de 19CO y el grafo despache por dueño aunque el `impl` que
+/// define `m` esté en otro archivo del crate. Referencias, paréntesis y
+/// desreferencias son transparentes (`(&self).m()`, `(*self).m()`); una
+/// cadena de campos (`self.x.m()`) no se tipa aquí: la resuelve
+/// `method_receiver_trait`.
+fn receiver_self_type(call: Node, src: &str, parents: &HashMap<usize, Node>) -> Option<String> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "field_expression" {
         return None;
     }
-    env.get(text(v, src)).cloned()
+    let v = transparent_base(func.child_by_field_name("value")?, src)?;
+    if v.kind() != "self" {
+        return None;
+    }
+    enclosing_impl_type(call, src, parents)
 }
 
 /// T-RUST-19CO: tipo de cada local/parámetro de una función, solo cuando es
@@ -3325,6 +3359,16 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // sitio sigue siendo una llamada por receptor
                         // (`lexico=false`, 04Q4): un local homónimo del
                         // método no lo sombrea.
+                        // T-RUST-19DK: `self.m()` dentro de `impl T` o
+                        // `impl Trait for T` viaja como `T::m` (el dueño sale
+                        // del `impl` que contiene la llamada, no del trait):
+                        // el grafo lo despacha aunque el `impl` que define
+                        // `m` esté en otro archivo del crate.
+                        if segs.is_none() {
+                            if let Some(t) = receiver_self_type(n, src, &parents) {
+                                segs = Some(vec![t, name.clone()]);
+                            }
+                        }
                         if segs.is_none() {
                             if let Some(fnode) = enclosing_fn(n, &parents) {
                                 if let Some(env) = fn_types.get(&fnode.id()) {

@@ -78,17 +78,6 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
-/// Preorder walk, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
-}
-
 fn line_of(node: Node) -> u32 {
     (node.start_position().row + 1) as u32
 }
@@ -535,7 +524,7 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
     let Some(tp) = fn_node.child_by_field_name("type_parameters") else {
         return out;
     };
-    for tpn in walk(tp) {
+    for tpn in crate::walk_nodes(tp) {
         if tpn.kind() != "type_parameter" {
             continue;
         }
@@ -546,7 +535,7 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
         if pname.is_empty() {
             continue;
         }
-        for b in walk(tpn) {
+        for b in crate::walk_nodes(tpn) {
             if b.kind() != "trait_bounds" {
                 continue;
             }
@@ -574,7 +563,7 @@ fn type_trait_of(
     src: &str,
     bounds: &BTreeMap<String, Vec<String>>,
 ) -> Option<Vec<String>> {
-    for t in walk(ty) {
+    for t in crate::walk_nodes(ty) {
         if t.kind() == "dynamic_type" {
             if let Some(tr) = t
                 .child_by_field_name("trait")
@@ -594,7 +583,7 @@ fn type_trait_of(
         }
     }
     if !bounds.is_empty() {
-        for t in walk(ty) {
+        for t in crate::walk_nodes(ty) {
             if t.kind() == "type_identifier" {
                 if let Some(segs) = bounds.get(text(t, src)) {
                     return Some(segs.clone());
@@ -667,7 +656,7 @@ fn type_use_site<'a>(
         // código lo usara. Los parámetros (`<W>`) siguen cubiertos por el
         // recorte de rol `name` y por `generic_params`.
         if let Some(tp) = p.child_by_field_name("type_parameters") {
-            for t in walk(tp) {
+            for t in crate::walk_nodes(tp) {
                 if t.kind() == "type_parameter" {
                     if let Some(nm) = t.child_by_field_name("name") {
                         generic_params.insert(text(nm, src).to_owned());
@@ -731,7 +720,7 @@ fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
         let sname = text(name_node, src).to_owned();
         out.names.insert(sname.clone());
         let bounds = generic_bounds(n, src);
-        for d in walk(n) {
+        for d in crate::walk_nodes(n) {
             if d.kind() != "field_declaration" {
                 continue;
             }
@@ -754,7 +743,7 @@ fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
 /// The same-file struct a type node names: first type segment (in walk
 /// order) that a `struct_item` in this file defines.
 fn struct_name_of_type(ty: Node, src: &str, names: &BTreeSet<String>) -> Option<String> {
-    for t in walk(ty) {
+    for t in crate::walk_nodes(ty) {
         if matches!(t.kind(), "type_identifier" | "scoped_type_identifier") {
             if let Some(segs) = path_segments(t, src) {
                 if let Some(last) = segs.last() {
@@ -800,7 +789,7 @@ fn enclosing_impl_type<'a>(
     while let Some(p) = parent_in(cur, parents) {
         if p.kind() == "impl_item" {
             let ty = p.child_by_field_name("type")?;
-            for t in walk(ty) {
+            for t in crate::walk_nodes(ty) {
                 if t.kind() == "type_identifier" {
                     return Some(text(t, src).to_owned());
                 }
@@ -3076,7 +3065,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         if name.is_empty() {
             continue;
         }
-        for sub in walk(n) {
+        for sub in crate::walk_nodes(n) {
             if sub.kind() != "macro_rule" {
                 continue;
             }
@@ -3229,7 +3218,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         if n.kind() != "use_declaration" {
             continue;
         }
-        for sub in walk(n) {
+        for sub in crate::walk_nodes(n) {
             if sub.kind() != "use_as_clause" {
                 continue;
             }
@@ -4178,7 +4167,7 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
     };
     let diff = changed_lines(before, after);
     let mut out = Vec::new();
-    for n in walk(tree.root_node()) {
+    for n in crate::walk_nodes(tree.root_node()) {
         match n.kind() {
             "match_expression" => {
                 let Some(body) = n.child_by_field_name("body") else { continue };
@@ -4269,4 +4258,245 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
         }
     }
     out
+}
+
+// ------------------------------------------------------------- invocaciones
+
+/// T-RUST-19CV: invocaciones `Command::new(…)` con su cadena de
+/// `.arg(…)`/`.args([…])`, y literales de cadena del archivo, leídos del AST.
+pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
+    use crate::invocaciones::{named_children, Lanzamiento, Lanzamientos, Literal};
+    let mut out = Lanzamientos::default();
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return out;
+    }
+    let Some(tree) = parser.parse(src, None) else {
+        return out;
+    };
+    let all = crate::walk_nodes(tree.root_node());
+    // Tramos de las invocaciones: un literal dentro de una no es un literal
+    // aparte (`--diff` pregunta por literales que no sean otra invocación).
+    let mut tramos: Vec<(usize, usize)> = Vec::new();
+    for &n in &all {
+        if n.kind() != "call_expression" {
+            continue;
+        }
+        let Some(func) = n.child_by_field_name("function") else {
+            continue;
+        };
+        if func.kind() != "scoped_identifier" {
+            continue;
+        }
+        let Some(name) = func.child_by_field_name("name") else {
+            continue;
+        };
+        if text(name, src) != "new" {
+            continue;
+        }
+        let Some(path) = func.child_by_field_name("path") else {
+            continue;
+        };
+        if last_segment(text(path, src)) != "Command" {
+            continue;
+        }
+        // La cadena de `.arg`/`.args` crece hacia afuera desde la llamada.
+        let mut cadena: Vec<(&str, Node)> = Vec::new();
+        let mut cur = n;
+        while let Some(fe) = cur.parent() {
+            if fe.kind() != "field_expression" {
+                break;
+            }
+            let Some(call) = fe.parent() else {
+                break;
+            };
+            if call.kind() != "call_expression"
+                || call.child_by_field_name("function") != Some(fe)
+                || fe.child_by_field_name("value") != Some(cur)
+            {
+                break;
+            }
+            let Some(field) = fe.child_by_field_name("field") else {
+                break;
+            };
+            let field = text(field, src);
+            if field != "arg" && field != "args" {
+                break;
+            }
+            let Some(arguments) = call.child_by_field_name("arguments") else {
+                break;
+            };
+            cadena.push((field, arguments));
+            cur = call;
+        }
+        let binario = primer_argumento(n).and_then(|a| literal_rust(a, src));
+        let mut palabras: Vec<String> = Vec::new();
+        'fuera: for (metodo, arguments) in cadena {
+            let valores: Vec<Node> = if metodo == "arg" {
+                named_children(arguments).into_iter().take(1).collect()
+            } else {
+                match named_children(arguments).into_iter().next() {
+                    Some(a) if a.kind() == "array_expression" => named_children(a),
+                    _ => break,
+                }
+            };
+            for v in valores {
+                let Some(w) = literal_rust(v, src) else {
+                    break 'fuera;
+                };
+                if w.starts_with('-') {
+                    break 'fuera;
+                }
+                palabras.push(w);
+            }
+        }
+        if palabras.is_empty() {
+            continue;
+        }
+        tramos.push((n.start_position().row, cur.end_position().row));
+        out.invocaciones.push(Lanzamiento {
+            line: line_of(n),
+            binario,
+            palabras,
+            test: en_test_rust(n, src, &tree),
+        });
+    }
+    for &n in &all {
+        if n.kind() != "string_literal" && n.kind() != "raw_string_literal" {
+            continue;
+        }
+        if en_atributo_o_macro(n) {
+            continue;
+        }
+        if tramos
+            .iter()
+            .any(|(a, b)| n.start_position().row >= *a && n.end_position().row <= *b)
+        {
+            continue;
+        }
+        let Some(value) = string_value(text(n, src)) else {
+            continue;
+        };
+        out.literales.push(Literal {
+            line: line_of(n),
+            value,
+            test: en_test_rust(n, src, &tree),
+        });
+    }
+    out.invocaciones
+        .sort_by(|a, b| (a.line, &a.palabras).cmp(&(b.line, &b.palabras)));
+    out.literales
+        .sort_by(|a, b| (a.line, &a.value).cmp(&(b.line, &b.value)));
+    out
+}
+
+/// El primer argumento de una llamada, desarmando el `expression_list`.
+fn primer_argumento(call: Node) -> Option<Node> {
+    let args = call.child_by_field_name("arguments")?;
+    let first = args.named_child(0)?;
+    Some(if first.kind() == "expression_list" {
+        first.named_child(0).unwrap_or(first)
+    } else {
+        first
+    })
+}
+
+/// Valor del literal de cadena en `n`, o `None` si no lo es.
+fn literal_rust(n: Node, src: &str) -> Option<String> {
+    match n.kind() {
+        "string_literal" | "raw_string_literal" => string_value(text(n, src)),
+        _ => None,
+    }
+}
+
+/// ¿El literal vive en un atributo (`#[doc = "..."]`) o en el token tree de
+/// una macro? No es código propio: no cuenta como literal.
+fn en_atributo_o_macro(mut n: Node) -> bool {
+    while let Some(p) = n.parent() {
+        if p.kind() == "attribute_item" {
+            return true;
+        }
+        if p.kind() == "token_tree" && p.parent().is_some_and(|g| g.kind() == "macro_invocation") {
+            return true;
+        }
+        n = p;
+    }
+    false
+}
+
+/// Test scope de una invocación: el archivo/módulo (`in_test_scope`), o
+/// `#[test]`/`#[cfg(test)]` en cualquier ítem que la contenga.
+fn en_test_rust(n: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
+    if in_test_scope(n, src, tree) {
+        return true;
+    }
+    let mut cur = n;
+    while let Some(p) = cur.parent() {
+        if matches!(p.kind(), "function_item" | "mod_item" | "impl_item")
+            && (has_cfg_test(p, src) || preceding_attributes(p, src).iter().any(|a| a == "test"))
+        {
+            return true;
+        }
+        cur = p;
+    }
+    false
+}
+
+#[cfg(test)]
+mod invocaciones_tests {
+    use super::invocaciones;
+
+    #[test]
+    fn command_new_con_cadena_de_args() {
+        let l = invocaciones(
+            "fn f() {\n    Command::new(\"relay\").arg(\"config\").arg(\"env-cache\").args([\"--json\", &d]);\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        let i = &l.invocaciones[0];
+        assert_eq!(i.binario.as_deref(), Some("relay"));
+        assert_eq!(i.palabras, ["config", "env-cache"]);
+        assert_eq!(i.line, 2);
+        assert!(!i.test);
+        assert!(!l.literales.iter().any(|x| x.value == "env-cache"), "{l:?}");
+    }
+
+    #[test]
+    fn binario_en_variable() {
+        let l = invocaciones("fn f(bin: &str) {\n    Command::new(bin).arg(\"limpiar\");\n}\n");
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].binario, None);
+        assert_eq!(l.invocaciones[0].palabras, ["limpiar"]);
+    }
+
+    #[test]
+    fn sin_palabras_no_hay_invocacion() {
+        let l = invocaciones("fn f() {\n    Command::new(\"relay\");\n    Command::new(\"relay\").arg(\"--json\");\n}\n");
+        assert!(l.invocaciones.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn otro_command_no_cuenta_si_no_es_command_new() {
+        let l = invocaciones("fn f() {\n    Command::from(\"relay\").arg(\"config\");\n}\n");
+        assert!(l.invocaciones.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn literales_fuera_de_invocaciones_y_de_atributos() {
+        let l = invocaciones(
+            "#[doc = \"env-cache\"]\nfn f() {\n    let x = \"env-cache\";\n    println!(\"env-cache\");\n    Command::new(\"relay\").arg(\"env-cache\");\n}\n",
+        );
+        let vals: Vec<&str> = l.literales.iter().map(|x| x.value.as_str()).collect();
+        assert_eq!(vals, ["env-cache"], "{l:?}");
+    }
+
+    #[test]
+    fn test_por_cfg_test_o_test() {
+        let under_cfg = invocaciones("#[cfg(test)]\nmod t {\n    fn f() { Command::new(\"relay\").arg(\"x\"); }\n}\n");
+        assert!(under_cfg.invocaciones[0].test, "{under_cfg:?}");
+        let under_test = invocaciones("#[test]\nfn t() { Command::new(\"relay\").arg(\"x\"); }\n");
+        assert!(under_test.invocaciones[0].test, "{under_test:?}");
+    }
 }

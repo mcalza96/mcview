@@ -1,0 +1,243 @@
+//! Candados de T-RUST-19CV: `--diff` avisa cuando un subcomando propio pierde
+//! a quien lo lanzaba, de punta a punta sobre fixtures git reales.
+//!
+//! Cada caso arma su repo temporal, commitea la base, hace el cambio y lee
+//! `invocaciones_perdidas` del `--diff HEAD~1 --json`. Sin comandos de Unix:
+//! corre igual en Windows.
+
+mod common;
+use common::*;
+
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git corre");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn commit(dir: &Path, msg: &str) {
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", msg]);
+}
+
+fn diff_json(dir: &Path) -> Value {
+    let (code, out, err) = run(dir, &["--diff", "HEAD~1", "--json"]);
+    assert_eq!(code, 0, "stderr: {err}\nstdout: {out}");
+    serde_json::from_str(&out).expect("JSON válido")
+}
+
+/// `(palabras, evidencia)` de cada fila, en el orden de la salida.
+fn perdidas(v: &Value) -> Vec<(Vec<String>, Vec<String>)> {
+    v["invocaciones_perdidas"]
+        .as_array()
+        .unwrap_or_else(|| panic!("invocaciones_perdidas: {v}"))
+        .iter()
+        .map(|p| {
+            let words = |k: &str| -> Vec<String> {
+                p[k].as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|w| w.as_str().unwrap().to_owned())
+                    .collect()
+            };
+            (words("palabras"), words("evidencia"))
+        })
+        .collect()
+}
+
+const TOML: &str = "[project]\nname = \"mini\"\nroot = \".\"\n\n\
+     [roots]\ndirs = [\"app/\", \"tests/\"]\nproduct_dirs = [\"app/\"]\n\n\
+     [areas]\ntest = [\"tests/\"]\n\n\
+     [modules]\n\"App\" = [\"app/\", \"tests/\"]\n";
+
+/// El subcomando existe como literal en el código del proyecto.
+const CLI: &str = "SUBCOMMANDS = {\"limpiar\": limpiar, \"diff\": diff}\n\n\
+     def limpiar():\n    return 0\n\n\
+     def diff():\n    return 1\n";
+
+/// `CLI` es una variable: el binario no es literal.
+const WORKER: &str = "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, \"limpiar\"])\n";
+
+/// Repo temporal con `app/cli.py` y el lanzador que pida el caso,
+/// commiteados como base.
+fn base(nombre: &str, worker_rel: &str, worker: &str) -> Dir {
+    let dir = fixture(nombre);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    write(&dir, "mcview.toml", TOML);
+    write(&dir, "app/cli.py", CLI);
+    write(&dir, worker_rel, worker);
+    commit(&dir, "base");
+    Dir(dir)
+}
+
+#[test]
+fn a_borrar_quien_lanza_lista_la_invocacion_perdida() {
+    let dir = base("inv-a", "app/worker.py", WORKER);
+    fs::remove_file(dir.0.join("app/worker.py")).unwrap();
+    commit(&dir.0, "borra worker");
+
+    let v = diff_json(&dir.0);
+    assert_eq!(
+        perdidas(&v),
+        vec![(
+            vec!["limpiar".to_owned()],
+            vec!["app/worker.py:6".to_owned()]
+        )],
+        "{v}"
+    );
+    // La señal del veredicto nombra el subcomando y su evidencia.
+    let signals = v["signals"].as_array().unwrap();
+    assert!(
+        signals
+            .iter()
+            .any(|s| s.as_str().unwrap().contains("limpiar (app/worker.py:6)")),
+        "{v}"
+    );
+    assert_eq!(v["verdict"], "review", "{v}");
+
+    // El texto nombra la sección y la fila, y dice lo que no se ve.
+    let (code, out, err) = run(&dir.0, &["--diff", "HEAD~1"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("SUBCOMANDOS DEL PROYECTO SIN INVOCACIÓN"), "{out}");
+    assert!(out.contains("limpiar  ← app/worker.py:6"), "{out}");
+    assert!(out.contains("scripts de shell"), "{out}");
+}
+
+#[test]
+fn b_mover_la_llamada_a_otro_archivo_no_avisa() {
+    let dir = base("inv-b", "app/worker.py", WORKER);
+    fs::remove_file(dir.0.join("app/worker.py")).unwrap();
+    write(
+        &dir.0,
+        "app/other.py",
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, \"limpiar\"])\n",
+    );
+    commit(&dir.0, "mueve la llamada");
+
+    let v = diff_json(&dir.0);
+    assert!(perdidas(&v).is_empty(), "{v}");
+}
+
+#[test]
+fn c_una_llamada_a_git_con_el_nombre_de_un_subcomando_propio_no_avisa() {
+    let dir = base(
+        "inv-c",
+        "app/worker.py",
+        "import subprocess\n\ndef main():\n    subprocess.run([\"git\", \"diff\"])\n",
+    );
+    fs::remove_file(dir.0.join("app/worker.py")).unwrap();
+    commit(&dir.0, "borra la llamada a git");
+
+    let v = diff_json(&dir.0);
+    assert!(perdidas(&v).is_empty(), "{v}");
+}
+
+#[test]
+fn d_borrar_la_invocacion_y_el_subcomando_no_avisa() {
+    let dir = base("inv-d", "app/worker.py", WORKER);
+    fs::remove_file(dir.0.join("app/worker.py")).unwrap();
+    write(&dir.0, "app/cli.py", "def diff():\n    return 1\n");
+    commit(&dir.0, "retira el subcomando");
+
+    let v = diff_json(&dir.0);
+    assert!(perdidas(&v).is_empty(), "{v}");
+}
+
+#[test]
+fn e_la_unica_invocacion_que_queda_en_un_test_cuenta() {
+    let dir = base("inv-e", "app/worker.py", WORKER);
+    fs::remove_file(dir.0.join("app/worker.py")).unwrap();
+    write(
+        &dir.0,
+        "tests/test_worker.py",
+        "import subprocess\n\nCLI = \"mini\"\n\ndef test_limpia():\n    subprocess.run([CLI, \"limpiar\"])\n",
+    );
+    commit(&dir.0, "la llamada pasa a un test");
+
+    let v = diff_json(&dir.0);
+    assert_eq!(
+        perdidas(&v),
+        vec![(
+            vec!["limpiar".to_owned()],
+            vec!["app/worker.py:6".to_owned()]
+        )],
+        "{v}"
+    );
+}
+
+#[test]
+fn f_lo_mismo_con_command_en_rust() {
+    let dir = base(
+        "inv-f",
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main() {\n    let bin = \"mini\";\n    Command::new(bin).arg(\"limpiar\");\n}\n",
+    );
+    write(
+        &dir.0,
+        "app/cli.rs",
+        "pub fn limpiar() {}\n\npub const SUB: &str = \"limpiar\";\n",
+    );
+    fs::remove_file(dir.0.join("app/worker.rs")).unwrap();
+    commit(&dir.0, "borra el lanzador Rust");
+
+    let v = diff_json(&dir.0);
+    assert_eq!(
+        perdidas(&v),
+        vec![(
+            vec!["limpiar".to_owned()],
+            vec!["app/worker.rs:5".to_owned()]
+        )],
+        "{v}"
+    );
+}
+
+#[test]
+fn g_un_commit_que_no_toca_invocaciones_no_avisa() {
+    let dir = base("inv-g", "app/worker.py", WORKER);
+    write(
+        &dir.0,
+        "app/cli.py",
+        &format!("{CLI}\n# comentario nuevo\n"),
+    );
+    commit(&dir.0, "comentario");
+
+    let v = diff_json(&dir.0);
+    assert!(perdidas(&v).is_empty(), "{v}");
+}
+
+#[test]
+fn h_binario_literal_declarado_en_cargo_toml() {
+    let dir = base(
+        "inv-h",
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main() {\n    Command::new(\"mibin\").arg(\"correr\");\n}\n",
+    );
+    write(
+        &dir.0,
+        "Cargo.toml",
+        "[package]\nname = \"mibin\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"mibin\"\npath = \"src/main.rs\"\n",
+    );
+    write(&dir.0, "app/cli.rs", "pub const SUB: &str = \"correr\";\n");
+    fs::remove_file(dir.0.join("app/worker.rs")).unwrap();
+    commit(&dir.0, "borra el lanzador literal");
+
+    let v = diff_json(&dir.0);
+    assert_eq!(
+        perdidas(&v),
+        vec![(vec!["correr".to_owned()], vec!["app/worker.rs:4".to_owned()])],
+        "{v}"
+    );
+}

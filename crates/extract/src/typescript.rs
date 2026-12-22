@@ -223,16 +223,6 @@ fn declared_name(node: Node, src: &str) -> Option<String> {
 }
 
 /// `ts.py:_walk`: preorder, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
-}
-
 /// `ts.py:_is_functional`.
 fn is_functional(node: Node, src: &str) -> bool {
     let Some(v) = node.child_by_field_name("value") else {
@@ -1240,7 +1230,7 @@ fn hijas_paralelo(llamada: Node, src: &str) -> Vec<String> {
 fn literales_de(operando: Node, src: &str) -> Vec<String> {
     let mut vistos = BTreeSet::new();
     let mut out = Vec::new();
-    for n in walk(operando) {
+    for n in crate::walk_nodes(operando) {
         // La plantilla se lee una vez (su prefijo); sus fragmentos no
         // cuentan por separado y la fuente de `import()` tampoco.
         if n.kind() == "template_string" {
@@ -1312,7 +1302,7 @@ fn es_ligado(n: Node) -> bool {
 fn usos_de(raiz: Node, src: &str) -> Vec<String> {
     let mut vistos = BTreeSet::new();
     let mut out = Vec::new();
-    for n in walk(raiz) {
+    for n in crate::walk_nodes(raiz) {
         let lee = n.kind() == "shorthand_property_identifier"
             || (n.kind() == "identifier" && !es_ligado(n));
         if lee {
@@ -1521,7 +1511,7 @@ fn limites_suspense(candidatos: &[Node], src: &str) -> Vec<SuspenseBoundary> {
         }
         let mut hijos: Vec<String> = Vec::new();
         if !auto {
-            for d in walk(n) {
+            for d in crate::walk_nodes(n) {
                 if d == n || d == apertura {
                     continue;
                 }
@@ -1594,7 +1584,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     parser.set_language(&language).ok()?;
     let tree = parser.parse(src, None)?;
     let root = tree.root_node();
-    let nodes = walk(root);
+    let nodes = crate::walk_nodes(root);
     // T-OPT-01: una búsqueda de augmentación por archivo, no por nodo.
     let augmentacion = rangos_augmentacion(&nodes);
     let mut decorators: Vec<DecoratorEntry> = Vec::new();

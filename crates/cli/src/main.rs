@@ -38,6 +38,7 @@
 mod card;
 mod check_dead;
 mod init;
+mod invocaciones;
 mod mcp;
 mod procedencia;
 mod cmd_atlas;

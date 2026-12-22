@@ -1,5 +1,5 @@
 use super::Args;
-use super::cmd_common::{py_float, git_capture};
+use super::cmd_common::{git_bytes, git_capture, nul_names, py_float, RepoPaths};
 use std::path::Path;
 use mcview_index::Index;
 
@@ -43,6 +43,15 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     }
     if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges) {
         println!("\n{section}");
+    }
+    if !d.invocaciones_perdidas.is_empty() {
+        println!("\n  SUBCOMANDOS DEL PROYECTO SIN INVOCACIÓN");
+        for p in &d.invocaciones_perdidas {
+            println!("    {}  ← {}", p.palabras.join(" "), p.evidencia.join(", "));
+        }
+        println!(
+            "    (solo llamadas del AST en Python y Rust: scripts de shell, comandos armados en texto y otros lenguajes no se ven)"
+        );
     }
     println!("\n  net symbols per area:");
     for (k, n) in &d.net_symbols {
@@ -112,7 +121,10 @@ pub(crate) fn compute(
 ) -> Result<(mcview_views::diff::DiffReport, mcview_views::diff::Verdict), String> {
     let before = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))?;
     let after = Index::snapshot_of(repo, None, Path::new(cfg_path))?;
-    let d = mcview_views::diff::compare_with_fan_in(&before, &after, fan_in);
+    let mut d = mcview_views::diff::compare_with_fan_in(&before, &after, fan_in);
+    // T-RUST-19CV: el escaneo de invocaciones lee el repositorio (git), no las
+    // instantáneas; el veredicto se calcula después de llenarlo.
+    d.invocaciones_perdidas = crate::invocaciones::perdidas(repo, cfg_path, reference)?;
     let v = mcview_views::diff::verdict(&d);
     Ok((d, v))
 }
@@ -164,6 +176,10 @@ pub(crate) fn to_json(
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
     out.insert("movidas".to_owned(), serde_json::json!(d.movidas));
+    out.insert(
+        "invocaciones_perdidas".to_owned(),
+        serde_json::to_value(&d.invocaciones_perdidas).unwrap(),
+    );
     serde_json::Value::Object(out)
 }
 
@@ -181,58 +197,23 @@ pub(crate) fn changed_symbols(
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut idx = Index::open(Path::new(cfg_path))?;
     let root = idx.config().root.clone();
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let prefix = canon(&root)
-        .strip_prefix(canon(repo))
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    let git = |args: &[&str]| -> Result<Vec<u8>, String> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .output()
-            .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
-        if !out.status.success() {
-            return Err(format!(
-                "git {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        Ok(out.stdout)
-    };
-    let scope = if prefix.as_os_str().is_empty() {
-        ".".to_owned()
-    } else {
-        prefix.to_string_lossy().into_owned()
-    };
-    // Repo-relative path → project-relative path (the graph's `file`).
-    let rel = |p: &str| -> Option<String> {
-        Path::new(p)
-            .strip_prefix(&prefix)
-            .ok()
-            .map(|r| r.to_string_lossy().replace('\\', "/"))
-    };
-    let names = |raw: Vec<u8>| -> Vec<String> {
-        raw.split(|b| *b == 0)
-            .filter(|s| !s.is_empty())
-            .map(|s| String::from_utf8_lossy(s).into_owned())
-            .collect()
-    };
-    let modified = names(git(&["diff", "-z", "--name-only", "--diff-filter=M", reference, "--", &scope])?);
+    let rutas = RepoPaths::new(&root, repo);
+    let git = |args: &[&str]| git_bytes(repo, args);
+    let scope = rutas.scope.clone();
+    let modified =
+        nul_names(git(&["diff", "-z", "--name-only", "--diff-filter=M", reference, "--", &scope])?);
     // Every file the change touches, new and untracked ones included: a
     // caller there is part of the change, not outside it.
-    let mut touched: std::collections::BTreeSet<String> = names(git(&[
+    let mut touched: std::collections::BTreeSet<String> = nul_names(git(&[
         "diff", "-z", "--name-only", "--diff-filter=AMR", reference, "--", &scope,
     ])?)
     .iter()
-    .filter_map(|p| rel(p))
+    .filter_map(|p| rutas.rel(p))
     .collect();
     touched.extend(
-        names(git(&["ls-files", "-z", "--others", "--exclude-standard", "--", &scope])?)
+        nul_names(git(&["ls-files", "-z", "--others", "--exclude-standard", "--", &scope])?)
             .iter()
-            .filter_map(|p| rel(p)),
+            .filter_map(|p| rutas.rel(p)),
     );
 
     let graph = idx.views_graph().clone();
@@ -240,7 +221,7 @@ pub(crate) fn changed_symbols(
     let outside = mcview_views::orient::firm_callers_from_outside(&graph, &touched);
     let mut out = Vec::new();
     for repo_path in &modified {
-        let Some(file) = rel(repo_path) else { continue };
+        let Some(file) = rutas.rel(repo_path) else { continue };
         let Ok(before_raw) = git(&["show", &format!("{reference}:{repo_path}")]) else {
             continue;
         };

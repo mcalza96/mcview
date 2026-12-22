@@ -13,7 +13,7 @@ mod go;
 mod js;
 mod python;
 mod render;
-mod rust;
+pub(crate) mod rust;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

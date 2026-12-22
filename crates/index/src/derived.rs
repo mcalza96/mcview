@@ -933,6 +933,7 @@ fn build_exists_index(
         root: &Path,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
+        excludes: &mut mcview_facts::DirExcludes,
         lang: &str,
         out: &mut Vec<(String, PathBuf)>,
     ) {
@@ -945,8 +946,8 @@ fn build_exists_index(
         for entry in entries.flatten() {
             let path = entry.path();
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !cfg.ignored_dirs.contains(&name) && !is_git_tree(&path) {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     dirs.push(path);
                 }
             } else {
@@ -969,11 +970,13 @@ fn build_exists_index(
             out.push((rel, path));
         }
         for d in dirs {
-            walk(&d, root, cfg, excluded, lang, out);
+            walk(&d, root, cfg, excluded, excludes, lang, out);
         }
     }
     let mut files = Vec::new();
-    walk(root, root, cfg, excluded, lang, &mut files);
+    let mut excludes = cfg.dir_excludes();
+    walk(root, root, cfg, excluded, &mut excludes, lang, &mut files);
+    excludes.warn_unmatched();
     // Read the facts the index already holds instead of parsing every file
     // again: the pack is keyed by content and path, so a hit is exactly what
     // the extractor would produce now. Read only: no put, no flush, so the
@@ -1086,6 +1089,94 @@ pub(crate) fn weave_project_config(
         // empty on purpose.
     }
     pcfg
+}
+
+/// Direct firm uses from product code, one per call site (T-RUST-19DM), for
+/// the diff snapshot: a real call (a `call_order` site that is not one of the
+/// synthetic links), from a product symbol (product file, not the `test`
+/// area, not `#[cfg(test)]`/`#[test]`), to a different symbol, skipping the
+/// calls inside the impl of the target's own type. `use`/`pub use` never
+/// produce a call site, so they never count.
+fn product_uses(
+    views: &ViewsGraph,
+    facts: &BTreeMap<String, FileFacts>,
+    cfg: &FactsConfig,
+) -> Vec<mcview_views::diff::ProductUse> {
+    use mcview_views::diff::ProductUse;
+    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    // Owner type of each method, and the symbols under `#[cfg(test)]` /
+    // `#[test]` (the `test` decorator the extractor marks them with).
+    let mut owner: BTreeMap<(&str, u32, &str), &str> = BTreeMap::new();
+    let mut test_sym: BTreeSet<(&str, u32, &str)> = BTreeSet::new();
+    for (rel, ff) in facts {
+        for m in &ff.method_owners {
+            owner.insert((rel.as_str(), m.line, m.name.as_str()), m.owner.as_str());
+        }
+        for d in &ff.decorators {
+            if d.decorators.iter().any(|x| x == "test") {
+                test_sym.insert((rel.as_str(), d.line, d.name.as_str()));
+            }
+        }
+    }
+    let owner_of = |s: &mcview_views::graph::Symbol| -> &str {
+        owner
+            .get(&(s.file.as_str(), s.line, s.name.as_str()))
+            .copied()
+            .unwrap_or("")
+    };
+    let es_producto = |s: &mcview_views::graph::Symbol| -> bool {
+        cfg.area_of(&s.file) != "test"
+            && !(cfg.is_root_dir(&s.file) && !cfg.is_product_dir(&s.file))
+            && !test_sym.contains(&(s.file.as_str(), s.line, s.name.as_str()))
+    };
+    let mut out: BTreeSet<ProductUse> = BTreeSet::new();
+    for (origin, targets) in &views.strong_edges {
+        let Some(so) = by_id.get(origin.as_str()) else {
+            continue;
+        };
+        if !es_producto(so) {
+            continue;
+        }
+        let sinteticos = views.synthetic_call_order.get(origin);
+        let Some(llamadas) = views.call_order.get(origin) else {
+            continue;
+        };
+        for target in targets {
+            let Some(st) = by_id.get(target.as_str()) else {
+                continue;
+            };
+            if so.id == st.id {
+                continue;
+            }
+            let (oo, ot) = (owner_of(so), owner_of(st));
+            if !oo.is_empty() && oo == ot {
+                continue;
+            }
+            if !oo.is_empty()
+                && matches!(st.kind.as_str(), "type" | "class")
+                && oo == st.name
+            {
+                continue;
+            }
+            for (line, t) in llamadas {
+                if t != target || *line < so.line || (so.end != 0 && *line > so.end) {
+                    continue;
+                }
+                if sinteticos.is_some_and(|ss| ss.iter().any(|(sl, sd)| sl == line && sd == t)) {
+                    continue;
+                }
+                out.insert(ProductUse {
+                    target_file: st.file.clone(),
+                    target_name: st.name.clone(),
+                    origin_file: so.file.clone(),
+                    origin_name: so.name.clone(),
+                    line: *line,
+                });
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// Snapshot para `--diff` (`views/diff.py:Snapshot.__init__`) desde
@@ -1378,6 +1469,7 @@ pub(crate) fn snapshot_from(
         grams,
         jaccard_threshold: cfg.jaccard_threshold,
         edges,
+        product_uses: product_uses(views, facts, cfg),
     }
 }
 
@@ -1405,7 +1497,35 @@ pub(crate) fn exists_query(
 
 #[cfg(test)]
 mod tests {
-    use super::{field_names, statement_count};
+    use super::{build_exists_index, field_names, statement_count};
+
+    /// T-RUST-19DT: el recorrido de `--exists` poda con la misma regla.
+    #[test]
+    fn exists_index_prunes_exclude_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "mcview-derived-exclude-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(root.join("target/debug")).expect("target");
+        std::fs::write(root.join("src/a.py"), "def alfa():\n    return 1\n").expect("a");
+        std::fs::write(root.join("target/debug/gen.py"), "def basura():\n    return 0\n")
+            .expect("gen");
+        let mut cfg = mcview_facts::Config {
+            root: root.clone(),
+            language: "python".to_owned(),
+            ..mcview_facts::Config::default()
+        };
+        cfg.ignored_dirs.insert("target/".to_owned());
+        let files = build_exists_index(&root, &cfg, &[], "python");
+        let rels: Vec<&str> = files.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert_eq!(rels, vec!["src/a.py"], "target/ queda fuera del índice de --exists");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn field_names_come_from_the_symbol_text_not_the_facts() {

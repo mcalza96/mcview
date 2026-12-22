@@ -78,7 +78,7 @@ here exists; if you need one that is not here, do not invent it: run
 
 | Flag | What for |
 |---|---|
-| `--diff REF [--fan-in N]` | What a change did to the repo, against a git ref. `--fan-in N` lists a new edge only when its destination already had N firm callers in the base (default `5`). |
+| `--diff REF [--fan-in N]` | What a change did to the repo, against a git ref. `perdieron_produccion` asks whether a symbol is still reachable from a product root (its liveness grade); `lost_last_product_use` asks whether product code still calls it directly, so it also names a symbol that was already unreachable in the base and lost its last caller. `--fan-in N` lists a new edge only when its destination already had N firm callers in the base (default `5`). |
 | `--exists FILE [--lang ID]` | Does this already exist, by name and by shape? The anti-duplication question, the cheapest one. Python, TypeScript, Rust and Go; `--lang` when the extension does not say which. |
 | `--reindex` | Rebuilds the cache. |
 | `--check-dead --root DIR [--symbols LIST\|--json-stdin] [--git]` | Checks death candidates in one pass, classifying each match (`code`, `str`, `doc`, `hom`). `--git` dates each symbol. |

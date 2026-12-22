@@ -20,6 +20,7 @@
 mod dead_names;
 mod golden_provenance;
 mod latencia;
+mod oraculo_rust;
 mod portability;
 mod python_ratchet;
 mod regresion;
@@ -234,6 +235,9 @@ fn main() {
     }
     if crudos.first().map(|s| s.as_str()) == Some("latencia") {
         std::process::exit(latencia::run(&crudos[1..]));
+    }
+    if crudos.first().map(|s| s.as_str()) == Some("oraculo-rust") {
+        std::process::exit(oraculo_rust::run(&crudos[1..]));
     }
     let root = root_arg();
     let mut results: Vec<(String, i32)> = Vec::new();

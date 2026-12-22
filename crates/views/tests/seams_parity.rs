@@ -17,6 +17,7 @@ use mcview_views::{
     crossings, detect, join, reachability, scan_mentions, Bridge,
     Catalog, Crossings, ProjectInput, ReachRow, DEFAULT_TOPE_BYTES,
 };
+use mcview_facts::DirExcludes;
 use mcview_golden::Golden;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -271,7 +272,7 @@ fn synthetic_mentions_and_reachability_match_oracle() {
         })
         .collect();
     let lits: Vec<String> = backend.exports["tool"].keys().cloned().collect();
-    let raw = scan_mentions(&lits, &dirs, &[], DEFAULT_TOPE_BYTES);
+    let raw = scan_mentions(&lits, &root, &dirs, &mut DirExcludes::new(), DEFAULT_TOPE_BYTES);
     // Oracle mentions are repo-relative; strip the repo prefix here.
     let prefix = format!("{}/", root.display());
     let prefix = if cfg!(windows) { prefix.replace('\\', "/") } else { prefix };

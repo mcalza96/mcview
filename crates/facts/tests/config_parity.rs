@@ -77,18 +77,7 @@ fn repo_mcview_toml_is_the_rust_map() {
 
     let mut expected_ignored: BTreeSet<String> =
         DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
-    for dir in [
-        "target/",
-        "selfcheck/",
-        "views/",
-        "graph/",
-        "render/",
-        "extraction/",
-        "scripts/",
-        "skills/",
-        "docs/",
-        "crates/views/tests/golden/",
-    ] {
+    for dir in ["target/", "selfcheck/", "crates/views/tests/golden/"] {
         expected_ignored.insert(dir.to_owned());
     }
     assert_eq!(cfg.ignored_dirs, expected_ignored);

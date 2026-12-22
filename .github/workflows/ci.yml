@@ -51,3 +51,12 @@ jobs:
         run: |
           cargo build --quiet -p mcview-cli -p mcview-extract
           sh scripts/humo.sh target/debug
+      # T-RUST-19DO: cada instalador contra una release falsa local, sin red.
+      - name: install.sh (release falsa)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sh scripts/tests/install_test.sh
+      - name: install.ps1 (release falsa)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tests/install_test.ps1

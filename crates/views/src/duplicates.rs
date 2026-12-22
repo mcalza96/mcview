@@ -36,15 +36,16 @@
 //!   order depends on the process hash seed; the pair *set* is exact
 //!   either way (AllPairs prefix filtering is exact for any choice of
 //!   rarest grams), but tie order in the output list is not reproducible
-//!   across seeds. Here every set is a `BTreeSet`, gram ids are assigned
-//!   in sorted order, candidates ascend, and the final sort is stable —
-//!   so two Rust runs are bit-identical, and parity is asserted on the
-//!   groups/pairs themselves, not on hash-order accidents.
+//!   across seeds. Here tokens and 5-token windows are interned to dense
+//!   ids (exact: no hash collision can merge two grams), each signature is
+//!   a sorted, deduplicated `Vec<u64>`, candidates ascend, and the final
+//!   sort is stable — so two Rust runs are bit-identical, and parity is
+//!   asserted on the groups/pairs themselves, not on hash-order accidents.
 //! - `tokens` mirrors Python `len(skeleton)`: a count of characters
 //!   (Unicode scalar values), not bytes.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `N_GRAMA` in the oracle: skeleton n-grams of this size.
 pub const N_GRAMA: usize = 5;
@@ -155,20 +156,70 @@ pub struct DuplicatesReport {
     pub type3: Vec<Type3Pair>,
 }
 
+/// Tokens of a skeleton, as `views/duplicates.py:_ngrams` sees them after
+/// `s.replace('(', " ( ").replace(')', " ) ").replace(',', " ")` and
+/// `split_whitespace`: parentheses are their own token, commas and
+/// whitespace separate, everything else is part of a token. Slices borrow
+/// from `s`, so no per-token allocation.
+fn tokens(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in s.char_indices() {
+        if c == '(' || c == ')' || c == ',' || c.is_whitespace() {
+            if let Some(st) = start.take() {
+                out.push(&s[st..i]);
+            }
+            if c == '(' || c == ')' {
+                out.push(&s[i..i + c.len_utf8()]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
 /// `views/duplicates.py:_ngrams`: tokenize by spacing parentheses and
 /// dropping commas, then every window of `N_GRAMA` tokens joined by a
 /// single space. A skeleton with fewer than 5 tokens yields no grams.
 pub fn ngrams(s: &str) -> BTreeSet<String> {
-    let spaced = s.replace('(', " ( ").replace(')', " ) ").replace(',', " ");
-    let toks: Vec<&str> = spaced.split_whitespace().collect();
+    let toks = tokens(s);
     let mut out = BTreeSet::new();
     if toks.len() < N_GRAMA {
         return out;
     }
+    let mut buf = String::new();
     for w in toks.windows(N_GRAMA) {
-        out.insert(w.join(" "));
+        buf.clear();
+        for (k, tok) in w.iter().enumerate() {
+            if k > 0 {
+                buf.push(' ');
+            }
+            buf.push_str(tok);
+        }
+        out.insert(buf.clone());
     }
     out
+}
+
+/// Common elements of two sorted, duplicate-free slices (merge walk).
+fn intersection_count(a: &[u64], b: &[u64]) -> usize {
+    let (mut i, mut j, mut n) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                n += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    n
 }
 
 /// Top-level statements in a transported skeleton: the count the
@@ -498,65 +549,96 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
         out
     };
 
-    // Gram ids in sorted order (deterministic analogue of the oracle's
-    // set-iteration assignment; see the module note).
-    let mut gram_ids: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
-    let mut grams: Vec<BTreeSet<u32>> = Vec::with_capacity(unicos.len());
+    // Exact gram ids, dense: tokens are interned once (slices, no string
+    // per window), every 5-token window gets an id, and a signature is the
+    // sorted, deduplicated `Vec<u64>` of its window ids. Two windows are
+    // the same gram exactly when their token ids coincide, so no hash
+    // collision can merge distinct grams.
+    let mut token_ids: HashMap<&str, u32> = HashMap::new();
+    let mut window_ids: HashMap<[u32; N_GRAMA], u64> = HashMap::new();
+    let mut grams: Vec<Vec<u64>> = Vec::with_capacity(unicos.len());
     for (_, esq) in &unicos {
-        let mut set = BTreeSet::new();
-        for ng in ngrams(esq) {
-            let next = gram_ids.len() as u32;
-            let id = *gram_ids.entry(ng).or_insert(next);
-            set.insert(id);
+        let ids: Vec<u32> = tokens(esq)
+            .into_iter()
+            .map(|tok| {
+                let next = token_ids.len() as u32;
+                *token_ids.entry(tok).or_insert(next)
+            })
+            .collect();
+        let mut firma: Vec<u64> = Vec::with_capacity(ids.len().saturating_sub(N_GRAMA - 1));
+        for w in ids.windows(N_GRAMA) {
+            let key: [u32; N_GRAMA] = w.try_into().expect("N_GRAMA tokens");
+            let next = window_ids.len() as u64;
+            firma.push(*window_ids.entry(key).or_insert(next));
         }
-        grams.push(set);
+        firma.sort_unstable();
+        firma.dedup();
+        grams.push(firma);
     }
-    let mut freq: Vec<usize> = vec![0; gram_ids.len()];
+    let mut freq: Vec<usize> = vec![0; window_ids.len()];
     for g in &grams {
         for &id in g {
             freq[id as usize] += 1;
         }
     }
 
-    let mut index: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    // Postings by dense gram id: no hashing in the pair loop.
+    let mut index: Vec<Vec<usize>> = vec![Vec::new(); window_ids.len()];
     let mut pairs: Vec<Type3Pair> = Vec::new();
-    for (i, (s_i, esq_i)) in unicos.iter().enumerate() {
+    let chars: Vec<usize> = unicos.iter().map(|(_, e)| e.chars().count()).collect();
+    let largos: Vec<usize> = grams.iter().map(|g| g.len()).collect();
+    for (i, (s_i, _)) in unicos.iter().enumerate() {
         let g_i = &grams[i];
-        let mut candidatos: BTreeSet<usize> = BTreeSet::new();
+        let li = g_i.len();
+        // Size discard: the best possible Jaccard is min/max, so a pair
+        // outside [t*|g_i|, |g_i|/t] cannot reach the threshold.
+        let menor = t * li as f64;
+        let mayor = li as f64 / t;
+        let mut candidatos: Vec<usize> = Vec::new();
         for ng in g_i {
-            if let Some(posting) = index.get(ng) {
-                candidatos.extend(posting.iter().copied());
+            for &j in &index[*ng as usize] {
+                let lj = largos[j];
+                if menor <= lj as f64 && lj as f64 <= mayor {
+                    candidatos.push(j);
+                }
             }
         }
+        candidatos.sort_unstable();
+        candidatos.dedup();
         for j in candidatos {
             let g_j = &grams[j];
-            if !(t * g_i.len() as f64 <= g_j.len() as f64
-                && g_j.len() as f64 <= g_i.len() as f64 / t)
-            {
-                continue;
-            }
-            let comunes = g_i.intersection(g_j).count();
+            let lj = g_j.len();
+            debug_assert!(menor <= lj as f64 && lj as f64 <= mayor);
+            let comunes = intersection_count(g_i, g_j);
             if comunes < 3 {
                 continue;
             }
-            let union = g_i.len() + g_j.len() - comunes;
+            let union = li + lj - comunes;
             if union > 0 && comunes as f64 / union as f64 >= t {
-                let (s_j, esq_j) = &unicos[j];
+                let (s_j, _) = &unicos[j];
                 pairs.push(Type3Pair {
                     jaccard: comunes as f64 / union as f64,
                     a: s_j.clone(),
                     b: s_i.clone(),
-                    tokens: std::cmp::min(esq_i.chars().count(), esq_j.chars().count()) / 10,
+                    tokens: std::cmp::min(chars[i], chars[j]) / 10,
                     espejo: false,
                 });
             }
         }
         // Prefix: the globally rarest grams, `|g| - ceil(t*|g| - 1e-9) + 1` of them.
-        let prefijo = g_i.len() as i64 - (t * g_i.len() as f64 - 1e-9).ceil() as i64 + 1;
-        let mut sorted: Vec<u32> = g_i.iter().copied().collect();
-        sorted.sort_by_key(|&id| (freq[id as usize], id));
-        for ng in sorted.into_iter().take(prefijo.max(0) as usize) {
-            index.entry(ng).or_default().push(i);
+        let prefijo = li as i64 - (t * li as f64 - 1e-9).ceil() as i64 + 1;
+        let k = prefijo.max(0) as usize;
+        if k > 0 {
+            let mut ordenados: Vec<(usize, u64)> =
+                g_i.iter().map(|&id| (freq[id as usize], id)).collect();
+            if k < ordenados.len() {
+                ordenados.select_nth_unstable(k - 1);
+                ordenados.truncate(k);
+            }
+            ordenados.sort_unstable();
+            for (_, ng) in ordenados {
+                index[ng as usize].push(i);
+            }
         }
     }
 

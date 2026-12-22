@@ -6,8 +6,7 @@
 //! (`crates/extract/tests/corpus/corpus.toml`, igual que
 //! `golden_parity.rs`; desde T-RUST-13A el `mcview.toml` vivo es el mapa
 //! Rust); y lo que solo esta paridad necesita, del golden
-//! compartido `crates/facts/tests/golden/ast.json` (AST del corpus de
-//! fingerprints con la forma que consume `astx`, métodos builtin del
+//! compartido `crates/facts/tests/golden/ast.json` (métodos builtin del
 //! intérprete que corre el oráculo, caso fijo de `condense`).
 //! Sin formas legacy: el golden compartido ya habla el contrato.
 
@@ -15,12 +14,10 @@ mod common;
 use common::*;
 
 use serde::Deserialize;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use mcview_facts::Config;
-use mcview_graph::astx::{blocks as ast_blocks, AstMeta};
 use mcview_graph::blocks::{condense, Edge as CEdge, Node as CNode};
 use mcview_graph::{build, pagerank, BUILTIN_METHODS};
 
@@ -85,26 +82,8 @@ struct Expected {
 }
 
 #[derive(Deserialize)]
-struct AstExpected {
-    blocks: Vec<(i64, String, String)>,
-}
-
-#[derive(Deserialize)]
-struct AstFile {
-    tree: Value,
-    expected: BTreeMap<String, AstExpected>,
-}
-
-#[derive(Deserialize)]
-struct AstCorpus {
-    meta: AstMeta,
-    files: BTreeMap<String, AstFile>,
-}
-
-#[derive(Deserialize)]
 struct AstGolden {
     builtin_methods: Vec<String>,
-    ast: AstCorpus,
     condense_case: CondenseCase,
 }
 
@@ -409,33 +388,6 @@ fn pagerank_mismo_orden_y_valores_1e9() {
         v.iter().map(|(k, _)| (*k).clone()).collect()
     };
     assert_eq!(ranking(&got), ranking(exp), "orden del ranking completo");
-}
-
-#[test]
-fn fingerprints_blocks_identicos() {
-    let g = ast_golden();
-    let cfg = corpus_config();
-    let graph = build(&facts(), &cfg);
-    let meta = &g.ast.meta;
-    let mut total = 0usize;
-    let mut total_blocks = 0usize;
-    for (rel, file) in &g.ast.files {
-        for (sid, want) in &file.expected {
-            let s = &graph.symbols[sid];
-            assert_eq!(s.file, *rel);
-            let got_blocks =
-                ast_blocks(&file.tree, s, cfg.min_statements_block as usize, meta);
-            assert_eq!(
-                got_blocks, want.blocks,
-                "blocks de {sid} ({} esperados, {} obtenidos)",
-                want.blocks.len(),
-                got_blocks.len()
-            );
-            total += 1;
-            total_blocks += want.blocks.len();
-        }
-    }
-    eprintln!("fingerprints: simbolos={total} bloques={total_blocks}");
 }
 
 #[test]

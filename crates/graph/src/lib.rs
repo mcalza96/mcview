@@ -7,7 +7,6 @@
 //! `HashMap` en ningún camino que afecte salidas: todo `BTreeMap`/`BTreeSet`
 //! o vectores en el orden de los hechos.
 
-pub mod astx;
 pub mod blocks;
 pub mod contracts;
 pub mod markov;

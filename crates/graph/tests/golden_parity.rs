@@ -3,8 +3,8 @@
 //! (`crates/extract/tests/corpus/corpus.toml`, la Python que el oráculo leyó;
 //! desde T-RUST-13A el `mcview.toml` vivo es el mapa Rust) construyen
 //! el grafo esperado (`graph.json`) campo a campo. Los fingerprints de
-//! skeleton/blocks no van en ese golden; los cubre `tests/parity.rs`
-//! contra su oráculo.
+//! skeleton/blocks no van en ese golden; los cubren los tests de
+//! `mcview-extract` (`py_skeleton.rs`, `rust_skeleton.rs`).
 
 mod common;
 use common::*;

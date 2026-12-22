@@ -838,14 +838,17 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
             map.insert("go_module".into(), json!(f.go_module));
         }
     } else if f.language == "typescript" {
-        if let Some(conv) = &f.convention_roots {
-            if !conv.is_empty() {
-                map.insert("convention_roots".into(), json!(conv));
-                map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
-                if let Some(doors) = &f.door_candidates {
-                    map.insert("door_candidates".into(), pairs(doors));
-                }
-            }
+        let conv = f.convention_roots.as_deref().unwrap_or_default();
+        if !conv.is_empty() {
+            map.insert("convention_roots".into(), json!(conv));
+        }
+        // Sin archivos de convención (react-router, astro, sveltekit) el
+        // toml declara igual estas carpetas.
+        if !conv.is_empty() || !f.convention_dirs.is_empty() {
+            map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
+        }
+        if let (false, Some(doors)) = (conv.is_empty(), &f.door_candidates) {
+            map.insert("door_candidates".into(), pairs(doors));
         }
     } else if let Some(doors) = &f.door_candidates {
         map.insert("door_candidates".into(), pairs(doors));

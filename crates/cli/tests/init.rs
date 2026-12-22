@@ -2750,3 +2750,21 @@ fn external_se_escribe_relativo_a_root() {
     assert_eq!(code, 0, "{out} {err}");
     assert!(!out.contains("ajena"), "lo externo no da hallazgos: {out}");
 }
+
+#[test]
+fn json_informa_las_carpetas_de_convencion_que_el_toml_declara() {
+    let dir = fixture("aud12-convencion");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"main\": \"index.ts\", \"dependencies\": {\"react-router\": \"7.0.0\"}}",
+    );
+    write(&dir, "index.ts", "export const a = 1;\n");
+    write(&dir, "app/routes/home.tsx", "export default function H() { return null; }\n");
+    let v = json(&dir, &["--init"]);
+    assert_eq!(v["convention_dirs"][0][0], "app/routes/", "{v}");
+    assert!(v.get("convention_roots").is_none(), "eso es de Next: {v}");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(line_starting(&toml(&dir), "dirs = ").contains("\"app/routes/\""));
+}

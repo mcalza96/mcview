@@ -409,8 +409,16 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
     let v = verdict(&mine);
     f.check(|f| &mut f.expected_verdict.label, v.label.clone(), "verdict label");
     f.check(|f| &mut f.expected_verdict.signals, v.signals.clone(), "verdict signals");
-    assert_eq!(v.label, "clean");
-    assert_eq!(v.signals, ["NET-REDUCE: 7 fewer symbols"]);
+    // T-RUST-19DM: three symbols that existed before became orphans, so the
+    // verdict is no longer `clean` even though none of them is `nuevo`.
+    assert_eq!(v.label, "review");
+    assert_eq!(
+        v.signals,
+        [
+            "3 símbolo(s) que ya existían quedaron sin referencias: _index_by_name (graph/paths.py), bypasses (graph/paths.py), resolve_sinks (graph/paths.py)",
+            "NET-REDUCE: 7 fewer symbols",
+        ]
+    );
 }
 
 #[test]
@@ -460,6 +468,7 @@ fn bare_snapshot(symbols: Vec<SnapshotSymbol>) -> Snapshot {
         grams: Vec::new(),
         jaccard_threshold: 0.80,
         edges: Vec::new(),
+        product_uses: Vec::new(),
     }
 }
 

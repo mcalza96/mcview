@@ -993,6 +993,94 @@ pub(crate) fn weave_project_config(
     pcfg
 }
 
+/// Direct firm uses from product code, one per call site (T-RUST-19DM), for
+/// the diff snapshot: a real call (a `call_order` site that is not one of the
+/// synthetic links), from a product symbol (product file, not the `test`
+/// area, not `#[cfg(test)]`/`#[test]`), to a different symbol, skipping the
+/// calls inside the impl of the target's own type. `use`/`pub use` never
+/// produce a call site, so they never count.
+fn product_uses(
+    views: &ViewsGraph,
+    facts: &BTreeMap<String, FileFacts>,
+    cfg: &FactsConfig,
+) -> Vec<mcview_views::diff::ProductUse> {
+    use mcview_views::diff::ProductUse;
+    let by_id: BTreeMap<&str, &mcview_views::graph::Symbol> =
+        views.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    // Owner type of each method, and the symbols under `#[cfg(test)]` /
+    // `#[test]` (the `test` decorator the extractor marks them with).
+    let mut owner: BTreeMap<(&str, u32, &str), &str> = BTreeMap::new();
+    let mut test_sym: BTreeSet<(&str, u32, &str)> = BTreeSet::new();
+    for (rel, ff) in facts {
+        for m in &ff.method_owners {
+            owner.insert((rel.as_str(), m.line, m.name.as_str()), m.owner.as_str());
+        }
+        for d in &ff.decorators {
+            if d.decorators.iter().any(|x| x == "test") {
+                test_sym.insert((rel.as_str(), d.line, d.name.as_str()));
+            }
+        }
+    }
+    let owner_of = |s: &mcview_views::graph::Symbol| -> &str {
+        owner
+            .get(&(s.file.as_str(), s.line, s.name.as_str()))
+            .copied()
+            .unwrap_or("")
+    };
+    let es_producto = |s: &mcview_views::graph::Symbol| -> bool {
+        cfg.area_of(&s.file) != "test"
+            && !(cfg.is_root_dir(&s.file) && !cfg.is_product_dir(&s.file))
+            && !test_sym.contains(&(s.file.as_str(), s.line, s.name.as_str()))
+    };
+    let mut out: BTreeSet<ProductUse> = BTreeSet::new();
+    for (origin, targets) in &views.strong_edges {
+        let Some(so) = by_id.get(origin.as_str()) else {
+            continue;
+        };
+        if !es_producto(so) {
+            continue;
+        }
+        let sinteticos = views.synthetic_call_order.get(origin);
+        let Some(llamadas) = views.call_order.get(origin) else {
+            continue;
+        };
+        for target in targets {
+            let Some(st) = by_id.get(target.as_str()) else {
+                continue;
+            };
+            if so.id == st.id {
+                continue;
+            }
+            let (oo, ot) = (owner_of(so), owner_of(st));
+            if !oo.is_empty() && oo == ot {
+                continue;
+            }
+            if !oo.is_empty()
+                && matches!(st.kind.as_str(), "type" | "class")
+                && oo == st.name
+            {
+                continue;
+            }
+            for (line, t) in llamadas {
+                if t != target || *line < so.line || (so.end != 0 && *line > so.end) {
+                    continue;
+                }
+                if sinteticos.is_some_and(|ss| ss.iter().any(|(sl, sd)| sl == line && sd == t)) {
+                    continue;
+                }
+                out.insert(ProductUse {
+                    target_file: st.file.clone(),
+                    target_name: st.name.clone(),
+                    origin_file: so.file.clone(),
+                    origin_name: so.name.clone(),
+                    line: *line,
+                });
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Snapshot para `--diff` (`views/diff.py:Snapshot.__init__`) desde
 /// los hechos ya recogidos: símbolos por (file, name) con su área,
 /// niveles dead/weak sin línea, filas de calor y huellas/gramas de
@@ -1137,6 +1225,7 @@ pub(crate) fn snapshot_from(
         grams,
         jaccard_threshold: cfg.jaccard_threshold,
         edges,
+        product_uses: product_uses(views, facts, cfg),
     }
 }
 

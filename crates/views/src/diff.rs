@@ -71,6 +71,20 @@ pub struct SnapshotEdge {
     pub target_line: u32,
 }
 
+/// One direct, firm use of `target` from product code, at the call site
+/// `line` of `origin` (T-RUST-19DM). The snapshot keeps the sites, already
+/// filtered (real calls only, no test code, no impl of the target's own
+/// type); `compare` asks whether a symbol lost its last one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ProductUse {
+    pub target_file: String,
+    pub target_name: String,
+    pub origin_file: String,
+    pub origin_name: String,
+    /// 1-based line of the call in `origin`.
+    pub line: u32,
+}
+
 /// The serialized `Snapshot`: everything `compare` reads, nothing more.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -96,6 +110,11 @@ pub struct Snapshot {
     /// deserializable: no edges means no new-edge signal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<SnapshotEdge>,
+    /// Direct firm uses from product code, one per call site (T-RUST-19DM).
+    /// Default keeps every old golden and memoized snapshot readable: no
+    /// uses means no `lost_last_product_use`, never a false loss.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub product_uses: Vec<ProductUse>,
 }
 
 impl Snapshot {
@@ -132,8 +151,30 @@ pub struct HuerfanoNuevo {
     pub name: String,
     pub file: String,
     pub area: String,
-    /// True when the symbol itself is new (not in the before snapshot).
+    /// True when the symbol was born in this diff (it is not in the before
+    /// snapshot): a new symbol nothing references, not an old one that lost
+    /// its callers. Both force `review`; the word only says which.
     pub nuevo: bool,
+}
+
+/// A symbol defined before and after that had at least one direct, firm
+/// use from product code in the base and none in the head (T-RUST-19DM).
+/// Different question from [`PerdidaProduccion`]: that one asks whether the
+/// symbol is still *reachable* from a product root (its liveness grade), this
+/// one whether product code still *calls* it directly. A symbol can be
+/// `ALIVE_NOT_PRODUCT` in the base already and lose its last real caller
+/// without any grade changing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LostProductUse {
+    pub symbol: String,
+    pub path: String,
+    /// Distinct product call sites of the symbol in the base.
+    pub base_uses: usize,
+    /// The same in the head; zero by construction (a non-zero one is not a
+    /// loss and is not listed).
+    pub head_uses: usize,
+    /// `file:line` of each base use, ordered by file and line.
+    pub evidence_lines: Vec<String>,
 }
 
 /// A symbol that lost its product use but stayed alive: it existed before
@@ -172,6 +213,11 @@ pub struct DiffReport {
     /// readable.
     #[serde(default)]
     pub perdieron_produccion: Vec<PerdidaProduccion>,
+    /// Symbols defined before and after that lost their last direct product
+    /// use (T-RUST-19DM): at least one firm call from product code in the
+    /// base, none in the head. Default keeps old reports readable.
+    #[serde(default)]
+    pub lost_last_product_use: Vec<LostProductUse>,
     /// Firm edges new in the branch, with their destination's base fan-in,
     /// ordered by `callers` descending and filtered at the `fan_in` the
     /// report was computed with ([`compare_with_fan_in`]).
@@ -359,6 +405,51 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         }
     }
 
+    // -- lost last product use ------------------------------------------------
+    // Direct product call sites per target, base and head. A symbol defined
+    // in both with at least one base use and no head use lost its last one.
+    // `perdieron_produccion` above reads the liveness grade (reachability
+    // from a product root); this reads the direct calls, so it also sees the
+    // symbol that was already ALIVE_NOT_PRODUCT in the base (#2060).
+    let sites = |s: &Snapshot| -> BTreeMap<SymKey, BTreeSet<(String, u32)>> {
+        let mut m: BTreeMap<SymKey, BTreeSet<(String, u32)>> = BTreeMap::new();
+        for u in &s.product_uses {
+            m.entry(SymKey {
+                file: u.target_file.clone(),
+                name: u.target_name.clone(),
+            })
+            .or_default()
+            .insert((u.origin_file.clone(), u.line));
+        }
+        m
+    };
+    let base_sites = sites(before);
+    let head_sites = sites(after);
+    let mut lost: Vec<LostProductUse> = Vec::new();
+    let mut seen_lost: BTreeSet<SymKey> = BTreeSet::new();
+    for s in &before.symbols {
+        let sid = key_of(s);
+        if !seen_lost.insert(sid.clone()) || !after_keys.contains(&sid) {
+            continue;
+        }
+        let Some(base_hits) = base_sites.get(&sid) else {
+            continue;
+        };
+        if head_sites.get(&sid).is_some_and(|h| !h.is_empty()) {
+            continue;
+        }
+        lost.push(LostProductUse {
+            symbol: s.name.clone(),
+            path: s.file.clone(),
+            base_uses: base_hits.len(),
+            head_uses: 0,
+            evidence_lines: base_hits
+                .iter()
+                .map(|(file, line)| format!("{file}:{line}"))
+                .collect(),
+        });
+    }
+
     // -- net per area ----------------------------------------------------------
     let a_antes = before.by_area();
     let a_despues = after.by_area();
@@ -443,6 +534,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         duplicacion_introducida: dup_intro,
         huerfanos_nuevos: huerfanos,
         perdieron_produccion: perdieron,
+        lost_last_product_use: lost,
         new_edges,
         net_symbols: neto,
         debiles_delta: after.weak.len() as i64 - before.weak.len() as i64,
@@ -481,9 +573,16 @@ pub struct Verdict {
 }
 
 /// `views/diff.py:verdict(d)`.
+///
+/// `clean` is not "no signals": a report with any orphan, any lost product
+/// reachability or any lost last product use is `review` even if the label
+/// would otherwise be clean (T-RUST-19DM). Other signals (NET-REDUCE, cold
+/// surface) stay informative without forcing review, as before.
 pub fn verdict(d: &DiffReport) -> Verdict {
     let mut signals: Vec<String> = Vec::new();
+    let mut revisar = false;
     if !d.duplicacion_introducida.is_empty() {
+        revisar = true;
         signals.push(format!(
             "introduces {} function(s) with a structural twin already in the repo",
             d.duplicacion_introducida.len()
@@ -491,11 +590,27 @@ pub fn verdict(d: &DiffReport) -> Verdict {
     }
     let nuevos_huerfanos = d.huerfanos_nuevos.iter().filter(|h| h.nuevo).count();
     if nuevos_huerfanos > 0 {
+        revisar = true;
         signals.push(format!(
             "adds {nuevos_huerfanos} symbol(s) that nothing references"
         ));
     }
+    let viejos_huerfanos = d.huerfanos_nuevos.len() - nuevos_huerfanos;
+    if viejos_huerfanos > 0 {
+        revisar = true;
+        let names: Vec<String> = d
+            .huerfanos_nuevos
+            .iter()
+            .filter(|h| !h.nuevo)
+            .map(|h| format!("{} ({})", h.name, h.file))
+            .collect();
+        signals.push(format!(
+            "{viejos_huerfanos} símbolo(s) que ya existían quedaron sin referencias: {}",
+            names.join(", ")
+        ));
+    }
     if !d.perdieron_produccion.is_empty() {
+        revisar = true;
         let names: Vec<String> = d
             .perdieron_produccion
             .iter()
@@ -504,6 +619,19 @@ pub fn verdict(d: &DiffReport) -> Verdict {
         signals.push(format!(
             "{} símbolo(s) quedaron vivos solo por tests o por nombre ambiguo: {}",
             d.perdieron_produccion.len(),
+            names.join(", ")
+        ));
+    }
+    if !d.lost_last_product_use.is_empty() {
+        revisar = true;
+        let names: Vec<String> = d
+            .lost_last_product_use
+            .iter()
+            .map(|p| format!("{} ({})", p.symbol, p.path))
+            .collect();
+        signals.push(format!(
+            "{} símbolo(s) perdieron su último uso de producto: {}",
+            d.lost_last_product_use.len(),
             names.join(", ")
         ));
     }
@@ -520,9 +648,10 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             signals,
         };
     }
-    if signals
-        .iter()
-        .any(|s| s.starts_with("introduces") || s.starts_with("adds"))
+    if revisar
+        || signals
+            .iter()
+            .any(|s| s.starts_with("introduces") || s.starts_with("adds"))
     {
         return Verdict {
             label: "review".to_owned(),

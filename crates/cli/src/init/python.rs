@@ -735,13 +735,7 @@ pub(crate) fn detect_py(
             out.maybe_decorators.push(row);
         }
     }
-    out.door_candidates = Some(
-        puertas
-            .most_common()
-            .into_iter()
-            .filter(|(f, _)| !is_aux(f, &src_root))
-            .collect(),
-    );
+    out.door_candidates = Some(puertas.most_common());
     out.route_methods = methods.most_common().into_iter().map(|(m, _)| m).collect();
     out.route_objects = objs.most_common().into_iter().map(|(o, _)| o).collect();
     out.maybe_route_objects = proto
@@ -799,9 +793,6 @@ fn add_entrypoint(
             out.entrypoints.push((rel.to_string(), why.to_string()));
         }
         Some(pos) => {
-            if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
-                return;
-            }
             if !qualified {
                 // El archivo entero nunca desplaza a una llamada
                 // calificada del mismo archivo.
@@ -1710,9 +1701,6 @@ fn add_lib_entrypoint(
             out.entrypoints.push((rel.to_string(), why.to_string()));
         }
         Some(pos) => {
-            if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
-                return;
-            }
             if rel.contains(':') {
                 let mut v = pos.clone();
                 v.push(out.entrypoints.len());

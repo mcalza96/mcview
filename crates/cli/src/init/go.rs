@@ -1,5 +1,5 @@
 use std::path::Path;
-use super::common::{Findings, WalkDir};
+use super::common::Findings;
 
 /// Ruta del módulo del `go.mod` de `root` (`module example.com/m`):
 /// `""` sin manifiesto o sin línea `module`. Solo la primera línea que
@@ -28,7 +28,7 @@ pub(crate) fn go_module_of(root: &Path) -> String {
 /// Detección Go (T-RUST-19AL): lee la ruta del módulo del `go.mod` raíz.
 /// Un repo multilenguaje completo queda fuera del ticket: sin bins ni
 /// libs, solo el módulo como nota de auditoría.
-pub(crate) fn detect_go(root: &Path, _walked: &[WalkDir], out: &mut Findings) {
+pub(crate) fn detect_go(root: &Path, out: &mut Findings) {
     let module = go_module_of(root);
     if !module.is_empty() {
         out.notes.push(format!("go.mod module {module}"));

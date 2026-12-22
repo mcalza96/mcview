@@ -32,7 +32,7 @@ restore_one() {
   dest=$BIN_DIR/$name
   backup=$STATE_DIR/prev-$name
   if is_rust_regular "$dest"; then
-    rm -f "$dest"
+    rm -f "$dest" || return 1
     echo "mcview-rust: retirado $dest (binario Rust)"
   elif [ -L "$dest" ] || [ -f "$dest" ]; then
     echo "mcview-rust: $dest no es un binario Rust instalado por install.sh; se deja como está"
@@ -40,10 +40,10 @@ restore_one() {
   fi
   # dest ya no existe (o nunca existió): restaurar.
   if [ -L "$backup" ] || [ -f "$backup" ]; then
-    cp -P "$backup" "$dest"
+    cp -P "$backup" "$dest" || return 1
     echo "mcview-rust: restaurado respaldo $backup -> $dest"
   elif [ "$name" = mcview ] && [ -x "$HOME/.local/pipx/venvs/mcview/bin/mcview" ]; then
-    ln -s "$HOME/.local/pipx/venvs/mcview/bin/mcview" "$dest"
+    ln -s "$HOME/.local/pipx/venvs/mcview/bin/mcview" "$dest" || return 1
     echo "mcview-rust: re-enlazado el venv de pipx -> $dest"
   elif [ "$name" = mcview ]; then
     # Instalación desde release (T-RUST-19DO): no hay versión anterior que
@@ -57,6 +57,8 @@ restore_one() {
   fi
 }
 
+# El `|| status=1` apaga `set -e` dentro de restore_one: cada paso que
+# puede fallar devuelve 1 por su cuenta.
 status=0
 restore_one mcview || status=1
 restore_one mcview-extract || status=1

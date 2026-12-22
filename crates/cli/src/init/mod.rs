@@ -341,7 +341,7 @@ pub fn detect(
 
     match out.language.as_str() {
         "rust" => detect_rs(root, &walked, &mut out),
-        "go" => detect_go(root, &walked, &mut out),
+        "go" => detect_go(root, &mut out),
         "typescript" => detect_ts(root, &walked, &mut out, &mut lector),
         _ => detect_py(root, &py, &mut out, &mut lector),
     }

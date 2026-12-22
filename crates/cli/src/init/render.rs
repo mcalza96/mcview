@@ -856,13 +856,10 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     if !f.latency_sinks.is_empty() {
         map.insert("latency_sinks".into(), pairs_s(&f.latency_sinks));
     }
-    // T-RUST-19AR: solo cuando el camino Python detectó algo o el toml
-    // previo declaró algo (como el resto de claves por camino).
+    // T-RUST-19AR: solo cuando el camino Python detectó algo (como el resto
+    // de claves por camino).
     if !f.plugin_candidates.is_empty() {
         map.insert("plugin_candidates".into(), pairs_s(&f.plugin_candidates));
-    }
-    if !f.plugin_entrypoints.is_empty() {
-        map.insert("plugin_entrypoints".into(), json!(f.plugin_entrypoints));
     }
     serde_json::Value::Object(map)
 }

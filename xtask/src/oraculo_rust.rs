@@ -399,6 +399,9 @@ struct Indice {
     /// (archivo, línea) → ids de símbolos a los que mcview resolvió una
     /// referencia en ese sitio (sin las aristas sintéticas, que no son llamadas).
     sitios: BTreeMap<(String, i64), BTreeSet<String>>,
+    /// (archivo, línea) → nombre del símbolo que contiene el sitio, para poder
+    /// verificar una llamada con `mcview --sequence <origen>`.
+    origenes: BTreeMap<(String, i64), String>,
     /// archivos con hechos: un span fuera de este conjunto no se compara.
     archivos: BTreeSet<String>,
     simbolos: BTreeMap<String, Simbolo>,
@@ -459,6 +462,7 @@ fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
         }
     }
     let mut sitios: BTreeMap<(String, i64), BTreeSet<String>> = BTreeMap::new();
+    let mut origenes: BTreeMap<(String, i64), String> = BTreeMap::new();
     for (origen, lista) in &grafo.call_order {
         // Solo sitios dentro de un símbolo: un sitio de nivel de archivo (un
         // const estático) no tiene archivo propio que comparar con el span.
@@ -470,6 +474,9 @@ fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
             if sinteticas.contains(&(origen.clone(), *linea, destino.clone())) {
                 continue;
             }
+            origenes
+                .entry((archivo.clone(), *linea))
+                .or_insert_with(|| simbolo_origen.name.clone());
             sitios
                 .entry((archivo.clone(), *linea))
                 .or_default()
@@ -529,6 +536,7 @@ fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
     );
     Ok(Indice {
         sitios,
+        origenes,
         archivos: facts.keys().cloned().collect(),
         simbolos,
         por_nombre,
@@ -622,6 +630,21 @@ fn prefijo_de_modulo(raiz: &Path, src: &Path) -> String {
         }
     }
     String::new()
+}
+
+/// Directorio de fuentes del paquete: hasta el primer `src` del `src_path`
+/// (`crates/facts/src/lib.rs` → `crates/facts/src`,
+/// `regex-syntax/src/lib.rs` → `regex-syntax/src`). Ahí se leen los traits
+/// declarados por el crate medido.
+fn raiz_de_fuentes(src: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in src.components() {
+        out.push(c.as_os_str());
+        if c.as_os_str() == "src" {
+            return out;
+        }
+    }
+    src.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// Compila `paquete` con volcado MIR en `dump`. Primero limpia el paquete para
@@ -828,6 +851,10 @@ struct Defs {
     /// implementado acá no vuelve local a un método del mismo trait sobre un
     /// tipo ajeno (`char::from` aunque `impl From<char> for Literal` exista).
     pares: BTreeSet<(String, String)>,
+    /// Traits declarados en las fuentes del crate: el método de un trait
+    /// propio se define acá aunque el receptor sea un parámetro genérico,
+    /// `Self` o un tipo asociado (`<I as Interval>::upper`).
+    rasgos_locales: BTreeSet<String>,
     crudos: Vec<DefCrudo>,
 }
 
@@ -900,6 +927,63 @@ fn declara_tipo(texto: &str) -> Option<String> {
     None
 }
 
+/// Nombre de un trait declarado en la línea (`pub trait Visitor<'v> {` →
+/// Visitor). Un comentario no declara: `// trait Iterator` no cuenta.
+fn declara_rasgo(texto: &str) -> Option<String> {
+    let linea = texto.split("//").next().unwrap_or("");
+    let mut desde = 0;
+    while let Some(i) = linea[desde..].find("trait") {
+        let i = desde + i;
+        let antes_ok = linea[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        let resto = &linea[i + "trait".len()..];
+        let tras_ok = resto.chars().next().is_some_and(char::is_whitespace);
+        if antes_ok && tras_ok {
+            let nombre: String = resto
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if nombre.chars().next().is_some_and(char::is_uppercase) {
+                return Some(nombre);
+            }
+        }
+        desde = i + "trait".len();
+    }
+    None
+}
+
+/// Traits declarados en las fuentes del crate (los `.rs` bajo `dir`). Es la
+/// declaración escrita, no una inferencia de mcview: un método de un trait
+/// propio es una definición de este crate.
+fn rasgos_de_fuentes(dir: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut pila = vec![dir.to_path_buf()];
+    while let Some(d) = pila.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                pila.push(p);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                let Ok(texto) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
+                for linea in texto.lines() {
+                    if let Some(nombre) = declara_rasgo(linea) {
+                        out.insert(nombre);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 impl Defs {
     fn agrega(&mut self, def: &str) {
         let nombre = nombre_final(def);
@@ -918,8 +1002,9 @@ impl Defs {
     }
 
     /// Completa los `impl` leyendo su línea en la fuente: el receptor y el
-    /// trait no se ven en la cabecera del MIR (`<impl at …>::m`).
-    fn cerrar(&mut self, raiz: &Path) {
+    /// trait no se ven en la cabecera del MIR (`<impl at …>::m`). `fuentes_crate`
+    /// es el directorio de fuentes del paquete medido, para los traits declarados.
+    fn cerrar(&mut self, raiz: &Path, fuentes_crate: &Path) {
         let mut fuentes: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for crudo in std::mem::take(&mut self.crudos) {
             let mut tipos = BTreeSet::new();
@@ -959,6 +1044,7 @@ impl Defs {
                 self.rasgos_de.entry(crudo.nombre).or_default().insert(r);
             }
         }
+        self.rasgos_locales.extend(rasgos_de_fuentes(fuentes_crate));
     }
 
     /// ¿El par (trait, tipo) tiene un `impl` escrito en este crate? Un trait
@@ -966,11 +1052,17 @@ impl Defs {
     fn par_local(&self, rasgo: &str, tipo: &str) -> bool {
         self.pares.contains(&(rasgo.to_owned(), tipo.to_owned()))
     }
+
+    /// ¿El trait está declarado en este crate? Vale con cualquier receptor
+    /// (genérico, `Self`, tipo asociado): el método se define acá.
+    fn rasgo_local(&self, rasgo: &str) -> bool {
+        !rasgo.is_empty() && self.rasgos_locales.contains(rasgo)
+    }
 }
 
 /// Lee todos los volcados NLL de `dir`: llamadas únicas por (sitio, forma) y
-/// las definiciones locales del crate.
-fn leer_dumps(dir: &Path, raiz: &Path) -> Result<(Vec<Llamada>, Defs), String> {
+/// las definiciones locales del crate (`fuentes_crate`: sus fuentes).
+fn leer_dumps(dir: &Path, raiz: &Path, fuentes_crate: &Path) -> Result<(Vec<Llamada>, Defs), String> {
     let mut por_sitio: BTreeMap<(String, i64, i64, String), Llamada> = BTreeMap::new();
     let mut defs = Defs::default();
     let mut leidos = 0usize;
@@ -1015,7 +1107,7 @@ fn leer_dumps(dir: &Path, raiz: &Path) -> Result<(Vec<Llamada>, Defs), String> {
         }
     }
     println!("  {leidos} cuerpos MIR leídos");
-    defs.cerrar(raiz);
+    defs.cerrar(raiz, fuentes_crate);
     Ok((por_sitio.into_values().collect(), defs))
 }
 
@@ -1274,6 +1366,7 @@ fn es_local(clave: &Clave, defs: &Defs) -> bool {
                 .get(&clave.nombre)
                 .is_some_and(|s| s.contains(&clave.dueno))
                 || defs.par_local(&clave.rasgo, &clave.dueno)
+                || defs.rasgo_local(&clave.rasgo)
         }
         Forma::Directa => {
             let camino = clave
@@ -1479,6 +1572,13 @@ struct Fila {
     causas: BTreeMap<String, Vec<String>>,
     /// ejemplos de «ambigua» (mcview enlaza solo por nombre compartido).
     ambiguas: Vec<String>,
+    /// Traits declarados en las fuentes de los paquetes medidos.
+    rasgos_locales: BTreeSet<String>,
+    /// Trait local → llamadas con ese nombre de trait (para ver homónimos).
+    rasgos_usados: BTreeMap<String, usize>,
+    /// Llamadas locales solo por el nombre del trait, no por dueño del impl ni
+    /// por par escrito: las que la corrección puede haber movido de categoría.
+    locales_por_rasgo: Vec<serde_json::Value>,
     discrepancias: Vec<serde_json::Value>,
 }
 
@@ -1491,6 +1591,8 @@ fn clasificar_paquete(
     idx: &Indice,
     fuentes: &mut Fuentes,
 ) {
+    fila.rasgos_locales
+        .extend(defs.rasgos_locales.iter().cloned());
     for llamada in llamadas {
         if !idx.archivos.contains(&llamada.archivo) {
             if !llamada.archivo.starts_with('/') {
@@ -1521,8 +1623,22 @@ fn clasificar_paquete(
             .get(&(llamada.archivo.clone(), llamada.linea))
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default();
+        let origen = idx
+            .origenes
+            .get(&(llamada.archivo.clone(), llamada.linea))
+            .cloned()
+            .unwrap_or_default();
         let debiles = idx.debiles_en(&llamada.archivo, llamada.linea);
         let linea_src = fuentes.linea(&llamada.archivo, llamada.linea);
+        // ¿La única razón para ser local es el nombre del trait? Es la lista
+        // que la revisión mira una por una: antes eran «desconocida».
+        let local_por_rasgo = clave.forma == Forma::Trait
+            && defs.rasgo_local(&clave.rasgo)
+            && !defs
+                .propietarios
+                .get(&clave.nombre)
+                .is_some_and(|s| s.contains(&clave.dueno))
+            && !defs.par_local(&clave.rasgo, &clave.dueno);
         let (categoria, causa) = if !es_local(clave, &defs) {
             (DESCONOCIDA, causa_desconocida(clave))
         } else if !escrito(&clave.nombre, &linea_src) {
@@ -1550,6 +1666,22 @@ fn clasificar_paquete(
             }
         };
         fila.counts[categoria] += 1;
+        if clave.forma == Forma::Trait && defs.rasgo_local(&clave.rasgo) {
+            *fila.rasgos_usados.entry(clave.rasgo.clone()).or_insert(0) += 1;
+            if local_por_rasgo {
+                fila.locales_por_rasgo.push(serde_json::json!({
+                    "archivo": &llamada.archivo,
+                    "linea": llamada.linea,
+                    "columna": llamada.columna,
+                    "origen": &origen,
+                    "callee": &callee,
+                    "rasgo": &clave.rasgo,
+                    "dueno": &clave.dueno,
+                    "categoria": ETIQUETAS[categoria],
+                    "causa": causa,
+                }));
+            }
+        }
         match categoria {
             DESCONOCIDA => {
                 *fila.desconocidas.entry(causa.to_owned()).or_insert(0) += 1;
@@ -1569,9 +1701,10 @@ fn clasificar_paquete(
             fila.discrepancias.push(serde_json::json!({
                 "categoria": ETIQUETAS[categoria],
                 "paquete": paquete,
-                "archivo": llamada.archivo,
+                "archivo": &llamada.archivo,
                 "linea": llamada.linea,
                 "columna": llamada.columna,
+                "origen": &origen,
                 "compilador": {
                     "callee": callee,
                     "forma": clave.forma.nombre(),
@@ -1618,7 +1751,7 @@ fn medir_entrada(
             &dump,
             target_dir.as_deref(),
         )?;
-        let (llamadas, defs) = leer_dumps(&dump, &raiz)?;
+        let (llamadas, defs) = leer_dumps(&dump, &raiz, &raiz_de_fuentes(Path::new(&src)))?;
         println!(
             "  {} llamadas únicas del compilador en {paquete}",
             llamadas.len()
@@ -1653,6 +1786,9 @@ fn medir_entrada(
         },
         "desconocida_por_causa": &fila.desconocidas,
         "causas_faltante": causas,
+        "rasgos_locales": &fila.rasgos_locales,
+        "rasgos_locales_usados": &fila.rasgos_usados,
+        "locales_por_rasgo": &fila.locales_por_rasgo,
         "discrepancias": &fila.discrepancias,
     });
     Ok((fila, json))
@@ -1825,7 +1961,7 @@ mod tests {
         let mut defs = Defs::default();
         defs.agrega("a::uno");
         defs.agrega("<impl at m.rs:1:1: 1:7>::m");
-        defs.cerrar(td.path());
+        defs.cerrar(td.path(), td.path());
         assert!(es_local(&clave_de("a::uno"), &defs));
         assert!(es_local(&clave_de("T::m"), &defs));
         assert!(!es_local(&clave_de("std::io::_print"), &defs));
@@ -1841,7 +1977,7 @@ mod tests {
         let mut defs = Defs::default();
         defs.agrega("<impl at m.rs:1:1: 1:7>::from");
         defs.agrega("<impl at m.rs:4:1: 4:7>::bound");
-        defs.cerrar(td.path());
+        defs.cerrar(td.path(), td.path());
         // `char` implementa `Bound` acá, pero `char::from` lo define std.
         assert!(!es_local(&clave_de("<char as From<u8>>::from"), &defs));
         // El par (trait, tipo) implementado acá sí es local.
@@ -1850,11 +1986,84 @@ mod tests {
     }
 
     #[test]
+    fn un_trait_del_crate_es_local_con_receptor_generico() {
+        let td = arbol_con(
+            "pub trait Iterable {\n    type Item;\n    fn paso(&self) -> Self::Item;\n}\n",
+        );
+        let mut defs = Defs::default();
+        defs.cerrar(td.path(), td.path());
+        // El trait se declara en el crate: el método es una definición de acá
+        // aunque el receptor sea un parámetro genérico, Self o un asociado.
+        assert!(es_local(&clave_de("<I as Iterable>::paso"), &defs));
+        assert!(es_local(&clave_de("<Self as Iterable>::paso"), &defs));
+        // El tipo asociado del trait local no arrastra a un trait ajeno.
+        assert!(!es_local(
+            &clave_de("<<I as Iterable>::Item as Iterator>::next"),
+            &defs
+        ));
+    }
+
+    #[test]
+    fn un_trait_ajeno_sigue_fuera_aunque_haya_traits_locales() {
+        let td = arbol_con(
+            "pub trait Iterable {\n    fn paso(&self);\n}\n// trait Iterator: un comentario no declara.\n",
+        );
+        let mut defs = Defs::default();
+        defs.cerrar(td.path(), td.path());
+        // Iterator y From son de std: ni un comentario homónimo ni el trait
+        // local (que tiene otro nombre) los vuelven locales.
+        assert!(!es_local(&clave_de("<Chars as Iterator>::next"), &defs));
+        assert!(!es_local(&clave_de("<char as From<u8>>::from"), &defs));
+        assert!(es_local(&clave_de("<I as Iterable>::paso"), &defs));
+    }
+
+    #[test]
+    fn la_declaracion_del_trait_es_destino_de_la_llamada() {
+        let mut idx = Indice {
+            sitios: BTreeMap::new(),
+            origenes: BTreeMap::new(),
+            archivos: BTreeSet::new(),
+            simbolos: BTreeMap::new(),
+            por_nombre: BTreeMap::new(),
+            dueno: BTreeMap::new(),
+            rasgos: BTreeMap::new(),
+            debiles: BTreeMap::new(),
+            rangos: BTreeMap::new(),
+        };
+        let id = "hir/interval.rs:100:upper".to_owned();
+        idx.simbolos.insert(
+            id.clone(),
+            Simbolo {
+                nombre: "upper".to_owned(),
+                modulo: "regex_syntax::hir::interval".to_owned(),
+                tipo: "function".to_owned(),
+                archivo: "hir/interval.rs".to_owned(),
+            },
+        );
+        idx.por_nombre
+            .entry("upper".to_owned())
+            .or_default()
+            .push(id.clone());
+        // La declaración `fn upper` dentro de `trait Interval`.
+        idx.rasgos
+            .entry(id.clone())
+            .or_default()
+            .insert("Interval".to_owned());
+        let cands = esperados(
+            &clave_de("<I as Interval>::upper"),
+            &idx,
+            "regex_syntax",
+            "otro.rs",
+        );
+        assert!(cands.contains(&id), "{cands:?}");
+    }
+
+    #[test]
     fn un_impl_derivado_es_local_por_su_declaracion() {
         let td = arbol_con("#[derive(Debug, Default)]\npub struct Estado {\n    n: u32,\n}\n");
         let mut defs = Defs::default();
         defs.agrega("<impl at m.rs:2:1: 2:6>::default");
-        defs.cerrar(td.path());
+        defs.cerrar(td.path(), td.path());
         // La ubicación del impl derivado es el ítem, no un `impl` escrito.
         assert!(es_local(&clave_de("<Estado as Default>::default"), &defs));
     }
@@ -1867,7 +2076,7 @@ mod tests {
         let mut defs = Defs::default();
         defs.agrega("<impl at m.rs:1:1: 1:7>::new");
         defs.agrega("<impl at m.rs:1:1: 1:7>::desde");
-        defs.cerrar(td.path());
+        defs.cerrar(td.path(), td.path());
         // El caso de la devolución: `fn new(x: Vec<u32>)` no hace dueño a Vec.
         assert!(!es_local(&clave_de("Vec::<u32>::new"), &defs));
         // El retorno tampoco: `fn desde() -> Vec<u32>` (el `_0` del cuerpo).
@@ -1887,6 +2096,7 @@ mod tests {
         .expect("escribir caller.rs");
         let mut idx = Indice {
             sitios: BTreeMap::new(),
+            origenes: BTreeMap::new(),
             archivos: ["caller.rs".to_owned()].into(),
             simbolos: BTreeMap::new(),
             por_nombre: BTreeMap::new(),

@@ -18,12 +18,10 @@
 //!   top-level statements via `ts.py:_shape`), so `duplicates::analyze`
 //!   has shapes to queue (T-RUST-18L).
 //!
-//! Two fields are empty by construction on this side, exactly as in the
-//! oracle export: `alias` (the Python TS path never builds one; imports
-//! surface as ordinary identifier sites) and `branches`/`decorators`
-//! (`TSProject` computes neither). `blocks` is likewise empty: the
-//! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
-//! `core.blocks` finds no Python def and yields `[]` for every TS file.
+//! `branches` is empty by construction, exactly as in the oracle export
+//! (`TSProject` computes none). `blocks` is likewise empty: the oracle's
+//! `TSProject` overrides `skeleton` but not `blocks`, so `core.blocks`
+//! finds no Python def and yields `[]` for every TS file.
 
 use crate::children_of;
 use mcview_facts::{
@@ -1575,7 +1573,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             kind: kind.to_owned(),
             line,
             end,
-            // T-RUST-04Q: only the Rust row resolves modules.
             module: String::new(),
         });
     }
@@ -1698,7 +1695,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             name: text(node, src).to_owned(),
             fuerza,
             lexico,
-            // T-RUST-04Q: only the Rust row resolves paths.
             path: String::new(),
         });
     };
@@ -1793,7 +1789,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                 name: v,
                                 fuerza: ATTRIBUTE_WEIGHT,
                                 lexico: false,
-                                // T-RUST-04Q: only the Rust row resolves paths.
                                 path: String::new(),
                             });
                         }
@@ -1964,7 +1959,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
-        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
@@ -2074,7 +2068,6 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
-        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de

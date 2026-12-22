@@ -282,7 +282,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 kind: "function".to_owned(),
                 line: n.line.unwrap_or(0),
                 end: n.end.unwrap_or_else(|| n.line.unwrap_or(0)),
-                // T-RUST-04Q: only the Rust row resolves modules.
                 module: String::new(),
             });
         } else if let Some(name) = is_class(n) {
@@ -291,7 +290,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 kind: "class".to_owned(),
                 line: n.line.unwrap_or(0),
                 end: n.end.unwrap_or_else(|| n.line.unwrap_or(0)),
-                // T-RUST-04Q: only the Rust row resolves modules.
                 module: String::new(),
             });
         }
@@ -339,7 +337,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name: last_component(name),
                     fuerza: 1.0,
                     lexico: true,
-                    // T-RUST-04Q: only the Rust row resolves paths.
                     path: String::new(),
                 });
             }
@@ -361,7 +358,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name,
                     fuerza,
                     lexico,
-                    // T-RUST-04Q: only the Rust row resolves paths.
                     path: String::new(),
                 });
             }
@@ -385,7 +381,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name: name.clone(),
                     fuerza: 1.0,
                     lexico: true,
-                    // T-RUST-04Q: only the Rust row resolves paths.
                     path: String::new(),
                 });
             }
@@ -458,7 +453,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods: Vec::new(),
-        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de

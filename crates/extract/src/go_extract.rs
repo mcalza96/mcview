@@ -339,41 +339,44 @@ fn go_file_conds(rel: &str) -> Vec<String> {
 
 /// Tokens de una expresión `//go:build` (`&&`, `||`, `!`, paréntesis,
 /// identificadores con `.` como `go1.21`). Basura ⇒ sin tokens (la
-/// expresión no demuestra nada).
+/// expresión no demuestra nada). Recorre caracteres completos
+/// (T-RUST-19DU): cortar por byte en medio de uno de varios bytes
+/// paniquea.
 fn go_build_tokens(src: &str) -> Vec<String> {
     let mut toks = Vec::new();
-    let b = src.as_bytes();
     let mut i = 0;
-    while i < b.len() {
-        let c = b[i] as char;
-        if c.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        if c == '&' && b.get(i + 1) == Some(&b'&') {
+    while i < src.len() {
+        let rest = &src[i..];
+        if rest.starts_with("&&") {
             toks.push("&&".to_owned());
             i += 2;
             continue;
         }
-        if c == '|' && b.get(i + 1) == Some(&b'|') {
+        if rest.starts_with("||") {
             toks.push("||".to_owned());
             i += 2;
             continue;
         }
-        if c == '!' || c == '(' || c == ')' {
-            toks.push(c.to_string());
-            i += 1;
+        let c = rest.chars().next().expect("rest no vacío");
+        if c.is_whitespace() {
+            i += c.len_utf8();
             continue;
         }
-        let mut j = i;
-        while j < b.len() && ((b[j] as char).is_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
-            j += 1;
+        if c == '!' || c == '(' || c == ')' {
+            toks.push(c.to_string());
+            i += c.len_utf8();
+            continue;
         }
-        if j == i {
+        let fin = rest
+            .char_indices()
+            .find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '.'))
+            .map(|(off, _)| off)
+            .unwrap_or(rest.len());
+        if fin == 0 {
             return Vec::new();
         }
-        toks.push(src[i..j].to_owned());
-        i = j;
+        toks.push(rest[..fin].to_owned());
+        i += fin;
     }
     toks
 }

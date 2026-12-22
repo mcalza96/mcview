@@ -340,3 +340,22 @@ fn go_sufijo_y_tag_se_suman() {
         facts.cfg_conds
     );
 }
+
+// T-RUST-19DU: un `//go:build` con texto no ASCII no puede cortar `&str`
+// por byte. Cada relleno mide distinto (ñ 2 bytes, → 3, 😀 4). Una letra
+// es una palabra desconocida: en conjunción se ignora y `linux` queda.
+// Un símbolo es basura: no hay tokens y la expresión no demuestra nada.
+#[test]
+fn go_build_no_ascii_no_panica_19du() {
+    for (relleno, esperado) in [
+        ("ñ", vec!["target_os = \"linux\"".to_owned()]),
+        ("→", vec![]),
+        ("😀", vec![]),
+    ] {
+        let src = format!(
+            "//go:build linux && {relleno}\n\npackage red\n\nfunc dial() string {{\n\treturn \"tcp\"\n}}\n"
+        );
+        let facts = extract_go(&src).expect("go extrae");
+        assert_eq!(cfgs_de(&facts, "dial"), esperado, "{relleno}");
+    }
+}

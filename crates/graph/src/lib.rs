@@ -3382,7 +3382,10 @@ fn cuerpos_tras(src: &str, palabra: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + palabra.len() <= bytes.len() {
-        if &src[i..i + palabra.len()] == palabra
+        // `starts_with` compara sin cortar: el fin `i + palabra.len()`
+        // puede caer dentro de un carácter aunque `i` sea límite y no
+        // debe paniquear (T-RUST-19DU).
+        if src[i..].starts_with(palabra)
             && (i == 0 || es_borde(bytes[i - 1]))
             && (i + palabra.len() == bytes.len() || es_borde(bytes[i + palabra.len()]))
         {
@@ -3417,7 +3420,10 @@ fn cuerpos_tras(src: &str, palabra: &str) -> Vec<(String, String)> {
                 }
             }
         }
-        i += 1;
+        // Avanza un carácter completo (T-RUST-19DU): `i` siempre cae en
+        // límite de carácter y el corte de la condición nunca parte uno
+        // de varios bytes.
+        i += src[i..].chars().next().map_or(1, char::len_utf8);
     }
     out
 }
@@ -4384,5 +4390,52 @@ mod tests {
             "pero débil: nombre pelado sin ruta ni use que lo desambigüe"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // T-RUST-19DU: el escaneo léxico Go no puede cortar `&str` por una
+    // posición en bytes que caiga dentro de un carácter de más de un byte.
+    // Cada relleno mide distinto (ñ 2 bytes, → 3, 😀 4) y se prueba en
+    // comentario, cadena, tag de struct, dentro de un interface y pegado a
+    // las palabras `struct` / `interface`.
+    #[test]
+    fn go_texto_no_ascii_no_panica_19du() {
+        for relleno in ["ñ", "→", "😀"] {
+            let r = relleno;
+            let src = format!(
+                "package a\n\n// {r} comentario, pegado a struct{r} y a {r}interface\ntype T struct {{\n\tX int `json:\"{r}\"`\n}}\n\ntype O struct {{\n\tY\n}}\n\ntype I interface {{\n\tHola() string // {r}\n\tM{r}() string\n}}\n\nfunc F() string {{ return \"{r}\" }}\n"
+            );
+            assert_eq!(
+                embeds_de_structs(&src),
+                vec![("O".to_owned(), "Y".to_owned())],
+                "{relleno}: el embed anónimo se lee igual"
+            );
+            assert_eq!(
+                metodos_de_interfaces(&src),
+                ["Hola".to_owned()].into_iter().collect(),
+                "{relleno}: los métodos ASCII se leen igual"
+            );
+        }
+    }
+
+    // T-RUST-19DU (parte 3): un archivo Go cortado o con llaves sin cerrar
+    // tampoco bota el escaneo; no inventa cuerpo y sigue con el siguiente.
+    #[test]
+    fn go_archivo_cortado_no_panica_19du() {
+        let cortado = "package a\n\n// ñ\ntype T struct {\n\tX int `json:\"→\"`\n";
+        assert!(
+            embeds_de_structs(cortado).is_empty(),
+            "sin cierre no hay cuerpo"
+        );
+        let interfaz = "package a\n\ntype I interface {\n\tHola() string // 😀\n";
+        assert!(
+            metodos_de_interfaces(interfaz).is_empty(),
+            "interface sin cierre no hay cuerpo"
+        );
+        let despues = format!("{cortado}\ntype O struct {{\n\tY\n}}\n");
+        assert_eq!(
+            embeds_de_structs(&despues),
+            vec![("O".to_owned(), "Y".to_owned())],
+            "el bloque cerrado que sigue sí se lee"
+        );
     }
 }

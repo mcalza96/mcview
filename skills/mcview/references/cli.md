@@ -53,7 +53,7 @@ here exists; if you need one that is not here, do not invent it: run
 
 | Flag | What for |
 |---|---|
-| `--locks` | Contracts declared in the `.toml`. |
+| `--locks` | Contracts declared in the `.toml`. Exits 1 if one is BROKEN or badly written (`src`, `dst` or the guarantee is not text). |
 | `--propose FROM TO` | Proposes where a lock is worth placing and emits the TOML block. |
 | `--views [--weights W]` | Every community view with its weights. |
 | `--k` | Natural k (Newman modularity). |

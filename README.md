@@ -199,7 +199,7 @@ Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cac
 
 | question | command | MCP tool |
 |---|---|---|
-| Set this up on a repo nobody measured yet | `--init` | `mcview_init` |
+| Set this up on a repo nobody measured yet | `--init` | — |
 | What is this area and how does it work? | `--orient <target> --flow` | `mcview_orient` |
 | What happens, and in what order? | `--sequence <target> --to <dest>` | `mcview_process` |
 | Which edges CAN the flow traverse? | `--sequence <target> --all` | `mcview_process` (`all: true`) |

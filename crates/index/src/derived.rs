@@ -1218,6 +1218,7 @@ fn decode_exists_memo(bytes: &[u8], rel: &str) -> Option<ExistsMemo> {
             refs,
             fingerprint,
             signature,
+            excluded: false,
         });
     }
     if c.remaining() != 0 {
@@ -1332,7 +1333,7 @@ pub(crate) fn exists_memo_gc(root: &Path) -> usize {
 /// El índice de `--exists`, en el orden de `os.walk`
 /// (`graph/index.py:build`): archivos en el orden del directorio, luego
 /// subdirectorios en el mismo orden, solo los del lenguaje del candidato,
-/// fuera los excluidos por patrón y los de `[duplicates] exclude`. Las entradas de cada archivo salen de un
+/// fuera los excluidos por patrón. Las entradas de cada archivo salen de un
 /// memo propio (T-OPT-07) con la misma clave que los hechos: si nada cambió
 /// no se decodifica el pack, y si cambió un archivo solo ese se recalcula.
 fn build_exists_index(
@@ -1379,9 +1380,7 @@ fn build_exists_index(
                 Ok(r) => r.to_string_lossy().replace('\\', "/"),
                 Err(_) => continue,
             };
-            // `[duplicates] exclude`: what the census does not compare is not
-            // offered as already existing either.
-            if excluded.iter().any(|rx| rx.is_match(&rel)) || cfg.excluded_from_duplicates(&rel) {
+            if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
             out.push((rel, path));
@@ -1991,6 +1990,13 @@ pub(crate) fn exists_query(
     let mut new_entries = extract_candidate(lang, rel, src)
         .map(|f| index_entries(&f, rel, src))
         .unwrap_or_default();
+    // `[duplicates] exclude`: lo que el censo no compara tampoco se ofrece
+    // aquí. Sus nombres siguen contando para saber cuáles son raros.
+    for (file, entries) in &mut index {
+        if cfg.excluded_from_duplicates(file) {
+            entries.iter_mut().for_each(|e| e.excluded = true);
+        }
+    }
     // Bajo el `min_statements` de la config una función no se compara por
     // forma; sigue comparándose por nombre y por referencias.
     let min = cfg.min_statements.max(0) as usize;

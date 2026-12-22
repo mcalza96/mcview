@@ -870,7 +870,7 @@ pub fn blake2b_hex(data: &[u8], digest_size: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::statement_count;
+    use super::{statement_count, statements};
 
     #[test]
     fn statement_count_reads_top_level_only() {

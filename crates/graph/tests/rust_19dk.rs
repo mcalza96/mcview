@@ -123,6 +123,90 @@ fn sin_impl_del_tipo_para_el_metodo_se_conserva_el_reparto_debil() {
     );
 }
 
+fn sym_mod(name: &str, kind: &str, line: u32, end: u32, module: &str) -> mcview_facts::SymbolFact {
+    let mut s = sym(name, kind, line, end);
+    s.module = module.to_owned();
+    s
+}
+
+#[test]
+fn self_con_dos_t_homonimos_no_queda_firme_en_el_t_que_no_llama() {
+    // Devolución ronda 1: `a::T` no define `shared_m` (llega por Deref a
+    // `Inner`), `b::T` sí. `self.shared_m()` dentro de `a::T` no puede
+    // quedar firme en `b::T::shared_m`; sí queda la evidencia débil de la
+    // base.
+    let lib_rs = FileFacts {
+        symbols: vec![sym("Inner", "type", 1, 10), sym("shared_m", "function", 3, 5)],
+        method_owners: vec![dueno(3, "shared_m", "Inner")],
+        ..Default::default()
+    };
+    let a_rs = FileFacts {
+        symbols: vec![
+            sym_mod("T", "type", 1, 10, "a"),
+            sym_mod("run_a", "function", 7, 9, "a"),
+        ],
+        ref_sites: vec![receptor(8, "shared_m", "T::shared_m")],
+        method_owners: vec![dueno(7, "run_a", "T")],
+        ..Default::default()
+    };
+    let b_rs = FileFacts {
+        symbols: vec![
+            sym_mod("T", "type", 1, 10, "b"),
+            sym_mod("shared_m", "function", 3, 5, "b"),
+        ],
+        method_owners: vec![dueno(3, "shared_m", "T")],
+        ..Default::default()
+    };
+    let g = grafo(&[
+        ("src/lib.rs", lib_rs),
+        ("src/a/mod.rs", a_rs),
+        ("src/b/mod.rs", b_rs),
+    ]);
+    let src = "src/a/mod.rs:7:run_a";
+    assert!(
+        firmes(&g, src).is_empty(),
+        "a::T no define shared_m: ninguna arista firme, menos al homónimo b::T: {:?}",
+        firmes(&g, src)
+    );
+    assert!(
+        aristas(&g, src).contains("src/b/mod.rs:3:shared_m"),
+        "la evidencia débil de la base se conserva: {:?}",
+        aristas(&g, src)
+    );
+}
+
+#[test]
+fn self_con_dos_t_homonimos_y_el_metodo_en_el_mismo_t_sigue_firme() {
+    // Lo ya logrado: si `a::T` sí define `shared_m`, el impl del mismo T
+    // (mismo módulo que la llamada) se puede distinguir del homónimo y
+    // queda firme solo él.
+    let a_rs = FileFacts {
+        symbols: vec![
+            sym_mod("T", "type", 1, 10, "a"),
+            sym_mod("shared_m", "function", 5, 7, "a"),
+            sym_mod("run_a", "function", 8, 10, "a"),
+        ],
+        ref_sites: vec![receptor(9, "shared_m", "T::shared_m")],
+        method_owners: vec![dueno(5, "shared_m", "T"), dueno(8, "run_a", "T")],
+        ..Default::default()
+    };
+    let b_rs = FileFacts {
+        symbols: vec![
+            sym_mod("T", "type", 1, 10, "b"),
+            sym_mod("shared_m", "function", 3, 5, "b"),
+        ],
+        method_owners: vec![dueno(3, "shared_m", "T")],
+        ..Default::default()
+    };
+    let g = grafo(&[("src/a/mod.rs", a_rs), ("src/b/mod.rs", b_rs)]);
+    let src = "src/a/mod.rs:8:run_a";
+    assert_eq!(
+        firmes(&g, src),
+        BTreeSet::from(["src/a/mod.rs:5:shared_m".to_owned()]),
+        "el impl del mismo T se distingue del homónimo"
+    );
+}
+
 #[test]
 fn dos_tipos_homonimos_en_modulos_distintos_no_quedan_firmes() {
     let a_rs = FileFacts {

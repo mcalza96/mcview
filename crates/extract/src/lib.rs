@@ -2,9 +2,9 @@
 //! a time, behind the contract of `crates/facts`.
 //!
 //! Languages are *data*, not a dispatch tree: [`LANGUAGES`] is a table of
-//! `{id, extensions, extractor}` rows and the dispatch hooks
-//! ([`extract_file`], [`extract_for_path`]) resolve a path's extension
-//! through it. Adding a language is one new entry plus its extractor
+//! `{id, extensions, extractor}` rows and the dispatch hook
+//! ([`extract_for_path`]) resolves a path's extension through it. Adding a
+//! language is one new entry plus its extractor
 //! function — it touches neither the facts contract nor the dispatch hook
 //! nor any other extractor. This crate ships the Python entry
 //! (tree-sitter-python), the TypeScript entry (tree-sitter-typescript),
@@ -236,9 +236,9 @@ pub(crate) fn if_branches(nodes: &[Node], if_kind: &str) -> Vec<BranchMark> {
 }
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
-/// path or the extractor produced no facts. Same Rust and Go special-case as
-/// [`extract_file`]: the path travels into the extractor (module paths in
-/// Rust, platform suffix in Go). The TypeScript row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
+/// path or the extractor produced no facts. For Rust and Go the path travels
+/// into the extractor (module paths in Rust, platform suffix in Go). The
+/// TypeScript row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
 /// `pages/` directory are emitted as `astro_route` decorators, and
 /// (T-RUST-18Z) React Router framework exports in `app/root.tsx` as
 /// `react_router_root` decorators.
@@ -263,30 +263,6 @@ pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
 pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
     let entry = entry_for_language(id)?;
     isolated(id, || (entry.extract)(src))
-}
-
-/// The single dispatch hook: path extension → entry → `FileFacts`.
-///
-/// `None` when the extension is not registered; `Some(facts)` otherwise,
-/// with empty facts for a Python file that does not parse.
-///
-/// The Rust row resolves module paths against `path` (T-RUST-04Q:
-/// `super::`/`self::`/`crate::`, the file's `use` map and child modules)
-/// and the Go row resolves the platform suffix against it
-/// (T-RUST-19AN: `_linux.go`), so they go through the path-aware entry;
-/// every other row is path-agnostic and keeps its old call.
-pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
-    let lang = language_for_path(path)?;
-    let rel = path.to_string_lossy().replace('\\', "/");
-    isolated(&rel, || {
-        if lang.id == "rust" {
-            return extract_rust_for_path(&rel, src);
-        }
-        if lang.id == "go" {
-            return go_extract::extract_go_for_path(&rel, src);
-        }
-        (lang.extract)(src)
-    })
 }
 
 #[cfg(test)]

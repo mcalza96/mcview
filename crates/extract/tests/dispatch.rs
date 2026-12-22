@@ -1,6 +1,6 @@
 //! T0: the language registry is data plus one dispatch hook.
 
-use mcview_extract::{extract_file, language_for_path, LANGUAGES};
+use mcview_extract::{extract_for_path, language_for_path, LANGUAGES};
 use mcview_facts::FileFacts;
 use std::path::Path;
 
@@ -11,7 +11,7 @@ fn registered_python_extension_dispatches() {
     assert_eq!(lang.id, "python");
     assert_eq!(lang.extensions, &[".py"]);
 
-    let facts = extract_file(Path::new("src/module.py"), "def f():\n    pass\n")
+    let facts = extract_for_path("src/module.py", "def f():\n    pass\n")
         .expect("registered extension dispatches");
     assert_eq!(facts.symbols.len(), 1);
     assert_eq!(facts.symbols[0].name, "f");
@@ -25,7 +25,7 @@ fn registered_rust_extension_dispatches() {
     assert_eq!(lang.id, "rust");
     assert_eq!(lang.extensions, &[".rs"]);
 
-    let facts = extract_file(Path::new("src/main.rs"), "pub fn main() {}\n")
+    let facts = extract_for_path("src/main.rs", "pub fn main() {}\n")
         .expect("registered .rs dispatches");
     assert_eq!(facts.symbols.len(), 1);
     assert_eq!(facts.symbols[0].name, "main");
@@ -35,13 +35,13 @@ fn registered_rust_extension_dispatches() {
 
 #[test]
 fn unregistered_extension_is_none_without_panic() {
-    assert!(extract_file(Path::new("src/main.c"), "int main(void) { return 0; }\n").is_none());
-    assert!(extract_file(Path::new("README"), "no extension\n").is_none());
+    assert!(extract_for_path("src/main.c", "int main(void) { return 0; }\n").is_none());
+    assert!(extract_for_path("README", "no extension\n").is_none());
 }
 
 #[test]
 fn unparseable_registered_file_yields_empty_facts() {
-    let facts = extract_file(Path::new("broken.py"), "def broken(:\n    pass\n")
+    let facts = extract_for_path("broken.py", "def broken(:\n    pass\n")
         .expect("registered extension still dispatches");
     assert_eq!(facts, FileFacts::default());
 }

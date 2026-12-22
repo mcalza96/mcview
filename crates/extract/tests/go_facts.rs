@@ -1,6 +1,6 @@
 //! Go extraction (T-RUST-19AL): the ticket's synthetic locks.
 
-use mcview_extract::{extract_file, extract_go, extract_go_for_path, language_for_path};
+use mcview_extract::{extract_for_path, extract_go, extract_go_for_path, language_for_path};
 use std::path::Path;
 
 const METODOS: &str = r#"package server
@@ -139,7 +139,7 @@ fn go_irrompible_no_aborta() {
     // Candado (c): un archivo que no parsea no aborta la corrida.
     let facts = extract_go("package broken\nfunc (\n").expect("siempre Some");
     assert!(facts.symbols.is_empty(), "sin símbolos, sin pánico");
-    let via_path = extract_file(Path::new("roto.go"), "package broken\nfunc (\n")
+    let via_path = extract_for_path("roto.go", "package broken\nfunc (\n")
         .expect("la fila go despacha");
     assert!(via_path.symbols.is_empty());
 }

@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 
-use mcview_extract::{extract_file, extract_rust, FileFacts, LocaleScope};
+use mcview_extract::{extract_for_path, extract_rust, FileFacts, LocaleScope};
 use mcview_facts::{BlockEntry, DecoratorEntry, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -230,7 +230,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         ("src/util.rs", &expected_util),
     ] {
         let src = fixture(rel);
-        let got = extract_file(Path::new(rel), &src)
+        let got = extract_for_path(rel, &src)
             .unwrap_or_else(|| panic!("{rel}: registry produced no facts"));
         assert_eq!(got.symbols, expected.symbols, "{rel}: symbols");
         assert_eq!(got.locales, expected.locales, "{rel}: locales");
@@ -274,7 +274,7 @@ fn unparseable_rust_yields_empty_facts_without_panic() {
     let facts = extract_rust("pub fn broken(:\n    x\n").expect("registered still dispatches");
     assert_eq!(facts, FileFacts::default());
     assert_eq!(
-        extract_file(Path::new("broken.rs"), "pub fn broken(:\n").expect(".rs dispatches"),
+        extract_for_path("broken.rs", "pub fn broken(:\n").expect(".rs dispatches"),
         FileFacts::default()
     );
     assert_eq!(
@@ -321,7 +321,7 @@ fn workspace_extraction_is_deterministic() {
             .replace('\\', "/");
         let src = std::fs::read_to_string(p).unwrap();
         let facts =
-            extract_file(Path::new(&rel), &src).unwrap_or_else(|| panic!("{rel}: no facts"));
+            extract_for_path(&rel, &src).unwrap_or_else(|| panic!("{rel}: no facts"));
         (rel, facts)
     };
     let first: Vec<(String, FileFacts)> = files.iter().map(one).collect();

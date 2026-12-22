@@ -9,8 +9,8 @@
 //! `pub use` re-exports (single, grouped and aliased), qualified calls
 //! inside `format!`, and `#[test]`/`#[cfg(test)]` marking in `src/`.
 
-use mcview_extract::{extract_file, extract_rust, FileFacts};
-use std::path::{Path, PathBuf};
+use mcview_extract::{extract_for_path, extract_rust, FileFacts};
+use std::path::PathBuf;
 
 mod common;
 use common::*;
@@ -22,7 +22,7 @@ fn root() -> PathBuf {
 fn facts(rel: &str) -> FileFacts {
     let src =
         std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("missing {rel}: {e}"));
-    extract_file(Path::new(rel), &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"))
+    extract_for_path(rel, &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"))
 }
 
 fn module_of(f: &FileFacts, name: &str) -> String {

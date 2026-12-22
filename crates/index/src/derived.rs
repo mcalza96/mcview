@@ -887,6 +887,21 @@ fn field_names(
 /// inflates (T-OPT-08).
 pub(crate) struct ExistsSubset;
 
+/// The fields of [`FileFacts`] that `--exists` reads, with a default for
+/// each so a partial stored object parses: the required fields the command
+/// does not use (`alias`, `branches`, `decorators`) are never inflated.
+#[derive(serde::Deserialize)]
+struct ExistsFileFacts {
+    #[serde(default)]
+    symbols: Vec<mcview_facts::SymbolFact>,
+    #[serde(default)]
+    locales: Vec<mcview_facts::LocaleScope>,
+    #[serde(default)]
+    ref_sites: Vec<mcview_facts::RefSite>,
+    #[serde(default)]
+    skeletons: Vec<mcview_facts::SkeletonEntry>,
+}
+
 impl crate::FactsSubset for ExistsSubset {
     type Out = FileFacts;
     const FIELDS: &'static [&'static str] = &["symbols", "skeletons", "ref_sites", "locales"];
@@ -896,7 +911,14 @@ impl crate::FactsSubset for ExistsSubset {
     }
 
     fn from_json(text: &str) -> Option<Self::Out> {
-        serde_json::from_str(text).ok()
+        let p: ExistsFileFacts = serde_json::from_str(text).ok()?;
+        Some(FileFacts {
+            symbols: p.symbols,
+            locales: p.locales,
+            ref_sites: p.ref_sites,
+            skeletons: p.skeletons,
+            ..FileFacts::default()
+        })
     }
 }
 
@@ -1638,6 +1660,53 @@ mod tests {
         assert_eq!(from_facts.method_owners, f.method_owners);
         assert_eq!(from_facts.decorators, f.decorators);
         assert_eq!(from_facts.skeletons, f.skeletons);
+    }
+
+    #[test]
+    fn exists_subset_parses_a_partial_stored_object() {
+        // T-OPT-08: the stored projection carries only `FIELDS`; the
+        // required `FileFacts` fields the command does not read are absent
+        // and must not turn every hit into a re-extraction.
+        use super::ExistsSubset;
+        use crate::FactsSubset;
+        use mcview_facts::{DecoratorEntry, FileFacts, RefSite, SkeletonEntry};
+        let f = FileFacts {
+            ref_sites: vec![RefSite {
+                line: 3,
+                name: "campo".to_owned(),
+                fuerza: 0.25,
+                lexico: false,
+                path: String::new(),
+            }],
+            skeletons: vec![SkeletonEntry {
+                line: 1,
+                name: "f".to_owned(),
+                skeleton: Some("x".to_owned()),
+            }],
+            decorators: vec![DecoratorEntry {
+                line: 2,
+                name: "t".to_owned(),
+                decorators: vec!["test".to_owned()],
+            }],
+            ..FileFacts::default()
+        };
+        let parcial = format!(
+            "{{\"symbols\":{},\"skeletons\":{},\"ref_sites\":{},\"locales\":{}}}",
+            serde_json::to_string(&f.symbols).expect("symbols"),
+            serde_json::to_string(&f.skeletons).expect("skeletons"),
+            serde_json::to_string(&f.ref_sites).expect("ref sites"),
+            serde_json::to_string(&f.locales).expect("locales"),
+        );
+        let got = ExistsSubset::from_json(&parcial).expect("el objeto parcial parsea");
+        let full = ExistsSubset::from_facts(&f);
+        assert_eq!(got.symbols, full.symbols);
+        assert_eq!(got.skeletons, full.skeletons);
+        assert_eq!(got.ref_sites, full.ref_sites);
+        assert_eq!(got.locales, full.locales);
+        assert!(
+            got.decorators.is_empty() && got.alias.is_empty() && got.branches.is_empty(),
+            "los campos no pedidos quedan vacíos"
+        );
     }
 
     #[test]

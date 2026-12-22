@@ -455,44 +455,15 @@ fn go_build_expr(src: &str) -> Option<String> {
     Some(out)
 }
 
-/// Una línea `// +build` como predicado `cfg`: espacios en AND,
-/// comas en OR. Un término desconocido en un grupo OR anula la
-/// línea entera (el grupo podría cubrirlo todo); una línea vacía
-/// tampoco demuestra nada.
+/// Una línea `// +build` como predicado `cfg`: el espacio es OR y la
+/// coma es AND, así que se lee como su `//go:build` equivalente. Un
+/// término vacío (`linux,`) está mal escrito y no demuestra nada.
 fn go_plus_line(line: &str) -> Option<String> {
-    let mut groups: Vec<String> = Vec::new();
-    for g in line.split_whitespace() {
-        let mut opts: Vec<String> = Vec::new();
-        for t in g.split(',') {
-            let t = t.trim();
-            if t.is_empty() {
-                return None;
-            }
-            let (neg, base) = match t.strip_prefix('!') {
-                Some(b) => (true, b),
-                None => (false, t),
-            };
-            let Some(p) = go_build_term(base) else {
-                return None;
-            };
-            opts.push(if neg { format!("not({p})") } else { p });
-        }
-        if opts.is_empty() {
-            return None;
-        }
-        groups.push(if opts.len() == 1 {
-            opts.into_iter().next().expect("uno")
-        } else {
-            format!("any({})", opts.join(", "))
-        });
-    }
-    if groups.is_empty() {
+    let groups: Vec<&str> = line.split_whitespace().collect();
+    if groups.iter().any(|g| g.split(',').any(str::is_empty)) {
         return None;
     }
-    if groups.len() == 1 {
-        return Some(groups.into_iter().next().expect("uno"));
-    }
-    Some(format!("all({})", groups.join(", ")))
+    go_build_expr(&groups.join(" || ").replace(',', " && "))
 }
 
 /// Las condiciones de plataforma del encabezado del archivo

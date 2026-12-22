@@ -359,3 +359,26 @@ fn go_build_no_ascii_no_panica_19du() {
         assert_eq!(cfgs_de(&facts, "dial"), esperado, "{relleno}");
     }
 }
+
+#[test]
+fn go_build_vieja_equivale_a_la_nueva() {
+    // AUD-14: en `// +build` el espacio es OR y la coma es AND; cada línea da
+    // las mismas condiciones que su `//go:build` equivalente.
+    for (vieja, nueva, esperado) in [
+        ("linux,cgo", "linux && cgo", vec!["target_os = \"linux\""]),
+        ("linux cgo", "linux || cgo", vec![]),
+        (
+            "linux,amd64 darwin,!cgo",
+            "(linux && amd64) || (darwin && !cgo)",
+            vec!["any(all(target_os = \"linux\", target_arch = \"amd64\"), target_os = \"darwin\")"],
+        ),
+        ("linux,", "", vec![]),
+    ] {
+        let conds = |tag: String| {
+            let src = format!("{tag}\n\npackage red\n\nfunc dial() string {{\n\treturn \"tcp\"\n}}\n");
+            cfgs_de(&extract_go(&src).expect("go extrae"), "dial")
+        };
+        assert_eq!(conds(format!("// +build {vieja}")), esperado, "+build {vieja}");
+        assert_eq!(conds(format!("//go:build {nueva}")), esperado, "go:build {nueva}");
+    }
+}

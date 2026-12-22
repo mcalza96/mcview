@@ -1886,6 +1886,9 @@ mod tests {
         // T-OPT-08: the fast open inflates only DiffSubset's fields; the
         // snapshot built from them must be identical to the one built from
         // the fully materialized facts, `product_uses` included.
+        // `MCVIEW_EXTRACT_NO_CACHE` is process-wide: hold the lock so no
+        // parallel test disables the cache under these opens.
+        let _env = crate::test_env::lock();
         let root = temp_root("diff-subset");
         let toml = write_diff_project(&root);
         let full = {
@@ -2035,6 +2038,8 @@ mod tests {
     fn old_index_blob_is_discarded_and_v3_written() {
         // Candado (b): un pack con `index-v2-*` se lee sin error, el viejo
         // se descarta y queda `index-v3-*`.
+        // El candado de entorno: otro test puede tener NO_CACHE puesto.
+        let _env = crate::test_env::lock();
         let root = temp_root("old-blob");
         let toml = write_project(&root);
         let cache = DiskCache::new(&root);

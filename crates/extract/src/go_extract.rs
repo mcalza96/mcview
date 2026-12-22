@@ -49,12 +49,12 @@
 //! statement shapes with names and literals erased, `None` without a
 //! body), the same transport the TypeScript and Rust rows share
 //! (T-RUST-04S); the consumer applies its own minimum-statements rule.
-//! Branches mark `if`/`for` constructs `cond#i` in walk order, the Rust
+//! Branches mark the arms of every `if` with `<if line>#si|no`, the Rust
 //! row's shape.
 
 use crate::children_of;
 use mcview_facts::{
-    BranchMark, CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
+    CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
     SkeletonEntry, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -794,19 +794,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         }
     }
 
-    // Branches: one `cond#i` per `if`/`for` in walk order, by line.
-    let mut cond = 0usize;
-    let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
-    for &n in &nodes {
-        if matches!(n.kind(), "if_statement" | "for_statement") {
-            branches_map.insert(line_of(n), format!("cond#{cond}"));
-            cond += 1;
-        }
-    }
-    let branches: Vec<BranchMark> = branches_map
-        .into_iter()
-        .map(|(line, mark)| BranchMark { line, mark })
-        .collect();
+    let branches = crate::if_branches(&nodes, "if_statement");
 
     // Skeletons, one per function symbol in walk order.
     let skeletons: Vec<SkeletonEntry> = symbols

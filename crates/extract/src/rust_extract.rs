@@ -33,8 +33,8 @@
 //! receiver indicates (T-RUST-04Q2 T2: `self` in `impl Trait` / `trait`,
 //! a generic- or `dyn Trait`-typed parameter) carry the trait-qualified
 //! path, consumed like any path. Type annotations and `impl` headers are
-//! not sites under this map. Branches mark conditional constructs
-//! (`if`/`while`, `else if` is its own nested `if`) `cond#i` in walk order.
+//! not sites under this map. Branches mark the arms of every `if` with the
+//! Python row's `<if line>#si|no` (see `if_branches` in `lib.rs`).
 //! Attributes (`#[attr]`) on an item become that symbol's `decorators`
 //! (last path segment, without `#![]`); only non-empty entries are emitted.
 //! Symbols and sites inside a `#[cfg(test)]` scope additionally carry the
@@ -70,7 +70,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -3249,19 +3249,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
-    // Branches: one `cond#i` per `if`/`while` in walk order, by line.
-    let mut cond = 0usize;
-    let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
-    for &n in &nodes {
-        if matches!(n.kind(), "if_expression" | "while_expression") {
-            branches_map.insert(line_of(n), format!("cond#{cond}"));
-            cond += 1;
-        }
-    }
-    let branches: Vec<BranchMark> = branches_map
-        .into_iter()
-        .map(|(line, mark)| BranchMark { line, mark })
-        .collect();
+    let branches = crate::if_branches(&nodes, "if_expression");
 
     // One site's resolved qualified path: the caller module is the file
     // base plus the inline `mod`s enclosing the site; a bare name binds

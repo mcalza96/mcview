@@ -23,6 +23,8 @@
 //! `links = "tree-sitter"` package, and the published TypeScript grammar
 //! targets 0.23, so the Python, Rust and Go grammars pin 0.23 too (see `Cargo.toml`).
 
+use mcview_facts::BranchMark;
+use std::collections::BTreeMap;
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -187,6 +189,50 @@ pub(crate) fn walk_nodes<'a>(root: Node<'a>) -> Vec<Node<'a>> {
         stack.extend(children_of(n).into_iter().rev());
     }
     out
+}
+
+/// Branch marks of the `if`s among `nodes` (preorder), one per line: every
+/// line of a statement inside an arm says `<if line>#si` or `<if line>#no`,
+/// the Python row's shape, and the innermost `if` wins. An `else if` is a
+/// statement of the `no` arm above it. A statement that starts on a line of
+/// the condition gets no mark: the mark is per line, so it would also claim
+/// the calls of the condition or of the other arm. Shared by Rust and Go,
+/// whose grammars name the fields alike.
+pub(crate) fn if_branches(nodes: &[Node], if_kind: &str) -> Vec<BranchMark> {
+    let row = |n: Node| (n.start_position().row + 1) as u32;
+    let mut marks: BTreeMap<u32, String> = BTreeMap::new();
+    for &n in nodes.iter().filter(|n| n.kind() == if_kind) {
+        let Some(condition) = n.child_by_field_name("condition") else {
+            continue;
+        };
+        let condition_end = (condition.end_position().row + 1) as u32;
+        for (field, side) in [("consequence", "si"), ("alternative", "no")] {
+            let Some(mut arm) = n.child_by_field_name(field) else {
+                continue;
+            };
+            if arm.kind() == "else_clause" {
+                let inner = children_of(arm)
+                    .into_iter()
+                    .find(|c| c.kind() == "block" || c.kind() == if_kind);
+                let Some(inner) = inner else { continue };
+                arm = inner;
+            }
+            let statements = if arm.kind() == "block" {
+                children_of(arm).into_iter().filter(|c| c.is_named()).collect()
+            } else {
+                vec![arm]
+            };
+            for s in statements.into_iter().filter(|s| row(*s) > condition_end) {
+                for line in row(s)..=(s.end_position().row + 1) as u32 {
+                    marks.insert(line, format!("{}#{side}", row(n)));
+                }
+            }
+        }
+    }
+    marks
+        .into_iter()
+        .map(|(line, mark)| BranchMark { line, mark })
+        .collect()
 }
 
 /// Extract `src` with the row claiming `path`; `None` when no row claims the

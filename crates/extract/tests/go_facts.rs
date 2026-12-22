@@ -382,3 +382,29 @@ fn go_build_vieja_equivale_a_la_nueva() {
         assert_eq!(conds(format!("//go:build {nueva}")), esperado, "go:build {nueva}");
     }
 }
+
+#[test]
+fn go_branches_nombran_el_if_y_su_brazo() {
+    // AUD-14: `<línea del if>#si|no` sobre las líneas de cada brazo, como la
+    // fila Python; dos `if` independientes no comparten condicional y el
+    // `for` no es una bifurcación.
+    let src = "package p\n\nfunc f() {\n\tif a() {\n\t\tb()\n\t} else if c() {\n\t\td()\n\t} else {\n\t\te()\n\t}\n\tif g() {\n\t\th()\n\t}\n\tfor i() {\n\t\tj()\n\t}\n}\n";
+    let marcas: Vec<(u32, String)> = extract_go(src)
+        .expect("go extrae")
+        .branches
+        .into_iter()
+        .map(|b| (b.line, b.mark))
+        .collect();
+    let want: Vec<(u32, String)> = [
+        (5, "4#si"),
+        (6, "4#no"),
+        (7, "6#si"),
+        (8, "4#no"),
+        (9, "6#no"),
+        (10, "4#no"),
+        (12, "11#si"),
+    ]
+    .map(|(l, m)| (l, m.to_owned()))
+    .to_vec();
+    assert_eq!(marcas, want);
+}

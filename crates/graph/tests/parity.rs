@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use mcview_facts::Config;
 use mcview_graph::blocks::{condense, Edge as CEdge, Node as CNode};
-use mcview_graph::{build, pagerank, BUILTIN_METHODS};
+use mcview_graph::{build, BUILTIN_METHODS};
 
 /// Cada literal numérico `"key": <número>` del texto, en orden de documento,
 /// parseado con el parser std (el caveat de 1-ulp de `heatmap_parity.rs`:
@@ -58,12 +58,6 @@ struct GoldenWeight {
 }
 
 #[derive(Deserialize)]
-struct GoldenPagerank {
-    id: String,
-    mass: f64,
-}
-
-#[derive(Deserialize)]
 struct Expected {
     symbols: Vec<GoldenSymbol>,
     edges: BTreeMap<String, Vec<String>>,
@@ -78,7 +72,6 @@ struct Expected {
     roots_by_reason: BTreeMap<String, Vec<String>>,
     reasons: BTreeMap<String, i64>,
     levels: BTreeMap<String, Vec<String>>,
-    pagerank: Vec<GoldenPagerank>,
 }
 
 #[derive(Deserialize)]
@@ -164,11 +157,6 @@ fn expected() -> Expected {
     assert_eq!(weights.len(), e.weights.len(), "weight literals vs weights");
     for (entry, w) in e.weights.iter_mut().zip(weights) {
         entry.weight = w;
-    }
-    let masses = exact_floats(&text, "mass");
-    assert_eq!(masses.len(), e.pagerank.len(), "mass literals vs pagerank");
-    for (entry, m) in e.pagerank.iter_mut().zip(masses) {
-        entry.mass = m;
     }
     e
 }
@@ -343,51 +331,6 @@ fn grafo_repo_completo_contra_oraculo() {
             .collect::<Vec<_>>()
             .join(","),
     );
-}
-
-#[test]
-fn pagerank_mismo_orden_y_valores_1e9() {
-    let cfg = corpus_config();
-    let graph = build(&facts(), &cfg);
-    let e = expected();
-    let got = pagerank(&graph, &cfg, 0.85, true);
-    let exp: BTreeMap<String, f64> = e
-        .pagerank
-        .iter()
-        .map(|p| (p.id.clone(), p.mass))
-        .collect();
-    let exp = &exp;
-    assert_eq!(got.len(), exp.len(), "nodos en pagerank");
-
-    let mut max_rel = 0.0f64;
-    let mut worst = String::new();
-    for (sid, want) in exp {
-        let have = got[sid];
-        let rel = if *want != 0.0 {
-            (have - want).abs() / want.abs()
-        } else {
-            (have - want).abs()
-        };
-        if rel > max_rel {
-            max_rel = rel;
-            worst = sid.clone();
-        }
-    }
-    eprintln!(
-        "pagerank: nodos={} max_desvio_relativo={max_rel:e} en {worst}",
-        exp.len()
-    );
-    assert!(
-        max_rel <= 1e-9,
-        "desvío relativo máximo {max_rel:e} en {worst} supera 1e-9"
-    );
-
-    let ranking = |m: &BTreeMap<String, f64>| -> Vec<String> {
-        let mut v: Vec<(&String, &f64)> = m.iter().collect();
-        v.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap().then(a.0.cmp(b.0)));
-        v.iter().map(|(k, _)| (*k).clone()).collect()
-    };
-    assert_eq!(ranking(&got), ranking(exp), "orden del ranking completo");
 }
 
 #[test]

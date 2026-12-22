@@ -1,6 +1,6 @@
 //! Resolución cross-file y grafo — espejo Rust de `Project` en
 //! `extraction/core.py` (pasos 1-2 de `_build`, `_resolve`, `_refer`,
-//! `_seed_from_surfaces`, `levels`) y del PageRank de `views/heatmap.py`.
+//! `_seed_from_surfaces`, `levels`).
 //!
 //! Opera solo sobre el contrato de hechos por archivo (`FileFacts`, espejo
 //! serializable del de Python: sin `src` ni árbol) más la config. Sin
@@ -3968,115 +3968,11 @@ fn seed_from_surfaces(g: &mut Graph, cfg: &Config) {
     }
 }
 
-// ---------------------------------------------------------------- PageRank
-
-pub const ITERACIONES: usize = 60;
-pub const TOLERANCIA: f64 = 1e-9;
-
 fn is_product_file(cfg: &Config, file: &str) -> bool {
     if cfg.is_root_dir(file) && !cfg.is_product_dir(file) {
         return false;
     }
     true
-}
-
-/// Espejo de `views/heatmap.pagerank` (misma iteración, mismo tratamiento de
-/// sumideros: la masa sin salida vuelve a las entradas).
-pub fn pagerank(g: &Graph, cfg: &Config, d: f64, solo_producto: bool) -> BTreeMap<String, f64> {
-    let nodes: Vec<String> = g
-        .symbols
-        .keys()
-        .filter(|sid| {
-            if solo_producto {
-                is_product_file(cfg, &g.symbols[*sid].file)
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect();
-    let n = nodes.len();
-    if n == 0 {
-        return BTreeMap::new();
-    }
-    let idx: BTreeMap<&str, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.as_str(), i))
-        .collect();
-
-    let mut outgoing: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-    for ((origin, target), w) in &g.weights {
-        let (i, j) = match (idx.get(origin.as_str()), idx.get(target.as_str())) {
-            (Some(&i), Some(&j)) => (i, j),
-            _ => continue,
-        };
-        if i == j {
-            continue;
-        }
-        outgoing[i].push((j, *w));
-    }
-    for lst in outgoing.iter_mut() {
-        let total: f64 = lst.iter().map(|(_, w)| *w).sum();
-        if total != 0.0 {
-            for (_, w) in lst.iter_mut() {
-                *w /= total;
-            }
-        }
-    }
-
-    let mut roots: Vec<usize> = g
-        .product_roots
-        .iter()
-        .filter_map(|r| idx.get(r.as_str()).copied())
-        .collect();
-    if roots.is_empty() {
-        roots = g
-            .roots
-            .iter()
-            .filter_map(|r| idx.get(r.as_str()).copied())
-            .collect();
-        if roots.is_empty() {
-            roots = (0..n).collect();
-        }
-    }
-    let mut p = vec![0.0f64; n];
-    for &i in &roots {
-        p[i] = 1.0 / roots.len() as f64;
-    }
-
-    let mut rank = p.clone();
-    for _ in 0..ITERACIONES {
-        let mut nuevo = vec![0.0f64; n];
-        let mut colgante = 0.0f64;
-        for (i, r) in rank.iter().enumerate() {
-            if *r == 0.0 {
-                continue;
-            }
-            if !outgoing[i].is_empty() {
-                for &(j, w) in &outgoing[i] {
-                    nuevo[j] += d * r * w;
-                }
-            } else {
-                colgante += r;
-            }
-        }
-        let fuga = (1.0 - d) + d * colgante;
-        for i in 0..n {
-            nuevo[i] += fuga * p[i];
-        }
-        let delta: f64 = (0..n).map(|i| (nuevo[i] - rank[i]).abs()).sum();
-        rank = nuevo;
-        if delta < TOLERANCIA {
-            break;
-        }
-    }
-
-    nodes
-        .into_iter()
-        .enumerate()
-        .map(|(i, s)| (s, rank[i]))
-        .collect()
 }
 
 #[cfg(test)]

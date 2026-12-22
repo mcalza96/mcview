@@ -1,7 +1,7 @@
 //! T-RUST-04R acceptance (a): the Rust fixture against the table written
 //! by hand in the ticket, transcribed literally below — never generated
-//! by running the extractor. Acceptance (b) is the last test here plus
-//! the `rust_workspace` example over the repo's own `crates/`.
+//! by running the extractor. Acceptance (b) runs over the
+//! repo's own `crates/`.
 
 mod common;
 use common::*;
@@ -285,8 +285,6 @@ fn unparseable_rust_yields_empty_facts_without_panic() {
 
 /// Acceptance (b), determinism half: extraction over the repo's own
 /// `crates/` twice in one process gives byte-identical facts per file.
-/// The orphan table itself is the `rust_workspace` example's output,
-/// transcribed into the ticket report with a category per orphan.
 #[test]
 fn workspace_extraction_is_deterministic() {
     let root = repo_root();

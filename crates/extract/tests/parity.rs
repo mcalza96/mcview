@@ -10,9 +10,6 @@
 //! de ahí, no del árbol vivo: un cambio en un `.py` fuera del corpus no
 //! mueve este test. T-RUST-12C: el corpus se mudó a `tests/corpus/` de este
 //! crate cuando se borró el oráculo (`selfcheck/oracle/`).
-//!
-//! The same comparison as a standalone counter lives in
-//! `examples/parity.rs` (`cargo run -p mcview-extract --example parity`).
 
 mod common;
 use common::*;

@@ -56,7 +56,6 @@ fn repo_mcview_toml_is_the_rust_map() {
             "crates/facts/tests/",
             "crates/graph/tests/",
             "crates/views/tests/",
-            "crates/extract/examples/",
             "crates/index/examples/",
             "crates/views/examples/"
         ]
@@ -112,7 +111,6 @@ fn repo_mcview_toml_is_the_rust_map() {
         (
             "auxiliary",
             vec![
-                "crates/extract/examples/".to_owned(),
                 "crates/views/examples/".to_owned(),
             ],
         ),
@@ -169,7 +167,7 @@ fn repo_mcview_toml_is_the_rust_map() {
     assert_eq!(cfg.area_of("crates/extract/src/lib.rs"), "core");
     assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
     assert!(cfg.is_root_dir("xtask/src/main.rs"));
-    assert!(cfg.is_root_dir("crates/extract/examples/parity.rs"));
+    assert!(cfg.is_root_dir("crates/index/examples/snapshot_dump.rs"));
     assert!(!cfg.is_product_dir("crates/cli/tests/x.rs"));
     assert!(cfg.is_product_dir("crates/cli/src/main.rs"));
     assert_eq!(cfg.root_reason(""), None);

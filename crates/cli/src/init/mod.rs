@@ -791,17 +791,24 @@ mod tests {
     #[test]
     fn script_entries_keep_module_and_func() {
         // T-RUST-18I: `[project.scripts]` declara módulo Y función.
+        let scripts = |src: &str| console_scripts(&toml::from_str(src).unwrap());
+        let s = |x: &str| x.to_string();
         let src = "[project]\nname = \"x\"\n\n[project.scripts]\nrun = \"c:main\"\nfoo = \"app.main:main\"\n";
         assert_eq!(
-            pyproject_script_entries(src),
+            scripts(src),
             vec![
-                ("c".to_string(), Some("main".to_string())),
-                ("app.main".to_string(), Some("main".to_string())),
+                (s("run"), s("c"), Some(s("main"))),
+                (s("foo"), s("app.main"), Some(s("main"))),
             ]
         );
         // Sin sección: nada; sin `:`: se ignora como antes.
-        assert!(pyproject_script_entries("[project]\nname = \"x\"\n").is_empty());
-        assert!(pyproject_script_entries("[project.scripts]\nrun = \"c\"\n").is_empty());
+        assert!(scripts("[project]\nname = \"x\"\n").is_empty());
+        assert!(scripts("[project.scripts]\nrun = \"c\"\n").is_empty());
+        // Extras y atributos son válidos en Python: queda el módulo.
+        assert_eq!(
+            scripts("[project.scripts]\na = \"m:f [extra]\"\nb = \"m:C.f\"\n"),
+            vec![(s("a"), s("m"), None), (s("b"), s("m"), None)]
+        );
     }
 
     #[test]

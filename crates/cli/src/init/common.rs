@@ -961,9 +961,10 @@ fn repo_file(root: &Path, tok: &str) -> Option<String> {
     root.join(clean).is_file().then(|| clean.to_string())
 }
 
-/// `python -m paquete.mod` → `paquete/mod.py` si existe en el repo
+/// Módulo punteado (`python -m paquete.mod`, `[project.scripts]`) →
+/// `paquete/mod.py` si existe en el repo
 /// (también bajo `src/`/`app`/… si el layout lo usa).
-fn module_file(root: &Path, tok: &str) -> Option<String> {
+pub(crate) fn module_file(root: &Path, tok: &str) -> Option<String> {
     let m = tok.trim_matches(|c| c == '\'' || c == '"').trim_end_matches(':');
     if m.is_empty() || m.starts_with('-') || m.contains('/') || m.contains("..") {
         return None;

@@ -687,34 +687,161 @@ fn es_docstring(n: tree_sitter::Node<'_>) -> bool {
         && block.named_child(0) == Some(stmt)
 }
 
+/// ¿Algún decorador de `d` (un `decorated_definition`) termina en `test`?
+fn decorador_de_test(d: tree_sitter::Node<'_>, src: &str) -> bool {
+    let mut cursor = d.walk();
+    let mut hay = false;
+    for ch in d.children(&mut cursor) {
+        if ch.kind() != "decorator" {
+            continue;
+        }
+        let raw = texto(ch, src);
+        let head = raw.trim_start_matches('@').split('(').next().unwrap_or("");
+        if head.split('.').last() == Some("test") {
+            hay = true;
+            break;
+        }
+    }
+    hay
+}
+
 /// ¿Cae en una función de test? Su nombre (`test_*`) o un decorador cuyo
 /// último componente es `test`; el área del archivo la decide el llamador.
+/// Los decoradores cuelgan del `decorated_definition`, no de la función.
 fn en_test(n: tree_sitter::Node<'_>, src: &str) -> bool {
     let mut cur = Some(n);
     while let Some(x) = cur {
-        if x.kind() == "function_definition" {
-            let name = x
-                .child_by_field_name("name")
-                .map(|m| texto(m, src))
-                .unwrap_or("");
-            if name.starts_with("test_") {
-                return true;
-            }
-            let mut cursor = x.walk();
-            for ch in x.children(&mut cursor) {
-                if ch.kind() != "decorator" {
-                    continue;
+        match x.kind() {
+            "function_definition" => {
+                let name = x
+                    .child_by_field_name("name")
+                    .map(|m| texto(m, src))
+                    .unwrap_or("");
+                if name.starts_with("test_") {
+                    return true;
                 }
-                let raw = texto(ch, src);
-                let head = raw.trim_start_matches('@').split('(').next().unwrap_or("");
-                if head.split('.').last() == Some("test") {
+                if let Some(d) = x.parent().filter(|p| p.kind() == "decorated_definition") {
+                    if decorador_de_test(d, src) {
+                        return true;
+                    }
+                }
+            }
+            "decorated_definition" => {
+                if decorador_de_test(x, src) {
                     return true;
                 }
             }
+            _ => {}
         }
         cur = x.parent();
     }
     false
+}
+
+// --------------------------------------------------------------- listas
+
+/// Una asignación `nombre = <lista>` del archivo, con el ámbito que la
+/// contiene y su posición: vale la última antes del uso.
+struct Asignacion<'a> {
+    scope: Option<tree_sitter::Node<'a>>,
+    name: String,
+    at: usize,
+    rhs: tree_sitter::Node<'a>,
+}
+
+/// Ámbito de una expresión: la función (o lambda) que la contiene; `None` en
+/// el módulo.
+fn scope_de(n: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    let mut cur = n.parent();
+    while let Some(x) = cur {
+        if matches!(x.kind(), "function_definition" | "lambda") {
+            return Some(x);
+        }
+        cur = x.parent();
+    }
+    None
+}
+
+fn asignaciones<'a>(
+    root: tree_sitter::Node<'a>,
+    src: &str,
+) -> Vec<Asignacion<'a>> {
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        if n.kind() != "assignment" {
+            continue;
+        }
+        let (Some(left), Some(right)) = (
+            n.child_by_field_name("left"),
+            n.child_by_field_name("right"),
+        ) else {
+            continue;
+        };
+        if left.kind() != "identifier" {
+            continue;
+        }
+        out.push(Asignacion {
+            scope: scope_de(n),
+            name: texto(left, src).to_owned(),
+            at: n.start_byte(),
+            rhs: right,
+        });
+    }
+    out
+}
+
+/// Los elementos de la lista que `n` vale, siguiendo asignaciones de
+/// variables y sumas `a + b`. El segundo valor es `true` cuando la lista
+/// queda abierta: se conocen los primeros elementos y el resto no.
+fn lista<'a>(
+    n: tree_sitter::Node<'a>,
+    src: &str,
+    asigs: &[Asignacion<'a>],
+    at: usize,
+    vistos: &mut std::collections::BTreeSet<usize>,
+) -> Option<(Vec<tree_sitter::Node<'a>>, bool)> {
+    use crate::invocaciones::named_children;
+    match n.kind() {
+        "list" => Some((
+            named_children(n)
+                .into_iter()
+                .filter(|c| !c.is_extra())
+                .collect(),
+            false,
+        )),
+        "parenthesized_expression" => lista(n.named_child(0)?, src, asigs, at, vistos),
+        "identifier" => {
+            let name = texto(n, src);
+            let scope = scope_de(n);
+            let a = asigs
+                .iter()
+                .filter(|a| a.at < at && a.name == name && (a.scope == scope || a.scope.is_none()))
+                .max_by_key(|a| (a.scope == scope, a.at))?;
+            if !vistos.insert(a.at) {
+                return None;
+            }
+            lista(a.rhs, src, asigs, a.at, vistos)
+        }
+        "binary_operator" => {
+            let op = n.child_by_field_name("operator")?;
+            if texto(op, src) != "+" {
+                return None;
+            }
+            let (mut elems, abierto) =
+                lista(n.child_by_field_name("left")?, src, asigs, at, vistos)?;
+            if abierto {
+                return Some((elems, true));
+            }
+            match lista(n.child_by_field_name("right")?, src, asigs, at, vistos) {
+                Some((resto, abierto)) => {
+                    elems.extend(resto);
+                    Some((elems, abierto))
+                }
+                None => Some((elems, true)),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// T-RUST-19CV: invocaciones de proceso y literales de cadena de un archivo
@@ -734,6 +861,7 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
         return out;
     };
     let all = crate::walk_nodes(tree.root_node());
+    let asigs = asignaciones(tree.root_node(), src);
     // Tramos de las invocaciones: un literal dentro de una no es un literal
     // aparte (`--diff` pregunta por literales que no sean otra invocación).
     let mut tramos: Vec<(usize, usize)> = Vec::new();
@@ -756,8 +884,9 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
         let Some(args) = n.child_by_field_name("arguments") else {
             continue;
         };
-        // Primer argumento posicional: solo una lista literal se compara.
-        let Some(lista) = named_children(args).into_iter().find(|c| {
+        // Primer argumento posicional: una lista literal, una variable que
+        // vale una lista o una suma de listas se comparan.
+        let Some(arg) = named_children(args).into_iter().find(|c| {
             !matches!(
                 c.kind(),
                 "keyword_argument" | "list_splat" | "dictionary_splat" | "generator_expression"
@@ -765,10 +894,10 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
         }) else {
             continue;
         };
-        if lista.kind() != "list" {
+        let mut vistos = std::collections::BTreeSet::new();
+        let Some((elems, _)) = lista(arg, src, &asigs, n.start_byte(), &mut vistos) else {
             continue;
-        }
-        let elems = named_children(lista);
+        };
         let Some(first) = elems.first() else {
             continue;
         };
@@ -883,6 +1012,44 @@ mod invocaciones_tests {
     #[test]
     fn test_por_area_o_funcion() {
         let l = invocaciones("import subprocess\ndef test_x():\n    subprocess.run([\"relay\", \"x\"])\n");
+        assert!(l.invocaciones[0].test, "{l:?}");
+    }
+
+    #[test]
+    fn comentarios_dentro_de_la_lista_no_cortan_las_palabras() {
+        for src in [
+            "import subprocess\nsubprocess.run([b, # uno\n \"config\", \"limpiar\"])\n",
+            "import subprocess\nsubprocess.run([b, \"config\", # dos\n \"limpiar\"])\n",
+        ] {
+            let l = invocaciones(src);
+            assert_eq!(l.invocaciones.len(), 1, "{src}: {l:?}");
+            assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{src}: {l:?}");
+        }
+    }
+
+    #[test]
+    fn lista_sumada_a_otra_conserva_la_parte_conocida() {
+        let l = invocaciones(
+            "import subprocess\nsubprocess.run([b, \"config\", \"limpiar\", \"--json\"] + extra)\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn lista_en_variable() {
+        let l = invocaciones(
+            "import subprocess\ncmd = [b, \"config\", \"limpiar\"]\nsubprocess.run(cmd)\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn el_decorador_de_test_cuelga_del_decorated_definition() {
+        // El nombre no empieza con `test_`: solo el decorador lo marca.
+        let l = invocaciones("@test\ndef limpia():\n    subprocess.run([\"relay\", \"x\"])\n");
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
         assert!(l.invocaciones[0].test, "{l:?}");
     }
 }

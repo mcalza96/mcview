@@ -69,18 +69,55 @@ const CLI: &str = "SUBCOMMANDS = {\"limpiar\": limpiar, \"diff\": diff}\n\n\
 /// `CLI` es una variable: el binario no es literal.
 const WORKER: &str = "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, \"limpiar\"])\n";
 
+/// CLI que declara `config` y `limpiar` como literales.
+const CLI_DOS: &str = "SUBCOMMANDS = {\"config\": config, \"limpiar\": limpiar}\n\n\
+     def config():\n    return 0\n\n\
+     def limpiar():\n    return 0\n";
+
 /// Repo temporal con `app/cli.py` y el lanzador que pida el caso,
 /// commiteados como base.
 fn base(nombre: &str, worker_rel: &str, worker: &str) -> Dir {
+    base_cli(nombre, CLI, worker_rel, worker)
+}
+
+fn base_cli(nombre: &str, cli: &str, worker_rel: &str, worker: &str) -> Dir {
     let dir = fixture(nombre);
     git(&dir, &["init", "-q"]);
     git(&dir, &["config", "user.email", "dev@example.com"]);
     git(&dir, &["config", "user.name", "dev"]);
     write(&dir, "mcview.toml", TOML);
-    write(&dir, "app/cli.py", CLI);
+    write(&dir, "app/cli.py", cli);
     write(&dir, worker_rel, worker);
     commit(&dir, "base");
     Dir(dir)
+}
+
+/// Base con `antes` en el lanzador; HEAD lo reescribe a `despues`. Devuelve
+/// las filas del `--diff HEAD~1`.
+fn filas_tras_reescribir(
+    nombre: &str,
+    cli: &str,
+    rel: &str,
+    antes: &str,
+    despues: &str,
+) -> Vec<(Vec<String>, Vec<String>)> {
+    let dir = base_cli(nombre, cli, rel, antes);
+    write(&dir.0, rel, despues);
+    commit(&dir.0, "reescribe");
+    perdidas(&diff_json(&dir.0))
+}
+
+/// Base con `antes` en el lanzador; HEAD borra el archivo.
+fn filas_tras_borrar(
+    nombre: &str,
+    cli: &str,
+    rel: &str,
+    antes: &str,
+) -> Vec<(Vec<String>, Vec<String>)> {
+    let dir = base_cli(nombre, cli, rel, antes);
+    fs::remove_file(dir.0.join(rel)).unwrap();
+    commit(&dir.0, "borra");
+    perdidas(&diff_json(&dir.0))
 }
 
 #[test]
@@ -240,4 +277,215 @@ fn h_binario_literal_declarado_en_cargo_toml() {
         vec![(vec!["correr".to_owned()], vec!["app/worker.rs:4".to_owned()])],
         "{v}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Ronda 1: la misma invocación escrita de otra forma, y las pérdidas que no
+// se veían porque la cadena se cortaba en un método que no era `arg`/`args`.
+// ---------------------------------------------------------------------------
+
+const PY_BASE: &str = "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, \"config\", \"limpiar\", \"--json\"])\n";
+
+#[test]
+fn i1_python_comentario_despues_del_binario_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i1",
+        CLI_DOS,
+        "app/worker.py",
+        PY_BASE,
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, # el binario\n \"config\", \"limpiar\", \"--json\"])\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i2_python_comentario_despues_del_subcomando_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i2",
+        CLI_DOS,
+        "app/worker.py",
+        PY_BASE,
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, \"config\", # el subcomando\n \"limpiar\", \"--json\"])\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i3_python_lista_sumada_a_otra_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i3",
+        CLI_DOS,
+        "app/worker.py",
+        PY_BASE,
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    extra = [\"--verboso\"]\n    subprocess.run([CLI, \"config\", \"limpiar\", \"--json\"] + extra)\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i4_python_lista_en_variable_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i4",
+        CLI_DOS,
+        "app/worker.py",
+        PY_BASE,
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    cmd = [CLI, \"config\", \"limpiar\", \"--json\"]\n    subprocess.run(cmd)\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+const RS_BASE: &str = "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args([\"config\", \"limpiar\"]).status();\n}\n";
+
+#[test]
+fn i5_rust_env_antes_de_los_argumentos_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i5",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).env(\"A\", \"1\").args([\"config\", \"limpiar\"]).status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i6_rust_current_dir_antes_de_los_argumentos_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i6",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).current_dir(\"/\").args([\"config\", \"limpiar\"]).status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i7_rust_args_con_referencia_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i7",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args(&[\"config\", \"limpiar\"]).status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i8_rust_comentario_dentro_del_arreglo_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i8",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args([\"config\", // c\n \"limpiar\"]).status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i9_rust_command_en_variable_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i9",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.args([\"config\", \"limpiar\"]);\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i10_rust_argumentos_movidos_a_un_auxiliar_no_avisan() {
+    // Caso real (agent-relay 1577d0494): la cadena se reemplaza por un
+    // arreglo de argumentos pasado a una función auxiliar.
+    let filas = filas_tras_reescribir(
+        "inv-i10",
+        CLI_DOS,
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main(exe: &str) {\n    Command::new(&exe).arg(\"motor\").arg(\"run\").arg(\"--casa\");\n}\n",
+        "fn main(exe: &str) {\n    let args = [\"motor\", \"run\", \"--casa\", exe];\n    aux(&exe, &args);\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i11_el_cli_que_nombra_el_subcomando_no_calla_el_aviso_python() {
+    let dir = base_cli(
+        "inv-i11",
+        CLI_DOS,
+        "app/worker.py",
+        "import subprocess\n\nCLI = \"mini\"\n\ndef main():\n    subprocess.run([CLI, \"config\", \"limpiar\"])\n",
+    );
+    write(
+        &dir.0,
+        "app/cli.py",
+        "import sys\n\nif sys.argv[1:] == [\"config\", \"limpiar\"]:\n    print(\"nada\")\n",
+    );
+    fs::remove_file(dir.0.join("app/worker.py")).unwrap();
+    commit(&dir.0, "el CLI recibe el subcomando");
+
+    let v = diff_json(&dir.0);
+    assert_eq!(
+        perdidas(&v),
+        vec![(
+            vec!["config".to_owned(), "limpiar".to_owned()],
+            vec!["app/worker.py:6".to_owned()]
+        )],
+        "{v}"
+    );
+}
+
+#[test]
+fn i12_el_cli_que_nombra_el_subcomando_no_calla_el_aviso_rust() {
+    let dir = base_cli(
+        "inv-i12",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_BASE,
+    );
+    write(
+        &dir.0,
+        "app/tabla.rs",
+        "fn despacho(args: &[&str]) {\n    match args {\n        [\"config\", \"limpiar\"] => println!(\"config\"),\n        _ => {}\n    }\n}\n",
+    );
+    fs::remove_file(dir.0.join("app/worker.rs")).unwrap();
+    commit(&dir.0, "el CLI recibe el subcomando");
+
+    let v = diff_json(&dir.0);
+    assert_eq!(
+        perdidas(&v),
+        vec![(
+            vec!["config".to_owned(), "limpiar".to_owned()],
+            vec!["app/worker.rs:4".to_owned()]
+        )],
+        "{v}"
+    );
+}
+
+#[test]
+fn j1_rust_borrar_current_dir_mas_args_se_ve() {
+    let filas = filas_tras_borrar(
+        "inv-j1",
+        CLI_DOS,
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).current_dir(\"/\").args([\"config\", \"limpiar\"]);\n}\n",
+    );
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].0, ["config", "limpiar"]);
+    assert!(filas[0].1[0].starts_with("app/worker.rs:"), "{filas:?}");
+}
+
+#[test]
+fn j2_rust_borrar_args_con_referencia_se_ve() {
+    let filas = filas_tras_borrar(
+        "inv-j2",
+        CLI_DOS,
+        "app/worker.rs",
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args(&[\"config\", \"limpiar\"]);\n}\n",
+    );
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].0, ["config", "limpiar"]);
+    assert!(filas[0].1[0].starts_with("app/worker.rs:"), "{filas:?}");
 }

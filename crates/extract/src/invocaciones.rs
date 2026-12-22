@@ -43,12 +43,17 @@ pub struct Literal {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lanzamientos {
     pub invocaciones: Vec<Lanzamiento>,
+    /// Palabras de un arreglo literal que sigue vivo como argumento de una
+    /// llamada (un lanzamiento movido a un auxiliar). Solo da holgura: el
+    /// llamador las usa para descartar avisos, nunca para crearlos.
+    pub indirectas: Vec<Lanzamiento>,
     pub literales: Vec<Literal>,
 }
 
 impl Lanzamientos {
     pub fn extend(&mut self, other: Lanzamientos) {
         self.invocaciones.extend(other.invocaciones);
+        self.indirectas.extend(other.indirectas);
         self.literales.extend(other.literales);
     }
 }

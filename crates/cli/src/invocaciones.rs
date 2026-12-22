@@ -10,10 +10,13 @@
 //!
 //! Lo que no se ve no tiene fila: scripts de shell, comandos armados en texto
 //! y lenguajes distintos de Python y Rust (`mcview_extract::lanzamientos_for_path`
-//! solo sabe leer esos dos). La ayuda de `--diff` lo dice.
+//! solo sabe leer esos dos). Un subcomando que el CLI declara sin literal
+//! (una variante de clap derive, una función decorada) no deja palabra en
+//! HEAD, así que su retiro no se distingue de uno que ya no existe; y
+//! `from subprocess import run` no se sigue. La ayuda de `--diff` lo dice.
 
 use crate::cmd_common::{git_bytes, nul_names, RepoPaths};
-use mcview_extract::{lanzamientos_for_path, Lanzamiento, Lanzamientos};
+use mcview_extract::{entry_for_path, lanzamientos_for_path, Lanzamiento, Lanzamientos};
 use mcview_facts::{Config, DirExcludes};
 use mcview_views::diff::InvocacionPerdida;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,11 +28,13 @@ struct Visto {
     l: Lanzamiento,
 }
 
-/// Lo que un lado del diff aporta: sus invocaciones de producción y sus
-/// literales de cadena de producción.
+/// Lo que un lado del diff aporta: sus invocaciones de producción, las
+/// palabras que sobreviven como argumento de una llamada y sus literales de
+/// cadena de producción.
 #[derive(Default)]
 struct Lado {
     invocaciones: Vec<Visto>,
+    indirectas: BTreeSet<Vec<String>>,
     literales: BTreeSet<String>,
 }
 
@@ -46,6 +51,12 @@ impl Lado {
                 l: i,
             });
         }
+        for i in l.indirectas {
+            if area_test || i.test {
+                continue;
+            }
+            self.indirectas.insert(i.palabras);
+        }
         for x in l.literales {
             if area_test || x.test {
                 continue;
@@ -58,6 +69,7 @@ impl Lado {
         self.invocaciones
             .iter()
             .map(|v| v.l.palabras.clone())
+            .chain(self.indirectas.iter().cloned())
             .collect()
     }
 }
@@ -103,25 +115,30 @@ pub(crate) fn perdidas(
     // borrado es justo donde puede vivir la invocación perdida.
     let mut excludes = cfg.dir_excludes();
     cambiados.retain(|repo_path| {
-        rutas
-            .rel(repo_path)
-            .map(|file| !podado(&mut excludes, &file))
-            .unwrap_or(false)
+        rutas.rel(repo_path).is_some_and(|file| {
+            // Solo los archivos que un hook de invocaciones sabe leer: el
+            // resto no aporta invocaciones ni literales y no se lee.
+            !podado(&mut excludes, &file)
+                && entry_for_path(&file).is_some_and(|e| e.invocations.is_some())
+        })
     });
 
     // La base: el contenido del commit de cada archivo cambiado, exista o no
     // en HEAD. Una invocación perdida vive ahí y en ningún otro lado: si el
-    // archivo no cambió, la llamada sigue igual.
+    // archivo no cambió, la llamada sigue igual. Un solo proceso de git lee
+    // todos los blobs.
+    let blobs = blobs_de_base(repo, reference, cambiados.iter().cloned().collect::<Vec<_>>())?;
     let mut base = Lado::default();
     for repo_path in &cambiados {
+        let Some(raw) = blobs.get(repo_path) else {
+            continue;
+        };
         let Some(file) = rutas.rel(repo_path) else {
             continue;
         };
-        if let Ok(raw) = git_bytes(repo, &["show", &format!("{reference}:{repo_path}")]) {
-            let src = String::from_utf8_lossy(&raw);
-            if let Some(l) = lanzamientos_for_path(&file, &src) {
-                base.add(&file, l, area_test(&file));
-            }
+        let src = String::from_utf8_lossy(raw);
+        if let Some(l) = lanzamientos_for_path(&file, &src) {
+            base.add(&file, l, area_test(&file));
         }
     }
     // Sin ninguna invocación en la base no hay nada que perder: no se lee
@@ -130,6 +147,7 @@ pub(crate) fn perdidas(
         return Ok(Vec::new());
     }
 
+    let declarados = declarados(&root);
     // HEAD: primero los archivos cambiados; el resto solo si queda alguna
     // candidata sin resolver.
     let mut head = Lado::default();
@@ -144,12 +162,7 @@ pub(crate) fn perdidas(
         }
     }
     let mut head_words = head.palabras();
-    let falta = |words: &BTreeSet<Vec<String>>| {
-        base.invocaciones
-            .iter()
-            .any(|v| !words.contains(&v.l.palabras))
-    };
-    if falta(&head_words) {
+    if falta_candidata(&base, &head_words, &declarados) {
         for repo_path in nul_names(git_bytes(
             repo,
             &[
@@ -171,6 +184,9 @@ pub(crate) fn perdidas(
             if podado(&mut excludes, &file) {
                 continue;
             }
+            if !entry_for_path(&file).is_some_and(|e| e.invocations.is_some()) {
+                continue;
+            }
             let Ok(src) = std::fs::read_to_string(root.join(&file)) else {
                 continue;
             };
@@ -181,7 +197,6 @@ pub(crate) fn perdidas(
         head_words = head.palabras();
     }
 
-    let declarados = declarados(&root);
     let mut filas: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
     for v in &base.invocaciones {
         let i = &v.l;
@@ -213,6 +228,106 @@ pub(crate) fn perdidas(
             evidencia: evidencia.into_iter().collect(),
         })
         .collect())
+}
+
+/// ¿Queda alguna invocación de la base que, sin recorrer el resto de HEAD,
+/// aún podría ser del proyecto? Si no, el resto no cambia ninguna fila.
+fn falta_candidata(
+    base: &Lado,
+    head_words: &BTreeSet<Vec<String>>,
+    declarados: &BTreeSet<String>,
+) -> bool {
+    base.invocaciones.iter().any(|v| {
+        !head_words.contains(&v.l.palabras)
+            && match &v.l.binario {
+                Some(b) => declarados.contains(&bin_name(b)),
+                // Una variable puede ser un binario propio: sus palabras como
+                // literales de HEAD deciden, y eso puede estar en el resto.
+                None => true,
+            }
+    })
+}
+
+/// Contenido de `reference:path` para cada ruta, en un solo `git cat-file
+/// --batch`. Una ruta con salto de línea no cabe en el protocolo y se lee
+/// aparte con `git show`.
+fn blobs_de_base(
+    repo: &Path,
+    reference: &str,
+    paths: Vec<String>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut out = BTreeMap::new();
+    let (raros, normales): (Vec<String>, Vec<String>) =
+        paths.into_iter().partition(|p| p.contains('\n'));
+    if !normales.is_empty() {
+        let mut child = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["cat-file", "--batch"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("git cat-file: {e}"))?;
+        let mut stdin = child.stdin.take().ok_or("git cat-file: sin stdin")?;
+        // La escritura va en su hilo: con muchos archivos, git no puede
+        // escribir su salida mientras espera más entrada.
+        let pedidos: Vec<String> = normales
+            .iter()
+            .map(|p| format!("{reference}:{p}"))
+            .collect();
+        let escritor = std::thread::spawn(move || {
+            for p in pedidos {
+                if writeln!(stdin, "{p}").is_err() {
+                    break;
+                }
+            }
+        });
+        let salida = child
+            .wait_with_output()
+            .map_err(|e| format!("git cat-file: {e}"))?;
+        escritor.join().map_err(|_| "git cat-file: el escritor falló")?;
+        if !salida.status.success() {
+            return Err(format!(
+                "git cat-file: {}",
+                String::from_utf8_lossy(&salida.stderr).trim()
+            ));
+        }
+        let mut lector = BufReader::new(&salida.stdout[..]);
+        for p in &normales {
+            let mut cabecera = String::new();
+            lector
+                .read_line(&mut cabecera)
+                .map_err(|e| format!("git cat-file: {e}"))?;
+            let mut partes = cabecera.trim_end_matches('\n').split(' ');
+            let _objeto = partes.next();
+            let (Some(tipo), Some(tam)) = (partes.next(), partes.next()) else {
+                // `<objeto> missing`: la ruta no existe en la base.
+                continue;
+            };
+            let tam: usize = tam
+                .parse()
+                .map_err(|_| format!("git cat-file: tamaño inválido en {cabecera:?}"))?;
+            let mut contenido = vec![0u8; tam];
+            lector
+                .read_exact(&mut contenido)
+                .map_err(|e| format!("git cat-file: {e}"))?;
+            let mut fin = [0u8; 1];
+            lector
+                .read_exact(&mut fin)
+                .map_err(|e| format!("git cat-file: {e}"))?;
+            if tipo == "blob" {
+                out.insert(p.clone(), contenido);
+            }
+        }
+    }
+    for p in raros {
+        if let Ok(raw) = git_bytes(repo, &["show", &format!("{reference}:{p}")]) {
+            out.insert(p, raw);
+        }
+    }
+    Ok(out)
 }
 
 /// ¿La ruta (archivo) cae bajo una carpeta podada? `DirExcludes` decide por
@@ -321,5 +436,35 @@ mod tests {
         e.builtin("target");
         assert!(podado(&mut e, "target/debug/x.rs"));
         assert!(!podado(&mut e, "crates/target.rs"));
+    }
+
+    #[test]
+    fn sin_candidatas_del_proyecto_no_se_recorre_el_resto_de_head() {
+        let lanzamiento = |line, binario: Option<&str>, palabras: &[&str]| Visto {
+            file: "a.py".to_owned(),
+            l: Lanzamiento {
+                line,
+                binario: binario.map(str::to_owned),
+                palabras: palabras.iter().map(|w| (*w).to_owned()).collect(),
+                test: false,
+            },
+        };
+        let declarados: BTreeSet<String> = ["mini".to_owned()].into_iter().collect();
+        let vacio = BTreeSet::new();
+        // Un binario que el proyecto no declara no puede ser propio.
+        let base = Lado {
+            invocaciones: vec![lanzamiento(1, Some("git"), &["diff"])],
+            ..Lado::default()
+        };
+        assert!(!falta_candidata(&base, &vacio, &declarados));
+        // Una variable sí: sus palabras podrían ser literales del resto.
+        let base = Lado {
+            invocaciones: vec![lanzamiento(2, None, &["limpiar"])],
+            ..Lado::default()
+        };
+        assert!(falta_candidata(&base, &vacio, &declarados));
+        // Si HEAD ya tiene esas palabras, no falta nada.
+        let head: BTreeSet<Vec<String>> = [vec!["limpiar".to_owned()]].into_iter().collect();
+        assert!(!falta_candidata(&base, &head, &declarados));
     }
 }

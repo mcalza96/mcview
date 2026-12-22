@@ -112,3 +112,160 @@ pub fn fondo(final_: bool) -> bool {
     // Rust knows arms; Python keeps the field absent, not a false empty.
     assert!(get("suma").get("untouched_arms").is_none(), "{v}");
 }
+
+/// The `untouched_arms` of the changed symbol `name` in a fresh diff.
+fn arms(dir: &Path, name: &str) -> serde_json::Value {
+    let v = json(dir, &["--diff", "HEAD"]);
+    let cs = v["changed_symbols"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"));
+    cs.iter()
+        .find(|f| f["symbol"] == name)
+        .map(|f| f["untouched_arms"].clone())
+        .unwrap_or_else(|| panic!("{name}: {v}"))
+}
+
+#[test]
+fn a_line_deleted_inside_a_match_arm_lists_the_other_arms() {
+    let rs = "\
+pub fn elige(x: u32) -> u32 {
+    match x {
+        1 => {
+            avisa();
+            registra();
+            1
+        }
+        2 if true => 2,
+        3 | 4 => 3,
+    }
+}
+";
+    let d = base("19dj-borra-match", &[("src/lib.rs", rs)]);
+    edit(&d, "src/lib.rs", "            avisa();\n", "");
+
+    assert_eq!(
+        arms(&d, "elige"),
+        json!([
+            {"loc": "src/lib.rs:7", "arm": "2 if true"},
+            {"loc": "src/lib.rs:8", "arm": "3 | 4"},
+        ])
+    );
+}
+
+#[test]
+fn a_line_deleted_inside_an_if_branch_lists_the_else() {
+    let rs = "\
+pub fn mira(final_: bool) -> bool {
+    if final_ {
+        avisa();
+        true
+    } else {
+        false
+    }
+}
+";
+    let d = base("19dj-borra-if", &[("src/lib.rs", rs)]);
+    edit(&d, "src/lib.rs", "        avisa();\n", "");
+
+    assert_eq!(
+        arms(&d, "mira"),
+        json!([{"loc": "src/lib.rs:4", "arm": "else"}])
+    );
+}
+
+#[test]
+fn a_line_deleted_outside_every_arm_still_reports_nothing() {
+    let rs = "\
+pub fn fuera(x: u32) -> u32 {
+    let y = x + 1;
+    if x > 0 {
+        y
+    } else {
+        0
+    }
+}
+";
+    let d = base("19dj-borra-fuera", &[("src/lib.rs", rs)]);
+    edit(&d, "src/lib.rs", "    let y = x + 1;\n", "");
+
+    assert_eq!(arms(&d, "fuera"), json!([]));
+}
+
+const CADENA: &str = "\
+pub fn cadena(x: u32) -> u32 {
+    if x == 1 {
+        10
+    } else if x == 2 {
+        20
+    } else if x == 3 {
+        30
+    } else {
+        40
+    }
+}
+";
+
+#[test]
+fn changing_the_first_else_if_branch_lists_every_sibling() {
+    let d = base("19dj-cadena-1", &[("src/lib.rs", CADENA)]);
+    edit(&d, "src/lib.rs", "        10\n", "        11\n");
+
+    assert_eq!(
+        arms(&d, "cadena"),
+        json!([
+            {"loc": "src/lib.rs:4", "arm": "x == 2"},
+            {"loc": "src/lib.rs:6", "arm": "x == 3"},
+            {"loc": "src/lib.rs:8", "arm": "else"},
+        ])
+    );
+}
+
+#[test]
+fn changing_a_middle_else_if_branch_lists_every_sibling() {
+    let d = base("19dj-cadena-2", &[("src/lib.rs", CADENA)]);
+    edit(&d, "src/lib.rs", "        20\n", "        21\n");
+
+    assert_eq!(
+        arms(&d, "cadena"),
+        json!([
+            {"loc": "src/lib.rs:2", "arm": "x == 1"},
+            {"loc": "src/lib.rs:6", "arm": "x == 3"},
+            {"loc": "src/lib.rs:8", "arm": "else"},
+        ])
+    );
+}
+
+#[test]
+fn a_one_line_if_else_marks_only_the_arm_holding_the_change() {
+    let rs = "\
+pub fn corto(x: Option<i32>) -> i32 {
+    if let Some(y) = x { y + 1 } else { 0 }
+}
+";
+    let d = base("19dj-corto-if", &[("src/lib.rs", rs)]);
+    edit(&d, "src/lib.rs", "y + 1", "y + 2");
+
+    assert_eq!(
+        arms(&d, "corto"),
+        json!([{"loc": "src/lib.rs:2", "arm": "else"}])
+    );
+}
+
+#[test]
+fn a_one_line_match_marks_only_the_arm_holding_the_change() {
+    let rs = "\
+pub fn uno(x: u32) -> u32 {
+    match x { 1 => 10, 2 => 20, 3 => 30 }
+}
+";
+    let d = base("19dj-corto-match", &[("src/lib.rs", rs)]);
+    edit(&d, "src/lib.rs", "2 => 20", "2 => 21");
+
+    assert_eq!(
+        arms(&d, "uno"),
+        json!([
+            {"loc": "src/lib.rs:2", "arm": "1"},
+            {"loc": "src/lib.rs:2", "arm": "3"},
+        ])
+    );
+}

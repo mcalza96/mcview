@@ -199,25 +199,6 @@ fn copiar_arbol(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn dir_temporal(prefijo: &str) -> Result<PathBuf, String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static N: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    for _ in 0..100 {
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let ruta = std::env::temp_dir().join(format!("regresion-{prefijo}-{}-{nanos}-{n}", std::process::id()));
-        match std::fs::create_dir(&ruta) {
-            Ok(()) => return Ok(ruta),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("no se pudo crear {}: {e}", ruta.display())),
-        }
-    }
-    Err("no se pudo crear un dir temporal exclusivo".to_owned())
-}
-
 /// Arma el `Command` para el binario en `dir`: fija
 /// `RAYON_NUM_THREADS` al valor del entorno o al defecto (2). Un valor
 /// explícito siempre manda.
@@ -317,7 +298,7 @@ fn medir_uno(nombre: &str, r: &toml::Value, cache: &Path, bin: &str) -> Result<V
             "repo '{nombre}' en caché trae {cabeza}, el manifiesto fija {commit}; re-prepara con `regresion --preparar`"
         ));
     }
-    let tmp = dir_temporal(nombre)?;
+    let tmp = util::dir_temporal(&format!("regresion-{nombre}"))?;
     let res = medir_uno_en(nombre, r, &dir_cache, bin, &tmp, &mut aserciones);
     let _ = std::fs::remove_dir_all(&tmp);
     res?;

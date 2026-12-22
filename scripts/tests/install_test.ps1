@@ -153,11 +153,14 @@ try {
   $Otro = Join-Path $Tmp 'otro'
   New-Item -ItemType Directory -Path $Otro -Force | Out-Null
   Copy-Item -LiteralPath $Exe -Destination (Join-Path $Otro 'mcview.exe') -Force
-  $r = Run-Install -InstallArgs @('-Prefix', (Join-Path $Tmp 'p7')) -Env @{ 'Path' = "$Otro;$env:Path" }
+  $P7 = Join-Path $Tmp 'p7'
+  $r = Run-Install -InstallArgs @('-Prefix', $P7) -Env @{ 'Path' = "$Otro;$env:Path" }
   Write-Host "## con otro mcview delante (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Out -match 'otro mcview') { Ok 'avisa que otro mcview tapa' } else { Falla 'no aviso del otro mcview' }
   if ($r.Out.Contains($Otro)) { Ok 'nombra el mcview que tapa' } else { Falla 'no nombro el que tapa' }
+  $linea = '$env:Path = "' + (Join-Path $P7 'bin') + ';$env:Path"'
+  if ($r.Out.Contains($linea)) { Ok 'da la linea para poner la carpeta nueva primero' } else { Falla "no dio la linea '$linea'" }
 
   # --- 8. Version fija.
   $P8 = Join-Path $Tmp 'p8'
@@ -179,6 +182,53 @@ try {
   if ($r.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $P9 'bin\mcview.exe'))) {
     Ok 'acepta MCVIEW_INSTALL_PREFIX'
   } else { Falla 'MCVIEW_INSTALL_PREFIX no funciono' }
+
+  # --- 10. PATH del usuario: agrega sin expandir entradas ni cambiar el tipo.
+  $McviewInstallSkipMain = $true
+  . $Install
+  $ClavePath = 'Software\mcview-install-test-' + [guid]::NewGuid().ToString('N')
+  $Clave = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($ClavePath)
+  try {
+    $Crudo = '%USERPROFILE%\bin;C:\Herramientas'
+    $Clave.SetValue('Path', $Crudo, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    Update-UserPath $Clave 'C:\mcview\bin' | Out-Null
+    $Nuevo = [string]$Clave.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    Write-Host "## PATH del usuario: '$Nuevo' ($($Clave.GetValueKind('Path')))"
+    if ($Nuevo -eq "$Crudo;C:\mcview\bin") { Ok 'agrega la carpeta sin expandir las entradas existentes' } else { Falla "el PATH quedo '$Nuevo'" }
+    if ($Clave.GetValueKind('Path') -eq 'ExpandString') { Ok 'conserva el tipo ExpandString' } else { Falla "cambio el tipo a $($Clave.GetValueKind('Path'))" }
+    Update-UserPath $Clave 'C:\mcview\bin' | Out-Null
+    $Otra = [string]$Clave.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($Otra -eq $Nuevo) { Ok 'no duplica la carpeta si ya esta' } else { Falla 'duplico la carpeta' }
+  } finally {
+    if ($Clave) { $Clave.Close() }
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($ClavePath, $false)
+  }
+
+  # --- 11. mcview.exe en uso: mensaje claro, binario anterior intacto, sin restos.
+  $P11 = Join-Path $Tmp 'p11'
+  $r = Run-Install @('-Prefix', $P11)
+  $Exe11 = Join-Path $P11 'bin\mcview.exe'
+  $HashAntes = (Get-FileHash -LiteralPath $Exe11 -Algorithm SHA256).Hash
+  $Psi = New-Object System.Diagnostics.ProcessStartInfo
+  $Psi.FileName = $Exe11
+  $Psi.Arguments = '--mcp'
+  $Psi.RedirectStandardInput = $true
+  $Psi.UseShellExecute = $false
+  $Proc = [System.Diagnostics.Process]::Start($Psi)
+  try {
+    $r = Run-Install @('-Prefix', $P11)
+  } finally {
+    if (-not $Proc.HasExited) { $Proc.Kill(); $Proc.WaitForExit() }
+    $Proc.Dispose()
+  }
+  Write-Host "## mcview.exe en uso (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo con el exe en uso' }
+  if ($r.Out -match 'en uso') { Ok 'dice que esta en uso y que hacer' } else { Falla 'no dijo que estaba en uso' }
+  $HashDespues = (Get-FileHash -LiteralPath $Exe11 -Algorithm SHA256).Hash
+  if ($HashAntes -eq $HashDespues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
+  $Restos = @(Get-ChildItem -LiteralPath (Join-Path $P11 'bin') -Force | Where-Object { $_.Name -like '.*tmp*' })
+  if ($Restos.Count -eq 0) { Ok 'no deja temporales' } else { Falla "dejo $($Restos.Name -join ', ')" }
 } finally {
   Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -32,7 +32,7 @@ Options, with the scripts on disk (the ones that would collide with
 `mcview`'s own flags are environment variables):
 
 ```bash
-MCVIEW_VERSION=0.3.0 sh scripts/install.sh              # a fixed release
+MCVIEW_VERSION=X.Y.Z sh scripts/install.sh              # a fixed release
 MCVIEW_INSTALL_PREFIX=/opt/mcview sh scripts/install.sh # binaries go to /opt/mcview/bin
 MCVIEW_FROM_SOURCE=1 sh scripts/install.sh              # compile this checkout with cargo
 scripts/uninstall.sh                                  # remove what was installed
@@ -98,14 +98,16 @@ cd mcview
 # over an empty directory.
 MCVIEW_FROM_SOURCE=1 scripts/install.sh
 
-# or install just the CLI binary from the workspace path
-(cd crates/cli && cargo install)
+# or build just the CLI and copy it into ~/.local/bin
+cargo build -r -p mcview-cli
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/mcview "$HOME/.local/bin/mcview"
 
 # remove the installed Rust binaries (restores a backup install.sh made, if any)
 scripts/uninstall.sh
 ```
 
-Installing from `crates/cli` gives the same `mcview` binary;
+`cargo build -p mcview-cli` produces the same `mcview` binary;
 `MCVIEW_FROM_SOURCE=1 scripts/install.sh` additionally installs
 `mcview-extract` and verifies the MCP tool list against the versioned
 `crates/cli/src/mcp_tools.json`.

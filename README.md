@@ -373,7 +373,7 @@ step: `mcview --init`.
 With the script saved on disk you can pin a version, a prefix or compile:
 
 ```bash
-sh scripts/install.sh --version 0.3.0     # a fixed release
+sh scripts/install.sh --version X.Y.Z     # a fixed release
 sh scripts/install.sh --prefix /opt/mcview  # binaries go to /opt/mcview/bin
 sh scripts/install.sh --from-source       # compile this checkout with cargo
 scripts/uninstall.sh                     # remove what it installed

@@ -96,7 +96,14 @@ function Install-Exe($src, $name, $checkArgs) {
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     Die "el binario descargado ($name) no se ejecuta en este sistema: $_"
   }
-  Move-Item -LiteralPath $tmp -Destination $dest -Force
+  try {
+    Move-Item -LiteralPath $tmp -Destination $dest -Force
+  } catch {
+    # Windows no deja reemplazar un .exe en uso. No se deja el temporal ni se
+    # toca el binario anterior: se dice que hacer y se corta.
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    Die "no se pudo reemplazar $dest porque esta en uso (por ejemplo, el servidor MCP de un agente o una terminal abierta tiene ${name}.exe abierto). Cierra esos procesos y vuelve a intentar: el mcview anterior sigue intacto y no quedo ningun temporal. Detalle: $_"
+  }
   Write-Log "instalado $dest"
 }
 
@@ -170,21 +177,59 @@ function Install-FromRelease {
   }
 }
 
+# Agrega una entrada al final del valor crudo del PATH, sin tocar el resto.
+function Add-PathEntry([string]$raw, [string]$entry) {
+  if (-not $raw) { return $entry }
+  if (@($raw -split ';') -contains $entry) { return $raw }
+  if ($raw.EndsWith(';')) { return $raw + $entry }
+  return $raw + ';' + $entry
+}
+
+# Escribe el PATH del usuario leyendo el valor crudo (DoNotExpand...): las
+# entradas guardadas como %VARIABLE% quedan tal cual y el valor conserva su
+# tipo (ExpandString si lo era). Devuelve $true si lo cambio.
+function Update-UserPath($key, [string]$entry) {
+  $names = @($key.GetValueNames())
+  if ($names -notcontains 'Path') {
+    $key.SetValue('Path', $entry, [Microsoft.Win32.RegistryValueKind]::String)
+    return $true
+  }
+  $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  $new = Add-PathEntry $raw $entry
+  if ($new -eq $raw) { return $false }
+  $key.SetValue('Path', $new, $key.GetValueKind('Path'))
+  return $true
+}
+
 function Show-Summary($installed) {
   $mcviewExe = Join-Path $BinDir 'mcview.exe'
   $found = Get-Command mcview -ErrorAction SilentlyContinue
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $userKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+  $userPath = ''
+  if ($userKey) {
+    if (@($userKey.GetValueNames()) -contains 'Path') {
+      $userPath = [string]$userKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    }
+    $userKey.Close()
+  }
   $parts = @()
   if ($userPath) { $parts = @($userPath -split ';' | Where-Object { $_ }) }
   $inUserPath = $parts -contains $BinDir
+  $inPath = ($env:Path -split ';') -contains $BinDir
+  $prepend = "`$env:Path = `"$BinDir;`$env:Path`""
+  $lineaDada = $false
 
   if (-not $inUserPath) {
     if ($env:MCVIEW_NO_PATH_UPDATE) {
-      Write-Host "PATH: $BinDir no esta en el PATH del usuario. Agrega esta linea en PowerShell:"
-      Write-Host "  [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';$BinDir', 'User')"
+      Write-Host "PATH: $BinDir no esta en el PATH del usuario. Ponlo primero en esta sesion:"
+      Write-Host "  $prepend"
+      $lineaDada = $true
     } else {
-      $new = (@($parts) + $BinDir) -join ';'
-      [Environment]::SetEnvironmentVariable('Path', $new, 'User')
+      $writable = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+      if ($writable) {
+        Update-UserPath $writable $BinDir | Out-Null
+        $writable.Close()
+      }
       Write-Host "PATH: agregado $BinDir al PATH del usuario (abre una terminal nueva para verlo)."
     }
   }
@@ -197,16 +242,24 @@ function Show-Summary($installed) {
   } elseif ($found -and $found.Source) {
     Write-Host "OJO: otro mcview en $($found.Source) tapa al recien instalado ($mcviewExe)."
     Write-Host '  Quita esa carpeta del PATH o desinstala esa version.'
+    if (-not $lineaDada -and -not $inPath) {
+      Write-Host '  O ponlo primero en esta sesion:'
+      Write-Host "  $prepend"
+    }
   } else {
     Write-Host "PATH: $BinDir (abre una terminal nueva para tener mcview en el PATH)"
   }
   Write-Host 'Siguiente paso: mcview --init (dentro de tu proyecto)'
 }
 
-if ($env:MCVIEW_FROM_SOURCE -eq '1') { $FromSource = $true }
+# Al ejecutarse corre la instalacion. El test hace `. install.ps1` con
+# $McviewInstallSkipMain para probar solo las funciones.
+if (-not $McviewInstallSkipMain) {
+  if ($env:MCVIEW_FROM_SOURCE -eq '1') { $FromSource = $true }
 
-if ($FromSource) {
-  Install-FromSource
-} else {
-  Install-FromRelease
+  if ($FromSource) {
+    Install-FromSource
+  } else {
+    Install-FromRelease
+  }
 }

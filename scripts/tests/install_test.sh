@@ -114,7 +114,92 @@ echo "## con otro mcview delante (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] || falla "instalar con otro mcview delante salió $code"
 grep -q "$TMP/otro/mcview" "$OUT" && ok "nombra el mcview que tapa" || falla "no nombró el mcview que tapa"
+grep -q "export PATH=\"$P1/bin:" "$OUT" \
+  && ok "con otro mcview delante, da la línea para poner la carpeta nueva primero" \
+  || falla "no dio la línea del PATH con otro mcview delante"
 TEST_PATH=
+
+# PATH sin una herramienta: enlaces a todo lo demás, para probar como en
+# una máquina que no la tiene instalada.
+path_sin() { # <dir destino> <herramientas a excluir...>
+  _dst=$1
+  shift
+  mkdir -p "$_dst"
+  _ifs=$IFS
+  IFS=:
+  for _d in $PATH; do
+    IFS=$_ifs
+    [ -n "$_d" ] || continue
+    for _f in "$_d"/*; do
+      [ -f "$_f" ] || continue
+      _n=${_f##*/}
+      case " $* " in *" $_n "*) continue ;; esac
+      [ -e "$_dst/$_n" ] && continue
+      ln -s "$_f" "$_dst/$_n" 2>/dev/null || true
+    done
+    IFS=:
+  done
+  IFS=$_ifs
+}
+
+# --- 3b. Sin curl, con wget: la última versión se averigua con wget.
+WGET_FALSO=$TMP/wget-falso
+mkdir -p "$WGET_FALSO"
+cat > "$WGET_FALSO/wget" <<'EOF'
+#!/bin/sh
+url= dest=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -O) dest=$2; shift 2 ;;
+    -S|-q) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+case $url in
+  */LATEST) echo "wget: 404" >&2; exit 8 ;;
+esac
+case $url in
+  *releases/latest)
+    echo "  HTTP/1.1 302 Found" >&2
+    echo "  Location: ${url%/latest}/tag/v0.3.0" >&2
+    exit 0 ;;
+esac
+case $url in
+  */download/*)
+    rel=${url#*/download/}
+    cp "$FAKE_REL/$rel" "$dest" ;;
+  *) echo "wget falso: URL inesperada $url" >&2; exit 8 ;;
+esac
+EOF
+chmod 755 "$WGET_FALSO/wget"
+path_sin "$TMP/sin-curl" curl
+FAKE_REL=$REL
+export FAKE_REL
+TEST_PATH=$WGET_FALSO:$TMP/sin-curl
+P8W=$TMP/p8w
+instala --prefix "$P8W" --base "http://ejemplo.invalid/releases/download" > "$OUT" 2>&1
+code=$?
+TEST_PATH=
+unset FAKE_REL
+echo "## sin curl, con wget (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "instala con wget solo" || falla "con wget solo salió $code"
+v=$("$P8W/bin/mcview" --version 2>&1)
+[ "$v" = "0.3.0" ] && ok "con wget instala la última versión" || falla "con wget quedó '$v'"
+grep -q 'no se pudo averiguar' "$OUT" \
+  && falla "con wget no pudo averiguar la versión" \
+  || ok "con wget no dice que no pudo averiguar la versión"
+
+# --- 3c. Sin curl ni wget: el mensaje lo dice.
+path_sin "$TMP/sin-curl-ni-wget" curl wget
+TEST_PATH=$TMP/sin-curl-ni-wget
+instala --prefix "$TMP/p8x" --base "http://ejemplo.invalid/releases/download" > "$OUT" 2>&1
+code=$?
+TEST_PATH=
+echo "## sin curl ni wget (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -ne 0 ] && ok "falla sin curl ni wget" || falla "no falló sin curl ni wget"
+grep -q 'no hay curl ni wget' "$OUT" && ok "dice que no hay curl ni wget" || falla "no dijo que faltan curl y wget"
 
 # --- 4. sha256 que no coincide: falla y el binario anterior queda intacto.
 P2=$TMP/p2

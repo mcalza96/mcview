@@ -148,6 +148,26 @@ sin_binario() {
   exit 1
 }
 
+# La última versión, desde el redirect de /releases/latest: curl lo sigue
+# y dice la URL final; wget imprime las cabeceras y la última Location es
+# esa misma URL. Con ninguno de los dos no hay forma de averiguarla.
+latest_tag() {
+  _page=$1
+  if command -v curl >/dev/null 2>&1; then
+    _url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$_page/latest" 2>/dev/null || true)
+  elif command -v wget >/dev/null 2>&1; then
+    _url=$(wget -S -O /dev/null "$_page/latest" 2>&1 \
+      | sed -n 's/^[[:space:]]*[Ll]ocation:[[:space:]]*//p' | tr -d '\r' | tail -n 1)
+  else
+    err "no hay curl ni wget para averiguar la última versión"
+    return 1
+  fi
+  _tag=${_url##*/}
+  _tag=${_tag#v}
+  [ -n "$_tag" ] || return 1
+  echo "$_tag"
+}
+
 latest_version() {
   if [ -n "$VERSION" ]; then
     echo "${VERSION#v}"
@@ -163,11 +183,7 @@ latest_version() {
     fi
   fi
   if is_http "$BASE"; then
-    _page=${BASE%/download}
-    _url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$_page/latest" 2>/dev/null || true)
-    _tag=${_url##*/}
-    _tag=${_tag#v}
-    if [ -n "$_tag" ]; then
+    if _tag=$(latest_tag "${BASE%/download}"); then
       echo "$_tag"
       return 0
     fi
@@ -180,6 +196,11 @@ same_file() {
   _d1=$(CDPATH= cd -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
   _d2=$(CDPATH= cd -- "$(dirname -- "$2")" 2>/dev/null && pwd -P) || return 1
   [ "$_d1/$(basename -- "$1")" = "$_d2/$(basename -- "$2")" ]
+}
+
+path_has() {
+  case ":${PATH:-}:" in *":$1:"*) return 0 ;; esac
+  return 1
 }
 
 report_final() {
@@ -201,6 +222,10 @@ report_final() {
   else
     echo "OJO: otro mcview en $_found tapa al recién instalado ($BIN_DIR/mcview)."
     echo "  Quita esa carpeta del PATH o desinstala esa versión."
+    if ! path_has "$BIN_DIR"; then
+      echo "  O ponlo primero con esta línea:"
+      echo "  export PATH=\"$BIN_DIR:\$PATH\""
+    fi
   fi
   echo "Siguiente paso: mcview --init (dentro de tu proyecto)"
 }

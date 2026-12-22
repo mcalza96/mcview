@@ -235,8 +235,7 @@ if args.primitives {
 
 if args.services {
     let declared = &declared_services;
-    let m = mcview_views::services::reach(vgraph, &declared);
-    let bound = mcview_views::services::reach_with(vgraph, &declared, false);
+    let (m, bound) = mcview_views::services::reach_pair(vgraph, &declared);
     if args.json {
         let mut obj = serde_json::Map::new();
         for (svc, files) in &m {

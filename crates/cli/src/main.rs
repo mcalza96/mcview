@@ -369,9 +369,8 @@ pub(crate) struct Ctx {
     pub(crate) census: mcview_index::Census,
     pub(crate) proven: BTreeSet<String>,
     pub(crate) window: i64,
-    pub(crate) dup_report: Option<mcview_views::duplicates::DuplicatesReport>,
     pub(crate) nfiles: usize,
-    pub(crate) elapsed: f64,
+    pub(crate) t0: Instant,
     pub(crate) generated: BTreeSet<String>,
 }
 
@@ -484,26 +483,6 @@ fn main() {
     let census = index.census();
     let proven = census.proven.clone();
     let window = census.window;
-    // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
-    // `mcview.py`; los twins de `--orient` los pide su rama al índice.
-    let dup_report: Option<mcview_views::duplicates::DuplicatesReport> =
-        if !args.no_duplicates
-            && !args.duplicates_mode
-            && args.orient.is_none()
-            && !args.blueprint
-            && !args.seams
-            && args.sequence.is_none()
-            && args.latency.is_none()
-            && !args.map
-        {
-            Some(index.duplicates().clone())
-        } else {
-            None
-        };
-    // REDUNDANCY para el resumen se calcula justo antes de imprimirlo
-    // (como `mcview.py`, tras el despacho de modos): ningún modo
-    // intermedio la paga.
-    let elapsed = t0.elapsed().as_secs_f64();
     // `len(project.by_file)`: todo archivo que parsea cuenta, tenga o no
     // símbolos (el `defaultdict` de Python crea la entrada al resolver).
     let nfiles = census.files;
@@ -519,9 +498,8 @@ fn main() {
         census,
         proven,
         window,
-        dup_report,
         nfiles,
-        elapsed,
+        t0,
         // T-OPT-04: solo los modos que lo usan lo piden (abajo); el resto
         // no paga la detección de generados.
         generated: BTreeSet::new(),

@@ -251,3 +251,31 @@ fn dos_extremos_que_resuelven_sin_camino_siguen_siendo_una_respuesta() {
         }
     }
 }
+
+#[test]
+fn solo_el_resumen_paga_los_duplicados() {
+    let dir = Dir(fixture("duplicados"));
+    proyecto_sin_camino(&dir.0);
+    let calcula = |args: &[&str]| {
+        let out = Command::new(bin())
+            .args(args)
+            .env("MCVIEW_TIMINGS", "1")
+            .env("MCVIEW_EXTRACT_NO_CACHE", "1")
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).contains("mcview_timing duplicates")
+    };
+    assert!(calcula(&[]), "el resumen sí los pide");
+    for modo in [
+        &["--no-duplicates"][..],
+        &["--status", "DEAD_CANDIDATE"],
+        &["--risk"],
+        &["--islands"],
+        &["--locks"],
+        &["--atlas"],
+        &["--reach"],
+    ] {
+        assert!(!calcula(modo), "{modo:?}");
+    }
+}

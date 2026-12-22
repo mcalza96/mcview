@@ -159,6 +159,8 @@ fn brief_full() -> OrientBrief {
         homonyms: vec![],
         cross_type: vec![],
         public_functions: vec![],
+        candidates: vec![],
+        excluded: vec![],
     }
 }
 
@@ -185,6 +187,8 @@ fn brief_min() -> OrientBrief {
         homonyms: vec![],
         cross_type: vec![],
         public_functions: vec![],
+        candidates: vec![],
+        excluded: vec![],
     }
 }
 
@@ -292,6 +296,8 @@ fn sequence_result() -> TraceResult {
         tree: root,
         en_algun_camino: None,
         runtime_observados: None,
+        candidates: vec![],
+        excluded: vec![],
     }
 }
 

@@ -186,23 +186,34 @@ fn tokens(s: &str) -> Vec<&str> {
 /// dropping commas, then every window of `N_GRAMA` tokens joined by a
 /// single space. A skeleton with fewer than 5 tokens yields no grams.
 pub fn ngrams(s: &str) -> BTreeSet<String> {
-    let toks = tokens(s);
     let mut out = BTreeSet::new();
-    if toks.len() < N_GRAMA {
-        return out;
-    }
-    let mut buf = String::new();
-    for w in toks.windows(N_GRAMA) {
-        buf.clear();
-        for (k, tok) in w.iter().enumerate() {
-            if k > 0 {
-                buf.push(' ');
-            }
-            buf.push_str(tok);
-        }
-        out.insert(buf.clone());
-    }
+    for_each_ngram(s, |g| {
+        out.insert(g.to_owned());
+    });
     out
+}
+
+/// Every n-gram of `s`, in window order, handed to `f` as the joined text
+/// of one reusable buffer (T-OPT-07): `ngrams` keeps the set, the exists
+/// signature only needs to hash each gram once, so materializing the whole
+/// `BTreeSet<String>` was pure allocation. Same tokenization and same
+/// windows as [`ngrams`]; the buffer is only valid inside the call.
+pub(crate) fn for_each_ngram(s: &str, mut f: impl FnMut(&str)) {
+    let toks = tokens(s);
+    if toks.len() < N_GRAMA {
+        return;
+    }
+    let mut gram = String::new();
+    for w in toks.windows(N_GRAMA) {
+        gram.clear();
+        for (i, t) in w.iter().enumerate() {
+            if i > 0 {
+                gram.push(' ');
+            }
+            gram.push_str(t);
+        }
+        f(&gram);
+    }
 }
 
 /// Common elements of two sorted, duplicate-free slices (merge walk).

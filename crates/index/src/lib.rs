@@ -54,6 +54,7 @@ use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
 use rayon::prelude::*;
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -186,6 +187,49 @@ fn compile_excluded(cfg: &Config) -> Result<Vec<regex::Regex>, String> {
         .iter()
         .map(|p| regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}")))
         .collect()
+}
+
+/// `true` si los hechos del archivo marcan `(line, name)` con el decorador
+/// `test` (bajo `#[test]`/`#[cfg(test)]`).
+fn has_test_decorator(facts: Option<&FileFacts>, line: u32, name: &str) -> bool {
+    facts.is_some_and(|ff| {
+        ff.decorators.iter().any(|d| {
+            d.line == line && d.name == name && d.decorators.iter().any(|x| x == "test")
+        })
+    })
+}
+
+/// Respuesta perezosa a «¿este símbolo está bajo `#[test]`/`#[cfg(test)]`?».
+/// En el camino rápido decodifica solo los archivos preguntados, así un
+/// `--orient` tibio no materializa todos los hechos (T-RUST-19CS).
+pub struct TestScope<'a> {
+    index: &'a Index,
+    decoded: RefCell<BTreeMap<String, FileFacts>>,
+    noted: Cell<bool>,
+}
+
+impl TestScope<'_> {
+    pub fn is_test(&self, file: &str, line: u32, name: &str) -> bool {
+        if let Some(facts) = self.index.facts.get() {
+            return has_test_decorator(facts.get(file), line, name);
+        }
+        let Some(pending) = &self.index.pending else {
+            return false;
+        };
+        let mut decoded = self.decoded.borrow_mut();
+        if !decoded.contains_key(file) {
+            let Some(key) = pending.keys.get(file) else {
+                return false;
+            };
+            if !self.noted.replace(true) {
+                self.index.disk.note_live(pending.keys.values().cloned());
+            }
+            if let Some(f) = self.index.decode_pending(pending, file, key) {
+                decoded.insert(file.to_owned(), f);
+            }
+        }
+        has_test_decorator(decoded.get(file), line, name)
+    }
 }
 
 impl Index {
@@ -378,6 +422,16 @@ impl Index {
     /// pays when the caller really reads facts.
     pub fn facts(&self) -> &BTreeMap<String, FileFacts> {
         self.facts.get_or_init(|| self.materialize_facts())
+    }
+
+    /// Lazy test scope over the facts: on the fast path it decodes only the
+    /// files the caller asks about (see [`TestScope`]).
+    pub fn test_scope(&self) -> TestScope<'_> {
+        TestScope {
+            index: self,
+            decoded: RefCell::new(BTreeMap::new()),
+            noted: Cell::new(false),
+        }
     }
 
     /// Deserialize the facts of a fast-path open from the loaded pack.
@@ -843,6 +897,7 @@ impl Index {
         let generated = self.generated_files().clone();
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
+        let test_scope = self.test_scope();
         let mut brief = mcview_views::orient::orient(
             &d.views,
             &self.pcfg,
@@ -850,6 +905,7 @@ impl Index {
             &d.views.levels,
             dups.as_ref(),
             &generated,
+            &|file, line, name| test_scope.is_test(file, line, name),
             target,
             mcview_views::orient::DEFAULT_TOP,
         )?;

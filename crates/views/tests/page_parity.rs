@@ -137,6 +137,8 @@ fn brief_full() -> OrientBrief {
         seam: None,
         files: vec!["demo/a.py".into(), "demo/b.py".into(), "demo/c.py".into()],
         symbols: 7,
+        firm_users: 3,
+        firm_users_production: 2,
         mass_pct: 3.14159,
         cohesion: 0.42,
         transversal_declarado: false,
@@ -171,6 +173,8 @@ fn brief_min() -> OrientBrief {
         seam: None,
         files: vec![],
         symbols: 0,
+        firm_users: 0,
+        firm_users_production: 0,
         mass_pct: 0.0,
         cohesion: 0.05,
         transversal_declarado: false,
@@ -644,7 +648,7 @@ fn brief_page_over_this_repo_is_structurally_sound() {
         .and_then(|n| n.as_str())
         .expect("a golden target name")
         .to_owned();
-    let brief = orient(&g, cfg, &rank, &g.levels, None::<&Duplicates>, &BTreeSet::new(), &target, 8)
+    let brief = orient(&g, cfg, &rank, &g.levels, None::<&Duplicates>, &BTreeSet::new(), &|_: &str, _: u32, _: &str| false, &target, 8)
         .unwrap_or_else(|e| panic!("orient({target}) errored: {e:?}"));
     let files: BTreeSet<String> = brief.files.iter().cloned().collect();
     let inside: BTreeSet<String> = g

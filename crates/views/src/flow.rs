@@ -23,10 +23,10 @@
 
 use crate::atlas::{py_round, py_sum};
 use crate::config::ProjectConfig;
-use crate::graph::Graph as ExportedGraph;
+use crate::graph::{Graph as ExportedGraph, Symbol, SymbolIndex};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// `PATH_CAP`: hops; beyond this a path stops reading as evidence.
 pub const PATH_CAP: usize = 12;
@@ -35,18 +35,17 @@ pub const PATH_CAP: usize = 12;
 pub const STEP_THRESHOLD: f64 = 0.30;
 
 /// The symbol for `id`, or a panic mirroring Python's `KeyError`.
-fn sym<'a>(graph: &'a ExportedGraph, id: &str) -> &'a crate::graph::Symbol {
-    graph
-        .symbol(id)
+fn sym<'a>(idx: &SymbolIndex<'a>, id: &str) -> &'a Symbol {
+    idx.get(id)
         .unwrap_or_else(|| panic!("flow: unknown symbol id {id:?} (Python raises KeyError)"))
 }
 
 /// `Project.file_of`: the file of a symbol id, or the id itself when it
 /// names no symbol (a bare file end).
-fn file_of(graph: &ExportedGraph, extremo: &str) -> String {
-    match graph.symbol(extremo) {
-        Some(s) => s.file.clone(),
-        None => extremo.to_owned(),
+fn file_of<'a>(idx: &SymbolIndex<'a>, extremo: &'a str) -> &'a str {
+    match idx.get(extremo) {
+        Some(s) => s.file.as_str(),
+        None => extremo,
     }
 }
 
@@ -178,11 +177,7 @@ pub fn gates(graph: &ExportedGraph, inside: &BTreeSet<String>) -> BTreeSet<Strin
 
 /// Nodes present ON the paths, by the fraction of paths crossing them
 /// (root and sink excluded: they are there by construction).
-pub fn common_steps(
-    graph: &ExportedGraph,
-    paths: &[Vec<String>],
-    threshold: f64,
-) -> Vec<CommonStep> {
+pub fn common_steps(idx: &SymbolIndex, paths: &[Vec<String>], threshold: f64) -> Vec<CommonStep> {
     if paths.is_empty() {
         return Vec::new();
     }
@@ -201,7 +196,7 @@ pub fn common_steps(
         .into_iter()
         .filter(|(_, v)| *v as f64 / total as f64 >= threshold)
         .map(|(id, v)| {
-            let s = sym(graph, &id);
+            let s = sym(idx, &id);
             CommonStep {
                 name: s.name.clone(),
                 loc: s.loc(),
@@ -223,12 +218,17 @@ pub fn common_steps(
 
 /// Where the flow DECIDES: the path nodes with the most distinct
 /// outputs over the unambiguous graph.
-pub fn branchings(graph: &ExportedGraph, paths: &[Vec<String>], top: usize) -> Vec<Branching> {
+pub fn branchings(
+    graph: &ExportedGraph,
+    idx: &SymbolIndex,
+    paths: &[Vec<String>],
+    top: usize,
+) -> Vec<Branching> {
     let seen: BTreeSet<&String> = paths.iter().flat_map(|c| c.iter()).collect();
     let mut rows: Vec<Branching> = seen
         .into_iter()
         .map(|n| {
-            let s = sym(graph, n);
+            let s = sym(idx, n);
             Branching {
                 name: s.name.clone(),
                 loc: s.loc(),
@@ -256,6 +256,7 @@ pub fn branchings(graph: &ExportedGraph, paths: &[Vec<String>], top: usize) -> V
 /// and the total number of outside symbols reached.
 pub fn targets(
     graph: &ExportedGraph,
+    idx: &SymbolIndex,
     inside: &BTreeSet<String>,
     rank: &BTreeMap<String, f64>,
     top: usize,
@@ -290,7 +291,7 @@ pub fn targets(
     // Sorted: `afuera` is a set and the masses are accumulated; float
     // addition is not associative (Python's own note says the same).
     for sid in &afuera {
-        let s = sym(graph, sid);
+        let s = sym(idx, sid);
         let e = por_arch.entry(s.file.clone()).or_default();
         e.n += 1;
         e.mass += rank.get(sid).copied().unwrap_or(0.0) / total;
@@ -330,7 +331,7 @@ pub fn targets(
 /// the most MASS, several paths from each, the LONG ones first within
 /// a door. Returned as symbol NAMES, as Python returns them.
 pub fn for_sequence(
-    graph: &ExportedGraph,
+    idx: &SymbolIndex,
     paths: &[Vec<String>],
     rank: &BTreeMap<String, f64>,
     puertas_tope: usize,
@@ -361,7 +362,7 @@ pub fn for_sequence(
         for c in door_paths.into_iter().take(por_puerta) {
             out.push(
                 c.iter()
-                    .map(|n| sym(graph, n).name.clone())
+                    .map(|n| sym(idx, n).name.clone())
                     .collect::<Vec<String>>(),
             );
         }
@@ -371,11 +372,11 @@ pub fn for_sequence(
 
 /// `heatmap._is_product` over the declared product roots (roots naming
 /// no symbol raise, as Python's `symbols[s]` does).
-fn product_roots(graph: &ExportedGraph, cfg: &ProjectConfig) -> BTreeSet<String> {
+fn product_roots(graph: &ExportedGraph, cfg: &ProjectConfig, idx: &SymbolIndex) -> BTreeSet<String> {
     graph
         .product_roots
         .iter()
-        .filter(|s| cfg.is_product(&sym(graph, s).file))
+        .filter(|s| cfg.is_product(&sym(idx, s).file))
         .cloned()
         .collect()
 }
@@ -423,6 +424,7 @@ pub fn trace_with(
     rank: &BTreeMap<String, f64>,
     top: usize,
 ) -> FlowOutcome {
+    let idx = graph.index();
     let entries = gates(graph, inside);
     if entries.is_empty() {
         return FlowOutcome::Error(
@@ -432,7 +434,7 @@ pub fn trace_with(
         );
     }
     let view = unambiguous_view(graph);
-    let roots: BTreeSet<String> = product_roots(graph, cfg)
+    let roots: BTreeSet<String> = product_roots(graph, cfg, &idx)
         .difference(inside)
         .cloned()
         .collect();
@@ -449,7 +451,7 @@ pub fn trace_with(
                 from: g.from,
             })
             .collect();
-    let (output, alcanzados) = targets(graph, inside, rank, top);
+    let (output, alcanzados) = targets(graph, &idx, inside, rank, top);
 
     let declaradas: BTreeSet<String> = graph.product_roots.iter().cloned().collect();
     let mut por_puerta: BTreeMap<String, usize> = BTreeMap::new();
@@ -486,7 +488,7 @@ pub fn trace_with(
         .into_iter()
         .take(top)
         .map(|p| {
-            let s = sym(graph, &p);
+            let s = sym(&idx, &p);
             FlowGate {
                 name: s.name.clone(),
                 loc: s.loc(),
@@ -498,11 +500,11 @@ pub fn trace_with(
         .collect();
     let puertas_declaradas = entries.intersection(&declaradas).count();
 
-    let mut steps = common_steps(graph, &paths, STEP_THRESHOLD);
+    let mut steps = common_steps(&idx, &paths, STEP_THRESHOLD);
     steps.truncate(top);
     let mut guards = guards;
     guards.truncate(top);
-    let ramifica = branchings(graph, &paths, top);
+    let ramifica = branchings(graph, &idx, &paths, top);
 
     // The example path is the LONGEST, ties by the path itself.
     let ejemplo: Option<&Vec<String>> = paths
@@ -520,9 +522,9 @@ pub fn trace_with(
         targets: output,
         alcanzados,
         camino_ejemplo: ejemplo
-            .map(|c| c.iter().map(|n| sym(graph, n).name.clone()).collect())
+            .map(|c| c.iter().map(|n| sym(&idx, n).name.clone()).collect())
             .unwrap_or_default(),
-        paths: for_sequence(graph, &paths, rank, 5, 3),
+        paths: for_sequence(&idx, &paths, rank, 5, 3),
         crossings: FlowCrossings::default(),
     }))
 }
@@ -535,38 +537,44 @@ pub fn neighbors_by_module(
     inside: &BTreeSet<String>,
     files: &BTreeSet<String>,
 ) -> (Vec<NeighborModule>, Vec<NeighborModule>) {
-    let fuertes: BTreeMap<String, BTreeSet<String>> = graph
-        .strong_edges
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    let fuertes_mod: BTreeMap<String, BTreeSet<String>> = graph
-        .strong_module_refs
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
+    let idx = graph.index();
+    // Only the origins a weight asks about get a set, and it borrows the
+    // graph's ids instead of copying them: `strong_edges` and
+    // `strong_module_refs` are never cloned whole.
+    let mut fuertes: HashMap<&str, HashSet<&str>> = HashMap::new();
 
     let mut inbound: BTreeMap<String, f64> = BTreeMap::new();
     let mut outbound: BTreeMap<String, f64> = BTreeMap::new();
     for w in &graph.weights {
-        let o_dentro = inside.contains(&w.origin) || files.contains(&file_of(graph, &w.origin));
+        let o_dentro = inside.contains(&w.origin) || files.contains(file_of(&idx, &w.origin));
         let d_inside = inside.contains(&w.target);
         if o_dentro == d_inside {
             continue;
         }
         let unambiguous = fuertes
-            .get(&w.origin)
-            .map(|ds| ds.contains(&w.target))
-            .unwrap_or(false)
-            || fuertes_mod
-                .get(&w.origin)
-                .map(|ds| ds.contains(&w.target))
-                .unwrap_or(false);
+            .entry(w.origin.as_str())
+            .or_insert_with(|| {
+                graph
+                    .strong_edges
+                    .get(&w.origin)
+                    .into_iter()
+                    .flatten()
+                    .chain(
+                        graph
+                            .strong_module_refs
+                            .get(&w.origin)
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .map(String::as_str)
+                    .collect()
+            })
+            .contains(w.target.as_str());
         if !unambiguous {
             continue;
         }
-        let other = file_of(graph, if d_inside { &w.origin } else { &w.target });
-        if !cfg.is_product(&other) {
+        let other = file_of(&idx, if d_inside { &w.origin } else { &w.target });
+        if !cfg.is_product(other) {
             continue;
         }
         let bucket = if d_inside {
@@ -574,7 +582,7 @@ pub fn neighbors_by_module(
         } else {
             &mut outbound
         };
-        *bucket.entry(cfg.module_of(&other)).or_insert(0.0) += w.weight;
+        *bucket.entry(cfg.module_of(other)).or_insert(0.0) += w.weight;
     }
 
     let order = |d: &BTreeMap<String, f64>| -> Vec<NeighborModule> {

@@ -45,14 +45,19 @@ pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round_ties_even() / 100.0
 }
 
-pub(crate) fn print_orient_error(error: &str, modules: &[String], coincidencias: &[String]) {
-    println!("\n  {error}");
+pub(crate) fn print_orient_error(
+    out: &mut impl std::io::Write,
+    error: &str,
+    modules: &[String],
+    coincidencias: &[String],
+) {
+    let _ = writeln!(out, "\n  {error}");
     if !coincidencias.is_empty() {
-        println!("  ambiguous between: {}", coincidencias.join(", "));
+        let _ = writeln!(out, "  ambiguous between: {}", coincidencias.join(", "));
     } else if !modules.is_empty() {
-        println!("  declared modules: {}", modules.join(", "));
+        let _ = writeln!(out, "  declared modules: {}", modules.join(", "));
     }
-    println!();
+    let _ = writeln!(out);
 }
 
 /// `str(float)` de Python para los jaccards de `--exists`: `1.0` no `1`.

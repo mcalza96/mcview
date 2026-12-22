@@ -54,6 +54,7 @@ mod timings;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};
+use mcview_facts::generated::AttrSource;
 use mcview_facts::{is_git_tree, Config, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
@@ -81,7 +82,7 @@ pub const INDEX_CODE_HASH: &str = env!("INDEX_CODE_HASH");
 /// invisible instead of trusted.
 fn fast_code_stamp() -> String {
     format!(
-        "fast1|{}|{}|{}",
+        "fast2|{}|{}|{}",
         INDEX_CACHE_VERSION,
         INDEX_CODE_HASH,
         mcview_extract::cache::EXTRACTOR_CODE_HASH
@@ -252,6 +253,13 @@ impl Index {
         // Fast path (T-RUST-19CS): the tree stamp, the config and the code
         // stamp match the last full run, so nothing is read or hashed and
         // the facts stay in the pack until someone asks for them.
+        // T-OPT-04: the `.gitattributes` source enters the validation too —
+        // it can live above the walked tree, so the stamp does not cover it.
+        let attrs = if cache_disabled() {
+            None
+        } else {
+            AttrSource::read(&cfg.root)
+        };
         if !cache_disabled() {
             if let Some(meta) = collect::read_fast_meta(&cfg.root) {
                 let file_hashes: BTreeMap<String, String> = meta
@@ -262,7 +270,8 @@ impl Index {
                 let coherent = meta.code == fast_code_stamp()
                     && meta.config == config_fingerprint
                     && walk.stamp.as_deref() == Some(meta.tree.as_str())
-                    && meta.facts_hash == Index::facts_hash_of(&config_fingerprint, &file_hashes);
+                    && meta.facts_hash == Index::facts_hash_of(&config_fingerprint, &file_hashes)
+                    && meta.attrs == attrs;
                 if coherent {
                     let pack = disk.snapshot();
                     // Every facts value must still be there: the pack is the
@@ -288,7 +297,7 @@ impl Index {
                             disk,
                             derived: None,
                             runtime: None,
-                            generated: None,
+                            generated: meta.generated,
                         });
                     }
                 }
@@ -325,7 +334,9 @@ impl Index {
                         config: config_fingerprint.clone(),
                         tree: tree.clone(),
                         facts_hash: Index::facts_hash_of(&config_fingerprint, &hs),
+                        attrs,
                         files: meta_files,
+                        generated: None,
                     },
                 );
             }
@@ -481,15 +492,40 @@ impl Index {
     /// `.gitattributes`, y se cachean. El grafo NO los excluye — sus
     /// llamadas mantienen vivo el código a mano —; solo la presentación
     /// los aparta (`--status` los cuenta aparte, duplicados al final).
+    ///
+    /// T-OPT-04: sobre una huella válida el conjunto viene de la
+    /// instantánea (`FastMeta`), no de releer cada cabecera; sin él, las
+    /// cabeceras se leen en paralelo y el resultado completa la
+    /// instantánea para el próximo comando.
     pub fn generated_files(&mut self) -> &BTreeSet<String> {
         if self.generated.is_none() {
-            let rels: Vec<String> = self.file_hashes.keys().cloned().collect();
-            let set = mcview_facts::generated::scan_with(
-                &self.cfg.root,
-                &rels,
-                &self.cfg.generated_dirs,
-                &self.cfg.generated_files,
-            );
+            let set: BTreeSet<String> = {
+                let attrs = mcview_facts::generated::load_gitattributes(&self.cfg.root);
+                let root = &self.cfg.root;
+                let dirs = &self.cfg.generated_dirs;
+                let files = &self.cfg.generated_files;
+                let rels: Vec<&String> = self.file_hashes.keys().collect();
+                rels.par_iter()
+                    .filter(|rel| {
+                        mcview_facts::generated::is_generated_with(
+                            root,
+                            rel.as_str(),
+                            &attrs,
+                            dirs,
+                            files,
+                        )
+                    })
+                    .map(|rel| (*rel).clone())
+                    .collect()
+            };
+            if !cache_disabled() {
+                collect::note_generated(
+                    &self.cfg.root,
+                    &self.config_fingerprint,
+                    &self.facts_hash(),
+                    &set,
+                );
+            }
             self.generated = Some(set);
         }
         self.generated.as_ref().expect("generated just ensured")
@@ -1752,6 +1788,39 @@ mod tests {
         std::env::remove_var(mcview_extract::cache::NO_CACHE_ENV);
         drop(guard);
         assert_eq!(cold, no_cache, "sin caché == frío");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-OPT-04: el conjunto de generados se guarda en la instantánea y se
+    /// sirve de ella cuando la huella coincide; sin él se calcula y completa.
+    #[test]
+    fn generated_viaja_en_la_instantanea() {
+        // El candado de entorno: otro test puede tener NO_CACHE puesto.
+        let _env = crate::test_env::lock();
+        let root = temp_root("generated-fast");
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::write(
+            root.join("src/gen.rs"),
+            "// @generated por un mock\npub fn gen() {}\n",
+        )
+        .expect("gen.rs");
+        let toml = write_project(&root);
+        let generado = {
+            let mut idx = Index::open(&toml).expect("frío");
+            idx.generated_files().clone()
+        };
+        assert!(generado.contains("src/gen.rs"), "la cabecera marca: {generado:?}");
+        #[cfg(unix)]
+        {
+            let meta = collect::read_fast_meta(&root).expect("la corrida deja huella");
+            assert_eq!(meta.generated, Some(generado.clone()), "el conjunto queda guardado");
+            let mut idx = Index::open(&toml).expect("tibio");
+            assert!(
+                idx.generated.is_some(),
+                "la instantánea trae el conjunto: no se releen las cabeceras"
+            );
+            assert_eq!(idx.generated_files(), &generado);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

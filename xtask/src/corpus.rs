@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::util;
+use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const AYUDA: &str = "\
@@ -283,11 +284,24 @@ struct Totales {
     reales: usize,
 }
 
+/// Escribe una línea en `w` sin propagar el error: un lector que se cierra
+/// no cambia el resultado de la medición.
+fn linea(w: &mut dyn Write, args: std::fmt::Arguments<'_>) {
+    let _ = w.write_fmt(args);
+    let _ = w.write_all(b"\n");
+}
+
 /// Mide un repo: trae el árbol, corre mcview, imprime el bloque del repo
 /// y su línea `RESULTADO`. Devuelve lo sumado al `TOTAL`.
-fn medir_uno(nombre: &str, r: &toml::Value, base: &Path, bin: &str) -> Result<Totales, String> {
+fn medir_uno(
+    nombre: &str,
+    r: &toml::Value,
+    base: &Path,
+    bin: &str,
+    out: &mut dyn Write,
+) -> Result<Totales, String> {
     let tmp = dir_temporal()?;
-    let res = medir_uno_en(nombre, r, base, bin, &tmp);
+    let res = medir_uno_en(nombre, r, base, bin, &tmp, out);
     let _ = std::fs::remove_dir_all(&tmp);
     res
 }
@@ -298,6 +312,7 @@ fn medir_uno_en(
     base: &Path,
     bin: &str,
     tmp: &Path,
+    out: &mut dyn Write,
 ) -> Result<Totales, String> {
     obtener(nombre, r, base, tmp)?;
     let config = config_toml(nombre, r)?;
@@ -319,32 +334,35 @@ fn medir_uno_en(
     let fh: Vec<&String> = falsos.iter().filter(|n| candidatos.contains(*n)).collect();
     let uh: Vec<&String> = utiles.iter().filter(|n| en_dup.contains(*n)).collect();
     let (n, m, g, y) = (candidatos.len(), reales.len(), falsos.len(), utiles.len());
-    println!("repo: {nombre}");
-    println!("  candidatos: {n}");
-    println!("  reales: {}/{m}", hall.len());
-    println!("  precision: {}", fmt(hall.len(), n));
-    println!("  recall: {}", fmt(hall.len(), m));
+    linea(out, format_args!("repo: {nombre}"));
+    linea(out, format_args!("  candidatos: {n}"));
+    linea(out, format_args!("  reales: {}/{m}", hall.len()));
+    linea(out, format_args!("  precision: {}", fmt(hall.len(), n)));
+    linea(out, format_args!("  recall: {}", fmt(hall.len(), m)));
     let extra = if fh.is_empty() {
         String::new()
     } else {
         let xs: Vec<&str> = fh.iter().map(|s| s.as_str()).collect();
         format!(" ({})", xs.join(", "))
     };
-    println!("  falsos_conocidos: {}/{g}{extra}", fh.len());
+    linea(out, format_args!("  falsos_conocidos: {}/{g}{extra}", fh.len()));
     let extra = if uh.is_empty() {
         String::new()
     } else {
         let xs: Vec<&str> = uh.iter().map(|s| s.as_str()).collect();
         format!(" ({})", xs.join(", "))
     };
-    println!("  dup_utiles: {}/{y}{extra}", uh.len());
-    println!(
-        "RESULTADO {nombre} candidatos={n} reales={}/{m} precision={} recall={} falsos={}/{g} dups={}/{y}",
-        hall.len(),
-        fmt(hall.len(), n),
-        fmt(hall.len(), m),
-        fh.len(),
-        uh.len(),
+    linea(out, format_args!("  dup_utiles: {}/{y}{extra}", uh.len()));
+    linea(
+        out,
+        format_args!(
+            "RESULTADO {nombre} candidatos={n} reales={}/{m} precision={} recall={} falsos={}/{g} dups={}/{y}",
+            hall.len(),
+            fmt(hall.len(), n),
+            fmt(hall.len(), m),
+            fh.len(),
+            uh.len(),
+        ),
     );
     Ok(Totales { hall: hall.len(), cand: n, reales: m })
 }
@@ -399,19 +417,27 @@ fn resuelve_bin(flag: Option<&str>) -> Result<String, String> {
 
 /// Punto de entrada del subcomando: `corpus <args>`; devuelve el exit code.
 pub fn run(args: &[String]) -> i32 {
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
+    run_io(args, &mut out, &mut err)
+}
+
+/// Igual que [`run`] pero sobre writers explícitos: los tests lo llaman en
+/// proceso y leen la salida sin lanzar `cargo`.
+pub fn run_io(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let mut manifiesto: Option<String> = None;
     let mut bin_flag: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-h" | "--help" => {
-                println!("{AYUDA}");
+                linea(out, format_args!("{AYUDA}"));
                 return 0;
             }
             "--manifiesto" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!("corpus: --manifiesto necesita un valor");
+                    linea(err, format_args!("corpus: --manifiesto necesita un valor"));
                     return 2;
                 }
                 manifiesto = Some(args[i].clone());
@@ -419,18 +445,18 @@ pub fn run(args: &[String]) -> i32 {
             "--mcview-bin" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!("corpus: --mcview-bin necesita un valor");
+                    linea(err, format_args!("corpus: --mcview-bin necesita un valor"));
                     return 2;
                 }
                 bin_flag = Some(args[i].clone());
             }
             otro if otro.starts_with("--") => {
-                eprintln!("corpus: argumento no reconocido: {otro}");
+                linea(err, format_args!("corpus: argumento no reconocido: {otro}"));
                 return 2;
             }
             pos => {
                 if manifiesto.is_some() {
-                    eprintln!("corpus: argumento no reconocido: {pos}");
+                    linea(err, format_args!("corpus: argumento no reconocido: {pos}"));
                     return 2;
                 }
                 manifiesto = Some(pos.to_owned());
@@ -441,12 +467,12 @@ pub fn run(args: &[String]) -> i32 {
     let manifiesto = match manifiesto {
         Some(m) => m,
         None => {
-            eprintln!("error: falta --manifiesto <ruta.toml>");
+            linea(err, format_args!("error: falta --manifiesto <ruta.toml>"));
             return 2;
         }
     };
     if !Path::new(&manifiesto).is_file() {
-        eprintln!("error: manifiesto no encontrado: {manifiesto}");
+        linea(err, format_args!("error: manifiesto no encontrado: {manifiesto}"));
         return 2;
     }
     if Command::new("git")
@@ -456,34 +482,34 @@ pub fn run(args: &[String]) -> i32 {
         .unwrap_or(false)
         == false
     {
-        eprintln!("error: se necesita git");
+        linea(err, format_args!("error: se necesita git"));
         return 2;
     }
     let bin = match resuelve_bin(bin_flag.as_deref()) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("{e}");
+            linea(err, format_args!("{e}"));
             return 2;
         }
     };
     let texto = match std::fs::read_to_string(&manifiesto) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("error: manifiesto ilegible: {manifiesto}: {e}");
+            linea(err, format_args!("error: manifiesto ilegible: {manifiesto}: {e}"));
             return 1;
         }
     };
     let datos: toml::Value = match toml::from_str(&texto) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("error: manifiesto ilegible: {manifiesto}: {e}");
+            linea(err, format_args!("error: manifiesto ilegible: {manifiesto}: {e}"));
             return 1;
         }
     };
     let repos = match datos.get("repos").and_then(toml::Value::as_array) {
         Some(rs) if !rs.is_empty() => rs,
         _ => {
-            eprintln!("error: manifiesto sin [[repos]]: nada que medir");
+            linea(err, format_args!("error: manifiesto sin [[repos]]: nada que medir"));
             return 1;
         }
     };
@@ -494,19 +520,22 @@ pub fn run(args: &[String]) -> i32 {
     let (mut tot_h, mut tot_n, mut tot_m) = (0, 0, 0);
     for r in repos {
         let nombre = texto_toml(r, "nombre", "?");
-        match medir_uno(&nombre, r, &base, &bin) {
+        match medir_uno(&nombre, r, &base, &bin, out) {
             Ok(t) => {
                 tot_h += t.hall;
                 tot_n += t.cand;
                 tot_m += t.reales;
             }
             Err(e) => {
-                eprintln!("error: {e}");
+                linea(err, format_args!("error: {e}"));
                 return 1;
             }
         }
     }
-    println!("TOTAL precision={} recall={}", fmt(tot_h, tot_n), fmt(tot_h, tot_m));
+    linea(
+        out,
+        format_args!("TOTAL precision={} recall={}", fmt(tot_h, tot_n), fmt(tot_h, tot_m)),
+    );
     0
 }
 

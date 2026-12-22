@@ -461,10 +461,6 @@ fn main() {
     let pcfg = index.project_config().clone();
     let rank = index.pagerank().clone();
     let census = index.census();
-    // T-RUST-18K (área `generated`, M-417): el conjunto se calcula una vez
-    // por corrida (una lectura de cabecera por archivo, cacheada): la
-    // presentación lo aparta, el grafo queda intacto.
-    let generated = index.generated_files().clone();
     let proven = census.proven.clone();
     let window = census.window;
     // REDUNDANCY para el resumen (salvo `--no-duplicates`), como en
@@ -505,13 +501,18 @@ fn main() {
         dup_report,
         nfiles,
         elapsed,
-        generated,
+        // T-OPT-04: solo los modos que lo usan lo piden (abajo); el resto
+        // no paga la detección de generados.
+        generated: BTreeSet::new(),
     };
 
     // --duplicates [TARGET] [--all] (T-RUST-17A): TODOS los duplicados
     // del proyecto, o solo los que tocan TARGET, sin preview ni tope.
     // El `--all` (args.todas) se acepta; listar todo es el modo mismo.
     if ctx.args.duplicates_mode {
+        // T-RUST-18K (área `generated`, M-417): el conjunto se pide una vez
+        // y solo aquí: los grupos generados van al final, marcados.
+        ctx.generated = ctx.index.generated_files().clone();
         cmd_duplicates::run(&mut ctx);
         return;
     }
@@ -626,6 +627,9 @@ fn main() {
     // T-RUST-18S afina 'chequeo': solo funciones/métodos a mano no-test,
     // doc solo en su primera línea.
     if ctx.args.status.is_some() {
+        // T-RUST-18K (área `generated`, M-417): `--status` aparta el
+        // generado (se cuenta aparte); ningún otro modo de aquí lo usa.
+        ctx.generated = ctx.index.generated_files().clone();
         cmd_status::run(&mut ctx);
         return;
     }

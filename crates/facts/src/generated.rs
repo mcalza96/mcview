@@ -214,6 +214,43 @@ pub struct AttrRules {
 /// Niveles máximos que se sube buscando `.gitattributes`.
 pub const MAX_ATTR_NIVELES: usize = 8;
 
+/// Identidad del `.gitattributes` que manda para una raíz (T-OPT-04): su
+/// directorio y su contenido. El camino rápido la guarda junto a la huella
+/// del árbol, porque los atributos pueden vivir en un directorio padre
+/// (fuera del árbol recorrido) y un archivo creado, cambiado o borrado
+/// cambia el conjunto de generados aunque ningún fuente cambie.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttrSource {
+    pub dir: String,
+    pub text: String,
+}
+
+impl AttrSource {
+    /// El `.gitattributes` más cercano a `root` subiendo: el mismo que
+    /// consume [`load_gitattributes`], expuesto como dato comparable.
+    pub fn read(root: &Path) -> Option<AttrSource> {
+        let mut dir = root.to_path_buf();
+        for _ in 0..MAX_ATTR_NIVELES {
+            if dir.join(".gitattributes").is_file() {
+                let text = std::fs::read_to_string(dir.join(".gitattributes"))
+                    .unwrap_or_default();
+                return Some(AttrSource {
+                    dir: dir.to_string_lossy().replace('\\', "/"),
+                    text,
+                });
+            }
+            if dir.join(".git").exists() {
+                break;
+            }
+            match dir.parent() {
+                Some(padre) => dir = padre.to_path_buf(),
+                None => break,
+            }
+        }
+        None
+    }
+}
+
 impl AttrRules {
     /// Vacío: sin archivo de atributos no hay veredicto por atributos.
     pub fn vacio() -> AttrRules {
@@ -247,32 +284,22 @@ impl AttrRules {
 /// Se para en el tope del repo (un dir con `.git`) o a los
 /// [`MAX_ATTR_NIVELES`] niveles: más arriba ya no es el mismo proyecto.
 pub fn load_gitattributes(root: &Path) -> AttrRules {
-    let mut dir = root.to_path_buf();
-    for _ in 0..MAX_ATTR_NIVELES {
-        if dir.join(".gitattributes").is_file() {
-            let text = std::fs::read_to_string(dir.join(".gitattributes")).unwrap_or_default();
-            let prefijo = if dir == root {
-                String::new()
-            } else {
-                root.strip_prefix(&dir)
-                    .ok()
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default()
-            };
-            return AttrRules {
-                prefijo,
-                reglas: parse_gitattributes(&text),
-            };
-        }
-        if dir.join(".git").exists() {
-            break;
-        }
-        match dir.parent() {
-            Some(padre) => dir = padre.to_path_buf(),
-            None => break,
-        }
+    let Some(source) = AttrSource::read(root) else {
+        return AttrRules::vacio();
+    };
+    let dir = std::path::PathBuf::from(&source.dir);
+    let prefijo = if dir == root {
+        String::new()
+    } else {
+        root.strip_prefix(&dir)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default()
+    };
+    AttrRules {
+        prefijo,
+        reglas: parse_gitattributes(&source.text),
     }
-    AttrRules::vacio()
 }
 
 /// Archivos generados entre `rels` (rutas relativas a `root`): ruta
@@ -457,6 +484,34 @@ mod tests {
         assert_eq!(rules.veredicto("main.py"), None);
         // Sin attributes cerca no hay veredicto (no se inventa nada).
         assert_eq!(AttrRules::vacio().veredicto("plano.py"), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn la_fuente_de_atributos_cambia_con_contenido_y_ausencia() {
+        let base =
+            std::env::temp_dir().join(format!("mcview-gen-opt04-attrs-{}", std::process::id()));
+        let app = base.join("app");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&app).unwrap();
+        // Tope de repo: la búsqueda no sube más allá de `base` (el TMPDIR
+        // del arnés puede vivir dentro de un proyecto con atributos).
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        assert_eq!(AttrSource::read(&app), None, "sin archivo no hay fuente");
+        std::fs::write(base.join(".gitattributes"), "app/a.py linguist-generated\n").unwrap();
+        let padre = AttrSource::read(&app).expect("el del padre se encuentra subiendo");
+        assert_eq!(padre.dir, base.to_string_lossy().replace('\\', "/"));
+        // El más cercano manda: misma selección que `load_gitattributes`.
+        std::fs::write(app.join(".gitattributes"), "otro.py linguist-generated\n").unwrap();
+        let propio = AttrSource::read(&app).expect("el de la raíz");
+        assert_eq!(propio.dir, app.to_string_lossy().replace('\\', "/"));
+        assert_ne!(propio, padre);
+        // Cambiar el contenido cambia la identidad.
+        std::fs::write(app.join(".gitattributes"), "otro.py -linguist-generated\n").unwrap();
+        assert_ne!(AttrSource::read(&app), Some(propio));
+        // Borrarlo vuelve al del padre: la identidad vuelve a cambiar.
+        std::fs::remove_file(app.join(".gitattributes")).unwrap();
+        assert_eq!(AttrSource::read(&app), Some(padre));
         let _ = std::fs::remove_dir_all(&base);
     }
 

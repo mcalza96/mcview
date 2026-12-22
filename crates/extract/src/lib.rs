@@ -40,7 +40,7 @@ pub use serialize::facts_json;
 pub use python_extract::extract_python;
 pub use go_extract::extract_go;
 pub use go_extract::extract_go_for_path;
-pub use rust_extract::{extract_rust, extract_rust_for_path};
+pub use rust_extract::{extract_rust, extract_rust_for_path, untouched_arms, UntouchedArm};
 pub use typescript::{extract_astro, extract_typescript};
 
 /// One language entry in the registry table. Extensions carry their dot

@@ -269,9 +269,8 @@ fn round_int(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
 
-fn symbol_of<'a>(graph: &'a Graph, sid: &str) -> &'a crate::graph::Symbol {
-    graph
-        .symbol(sid)
+fn symbol_of<'a>(idx: &crate::graph::SymbolIndex<'a>, sid: &str) -> &'a crate::graph::Symbol {
+    idx.get(sid)
         .unwrap_or_else(|| panic!("decisions: unknown symbol id {sid:?} (Python raises KeyError)"))
 }
 
@@ -297,6 +296,7 @@ pub fn build(
     };
     let inside: BTreeSet<String> = r.inside.iter().cloned().collect();
     let origin: BTreeSet<String> = r.origin.iter().cloned().collect();
+    let sym_idx = weave.graph.index();
 
     let g = weave.markov_graph();
     let p = mcview_graph::markov::transitions(&g, Some(&inside), None);
@@ -323,7 +323,7 @@ pub fn build(
     let total: f64 = visitas.values().sum::<f64>();
     let total = if total == 0.0 { 1.0 } else { total };
     for sid in &inside {
-        let s = symbol_of(&weave.graph, sid);
+        let s = symbol_of(&sym_idx, sid);
         let lane = weave.module_of(&s.file);
         let v = visitas.get(sid).copied().unwrap_or(0.0);
         let mut n = DecisionNode {
@@ -530,7 +530,7 @@ pub fn build(
         forks: bifurca
             .iter()
             .map(|b| DecisionFork {
-                name: symbol_of(&weave.graph, &b.id).name.clone(),
+                name: symbol_of(&sym_idx, &b.id).name.clone(),
                 conditional: b.conditional.clone(),
                 runtime: b.runtime.clone(),
                 options: b
@@ -541,7 +541,7 @@ pub fn build(
                         targets: o
                             .targets
                             .iter()
-                            .map(|d| symbol_of(&weave.graph, d).name.clone())
+                            .map(|d| symbol_of(&sym_idx, d).name.clone())
                             .collect(),
                     })
                     .collect(),
@@ -551,15 +551,15 @@ pub fn build(
             .iter()
             .take(12)
             .map(|d| DecisionEntry {
-                name: symbol_of(&weave.graph, &d.id).name.clone(),
-                loc: symbol_of(&weave.graph, &d.id).loc(),
+                name: symbol_of(&sym_idx, &d.id).name.clone(),
+                loc: symbol_of(&sym_idx, &d.id).loc(),
                 largest: round_int(d.largest * 100.0),
                 branches: d
                     .branches
                     .iter()
                     .take(4)
                     .map(|(j, prob)| DecisionBranch {
-                        to: symbol_of(&weave.graph, j).name.clone(),
+                        to: symbol_of(&sym_idx, j).name.clone(),
                         p: round_int(prob * 100.0),
                     })
                     .collect(),

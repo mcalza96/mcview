@@ -66,8 +66,37 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             .map(|n| n.to_string())
             .unwrap_or_else(|| "None".to_owned())
     );
-    for h in d.duplicacion_introducida.iter().take(8) {
-        println!("\n    ⚠ structural twin: {}  {}  [{}]", h.name, h.file, h.area);
+    for h in mcview_views::diff::best_twins(&d.duplicacion_introducida)
+        .into_iter()
+        .take(8)
+    {
+        let c = &h.components;
+        let clase = if h.confidence >= mcview_views::diff::ALTA_CONFIANZA {
+            "likely"
+        } else {
+            "shape-only"
+        };
+        let calls = if c.shared_calls.is_empty() {
+            "-".to_owned()
+        } else {
+            c.shared_calls.join(", ")
+        };
+        let fields = if c.shared_fields.is_empty() {
+            "-".to_owned()
+        } else {
+            c.shared_fields.join(", ")
+        };
+        println!(
+            "\n    ⚠ structural twin {:.2} {clase}: {}  {}  [{}]  twin {}  shape {:.2}  stmts {}/{}  calls {calls}  fields {fields}",
+            h.confidence,
+            h.name,
+            h.file,
+            h.area,
+            h.twin,
+            c.shape,
+            c.statements,
+            c.twin_statements
+        );
     }
     println!();
     return;
@@ -130,6 +159,7 @@ pub(crate) fn to_json(
         serde_json::json!(d.change_heat_pct),
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
+    out.insert("movidas".to_owned(), serde_json::json!(d.movidas));
     serde_json::Value::Object(out)
 }
 
@@ -202,6 +232,7 @@ pub(crate) fn changed_symbols(
     );
 
     let graph = idx.views_graph().clone();
+    let sym_idx = graph.index();
     let outside = mcview_views::orient::firm_callers_from_outside(&graph, &touched);
     let mut out = Vec::new();
     for repo_path in &modified {
@@ -248,6 +279,26 @@ pub(crate) fn changed_symbols(
             } else {
                 "body"
             };
+            // T-RUST-19DJ: a body change names the sibling match/if arms it
+            // did not touch. Only Rust knows arms; elsewhere the field is
+            // absent, never a false empty.
+            let untouched = if change == "body"
+                && mcview_extract::entry_for_path(&file).map(|e| e.id) == Some("rust")
+            {
+                Some(
+                    mcview_extract::untouched_arms(&old, &new)
+                        .into_iter()
+                        .map(|a| {
+                            serde_json::json!({
+                                "loc": format!("{file}:{}", *line + a.line - 1),
+                                "arm": a.arm,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            };
             let id = graph
                 .symbols
                 .iter()
@@ -263,7 +314,7 @@ pub(crate) fn changed_symbols(
                             src.as_str() != id
                                 && dsts.iter().any(|d| {
                                     d == id
-                                        && mcview_views::orient::call_site(&graph, src, d)
+                                        && mcview_views::orient::call_site_with(&graph, &sym_idx, src, d)
                                             .is_some()
                                 })
                         })
@@ -275,14 +326,18 @@ pub(crate) fn changed_symbols(
                 .and_then(|id| outside.get(id))
                 .cloned()
                 .unwrap_or_default();
-            out.push(serde_json::json!({
+            let mut entry = serde_json::json!({
                 "symbol": name,
                 "loc": format!("{file}:{line}"),
                 "end_line": end,
                 "change": change,
                 "callers_outside_diff": outside_sites,
                 "callers_total": total,
-            }));
+            });
+            if let Some(arms) = untouched {
+                entry["untouched_arms"] = serde_json::Value::Array(arms);
+            }
+            out.push(entry);
         }
     }
     Ok(out)

@@ -10,8 +10,9 @@
 //! the one chokepoint (CLI and MCP share it) applying the M-450 rules
 //! before grouping, tightened by the PO's retornos (M-474, M-482):
 //!
-//! 0. test files by name (`*.test.*`, `*.spec.*`, `__tests__/`) never
-//!    enter — not just the configured test dirs;
+//! 0. test code never enters: files named as tests
+//!    (`signals::es_archivo_de_test`) here, and the configured `test`
+//!    area and `#[cfg(test)]` symbols in the caller (`homonym_entries`);
 //! 1. module-level functions enter, exported OR local (M-482
 //!    corrige a M-474: «solo exportadas» borraba justo lo valioso —
 //!    en thinkrail `isRecord` son `function` locales y en openship
@@ -156,6 +157,7 @@
 //! Fingerprints reuse `duplicates::blake2b_hex` with the oracle's `h[:8]`
 //! convention; statement counts reuse `duplicates::statement_count`.
 
+use crate::signals::es_archivo_de_test;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -355,7 +357,7 @@ pub fn analyze(entries: &[HomonymEntry]) -> Vec<HomonymGroup> {
         if e.skeleton.is_empty() {
             continue;
         }
-        if is_test_file(&e.file) {
+        if es_archivo_de_test(&e.file) {
             continue;
         }
         if !e.top_level {
@@ -699,7 +701,7 @@ pub fn cross_type_copies(entries: &[HomonymEntry]) -> Vec<CrossTypeCopy> {
         if e.skeleton.is_empty() {
             continue;
         }
-        if is_test_file(&e.file) {
+        if es_archivo_de_test(&e.file) {
             continue;
         }
         if !e.top_level {
@@ -1394,17 +1396,6 @@ fn adapter_target(name: &str, defs: &[&HomonymEntry]) -> Option<String> {
         }
     }
     None
-}
-
-/// Rule 0: test files by NAME — `*.test.*`, `*.spec.*`
-/// or any `__tests__/` segment — never enter, whatever the
-/// configured test dirs say.
-fn is_test_file(file: &str) -> bool {
-    if file.split('/').any(|seg| seg == "__tests__") {
-        return true;
-    }
-    let base = file.rsplit('/').next().unwrap_or(file);
-    base.contains(".test.") || base.contains(".spec.")
 }
 
 /// Rule 4 (M-482): a LOCAL non-exported component with a PascalCase

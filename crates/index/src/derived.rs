@@ -385,7 +385,8 @@ fn is_qualified_path(path: &str, name: &str) -> bool {
 /// skeleton, WITHOUT the duplicates minimum-statements filter — the
 /// trivial-name rule (`analyze` drops identical 1-statement groups,
 /// keeps diverged ones) needs the 1-statement bodies to see the
-/// divergence. Test-excluded files (`excluded_from_duplicates`)
+/// divergence. Files out of the census (`excluded_from_duplicates`),
+/// the `test` area and symbols under `#[test]`/`#[cfg(test)]`
 /// never enter; entries without a body skeleton are not comparable
 /// and are skipped by `analyze`. `top_level` dies on containment: a
 /// function strictly inside another function/class range is a
@@ -401,7 +402,7 @@ pub(crate) fn homonym_entries(
     ordered.sort_by(|a, b| a.0.cmp(b.0));
     let mut out = Vec::new();
     for (rel, ff) in ordered {
-        if cfg.excluded_from_duplicates(rel) {
+        if cfg.excluded_from_duplicates(rel) || cfg.area_of(rel) == "test" {
             continue;
         }
         // T-RUST-19AS: el código externo no produce homónimos ni copias
@@ -450,6 +451,9 @@ pub(crate) fn homonym_entries(
         file_refs.dedup();
         for sym in &ff.symbols {
             if sym.kind != "function" {
+                continue;
+            }
+            if crate::has_test_decorator(Some(&ff.decorators), sym.line, &sym.name) {
                 continue;
             }
             let skel = ff

@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use mcview_facts::DEFAULT_IGNORED;
+use mcview_views::signals::{es_archivo_de_test, DIRS_TEST};
 
 
 
@@ -43,8 +44,6 @@ pub(crate) const HTTP_METHODS: &[&str] = &[
     "websocket",
     "add_api_route",
 ];
-
-pub(crate) const TEST_DIRS: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "e2e"];
 
 /// Directorios de ejemplos (T-RUST-19Y): `examples/` y sus alias
 /// `example/` y `samples/`, a cualquier profundidad. Ya no van en
@@ -286,44 +285,19 @@ pub(crate) fn cabecera_generada(texto: &str) -> bool {
 /// Un `scripts/` DENTRO de la raíz de código (p. ej. `src/scripts/` con
 /// `root = "src"`) es producto, no tooling (T-RUST-18C): en isbetter.ai ese
 /// directorio lleva el 57% de la masa. Solo el componente `scripts` se exime,
-/// y solo bajo `src_root`; el resto de `AUX_DIRS`, los `TEST_DIRS` y `scratch`
+/// y solo bajo `src_root`; el resto de `AUX_DIRS`, los `DIRS_TEST` y `scratch`
 /// se marcan igual dentro que fuera de la raíz.
 pub(crate) fn under_src_root(rel: &str, src_root: &str) -> bool {
     src_root != "." && (rel == src_root || rel.starts_with(&format!("{src_root}/")))
 }
 
-/// Un archivo de test por su nombre (T-RUST-19Y, punto 1): `test_*.py`,
-/// `*_test.py`, `conftest.py` en Python; `*.test.ts`, `*.spec.ts` (y sus
-/// variantes `.tsx`) en TypeScript; `*_test.go` en Go. Vale a cualquier
-/// profundidad, también bajo carpetas ocultas como `.github/`.
-pub(crate) fn is_test_file(rel: &str) -> bool {
-    let base = basename_posix(rel);
-    if base == "conftest.py" {
-        return true;
-    }
-    if base.ends_with(".py") {
-        let stem = &base[..base.len() - 3];
-        return stem.starts_with("test_") || stem.ends_with("_test");
-    }
-    if base.ends_with(".go") {
-        let stem = &base[..base.len() - 3];
-        return stem.ends_with("_test");
-    }
-    for ext in [".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"] {
-        if base.ends_with(ext) {
-            return true;
-        }
-    }
-    false
-}
-
 pub(crate) fn is_aux(rel: &str, src_root: &str) -> bool {
-    if is_test_file(rel) {
+    if es_archivo_de_test(rel) {
         return true;
     }
     let under = under_src_root(rel, src_root);
     rel.split('/').any(|p| {
-        TEST_DIRS.contains(&p)
+        DIRS_TEST.contains(&p)
             || EXAMPLE_DIRS.contains(&p)
             || p.starts_with("scratch")
             || (AUX_DIRS.contains(&p) && !(under && p == "scripts"))

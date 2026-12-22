@@ -1,6 +1,7 @@
 //! AUD-18: las reglas de gemelo de `--exists` valen igual en Python y en
-//! Rust, y `[duplicates] exclude` también rige allí. Todo se pregunta por la
-//! terminal y por el MCP.
+//! Rust, `[duplicates] exclude` también rige allí, y lo que es test no
+//! forma homónimos lo diga el área, el decorador o el nombre del archivo.
+//! Todo se pregunta por la terminal y por el MCP.
 
 mod common;
 use common::*;
@@ -35,6 +36,15 @@ fn ya_en(dir: &Path, rel: &str, texto: &str) -> Vec<String> {
         .collect();
     lugares.sort();
     lugares
+}
+
+/// Los nombres homónimos que `--orient` da para un archivo; el MCP, igual.
+fn homonimos(dir: &Path, archivo: &str) -> Vec<String> {
+    let cli = json(dir, &["--orient", archivo]);
+    let mcp = mcp(dir, "mcview_orient", json!({"target": archivo, "twins": true}));
+    assert_eq!(cli["homonyms"], mcp["homonyms"]);
+    let grupos = cli["homonyms"].as_array().cloned().unwrap_or_default();
+    grupos.iter().map(|g| g["name"].as_str().unwrap().to_owned()).collect()
 }
 
 /// Dos versiones de una función en Python, `v2` con `cola` al final, y
@@ -108,4 +118,31 @@ fn el_umbral_de_parecido_de_exists_es_fijo() {
     }
     assert_eq!(vistos[0], ["src/uno.py:1"]);
     assert_eq!(vistos[0], vistos[1]);
+}
+
+#[test]
+fn el_area_test_no_forma_homonimos_se_llame_como_se_llame_el_archivo() {
+    let d = Dir(fixture("homonimos-area"));
+    write(&d.0, "pruebas/a.ts", "export function prepara_lote(x) { const a = x + 1; return a; }\n");
+    write(&d.0, "pruebas/b.ts", "export function prepara_lote(x) { if (x) { return 2; } return x * 3; }\n");
+    declara(&d.0, "typescript", "");
+    assert_eq!(homonimos(&d.0, "pruebas/a.ts"), ["prepara_lote"]);
+    declara(&d.0, "typescript", "[areas]\ntest = [\"pruebas/\"]\n");
+    assert!(homonimos(&d.0, "pruebas/a.ts").is_empty());
+}
+
+#[test]
+fn lo_que_esta_bajo_cfg_test_no_forma_homonimos() {
+    let d = Dir(fixture("homonimos-cfg"));
+    write(&d.0, "Cargo.toml", "[package]\nname = \"g\"\nversion = \"0.1.0\"\n");
+    write(&d.0, "src/lib.rs", "mod a;\nmod b;\n");
+    let ayuda = |cuerpo: &str| format!("fn prepara_lote(x: u32) -> u32 {{ {cuerpo} }}\nfn cierra_lote(x: u32) -> u32 {{ {cuerpo} }}\n");
+    let con = |cuerpo: &str| {
+        let solo_test = ayuda(cuerpo).replace("cierra_lote", "arma_caso").replace("prepara_lote", "arma_dato");
+        format!("{}#[cfg(test)]\nfn aisla_lote(x: u32) -> u32 {{ {cuerpo} }}\n#[cfg(test)]\nmod tests {{\n{solo_test}}}\n", ayuda(cuerpo))
+    };
+    write(&d.0, "src/a.rs", &con("let a = x + 1; a"));
+    write(&d.0, "src/b.rs", &con("if x > 2 { return 7; } x * 3"));
+    declara(&d.0, "rust", "");
+    assert_eq!(homonimos(&d.0, "src/a.rs"), ["cierra_lote", "prepara_lote"]);
 }

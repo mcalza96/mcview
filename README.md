@@ -218,7 +218,7 @@ Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cac
 | Is this well modularized? | `--k` · `--hierarchy` · `--islands` | — |
 | What actually runs? | `--runtime` | — |
 
-Everything accepts `--json`.
+Every command accepts `--json` except `--reindex`, `--version`, `--walkthrough` and `--mcp`.
 
 `--latency <route>` follows a single navigation — the proxy/middleware whose matcher covers
 the route, then the layouts down to the leaf page or route handler — and reports three
@@ -245,9 +245,9 @@ So the question is never "CLI or MCP": it is which shape the answer has to take.
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
 | the cost that matters | the warm query — ~0.1 s for `--orient` on this workspace, facts packed in one file (measured, see below) | the cold build — ~0.9 s for `--orient` here, paid per invocation unless the cache is used |
 
-`--walkthrough`, `--atlas --html`, `--workshop` and `--cross` are CLI-only because an SVG or
+`--walkthrough`, `--atlas`, `--workshop` and `--cross` are CLI-only because an SVG or
 an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`
-are CLI-only because they still cost seconds. The rest —`--flow`, `--services`, `--runtime`,
+are CLI-only because they still cost seconds. The rest —`--services`,
 `--no-consumer`, `--reach`— are CLI-only for a reason that has **expired**: they were kept out
 when the build cost dominated, and they now run in 0.1–20 ms. That is a scope decision waiting
 to be made, not a measurement.
@@ -691,7 +691,7 @@ the figure was invented. SVG always; PNG only if a converter is already on the m
 There is a third view, `--atlas`, and it is deliberately **not** shown here. It is an
 interactive 2D canvas, so putting it in this file would mean a screenshot — and the position
 of this project is that its output is text on purpose, because an image cannot be diffed and
-goes stale without saying so. Run `mcview --atlas` and open the file it writes.
+goes stale without saying so. Run `mcview --atlas > atlas.html` and open that file.
 
 ### "Alive" is not a boolean
 

@@ -1087,7 +1087,7 @@ fn resolve(
                 cfg.language == "rust" && decs.iter().any(|d| d == "test");
             let productize = (reason != "root_module" && reason != "test")
                 || (cfg.is_product_dir(rel) && !es_test);
-            out.decorator_root(reason, sid, productize);
+            out.add_root(reason, sid, productize);
         }
     }
 
@@ -1115,7 +1115,7 @@ fn resolve(
             }
         }
         for sid in cargas {
-            out.decorator_root("plugin_entrypoint".to_owned(), sid, true);
+            out.add_root("plugin_entrypoint".to_owned(), sid, true);
         }
     }
 
@@ -1292,7 +1292,7 @@ fn resolve(
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
-            refer_go(g, idx, out, rel, facts, cfg, go, *line, name, *fuerza, *lexico, path);
+            refer_go(g, idx, out, rel, facts, go, *line, name, *fuerza, *lexico, path);
         } else {
             refer(
                 g,
@@ -1339,7 +1339,7 @@ fn resolve(
                 continue;
             }
             for &d in &destinos {
-                out.decorator_root("convention".to_owned(), d, true);
+                out.add_root("convention".to_owned(), d, true);
             }
             emitir_ts_resuelto(out, rel, 0, 1.0, &destinos);
         }
@@ -2141,26 +2141,7 @@ fn resolver_ts_relativo(
     literal: &str,
     archivos: &BTreeMap<String, Vec<String>>,
 ) -> Option<String> {
-    let base = llamante.rfind('/').map(|i| &llamante[..i]).unwrap_or("");
-    let crudo = format!("{base}/{literal}");
-    let mut partes: Vec<&str> = Vec::new();
-    for seg in crudo.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                partes.pop();
-            }
-            otro => partes.push(otro),
-        }
-    }
-    let unido = partes.join("/");
-    let mut candidatos = vec![unido.clone()];
-    for ext in TS_SONDEO_EXTS {
-        candidatos.push(format!("{unido}{ext}"));
-        candidatos.push(format!("{unido}/index{ext}"));
-    }
-    candidatos.extend(candidatos_compilados(&unido));
-    candidatos.into_iter().find(|c| archivos.contains_key(c))
+    sondear_ts(&unir_rel(dir_de(llamante), literal), archivos)
 }
 
 /// Un `tsconfig.json`/`jsconfig.json` ya parseado (T-RUST-19B): solo lo que
@@ -2256,7 +2237,7 @@ fn aplanar_destino(v: &serde_json::Value, out: &mut Vec<String>) {
 }
 
 /// Une `base` (dir relativo a root) con `rel` y normaliza `.`/`..`
-/// léxicamente, como `resolver_ts_relativo`.
+/// léxicamente.
 fn unir_rel(base: &str, rel: &str) -> String {
     let crudo = if base.is_empty() {
         rel.to_owned()
@@ -2699,7 +2680,7 @@ impl TsCtx {
 }
 
 /// Sondea un candidato contra los archivos conocidos: exacto, con cada
-/// extensión TS o como `index` de directorio — igual que `resolver_ts_relativo`.
+/// extensión TS o como `index` de directorio.
 fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<String> {
     let mut cands = vec![cand.to_owned()];
     for ext in TS_SONDEO_EXTS {
@@ -3236,19 +3217,6 @@ fn es_raiz_test_go(nombre: &str) -> bool {
         .any(|p| nombre.len() > p.len() && nombre.starts_with(p))
 }
 
-fn es_ident_go(s: &str) -> bool {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn es_borde(b: u8) -> bool {
-    !(b.is_ascii_alphanumeric() || b == b'_')
-}
-
 /// Cuerpos `{ … }` tras una palabra clave (`struct`, `interface`) con
 /// su previo de línea: `(previo, cuerpo)`. La llave abre en la misma
 /// línea; el cierre se aparea por profundidad. Aproximación léxica sin
@@ -3262,8 +3230,8 @@ fn cuerpos_tras(src: &str, palabra: &str) -> Vec<(String, String)> {
         // puede caer dentro de un carácter aunque `i` sea límite y no
         // debe paniquear (T-RUST-19DU).
         if src[i..].starts_with(palabra)
-            && (i == 0 || es_borde(bytes[i - 1]))
-            && (i + palabra.len() == bytes.len() || es_borde(bytes[i + palabra.len()]))
+            && (i == 0 || !is_word_byte(bytes[i - 1]))
+            && (i + palabra.len() == bytes.len() || !is_word_byte(bytes[i + palabra.len()]))
         {
             let mut j = i + palabra.len();
             while j < bytes.len() && bytes[j] != b'{' {
@@ -3329,7 +3297,7 @@ fn metodos_de_interfaces(src: &str) -> BTreeSet<String> {
             }
             let paren = ln.find('(').unwrap_or(ln.len());
             let nombre = ln[..paren].trim();
-            if es_ident_go(nombre) {
+            if is_ident(nombre) {
                 metodos.insert(nombre.to_owned());
             }
         }
@@ -3350,7 +3318,7 @@ fn embeds_de_structs(src: &str) -> Vec<(String, String)> {
             continue;
         }
         let exterior = resto.split_whitespace().next().unwrap_or("");
-        if !es_ident_go(exterior) {
+        if !is_ident(exterior) {
             continue;
         }
         // Solo profundidad 1: lo anidado (`X struct { … }`) no es campo.
@@ -3390,7 +3358,7 @@ fn embeds_de_structs(src: &str) -> Vec<(String, String)> {
                 base = base[..idx].trim();
             }
             base = base.rsplit('.').next().unwrap_or("").trim();
-            if es_ident_go(base) {
+            if is_ident(base) {
                 out.push((exterior.to_owned(), base.to_owned()));
             }
         }
@@ -3594,7 +3562,6 @@ fn refer_go(
     out: &mut BuildOut<'_>,
     rel: &str,
     facts: &Facts,
-    _cfg: &Config,
     go: &mut GoCtx,
     linea: i64,
     nombre: &str,
@@ -3725,7 +3692,7 @@ fn sembrar_go(
     };
     let en_producto = cfg.is_product_dir(rel);
     let mut sembrar = |razon: &str, sid: SymId, producto: bool| {
-        out.reason(razon.to_owned(), sid, producto && en_producto);
+        out.add_root(razon.to_owned(), sid, producto && en_producto);
     };
     for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
         let sid = por_sitio

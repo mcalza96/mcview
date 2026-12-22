@@ -1,4 +1,4 @@
-use std::collections::{HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use mcview_facts::DEFAULT_IGNORED;
 
@@ -166,6 +166,108 @@ pub(crate) fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+// ------------------------------------------- T-OPT-11: una lectura por fuente
+
+/// Lee las fuentes del árbol una vez y, sobre ese mismo texto, resuelve el
+/// detector de generados: `--init` ya no reabre cada archivo para mirar su
+/// cabecera. Con el conjunto de generados ya resuelto (el índice de
+/// `--status`), no rastrea nada y solo lee.
+pub(crate) struct Lector {
+    root: PathBuf,
+    /// Fuentes que `generated::scan` miraría; `None` cuando el conjunto de
+    /// generados ya viene dado.
+    fuentes: Option<HashSet<String>>,
+    leidos: HashSet<String>,
+    generados: BTreeSet<String>,
+}
+
+impl Lector {
+    pub(crate) fn new(root: &Path, fuentes: Option<Vec<String>>) -> Lector {
+        Lector {
+            root: root.to_path_buf(),
+            fuentes: fuentes.map(|f| f.into_iter().collect()),
+            leidos: HashSet::new(),
+            generados: BTreeSet::new(),
+        }
+    }
+
+    /// Contenido del archivo (vacío si no se pudo leer), como [`read`].
+    /// Si es fuente y se leyó entero, anota el veredicto de su cabecera.
+    pub(crate) fn leer(&mut self, rel: &str) -> String {
+        match std::fs::read_to_string(self.root.join(rel)) {
+            Ok(texto) => {
+                let generado = cabecera_generada(&texto);
+                self.registrar(rel, generado);
+                texto
+            }
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Anota una lectura hecha fuera del lector (p. ej. en paralelo): solo
+    /// cuenta si el archivo es fuente y se leyó entero.
+    pub(crate) fn registrar(&mut self, rel: &str, generado: bool) {
+        let Some(fuentes) = &self.fuentes else { return };
+        if !fuentes.contains(rel) {
+            return;
+        }
+        self.leidos.insert(rel.to_string());
+        if generado {
+            self.generados.insert(rel.to_string());
+        }
+    }
+
+    /// El conjunto de generados completo, igual que `generated::scan`: lo ya
+    /// visto al leer, más ruta/atributos para cada fuente, y la cabecera de
+    /// las que ningún detector leyó.
+    pub(crate) fn fin(self) -> BTreeSet<String> {
+        let Some(fuentes) = self.fuentes else {
+            return BTreeSet::new();
+        };
+        use mcview_facts::generated::{
+            is_generated_with, load_gitattributes, path_is_generated, DEFAULT_GENERATED_DIRS,
+            DEFAULT_GENERATED_FILES,
+        };
+        let attrs = load_gitattributes(&self.root);
+        let mut out = self.generados;
+        for rel in fuentes {
+            if out.contains(&rel) {
+                continue;
+            }
+            if self.leidos.contains(&rel) {
+                if path_is_generated(
+                    &rel,
+                    DEFAULT_GENERATED_DIRS,
+                    DEFAULT_GENERATED_FILES,
+                ) || attrs.veredicto(&rel) == Some(true)
+                {
+                    out.insert(rel);
+                }
+            } else if is_generated_with(
+                &self.root,
+                &rel,
+                &attrs,
+                DEFAULT_GENERATED_DIRS,
+                DEFAULT_GENERATED_FILES,
+            ) {
+                out.insert(rel);
+            }
+        }
+        out
+    }
+}
+
+/// Si la cabecera de un texto leído entero trae una marca de generado: las
+/// primeras `HEAD_LINES` líneas, como las arma `generated::scan`.
+pub(crate) fn cabecera_generada(texto: &str) -> bool {
+    let cabecera: String = texto
+        .lines()
+        .take(mcview_facts::generated::HEAD_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    mcview_facts::generated::head_is_generated(&cabecera)
+}
+
 /// Un `scripts/` DENTRO de la raíz de código (p. ej. `src/scripts/` con
 /// `root = "src"`) es producto, no tooling (T-RUST-18C): en isbetter.ai ese
 /// directorio lleva el 57% de la masa. Solo el componente `scripts` se exime,
@@ -297,9 +399,11 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
                     format!("{rel}/{fname}")
                 };
                 subdirs.push((entry.path(), child_rel, fname));
-            } else if entry.path().is_dir() {
+            } else if ft.map_or(true, |t| t.is_symlink()) && entry.path().is_dir() {
                 // Enlace simbólico a directorio: `os.walk` lo lista en
-                // dirnames pero no desciende (followlinks=False).
+                // dirnames pero no desciende (followlinks=False). Solo un
+                // enlace (o un tipo desconocido) puede ser directorio: un
+                // archivo regular se ahorra el `stat` (T-OPT-11).
                 continue;
             } else {
                 files.push(fname);

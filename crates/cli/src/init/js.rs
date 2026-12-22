@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, glob_rel};
+use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, glob_rel, Lector, cabecera_generada};
 
 
 
@@ -92,7 +92,7 @@ fn is_next_door_file(rel: &str) -> bool {
     stem == "page" || stem == "route"
 }
 
-pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lector: &mut Lector) {
     let mut conv: Vec<String> = Vec::new();
     for d in walked {
         for f in &d.files {
@@ -142,7 +142,7 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         out.convention_roots = Some(conv);
     }
     detect_next_special_roots(root, walked, out);
-    detect_server_actions(root, walked, out);
+    detect_server_actions(root, walked, out, lector);
     detect_astro_endpoints(root, walked, out);
     detect_react_router_routes(root, walked, out);
     detect_react_router_root(root, walked, out);
@@ -572,10 +572,15 @@ fn has_use_server_directive(stripped: &str) -> bool {
     false
 }
 
-fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+fn detect_server_actions(
+    root: &Path,
+    walked: &[WalkDir],
+    out: &mut Findings,
+    lector: &mut Lector,
+) {
     const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
     let src_root = out.src_root.clone();
-    let mut hits: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
     for d in walked {
         for f in &d.files {
             let lower = f.to_ascii_lowercase();
@@ -592,12 +597,10 @@ fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             if is_aux(&rel, &src_root) {
                 continue;
             }
-            let stripped = strip_ts_comments(&read(&root.join(&rel)));
-            if has_use_server_directive(&stripped) {
-                hits.push(rel);
-            }
+            files.push(rel);
         }
     }
+    let mut hits = leer_buscando_use_server(root, &files, lector);
     hits.sort();
     for rel in hits {
         if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
@@ -608,6 +611,61 @@ fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             ));
         }
     }
+}
+
+/// Lee `files` en paralelo y devuelve las rutas con la directiva
+/// `'use server'`. Cada archivo se lee una vez: el mismo texto alimenta al
+/// detector de generados (`lector`) y al de server actions. El orden de
+/// `files` se conserva al anotar en el lector; el resultado se ordena donde
+/// se usa, como antes.
+fn leer_buscando_use_server(root: &Path, files: &[String], lector: &mut Lector) -> Vec<String> {
+    // Cuatro hilos bastan: más solo agregan contención de malloc y syscalls
+    // sobre archivos pequeños (medido: 4 hilos es el mínimo reloj y el
+    // mismo CPU que 1; 8 y 12 suben el CPU del proceso).
+    let n = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4)
+        .min(files.len().max(1));
+    let tam = files.len().div_ceil(n).max(1);
+    let mut hits: Vec<String> = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for grupo in files.chunks(tam) {
+            handles.push(s.spawn(move || {
+                let mut hits: Vec<String> = Vec::new();
+                let mut leidos: Vec<(String, bool)> = Vec::new();
+                for rel in grupo {
+                    let Ok(src) = std::fs::read_to_string(root.join(rel)) else {
+                        continue;
+                    };
+                    leidos.push((rel.clone(), cabecera_generada(&src)));
+                    // La directiva exige el texto tal cual: sin "use server"
+                    // en el fuente, el stripper (que copia el archivo entero)
+                    // no puede cambiar el veredicto.
+                    if !src.contains("use server") {
+                        continue;
+                    }
+                    if has_use_server_directive(&strip_ts_comments(&src)) {
+                        hits.push(rel.clone());
+                    }
+                }
+                (hits, leidos)
+            }));
+        }
+        for h in handles {
+            match h.join() {
+                Ok((h_hits, h_leidos)) => {
+                    hits.extend(h_hits);
+                    for (rel, generado) in h_leidos {
+                        lector.registrar(&rel, generado);
+                    }
+                }
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+    });
+    hits
 }
 
 // ------------------------------------------------- detect: js workspaces
@@ -2026,7 +2084,7 @@ mod tests_19n {
     //! Candados de T-RUST-19N (librería TS compilada → fuentes): árboles
     //! sintéticos, sin red. Cada uno arma un `package.json` (+ `tsconfig`
     //! cuando toca), corre `detect_ts` y afirma sobre el RESULTADO.
-    use super::super::common::{walk, Findings};
+    use super::super::common::{walk, Findings, Lector};
     use super::*;
     use std::path::PathBuf;
 
@@ -2046,7 +2104,7 @@ mod tests_19n {
     fn detect(dir: &Path) -> Findings {
         let walked = walk(dir);
         let mut out = Findings::default();
-        detect_ts(dir, &walked, &mut out);
+        detect_ts(dir, &walked, &mut out, &mut Lector::new(dir, None));
         out
     }
 
@@ -2173,7 +2231,7 @@ mod tests_19ac {
     //! Candados de T-RUST-19AC (entrada general de librería TS + `next`
     //! cercano para middleware): árboles sintéticos, sin red. Regla general
     //! por lenguaje/framework, nunca por nombre de repo, carpeta o paquete.
-    use super::super::common::{walk, Findings};
+    use super::super::common::{walk, Findings, Lector};
     use super::*;
     use std::path::PathBuf;
 
@@ -2193,7 +2251,7 @@ mod tests_19ac {
     fn detect(dir: &Path) -> Findings {
         let walked = walk(dir);
         let mut out = Findings::default();
-        detect_ts(dir, &walked, &mut out);
+        detect_ts(dir, &walked, &mut out, &mut Lector::new(dir, None));
         out
     }
 
@@ -2297,7 +2355,7 @@ mod tests_19aq {
     //! framework declarado y en su sitio): árboles sintéticos, sin red.
     //! Regla general por framework y ubicación, nunca por nombre de repo,
     //! carpeta o paquete conocido.
-    use super::super::common::{walk, Findings};
+    use super::super::common::{walk, Findings, Lector};
     use super::*;
     use std::path::PathBuf;
 
@@ -2317,7 +2375,7 @@ mod tests_19aq {
     fn detect(dir: &Path) -> Findings {
         let walked = walk(dir);
         let mut out = Findings::default();
-        detect_ts(dir, &walked, &mut out);
+        detect_ts(dir, &walked, &mut out, &mut Lector::new(dir, None));
         out
     }
 

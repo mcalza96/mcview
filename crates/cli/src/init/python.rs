@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
+use super::common::{Findings, read, is_aux, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match, Lector};
 
 
 
@@ -633,7 +633,12 @@ pub(crate) fn plugin_entry_candidates(src: &str) -> Vec<(String, String)> {
 
 // -------------------------------------------------------------- detect: py
 
-pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
+pub(crate) fn detect_py(
+    root: &Path,
+    py: &[String],
+    out: &mut Findings,
+    lector: &mut Lector,
+) {
     let src_root = out.src_root.clone();
     let mut bare = Counter::new();
     let mut where_: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -641,71 +646,6 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
     let mut methods = Counter::new();
     let mut proto = Counter::new();
     let mut puertas = Counter::new();
-
-    for p in py {
-        if is_aux(p, &src_root) {
-            continue;
-        }
-        let src = read(&root.join(p));
-        for name in scan_module_level_decorators(&src) {
-            if name.is_empty() {
-                continue;
-            }
-            let last = name.rsplit('.').next().unwrap_or(&name);
-            if NOT_A_ROOT.contains(&last) || NOT_A_ROOT.contains(&name.as_str()) {
-                continue;
-            }
-            if let Some(dot) = name.rfind('.') {
-                let (obj, meth) = (&name[..dot], &name[dot + 1..]);
-                if HTTP_METHODS.contains(&meth) {
-                    objs.inc(obj);
-                    methods.inc(meth);
-                    puertas.inc(p);
-                } else {
-                    proto.inc(obj);
-                }
-                continue;
-            }
-            bare.inc(&name);
-            where_.entry(name).or_default().insert(p.clone());
-        }
-    }
-
-    for (name, n) in bare.most_common() {
-        let files = where_.get(&name).map(|s| s.len()).unwrap_or(0);
-        let example = where_
-            .get(&name)
-            .and_then(|s| s.iter().next().cloned())
-            .unwrap_or_default();
-        let row = (name, n, files, example);
-        if files >= 2 {
-            out.decorators.push(row);
-        } else {
-            out.maybe_decorators.push(row);
-        }
-    }
-    out.door_candidates = Some(
-        puertas
-            .most_common()
-            .into_iter()
-            .filter(|(f, _)| !is_aux(f, &src_root))
-            .collect(),
-    );
-    out.route_methods = methods.most_common().into_iter().map(|(m, _)| m).collect();
-    out.route_objects = objs.most_common().into_iter().map(|(o, _)| o).collect();
-    out.maybe_route_objects = proto
-        .most_common()
-        .into_iter()
-        .filter(|(o, n)| !objs.contains(o) && *n >= 2)
-        .collect();
-
-    // -- lo que de verdad arranca un proceso.
-    //
-    // La raíz es LO QUE ARRANCA, no el archivo: si el bloque `__main__` (o
-    // `[project.scripts]`, o el arranque del servidor) llama a una función
-    // definida en el propio archivo, la entrada se califica (`a.py:main`) y
-    // el archivo sale de `dirs`; lo demás del archivo vive solo si esa
-    // llamada lo alcanza. Sin llamada nombrable, archivo entero como antes.
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut by_file: HashMap<String, Vec<usize>> = HashMap::new();
 
@@ -765,53 +705,78 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         add_entrypoint(&rel, &why, out, &mut seen, &mut by_file);
     }
 
+    // Un solo recorrido y una sola lectura por archivo (T-OPT-11): los
+    // tres pases por fuente (decoradores, arranque de proceso y fábricas
+    // de plugin) comparten el mismo texto.
     for p in py {
         if is_aux(p, &src_root) {
             continue;
         }
-        let src = read(&root.join(p));
+        let src = lector.leer(p);
+        for name in scan_module_level_decorators(&src) {
+            if name.is_empty() {
+                continue;
+            }
+            let last = name.rsplit('.').next().unwrap_or(&name);
+            if NOT_A_ROOT.contains(&last) || NOT_A_ROOT.contains(&name.as_str()) {
+                continue;
+            }
+            if let Some(dot) = name.rfind('.') {
+                let (obj, meth) = (&name[..dot], &name[dot + 1..]);
+                if HTTP_METHODS.contains(&meth) {
+                    objs.inc(obj);
+                    methods.inc(meth);
+                    puertas.inc(p);
+                } else {
+                    proto.inc(obj);
+                }
+                continue;
+            }
+            bare.inc(&name);
+            where_.entry(name).or_default().insert(p.clone());
+        }
+        // -- lo que de verdad arranca un proceso.
+        //
+        // La raíz es LO QUE ARRANCA, no el archivo: si el bloque `__main__`
+        // (o `[project.scripts]`, o el arranque del servidor) llama a una
+        // función definida en el propio archivo, la entrada se califica
+        // (`a.py:main`) y el archivo sale de `dirs`; lo demás del archivo
+        // vive solo si esa llamada lo alcanza. Sin llamada nombrable,
+        // archivo entero como antes.
         let has_server = src.contains("uvicorn.run(")
             || src.contains(".run_forever(")
             || src.contains(".serve_forever(");
         let has_main =
             src.contains("__name__ == \"__main__\"") || src.contains("__name__ == '__main__'");
-        if !has_server && !has_main {
-            continue;
-        }
-        match qualify_entrypoint(p, &src, None, "declared in [project.scripts]") {
-            Some((q, why)) => {
-                add_entrypoint(&q, &why, out, &mut seen, &mut by_file);
-            }
-            None => {
-                if has_server {
-                    add_entrypoint(
-                        p,
-                        "starts a server (uvicorn.run / serve_forever)",
-                        out,
-                        &mut seen,
-                        &mut by_file,
-                    );
-                } else {
-                    add_entrypoint(
-                        p,
-                        "has an `if __name__ == \"__main__\"` block",
-                        out,
-                        &mut seen,
-                        &mut by_file,
-                    );
+        if has_server || has_main {
+            match qualify_entrypoint(p, &src, None, "declared in [project.scripts]") {
+                Some((q, why)) => {
+                    add_entrypoint(&q, &why, out, &mut seen, &mut by_file);
+                }
+                None => {
+                    if has_server {
+                        add_entrypoint(
+                            p,
+                            "starts a server (uvicorn.run / serve_forever)",
+                            out,
+                            &mut seen,
+                            &mut by_file,
+                        );
+                    } else {
+                        add_entrypoint(
+                            p,
+                            "has an `if __name__ == \"__main__\"` block",
+                            out,
+                            &mut seen,
+                            &mut by_file,
+                        );
+                    }
                 }
             }
         }
-    }
-
-    // T-RUST-19AR: fábricas de clases con base externa (posibles puntos de
-    // carga del anfitrión): sugerencia comentada en el toml, nunca raíz
-    // automática y nunca por nombre fijo.
-    for p in py {
-        if is_aux(p, &src_root) {
-            continue;
-        }
-        let src = read(&root.join(p));
+        // T-RUST-19AR: fábricas de clases con base externa (posibles
+        // puntos de carga del anfitrión): sugerencia comentada en el toml,
+        // nunca raíz automática y nunca por nombre fijo.
         for (func, clase) in plugin_entry_candidates(&src) {
             out.plugin_candidates.push((
                 format!("{p}:{func}"),
@@ -819,6 +784,34 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
             ));
         }
     }
+
+    for (name, n) in bare.most_common() {
+        let files = where_.get(&name).map(|s| s.len()).unwrap_or(0);
+        let example = where_
+            .get(&name)
+            .and_then(|s| s.iter().next().cloned())
+            .unwrap_or_default();
+        let row = (name, n, files, example);
+        if files >= 2 {
+            out.decorators.push(row);
+        } else {
+            out.maybe_decorators.push(row);
+        }
+    }
+    out.door_candidates = Some(
+        puertas
+            .most_common()
+            .into_iter()
+            .filter(|(f, _)| !is_aux(f, &src_root))
+            .collect(),
+    );
+    out.route_methods = methods.most_common().into_iter().map(|(m, _)| m).collect();
+    out.route_objects = objs.most_common().into_iter().map(|(o, _)| o).collect();
+    out.maybe_route_objects = proto
+        .most_common()
+        .into_iter()
+        .filter(|(o, n)| !objs.contains(o) && *n >= 2)
+        .collect();
 
     // T-RUST-19O: la API pública de las librerías que publica el repo.
     detect_lib_entries(root, out, &mut seen, &mut by_file);

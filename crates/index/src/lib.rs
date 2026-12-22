@@ -43,7 +43,7 @@ pub mod collect;
 pub mod derived;
 #[cfg(test)]
 mod test_env;
-mod timings;
+pub mod timings;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};

@@ -668,9 +668,11 @@ pub fn crossings(
 pub const DEFAULT_TOPE_BYTES: u64 = 2_000_000;
 
 /// Where each literal appears, in ANY text file under the given dirs.
-/// Directories starting with `.` or named in `ignored_dirs` are pruned;
-/// files over `tope_bytes`, unreadable or not valid UTF-8 are skipped —
-/// binaries are skipped by decoding failure, not by an extension list.
+/// Directories starting with `.` or excluded by `[exclude].dirs` (the one
+/// rule in `mcview_facts::exclude`) are pruned; files over `tope_bytes`,
+/// unreadable or not valid UTF-8 are skipped — binaries are skipped by
+/// decoding failure, not by an extension list. `root` is the project root
+/// that path-form entries are relative to.
 /// La ruta con `/` en todo sistema: las menciones se comparan con
 /// patrones escritos con `/` (`inert`, prefijos del repo).
 fn ruta_con_barras(path: &std::path::Path) -> String {
@@ -684,8 +686,9 @@ fn ruta_con_barras(path: &std::path::Path) -> String {
 
 pub fn scan_mentions(
     literals: &[String],
+    root: &Path,
     dirs: &[String],
-    ignored_dirs: &[String],
+    excludes: &mut mcview_facts::DirExcludes,
     tope_bytes: u64,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut mentions: BTreeMap<String, BTreeSet<String>> = literals
@@ -697,7 +700,8 @@ pub fn scan_mentions(
     }
     fn walk(
         dir: &Path,
-        ignored: &[String],
+        root: &Path,
+        excludes: &mut mcview_facts::DirExcludes,
         tope: u64,
         lits: &[String],
         out: &mut BTreeMap<String, BTreeSet<String>>,
@@ -711,10 +715,11 @@ pub fn scan_mentions(
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
             if is_dir {
-                if ignored.iter().any(|i| i == &name) || name.starts_with('.') {
+                let rel = mcview_facts::relative_dir(root, &path);
+                if name.starts_with('.') || excludes.is_excluded(&rel) {
                     continue;
                 }
-                walk(&path, ignored, tope, lits, out);
+                walk(&path, root, excludes, tope, lits, out);
             } else if path.is_file() {
                 let size = std::fs::metadata(&path)
                     .map(|m| m.len())
@@ -738,12 +743,14 @@ pub fn scan_mentions(
     for d in dirs {
         walk(
             Path::new(d),
-            ignored_dirs,
+            root,
+            excludes,
             tope_bytes,
             literals,
             &mut mentions,
         );
     }
+    excludes.warn_unmatched();
     mentions
 }
 

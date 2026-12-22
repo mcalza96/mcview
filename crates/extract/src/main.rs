@@ -24,9 +24,8 @@
 
 use mcview_extract::cache;
 use mcview_extract::{extract_for_path, facts_json};
-use mcview_facts::{is_git_tree, Config};
+use mcview_facts::{is_git_tree, Config, DirExcludes};
 use rayon::prelude::*;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
@@ -59,7 +58,7 @@ fn main() {
     // Exclusions when a config comes along; without one, every `.rs` under
     // the root except `target/`. `target/` never holds sources (build
     // output), so it is skipped in both modes.
-    let mut ignored: BTreeMap<String, ()> = BTreeMap::new();
+    let mut excludes = DirExcludes::new();
     let mut patterns: Vec<regex::Regex> = Vec::new();
     if args.len() == 3 {
         let cfg_path = Path::new(&args[2]);
@@ -67,9 +66,7 @@ fn main() {
             eprintln!("mcview-extract: no se pudo leer la config: {e}");
             std::process::exit(1);
         });
-        for d in &cfg.ignored_dirs {
-            ignored.insert(d.clone(), ());
-        }
+        excludes = cfg.dir_excludes();
         for p in &cfg.excluded_patterns {
             match regex::Regex::new(p) {
                 Ok(rx) => patterns.push(rx),
@@ -82,7 +79,7 @@ fn main() {
             }
         }
     }
-    ignored.insert("target".to_owned(), ());
+    excludes.builtin("target");
 
     // Recursive walk, dirs pruned on the way down. Collect first, extract
     // after: the walk stays serial (cheap) and the expensive per-file work
@@ -100,12 +97,9 @@ fn main() {
         }
         entries.sort();
         for path in entries.into_iter().rev() {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
             if path.is_dir() {
-                if !ignored.contains_key(&name) && !is_git_tree(&path) {
+                let rel = mcview_facts::relative_dir(&root, &path);
+                if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
                     pending.push(path);
                 }
                 continue;
@@ -123,6 +117,7 @@ fn main() {
         }
     }
     files.sort();
+    excludes.warn_unmatched();
 
     // Parallel per file (T-RUST-10A (b)): facts are independent, rayon
     // schedules them, and the assembly below sorts by relpath — the bytes

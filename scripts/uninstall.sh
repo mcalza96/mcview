@@ -16,7 +16,6 @@
 # nada. Override de pruebas: MCVIEW_INSTALL_PREFIX (mismo que install.sh).
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PREFIX=${MCVIEW_INSTALL_PREFIX:-$HOME/.local}
 BIN_DIR=$PREFIX/bin
 STATE_DIR=$PREFIX/share/mcview-rust
@@ -50,9 +49,6 @@ restore_one() {
     # Instalación desde release (T-RUST-19DO): no hay versión anterior que
     # restaurar, así que el retiro quedó completo.
     echo "mcview-rust: sin respaldo ni venv de pipx; no había versión anterior que restaurar."
-    if command -v pipx >/dev/null 2>&1; then
-      echo "  (si venías de pipx: pipx install --force --editable $ROOT)" >&2
-    fi
   else
     echo "mcview-rust: $name retirado (no tenía versión pipx previa)"
   fi

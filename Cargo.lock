@@ -573,11 +573,8 @@ dependencies = [
  "mcview-graph",
  "mcview-index",
  "mcview-views",
- "serde",
  "serde_json",
  "toml",
- "tree-sitter",
- "tree-sitter-python",
 ]
 
 [[package]]

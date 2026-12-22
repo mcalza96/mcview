@@ -2,7 +2,7 @@
 name = "xtask"
 version.workspace = true
 edition.workspace = true
-description = "The strict gate in Rust (T-RUST-14A): cargo test plus the three selfcheck checks and the no-crate-generators rule, same labels, exit codes and JUnit as selfcheck/run_gate.py"
+description = "The strict gate in Rust (T-RUST-14A): cargo test plus the three selfchecks, with one exit code and a JUnit report"
 
 [[bin]]
 name = "xtask"
@@ -14,8 +14,5 @@ mcview-facts = { path = "../crates/facts" }
 mcview-graph = { path = "../crates/graph" }
 mcview-index = { path = "../crates/index" }
 mcview-views = { path = "../crates/views" }
-tree-sitter = "0.23"
-tree-sitter-python = "0.23"
-serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.1"

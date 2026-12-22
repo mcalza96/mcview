@@ -19,6 +19,10 @@ from today's code in one call what otherwise takes reading twenty files, and it 
 - "Draw how the system works" → `mcview_blueprint`
 - No config yet → every tool says so; call `mcview_init`.
 
+On the CLI (`mcview`, the same binary), the command for each question:
+
+{{card}}
+
 ## Common chains
 
 - Before writing: `mcview_exists` on your draft → `mcview_process` with `all: true` from the entry

@@ -699,7 +699,18 @@ pub struct PublicFunction {
 /// carries the impl's line, not a call in the trait method: it is not a
 /// caller (T-RUST-19DI).
 pub fn call_site(graph: &Graph, src: &str, dst: &str) -> Option<u32> {
-    let s = graph.symbol(src)?;
+    call_site_with(graph, &graph.index(), src, dst)
+}
+
+/// `call_site` with the `id -> symbol` index already built, for callers that
+/// query it in a loop.
+pub fn call_site_with(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    src: &str,
+    dst: &str,
+) -> Option<u32> {
+    let s = idx.get(src)?;
     let sinteticos = graph.synthetic_call_order.get(src);
     graph.call_order.get(src)?.iter().find_map(|(l, t)| {
         if t != dst || *l < s.line || (s.end != 0 && *l > s.end) {
@@ -728,12 +739,13 @@ pub fn firm_callers_from_outside(
         .map(|s| s.id.as_str())
         .collect();
     let mut callers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let idx = graph.index();
     for (src, dsts) in &graph.strong_edges {
         if inside.contains(src.as_str()) {
             continue;
         }
         for d in dsts {
-            if inside.contains(d.as_str()) && call_site(graph, src, d).is_some() {
+            if inside.contains(d.as_str()) && call_site_with(graph, &idx, src, d).is_some() {
                 callers.entry(d.as_str()).or_default().insert(src.as_str());
             }
         }
@@ -744,8 +756,8 @@ pub fn firm_callers_from_outside(
             let sites = srcs
                 .into_iter()
                 .filter_map(|src| {
-                    let c = graph.symbol(src)?;
-                    let l = call_site(graph, src, target)?;
+                    let c = idx.get(src)?;
+                    let l = call_site_with(graph, &idx, src, target)?;
                     Some(format!("{}:{l}", c.file))
                 })
                 .collect();

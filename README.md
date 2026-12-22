@@ -1001,6 +1001,18 @@ divergence, alive and dead symbols against `xtask/regresion.toml`, plus
 cold/warm/`NO_CACHE` determinism per repo. It exits 1 on any mismatch and is
 a measurement apart, not part of the gate — everything must come back green.
 
+The compiler oracle measures how many Rust calls mcview resolves, against
+`rustc`'s MIR as independent truth, over the crates pinned in
+`xtask/oraculo-rust.toml`:
+
+```bash
+cargo run -p xtask -- oraculo-rust --json target/oraculo-rust.json
+```
+
+It needs a Rust toolchain and network (the external crate is fetched to a
+temporary directory and deleted at the end) and is a measurement apart, not
+part of the gate: it only measures, it never changes call resolution.
+
 Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
 since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
 produced, exercised by `cargo test` — every view, figures included, is parity-locked against

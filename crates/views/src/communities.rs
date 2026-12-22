@@ -18,7 +18,9 @@
 
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
-use crate::views::{prune_column, round_ndigits, CsrMatrix};
+use crate::views::{
+    matmat_post_csc, matrix_bit_eq, normalize_csc, prune_column, round_ndigits, Column, CsrMatrix,
+};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -157,7 +159,7 @@ pub fn modularity(particion: &[Vec<String>], idx: &BTreeMap<String, usize>, a: &
         for &r in &ii {
             let (cols, vals) = a.row(r);
             for (pos, &c) in cols.iter().enumerate() {
-                if in_group.contains(&c) {
+                if in_group.contains(&(c as usize)) {
                     internal += vals[pos];
                 }
             }
@@ -213,11 +215,10 @@ pub struct PodaMcl {
     pub top_k: usize,
 }
 
-/// Groups from a converged MCL matrix: each column votes for its argmax
+/// Groups from converged MCL columns: each column votes for its argmax
 /// row (first maximum, ascending row). Group order is owner first-seen,
 /// then a stable sort by descending size.
-fn groups_from_columns(m: &CsrMatrix, nodes: &[String]) -> Vec<Vec<String>> {
-    let csc = m.transpose();
+fn groups_from_columns(csc: &CsrMatrix, nodes: &[String]) -> Vec<Vec<String>> {
     let mut groups: Vec<Vec<String>> = Vec::new();
     let mut pos_of: BTreeMap<usize, usize> = BTreeMap::new();
     for j in 0..csc.nrows {
@@ -231,7 +232,7 @@ fn groups_from_columns(m: &CsrMatrix, nodes: &[String]) -> Vec<Vec<String>> {
                 best = p;
             }
         }
-        let owner = rows_idx[best];
+        let owner = rows_idx[best] as usize;
         let pos = match pos_of.get(&owner) {
             Some(&p) => p,
             None => {
@@ -245,6 +246,32 @@ fn groups_from_columns(m: &CsrMatrix, nodes: &[String]) -> Vec<Vec<String>> {
     }
     groups.sort_by(|a, b| b.len().cmp(&a.len()));
     groups
+}
+
+/// MCL steps on the CSC of the matrix: one product with `post` (inflation
+/// + prune), then column normalisation. Stops early when an iterate is
+/// bit-identical to the previous one: the step is a deterministic
+/// function of the matrix, so every further iteration would repeat it.
+/// Returns the result and the steps actually run.
+fn mcl_iterate(
+    mut csc: CsrMatrix,
+    iteraciones: usize,
+    post: impl Fn(&mut Column) + Sync,
+) -> (CsrMatrix, usize) {
+    for hechas in 0..iteraciones {
+        let cols = matmat_post_csc(&csc, &post);
+        // Rows of the result are the product's columns: the CSC of the next
+        // matrix (not the matrix itself), so the next product reads it the
+        // same way.
+        let mut next = CsrMatrix::from_rows(cols, csc.ncols);
+        normalize_csc(&mut next);
+        let converged = matrix_bit_eq(&next, &csc);
+        csc = next;
+        if converged {
+            return (csc, hechas + 1);
+        }
+    }
+    (csc, iteraciones)
 }
 
 /// `communities.py:cluster` with explicit options.
@@ -293,25 +320,21 @@ impl MclStart {
     }
 
     fn run(&self, opts: &ClusterOptions) -> Vec<Vec<String>> {
-        let mut m = self.m0.clone();
         let (poda, top_k) = match opts.poda_mcl {
             Some(p) => (p.umbral, p.top_k),
             None => (opts.poda, 40),
         };
-        for _ in 0..opts.iteraciones {
-            // Same product, inflation and prune as `matmat` + `inflate` +
-            // `prune_columns`, but column by column: a column is pruned
-            // as soon as it is complete, so the unpruned square is never
-            // held (bit-identical, see `matmat_post`).
-            m = m.matmat_post(|col| {
-                for (_, v) in col.iter_mut() {
-                    *v = v.powf(opts.inflation);
-                }
-                prune_column(col, poda, top_k);
-            });
-            m.normalize_columns();
-        }
-        groups_from_columns(&m, &self.nodes)
+        // Same product, inflation and prune as `matmat` + `inflate` +
+        // `prune_columns`, column by column (bit-identical, see
+        // `matmat_post_csc`). The state is the CSC of the matrix, so no
+        // transpose is needed per iteration.
+        let (csc, _) = mcl_iterate(self.m0.transpose(), opts.iteraciones, |col| {
+            for (_, v) in col.iter_mut() {
+                *v = v.powf(opts.inflation);
+            }
+            prune_column(col, poda, top_k);
+        });
+        groups_from_columns(&csc, &self.nodes)
     }
 }
 
@@ -339,12 +362,14 @@ pub fn mcl_on_with_poda(
 }
 
 /// One `_mcl_on` run: the partition plus the converged matrix density
-/// and the iteration count (fixed: neither Python nor Rust MCL has an
-/// early convergence stop, so this echoes `iteraciones`).
+/// and the iteration counts (`iteraciones` is the requested count, kept
+/// for output parity; `corridas` is how many actually ran before the
+/// bit-identical early stop, at most `iteraciones`).
 pub struct MclRun {
     pub grupos: Vec<Vec<String>>,
     pub nnz: usize,
     pub iteraciones: usize,
+    pub corridas: usize,
 }
 
 /// `_mcl_on` with explicit parameters and run statistics for the
@@ -358,26 +383,24 @@ pub fn mcl_on_run(
     threshold: f64,
     poda: Option<PodaMcl>,
 ) -> MclRun {
-    let mut m = a.as_f32().setdiag_row_max();
-    m.normalize_columns();
-    for _ in 0..iteraciones {
-        m = m.matmat_post(|col| {
-            for (_, v) in col.iter_mut() {
-                *v = v.powf(inflation);
-            }
-            match poda {
-                Some(p) => prune_column(col, p.umbral, p.top_k),
-                None => col.retain(|&(_, v)| v >= threshold),
-            }
-        });
-        m.normalize_columns();
-    }
-    let nnz = m.nnz();
-    let grupos = groups_from_columns(&m, nodes);
+    let mut csc = a.as_f32().setdiag_row_max().transpose();
+    normalize_csc(&mut csc);
+    let (csc, corridas) = mcl_iterate(csc, iteraciones, |col| {
+        for (_, v) in col.iter_mut() {
+            *v = v.powf(inflation);
+        }
+        match poda {
+            Some(p) => prune_column(col, p.umbral, p.top_k),
+            None => col.retain(|&(_, v)| v >= threshold),
+        }
+    });
+    let nnz = csc.nnz();
+    let grupos = groups_from_columns(&csc, nodes);
     MclRun {
         grupos,
         nnz,
         iteraciones,
+        corridas,
     }
 }
 
@@ -395,6 +418,26 @@ pub fn mcl_on_with(
 /// `_mcl_on` with Python defaults (20 iterations, threshold 1e-5).
 pub fn mcl_on(a: &CsrMatrix, nodes: &[String], inflation: f64) -> Vec<Vec<String>> {
     mcl_on_with(a, nodes, inflation, 20, 1e-5, 30)
+}
+
+/// `mcl_on` for several inflations over one shared start (the start does
+/// not depend on the inflation): same groups as one `mcl_on` per
+/// inflation, without rebuilding the start each time.
+pub fn mcl_on_all(a: &CsrMatrix, nodes: &[String], inflaciones: &[f64]) -> Vec<Vec<Vec<String>>> {
+    let mut start = a.as_f32().setdiag_row_max().transpose();
+    normalize_csc(&mut start);
+    inflaciones
+        .iter()
+        .map(|&inflation| {
+            let (csc, _) = mcl_iterate(start.clone(), 20, |col| {
+                for (_, v) in col.iter_mut() {
+                    *v = v.powf(inflation);
+                }
+                col.retain(|&(_, v)| v >= 1e-5);
+            });
+            groups_from_columns(&csc, nodes)
+        })
+        .collect()
 }
 
 // ----------------------------------------------------------- describe/contrast
@@ -686,12 +729,13 @@ pub fn submodules_with(
     inflaciones: &[f64],
     min_symbols: usize,
 ) -> Vec<SubmoduleRow> {
+    let sym_idx = graph.index();
     let (nodes, idx, a) = matrix(graph, cfg);
     let krows = row_sums(&a);
     let mut mod_order: Vec<String> = Vec::new();
     let mut porm: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for sid in &nodes {
-        let sym = graph.symbol(sid).expect("matrix node is a symbol");
+        let sym = sym_idx.get(sid).expect("matrix node is a symbol");
         let module = cfg.module_of(&sym.file);
         if !porm.contains_key(&module) {
             mod_order.push(module.clone());
@@ -773,6 +817,7 @@ pub struct MergeRow {
 
 /// `communities.py:merges` with explicit minimum module size.
 pub fn merges_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Vec<MergeRow> {
+    let sym_idx = graph.index();
     let (nodes, idx, a) = matrix(graph, cfg);
     let m2: f64 = a.data.iter().sum();
     if m2 == 0.0 {
@@ -782,7 +827,7 @@ pub fn merges_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Ve
     let mut mod_order: Vec<String> = Vec::new();
     let mut porm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for sid in &nodes {
-        let sym = graph.symbol(sid).expect("matrix node is a symbol");
+        let sym = sym_idx.get(sid).expect("matrix node is a symbol");
         let module = cfg.module_of(&sym.file);
         if !porm.contains_key(&module) {
             mod_order.push(module.clone());
@@ -805,7 +850,7 @@ pub fn merges_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Ve
             for &r in ia {
                 let (cols, vals) = a.row(r);
                 for (pos, &c) in cols.iter().enumerate() {
-                    if in_b.contains(&c) {
+                    if in_b.contains(&(c as usize)) {
                         between += vals[pos];
                     }
                 }
@@ -848,12 +893,13 @@ pub struct IslandRow {
 
 /// `communities.py:islands` with explicit minimum file size.
 pub fn islands_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> Vec<IslandRow> {
+    let sym_idx = graph.index();
     let (nodes, idx, a) = matrix(graph, cfg);
     let krows = row_sums(&a);
     let mut file_order: Vec<String> = Vec::new();
     let mut por_arch: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for sid in &nodes {
-        let sym = graph.symbol(sid).expect("matrix node is a symbol");
+        let sym = sym_idx.get(sid).expect("matrix node is a symbol");
         if !por_arch.contains_key(&sym.file) {
             file_order.push(sym.file.clone());
             por_arch.insert(sym.file.clone(), Vec::new());
@@ -926,7 +972,7 @@ pub fn islands_with(graph: &Graph, cfg: &ProjectConfig, min_symbols: usize) -> V
             .map(|c| {
                 let mut names: Vec<String> = c
                     .iter()
-                    .map(|&i| graph.symbol(&ms[i]).expect("island symbol").name.clone())
+                    .map(|&i| sym_idx.get(&ms[i]).expect("island symbol").name.clone())
                     .collect();
                 names.sort();
                 names

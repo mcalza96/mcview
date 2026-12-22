@@ -678,6 +678,9 @@ pub fn run(json: bool, force: bool) -> i32 {
             cola
         );
     }
+    // T-RUST-19DE: the same card the hook and the MCP instructions carry,
+    // from the single source in `crate::card::CARD` (no hand copy).
+    println!("\nThe command for each question:\n{}", crate::card::CARD);
     println!();
     0
 }

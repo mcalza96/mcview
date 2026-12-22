@@ -183,6 +183,7 @@ pub fn build(
     rank: &BTreeMap<String, f64>,
     obs: Option<&BTreeMap<String, i64>>,
 ) -> Blueprint {
+    let idx = graph.index();
     let mut level_of: BTreeMap<String, String> = BTreeMap::new();
     for lv in LEVEL_ORDER {
         if let Some(ids) = graph.levels.get(lv) {
@@ -204,7 +205,7 @@ pub fn build(
     let mut seen: Vec<String> = Vec::new();
     let mut accs: BTreeMap<String, Acc> = BTreeMap::new();
     for (sid, r) in rank {
-        let Some(s) = graph.symbol(sid) else { continue };
+        let Some(s) = idx.get(sid) else { continue };
         let m = cfg.module_of(&s.file);
         let acc = accs.entry(m.clone()).or_insert_with(|| {
             seen.push(m);
@@ -275,7 +276,7 @@ pub fn build(
     let mut strong: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut sample: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for (o, ds) in &graph.edges {
-        let Some(so) = graph.symbol(o) else { continue };
+        let Some(so) = idx.get(o) else { continue };
         let a = cfg.module_of(&so.file);
         let firmes: BTreeSet<&str> = graph
             .strong_edges
@@ -286,7 +287,7 @@ pub fn build(
         let mut targets: Vec<&String> = ds.iter().collect();
         targets.sort();
         for d in targets {
-            let Some(sd) = graph.symbol(d) else { continue };
+            let Some(sd) = idx.get(d) else { continue };
             let b = cfg.module_of(&sd.file);
             if a == b {
                 continue;
@@ -331,7 +332,7 @@ pub fn build(
             let (ids, err) = resolve_declared(graph, cfg, o);
             if err.is_none() {
                 for i in &ids {
-                    if let Some(s) = graph.symbol(i) {
+                    if let Some(s) = idx.get(i) {
                         alcanza.insert(cfg.module_of(&s.file));
                     }
                 }

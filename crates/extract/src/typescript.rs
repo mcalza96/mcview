@@ -25,6 +25,7 @@
 //! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
 //! `core.blocks` finds no Python def and yields `[]` for every TS file.
 
+use crate::children_of;
 use mcview_facts::{
     AwaitStep, DecoratorEntry, FileFacts, FunctionWaits, ImportBinding, LocaleScope, Reexport,
     RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
@@ -219,12 +220,6 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
 fn declared_name(node: Node, src: &str) -> Option<String> {
     node.child_by_field_name("name")
         .map(|n| text(n, src).to_owned())
-}
-
-fn children_of<'a>(node: Node<'a>) -> Vec<Node<'a>> {
-    (0..node.child_count())
-        .filter_map(|i| node.child(i))
-        .collect()
 }
 
 /// `ts.py:_walk`: preorder, children left to right.

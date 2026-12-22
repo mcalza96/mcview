@@ -37,7 +37,7 @@ fn grafo() -> Graph {
 
 const FORMAS: [&str; 4] = ["app/a.py:login", "app/a.py::login", "app/a.py:4", "login"];
 
-fn config(puerta: &str) -> ProjectConfig {
+fn con_puerta(puerta: &str) -> ProjectConfig {
     ProjectConfig {
         surfaces: BTreeMap::from([("web".to_owned(), vec![puerta.to_owned()])]),
         modules: BTreeMap::from([("A".to_owned(), vec!["app/".to_owned()])]),
@@ -53,7 +53,7 @@ fn ids(xs: &[&str]) -> BTreeSet<String> {
 fn el_atlas_entra_por_el_simbolo_en_las_cuatro_formas() {
     let g = grafo();
     for forma in FORMAS {
-        let r = from_surface(&g, &config(forma), "web");
+        let r = from_surface(&g, &con_puerta(forma), "web");
         assert_eq!(r.error, None, "{forma}");
         assert_eq!(r.entries, ids(&["app/a.py:4:login"]), "{forma}: entradas");
         assert_eq!(
@@ -72,7 +72,7 @@ fn el_despacho_se_reconoce_en_las_cuatro_formas() {
         vec!["app/a.py:8:aparte".to_owned()],
     )]);
     for forma in FORMAS {
-        let mut cfg = config("login");
+        let mut cfg = con_puerta("login");
         cfg.dispatch = BTreeMap::from([
             ("at".to_owned(), forma.to_owned()),
             ("opens".to_owned(), "decorator:tool".to_owned()),
@@ -87,7 +87,7 @@ fn el_despacho_se_reconoce_en_las_cuatro_formas() {
 fn el_plano_ubica_la_puerta_en_su_modulo_en_las_cuatro_formas() {
     let g = grafo();
     for forma in FORMAS {
-        let cfg = config(forma);
+        let cfg = con_puerta(forma);
         let plano = blueprint_build(&g, &cfg, &pagerank(&g, &cfg), None);
         assert_eq!(plano.doors[0].enters, ["A"], "{forma}");
     }

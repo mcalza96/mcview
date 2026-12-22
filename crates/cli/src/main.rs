@@ -40,6 +40,7 @@ mod check_dead;
 mod init;
 mod invocaciones;
 mod mcp;
+mod modo;
 mod procedencia;
 mod cmd_atlas;
 mod cmd_blueprint;
@@ -69,12 +70,16 @@ mod cmd_walkthrough;
 
 use mcview_facts::{discover, Config as FactsConfig};
 use mcview_index::Index;
+use modo::{modo, Modo};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
 #[derive(Debug, Default)]
 struct Args {
+    /// Las opciones tal como se escribieron: un valor por defecto no dice si
+    /// alguien lo pidió.
+    pub(crate) dados: Vec<String>,
     pub(crate) config: Option<String>,
     pub(crate) project: Option<String>,
     pub(crate) json: bool,
@@ -199,6 +204,7 @@ fn parse_args() -> Args {
             i += 1;
             continue;
         }
+        a.dados.push(flag.to_owned());
         match flag {
             "--config" => a.config = Some(next_value("--config")),
             "--project" => a.project = Some(next_value("--project")),
@@ -385,29 +391,33 @@ fn main() {
         }
     }
     let args = parse_args();
+    let modo = modo(&args);
+    if let Some(e) = modo::sin_efecto(&args, modo) {
+        usage_error(&e);
+    }
 
     // --mcp runs before everything, like `mcview.py --mcp`: the server
     // resolves its own config per call.
-    if args.mcp {
+    if modo == Modo::Mcp {
         std::process::exit(mcp::serve());
     }
 
     // T-RUST-19AO: `--version` imprime la versión del workspace y sale 0.
-    if args.version {
+    if modo == Modo::Version {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
     // --init runs before config discovery, like `mcview.py --init`: it exists
     // for the repo that does not have a config yet.
-    if args.init {
+    if modo == Modo::Init {
         std::process::exit(init::run(args.json, args.force));
     }
 
     // --check-dead runs before config discovery: it verifies candidates
     // over an explicit --root tree (its stdin may be another repo's
     // --status JSON), so no config of its own applies.
-    if args.check_dead {
+    if modo == Modo::CheckDead {
         let Some(root) = args.check_root else {
             usage_error("--check-dead needs --root");
         };
@@ -440,7 +450,7 @@ fn main() {
 
     // --reindex: build/update the caches before opening (the stale
     // count is measured against the pre-run cache, like Python's).
-    if args.reindex {
+    if modo == Modo::Reindex {
         let t = Instant::now();
         match Index::reindex(Path::new(&cfg_path)) {
             Ok(r) => {
@@ -505,145 +515,64 @@ fn main() {
         generated: BTreeSet::new(),
     };
 
-    run_modes(&mut ctx);
+    run_modes(&mut ctx, modo);
     // Salida común: el índice no se destruye (el sistema recupera la
     // memoria al salir) y la caché se guarda antes, porque saltar los
     // destructores también salta el `Drop` de `DiskCache`.
     finish(&ctx, 0);
 }
 
-/// Despacha el modo pedido por los flags sobre el índice ya abierto.
-fn run_modes(ctx: &mut Ctx) {
-    // --duplicates [TARGET] [--all] (T-RUST-17A): TODOS los duplicados
-    // del proyecto, o solo los que tocan TARGET, sin preview ni tope.
-    // El `--all` (args.todas) se acepta; listar todo es el modo mismo.
-    if ctx.args.duplicates_mode {
-        // T-RUST-18K (área `generated`, M-417): el conjunto se pide una vez
-        // y solo aquí: los grupos generados van al final, marcados.
-        ctx.generated = ctx.index.generated_files().clone();
-        let code = cmd_duplicates::run(ctx);
-        finish(ctx, code);
+/// Despacha el modo sobre el índice ya abierto.
+fn run_modes(ctx: &mut Ctx, modo: Modo) {
+    match modo {
+        Modo::Duplicates => {
+            // T-RUST-18K (área `generated`, M-417): los grupos generados van
+            // al final, marcados.
+            ctx.generated = ctx.index.generated_files().clone();
+            let code = cmd_duplicates::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Views => cmd_views::run(ctx),
+        Modo::Orient => cmd_orient::run(ctx),
+        Modo::NoConsumer | Modo::Primitives | Modo::Services | Modo::Bridges => {
+            cmd_services::run(ctx)
+        }
+        Modo::Walkthrough => cmd_walkthrough::run(ctx),
+        Modo::Blueprint => cmd_blueprint::run(ctx),
+        Modo::Reach => cmd_reach::run(ctx),
+        Modo::Seams => cmd_seams::run(ctx),
+        Modo::Risk => cmd_risk::run(ctx),
+        Modo::Islands => cmd_islands::run(ctx),
+        Modo::Hierarchy => cmd_hierarchy::run(ctx),
+        Modo::K => cmd_k::run(ctx),
+        Modo::Modules => cmd_modules::run(ctx),
+        Modo::Propose | Modo::Locks => {
+            let code = cmd_locks::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Sequence => {
+            let code = cmd_sequence::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Route => cmd_route::run(ctx),
+        Modo::Latency => cmd_latency::run(ctx),
+        Modo::Atlas => cmd_atlas::run(ctx),
+        Modo::Map => cmd_map::run(ctx),
+        Modo::Status => {
+            // T-RUST-18K (área `generated`, M-417): `--status` aparta el
+            // generado y lo cuenta aparte.
+            ctx.generated = ctx.index.generated_files().clone();
+            cmd_status::run(ctx);
+        }
+        Modo::Resumen => cmd_summary::run(ctx),
+        Modo::Mcp
+        | Modo::Version
+        | Modo::Init
+        | Modo::CheckDead
+        | Modo::Diff
+        | Modo::Reindex
+        | Modo::Exists => unreachable!("respondido antes de abrir el índice"),
     }
-
-    // --views: structural + lexical + evolutionary (T-RUST-07C).
-    // Python exige numpy/scipy aquí (`require_algebra`); el puerto
-    // Rust no los necesita —la misma matemática corre sin ellos— así
-    // que el modo responde siempre (delta declarado frente al oráculo
-    // sin dependencias, que sale con el mensaje de instalación).
-    if ctx.args.all_views {
-        cmd_views::run(ctx);
-        return;
-    }
-
-    // --orient: con twins salvo `--no-twins`; `--flow` adjunta la ruta y
-    // habilita `--html`/`--mermaid` (mapa o secuencia), en ese orden de
-    // precedencia, como `mcview.py`. Sin flow esos flags no hacen nada.
-    if ctx.args.orient.is_some() {
-        cmd_orient::run(ctx);
-        return;
-    }
-
-    // El grafo se pide prestado tras la rama --orient (que muta el
-    // índice vía `index.orient`) y sirve al resto de modos sin clonarlo.
-    if ctx.args.no_consumer || ctx.args.primitives || ctx.args.services || ctx.args.bridges {
-        cmd_services::run(ctx);
-        return;
-    }
-
-    if ctx.args.walkthrough.is_some() {
-        cmd_walkthrough::run(ctx);
-        return;
-    }
-
-    if ctx.args.blueprint {
-        cmd_blueprint::run(ctx);
-        return;
-    }
-
-    if ctx.args.reach {
-        cmd_reach::run(ctx);
-        return;
-    }
-
-    if ctx.args.seams {
-        cmd_seams::run(ctx);
-        return;
-    }
-
-    if ctx.args.risk {
-        cmd_risk::run(ctx);
-        return;
-    }
-
-    if ctx.args.islands {
-        cmd_islands::run(ctx);
-        return;
-    }
-
-    if ctx.args.hierarchy {
-        cmd_hierarchy::run(ctx);
-        return;
-    }
-
-    if ctx.args.k {
-        cmd_k::run(ctx);
-        return;
-    }
-
-    if ctx.args.modules_flag {
-        cmd_modules::run(ctx);
-        return;
-    }
-
-    if ctx.args.locks || ctx.args.propose.is_some() {
-        let code = cmd_locks::run(ctx);
-        finish(ctx, code);
-    }
-
-    // --sequence + --decisions: el árbol de decisiones sobre el weave.
-    if ctx.args.sequence.is_some() {
-        let code = cmd_sequence::run(ctx);
-        finish(ctx, code);
-    }
-
-    if ctx.args.route.is_some() {
-        cmd_route::run(ctx);
-        return;
-    }
-
-    // T-RUST-19J: `--latency RUTA` — cadena de navegación y sus costuras.
-    if ctx.args.latency.is_some() {
-        cmd_latency::run(ctx);
-        return;
-    }
-
-    if ctx.args.atlas {
-        cmd_atlas::run(ctx);
-        return;
-    }
-
-    if ctx.args.map {
-        cmd_map::run(ctx);
-        return;
-    }
-
-    // `--status`: espejo de la rama homónima de `mcview.py` — lista un
-    // nivel (`--status DEAD_CANDIDATE [--limit N] [--json]`); quien está
-    // probado en runtime sale `ALIVE_PROVEN`. En `DEAD_CANDIDATE` además
-    // ordenan primero las dos señales de T-RUST-18O (resto de
-    // refactorización, chequeo sin conectar) y salen como campo `señal`
-    // en el JSON. Sin señal el orden relativo no cambia (archivo, id).
-    // T-RUST-18S afina 'chequeo': solo funciones/métodos a mano no-test,
-    // doc solo en su primera línea.
-    if ctx.args.status.is_some() {
-        // T-RUST-18K (área `generated`, M-417): `--status` aparta el
-        // generado (se cuenta aparte); ningún otro modo de aquí lo usa.
-        ctx.generated = ctx.index.generated_files().clone();
-        cmd_status::run(ctx);
-        return;
-    }
-
-    cmd_summary::run(ctx);
 }
 
 /// Salida común del CLI: vacía stdout, guarda la caché de forma explícita y

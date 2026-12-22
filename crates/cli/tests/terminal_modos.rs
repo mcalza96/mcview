@@ -279,3 +279,82 @@ fn solo_el_resumen_paga_los_duplicados() {
         assert!(!calcula(modo), "{modo:?}");
     }
 }
+
+#[test]
+fn un_modificador_que_el_modo_no_lee_es_error_de_uso() {
+    let dir = Dir(fixture("modificadores"));
+    proyecto_sin_camino(&dir.0);
+    for (args, flag) in [
+        (&["--workshop"][..], "--workshop"),
+        (&["--from", "x"], "--from"),
+        (&["--atlas", "--workshop", "--from", "x"], "--from"),
+        (&["--atlas", "--html"], "--html"),
+        (&["--sequence", "entrada", "--all", "--to", "medio"], "--to"),
+        (&["--sequence", "entrada", "--weak"], "--weak"),
+        (&["--sequence", "entrada", "--full"], "--full"),
+        (&["--sequence", "entrada", "--all", "--html"], "--html"),
+        (&["--sequence", "entrada", "--json", "--mermaid"], "--mermaid"),
+        (&["--sequence", "entrada", "--no-collapse"], "--no-collapse"),
+        (&["--orient", "entrada", "--cross"], "--cross"),
+        (&["--orient", "entrada", "--html"], "--html"),
+        (&["--orient", "entrada", "--mermaid", "map"], "--mermaid"),
+        (&["--orient", "entrada", "--flow", "--html", "--json"], "--json"),
+        (&["--orient", "entrada", "--depth", "4"], "--depth"),
+        (&["--map", "--flow"], "--flow"),
+        (&["--map", "--runtime"], "--runtime"),
+        (&["--map", "--limit", "3"], "--limit"),
+        (&["--map", "--no-duplicates"], "--no-duplicates"),
+        (&["--risk", "--limit", "3"], "--limit"),
+        (&["--locks", "--weights", "1,1,1"], "--weights"),
+        (&["--k", "--inflation", "2"], "--inflation"),
+        (&["--map", "--fan-in", "2"], "--fan-in"),
+        (&["--map", "--lang", "python"], "--lang"),
+        (&["--map", "--png", "x.png"], "--png"),
+        (&["--map", "--force"], "--force"),
+        (&["--map", "--procedencia"], "--procedencia"),
+        (&["--map", "--root", "."], "--root"),
+        (&["--reindex", "--json"], "--json"),
+        (&["--version", "--json"], "--json"),
+        (&["--check-dead", "--root", ".", "--config", "mcview.toml"], "--config"),
+        (&["--mcp", "--config", "mcview.toml"], "--config"),
+        (&["--mcp", "--project", "x"], "--project"),
+        (&["--map", "--config", "mcview.toml", "--project", "x"], "--project"),
+    ] {
+        let (code, out, err) = run(&dir.0, args);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        assert_eq!(out, "", "{args:?}");
+        assert!(
+            err.starts_with(&format!("mcview: {flag} has no effect in this command")),
+            "{args:?}: {err}"
+        );
+    }
+    let (_, _, err) = run(&dir.0, &["--config", "mcview.toml", "--mcp"]);
+    assert!(err.contains("with --mcp each call picks its own with projectPath"), "{err}");
+}
+
+#[test]
+fn los_modificadores_que_el_modo_lee_pasan() {
+    let dir = Dir(fixture("modificadores-ok"));
+    proyecto_sin_camino(&dir.0);
+    for args in [
+        &["--config", "mcview.toml", "--json", "--no-duplicates"][..],
+        &["--duplicates", "--all", "--json"],
+        &["--orient", "entrada", "--no-twins", "--flow", "--cross", "--html"],
+        &["--orient", "entrada", "--flow", "--mermaid", "map"],
+        &["--sequence", "entrada", "--all", "--weak", "--full", "--depth", "2", "--runtime", "--json"],
+        &["--sequence", "entrada", "--to", "medio", "--html"],
+        &["--sequence", "principal▸entrada", "--to", "principal▸medio", "--decisions", "--no-collapse", "--html"],
+        &["--status", "DEAD_CANDIDATE", "--limit", "1", "--json"],
+        &["--risk", "--limit", "1", "--json"],
+        &["--reach", "--limit", "1"],
+        &["--bridges", "--html"],
+        &["--blueprint", "--runtime", "--json"],
+        &["--atlas", "--from", "entrada", "--json"],
+        &["--atlas", "--workshop"],
+        &["--modules", "--inflation", "1.5"],
+        &["--check-dead", "--root", ".", "--symbols", "medio", "--git", "--json"],
+    ] {
+        let (code, _, err) = run(&dir.0, args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+    }
+}

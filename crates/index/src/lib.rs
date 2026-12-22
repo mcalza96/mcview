@@ -25,7 +25,7 @@
 //! [`Index::facts_hash`]) plus the index version and a fingerprint of
 //! the config:
 //!
-//! - **In memory**: the resolved graph, views graph, PageRank and —
+//! - **In memory**: the views graph, PageRank and —
 //!   once asked — the duplicates report are rebuilt only when the
 //!   facts hash changes. A repeated query with no change is a hit.
 //! - **On disk**: per-file facts through the T-RUST-10A driver cache
@@ -126,15 +126,12 @@ pub struct FlowData {
     pub services: Option<FlowServices>,
 }
 
-/// Derived state for one facts hash. `resolved` is usually absent: the
-/// derivation consumes the resolved graph into the views graph, exactly
-/// like a disk hit (which restores only the views graph).
+/// Derived state for one facts hash.
 struct Derived {
     hash: String,
     views: ViewsGraph,
     rank: BTreeMap<String, f64>,
     duplicates: Option<DuplicatesReport>,
-    resolved: Option<mcview_graph::Graph>,
 }
 
 /// Lazy facts of a fast-path open (T-RUST-19CS): the pack as loaded and
@@ -759,7 +756,6 @@ impl Index {
                         views,
                         rank,
                         duplicates,
-                        resolved: None,
                     });
                     return;
                 }
@@ -772,8 +768,7 @@ impl Index {
         _tb.end();
         let _tv = timings::Stage::new("to_views_graph");
         // El grafo resuelto se consume al armar las vistas: no se guarda una
-        // segunda copia completa (el MCP lo reconstruye si una ruta de locks
-        // lo necesita, igual que tras un acierto de caché en disco).
+        // segunda copia completa.
         let views = derived::to_views_graph(resolved);
         _tv.end();
         let _tp = timings::Stage::new("pagerank");
@@ -784,7 +779,6 @@ impl Index {
             views,
             rank,
             duplicates: None,
-            resolved: None,
         });
         let _ts = timings::Stage::new("save_derived");
         self.save_derived();
@@ -848,19 +842,6 @@ impl Index {
     pub fn views_graph(&mut self) -> &ViewsGraph {
         self.ensure_derived();
         &self.derived.as_ref().expect("derived ensured").views
-    }
-
-    /// The resolved graph, only when some path kept it. The normal
-    /// derivation consumes it into the views graph (absent, like a
-    /// disk-cache hit); the MCP rebuilds it from facts if a locks path
-    /// needs it.
-    pub fn resolved_graph(&mut self) -> Option<&mcview_graph::Graph> {
-        self.ensure_derived();
-        self.derived
-            .as_ref()
-            .expect("derived ensured")
-            .resolved
-            .as_ref()
     }
 
     /// Personalised PageRank over the views graph (cached like the graph).

@@ -235,20 +235,6 @@ pub fn draw(
     cuts: &[BlueprintCut],
     caveats: &[(String, String)],
 ) -> String {
-    // The cuts the blueprint really has, by `at` or `id` — only read
-    // for the write-only `ojo` mark in Python, kept here for the shape.
-    let real: BTreeSet<String> = cuts
-        .iter()
-        .map(|c| {
-            let at = c.at.clone().flatten().unwrap_or_default();
-            if at.is_empty() {
-                c.id.clone().unwrap_or_default()
-            } else {
-                at
-            }
-        })
-        .collect();
-    let _ = real;
     let declared: Vec<Banda> = spec
         .cut
         .iter()

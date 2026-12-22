@@ -1,0 +1,1792 @@
+//! Subcomando `oraculo-rust` (T-RUST-19DA): mide cuánto de las llamadas de
+//! Rust resuelve mcview contra el compilador como verdad independiente.
+//!
+//! Uso:
+//! ```text
+//! cargo run -p xtask -- oraculo-rust [--manifiesto <ruta>] [--crate <nombre>]
+//!                                    [--json <ruta>] [--dir-trabajo <dir>] [--conservar]
+//! ```
+//!
+//! Para cada crate del manifiesto congelado (`xtask/oraculo-rust.toml`: crate,
+//! commit y features, decididos ANTES de la primera corrida) se hace:
+//!
+//! 1. se trae el árbol (las entradas `git` a una carpeta temporal fijada al
+//!    commit; la entrada `local` es este checkout);
+//! 2. se compilan sus paquetes con `cargo rustc -- -Zdump-mir=nll`, que imprime
+//!    el MIR con spans de origen: es el oráculo. Se usa `-Zdump-mir` y no
+//!    `--emit=mir` porque en estable solo el volcado NLL imprime el span de cada
+//!    sentencia, y `RUSTC_BOOTSTRAP=1` porque no hay toolchain nightly instalada
+//!    (no se instala ninguna);
+//! 3. se leen del MIR los pares (sitio de llamada → definición) y se comparan
+//!    con los hechos de mcview del mismo árbol (índice + grafo resuelto), que
+//!    dan (sitio → símbolo resuelto);
+//! 4. cada llamada del compilador se cuenta una vez: `correcta` (mcview la
+//!    resolvió al mismo símbolo), `incorrecta` (la resolvió a otro),
+//!    `faltante` (no la resolvió) o `desconocida` (el destino no es una
+//!    definición del crate: std, dependencia, despacho dinámico, closure o
+//!    desugaring: no hay nada que comparar en el proyecto).
+//!
+//! Esto SOLO MIDE: no cambia la resolución de llamadas. El oráculo no entra al
+//! gate (necesita toolchain y red). El JSON (`--json`) lleva cada discrepancia
+//! (incorrecta y faltante) con archivo:línea, lo que dice el compilador y lo
+//! que dice mcview; las desconocidas se resumen por causa.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::regresion::raiz_workspace;
+use crate::util;
+
+const AYUDA: &str = "\
+uso: cargo run -p xtask -- oraculo-rust [--manifiesto <ruta>] [--crate <nombre>]\n\
+                                   [--json <ruta>] [--dir-trabajo <dir>] [--conservar]\n\
+\n\
+Mide las llamadas de Rust que mcview resuelve contra el compilador (MIR),\n\
+sobre el manifiesto congelado xtask/oraculo-rust.toml. Solo mide: no entra\n\
+al gate (necesita toolchain y red).\n\
+\n\
+  --manifiesto <ruta>  TOML con [[crates]] (default: xtask/oraculo-rust.toml)\n\
+  --crate <nombre>     mide solo esa entrada del manifiesto\n\
+  --json <ruta>        escribe el JSON de discrepancias en <ruta>\n\
+  --dir-trabajo <dir>  dónde dejar copias y volcados MIR (default: temp del sistema)\n\
+  --conservar          no borra el directorio de trabajo al terminar";
+
+const CORRECTA: usize = 0;
+const INCORRECTA: usize = 1;
+const FALTANTE: usize = 2;
+const DESCONOCIDA: usize = 3;
+const ETIQUETAS: [&str; 4] = ["correcta", "incorrecta", "faltante", "desconocida"];
+
+// ─────────────────────────── manifiesto ───────────────────────────
+
+/// Una entrada congelada del manifiesto: qué crate se mide, en qué commit y
+/// con qué features.
+#[derive(Debug, Clone)]
+struct Entrada {
+    nombre: String,
+    /// `local` (este checkout) o `git` (se trae a una carpeta temporal).
+    tipo: String,
+    commit: String,
+    url: Option<String>,
+    paquetes: Vec<String>,
+    features: Vec<String>,
+}
+
+fn textos(v: Option<&toml::Value>, clave: &str) -> Vec<String> {
+    match v.and_then(|x| x.get(clave)) {
+        Some(toml::Value::Array(items)) => items
+            .iter()
+            .filter_map(|i| i.as_str().map(str::to_owned))
+            .collect(),
+        Some(toml::Value::String(s)) => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn leer_manifiesto(ruta: &Path) -> Result<Vec<Entrada>, String> {
+    let texto = std::fs::read_to_string(ruta)
+        .map_err(|e| format!("no se pudo leer {}: {e}", ruta.display()))?;
+    let doc: toml::Value = toml::from_str(&texto)
+        .map_err(|e| format!("{}: TOML inválido: {e}", ruta.display()))?;
+    let lista = doc
+        .get("crates")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("{}: falta la lista [[crates]]", ruta.display()))?;
+    let mut salida = Vec::new();
+    for item in lista {
+        let nombre = item
+            .get("nombre")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("{}: una entrada [[crates]] no tiene 'nombre'", ruta.display()))?
+            .to_owned();
+        let tipo = item
+            .get("tipo")
+            .and_then(|v| v.as_str())
+            .unwrap_or("local")
+            .to_owned();
+        let commit = item
+            .get("commit")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("{}: '{nombre}' no declara 'commit'", ruta.display()))?
+            .to_owned();
+        let mut paquetes = textos(Some(item), "paquetes");
+        paquetes.extend(textos(Some(item), "paquete"));
+        if paquetes.is_empty() {
+            return Err(format!("{}: '{nombre}' no declara 'paquetes'", ruta.display()));
+        }
+        salida.push(Entrada {
+            nombre,
+            tipo,
+            commit,
+            url: item.get("url").and_then(|v| v.as_str()).map(str::to_owned),
+            paquetes,
+            features: textos(Some(item), "features"),
+        });
+    }
+    Ok(salida)
+}
+
+fn manifiesto_default() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("oraculo-rust.toml")
+}
+
+// ─────────────────────────── opciones ───────────────────────────
+
+#[derive(Debug)]
+struct Opciones {
+    manifiesto: PathBuf,
+    solo: Option<String>,
+    json: Option<PathBuf>,
+    dir_trabajo: Option<PathBuf>,
+    conservar: bool,
+}
+
+fn opciones(args: &[String]) -> Result<Opciones, String> {
+    let mut op = Opciones {
+        manifiesto: manifiesto_default(),
+        solo: None,
+        json: None,
+        dir_trabajo: None,
+        conservar: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let valor = |i: usize| {
+            args.get(i + 1)
+                .cloned()
+                .ok_or_else(|| format!("{} necesita un valor", args[i]))
+        };
+        match args[i].as_str() {
+            "--manifiesto" => {
+                op.manifiesto = PathBuf::from(valor(i)?);
+                i += 1;
+            }
+            "--crate" => {
+                op.solo = Some(valor(i)?);
+                i += 1;
+            }
+            "--json" => {
+                op.json = Some(PathBuf::from(valor(i)?));
+                i += 1;
+            }
+            "--dir-trabajo" => {
+                op.dir_trabajo = Some(PathBuf::from(valor(i)?));
+                i += 1;
+            }
+            "--conservar" => op.conservar = true,
+            otro => return Err(format!("argumento desconocido: {otro}\n\n{AYUDA}")),
+        }
+        i += 1;
+    }
+    Ok(op)
+}
+
+// ─────────────────────────── entrada ───────────────────────────
+
+pub fn run(args: &[String]) -> i32 {
+    if args.iter().any(|a| a == "--ayuda" || a == "-h") {
+        println!("{AYUDA}");
+        return 0;
+    }
+    match correr(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("oraculo-rust: {e}");
+            1
+        }
+    }
+}
+
+/// Directorio de trabajo con borrado al salir (salvo `--conservar`): ahí viven
+/// el clon externo, sus volcados MIR y los de mcview.
+struct Temporal {
+    dir: PathBuf,
+    conservar: bool,
+}
+
+impl Drop for Temporal {
+    fn drop(&mut self) {
+        if !self.conservar {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+fn correr(args: &[String]) -> Result<(), String> {
+    let op = opciones(args)?;
+    let entradas = leer_manifiesto(&op.manifiesto)?;
+    let seleccionadas: Vec<&Entrada> = entradas
+        .iter()
+        .filter(|e| op.solo.as_deref().is_none_or(|s| s == e.nombre))
+        .collect();
+    if seleccionadas.is_empty() {
+        return Err(format!(
+            "ningún crate del manifiesto {} coincide con {:?}",
+            op.manifiesto.display(),
+            op.solo
+        ));
+    }
+
+    let base = op.dir_trabajo.clone().unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&base)
+        .map_err(|e| format!("no se pudo crear {}: {e}", base.display()))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let dir = base.join(format!(
+        "mcview-oraculo-rust-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
+    // Absoluto: el volcado MIR se pasa a rustc, que corre con el cwd del árbol
+    // medido; una ruta relativa se resolvería contra ese árbol y no contra este.
+    let dir = std::fs::canonicalize(&dir)
+        .map_err(|e| format!("no se pudo resolver {}: {e}", dir.display()))?;
+    let _temporal = Temporal {
+        dir: dir.clone(),
+        conservar: op.conservar,
+    };
+
+    // Sin caché en disco: la medición no escribe .mcview dentro de los árboles
+    // medidos y dos corridas sobre el mismo árbol leen lo mismo.
+    std::env::set_var("MCVIEW_EXTRACT_NO_CACHE", "1");
+
+    let mut filas: Vec<Fila> = Vec::new();
+    let mut resumen_json: Vec<serde_json::Value> = Vec::new();
+    let mut errores: Vec<String> = Vec::new();
+    for entrada in seleccionadas.iter().copied() {
+        match medir_entrada(entrada, &dir) {
+            Ok((fila, json)) => {
+                filas.push(fila);
+                resumen_json.push(json);
+            }
+            Err(e) => errores.push(format!("{}: {e}", entrada.nombre)),
+        }
+    }
+
+    imprimir_tabla(&filas);
+    imprimir_causas(&filas);
+
+    if let Some(ruta) = &op.json {
+        let doc = serde_json::json!({
+            "version": 1,
+            "rustc": version_rustc(),
+            "manifiesto": op.manifiesto.display().to_string(),
+            "crates": resumen_json,
+        });
+        let texto = serde_json::to_string_pretty(&doc)
+            .map_err(|e| format!("no se pudo serializar el JSON: {e}"))?;
+        std::fs::write(ruta, texto)
+            .map_err(|e| format!("no se pudo escribir {}: {e}", ruta.display()))?;
+        println!("\njson: {}", ruta.display());
+    }
+    if !op.conservar {
+        println!("temporal borrado: {}", dir.display());
+    } else {
+        println!("temporal conservado: {}", dir.display());
+    }
+
+    if errores.is_empty() {
+        Ok(())
+    } else {
+        Err(errores.join("; "))
+    }
+}
+
+fn version_rustc() -> String {
+    Command::new("rustc")
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_else(|| "rustc desconocido".to_owned())
+}
+
+// ─────────────────────────── árboles ───────────────────────────
+
+fn git(raiz: &Path, args: &[&str]) -> Result<(), String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(raiz)
+        .output()
+        .map_err(|e| format!("`git {}` no arrancó: {e}", args.join(" ")))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "`git {}` falló en {}: {}",
+        args.join(" "),
+        raiz.display(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
+}
+
+fn head_git(raiz: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(raiz)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Deja el árbol de la entrada listo para medir y devuelve su raíz. Las
+/// entradas `git` viven bajo `trabajo` y se borran con él.
+fn preparar_arbol(entrada: &Entrada, trabajo: &Path) -> Result<PathBuf, String> {
+    match entrada.tipo.as_str() {
+        "local" => {
+            let raiz = raiz_workspace();
+            match head_git(&raiz) {
+                Some(head) if !head.starts_with(&entrada.commit) => println!(
+                    "aviso: {}: el árbol actual (HEAD {head}) no es el commit congelado ({}); \
+                     se mide el árbol actual y MIR y hechos salen del mismo árbol",
+                    entrada.nombre, entrada.commit
+                ),
+                _ => {}
+            }
+            Ok(raiz)
+        }
+        "git" => {
+            let url = entrada
+                .url
+                .as_deref()
+                .ok_or_else(|| format!("'{}' es tipo git y no declara 'url'", entrada.nombre))?;
+            let destino = trabajo.join("repos").join(&entrada.nombre);
+            std::fs::create_dir_all(&destino)
+                .map_err(|e| format!("no se pudo crear {}: {e}", destino.display()))?;
+            git(&destino, &["init", "--quiet"])?;
+            git(&destino, &["remote", "add", "origin", url])?;
+            git(
+                &destino,
+                &["fetch", "--quiet", "--depth", "1", "origin", &entrada.commit],
+            )
+            .map_err(|e| {
+                format!("{e}\nno se pudo traer {url} en el commit {}", entrada.commit)
+            })?;
+            git(&destino, &["checkout", "--quiet", "--detach", "FETCH_HEAD"])?;
+            Ok(destino)
+        }
+        otro => Err(format!("tipo de crate desconocido: '{otro}' (espero local o git)")),
+    }
+}
+
+// ─────────────────────────── índice de mcview ───────────────────────────
+
+struct Simbolo {
+    nombre: String,
+    modulo: String,
+    tipo: String,
+    archivo: String,
+}
+
+/// Lo que mcview dice del árbol, en la forma que la comparación consume.
+struct Indice {
+    /// (archivo, línea) → ids de símbolos a los que mcview resolvió una
+    /// referencia en ese sitio (sin las aristas sintéticas, que no son llamadas).
+    sitios: BTreeMap<(String, i64), BTreeSet<String>>,
+    /// archivos con hechos: un span fuera de este conjunto no se compara.
+    archivos: BTreeSet<String>,
+    simbolos: BTreeMap<String, Simbolo>,
+    /// nombre → ids de símbolos que lo llevan (evita recorrer todos por llamada).
+    por_nombre: BTreeMap<String, Vec<String>>,
+    /// id de símbolo → dueño del método (grafo, T-RUST-19BF).
+    dueno: BTreeMap<String, String>,
+    /// id de símbolo → traits de los `impl Trait for Tipo` que lo envuelven.
+    rasgos: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn construir_indice(raiz: &Path, entrada: &Entrada) -> Result<Indice, String> {
+    let cfg_path = raiz.join("mcview.toml");
+    if !cfg_path.is_file() {
+        // Árbol externo sin config: la mínima que indexa Rust desde la raíz.
+        let minimal = format!(
+            "[project]\nname = \"{}\"\nroot = \".\"\nlanguage = \"rust\"\n",
+            entrada.nombre
+        );
+        std::fs::write(&cfg_path, minimal)
+            .map_err(|e| format!("no se pudo escribir {}: {e}", cfg_path.display()))?;
+    }
+    let index = mcview_index::Index::open(&cfg_path)?;
+    let cfg = index.config().clone();
+    let facts = index.facts().clone();
+    let grafo = mcview_graph::build(&facts, &cfg);
+
+    let mut sinteticas: BTreeSet<(String, i64, String)> = BTreeSet::new();
+    for (origen, lista) in &grafo.synthetic_call_order {
+        for (linea, destino) in lista {
+            sinteticas.insert((origen.clone(), *linea, destino.clone()));
+        }
+    }
+    let mut sitios: BTreeMap<(String, i64), BTreeSet<String>> = BTreeMap::new();
+    for (origen, lista) in &grafo.call_order {
+        // Solo sitios dentro de un símbolo: un sitio de nivel de archivo (un
+        // const estático) no tiene archivo propio que comparar con el span.
+        let Some(simbolo_origen) = grafo.symbols.get(origen) else {
+            continue;
+        };
+        let archivo = simbolo_origen.file.clone();
+        for (linea, destino) in lista {
+            if sinteticas.contains(&(origen.clone(), *linea, destino.clone())) {
+                continue;
+            }
+            sitios
+                .entry((archivo.clone(), *linea))
+                .or_default()
+                .insert(destino.clone());
+        }
+    }
+    let simbolos: BTreeMap<String, Simbolo> = grafo
+        .symbols
+        .iter()
+        .map(|(id, s)| {
+            (
+                id.clone(),
+                Simbolo {
+                    nombre: s.name.clone(),
+                    modulo: grafo.symmod.get(id).cloned().unwrap_or_default(),
+                    tipo: s.kind.clone(),
+                    archivo: s.file.clone(),
+                },
+            )
+        })
+        .collect();
+    let mut por_nombre: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, s) in &simbolos {
+        por_nombre.entry(s.nombre.clone()).or_default().push(id.clone());
+    }
+    println!(
+        "índice de {}: {} archivos con hechos, {} símbolos, {} sitios resueltos",
+        entrada.nombre,
+        facts.len(),
+        grafo.symbols.len(),
+        sitios.len()
+    );
+    Ok(Indice {
+        sitios,
+        archivos: facts.keys().cloned().collect(),
+        simbolos,
+        por_nombre,
+        dueno: grafo.dueno.clone(),
+        rasgos: grafo.impl_traits.clone(),
+    })
+}
+
+// ─────────────────────────── compilación ───────────────────────────
+
+enum Objetivo {
+    Lib,
+    Bin(String),
+}
+
+/// El target de cargo que se compila para `paquete` (lib si existe, si no el
+/// primer bin) y su `src_path`: de ahí sale la raíz de módulo de mcview.
+fn objetivo_cargo(raiz: &Path, paquete: &str) -> Result<(Objetivo, String), String> {
+    let out = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(raiz)
+        .output()
+        .map_err(|e| format!("no arrancó `cargo metadata`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`cargo metadata` falló en {}: {}",
+            raiz.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("`cargo metadata` no devolvió JSON: {e}"))?;
+    let paquetes = doc
+        .get("packages")
+        .and_then(|p| p.as_array())
+        .ok_or("`cargo metadata`: sin packages")?;
+    let p = paquetes
+        .iter()
+        .find(|p| p.get("name").and_then(|n| n.as_str()) == Some(paquete))
+        .ok_or_else(|| format!("el paquete '{paquete}' no está en {}", raiz.display()))?;
+    let targets = p
+        .get("targets")
+        .and_then(|t| t.as_array())
+        .ok_or("`cargo metadata`: paquete sin targets")?;
+    let src = |t: &serde_json::Value| {
+        t.get("src_path")
+            .and_then(|s| s.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let es = |t: &serde_json::Value, k: &str| {
+        t.get("kind")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|x| x.as_str() == Some(k)))
+    };
+    if let Some(t) = targets
+        .iter()
+        .find(|t| es(t, "lib") || es(t, "rlib") || es(t, "proc-macro"))
+    {
+        return Ok((Objetivo::Lib, src(t)));
+    }
+    if let Some(t) = targets.iter().find(|t| es(t, "bin")) {
+        let nombre = t
+            .get("name")
+            .and_then(|s| s.as_str())
+            .unwrap_or(paquete)
+            .to_owned();
+        return Ok((Objetivo::Bin(nombre), src(t)));
+    }
+    Err(format!("'{paquete}' no tiene target lib ni bin"))
+}
+
+/// La raíz de módulo que mcview antepone a las rutas de un archivo:
+/// `crates/cli/src/main.rs` → `cli`, `regex-syntax/src/lib.rs` →
+/// `regex_syntax`, `src/lib.rs` → `` (sin crate). Es la regla
+/// `crate_dir_of_rel` del extractor vista desde el `src_path` del target.
+fn prefijo_de_modulo(raiz: &Path, src: &Path) -> String {
+    let rel = src.strip_prefix(raiz).unwrap_or(src);
+    let partes: Vec<String> = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if let Some(i) = partes.iter().position(|p| p == "src") {
+        if i > 0 {
+            return partes[i - 1].replace('-', "_");
+        }
+    }
+    String::new()
+}
+
+/// Compila `paquete` con volcado MIR en `dump`. Primero limpia el paquete para
+/// que cargo no diga «Fresh» y no haya volcado.
+fn compilar(
+    raiz: &Path,
+    paquete: &str,
+    objetivo: &Objetivo,
+    features: &[String],
+    dump: &Path,
+    target_dir: Option<&Path>,
+) -> Result<(), String> {
+    let mut limpiar = Command::new("cargo");
+    limpiar.args(["clean", "-p", paquete]);
+    if let Some(t) = target_dir {
+        limpiar.arg("--target-dir").arg(t);
+    }
+    limpiar.current_dir(raiz);
+    let estado = limpiar
+        .status()
+        .map_err(|e| format!("no arrancó `cargo clean`: {e}"))?;
+    if !estado.success() {
+        return Err(format!("`cargo clean -p {paquete}` falló"));
+    }
+
+    let mut cmd = Command::new("cargo");
+    cmd.args(["rustc", "-p", paquete]);
+    match objetivo {
+        Objetivo::Lib => {
+            cmd.arg("--lib");
+        }
+        Objetivo::Bin(nombre) => {
+            cmd.args(["--bin", nombre]);
+        }
+    }
+    if !features.is_empty() {
+        cmd.arg("--features").arg(features.join(","));
+    }
+    if let Some(t) = target_dir {
+        cmd.arg("--target-dir").arg(t);
+    }
+    cmd.arg("--");
+    cmd.arg("-Zdump-mir=nll");
+    cmd.arg(format!("-Zdump-mir-dir={}", dump.display()));
+    cmd.env("RUSTC_BOOTSTRAP", "1");
+    util::aplica_hilos(&mut cmd, "CARGO_BUILD_JOBS");
+    cmd.current_dir(raiz);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("no arrancó `cargo rustc`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`cargo rustc -p {paquete}` falló:\n{}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+// ─────────────────────────── lectura del MIR ───────────────────────────
+
+fn normaliza(ruta: &str) -> String {
+    ruta.replace('\\', "/")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Span {
+    archivo: String,
+    linea: i64,
+    columna: i64,
+}
+
+/// `src/a.rs:2:31: 2:37` → archivo, línea y columna de inicio. Se corta desde
+/// la derecha (los 4 números finales), así una ruta con `:` (unidad `C:` en
+/// Windows) no se confunde con los campos del span.
+fn span_de(texto: &str) -> Option<Span> {
+    let partes: Vec<&str> = texto.trim().split(':').collect();
+    if partes.len() < 5 {
+        return None;
+    }
+    let n = partes.len();
+    let mut nums = [0i64; 4];
+    for i in 0..4 {
+        nums[3 - i] = partes[n - 1 - i].trim().parse().ok()?;
+    }
+    Some(Span {
+        archivo: normaliza(&partes[..n - 4].join(":")),
+        linea: nums[0],
+        columna: nums[1],
+    })
+}
+
+/// Una llamada leída de una línea del volcado NLL (una entrada por sitio y
+/// nombre: las instancias monomorfizadas del mismo sitio se juntan).
+#[derive(Debug, Clone)]
+struct Llamada {
+    archivo: String,
+    linea: i64,
+    columna: i64,
+    /// Los callees vistos en ese sitio (una misma llamada se repite por
+    /// instancia con tipos concretos distintos).
+    callees: BTreeSet<String>,
+}
+
+/// El paréntesis que abre la lista de argumentos: el que cierra al último `)`
+/// de `expr`. Los operandos pueden traer paréntesis anidados.
+fn parentesis_de_args(expr: &str) -> Option<usize> {
+    if !expr.ends_with(')') {
+        return None;
+    }
+    let mut prof = 0i32;
+    for (i, b) in expr.bytes().enumerate().rev() {
+        match b {
+            b')' => prof += 1,
+            b'(' => {
+                prof -= 1;
+                if prof == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Una línea del volcado que sea un terminador `Call` con span de origen.
+/// Quedan fuera `assert` (terminador Assert) y `drop` (pegamento del
+/// compilador, no una llamada escrita).
+fn llamada_de_linea(linea: &str) -> Option<Llamada> {
+    let texto = linea.trim();
+    if !texto.contains("-> [return:") {
+        return None;
+    }
+    let izquierda = texto.split("-> [return:").next()?.trim();
+    if izquierda.starts_with("assert(") {
+        return None;
+    }
+    let expr = if izquierda.starts_with('_') {
+        izquierda
+            .split_once(" = ")
+            .map(|(_, r)| r.trim())
+            .unwrap_or(izquierda)
+    } else {
+        izquierda
+    };
+    let abre = parentesis_de_args(expr)?;
+    let callee = expr[..abre].trim();
+    if callee.is_empty() || callee == "drop" || callee == "assert" {
+        return None;
+    }
+    let comentario = texto.rsplit(" at ").next()?;
+    let span = span_de(comentario)?;
+    Some(Llamada {
+        archivo: span.archivo,
+        linea: span.linea,
+        columna: span.columna,
+        callees: [callee.to_owned()].into(),
+    })
+}
+
+fn archivos_mir(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut pila = vec![dir.to_path_buf()];
+    while let Some(d) = pila.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                pila.push(p);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("mir")
+                && p.to_string_lossy().contains(".nll.")
+            {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Una definición vista en una cabecera del volcado.
+#[derive(Debug)]
+struct DefCrudo {
+    nombre: String,
+    /// Para `…<impl at archivo:línea:…>::m`: dónde está el `impl` en la fuente.
+    impl_en: Option<(String, i64)>,
+    /// Tipos candidatos del receptor (`_1: &T` → T; sin `_1`, el `_0`).
+    tipos: BTreeSet<String>,
+}
+
+/// Definiciones locales del crate, vistas en las cabeceras del volcado: son
+/// la verdad del compilador sobre qué destinos viven en este mismo crate (no
+/// se deduce de lo que mcview ya sabe resolver).
+#[derive(Debug, Default)]
+struct Defs {
+    /// Rutas completas de funciones libres (`a::uno`, `main`).
+    caminos: BTreeSet<String>,
+    /// Nombre → tipos que lo declaran como método (`Parser::new` → Parser).
+    propietarios: BTreeMap<String, BTreeSet<String>>,
+    /// Nombre → traits que lo declaran (`<P as ParserI>::error` → ParserI).
+    rasgos_de: BTreeMap<String, BTreeSet<String>>,
+    crudos: Vec<DefCrudo>,
+}
+
+/// El tipo escrito tras `patrón` (`_1: &mut Pila<u32>, …` → `&mut Pila<u32>`):
+/// se corta en la primera coma o cierre de nivel 0.
+fn tipo_tras(texto: &str, patron: &str) -> Option<String> {
+    let i = texto.find(patron)?;
+    let resto = &texto[i + patron.len()..];
+    let mut tipo = String::new();
+    let mut profundidad = 0i32;
+    for c in resto.chars() {
+        match c {
+            '<' | '(' | '[' => profundidad += 1,
+            '>' | ')' | ']' => {
+                if profundidad == 0 {
+                    break;
+                }
+                profundidad -= 1;
+            }
+            ',' if profundidad == 0 => break,
+            _ => {}
+        }
+        tipo.push(c);
+    }
+    Some(tipo)
+}
+
+/// Identificadores con mayúscula inicial dentro de un tipo (los que podrían
+/// ser un nombre de tipo): `&mut Pila<u32>` → Pila.
+fn nombres_de_tipo(tipo: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut actual = String::new();
+    for c in tipo.chars().chain(std::iter::once(' ')) {
+        if c.is_alphanumeric() || c == '_' {
+            actual.push(c);
+        } else {
+            if actual.chars().next().is_some_and(char::is_uppercase) {
+                out.insert(actual.clone());
+            }
+            actual.clear();
+        }
+    }
+    out
+}
+
+/// Candidatos de tipo receptor de un cuerpo: `_1: <tipo>` (el self de un
+/// método) o, si no hay `_1` (función asociada sin self), `_0: <tipo>` (el
+/// retorno, que en un constructor suele ser el propio tipo).
+fn tipos_receptor(texto: &str) -> BTreeSet<String> {
+    let mut out = nombres_de_tipo(&tipo_tras(texto, "_1: ").unwrap_or_default());
+    if out.is_empty() {
+        out = nombres_de_tipo(&tipo_tras(texto, "_0: ").unwrap_or_default());
+    }
+    out
+}
+
+/// Si la cabecera es de un `impl`, dónde está el `impl` en la fuente
+/// (`<impl at archivo:línea:col: línea:col>`), también con prefijo de módulo.
+fn ubicacion_impl(def: &str) -> Option<(String, i64)> {
+    let i = def.find("<impl at ")?;
+    let resto = &def[i + "<impl at ".len()..];
+    let fin = resto.find('>')?;
+    let span = span_de(&resto[..fin])?;
+    Some((span.archivo, span.linea))
+}
+
+/// Tipo y trait de una línea `impl<…> Trait for Tipo { …` (o `impl Tipo`).
+fn parsea_impl(texto: &str) -> (Option<String>, Option<String>) {
+    let Some(i) = texto.find("impl") else {
+        return (None, None);
+    };
+    let mut resto = texto[i + 4..].trim_start();
+    if let Some(interior) = resto.strip_prefix('<') {
+        if let Some(fin) = cierra_angulo(interior) {
+            resto = interior[fin + 1..].trim_start();
+        }
+    }
+    let resto = resto.split('{').next().unwrap_or(resto);
+    let resto = resto.split(" where ").next().unwrap_or(resto);
+    match fuera_de_angulos(resto, " for ") {
+        Some(j) => {
+            let rasgo = tipo_simple(&resto[..j]);
+            let tipo = tipo_simple(&resto[j + 5..]);
+            (
+                (!tipo.is_empty()).then_some(tipo),
+                (!rasgo.is_empty()).then_some(rasgo),
+            )
+        }
+        None => {
+            let tipo = tipo_simple(resto);
+            ((!tipo.is_empty()).then_some(tipo), None)
+        }
+    }
+}
+
+impl Defs {
+    fn agrega(&mut self, def: &str, texto: &str) {
+        let nombre = nombre_final(def);
+        if nombre.is_empty() {
+            return;
+        }
+        let impl_en = ubicacion_impl(def);
+        if impl_en.is_some() {
+            self.crudos.push(DefCrudo {
+                nombre,
+                impl_en,
+                tipos: tipos_receptor(texto),
+            });
+            return;
+        }
+        self.caminos.insert(sin_genericos(def));
+        if let Some(rasgo) = penultimo_segmento(def) {
+            self.rasgos_de.entry(nombre).or_default().insert(rasgo);
+        }
+    }
+
+    /// Completa los `impl` leyendo su línea en la fuente: el receptor y el
+    /// trait no se ven en la cabecera del MIR (`<impl at …>::m`).
+    fn cerrar(&mut self, raiz: &Path) {
+        let mut fuentes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for crudo in std::mem::take(&mut self.crudos) {
+            let mut tipos = crudo.tipos;
+            let mut rasgo = None;
+            if let Some((archivo, linea)) = &crudo.impl_en {
+                let lineas = fuentes.entry(archivo.clone()).or_insert_with(|| {
+                    std::fs::read_to_string(raiz.join(archivo))
+                        .map(|t| t.lines().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                });
+                let desde = (*linea as usize).saturating_sub(1);
+                let texto = lineas
+                    .iter()
+                    .skip(desde)
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let (tipo, tr) = parsea_impl(&texto);
+                tipos.extend(tipo);
+                rasgo = tr;
+            }
+            self.propietarios
+                .entry(crudo.nombre.clone())
+                .or_default()
+                .extend(tipos);
+            if let Some(r) = rasgo {
+                self.rasgos_de.entry(crudo.nombre).or_default().insert(r);
+            }
+        }
+    }
+}
+
+/// Lee todos los volcados NLL de `dir`: llamadas únicas por (sitio, forma) y
+/// las definiciones locales del crate.
+fn leer_dumps(dir: &Path, raiz: &Path) -> Result<(Vec<Llamada>, Defs), String> {
+    let mut por_sitio: BTreeMap<(String, i64, i64, String), Llamada> = BTreeMap::new();
+    let mut defs = Defs::default();
+    let mut leidos = 0usize;
+    for ruta in archivos_mir(dir) {
+        let Ok(texto) = std::fs::read_to_string(&ruta) else {
+            continue;
+        };
+        let Some(cabecera) = texto.lines().next() else {
+            continue;
+        };
+        let Some(resto) = cabecera.strip_prefix("// MIR for `") else {
+            continue;
+        };
+        let Some((def, _)) = resto.split_once('`') else {
+            continue;
+        };
+        defs.agrega(def, &texto);
+        leidos += 1;
+        for linea in texto.lines() {
+            let Some(llamada) = llamada_de_linea(linea) else {
+                continue;
+            };
+            let huella = llamada
+                .callees
+                .iter()
+                .map(|c| clave_de(c).huella())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let clave = (
+                llamada.archivo.clone(),
+                llamada.linea,
+                llamada.columna,
+                huella,
+            );
+            por_sitio
+                .entry(clave)
+                .or_insert(llamada.clone())
+                .callees
+                .extend(llamada.callees);
+        }
+    }
+    println!("  {leidos} cuerpos MIR leídos");
+    defs.cerrar(raiz);
+    Ok((por_sitio.into_values().collect(), defs))
+}
+
+// ─────────────────────────── claves de callee ───────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Forma {
+    Directa,
+    Trait,
+    Closure,
+    Indirecta,
+}
+
+impl Forma {
+    fn nombre(self) -> &'static str {
+        match self {
+            Forma::Directa => "directa",
+            Forma::Trait => "trait",
+            Forma::Closure => "closure",
+            Forma::Indirecta => "indirecta",
+        }
+    }
+}
+
+/// El callee normalizado: sin argumentos genéricos concretos (la forma, no la
+/// instancia), para que el mismo sitio no cuente dos veces por monomorfismo.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Clave {
+    forma: Forma,
+    nombre: String,
+    /// Ruta del módulo/tipo antes del nombre (`a::uno` → [`a`], `T::m` → [`T`]).
+    prefijo: Vec<String>,
+    dueno: String,
+    rasgo: String,
+    genericos: bool,
+}
+
+impl Clave {
+    fn huella(&self) -> String {
+        format!(
+            "{}:{}:{}:{}:{}",
+            self.forma.nombre(),
+            self.nombre,
+            self.prefijo.join("::"),
+            self.dueno,
+            self.rasgo
+        )
+    }
+}
+
+/// Índice del `>` que cierra al primer `<` (el `<` inicial ya no está en `s`).
+fn cierra_angulo(s: &str) -> Option<usize> {
+    let mut prof = 1i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' => prof += 1,
+            '>' => {
+                prof -= 1;
+                if prof == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Posición de `aguja` fuera de cualquier `<...>`.
+fn fuera_de_angulos(s: &str, aguja: &str) -> Option<usize> {
+    let mut prof = 0i32;
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => prof += 1,
+            b'>' => prof -= 1,
+            _ if prof == 0 && s[i..].starts_with(aguja) => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Segmentos de una ruta, cortando solo en los `::` de nivel 0 y descartando
+/// los grupos genéricos (`Argument::<'_>::new` → [`Argument`, `new`]).
+fn segmentos(s: &str) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut genericos = false;
+    let mut actual = String::new();
+    // Un segmento con argumentos genéricos pegados (`Pila<u32>`) cuenta como
+    // genérico y viaja sin ellos: la forma, no la instancia.
+    fn cerrar(out: &mut Vec<String>, actual: &mut String, genericos: &mut bool) {
+        if actual.starts_with('<') {
+            *genericos = true;
+        } else if !actual.is_empty() {
+            if actual.contains('<') {
+                *genericos = true;
+            }
+            out.push(actual.split('<').next().unwrap_or("").to_owned());
+        }
+        actual.clear();
+    }
+    let mut prof = 0i32;
+    let mut iter = s.char_indices().peekable();
+    while let Some((i, c)) = iter.next() {
+        match c {
+            '<' => {
+                prof += 1;
+                actual.push(c);
+            }
+            '>' => {
+                prof -= 1;
+                actual.push(c);
+            }
+            ':' if prof == 0 && s[i..].starts_with("::") => {
+                cerrar(&mut out, &mut actual, &mut genericos);
+                iter.next();
+            }
+            _ => actual.push(c),
+        }
+    }
+    cerrar(&mut out, &mut actual, &mut genericos);
+    (out, genericos)
+}
+
+/// Toma la parte antes de los genéricos: `Vec<u32>` → `Vec`, `&mut T` → `T`.
+fn tipo_simple(s: &str) -> String {
+    let mut limpio = String::new();
+    let mut prof = 0i32;
+    for c in s.chars() {
+        match c {
+            '<' => prof += 1,
+            '>' => prof -= 1,
+            _ if prof == 0 => limpio.push(c),
+            _ => {}
+        }
+    }
+    let ultimo = limpio.split("::").last().unwrap_or("").trim();
+    let mut t = ultimo.trim_start_matches('&').trim();
+    for _ in 0..4 {
+        let antes = t;
+        t = t.strip_prefix("mut ").unwrap_or(t);
+        if let Some(r) = t.strip_prefix("dyn ") {
+            t = r;
+        }
+        // lifetime: 'a
+        if let Some(r) = t.strip_prefix('\'') {
+            let resto = r.split_once(' ').map(|(_, x)| x).unwrap_or("");
+            if !resto.is_empty() {
+                t = resto;
+            }
+        }
+        if t == antes {
+            break;
+        }
+    }
+    t.trim().to_owned()
+}
+
+/// Normaliza un callee del MIR a su forma.
+fn clave_de(texto: &str) -> Clave {
+    let t = texto.trim();
+    let vacia = |forma: Forma, nombre: String| Clave {
+        forma,
+        nombre,
+        prefijo: Vec::new(),
+        dueno: String::new(),
+        rasgo: String::new(),
+        genericos: false,
+    };
+    if t.starts_with("copy ") || t.starts_with("move ") || t.starts_with('(') {
+        return vacia(Forma::Indirecta, t.to_owned());
+    }
+    if let Some(resto) = t.strip_prefix('<') {
+        if let Some(fin) = cierra_angulo(resto) {
+            let interior = &resto[..fin];
+            let tras = resto[fin + 1..].trim_start_matches("::");
+            let (segs, genericos) = segmentos(tras);
+            let nombre = segs.first().cloned().unwrap_or_default();
+            if interior.contains("closure@") {
+                let mut c = vacia(Forma::Closure, nombre);
+                c.genericos = genericos;
+                return c;
+            }
+            let mut c = Clave {
+                forma: Forma::Trait,
+                nombre,
+                prefijo: Vec::new(),
+                dueno: String::new(),
+                rasgo: String::new(),
+                genericos,
+            };
+            if let Some(i) = fuera_de_angulos(interior, " as ") {
+                c.dueno = tipo_simple(&interior[..i]);
+                c.rasgo = tipo_simple(&interior[i + 4..]);
+            } else {
+                c.dueno = tipo_simple(interior);
+            }
+            return c;
+        }
+    }
+    let (segs, genericos) = segmentos(t);
+    let nombre = segs.last().cloned().unwrap_or_default();
+    let prefijo = if segs.is_empty() {
+        Vec::new()
+    } else {
+        segs[..segs.len() - 1].to_vec()
+    };
+    if nombre.starts_with("{closure") || nombre.contains("closure@") {
+        let mut c = vacia(Forma::Closure, nombre);
+        c.genericos = genericos;
+        return c;
+    }
+    Clave {
+        forma: Forma::Directa,
+        nombre,
+        prefijo,
+        dueno: String::new(),
+        rasgo: String::new(),
+        genericos,
+    }
+}
+
+fn nombre_final(def: &str) -> String {
+    let (segs, _) = segmentos(def);
+    segs.last().cloned().unwrap_or_default()
+}
+
+fn sin_genericos(def: &str) -> String {
+    let (segs, _) = segmentos(def);
+    segs.join("::")
+}
+
+/// El segmento anterior al nombre en una ruta de definición, si empieza con
+/// mayúscula (parece un trait o un tipo): `ParserI::bump` → ParserI.
+fn penultimo_segmento(def: &str) -> Option<String> {
+    let (segs, _) = segmentos(def);
+    let n = segs.len();
+    if n >= 2 {
+        let s = &segs[n - 2];
+        if s.chars().next().is_some_and(char::is_uppercase) {
+            return Some(s.clone());
+        }
+    }
+    None
+}
+
+/// ¿La definición que llama el compilador vive en este mismo crate?
+fn es_local(clave: &Clave, defs: &Defs) -> bool {
+    match clave.forma {
+        Forma::Closure | Forma::Indirecta => false,
+        Forma::Trait => {
+            defs.propietarios
+                .get(&clave.nombre)
+                .is_some_and(|s| s.contains(&clave.dueno))
+                || defs
+                    .rasgos_de
+                    .get(&clave.nombre)
+                    .is_some_and(|s| s.contains(&clave.rasgo))
+        }
+        Forma::Directa => {
+            let camino = clave
+                .prefijo
+                .iter()
+                .cloned()
+                .chain(std::iter::once(clave.nombre.clone()))
+                .collect::<Vec<_>>()
+                .join("::");
+            if defs.caminos.contains(&camino) {
+                return true;
+            }
+            clave.prefijo.last().is_some_and(|ult| {
+                defs.propietarios
+                    .get(&clave.nombre)
+                    .is_some_and(|s| s.contains(ult))
+                    || defs
+                        .rasgos_de
+                        .get(&clave.nombre)
+                        .is_some_and(|s| s.contains(ult))
+            })
+        }
+    }
+}
+
+// ─────────────────────────── comparación ───────────────────────────
+
+fn modulo_esperado(prefijo_crate: &str, camino: &[String]) -> String {
+    let cola = camino.join("::");
+    match (prefijo_crate.is_empty(), cola.is_empty()) {
+        (true, _) => cola,
+        (false, true) => prefijo_crate.to_owned(),
+        (false, false) => format!("{prefijo_crate}::{cola}"),
+    }
+}
+
+/// Los símbolos de mcview que una llamada del compilador podría estar
+/// apuntando: mismo nombre y mismo módulo/dueño/trait. Si no hay ninguno y el
+/// nombre es único entre las funciones del crate, ese único.
+fn esperados(
+    clave: &Clave,
+    idx: &Indice,
+    prefijo_crate: &str,
+    archivo: &str,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let vacio = Vec::new();
+    let mismos: &Vec<String> = idx.por_nombre.get(&clave.nombre).unwrap_or(&vacio);
+    for id in mismos {
+        let Some(s) = idx.simbolos.get(id) else {
+            continue;
+        };
+        let mut ok = false;
+        if clave.forma == Forma::Trait {
+            if idx.dueno.get(id).is_some_and(|d| *d == clave.dueno) {
+                ok = true;
+            }
+            if !clave.rasgo.is_empty()
+                && idx
+                    .rasgos
+                    .get(id)
+                    .is_some_and(|r| r.contains(&clave.rasgo))
+            {
+                ok = true;
+            }
+        } else if let Some(ult) = clave.prefijo.last() {
+            if idx.dueno.get(id).is_some_and(|d| d == ult) {
+                ok = true;
+            }
+            if idx.rasgos.get(id).is_some_and(|r| r.contains(ult)) {
+                ok = true;
+            }
+            if s.modulo == modulo_esperado(prefijo_crate, &clave.prefijo) {
+                ok = true;
+            }
+        } else if s.modulo == prefijo_crate {
+            ok = true;
+        }
+        if ok {
+            out.insert(id.clone());
+        }
+    }
+    if out.is_empty() {
+        // Mismo archivo que el sitio: la llamada a un ítem del propio archivo.
+        let del_archivo: Vec<String> = mismos
+            .iter()
+            .filter(|id| {
+                idx.simbolos
+                    .get(*id)
+                    .is_some_and(|s| s.archivo == archivo && s.tipo == "function")
+            })
+            .cloned()
+            .collect();
+        if del_archivo.len() == 1 {
+            out.extend(del_archivo);
+        }
+    }
+    if out.is_empty() {
+        let del_crate: Vec<String> = idx
+            .simbolos
+            .iter()
+            .filter(|(_, s)| {
+                s.nombre == clave.nombre
+                    && s.tipo == "function"
+                    && (prefijo_crate.is_empty() || s.modulo.starts_with(prefijo_crate))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if del_crate.len() == 1 {
+            out.extend(del_crate);
+        }
+    }
+    out
+}
+
+/// Línea del archivo, cacheada: la causa de un faltante mira lo escrito.
+struct Fuentes {
+    raiz: PathBuf,
+    cache: BTreeMap<String, Vec<String>>,
+}
+
+impl Fuentes {
+    fn linea(&mut self, archivo: &str, linea: i64) -> String {
+        let lineas = self.cache.entry(archivo.to_owned()).or_insert_with(|| {
+            std::fs::read_to_string(self.raiz.join(archivo))
+                .map(|t| t.lines().map(str::to_owned).collect())
+                .unwrap_or_default()
+        });
+        lineas
+            .get(linea.saturating_sub(1) as usize)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// `nombre` está escrito como llamada en la línea (`nombre(`, `nombre (`,
+/// `nombre::<…>(`)?
+fn escrito(nombre: &str, linea: &str) -> bool {
+    linea.contains(&format!("{nombre}("))
+        || linea.contains(&format!("{nombre} ("))
+        || linea.contains(&format!("{nombre}::<"))
+}
+
+/// La línea parece una invocación de macro (`algo!(`, `algo![`, `algo!{`)?
+fn linea_de_macro(linea: &str) -> bool {
+    let bytes = linea.as_bytes();
+    for (i, b) in bytes.iter().enumerate() {
+        if *b != b'!' {
+            continue;
+        }
+        let siguiente = bytes[i + 1..].iter().find(|c| !c.is_ascii_whitespace());
+        if matches!(siguiente.copied(), Some(b'(') | Some(b'[') | Some(b'{')) {
+            return true;
+        }
+    }
+    false
+}
+
+fn causa_faltante(clave: &Clave) -> &'static str {
+    if clave.forma == Forma::Trait {
+        return "metodo-de-trait";
+    }
+    if clave
+        .prefijo
+        .last()
+        .is_some_and(|s| s.chars().next().is_some_and(char::is_uppercase))
+    {
+        return "metodo-inherente";
+    }
+    if clave.genericos {
+        return "generico";
+    }
+    "funcion-directa"
+}
+
+/// Causa de una llamada del compilador que la fuente no escribe como llamada.
+fn causa_no_escrita(linea: &str) -> &'static str {
+    if linea.contains("#[derive") {
+        "derive"
+    } else if linea_de_macro(linea) {
+        "macro"
+    } else {
+        "desugaring"
+    }
+}
+
+fn causa_desconocida(clave: &Clave) -> &'static str {
+    match clave.forma {
+        Forma::Closure => "closure",
+        Forma::Indirecta => "dinamica",
+        Forma::Trait => "trait-externo",
+        Forma::Directa => "externo",
+    }
+}
+
+/// Una fila del oráculo: la tabla de un crate y sus discrepancias.
+#[derive(Default)]
+struct Fila {
+    nombre: String,
+    counts: [usize; 4],
+    desconocidas: BTreeMap<String, usize>,
+    /// causa de faltante → ejemplos `archivo:línea`.
+    causas: BTreeMap<String, Vec<String>>,
+    discrepancias: Vec<serde_json::Value>,
+}
+
+fn clasificar_paquete(
+    fila: &mut Fila,
+    paquete: &str,
+    prefijo_crate: &str,
+    llamadas: Vec<Llamada>,
+    defs: Defs,
+    idx: &Indice,
+    fuentes: &mut Fuentes,
+) {
+    for llamada in llamadas {
+        if !idx.archivos.contains(&llamada.archivo) {
+            if !llamada.archivo.starts_with('/') {
+                fila.desconocidas
+                    .entry("archivo-sin-hechos".to_owned())
+                    .and_modify(|n| *n += 1)
+                    .or_insert(1);
+                fila.counts[DESCONOCIDA] += 1;
+            }
+            continue;
+        }
+        let claves: Vec<Clave> = llamada.callees.iter().map(|c| clave_de(c)).collect();
+        let elegida = claves
+            .iter()
+            .find(|c| es_local(c, &defs))
+            .or_else(|| claves.first());
+        let Some(clave) = elegida else {
+            continue;
+        };
+        let callee = llamada
+            .callees
+            .iter()
+            .find(|c| &clave_de(c) == clave)
+            .cloned()
+            .unwrap_or_default();
+        let destinos: Vec<String> = idx
+            .sitios
+            .get(&(llamada.archivo.clone(), llamada.linea))
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
+        let linea_src = fuentes.linea(&llamada.archivo, llamada.linea);
+        let (categoria, causa) = if !es_local(clave, &defs) {
+            (DESCONOCIDA, causa_desconocida(clave))
+        } else if !escrito(&clave.nombre, &linea_src) {
+            // El compilador llama algo que la fuente no escribe como llamada:
+            // derive, desugaring (`for`, `?`, operadores) o una macro. No es
+            // un faltante de mcview: no hay llamada escrita que resolver.
+            (DESCONOCIDA, causa_no_escrita(&linea_src))
+        } else {
+            let cands = esperados(clave, idx, prefijo_crate, &llamada.archivo);
+            if destinos.iter().any(|d| cands.contains(d)) {
+                (CORRECTA, "")
+            } else if destinos.iter().any(|d| {
+                idx.simbolos
+                    .get(d)
+                    .is_some_and(|s| s.nombre == clave.nombre)
+            }) {
+                (INCORRECTA, "destino-distinto")
+            } else {
+                (FALTANTE, causa_faltante(clave))
+            }
+        };
+        fila.counts[categoria] += 1;
+        match categoria {
+            DESCONOCIDA => {
+                *fila.desconocidas.entry(causa.to_owned()).or_insert(0) += 1;
+            }
+            FALTANTE => {
+                fila.causas
+                    .entry(causa.to_owned())
+                    .or_default()
+                    .push(format!("{}:{}", llamada.archivo, llamada.linea));
+            }
+            _ => {}
+        }
+        if categoria == INCORRECTA || categoria == FALTANTE {
+            fila.discrepancias.push(serde_json::json!({
+                "categoria": ETIQUETAS[categoria],
+                "paquete": paquete,
+                "archivo": llamada.archivo,
+                "linea": llamada.linea,
+                "columna": llamada.columna,
+                "compilador": {
+                    "callee": callee,
+                    "forma": clave.forma.nombre(),
+                },
+                "mcview": { "destinos": destinos },
+                "causa": causa,
+            }));
+        }
+    }
+}
+
+fn medir_entrada(
+    entrada: &Entrada,
+    trabajo: &Path,
+) -> Result<(Fila, serde_json::Value), String> {
+    let raiz = preparar_arbol(entrada, trabajo)?;
+    let head = head_git(&raiz);
+    let idx = construir_indice(&raiz, entrada)?;
+    let mut fuentes = Fuentes {
+        raiz: raiz.clone(),
+        cache: BTreeMap::new(),
+    };
+    let mut fila = Fila {
+        nombre: entrada.nombre.clone(),
+        ..Fila::default()
+    };
+    let target_dir = (entrada.tipo == "git").then(|| raiz.join("target"));
+    for paquete in &entrada.paquetes {
+        let (objetivo, src) = objetivo_cargo(&raiz, paquete)?;
+        let prefijo = prefijo_de_modulo(&raiz, Path::new(&src));
+        let dump = trabajo.join("mir").join(&entrada.nombre).join(paquete);
+        let _ = std::fs::remove_dir_all(&dump);
+        std::fs::create_dir_all(&dump)
+            .map_err(|e| format!("no se pudo crear {}: {e}", dump.display()))?;
+        println!("compilando {paquete} (MIR)...");
+        compilar(
+            &raiz,
+            paquete,
+            &objetivo,
+            &entrada.features,
+            &dump,
+            target_dir.as_deref(),
+        )?;
+        let (llamadas, defs) = leer_dumps(&dump, &raiz)?;
+        println!(
+            "  {} llamadas únicas del compilador en {paquete}",
+            llamadas.len()
+        );
+        clasificar_paquete(
+            &mut fila,
+            paquete,
+            &prefijo,
+            llamadas,
+            defs,
+            &idx,
+            &mut fuentes,
+        );
+    }
+    let causas: Vec<serde_json::Value> = top_causas(&fila)
+        .into_iter()
+        .map(|(causa, n, ejemplo)| {
+            serde_json::json!({"causa": causa, "n": n, "ejemplo": ejemplo})
+        })
+        .collect();
+    let json = serde_json::json!({
+        "crate": &entrada.nombre,
+        "commit_manifiesto": &entrada.commit,
+        "head": head,
+        "paquetes": &entrada.paquetes,
+        "tabla": {
+            "correcta": fila.counts[CORRECTA],
+            "incorrecta": fila.counts[INCORRECTA],
+            "faltante": fila.counts[FALTANTE],
+            "desconocida": fila.counts[DESCONOCIDA],
+        },
+        "desconocida_por_causa": &fila.desconocidas,
+        "causas_faltante": causas,
+        "discrepancias": &fila.discrepancias,
+    });
+    Ok((fila, json))
+}
+
+fn top_causas(fila: &Fila) -> Vec<(String, usize, String)> {
+    let mut orden: Vec<(&String, &Vec<String>)> = fila.causas.iter().collect();
+    orden.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    orden
+        .into_iter()
+        .map(|(causa, ejemplos)| {
+            (
+                causa.clone(),
+                ejemplos.len(),
+                ejemplos.first().cloned().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+// ─────────────────────────── salida ───────────────────────────
+
+fn imprimir_tabla(filas: &[Fila]) {
+    println!();
+    println!("{}", version_rustc());
+    println!(
+        "{:<16}{:>10}{:>12}{:>10}{:>12}",
+        "crate", "correcta", "incorrecta", "faltante", "desconocida"
+    );
+    let mut total = [0usize; 4];
+    for f in filas {
+        for (i, n) in f.counts.iter().enumerate() {
+            total[i] += n;
+        }
+        println!(
+            "{:<16}{:>10}{:>12}{:>10}{:>12}",
+            f.nombre, f.counts[0], f.counts[1], f.counts[2], f.counts[3]
+        );
+    }
+    if filas.len() > 1 {
+        println!(
+            "{:<16}{:>10}{:>12}{:>10}{:>12}",
+            "total", total[0], total[1], total[2], total[3]
+        );
+    }
+}
+
+fn imprimir_causas(filas: &[Fila]) {
+    for f in filas {
+        let desconocidas: Vec<String> = f
+            .desconocidas
+            .iter()
+            .map(|(k, v)| format!("{k} {v}"))
+            .collect();
+        if !desconocidas.is_empty() {
+            println!(
+                "\ndesconocida · {}: {}",
+                f.nombre,
+                desconocidas.join(", ")
+            );
+        }
+        let causas = top_causas(f);
+        if causas.is_empty() {
+            continue;
+        }
+        println!(
+            "\nfaltante · {} ({} causas, top 3):",
+            f.nombre,
+            causas.len()
+        );
+        for (causa, n, ejemplo) in causas.into_iter().take(3) {
+            println!("  {:<20} {:>5}   p.ej. {}", causa, n, ejemplo);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn span_corta_desde_la_derecha() {
+        let s = span_de("crates/extract/src/lib.rs:10:5: 10:9").unwrap();
+        assert_eq!(s.archivo, "crates/extract/src/lib.rs");
+        assert_eq!((s.linea, s.columna), (10, 5));
+        // Ruta con `:` (unidad de Windows) no se come los campos del span.
+        let w = span_de("C:/repo/src/a.rs:3:7: 3:9").unwrap();
+        assert_eq!(w.archivo, "C:/repo/src/a.rs");
+        assert_eq!((w.linea, w.columna), (3, 7));
+        // Ruta con separador Windows: se normaliza a `/`.
+        let b = span_de("src\\a.rs:1:2: 1:3").unwrap();
+        assert_eq!(b.archivo, "src/a.rs");
+        assert_eq!(span_de("basura sin span"), None);
+    }
+
+    #[test]
+    fn linea_de_llamada_solo_toma_terminadores_call() {
+        let l = llamada_de_linea(
+            "        _2 = a::uno(copy _1) -> [return: bb1, unwind continue]; // scope 0 at src/lib.rs:3:30: 3:39",
+        )
+        .unwrap();
+        assert_eq!(l.archivo, "src/lib.rs");
+        assert_eq!((l.linea, l.columna), (3, 30));
+        assert_eq!(l.callees.iter().next().unwrap(), "a::uno");
+        // assert no es llamada
+        assert!(llamada_de_linea(
+            "        assert(!move _2, \"x\") -> [success: bb1, unwind continue]; // scope 0 at src/lib.rs:1:1: 1:2"
+        )
+        .is_none());
+        // drop tampoco
+        assert!(llamada_de_linea(
+            "        drop(_15) -> [return: bb23, unwind continue]; // scope 7 at src/lib.rs:9:1: 9:2"
+        )
+        .is_none());
+        // asignación que no es llamada
+        assert!(llamada_de_linea(
+            "        _5 = move (_1.0: u32); // scope 0 at src/lib.rs:2:9: 2:10"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn clave_normaliza_instancias_y_formas() {
+        let a = clave_de("generica::<u32>");
+        let b = clave_de("generica::<u64>");
+        assert_eq!(a, b);
+        assert_eq!(a.nombre, "generica");
+        assert!(a.genericos);
+
+        let m = clave_de("Pila<u32>::apila");
+        assert_eq!(m.forma, Forma::Directa);
+        assert_eq!(m.nombre, "apila");
+        assert_eq!(m.prefijo, vec!["Pila"]);
+
+        let t = clave_de("<T as Tr>::t");
+        assert_eq!(t.forma, Forma::Trait);
+        assert_eq!((t.dueno.as_str(), t.rasgo.as_str(), t.nombre.as_str()), ("T", "Tr", "t"));
+
+        let c = clave_de("<{closure@m.rs:14:14: 14:22} as Fn<(u32,)>>::call");
+        assert_eq!(c.forma, Forma::Closure);
+
+        let i = clave_de("copy _1");
+        assert_eq!(i.forma, Forma::Indirecta);
+
+        let p = clave_de("core::fmt::rt::Argument::<'_>::new_display::<u32>");
+        assert_eq!(p.nombre, "new_display");
+        assert_eq!(p.prefijo, vec!["core", "fmt", "rt", "Argument"]);
+    }
+
+    #[test]
+    fn local_solo_si_la_definicion_es_del_crate() {
+        let mut defs = Defs::default();
+        defs.agrega("a::uno", "fn a::uno(_1: u32) -> u32 {");
+        defs.agrega("<impl at m.rs:2:1: 2:7>::m", "fn <impl at m.rs:2:1: 2:7>::m(_1: &T) -> u32 {");
+        defs.cerrar(Path::new("."));
+        assert!(es_local(&clave_de("a::uno"), &defs));
+        assert!(es_local(&clave_de("T::m"), &defs));
+        assert!(!es_local(&clave_de("std::io::_print"), &defs));
+        assert!(!es_local(&clave_de("Vec::<u32>::push"), &defs));
+        assert!(!es_local(&clave_de("copy _1"), &defs));
+    }
+
+    #[test]
+    fn prefijo_de_modulo_sale_del_src_path() {
+        let raiz = Path::new("r");
+        let cli = raiz.join("crates").join("cli").join("src").join("main.rs");
+        let regex = raiz.join("regex-syntax").join("src").join("lib.rs");
+        let suelto = raiz.join("src").join("lib.rs");
+        assert_eq!(prefijo_de_modulo(raiz, &cli), "cli");
+        assert_eq!(prefijo_de_modulo(raiz, &regex), "regex_syntax");
+        assert_eq!(prefijo_de_modulo(raiz, &suelto), "");
+    }
+
+    #[test]
+    fn impl_se_lee_de_la_linea_de_la_fuente() {
+        assert_eq!(parsea_impl("impl Span {"), (Some("Span".to_owned()), None));
+        assert_eq!(
+            parsea_impl("impl LookSet {"),
+            (Some("LookSet".to_owned()), None)
+        );
+        assert_eq!(
+            parsea_impl("impl<'a, P: Parser<'a>> ParserI<'a, P> for &'a mut P {"),
+            (Some("P".to_owned()), Some("ParserI".to_owned()))
+        );
+        assert_eq!(
+            parsea_impl("impl<T: Iterator> FromIterator<T> for MiPila<T> where T: Copy {"),
+            (Some("MiPila".to_owned()), Some("FromIterator".to_owned()))
+        );
+    }
+
+    #[test]
+    fn causa_faltante_prioriza_lo_que_se_ve_en_la_linea() {
+        let trait_call = clave_de("<T as Tr>::t");
+        assert_eq!(causa_faltante(&trait_call), "metodo-de-trait");
+        let inherente = clave_de("Pila::apila");
+        assert_eq!(causa_faltante(&inherente), "metodo-inherente");
+        assert_eq!(causa_no_escrita("#[derive(Clone)]"), "derive");
+        assert_eq!(causa_no_escrita("        for x in v {"), "desugaring");
+        assert_eq!(causa_no_escrita("        algo!(x)"), "macro");
+    }
+}

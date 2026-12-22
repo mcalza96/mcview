@@ -304,7 +304,8 @@ fn normalise(path: &Path) -> PathBuf {
     out
 }
 
-fn absolute(path: &Path) -> PathBuf {
+/// `path` against the cwd, `.`/`..` resolved without touching fs.
+pub fn absolute(path: &Path) -> PathBuf {
     if path.is_absolute() {
         normalise(path)
     } else {

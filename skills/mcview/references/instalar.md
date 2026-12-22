@@ -3,7 +3,7 @@
 The tool is the Rust binary pair `mcview` / `mcview-extract`. Building them
 needs a Rust toolchain (`cargo`); running them needs no interpreter and no
 package-manager modules: the Python, TypeScript, Rust and Go parsers are
-compiled into `mcview-extract`, including for TypeScript projects.
+compiled into `mcview`, including for TypeScript projects.
 
 ## One command (no Rust toolchain)
 
@@ -83,8 +83,8 @@ Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
 
 Move the binaries somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
 the folder you add to your user `PATH`). `mcview.exe` is self-contained (the
-extractor is compiled in); `mcview-extract` is the standalone extractor, only
-needed if you call it yourself.
+extractor is compiled in); `mcview-extract` is the standalone extractor
+for Rust files, only needed if you call it yourself.
 
 ## From source
 

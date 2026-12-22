@@ -1,13 +1,13 @@
 //! T-RUST-04R acceptance (a): the Rust fixture against the table written
 //! by hand in the ticket, transcribed literally below — never generated
-//! by running the extractor. Acceptance (b) is the last test here plus
-//! the `rust_workspace` example over the repo's own `crates/`.
+//! by running the extractor. Acceptance (b) runs over the
+//! repo's own `crates/`.
 
 mod common;
 use common::*;
 
-use mcview_extract::{extract_file, extract_rust, FileFacts, LocaleScope};
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
+use mcview_extract::{extract_for_path, extract_rust, FileFacts, LocaleScope};
+use mcview_facts::{BlockEntry, DecoratorEntry, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -116,10 +116,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             locale(19, "incrementar", &["self"]),
         ],
         alias: BTreeMap::new(),
-        branches: vec![BranchMark {
-            line: 8,
-            mark: "cond#0".to_owned(),
-        }],
+        // El `if`/`else` de `helper` cabe en una línea: sin marca (AUD-14).
+        branches: Vec::new(),
         // T-RUST-04Q: `util::doble` resolves through the `pub mod util`
         // child walk; bare same-file names resolve to the caller module
         // (the crates-less fixture root, `""`).
@@ -232,7 +230,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         ("src/util.rs", &expected_util),
     ] {
         let src = fixture(rel);
-        let got = extract_file(Path::new(rel), &src)
+        let got = extract_for_path(rel, &src)
             .unwrap_or_else(|| panic!("{rel}: registry produced no facts"));
         assert_eq!(got.symbols, expected.symbols, "{rel}: symbols");
         assert_eq!(got.locales, expected.locales, "{rel}: locales");
@@ -276,7 +274,7 @@ fn unparseable_rust_yields_empty_facts_without_panic() {
     let facts = extract_rust("pub fn broken(:\n    x\n").expect("registered still dispatches");
     assert_eq!(facts, FileFacts::default());
     assert_eq!(
-        extract_file(Path::new("broken.rs"), "pub fn broken(:\n").expect(".rs dispatches"),
+        extract_for_path("broken.rs", "pub fn broken(:\n").expect(".rs dispatches"),
         FileFacts::default()
     );
     assert_eq!(
@@ -287,8 +285,6 @@ fn unparseable_rust_yields_empty_facts_without_panic() {
 
 /// Acceptance (b), determinism half: extraction over the repo's own
 /// `crates/` twice in one process gives byte-identical facts per file.
-/// The orphan table itself is the `rust_workspace` example's output,
-/// transcribed into the ticket report with a category per orphan.
 #[test]
 fn workspace_extraction_is_deterministic() {
     let root = repo_root();
@@ -325,7 +321,7 @@ fn workspace_extraction_is_deterministic() {
             .replace('\\', "/");
         let src = std::fs::read_to_string(p).unwrap();
         let facts =
-            extract_file(Path::new(&rel), &src).unwrap_or_else(|| panic!("{rel}: no facts"));
+            extract_for_path(&rel, &src).unwrap_or_else(|| panic!("{rel}: no facts"));
         (rel, facts)
     };
     let first: Vec<(String, FileFacts)> = files.iter().map(one).collect();
@@ -354,4 +350,44 @@ fn workspace_extraction_is_deterministic() {
         by_kind,
         total_refs
     );
+}
+
+fn marcas(src: &str) -> Vec<(u32, String)> {
+    extract_rust(src)
+        .expect("rust extrae")
+        .branches
+        .into_iter()
+        .map(|b| (b.line, b.mark))
+        .collect()
+}
+
+#[test]
+fn branches_nombran_el_if_y_su_brazo() {
+    // AUD-14: `<línea del if>#si|no` sobre las líneas de cada brazo, como la
+    // fila Python; el `else if` cae en el `no` del `if` de arriba.
+    let src = "fn f() {\n    if a() {\n        b();\n    } else if c() {\n        d();\n    } else {\n        // nota\n        e(\n            1,\n        );\n    }\n}\n";
+    let want: Vec<(u32, String)> = [
+        (3, "2#si"),
+        (4, "2#no"),
+        (5, "4#si"),
+        (6, "2#no"),
+        (7, "4#no"),
+        (8, "4#no"),
+        (9, "4#no"),
+        (10, "4#no"),
+        (11, "2#no"),
+    ]
+    .map(|(l, m)| (l, m.to_owned()))
+    .to_vec();
+    assert_eq!(marcas(src), want);
+}
+
+#[test]
+fn branches_solo_marcan_lo_que_un_brazo_demuestra() {
+    // Dos `if` independientes nunca comparten condicional, y un bucle no es
+    // una bifurcación.
+    let src = "fn f() {\n    if a() {\n        b();\n    }\n    if c() {\n        d();\n    }\n    while e() {\n        g();\n    }\n}\n";
+    assert_eq!(marcas(src), vec![(3, "2#si".to_owned()), (6, "5#si".to_owned())]);
+    // En una sola línea la marca no separa la condición de los brazos.
+    assert_eq!(marcas("fn f() {\n    if a() { b() } else { c() }\n}\n"), vec![]);
 }

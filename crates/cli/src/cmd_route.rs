@@ -3,6 +3,40 @@ use super::cmd_common::{py_repr, config_dir_abs, status_map_from};
 use std::collections::BTreeSet;
 use mcview_index::Index;
 
+/// The keys of `--route --json` and `mcview_route`.
+pub(crate) fn route_json(outcome: &mcview_views::route::RouteOutcome) -> serde_json::Value {
+    match outcome {
+        mcview_views::route::RouteOutcome::Error(e) => {
+            serde_json::json!({"error": e})
+        }
+        mcview_views::route::RouteOutcome::Trace(r) => {
+            serde_json::json!({
+                "src": r.src,
+                "dst": r.dst,
+                "inside": r.inside,
+                "origin": r.origin,
+                "sink": r.sink,
+                "symbols": r.symbols,
+                "projects": r.projects,
+                "chokepoints": r.chokepoints,
+                "seams": r.seams,
+                "shortest_path": r.shortest_path,
+            })
+        }
+    }
+}
+
+/// `src` and `dst` of a `[[routes]]` entry.
+pub(crate) fn route_ends(decl: &toml::Value) -> (String, String) {
+    let end = |k: &str| {
+        decl.get(k)
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    (end("src"), end("dst"))
+}
+
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let Some(route_name) = &args.route else { return };
@@ -40,16 +74,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
         eprintln!("  declared routes: {}", names.join(", "));
         std::process::exit(1);
     };
-    let rsrc = elegido
-        .get("src")
-        .and_then(toml::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let rdst = elegido
-        .get("dst")
-        .and_then(toml::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let (rsrc, rdst) = route_ends(elegido);
     let weave = match Index::weave_for(&ws_root) {
         Ok(w) => w,
         Err(e) => {
@@ -59,25 +84,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     };
     let outcome = Index::weave_input(&weave).route(&rsrc, &rdst);
     if args.json {
-        let out = match &outcome {
-            mcview_views::route::RouteOutcome::Error(e) => {
-                serde_json::json!({"error": e})
-            }
-            mcview_views::route::RouteOutcome::Trace(r) => {
-                serde_json::json!({
-                    "src": r.src,
-                    "dst": r.dst,
-                    "inside": r.inside,
-                    "origin": r.origin,
-                    "sink": r.sink,
-                    "symbols": r.symbols,
-                    "projects": r.projects,
-                    "chokepoints": r.chokepoints,
-                    "seams": r.seams,
-                    "shortest_path": r.shortest_path,
-                })
-            }
-        };
+        let out = route_json(&outcome);
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return;
     }

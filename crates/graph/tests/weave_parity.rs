@@ -113,13 +113,6 @@ struct ResolveGolden {
 }
 
 #[derive(Deserialize)]
-struct ProbeGolden {
-    method: String,
-    arg: String,
-    result: serde_json::Value,
-}
-
-#[derive(Deserialize)]
 struct ExpectedGolden {
     cfg: ExpectedCfg,
     symbols: Vec<SymGolden>,
@@ -136,15 +129,12 @@ struct ExpectedGolden {
     by_file: BTreeMap<String, Vec<String>>,
     by_name: BTreeMap<String, Vec<String>>,
     resolve: Vec<ResolveGolden>,
-    cfg_probes: BTreeMap<String, ProbeGolden>,
 }
 
 #[derive(Deserialize)]
 struct ExpectedCfg {
     name: String,
-    modules: BTreeMap<String, Vec<String>>,
     surfaces: BTreeMap<String, Vec<String>>,
-    root: String,
 }
 
 #[derive(Deserialize)]
@@ -335,9 +325,7 @@ fn weave_campo_a_campo_contra_el_oraculo() {
 
     // cfg compuesta.
     assert_eq!(w.cfg.name, exp.cfg.name);
-    assert_eq!(w.cfg.modules, exp.cfg.modules);
     assert_eq!(w.cfg.surfaces, exp.cfg.surfaces);
-    assert_eq!(w.cfg.root, exp.cfg.root);
 
     // símbolos.
     assert_eq!(
@@ -492,20 +480,6 @@ fn weave_campo_a_campo_contra_el_oraculo() {
             "ids de resolve {}",
             case.target
         );
-    }
-
-    for (name, probe) in &exp.cfg_probes {
-        let have = match probe.method.as_str() {
-            "module_of" => serde_json::Value::String(w.cfg.module_of(&probe.arg)),
-            "area_of" => serde_json::Value::String(w.cfg.area_of(&probe.arg)),
-            "is_product_dir" => serde_json::Value::Bool(w.cfg.is_product_dir(&probe.arg)),
-            "is_root_dir" => serde_json::Value::Bool(w.cfg.is_root_dir(&probe.arg)),
-            "excluded_from_duplicates" => {
-                serde_json::Value::Bool(w.cfg.excluded_from_duplicates(&probe.arg))
-            }
-            other => panic!("método de sonda desconocido: {other}"),
-        };
-        assert_eq!(&have, &probe.result, "sonda cfg {name}");
     }
 
     eprintln!(

@@ -33,8 +33,8 @@
 //! receiver indicates (T-RUST-04Q2 T2: `self` in `impl Trait` / `trait`,
 //! a generic- or `dyn Trait`-typed parameter) carry the trait-qualified
 //! path, consumed like any path. Type annotations and `impl` headers are
-//! not sites under this map. Branches mark conditional constructs
-//! (`if`/`while`, `else if` is its own nested `if`) `cond#i` in walk order.
+//! not sites under this map. Branches mark the arms of every `if` with the
+//! Python row's `<if line>#si|no` (see `if_branches` in `lib.rs`).
 //! Attributes (`#[attr]`) on an item become that symbol's `decorators`
 //! (last path segment, without `#![]`); only non-empty entries are emitted.
 //! Symbols and sites inside a `#[cfg(test)]` scope additionally carry the
@@ -70,7 +70,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -831,7 +831,6 @@ fn unwrap_receiver<'a>(mut v: Node<'a>, src: &str) -> Option<(Node<'a>, Vec<Stri
             }
             "parenthesized_expression"
             | "reference_expression"
-            | "dereference_expression"
             | "unary_expression" => {
                 v = transparent_base(v, src)?;
             }
@@ -1294,7 +1293,7 @@ fn receiver_local_type(
 fn transparent_base<'a>(mut v: Node<'a>, src: &str) -> Option<Node<'a>> {
     loop {
         match v.kind() {
-            "parenthesized_expression" | "reference_expression" | "dereference_expression" => {
+            "parenthesized_expression" | "reference_expression" => {
                 v = children_of(v).into_iter().find(|c| c.is_named())?;
             }
             "unary_expression" => {
@@ -1710,11 +1709,7 @@ fn use_argument(node: Node) -> Option<Node> {
         return Some(arg);
     }
     children_of(node).into_iter().find(|c| {
-        c.is_named()
-            && !matches!(
-                c.kind(),
-                "visibility_modifier" | "use" | "attribute_item" | "comment"
-            )
+        c.is_named() && !matches!(c.kind(), "visibility_modifier" | "use" | "attribute_item")
     })
 }
 
@@ -1900,7 +1895,7 @@ fn preceding_attr_items(node: Node) -> Vec<Node> {
     while let Some(sib) = cur.prev_sibling() {
         match sib.kind() {
             "attribute_item" => items.push(sib),
-            "comment" => {}
+            "line_comment" | "block_comment" => {}
             _ => break,
         }
         cur = sib;
@@ -1909,9 +1904,9 @@ fn preceding_attr_items(node: Node) -> Vec<Node> {
     items
 }
 
-/// Whether `attr` is `#[cfg(test)]` (any shape mentioning `test`): the
-/// head must be `cfg`, so `#[cfg(feature = "x")]` never matches, and the
-/// token tree must mention `test`.
+/// Whether `attr` is a `cfg` whose predicate asks for `test`: the token, at
+/// any depth, not under a `not(…)`. `#[cfg(not(test))]` is product code and
+/// `#[cfg(feature = "test")]` names a feature.
 fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
     let mut inner = None;
     for c in children_of(attr) {
@@ -1924,18 +1919,37 @@ fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
         return false;
     };
     let mut head_ok = false;
-    let mut test_mentioned = false;
+    let mut asks_test = false;
     for c in children_of(inner) {
         if !c.is_named() {
             continue;
         }
         if c.kind() == "identifier" && text(c, src) == "cfg" {
             head_ok = true;
-        } else if c.kind() == "token_tree" && text(c, src).contains("test") {
-            test_mentioned = true;
+        } else if c.kind() == "token_tree" {
+            asks_test = predicate_asks_test(c, src, false);
         }
     }
-    head_ok && test_mentioned
+    head_ok && asks_test
+}
+
+fn predicate_asks_test(tree: Node, src: &str, negated: bool) -> bool {
+    let mut head = "";
+    for c in children_of(tree) {
+        match c.kind() {
+            "identifier" => {
+                head = text(c, src);
+                if head == "test" && !negated {
+                    return true;
+                }
+            }
+            "token_tree" if predicate_asks_test(c, src, negated != (head == "not")) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `node` itself carries `#[cfg(test)]` on its preceding attrs.
@@ -2391,49 +2405,29 @@ fn attr_string_refs(token_text: &str, claves: &[&str]) -> Vec<(String, Vec<Strin
     out
 }
 
-/// `(name, segments)` referenciados por un `attribute_item`
-/// `#[serde(...)]`: `None` cuando el atributo no es `serde` o no trae
-/// token tree. La cabeza puede venir calificada (`last_segment` la
-/// normaliza); el token tree trae los pares `clave = "ruta"`.
-fn serde_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
-    let attr = children_of(node)
-        .into_iter()
-        .find(|c| c.is_named() && c.kind() == "attribute")?;
-    let head = children_of(attr).into_iter().find(|c| c.is_named())?;
-    if last_segment(text(head, src)) != "serde" {
-        return None;
-    }
-    let token = children_of(attr)
-        .into_iter()
-        .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(attr_string_refs(text(token, src), SERDE_REF_KEYS))
-}
-
 /// Claves de clap cuyo string nombra una función (T-RUST-19M): solo
-/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`). Comparte
-/// el escáner `attr_string_refs` con serde (misma forma y mismo veto).
+/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`).
 const CLAP_REF_KEYS: &[&str] = &["value_parser"];
 
-/// `(name, segments)` referenciados por un `attribute_item` de clap
-/// (`#[arg(...)]`, `#[command(...)]`, `#[Parser(...)]`, `#[Args(...)]`):
-/// `None` cuando la cabeza no es clap o no trae token tree. La cabeza se
-/// normaliza con `last_segment`; el token tree trae `value_parser = "ruta"`.
-fn clap_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
+/// `(name, segments)` que un `attribute_item` de serde o de clap nombra en
+/// pares `clave = "ruta"`: `None` cuando la cabeza (que puede venir
+/// calificada: `last_segment` la normaliza) es otra o no trae token tree.
+fn string_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
     let attr = children_of(node)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "attribute")?;
     let head = children_of(attr).into_iter().find(|c| c.is_named())?;
-    let head_name = last_segment(text(head, src));
-    if !matches!(
-        head_name.as_str(),
-        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap"
-    ) {
-        return None;
-    }
+    let claves = match last_segment(text(head, src)).as_str() {
+        "serde" => SERDE_REF_KEYS,
+        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap" => {
+            CLAP_REF_KEYS
+        }
+        _ => return None,
+    };
     let token = children_of(attr)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(attr_string_refs(text(token, src), CLAP_REF_KEYS))
+    Some(attr_string_refs(text(token, src), claves))
 }
 
 /// Paths en posición de valor dentro de un token tree de atributo
@@ -2746,16 +2740,11 @@ fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
         if !c.is_named() {
             continue;
         }
-        if c.kind() == "attribute_item" {
-            if is_cfg_test_attr(c, src) {
-                return true;
-            }
-            continue;
+        match c.kind() {
+            "inner_attribute_item" if is_cfg_test_attr(c, src) => return true,
+            "inner_attribute_item" | "line_comment" | "block_comment" => {}
+            _ => break,
         }
-        if c.kind() == "comment" {
-            continue;
-        }
-        break;
     }
     false
 }
@@ -2787,7 +2776,7 @@ fn code_children(node: Node) -> Vec<Node> {
     children_of(node)
         .into_iter()
         .filter(|c| {
-            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment" | "comment")
+            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment")
         })
         .collect()
 }
@@ -3235,19 +3224,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
-    // Branches: one `cond#i` per `if`/`while` in walk order, by line.
-    let mut cond = 0usize;
-    let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
-    for &n in &nodes {
-        if matches!(n.kind(), "if_expression" | "while_expression") {
-            branches_map.insert(line_of(n), format!("cond#{cond}"));
-            cond += 1;
-        }
-    }
-    let branches: Vec<BranchMark> = branches_map
-        .into_iter()
-        .map(|(line, mark)| BranchMark { line, mark })
-        .collect();
+    let branches = crate::if_branches(&nodes, "if_expression");
 
     // One site's resolved qualified path: the caller module is the file
     // base plus the inline `mod`s enclosing the site; a bare name binds
@@ -3668,19 +3645,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 // T-RUST-19M: `#[arg(value_parser = "f")]` de clap nombra
                 // igual una función; misma forma y mismo veto.
                 if !under_non_use(n, &non_use) {
-                    if let Some(refs) = serde_attr_sites(n, src) {
-                        for (name, segs) in refs {
-                            let path = resolve_site(n, Some(segs));
-                            ref_sites.push(RefSite {
-                                line: line_of(n),
-                                name,
-                                fuerza: 1.0,
-                                lexico: true,
-                                path,
-                            });
-                        }
-                    }
-                    if let Some(refs) = clap_attr_sites(n, src) {
+                    if let Some(refs) = string_attr_sites(n, src) {
                         for (name, segs) in refs {
                             let path = resolve_site(n, Some(segs));
                             ref_sites.push(RefSite {
@@ -4189,16 +4154,11 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
                     if touched {
                         continue;
                     }
-                    let mut label = arm
+                    // `match_pattern` trae la guarda: `x if cond`.
+                    let label = arm
                         .child_by_field_name("pattern")
                         .map(|p| norm(text(p, after)))
                         .unwrap_or_default();
-                    // The guard is a sibling `match_guard` in this grammar,
-                    // not a field: `if cond` travels with the pattern.
-                    if let Some(g) = children_of(*arm).into_iter().find(|c| c.kind() == "match_guard") {
-                        label.push(' ');
-                        label.push_str(&norm(text(g, after)));
-                    }
                     out.push(UntouchedArm {
                         line: line_of(*arm),
                         arm: label,
@@ -4903,15 +4863,9 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
     out
 }
 
-/// El primer argumento de una llamada, desarmando el `expression_list`.
+/// El primer argumento de una llamada.
 fn primer_argumento(call: Node) -> Option<Node> {
-    let args = call.child_by_field_name("arguments")?;
-    let first = args.named_child(0)?;
-    Some(if first.kind() == "expression_list" {
-        first.named_child(0).unwrap_or(first)
-    } else {
-        first
-    })
+    call.child_by_field_name("arguments")?.named_child(0)
 }
 
 /// Valor del literal de cadena en `n`, o `None` si no lo es.

@@ -20,8 +20,9 @@
 //! in `.agent-relay/proyecto.toml` since T-RUST-14B. With a `corpus` first
 //! argument it instead runs the external DEAD corpus measurement (T-RUST-18Q),
 //! with a `regresion` first argument the real-repo regression with fixed
-//! truth (T-RUST-19G), and with `latencia` the timing table of the README
-//! (T-RUST-19CU); the last two are separate commands, never the gate.
+//! truth (T-RUST-19G), with `latencia` the timing table of the README
+//! (T-RUST-19CU), and with `oraculo-rust` the comparison of resolved calls
+//! against `rustc`'s MIR; all four are separate commands, never the gate.
 
 mod golden_provenance;
 mod latencia;

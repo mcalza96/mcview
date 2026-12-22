@@ -14,8 +14,9 @@
 //! the insertion order of Python's dict decides them there.
 
 use crate::atlas::py_round;
-use crate::duplicates::{blake2b, ngrams};
+use crate::duplicates::blake2b;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `SIGNATURE_K` in `graph/index.py`: hashes kept per sketch.
@@ -40,12 +41,40 @@ pub struct IndexEntry {
     /// refs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<String>,
+    /// 8-byte BLAKE2b of `skeleton` as hex, precomputed (T-OPT-07). The
+    /// query used to recompute it for every symbol of the repo on every
+    /// call; the exists memo stores it next to the entries, with the same
+    /// invalidation as the facts cache. `None` means «not prepared» and
+    /// the query derives it on the spot, exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Bottom-k MinHash sketch of `skeleton`, precomputed (T-OPT-07),
+    /// stored and read like [`fingerprint`](Self::fingerprint).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Vec<u64>>,
 }
 
 impl IndexEntry {
     /// `"file:line"` — the `already_in` of every match.
     pub fn loc(&self) -> String {
         format!("{}:{}", self.file, self.line)
+    }
+
+    /// Fill [`fingerprint`](Self::fingerprint) and
+    /// [`signature`](Self::signature) from the skeleton, once. Idempotent:
+    /// an entry that already carries them is left untouched.
+    pub fn prepare(&mut self) {
+        let Some(skel) = self.skeleton.as_deref().filter(|s| !s.is_empty()) else {
+            self.fingerprint = None;
+            self.signature = None;
+            return;
+        };
+        if self.fingerprint.is_none() {
+            self.fingerprint = Some(crate::duplicates::blake2b_hex(skel.as_bytes(), 8));
+        }
+        if self.signature.is_none() {
+            self.signature = Some(signature_of(skel, SIGNATURE_K));
+        }
     }
 }
 
@@ -91,19 +120,130 @@ fn hash8(data: &[u8]) -> u64 {
 }
 
 /// `signature_of`: the `k` smallest gram fingerprints of a skeleton.
+/// One pass with a bounded ordered set (T-OPT-07): the old form built every
+/// gram string, hashed them all and sorted the lot; keeping only the `k`
+/// smallest hashes gives the same bottom-k sketch with `O(n log k)`.
 pub fn signature_of(skeleton: &str, k: usize) -> Vec<u64> {
-    let mut hs: Vec<u64> = ngrams(skeleton).iter().map(|g| hash8(g.as_bytes())).collect();
-    hs.sort_unstable();
-    hs.dedup();
-    hs.truncate(k);
-    hs
+    let mut hs: BTreeSet<u64> = BTreeSet::new();
+    crate::duplicates::for_each_ngram(skeleton, |g| {
+        hs.insert(hash8(g.as_bytes()));
+        if hs.len() > k {
+            hs.pop_last();
+        }
+    });
+    hs.into_iter().collect()
 }
 
 /// `jaccard` over two bottom-k sketches (the truncated-union estimate).
+/// Both sketches are sorted and unique by construction, so a linear merge
+/// over the slices computes the same union prefix and the same common
+/// count as the old pair of `BTreeSet`s, with no allocation (T-OPT-07).
+/// Any other input (unsorted or with repeats) keeps the exact old
+/// semantics through [`jaccard_sets`].
 pub fn jaccard(a: &[u64], b: &[u64]) -> f64 {
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
+    let sorted_unique = |v: &[u64]| v.windows(2).all(|w| w[0] < w[1]);
+    if !sorted_unique(a) || !sorted_unique(b) {
+        return jaccard_sets(a, b);
+    }
+    let m = a.len().min(b.len());
+    let (mut i, mut j, mut taken, mut common) = (0usize, 0usize, 0usize, 0usize);
+    while taken < m {
+        match (a.get(i), b.get(j)) {
+            (Some(&x), Some(&y)) if x < y => {
+                i += 1;
+                taken += 1;
+            }
+            (Some(&x), Some(&y)) if y < x => {
+                j += 1;
+                taken += 1;
+            }
+            (Some(_), Some(_)) => {
+                i += 1;
+                j += 1;
+                taken += 1;
+                common += 1;
+            }
+            (Some(_), None) => {
+                i += 1;
+                taken += 1;
+            }
+            (None, Some(_)) => {
+                j += 1;
+                taken += 1;
+            }
+            (None, None) => break,
+        }
+    }
+    common as f64 / taken as f64
+}
+
+/// Like [`jaccard`] but gives up as soon as even a perfect remainder
+/// cannot reach `floor` (T-OPT-07, the «maximum possible» discard):
+/// `None` then, `Some(exact value)` otherwise. `floor` is the threshold
+/// and the best score so far, so a skipped pair could neither be reported
+/// nor become the best one, ties included.
+pub fn jaccard_at_least(a: &[u64], b: &[u64], floor: f64) -> Option<f64> {
+    if a.is_empty() || b.is_empty() {
+        return (0.0 >= floor).then_some(0.0);
+    }
+    let sorted_unique = |v: &[u64]| v.windows(2).all(|w| w[0] < w[1]);
+    if !sorted_unique(a) || !sorted_unique(b) {
+        let j = jaccard_sets(a, b);
+        return (j >= floor).then_some(j);
+    }
+    let m = a.len().min(b.len());
+    // Cheap bound before merging: the prefix ends at or below the smaller
+    // sketch's last element, so a common element can only be one of the
+    // other sketch's elements under it. A size-only bound cannot be tighter
+    // (a subset sketch estimates 1.0 whatever the sizes), but this one is
+    // exact-safe and discards sketches that live in different ranges.
+    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let cap = big.partition_point(|&x| x <= small[m - 1]);
+    if (cap as f64 / m as f64) < floor {
+        return None;
+    }
+    let (mut i, mut j, mut taken, mut common) = (0usize, 0usize, 0usize, 0usize);
+    while taken < m {
+        // Upper bound of the final score if every remaining slot were common.
+        if ((common + (m - taken)) as f64 / m as f64) < floor {
+            return None;
+        }
+        match (a.get(i), b.get(j)) {
+            (Some(&x), Some(&y)) if x < y => {
+                i += 1;
+                taken += 1;
+            }
+            (Some(&x), Some(&y)) if y < x => {
+                j += 1;
+                taken += 1;
+            }
+            (Some(_), Some(_)) => {
+                i += 1;
+                j += 1;
+                taken += 1;
+                common += 1;
+            }
+            (Some(_), None) => {
+                i += 1;
+                taken += 1;
+            }
+            (None, Some(_)) => {
+                j += 1;
+                taken += 1;
+            }
+            (None, None) => break,
+        }
+    }
+    let value = common as f64 / taken as f64;
+    (value >= floor).then_some(value)
+}
+
+/// The old set-based estimate, kept for inputs that are not sorted
+/// unique slices (as Python: `sorted(set(a) | set(b))[:min(len(a), len(b))]`).
+fn jaccard_sets(a: &[u64], b: &[u64]) -> f64 {
     let sa: BTreeSet<u64> = a.iter().copied().collect();
     let sb: BTreeSet<u64> = b.iter().copied().collect();
     let union: Vec<u64> = sa
@@ -223,10 +363,11 @@ pub fn query(
         return ExistsResult::default();
     }
     // Flattened old entries (minus the candidate's own file) in index
-    // order, with fingerprint and signature precomputed once.
+    // order, with fingerprint and signature read from the entry when the
+    // index prepared them (T-OPT-07) and derived here otherwise.
     struct Old<'a> {
         entry: &'a IndexEntry,
-        signature: Option<Vec<u64>>,
+        signature: Option<Cow<'a, [u64]>>,
     }
     let mut olds: Vec<Old> = Vec::new();
     let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -240,9 +381,15 @@ pub fn query(
             by_name.entry(e.name.clone()).or_default().push(idx);
             let signature = match &e.skeleton {
                 Some(skel) if !skel.is_empty() => {
-                    let h = crate::duplicates::blake2b_hex(skel.as_bytes(), 8);
+                    let h = match &e.fingerprint {
+                        Some(h) => h.clone(),
+                        None => crate::duplicates::blake2b_hex(skel.as_bytes(), 8),
+                    };
                     by_fingerprint.entry(h).or_default().push(idx);
-                    Some(signature_of(skel, SIGNATURE_K))
+                    Some(match &e.signature {
+                        Some(sig) => Cow::Borrowed(sig.as_slice()),
+                        None => Cow::Owned(signature_of(skel, SIGNATURE_K)),
+                    })
                 }
                 _ => None,
             };
@@ -303,7 +450,10 @@ pub fn query(
         }
         let skel = s.skeleton.as_deref().filter(|k| !k.is_empty());
         if let Some(skel) = skel {
-            let h = crate::duplicates::blake2b_hex(skel.as_bytes(), 8);
+            let h = match &s.fingerprint {
+                Some(h) => h.clone(),
+                None => crate::duplicates::blake2b_hex(skel.as_bytes(), 8),
+            };
             if let Some(exact) = by_fingerprint.get(&h) {
                 shape_match.push(ShapeMatch {
                     name: s.name.clone(),
@@ -316,7 +466,10 @@ pub fn query(
                 continue;
             }
         }
-        let sig_new = skel.map(|k| signature_of(k, SIGNATURE_K));
+        let sig_new: Option<Cow<[u64]>> = skel.map(|k| match &s.signature {
+            Some(sig) => Cow::Borrowed(sig.as_slice()),
+            None => Cow::Owned(signature_of(k, SIGNATURE_K)),
+        });
         let mut best_shape = 0.0f64;
         let mut shape_idx: Option<usize> = None;
         // Every refs match that passed the evidence rule, kept with its
@@ -327,13 +480,17 @@ pub fn query(
         let new_w = weigh(&s.refs);
         let new_norm = norm_of(&new_w);
         for (idx, old) in olds.iter().enumerate() {
-            let shape = match (&sig_new, &old.signature) {
-                (Some(a), Some(b)) => jaccard(a, b),
-                _ => 0.0,
+            let (Some(a), Some(b)) = (sig_new.as_deref(), old.signature.as_deref()) else {
+                continue;
             };
-            if shape > best_shape {
-                best_shape = shape;
-                shape_idx = Some(idx);
+            // The pair can only matter if it reaches the threshold or beats
+            // the best so far; stop the merge as soon as that is impossible.
+            let floor = threshold.max(best_shape);
+            if let Some(shape) = jaccard_at_least(a, b, floor) {
+                if shape > best_shape {
+                    best_shape = shape;
+                    shape_idx = Some(idx);
+                }
             }
         }
         // Refs candidates come from the inverted index, not from every old
@@ -363,7 +520,7 @@ pub fn query(
                 cos * old_norms[idx] / new_norm
             };
             if prec >= MIN_REF_PRECISION && top * ANCHOR_DIVISOR >= max_w {
-                let shape = match (&sig_new, &olds[idx].signature) {
+                let shape = match (sig_new.as_deref(), olds[idx].signature.as_deref()) {
                     (Some(a), Some(b)) => jaccard(a, b),
                     _ => 0.0,
                 };
@@ -427,7 +584,7 @@ pub fn query(
         }
         for h in ref_hits {
             let idx = h.idx;
-            let j = match (&sig_new, &olds[idx].signature) {
+            let j = match (sig_new.as_deref(), olds[idx].signature.as_deref()) {
                 (Some(a), Some(b)) => jaccard(a, b),
                 _ => 0.0,
             };
@@ -460,7 +617,22 @@ mod tests {
             kind: kind.to_owned(),
             skeleton: skeleton.map(str::to_owned),
             refs: Vec::new(),
+            fingerprint: None,
+            signature: None,
         }
+    }
+
+    /// The same index with every entry prepared, as the exists memo serves
+    /// it: the query must answer exactly the same as with raw entries.
+    fn prepared(index: &[(String, Vec<IndexEntry>)]) -> Vec<(String, Vec<IndexEntry>)> {
+        index
+            .iter()
+            .map(|(f, es)| {
+                let mut es = es.clone();
+                es.iter_mut().for_each(IndexEntry::prepare);
+                (f.clone(), es)
+            })
+            .collect()
     }
 
     /// A sorted ref set, as the index builder delivers it.
@@ -643,5 +815,124 @@ mod tests {
         let locs: Vec<&str> = r.by_shape.iter().map(|m| m.already_in.as_str()).collect();
         assert_eq!(locs, ["orient.rs:700", "zz_copia.rs:12"], "{r:?}");
         assert!(r.by_shape.iter().all(|m| m.signal == "calls"), "{r:?}");
+    }
+
+    #[test]
+    fn prepared_entries_answer_exactly_like_raw_ones() {
+        // The memo serves fingerprint and signature already computed; the
+        // query must not depend on who prepared them (ties included).
+        let mut index = rare_corpus();
+        index.push((
+            "zz_copia.rs".to_owned(),
+            vec![ref_entry("quien_llama_de_afuera", "zz_copia.rs", 12, &[
+                "call_order", "clone", "collect", "iter", "len", "map", "push", "strong_edges",
+                "symbols", "to_owned", "unwrap",
+            ])],
+        ));
+        index.push((
+            "shape.rs".to_owned(),
+            vec![entry("mismo", "shape.rs", 4, "function", Some(SKEL))],
+        ));
+        let mut new = vec![
+            ref_entry("reescritura", "draft.rs", 1, &[
+                "call_order", "clone", "collect", "iter", "len", "map", "push", "strong_edges",
+                "symbols", "to_owned", "unwrap",
+            ]),
+            entry("mismo", "draft.rs", 2, "function", Some(SKEL)),
+        ];
+        new[0].skeleton = Some(SKEL_FAR.to_owned());
+        let raw = query(&index, &new, "draft.rs", DEFAULT_THRESHOLD);
+        let mut new_prep = new.clone();
+        new_prep.iter_mut().for_each(IndexEntry::prepare);
+        let prep = query(&prepared(&index), &new_prep, "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(raw, prep);
+        assert!(!prep.by_shape.is_empty(), "{prep:?}");
+    }
+
+    #[test]
+    fn signature_is_the_same_bottom_k_as_the_full_sort() {
+        for skel in [
+            SKEL,
+            SKEL_SIMILAR,
+            SKEL_FAR,
+            "Module([For(), If(), Expr(value=Call(func=Attribute(value=Name(id='a'), attr='b')))])",
+            "",
+            "Module([])",
+        ] {
+            let mut hs: Vec<u64> = crate::duplicates::ngrams(skel)
+                .iter()
+                .map(|g| hash8(g.as_bytes()))
+                .collect();
+            hs.sort_unstable();
+            hs.dedup();
+            hs.truncate(SIGNATURE_K);
+            assert_eq!(signature_of(skel, SIGNATURE_K), hs, "{skel}");
+        }
+    }
+
+    /// The old set-based estimate, verbatim: the reference for the merge.
+    fn jaccard_reference(a: &[u64], b: &[u64]) -> f64 {
+        if a.is_empty() || b.is_empty() {
+            return 0.0;
+        }
+        let sa: BTreeSet<u64> = a.iter().copied().collect();
+        let sb: BTreeSet<u64> = b.iter().copied().collect();
+        let union: Vec<u64> = sa.union(&sb).copied().take(a.len().min(b.len())).collect();
+        if union.is_empty() {
+            return 0.0;
+        }
+        let common = union.iter().filter(|x| sa.contains(x) && sb.contains(x)).count();
+        common as f64 / union.len() as f64
+    }
+
+    fn sketch(seed: u64, len: usize) -> Vec<u64> {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut v: Vec<u64> = (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x % 1000
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    #[test]
+    fn jaccard_merge_matches_the_set_version() {
+        for i in 1..40u64 {
+            for j in 1..20u64 {
+                let a = sketch(i, (i as usize * 7) % 50);
+                let b = sketch(j * 3, (j as usize * 11) % 50);
+                assert_eq!(jaccard(&a, &b), jaccard_reference(&a, &b), "{a:?} {b:?}");
+                // Unsorted or repeated input keeps the old set semantics.
+                let mut c = a.clone();
+                c.extend([1, 1, 2]);
+                assert_eq!(jaccard(&c, &b), jaccard_reference(&c, &b));
+            }
+        }
+        assert_eq!(jaccard(&[], &[1]), 0.0);
+    }
+
+    #[test]
+    fn jaccard_at_least_only_skips_below_the_floor() {
+        for i in 1..40u64 {
+            for j in 1..20u64 {
+                let a = sketch(i, (i as usize * 7) % 50);
+                let b = sketch(j * 3, (j as usize * 11) % 50);
+                let exact = jaccard(&a, &b);
+                for floor in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0] {
+                    match jaccard_at_least(&a, &b, floor) {
+                        Some(v) => {
+                            assert_eq!(v, exact);
+                            assert!(v >= floor);
+                        }
+                        None => assert!(exact < floor, "{exact} >= {floor}: {a:?} {b:?}"),
+                    }
+                }
+            }
+        }
     }
 }

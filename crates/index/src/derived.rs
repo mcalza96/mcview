@@ -904,24 +904,374 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
         } else {
             None
         };
-        out.push(IndexEntry {
+        let mut e = IndexEntry {
             name: sym.name.clone(),
             file: rel.to_owned(),
             line: sym.line,
             kind: sym.kind.clone(),
             skeleton,
             refs: symbol_refs(facts, sym, &lines),
-        });
+            ..IndexEntry::default()
+        };
+        // T-OPT-07: huella y firma una sola vez, aquí; la consulta las lee
+        // del memo en vez de recalcularlas por cada símbolo del repo.
+        e.prepare();
+        out.push(e);
     }
     out
 }
 
-/// El índice de `--exists`, construido fresco en el orden de `os.walk`
+/// Versión del memo de `--exists`: súbela cuando cambie su formato o el
+/// significado de lo guardado.
+const EXISTS_MEMO_VERSION: &str = "exists2";
+/// Magia de un archivo del memo de `--exists`.
+const EXISTS_MEMO_MAGIC: &[u8; 8] = b"MCVEXM2\0";
+
+/// Una fila del sello del árbol (T-RUST-19CS) de un camino: si la fila es
+/// del destino de un symlink y `(largo, mtime, ctime, inodo, device)`.
+/// `collect` los hashea para la huella de todo el árbol; aquí se guardan por
+/// archivo para no releer uno que no cambió. En unix `ctime` no lo puede
+/// fijar el usuario, así que una edición con el mtime forzado igual cambia.
+type MetaRow = (bool, (u64, i128, i128, u64, u64));
+
+#[cfg(unix)]
+fn meta_rows(path: &Path) -> Option<Vec<MetaRow>> {
+    use std::os::unix::fs::MetadataExt;
+    let row = |m: &std::fs::Metadata| {
+        (
+            m.len(),
+            m.mtime() as i128 * 1_000_000_000 + m.mtime_nsec() as i128,
+            m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128,
+            m.ino(),
+            m.dev(),
+        )
+    };
+    let link = std::fs::symlink_metadata(path).ok()?;
+    let mut rows = vec![(false, row(&link))];
+    if link.file_type().is_symlink() {
+        rows.push((true, row(&std::fs::metadata(path).ok()?)));
+    }
+    Some(rows)
+}
+
+#[cfg(not(unix))]
+fn meta_rows(_path: &Path) -> Option<Vec<MetaRow>> {
+    // Sin ctime confiable no hay sello que valga: siempre se lee el archivo.
+    None
+}
+
+/// Un memo por archivo fuente: la ruta que lo nombra, la clave de la que
+/// salió, el sello de su fuente (`None` fuera de unix: nunca se confía) y
+/// las entradas ya listas para la consulta.
+#[derive(Debug, PartialEq)]
+struct ExistsMemo {
+    rel: String,
+    key: String,
+    meta: Option<Vec<MetaRow>>,
+    entries: Vec<mcview_views::exists::IndexEntry>,
+}
+
+/// Sello del código que deriva el memo: formato, código de las vistas y del
+/// índice. Se guarda en cada archivo y se compara al leer, así un binario
+/// nuevo nunca sirve entradas de uno viejo (la ruta rápida por sello no
+/// recalcula la clave de contenido, pero esto sí lo valida).
+fn exists_memo_stamp() -> String {
+    format!(
+        "{}|{}|{}",
+        EXISTS_MEMO_VERSION,
+        crate::INDEX_CODE_HASH,
+        crate::INDEX_CACHE_VERSION
+    )
+}
+
+/// Clave de una entrada del memo: la del pack de hechos (contenido, código
+/// del extractor y ruta) más el código que deriva las firmas y la versión
+/// del memo. Misma invalidación que los hechos: si cambia el archivo, el
+/// extractor o las vistas, la clave cambia y la entrada es un fallo.
+fn exists_memo_key(file_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for part in [file_key, &exists_memo_stamp()] {
+        h.update(part.as_bytes());
+        h.update([0u8]);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// El tag de ruta de la clave del pack: `sha256(rel)` en hex, 16 caracteres.
+fn path_tag(rel: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(rel.as_bytes());
+    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Un memo por archivo fuente, nombrado por el tag de ruta del pack: un
+/// archivo que cambia reescribe el suyo y uno borrado deja a lo sumo un memo
+/// viejo, nunca uno servido de más porque la clave guardada dentro se
+/// compara antes de usar.
+fn exists_memo_path(root: &Path, rel: &str) -> PathBuf {
+    root.join(".mcview")
+        .join("exists")
+        .join(format!("{}.ent", path_tag(rel)))
+}
+
+/// `magic + sello + ruta + texto clave + sello de la fuente (flag, filas) + entradas`.
+fn encode_exists_memo(memo: &ExistsMemo) -> Vec<u8> {
+    fn u32v(out: &mut Vec<u8>, v: u32) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    fn text(out: &mut Vec<u8>, s: &str) {
+        u32v(out, s.len() as u32);
+        out.extend_from_slice(s.as_bytes());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(EXISTS_MEMO_MAGIC);
+    text(&mut out, &exists_memo_stamp());
+    text(&mut out, &memo.rel);
+    text(&mut out, &memo.key);
+    match &memo.meta {
+        Some(rows) => {
+            out.push(1);
+            u32v(&mut out, rows.len() as u32);
+            for (target, (len, mtime, ctime, ino, dev)) in rows {
+                out.push(*target as u8);
+                out.extend_from_slice(&len.to_le_bytes());
+                out.extend_from_slice(&mtime.to_le_bytes());
+                out.extend_from_slice(&ctime.to_le_bytes());
+                out.extend_from_slice(&ino.to_le_bytes());
+                out.extend_from_slice(&dev.to_le_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+    u32v(&mut out, memo.entries.len() as u32);
+    for e in &memo.entries {
+        text(&mut out, &e.name);
+        u32v(&mut out, e.line);
+        text(&mut out, &e.kind);
+        u32v(&mut out, e.refs.len() as u32);
+        for r in &e.refs {
+            text(&mut out, r);
+        }
+        match &e.skeleton {
+            Some(s) => {
+                out.push(1);
+                text(&mut out, s);
+            }
+            None => out.push(0),
+        }
+        match &e.fingerprint {
+            Some(f) => {
+                out.push(1);
+                text(&mut out, f);
+            }
+            None => out.push(0),
+        }
+        match &e.signature {
+            Some(sig) => {
+                out.push(1);
+                u32v(&mut out, sig.len() as u32);
+                for h in sig {
+                    out.extend_from_slice(&h.to_le_bytes());
+                }
+            }
+            None => out.push(0),
+        }
+    }
+    out
+}
+
+/// Lector acotado: cada campo se valida contra los bytes restantes, así un
+/// memo truncado o ajeno es un fallo, nunca un pánico ni una respuesta
+/// dudosa.
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Cursor { bytes, at: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len() - self.at
+    }
+
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let out = self.bytes.get(self.at..self.at + n)?;
+        self.at += n;
+        Some(out)
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn u128(&mut self) -> Option<u128> {
+        Some(u128::from_le_bytes(self.take(16)?.try_into().ok()?))
+    }
+
+    fn text(&mut self) -> Option<String> {
+        let n = self.u32()? as usize;
+        Some(std::str::from_utf8(self.take(n)?).ok()?.to_owned())
+    }
+}
+
+/// Inverso estricto de [`encode_exists_memo`]: magia, sello del código,
+/// ruta exacta y nada colgando. Cualquier desajuste es un fallo.
+fn decode_exists_memo(bytes: &[u8], rel: &str) -> Option<ExistsMemo> {
+    let mut c = Cursor::new(bytes);
+    if c.take(8)? != EXISTS_MEMO_MAGIC {
+        return None;
+    }
+    if c.text()? != exists_memo_stamp() {
+        return None;
+    }
+    if c.text()? != rel {
+        return None;
+    }
+    let key = c.text()?;
+    let meta = match c.u8()? {
+        0 => None,
+        _ => {
+            let n = c.u32()? as usize;
+            if n > 2 {
+                return None;
+            }
+            let mut rows = Vec::with_capacity(n);
+            for _ in 0..n {
+                let target = c.u8()? != 0;
+                let len = c.u64()?;
+                let mtime = c.u128()? as i128;
+                let ctime = c.u128()? as i128;
+                let ino = c.u64()?;
+                let dev = c.u64()?;
+                rows.push((target, (len, mtime, ctime, ino, dev)));
+            }
+            Some(rows)
+        }
+    };
+    let n = c.u32()? as usize;
+    // Cada entrada ocupa al menos 4 bytes de nombre + 4 de línea + 4 de
+    // tipo + 4 de refs + 3 flags: un conteo mayor que lo que queda es basura.
+    if n > c.remaining() / 19 {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(n);
+    for _ in 0..n {
+        let name = c.text()?;
+        let line = c.u32()?;
+        let kind = c.text()?;
+        let nrefs = c.u32()? as usize;
+        if nrefs > c.remaining() / 4 {
+            return None;
+        }
+        let mut refs = Vec::with_capacity(nrefs);
+        for _ in 0..nrefs {
+            refs.push(c.text()?);
+        }
+        let skeleton = match c.u8()? {
+            0 => None,
+            _ => Some(c.text()?),
+        };
+        let fingerprint = match c.u8()? {
+            0 => None,
+            _ => Some(c.text()?),
+        };
+        let signature = match c.u8()? {
+            0 => None,
+            _ => {
+                let k = c.u32()? as usize;
+                if k > c.remaining() / 8 {
+                    return None;
+                }
+                let mut sig = Vec::with_capacity(k);
+                for _ in 0..k {
+                    sig.push(c.u64()?);
+                }
+                Some(sig)
+            }
+        };
+        entries.push(mcview_views::exists::IndexEntry {
+            name,
+            file: rel.to_owned(),
+            line,
+            kind,
+            skeleton,
+            refs,
+            fingerprint,
+            signature,
+        });
+    }
+    if c.remaining() != 0 {
+        return None;
+    }
+    Some(ExistsMemo {
+        rel: rel.to_owned(),
+        key,
+        meta,
+        entries,
+    })
+}
+
+fn read_exists_memo(path: &Path, rel: &str) -> Option<ExistsMemo> {
+    decode_exists_memo(&std::fs::read(path).ok()?, rel)
+}
+
+/// Mejor esfuerzo y escritura atómica: un fallo solo cuesta recalcular la
+/// próxima vez.
+fn write_exists_memo(
+    path: &Path,
+    rel: &str,
+    key: &str,
+    meta: Option<Vec<MetaRow>>,
+    entries: &[mcview_views::exists::IndexEntry],
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let bytes = encode_exists_memo(&ExistsMemo {
+        rel: rel.to_owned(),
+        key: key.to_owned(),
+        meta,
+        entries: entries.to_vec(),
+    });
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    if std::fs::write(&tmp, bytes).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        // Windows no reemplaza el destino al renombrar.
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::rename(&tmp, path);
+    }
+    let _ = std::fs::remove_file(&tmp);
+}
+
+/// El índice de `--exists`, en el orden de `os.walk`
 /// (`graph/index.py:build`): archivos en el orden del directorio, luego
-/// subdirectorios en el mismo orden, solo `.py`, fuera los excluidos por
-/// patrón. Python cachea en `.mcview/index.json`; aquí se recalcula
-/// siempre (sin caché: una caché rancia daría otra respuesta). Es el
-/// `build_index` que el CLI de T-RUST-07B tenía inline.
+/// subdirectorios en el mismo orden, solo los del lenguaje del candidato,
+/// fuera los excluidos por patrón. Las entradas de cada archivo salen de un
+/// memo propio (T-OPT-07) con la misma clave que los hechos: si nada cambió
+/// no se decodifica el pack, y si cambió un archivo solo ese se recalcula.
 fn build_exists_index(
     root: &Path,
     cfg: &FactsConfig,
@@ -976,23 +1326,84 @@ fn build_exists_index(
     }
     let mut files = Vec::new();
     walk(root, root, cfg, excluded, lang, &mut files);
-    // Read the facts the index already holds instead of parsing every file
-    // again: the pack is keyed by content and path, so a hit is exactly what
-    // the extractor would produce now. Read only: no put, no flush, so the
-    // query never sweeps or rewrites the project's cache. Misses parse in
-    // parallel.
-    let snap = if mcview_extract::cache::cache_disabled() {
-        std::collections::BTreeMap::new()
-    } else {
-        mcview_extract::cache::DiskCache::new(root).snapshot()
-    };
-    files
+    let use_cache = !mcview_extract::cache::cache_disabled();
+    // Una ranura por archivo: el memo, si lo hay, y las entradas listas. El
+    // memo se invalida con la misma clave que los hechos (más el código que
+    // deriva las firmas); el sello de la fuente solo evita releerla cuando
+    // nada la tocó, como la huella del árbol.
+    struct FileSlot {
+        rel: String,
+        path: PathBuf,
+        memo: Option<PathBuf>,
+        entries: Option<Vec<mcview_views::exists::IndexEntry>>,
+    }
+    let mut slots: Vec<FileSlot> = files
         .par_iter()
         .filter_map(|(rel, path)| {
+            let memo = use_cache.then(|| exists_memo_path(root, rel));
+            let now = meta_rows(path);
+            if let Some(m) = memo.as_deref().and_then(|p| read_exists_memo(p, rel)) {
+                // Nada tocó el archivo desde que se guardó (en unix el ctime no
+                // se puede fijar): sus entradas valen sin releer el contenido.
+                if now.is_some() && m.meta == now {
+                    return Some(FileSlot {
+                        rel: rel.clone(),
+                        path: path.clone(),
+                        memo,
+                        entries: Some(m.entries),
+                    });
+                }
+                let bytes = std::fs::read(path).ok()?;
+                std::str::from_utf8(&bytes).ok()?;
+                let key = exists_memo_key(&mcview_extract::cache::cache_key(&bytes, rel));
+                if m.key == key {
+                    // El contenido es el mismo aunque el sello haya cambiado
+                    // (touch): se refresca el sello para la próxima.
+                    if let (Some(p), Some(now)) = (&memo, now) {
+                        write_exists_memo(p, rel, &key, Some(now), &m.entries);
+                    }
+                    return Some(FileSlot {
+                        rel: rel.clone(),
+                        path: path.clone(),
+                        memo,
+                        entries: Some(m.entries),
+                    });
+                }
+            }
             let bytes = std::fs::read(path).ok()?;
-            let src = std::str::from_utf8(&bytes).ok()?;
-            let key = mcview_extract::cache::cache_key(&bytes, rel);
-            let cached = snap.get(&key).map(|v| v.as_bytes()).and_then(|hit| {
+            std::str::from_utf8(&bytes).ok()?;
+            Some(FileSlot {
+                rel: rel.clone(),
+                path: path.clone(),
+                memo,
+                entries: None,
+            })
+        })
+        .collect();
+    // Solo lo que falló el memo paga hechos (o extracción): con el memo
+    // caliente no se decodifica el pack. Lectura solamente (snapshot sin
+    // put ni flush): la consulta nunca barre ni reescribe la caché del
+    // proyecto; el memo es su propio archivo.
+    if slots.iter().any(|s| s.entries.is_none()) {
+        let snap = if use_cache {
+            mcview_extract::cache::DiskCache::new(root).snapshot()
+        } else {
+            BTreeMap::new()
+        };
+        slots.par_iter_mut().for_each(|slot| {
+            if slot.entries.is_some() {
+                return;
+            }
+            let Ok(bytes) = std::fs::read(&slot.path) else {
+                slot.entries = Some(Vec::new());
+                return;
+            };
+            let Ok(src) = std::str::from_utf8(&bytes) else {
+                slot.entries = Some(Vec::new());
+                return;
+            };
+            let file_key = mcview_extract::cache::cache_key(&bytes, &slot.rel);
+            let cached = snap.get(&file_key).map(|v| v.as_bytes()).and_then(|hit| {
                 if hit.is_empty() {
                     return Some(None); // cached omission
                 }
@@ -1001,11 +1412,19 @@ fn build_exists_index(
             });
             let facts = match cached {
                 Some(f) => f,
-                None => extract_candidate(lang, rel, src),
+                None => extract_candidate(lang, &slot.rel, src),
             };
-            let entries = facts.map(|f| index_entries(&f, rel, src)).unwrap_or_default();
-            Some((rel.clone(), entries))
-        })
+            let entries = facts.map(|f| index_entries(&f, &slot.rel, src)).unwrap_or_default();
+            if let Some(p) = &slot.memo {
+                let key = exists_memo_key(&file_key);
+                write_exists_memo(p, &slot.rel, &key, meta_rows(&slot.path), &entries);
+            }
+            slot.entries = Some(entries);
+        });
+    }
+    slots
+        .into_iter()
+        .map(|s| (s.rel, s.entries.unwrap_or_default()))
         .collect()
 }
 
@@ -1401,6 +1820,47 @@ mod tests {
         assert_eq!(
             statement_count("Module([Assign(Call(Name(), Load()), BinOp()), Return(Name())])"),
             2
+        );
+    }
+
+    #[test]
+    fn exists_memo_roundtrip_and_strict_decode() {
+        use super::{
+            decode_exists_memo, encode_exists_memo, exists_memo_key, exists_memo_path,
+            ExistsMemo, MetaRow,
+        };
+        use mcview_views::exists::IndexEntry;
+        let mut e = IndexEntry {
+            name: "f".to_owned(),
+            file: "src/a.rs".to_owned(),
+            line: 7,
+            kind: "function".to_owned(),
+            skeleton: Some("Module([Assign(), Return(value=Name(id='_'))])".to_owned()),
+            refs: vec!["graph".to_owned(), "symbols".to_owned()],
+            ..IndexEntry::default()
+        };
+        e.prepare();
+        let meta: Vec<MetaRow> = vec![(false, (10, 11, 12, 13, 14))];
+        let memo = ExistsMemo {
+            rel: "src/a.rs".to_owned(),
+            key: exists_memo_key("contenido-codigo-tag"),
+            meta: Some(meta.clone()),
+            entries: vec![e.clone()],
+        };
+        let bytes = encode_exists_memo(&memo);
+        let back = decode_exists_memo(&bytes, "src/a.rs").expect("decode");
+        assert_eq!(back, memo);
+        // Otra ruta con el mismo tag: fallo.
+        assert_eq!(decode_exists_memo(&bytes, "src/b.rs"), None);
+        // Truncado o basura: fallo, nunca pánico.
+        assert_eq!(decode_exists_memo(&bytes[..bytes.len() - 1], "src/a.rs"), None);
+        assert_eq!(decode_exists_memo(b"basura", "src/a.rs"), None);
+        // El memo se nombra con el tag de ruta de la clave del pack.
+        let tag = super::path_tag("src/a.rs");
+        assert_eq!(tag.len(), 16);
+        assert_eq!(
+            exists_memo_path(std::path::Path::new("/r"), "src/a.rs"),
+            std::path::Path::new(&format!("/r/.mcview/exists/{tag}.ent"))
         );
     }
 }

@@ -161,16 +161,35 @@ pub struct DuplicatesReport {
 /// dropping commas, then every window of `N_GRAMA` tokens joined by a
 /// single space. A skeleton with fewer than 5 tokens yields no grams.
 pub fn ngrams(s: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for_each_ngram(s, |g| {
+        out.insert(g.to_owned());
+    });
+    out
+}
+
+/// Every n-gram of `s`, in window order, handed to `f` as the joined text
+/// of one reusable buffer (T-OPT-07): `ngrams` keeps the set, the exists
+/// signature only needs to hash each gram once, so materializing the whole
+/// `BTreeSet<String>` was pure allocation. Same tokenization and same
+/// windows as [`ngrams`]; the buffer is only valid inside the call.
+pub(crate) fn for_each_ngram(s: &str, mut f: impl FnMut(&str)) {
     let spaced = s.replace('(', " ( ").replace(')', " ) ").replace(',', " ");
     let toks: Vec<&str> = spaced.split_whitespace().collect();
-    let mut out = BTreeSet::new();
     if toks.len() < N_GRAMA {
-        return out;
+        return;
     }
+    let mut gram = String::new();
     for w in toks.windows(N_GRAMA) {
-        out.insert(w.join(" "));
+        gram.clear();
+        for (i, t) in w.iter().enumerate() {
+            if i > 0 {
+                gram.push(' ');
+            }
+            gram.push_str(t);
+        }
+        f(&gram);
     }
-    out
 }
 
 /// Top-level statements in a transported skeleton: the count the

@@ -118,8 +118,7 @@ pub use orient::{
 };
 // `route::trace` lleva alias: `sequence::report` ocupa la raíz.
 pub use route::{
-    report_weave, trace as route_trace, trace_weave, RouteOutcome,
-    RouteSeam, RouteTrace, SEP as ROUTE_SEP,
+    report_weave, trace as route_trace, RouteOutcome, RouteSeam, RouteTrace, SEP as ROUTE_SEP,
 };
 pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions,

@@ -196,13 +196,13 @@ if let Some(entry) = args.sequence.clone() {
     let mut resolved_inside: Option<BTreeSet<String>> = None;
     let mut resolve_error: Option<String> = None;
     if let Some(weave) = &weave_owned {
-        let (ids, err) = weave.resolve(&entry);
-        match err {
-            Some(e) => resolve_error = Some(e),
-            None => {
+        let input = Index::weave_input(weave);
+        match input.resolve(&entry) {
+            Err(e) => resolve_error = Some(e),
+            Ok(ids) => {
                 resolved_ids = Some(ids);
                 if let Some(dst) = &args.to {
-                    match mcview_views::route::trace_weave(weave, &entry, dst) {
+                    match input.route(&entry, dst) {
                         mcview_views::route::RouteOutcome::Trace(r) => {
                             resolved_inside =
                                 Some(r.inside.iter().cloned().collect());

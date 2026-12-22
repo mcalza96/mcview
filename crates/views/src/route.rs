@@ -5,26 +5,16 @@
 //! the strong graph), with its exact chokepoints (tested by removal, the
 //! same primitive the contracts use) and one concrete shortest path.
 //!
-//! Scope notes vs the Python module, forced by the export shape:
-//! - The Python input is a workspace weave (`weave.resolve` requires
-//!   `project▸target` and delegates to `locks._resolve` per project). The
-//!   exported graph is a single project, so resolution is the single-
-//!   project locks resolver (`crate::locks::resolve_target`) — the same
-//!   scope note `sequence` declares for its `--to` branch. A weave export
-//!   (ids prefixed `label▸…`) still reads its projects off the prefix.
-//! - `applied_seams` is not in the export; the caller passes the seams it
-//!   applied (empty for a single project, exactly as a stub weave holds).
-//! - The separator is the weave's `▸` (`weave.SEP`). `mcview-graph` does
-//!   not expose it yet, so — as `atlas` and `journey` already do in this
-//!   crate — the literal is used here, in this one place.
+//! The ends arrive resolved: what a name means is the resolver's business
+//! (`crate::locks::resolve_target` for one project,
+//! `WeaveInput::resolve` for a weave), and there is one body for both.
 
-use crate::config::ProjectConfig;
 use crate::graph::Graph;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// `weave.SEP`: the project/target separator in weave symbol ids.
-pub const SEP: char = '▸';
+/// The project/target separator in weave symbol ids.
+pub use mcview_graph::weave::SEP;
 
 /// One applied seam (`weave.applied_seams` entry): a string that matched
 /// across two projects, in place of a call.
@@ -96,27 +86,18 @@ pub(crate) fn invert(
     inv
 }
 
-/// `route.trace`: unresolved targets and a missing unambiguous path are
-/// errors in the result, not failures of the call.
+/// `route.trace`: a missing unambiguous path is an error in the result, not
+/// a failure of the call. `src` and `dst` are the ends as the user wrote
+/// them; `origin` and `sink`, the symbols they resolved to.
 pub fn trace(
     graph: &Graph,
-    cfg: &ProjectConfig,
-    src: &str,
-    dst: &str,
+    (src, origin): (&str, &BTreeSet<String>),
+    (dst, sink): (&str, &BTreeSet<String>),
     applied_seams: &[RouteSeam],
 ) -> RouteOutcome {
-    let origin = match crate::locks::resolve_target(graph, cfg, src) {
-        Ok(ids) => ids,
-        Err(e) => return RouteOutcome::Error(e),
-    };
-    let sink = match crate::locks::resolve_target(graph, cfg, dst) {
-        Ok(ids) => ids,
-        Err(e) => return RouteOutcome::Error(e),
-    };
-
     let edges = edge_sets(&graph.strong_edges);
     let empty = BTreeSet::new();
-    if mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty).is_none() {
+    if mcview_graph::contracts::reaches(&edges, origin, sink, &empty).is_none() {
         return RouteOutcome::Error(format!(
             "there is no unambiguous path from «{src}» to «{dst}». \
              If there has to be one, the junction is probably a seam that is \
@@ -124,8 +105,8 @@ pub fn trace(
         ));
     }
 
-    let forward = reachable(&edges, &origin);
-    let backward = reachable(&invert(&edges), &sink);
+    let forward = reachable(&edges, origin);
+    let backward = reachable(&invert(&edges), sink);
     let inside: BTreeSet<String> = forward.intersection(&backward).cloned().collect();
 
     // Exact chokepoints: tested by removal. Without this node there is
@@ -135,7 +116,7 @@ pub fn trace(
         .filter(|s| !origin.contains(*s) && !sink.contains(*s))
         .filter(|s| {
             let without: BTreeSet<String> = std::iter::once((*s).clone()).collect();
-            mcview_graph::contracts::reaches(&edges, &origin, &sink, &without).is_none()
+            mcview_graph::contracts::reaches(&edges, origin, sink, &without).is_none()
         })
         .cloned()
         .collect();
@@ -170,7 +151,7 @@ pub fn trace(
         projects,
         chokepoints: chokes,
         seams,
-        shortest_path: mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty),
+        shortest_path: mcview_graph::contracts::reaches(&edges, origin, sink, &empty),
     })
 }
 
@@ -184,90 +165,7 @@ fn pad_right(s: &str, width: usize) -> String {
     }
 }
 
-/// `route.trace` over a workspace weave (T-RUST-03E port carried by
-/// T-RUST-07C): the same DAG as [`trace`], but resolution is the
-/// weave's own (`project▸target` dispatch) and the seams crossed are
-/// the weave's applied seams. The result is the same [`RouteOutcome`]
-/// `trace` returns — one route type, two ways of naming its ends.
-pub fn trace_weave(
-    weave: &mcview_graph::weave::Weave,
-    src: &str,
-    dst: &str,
-) -> RouteOutcome {
-    let (origin, e1) = weave.resolve(src);
-    if let Some(e) = e1 {
-        return RouteOutcome::Error(e);
-    }
-    let (sink, e2) = weave.resolve(dst);
-    if let Some(e) = e2 {
-        return RouteOutcome::Error(e);
-    }
-    let edges = &weave.graph.strong_edges;
-    let empty = BTreeSet::new();
-    if mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty).is_none() {
-        return RouteOutcome::Error(format!(
-            "there is no unambiguous path from «{src}» to «{dst}». \
-             If there has to be one, the junction is probably a seam that is \
-             not declared in the `.toml` of the project that uses it."
-        ));
-    }
-
-    let forward = reachable(&edges, &origin);
-    let backward = reachable(&invert(&edges), &sink);
-    let inside: BTreeSet<String> = forward.intersection(&backward).cloned().collect();
-
-    let mut chokes: Vec<String> = inside
-        .iter()
-        .filter(|s| !origin.contains(*s) && !sink.contains(*s))
-        .filter(|s| {
-            let without: BTreeSet<String> = std::iter::once((*s).clone()).collect();
-            mcview_graph::contracts::reaches(&edges, &origin, &sink, &without).is_none()
-        })
-        .cloned()
-        .collect();
-    let loc_of = |sid: &str| {
-        weave
-            .graph
-            .symbols
-            .get(sid)
-            .map(|s| s.loc())
-            .unwrap_or_else(|| sid.to_owned())
-    };
-    chokes.sort_by(|a, b| loc_of(a).cmp(&loc_of(b)).then_with(|| a.cmp(b)));
-
-    let seams: Vec<RouteSeam> = weave
-        .applied_seams
-        .iter()
-        .filter(|c| inside.contains(&c.from) && inside.contains(&c.to))
-        .map(|c| RouteSeam {
-            kind: c.kind.clone(),
-            literal: c.literal.clone(),
-            from: c.from.clone(),
-            to: c.to.clone(),
-        })
-        .collect();
-    let projects: Vec<String> = inside
-        .iter()
-        .map(|s| s.split(SEP).next().unwrap_or(s.as_str()).to_owned())
-        .collect::<BTreeSet<String>>()
-        .into_iter()
-        .collect();
-
-    RouteOutcome::Trace(RouteTrace {
-        src: src.to_owned(),
-        dst: dst.to_owned(),
-        symbols: inside.len(),
-        inside: inside.iter().cloned().collect(),
-        origin: origin.iter().cloned().collect(),
-        sink: sink.iter().cloned().collect(),
-        projects,
-        chokepoints: chokes,
-        seams,
-        shortest_path: mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty),
-    })
-}
-
-/// `route.report` for a [`trace_weave`] outcome: names and locs come
+/// `route.report` for a route over a weave: names and locs come
 /// from the weave's graph.
 pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) -> String {
     let r = match outcome {

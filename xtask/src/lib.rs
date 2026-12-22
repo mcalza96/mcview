@@ -6,5 +6,6 @@
 //! El binario (`src/main.rs`) sigue siendo el gate estricto y los
 //! subcomandos; consume estos módulos igual que los tests.
 
+pub mod arnes;
 pub mod corpus;
 pub mod util;

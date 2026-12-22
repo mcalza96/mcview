@@ -23,16 +23,16 @@
 //! `MCVIEW_EXTRACT_NO_CACHE=1`). Imprime una tabla por repo y aserción;
 //! sale 1 si alguna falla. Es medición aparte: NO entra al gate.
 //!
-//! Reutiliza de `corpus` (T-RUST-18Q) el patrón de traída (`init +
-//! `fetch --depth 1 + checkout` de un solo commit, sin compilar ni ejecutar
-//! el árbol) y la resolución del binario (flag > `$MCVIEW_BIN` >
-//! `target/release/mcview`, compilándolo si falta).
+//! La traída, la copia y la resolución del binario son las de `corpus`:
+//! viven en `xtask::arnes`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mcview_views::signals::es_test;
+
+use xtask::arnes::{self, copiar_arbol, corre, git_en, lista_toml, texto_toml, traer};
 
 use crate::util;
 
@@ -53,29 +53,6 @@ fallar raro. Sale 1 si alguna aserción falla (es medición aparte, no gate).\n\
 
 const LIMITE: &str = "1000000";
 
-pub(crate) fn texto_toml(v: &toml::Value, clave: &str, defecto: &str) -> String {
-    v.get(clave)
-        .and_then(toml::Value::as_str)
-        .unwrap_or(defecto)
-        .to_owned()
-}
-
-fn lista_toml(v: &toml::Value, repo: &str, clave: &str) -> Result<Vec<String>, String> {
-    match v.get(clave) {
-        None => Ok(Vec::new()),
-        Some(a) => a
-            .as_array()
-            .ok_or_else(|| format!("repo '{repo}': '{clave}' debe ser lista de textos"))?
-            .iter()
-            .map(|x| {
-                x.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("repo '{repo}': '{clave}' debe ser lista de textos"))
-            })
-            .collect(),
-    }
-}
-
 pub(crate) fn cache_default() -> PathBuf {
     if let Some(d) = std::env::var_os("MCVIEW_CORPUS_CACHE").filter(|s| !s.is_empty()) {
         return PathBuf::from(d);
@@ -86,148 +63,6 @@ pub(crate) fn cache_default() -> PathBuf {
 
 pub(crate) fn manifiesto_default() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("regresion.toml")
-}
-
-/// Raíz del workspace (el dir padre de `xtask/`).
-pub(crate) fn raiz_workspace() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Arma el `cargo build` de release: fija `CARGO_BUILD_JOBS` al valor
-/// del entorno o al defecto (2). Un valor explícito siempre manda.
-fn comando_cargo(raiz: &Path) -> Command {
-    let mut cmd = Command::new("cargo");
-    cmd.args(["build", "--release", "-p", "mcview-cli"])
-        .current_dir(raiz);
-    util::aplica_hilos(&mut cmd, "CARGO_BUILD_JOBS");
-    cmd
-}
-
-/// Compila mcview en release si falta el binario por defecto (M-464).
-fn asegura_release(destino: &Path) -> Result<(), String> {
-    if destino.is_file() {
-        return Ok(());
-    }
-    let raiz = raiz_workspace();
-    eprintln!("compilando mcview en release (cargo build --release -p mcview-cli)...");
-    let estado = comando_cargo(&raiz)
-        .status()
-        .map_err(|e| format!("no se pudo lanzar cargo: {e}"))?;
-    if !estado.success() {
-        return Err("error: `cargo build --release -p mcview-cli` falló".to_owned());
-    }
-    if destino.is_file() {
-        return Ok(());
-    }
-    Err(format!("error: tras compilar falta {}", destino.display()))
-}
-
-/// Resuelve el binario de mcview en release (M-464): flag > `$MCVIEW_BIN` >
-/// `target/release/mcview`, compilándolo si falta.
-pub(crate) fn resuelve_bin(flag: Option<&str>) -> Result<String, String> {
-    if let Some(ruta) = flag
-        .map(str::to_owned)
-        .or_else(|| std::env::var("MCVIEW_BIN").ok().filter(|s| !s.is_empty()))
-    {
-        if Path::new(&ruta).is_file() {
-            return Ok(ruta);
-        }
-        return Err(format!("error: binario mcview no ejecutable: {ruta}"));
-    }
-    let destino = raiz_workspace().join("target").join("release").join("mcview");
-    asegura_release(&destino)?;
-    Ok(destino.to_string_lossy().into_owned())
-}
-
-fn git_en(dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| format!("no se pudo lanzar git: {e}"))
-}
-
-/// Trae el commit fijado a `destino` (`init + fetch --depth 1 + checkout`,
-/// como `corpus`: solo lectura estática, jamás se compila ni ejecuta).
-fn traer(repo_url: &str, commit: &str, destino: &Path) -> Result<(), String> {
-    if !git_en(destino, &["init", "-q"]).map(|s| s.status.success()).unwrap_or(false) {
-        return Err(format!("no se pudo iniciar {}", destino.display()));
-    }
-    if !git_en(destino, &["remote", "add", "origin", repo_url])
-        .map(|s| s.status.success())
-        .unwrap_or(false)
-    {
-        return Err(format!("no se pudo clonar '{repo_url}': remote inválido"));
-    }
-    let traida = git_en(destino, &["fetch", "--depth", "1", "origin", commit])?;
-    if !traida.status.success() {
-        let detalle = String::from_utf8_lossy(&traida.stderr);
-        let primera = detalle.lines().next().unwrap_or("").trim();
-        let detalle = if primera.is_empty() { "fetch falló" } else { primera };
-        return Err(format!("no se pudo clonar '{repo_url}': {detalle}"));
-    }
-    if !git_en(destino, &["checkout", "-q", "--detach", "FETCH_HEAD"])
-        .map(|s| s.status.success())
-        .unwrap_or(false)
-    {
-        return Err(format!("no se pudo clonar '{repo_url}': checkout falló"));
-    }
-    Ok(())
-}
-
-fn copiar_arbol(src: &Path, dst: &Path) -> std::io::Result<()> {
-    for entrada in std::fs::read_dir(src)? {
-        let entrada = entrada?;
-        let destino = dst.join(entrada.file_name());
-        let tipo = entrada.file_type()?;
-        if tipo.is_dir() {
-            // La copia de medición no necesita el historial git de la caché.
-            if entrada.file_name() == ".git" {
-                continue;
-            }
-            std::fs::create_dir_all(&destino)?;
-            copiar_arbol(&entrada.path(), &destino)?;
-        } else if tipo.is_file() {
-            std::fs::copy(entrada.path(), destino)?;
-        }
-    }
-    Ok(())
-}
-
-/// Arma el `Command` para el binario en `dir`: fija
-/// `RAYON_NUM_THREADS` al valor del entorno o al defecto (2). Un valor
-/// explícito siempre manda.
-fn comando_mcview(bin: &str, dir: &Path, args: &[&str], sin_cache: bool) -> Command {
-    let mut cmd = Command::new(bin);
-    cmd.args(args).current_dir(dir);
-    util::aplica_hilos(&mut cmd, "RAYON_NUM_THREADS");
-    if sin_cache {
-        cmd.env("MCVIEW_EXTRACT_NO_CACHE", "1");
-    }
-    cmd
-}
-
-/// Corre el binario en `dir` y devuelve su stdout.
-fn corre(bin: &str, dir: &Path, args: &[&str], sin_cache: bool) -> Result<String, String> {
-    let salida = comando_mcview(bin, dir, args, sin_cache)
-        .output()
-        .map_err(|e| format!("mcview falló: no se pudo lanzar {bin}: {e}"))?;
-    if !salida.status.success() {
-        let detalle = String::from_utf8_lossy(&salida.stderr);
-        let ultima = detalle.lines().last().unwrap_or("").trim();
-        let detalle = if ultima.is_empty() {
-            format!("exit {}", salida.status.code().unwrap_or(-1))
-        } else {
-            ultima.to_owned()
-        };
-        return Err(format!("mcview falló ({}): {detalle}", args.join(" ")));
-    }
-    Ok(String::from_utf8_lossy(&salida.stdout).into_owned())
 }
 
 struct Fila {
@@ -588,7 +423,7 @@ pub fn run(args: &[String]) -> i32 {
     if preparar_solo {
         return preparar(&repos, &cache);
     }
-    let bin = match resuelve_bin(bin_flag.as_deref()) {
+    let bin = match arnes::resuelve_bin(bin_flag.as_deref()) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("{e}");
@@ -597,7 +432,8 @@ pub fn run(args: &[String]) -> i32 {
     };
     let mut malas = 0;
     let mut buenas = 0;
-    println!("binario: {bin} (release)");
+    println!("{bin}");
+    let bin = bin.ruta;
     let inicio = std::time::Instant::now();
     // Los repos se miden en paralelo (cada uno en su copia temporal) y se
     // informan en el orden del manifiesto. `MCVIEW_REGRESION_PARALELO` fija
@@ -739,55 +575,5 @@ mod tests {
         ]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(codigo, 1);
-    }
-
-    fn valor_env(cmd: &Command, nombre: &str) -> Option<String> {
-        cmd.get_envs()
-            .find(|(k, _)| *k == nombre)
-            .and_then(|(_, v)| v)
-            .map(|v| v.to_string_lossy().into_owned())
-    }
-
-    #[test]
-    fn mcview_sin_rayon_en_entorno_recibe_dos() {
-        let _candado = util::candado_env();
-        let guardado = std::env::var("RAYON_NUM_THREADS").ok();
-        std::env::remove_var("RAYON_NUM_THREADS");
-        let cmd = comando_mcview("mcview", Path::new("/tmp"), &["--version"], false);
-        assert_eq!(valor_env(&cmd, "RAYON_NUM_THREADS").as_deref(), Some("2"));
-        match guardado {
-            Some(v) => std::env::set_var("RAYON_NUM_THREADS", v),
-            None => std::env::remove_var("RAYON_NUM_THREADS"),
-        }
-    }
-
-    #[test]
-    fn cargo_sin_jobs_en_entorno_recibe_dos() {
-        let _candado = util::candado_env();
-        let guardado = std::env::var("CARGO_BUILD_JOBS").ok();
-        std::env::remove_var("CARGO_BUILD_JOBS");
-        let cmd = comando_cargo(Path::new("/tmp"));
-        let (puestos, origen) = util::hilos_hijo("CARGO_BUILD_JOBS");
-        assert_eq!(valor_env(&cmd, "CARGO_BUILD_JOBS").as_deref(), Some("2"));
-        assert_eq!((puestos.as_str(), origen), ("2", "por defecto"));
-        match guardado {
-            Some(v) => std::env::set_var("CARGO_BUILD_JOBS", v),
-            None => std::env::remove_var("CARGO_BUILD_JOBS"),
-        }
-    }
-
-    #[test]
-    fn cargo_con_jobs_en_entorno_respeta_valor() {
-        let _candado = util::candado_env();
-        let guardado = std::env::var("CARGO_BUILD_JOBS").ok();
-        std::env::set_var("CARGO_BUILD_JOBS", "6");
-        let cmd = comando_cargo(Path::new("/tmp"));
-        let (puestos, origen) = util::hilos_hijo("CARGO_BUILD_JOBS");
-        assert_eq!(valor_env(&cmd, "CARGO_BUILD_JOBS").as_deref(), Some("6"));
-        assert_eq!((puestos.as_str(), origen), ("6", "del entorno"));
-        match guardado {
-            Some(v) => std::env::set_var("CARGO_BUILD_JOBS", v),
-            None => std::env::remove_var("CARGO_BUILD_JOBS"),
-        }
     }
 }

@@ -2926,18 +2926,24 @@ fn fn_blocks(fn_node: Node) -> Vec<(u32, String, String)> {
     out
 }
 
+/// Parse `src` as Rust: `None` when the grammar cannot be loaded or the
+/// text yields no tree.
+fn rust_tree(src: &str) -> Option<tree_sitter::Tree> {
+    let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(&language).is_err() {
+        return None;
+    }
+    parser.parse(src, None)
+}
+
 /// Extract one Rust source text into [`FileFacts`], resolving module
 /// paths against the root-relative `rel` (`crates/mi-caja/src/ayuda.rs` →
 /// crate `mi_caja`, file module `[ayuda]`). A text the grammar only
 /// partly parses still yields the facts of its intact items
 /// (T-RUST-04Q3), never a panic.
 pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
-    let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Some(FileFacts::default());
-    }
-    let Some(tree) = parser.parse(src, None) else {
+    let Some(tree) = rust_tree(src) else {
         return Some(FileFacts::default());
     };
     let root = tree.root_node();
@@ -3904,4 +3910,178 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
 /// panic.
 pub fn extract_rust(src: &str) -> Option<FileFacts> {
     extract_rust_for_path("", src)
+}
+
+/// T-RUST-19DJ: a sibling arm the diff left untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UntouchedArm {
+    /// 1-based line of the arm inside the `after` text.
+    pub line: u32,
+    /// The arm's pattern (`match`, guard included) or condition (`if`).
+    pub arm: String,
+}
+
+/// Lines of `after` the diff rewrote, plus where it only removed lines.
+struct LineDiff {
+    /// 1-based lines of `after` added or rewritten.
+    changed: BTreeSet<u32>,
+    /// 0-based rows of `after` where `before` lost a line: the removal's
+    /// insertion point, so a deletion inside an arm still marks it.
+    removed_at: BTreeSet<usize>,
+}
+
+impl LineDiff {
+    /// Whether rows `start..=end` (0-based) of `after` hold a change.
+    fn touches(&self, start: usize, end: usize) -> bool {
+        (start..=end).any(|r| self.changed.contains(&((r + 1) as u32)))
+            || (end > start && self.removed_at.range(start + 1..=end).next().is_some())
+    }
+}
+
+/// Line diff of `before` → `after` by LCS, with the common prefix and
+/// suffix kept out of the table: a function body usually changes in a few
+/// lines, not everywhere. Above 4M cells the middle is marked changed
+/// wholesale rather than paid for with a huge table.
+fn changed_lines(before: &str, after: &str) -> LineDiff {
+    const LINE_DIFF_CELLS: usize = 4_000_000;
+    let a: Vec<&str> = before.lines().collect();
+    let b: Vec<&str> = after.lines().collect();
+    let mut pre = 0;
+    while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < a.len() - pre && suf < b.len() - pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf] {
+        suf += 1;
+    }
+    let (am, bm) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
+    let (n, m) = (am.len(), bm.len());
+    let mut changed = BTreeSet::new();
+    let mut removed_at = BTreeSet::new();
+    if n == 0 || n.saturating_mul(m) > LINE_DIFF_CELLS {
+        changed.extend((0..m).map(|j| (pre + j + 1) as u32));
+        return LineDiff { changed, removed_at };
+    }
+    if m == 0 {
+        // Everything left was deleted; there is no new line to mark.
+        return LineDiff { changed, removed_at };
+    }
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in 1..=n {
+        for j in 1..=m {
+            dp[i][j] = if am[i - 1] == bm[j - 1] {
+                dp[i - 1][j - 1] + 1
+            } else {
+                dp[i - 1][j].max(dp[i][j - 1])
+            };
+        }
+    }
+    let mut matched = vec![false; m];
+    let (mut i, mut j) = (n, m);
+    while i > 0 && j > 0 {
+        if am[i - 1] == bm[j - 1] {
+            matched[j - 1] = true;
+            i -= 1;
+            j -= 1;
+        } else if dp[i - 1][j] >= dp[i][j - 1] {
+            removed_at.insert(pre + j);
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    while i > 0 {
+        removed_at.insert(pre + j);
+        i -= 1;
+    }
+    for (j, hit) in matched.iter().enumerate() {
+        if !hit {
+            changed.insert((pre + j + 1) as u32);
+        }
+    }
+    LineDiff { changed, removed_at }
+}
+
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// T-RUST-19DJ: the sibling arms of a `match` or `if/else` that the diff
+/// between `before` and `after` did not touch, when another arm of the
+/// same construct did change. Lines are 1-based inside `after`. An arm
+/// counts as touched when the diff rewrites any of its lines (or deletes
+/// a line inside it); a construct with no touched arm, or with every arm
+/// touched, reports nothing. Empty for a change outside every arm.
+pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
+    let Some(tree) = rust_tree(after) else {
+        return Vec::new();
+    };
+    let diff = changed_lines(before, after);
+    let mut out = Vec::new();
+    for n in walk(tree.root_node()) {
+        match n.kind() {
+            "match_expression" => {
+                let Some(body) = n.child_by_field_name("body") else { continue };
+                let arms: Vec<Node> = children_of(body)
+                    .into_iter()
+                    .filter(|c| c.kind() == "match_arm")
+                    .collect();
+                if arms.len() < 2 {
+                    continue;
+                }
+                let hit: Vec<bool> = arms
+                    .iter()
+                    .map(|a| diff.touches(a.start_position().row, a.end_position().row))
+                    .collect();
+                if !hit.iter().any(|h| *h) || hit.iter().all(|h| *h) {
+                    continue;
+                }
+                for (arm, touched) in arms.iter().zip(hit) {
+                    if touched {
+                        continue;
+                    }
+                    let mut label = arm
+                        .child_by_field_name("pattern")
+                        .map(|p| norm(text(p, after)))
+                        .unwrap_or_default();
+                    // The guard is a sibling `match_guard` in this grammar,
+                    // not a field: `if cond` travels with the pattern.
+                    if let Some(g) = children_of(*arm).into_iter().find(|c| c.kind() == "match_guard") {
+                        label.push(' ');
+                        label.push_str(&norm(text(g, after)));
+                    }
+                    out.push(UntouchedArm {
+                        line: line_of(*arm),
+                        arm: label,
+                    });
+                }
+            }
+            "if_expression" => {
+                let (Some(c), Some(a)) = (
+                    n.child_by_field_name("consequence"),
+                    n.child_by_field_name("alternative"),
+                ) else {
+                    continue;
+                };
+                let ct = diff.touches(c.start_position().row, c.end_position().row);
+                let at = diff.touches(a.start_position().row, a.end_position().row);
+                if ct == at {
+                    continue;
+                }
+                if ct {
+                    out.push(UntouchedArm {
+                        line: line_of(a),
+                        arm: "else".to_owned(),
+                    });
+                } else if let Some(cond) = n.child_by_field_name("condition") {
+                    out.push(UntouchedArm {
+                        line: line_of(c),
+                        arm: norm(text(cond, after)),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }

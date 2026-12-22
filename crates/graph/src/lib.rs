@@ -528,8 +528,6 @@ fn cargo_section_value(txt: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
-/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
 fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -596,8 +594,6 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
     (names, glob)
 }
 
-/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
-/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
 /// T-RUST-19CF: whether a glob `use` can bring project names into the
 /// file's scope. `use super::*;` is the test-module idiom: it re-imports
 /// the names of the file that holds the module, which are in scope there
@@ -617,6 +613,8 @@ fn glob_trae_del_proyecto(stmt: &str) -> bool {
     !matches!(root, "super" | "std" | "core" | "alloc")
 }
 
+/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
+/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
 fn use_statements(src: &str) -> Vec<String> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -688,6 +686,8 @@ fn use_statements(src: &str) -> Vec<String> {
     out
 }
 
+/// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
+/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
 fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut in_dep = false;
@@ -1435,29 +1435,9 @@ fn enlazar_impl_externa(g: &mut Graph) {
     }
 }
 
-/// Regla T-RUST-19M (superset de 18E): todo método de un `impl Trait for T`
-/// cuyo trait NO se define en el workspace es raíz implícita (lo invoca la
-/// crate dueña del trait: `Visit`/`VisitMut`/`Fold` de syn, serde, clap…),
-/// igual que `Drop`/`Display`. Sus callees dejan de morir en cascada por el
-/// fixpoint normal.
-///
-/// Para traits del propio workspace el método vive solo si el trait tiene
-/// algún uso vivo: arista trait → método (el trait se vuelve vivo por sus
-/// usos `dyn`/`impl Trait`/cotas, T-RUST-18F (b), y arrastra a sus impls).
-/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2 del
-/// 19M: ahí no hay tipo vivo que los salve).
-/// T-RUST-19AE (d): todo item asociado del `impl` (fns y tipos: `next`,
-/// `type Item`) vive si el impl lo está —arista del tipo implementado a
-/// cada item más destino compartido entre los items del mismo bloque—,
-/// valga para trait propio o externo.
-///
-/// El trait se considera propio cuando su último segmento coincide con un
-/// símbolo `type` del workspace (los `trait_item` se extraen como `type`);
-/// si no, es externo. La decisión es por nombre, documentada como
-/// aproximación: un homónimo tipo/trait externo colisiona a favor de
-/// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
-/// El tipo dueño también es aproximación por posición (T-RUST-18E): el
-/// `type` más cercano que precede a cada item en el mismo archivo.
+/// Traits del workspace a los que se enlaza un `impl trait_path for T` del
+/// archivo `rel`: con un solo `type` de ese nombre, ese; entre homónimos, los
+/// que calzan con la ruta escrita y, si no, los del mismo archivo.
 fn trait_defs_vinculados(
     g: &Graph,
     rel: &str,
@@ -1507,6 +1487,29 @@ fn trait_defs_vinculados(
         .collect()
 }
 
+/// Regla T-RUST-19M (superset de 18E): todo método de un `impl Trait for T`
+/// cuyo trait NO se define en el workspace es raíz implícita (lo invoca la
+/// crate dueña del trait: `Visit`/`VisitMut`/`Fold` de syn, serde, clap…),
+/// igual que `Drop`/`Display`. Sus callees dejan de morir en cascada por el
+/// fixpoint normal.
+///
+/// Para traits del propio workspace el método vive solo si el trait tiene
+/// algún uso vivo: arista trait → método (el trait se vuelve vivo por sus
+/// usos `dyn`/`impl Trait`/cotas, T-RUST-18F (b), y arrastra a sus impls).
+/// Un trait propio nunca usado deja a sus métodos en DEAD (candado 2 del
+/// 19M: ahí no hay tipo vivo que los salve).
+/// T-RUST-19AE (d): todo item asociado del `impl` (fns y tipos: `next`,
+/// `type Item`) vive si el impl lo está —arista del tipo implementado a
+/// cada item más destino compartido entre los items del mismo bloque—,
+/// valga para trait propio o externo.
+///
+/// El trait se considera propio cuando su último segmento coincide con un
+/// símbolo `type` del workspace (los `trait_item` se extraen como `type`);
+/// si no, es externo. La decisión es por nombre, documentada como
+/// aproximación: un homónimo tipo/trait externo colisiona a favor de
+/// propio (fail-closed hacia DEAD, nunca revive de más por defecto).
+/// El tipo dueño también es aproximación por posición (T-RUST-18E): el
+/// `type` más cercano que precede a cada item en el mismo archivo.
 fn enlazar_impl_trait_19m(
     g: &mut Graph,
     impl_por_archivo: &BTreeMap<String, Vec<(i64, String, String, String)>>,
@@ -1707,6 +1710,12 @@ fn mismo_modulo(idx: &ResolveIndex, a: SymId, b: SymId) -> bool {
     }
 }
 
+fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
+    ids.into_iter()
+        .map(|s| idx.intern.get(&s))
+        .collect()
+}
+
 /// T-RUST-19BF: angosta los homónimos de `m` cuando la ruta calificada
 /// `X::m` nombra un tipo o un trait escrito. Devuelve `(candidatos, débil)`,
 /// o `None` si `X` no se puede leer (sin penúltimo segmento, o `Self` sin
@@ -1721,12 +1730,6 @@ fn mismo_modulo(idx: &ResolveIndex, a: SymId, b: SymId) -> bool {
 /// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
 /// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
 ///   repo; en otro caso, débil.
-fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
-    ids.into_iter()
-        .map(|s| idx.intern.get(&s))
-        .collect()
-}
-
 fn angostar_despacho_calificado(
     g: &Graph,
     idx: &ResolveIndex,
@@ -2964,12 +2967,8 @@ fn emitir_ts_resuelto(
 /// que acota el ruido.
 /// T-RUST-19C retorno 1: el nombre (o el default con `name` vacío) se
 /// busca por la cadena de reexports del módulo.
-/// T-RUST-19J retorno 3, punto D: el `spec` no relativo (`@/…`, pelado)
-/// resuelve por tsconfig, como el estático no relativo de 19B; sin
-/// tsconfig aplicable o sin calce no hay arista (fail-closed). Así
-/// `const { f } = await import("spec")` es arista a `f` del módulo
-/// resuelto, y lo que `f` alcanza (sus costuras) entra a la cadena que
-/// lo nombra.
+/// Solo recibe `literal` relativo: `resolve` manda los no relativos (`@/…`,
+/// pelado) a `refer_ts_estatico`.
 fn refer_ts_dinamico(
     g: &Graph,
     idx: &ResolveIndex,

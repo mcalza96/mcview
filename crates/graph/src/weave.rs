@@ -595,17 +595,7 @@ pub fn resolve_in_project(
     }
 }
 
-// ---------------------------------------------------------------------
-// Los dos puntos de entrada con caché de Python:
-// * `mcp_server.py` — `CACHE.weave(ws_root)`: cacheado por raíz de
-//   workspace, invalidado por el mtime más nuevo de cualquier árbol
-//   de proyecto. Medido sin caché: ~21 s por llamada, repetido.
-// * `mcview.py` — `CACHE_WEAVE()`: sin caché, `build` directo sobre
-//   los configs del workspace. Acá es simplemente `build`.
-// La enumeración de configs del workspace (`config.workspace_configs`)
-// es compartida por ambos y vive acá porque es el insumo de los dos.
-
-/// `config.workspace_configs`: los `mcview*.toml` de la raíz por
+/// Los `mcview*.toml` de la raíz por
 /// rótulo (`mcview.toml` → `principal`; `mcview.<nombre>.toml` →
 /// `<nombre>`), salvo `mcview.workspace.toml`.
 pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {

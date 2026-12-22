@@ -1740,6 +1740,22 @@ fn ruta_de_tipo_concreto(
     g.dueno.values().any(|d| d == &x)
 }
 
+/// T-RUST-19DK: ¿la ruta `T::m` la sintetizó el extractor desde `self`? El
+/// dueño del llamante es `T`, así que si ningún `impl` de `T` define `m`
+/// (Deref, método por defecto de un trait, tipo externo) el sitio debe
+/// conservar el reparto que tenía sin ruta, nunca una arista firme
+/// equivocada.
+fn ruta_de_self(idx: &ResolveIndex, source: Option<SymId>, path: &str) -> bool {
+    let Some(source) = source else { return false };
+    let Some(owner) = idx.dueno(source) else {
+        return false;
+    };
+    let mut segs = path.rsplit("::");
+    segs.next();
+    segs.next()
+        .is_some_and(|escrito| escrito == idx.sym_key(owner))
+}
+
 /// T-RUST-19BF: angosta los homónimos de `m` cuando la ruta calificada
 /// `X::m` nombra un tipo o un trait escrito. Devuelve `(candidatos, débil)`,
 /// o `None` si `X` no se puede leer (sin penúltimo segmento, o `Self` sin
@@ -1975,10 +1991,15 @@ fn refer_rust(
                     // reparto de siempre: no se pierde una arista que ya era
                     // firme, y si no había firme el conjunto angostado (más
                     // chico) baja el débil; vacío = ningún `m` es del tipo.
+                    // 19DK: si la ruta viene de `self` y ningún `impl` de su
+                    // tipo define `m`, se conserva el reparto de siempre.
                     match angostar_despacho_calificado(g, idx, source, path, alias, targets) {
                         Some((quedan, _)) if quedan.len() == 1 => (quedan, false, Vec::new()),
                         Some((quedan, _)) => match base {
                             Some((elegidos, false, resto)) => (elegidos, false, resto),
+                            Some(reparto) if quedan.is_empty() && ruta_de_self(idx, source, path) => {
+                                reparto
+                            }
                             Some(_) if quedan.is_empty() => return,
                             Some((elegidos, _, _)) if quedan.len() < elegidos.len() => {
                                 (quedan, true, Vec::new())

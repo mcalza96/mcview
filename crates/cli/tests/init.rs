@@ -2655,3 +2655,116 @@ fn build_output_with_cachedir_tag_is_not_an_example_root() {
     let v: serde_json::Value = serde_json::from_str(&out).expect("json válido");
     assert_eq!(v["example_dirs"], serde_json::json!(["target/examples"]), "{out}");
 }
+
+// ── AUD-12: un solo lector por manifiesto ─────────────────────────────────
+
+/// `(raíz, porqué)` de `entrypoints` en `--init --json`.
+fn entradas(dir: &Path) -> Vec<String> {
+    json(dir, &["--init"])["entrypoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e[0].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn project_scripts_de_la_raiz_vale_en_toda_forma_toml() {
+    for (nombre, scripts) in [
+        ("simples", "[project.scripts]\nz = 'mod.cli:main'\n"),
+        ("tabla", "[project]\nscripts = { z = \"mod.cli:main\" }\n"),
+        ("dobles", "[project.scripts]\nz = \"mod.cli:main\"\n"),
+    ] {
+        let dir = fixture(&format!("aud12-{nombre}"));
+        write(&dir, "pyproject.toml", scripts);
+        write(&dir, "mod/cli.py", "def main():\n    return 1\n");
+        assert_eq!(entradas(&dir), ["mod/cli.py:main"], "{nombre}");
+    }
+}
+
+#[test]
+fn project_scripts_conserva_orden_extras_y_layout_src() {
+    let dir = fixture("aud12-orden");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project.scripts]\nz = \"zeta:run\"\na = \"alfa:run [extra]\"\nm = \"demo.cli:main\"\n",
+    );
+    write(&dir, "zeta.py", "def run():\n    return 1\n");
+    write(&dir, "alfa.py", "def run():\n    return 1\n");
+    write(&dir, "src/demo/cli.py", "def main():\n    return 1\n");
+    assert_eq!(
+        entradas(&dir),
+        ["zeta.py:run", "alfa.py", "src/demo/cli.py:main"],
+        "orden del archivo, `[extra]` como archivo entero y módulo bajo src/"
+    );
+}
+
+#[test]
+fn package_json_de_la_raiz_se_lee_como_el_de_un_paquete() {
+    let dir = fixture("aud12-pkg");
+    let entrada = "\"main\": \"./lib/index.ts\", \"config\": {\"main\": \"lib/otro.ts\"}, \"bin\": \"./bin/cli\"";
+    write(
+        &dir,
+        "package.json",
+        &format!("{{\"name\": \"r\", \"workspaces\": [\"packages/*\"], {entrada}}}"),
+    );
+    write(&dir, "packages/p/package.json", &format!("{{\"name\": \"p\", {entrada}}}"));
+    for base in ["", "packages/p/"] {
+        write(&dir, &format!("{base}lib/index.ts"), "export function a() { return 1; }\n");
+        write(&dir, &format!("{base}lib/otro.ts"), "export const b = 2;\n");
+        write(&dir, &format!("{base}bin/cli"), "#!/usr/bin/env node\n");
+    }
+    assert_eq!(
+        entradas(&dir),
+        [
+            "lib/index.ts",
+            "bin/cli",
+            "packages/p/lib/index.ts",
+            "packages/p/bin/cli",
+        ],
+        "sin `./`, sin claves anidadas y con el bin sin extensión"
+    );
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("lib/index.ts"), "la raíz declarada vive: {out}");
+}
+
+#[test]
+fn external_se_escribe_relativo_a_root() {
+    let dir = fixture("aud12-external");
+    write(&dir, "pyproject.toml", "[project]\nname = \"demo\"\n");
+    write(&dir, "src/demo/__init__.py", "");
+    write(&dir, "src/demo/a.py", "x = 1\n");
+    write(&dir, "src/demo/b.py", "y = 1\n");
+    write(&dir, "src/demo/vendor/lib/pyproject.toml", "[project]\nname = \"lib\"\n");
+    write(&dir, "src/demo/vendor/lib/l.py", "def ajena():\n    return 1\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "{text}");
+    assert_eq!(line_starting(&text, "external = "), "external = [\"demo/vendor/\"]");
+    let (code, out, err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("ajena"), "lo externo no da hallazgos: {out}");
+}
+
+#[test]
+fn json_informa_las_carpetas_de_convencion_que_el_toml_declara() {
+    let dir = fixture("aud12-convencion");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"main\": \"index.ts\", \"dependencies\": {\"react-router\": \"7.0.0\"}}",
+    );
+    write(&dir, "index.ts", "export const a = 1;\n");
+    write(&dir, "app/routes/home.tsx", "export default function H() { return null; }\n");
+    let v = json(&dir, &["--init"]);
+    assert_eq!(v["convention_dirs"][0][0], "app/routes/", "{v}");
+    assert!(v.get("convention_roots").is_none(), "eso es de Next: {v}");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(line_starting(&toml(&dir), "dirs = ").contains("\"app/routes/\""));
+}

@@ -2410,49 +2410,29 @@ fn attr_string_refs(token_text: &str, claves: &[&str]) -> Vec<(String, Vec<Strin
     out
 }
 
-/// `(name, segments)` referenciados por un `attribute_item`
-/// `#[serde(...)]`: `None` cuando el atributo no es `serde` o no trae
-/// token tree. La cabeza puede venir calificada (`last_segment` la
-/// normaliza); el token tree trae los pares `clave = "ruta"`.
-fn serde_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
-    let attr = children_of(node)
-        .into_iter()
-        .find(|c| c.is_named() && c.kind() == "attribute")?;
-    let head = children_of(attr).into_iter().find(|c| c.is_named())?;
-    if last_segment(text(head, src)) != "serde" {
-        return None;
-    }
-    let token = children_of(attr)
-        .into_iter()
-        .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(attr_string_refs(text(token, src), SERDE_REF_KEYS))
-}
-
 /// Claves de clap cuyo string nombra una función (T-RUST-19M): solo
-/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`). Comparte
-/// el escáner `attr_string_refs` con serde (misma forma y mismo veto).
+/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`).
 const CLAP_REF_KEYS: &[&str] = &["value_parser"];
 
-/// `(name, segments)` referenciados por un `attribute_item` de clap
-/// (`#[arg(...)]`, `#[command(...)]`, `#[Parser(...)]`, `#[Args(...)]`):
-/// `None` cuando la cabeza no es clap o no trae token tree. La cabeza se
-/// normaliza con `last_segment`; el token tree trae `value_parser = "ruta"`.
-fn clap_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
+/// `(name, segments)` que un `attribute_item` de serde o de clap nombra en
+/// pares `clave = "ruta"`: `None` cuando la cabeza (que puede venir
+/// calificada: `last_segment` la normaliza) es otra o no trae token tree.
+fn string_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
     let attr = children_of(node)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "attribute")?;
     let head = children_of(attr).into_iter().find(|c| c.is_named())?;
-    let head_name = last_segment(text(head, src));
-    if !matches!(
-        head_name.as_str(),
-        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap"
-    ) {
-        return None;
-    }
+    let claves = match last_segment(text(head, src)).as_str() {
+        "serde" => SERDE_REF_KEYS,
+        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap" => {
+            CLAP_REF_KEYS
+        }
+        _ => return None,
+    };
     let token = children_of(attr)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(attr_string_refs(text(token, src), CLAP_REF_KEYS))
+    Some(attr_string_refs(text(token, src), claves))
 }
 
 /// Paths en posición de valor dentro de un token tree de atributo
@@ -3670,19 +3650,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 // T-RUST-19M: `#[arg(value_parser = "f")]` de clap nombra
                 // igual una función; misma forma y mismo veto.
                 if !under_non_use(n, &non_use) {
-                    if let Some(refs) = serde_attr_sites(n, src) {
-                        for (name, segs) in refs {
-                            let path = resolve_site(n, Some(segs));
-                            ref_sites.push(RefSite {
-                                line: line_of(n),
-                                name,
-                                fuerza: 1.0,
-                                lexico: true,
-                                path,
-                            });
-                        }
-                    }
-                    if let Some(refs) = clap_attr_sites(n, src) {
+                    if let Some(refs) = string_attr_sites(n, src) {
                         for (name, segs) in refs {
                             let path = resolve_site(n, Some(segs));
                             ref_sites.push(RefSite {

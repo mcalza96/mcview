@@ -113,18 +113,8 @@ fn receiver_owner(recv: Node, src: &str) -> String {
     t.rsplit('.').next().unwrap_or("").trim().to_owned()
 }
 
-/// Declared names of one `parameter_declaration` (possibly several:
-/// `a, b int`): the named `identifier` children.
-fn param_names(decl: Node, src: &str) -> Vec<(u32, String)> {
-    (0..decl.child_count())
-        .filter_map(|i| decl.child(i))
-        .filter(|c| c.kind() == "identifier")
-        .map(|c| (line_of(c), text(c, src).to_owned()))
-        .collect()
-}
-
 /// Direct `identifier` children of a node (one `var a, b int`, one
-/// `x, y := …` left-hand side).
+/// `a, b int` parameter, one `x, y := …` left-hand side).
 fn direct_idents(node: Node, src: &str) -> Vec<(u32, String)> {
     (0..node.child_count())
         .filter_map(|i| node.child(i))
@@ -151,7 +141,7 @@ fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
             "parameter_list" => {
                 for c in children_of(n) {
                     if c.kind() == "parameter_declaration" {
-                        out.extend(param_names(c, src));
+                        out.extend(direct_idents(c, src));
                     }
                 }
             }

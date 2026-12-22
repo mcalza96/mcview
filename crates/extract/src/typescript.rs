@@ -457,8 +457,7 @@ fn rangos_augmentacion(nodes: &[Node]) -> Vec<(usize, usize)> {
 /// T-RUST-19C: los enlaces de valor de una cláusula de import (`import D`,
 /// `import {a, b as c}`): `local` → (`importado`, `especificador`). El
 /// namespace (`* as m`) enlaza el objeto módulo, no valores, y `import "x"`
-/// no trae cláusula: ninguno anota. Compartido por `importes_estaticos`
-/// (T-RUST-19B, solo specs no relativos) e `importes_valor` (todos).
+/// no trae cláusula: ninguno anota.
 fn enlaces_de_import(
     clause: Node,
     src: &str,
@@ -507,14 +506,18 @@ fn enlaces_de_import(
     }
 }
 
-/// T-RUST-19B: `local` → (`importado`, `especificador`) para los imports
-/// estáticos con especificador NO relativo (`@/…`, `react`, …). Solo esa
-/// forma se anota: los relativos (`./`, `../`) siguen como hoy — el dorado
-/// de paridad TS solo cubre relativos y la verdad etiquetada no se toca.
-/// Cada entrada es derivable del propio archivo (el especificador crudo);
-/// la resolución contra `paths`/`baseUrl` vive en el grafo, que sí ve la
-/// config y los demás archivos.
-fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
+/// `local` → (`importado`, `especificador`) para los imports estáticos de
+/// valor. Con `relativos` van todos (T-RUST-19C: `import {p} from "./x"`
+/// enlaza `p` con la `p` de `./x`, y el grafo resuelve el spec contra el
+/// archivo en vez de ensanchar al pase global por nombre); sin ellos, solo
+/// los no relativos (T-RUST-19B: `@/…`, `react`), los que llevan `path` y
+/// `alias`. La resolución contra `paths`/`baseUrl` vive en el grafo, que sí
+/// ve la config y los demás archivos.
+fn importes_valor(
+    nodes: &[Node],
+    src: &str,
+    relativos: bool,
+) -> BTreeMap<String, (String, String)> {
     let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
     for &n in nodes {
         if n.kind() != "import_statement" {
@@ -531,39 +534,7 @@ fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, St
         else {
             continue;
         };
-        if spec.starts_with("./") || spec.starts_with("../") || spec.is_empty() {
-            continue;
-        }
-        let Some(clause) = clausula_import(n) else {
-            continue;
-        };
-        enlaces_de_import(clause, src, &spec, &mut mapa);
-    }
-    mapa
-}
-
-/// T-RUST-19C: `local` → (`importado`, `especificador`) para TODOS los
-/// imports estáticos de valor, relativos incluidos (`import {p} from
-/// "./x"` enlaza `p` con la `p` de `./x`). El grafo resuelve el spec
-/// contra el archivo (relativo léxico, resto por tsconfig) en vez de
-/// ensanchar al pase global por nombre.
-fn importes_valor(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
-    let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for &n in nodes {
-        if n.kind() != "import_statement" {
-            continue;
-        }
-        // T-RUST-19AG: el `import type` no enlaza valores (ver arriba).
-        if es_import_tipo(n) {
-            continue;
-        }
-        let Some(spec) = n
-            .child_by_field_name("source")
-            .and_then(|s| string_value(s, src))
-        else {
-            continue;
-        };
-        if spec.is_empty() {
+        if spec.is_empty() || (!relativos && (spec.starts_with("./") || spec.starts_with("../"))) {
             continue;
         }
         let Some(clause) = clausula_import(n) else {
@@ -1664,7 +1635,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         .filter(|s| s.kind == "type")
         .map(|s| s.name.clone())
         .collect();
-    let mut valor_importado = importes_valor(&nodes, src);
+    let mut valor_importado = importes_valor(&nodes, src, true);
     let mut especs_sombra: BTreeMap<String, String> = BTreeMap::new();
     valor_importado.retain(|local, (_, spec)| {
         if tipos_locales.contains(local) {
@@ -1678,7 +1649,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // especificador crudo viaja en `path` (lo resuelve el grafo contra el
     // tsconfig) y el renombre/default en `alias` (el nombre importado, no
     // el local, es el que se busca en el archivo destino).
-    let estaticos = importes_estaticos(&nodes, src);
+    let estaticos = importes_valor(&nodes, src, false);
     // T-RUST-19AG: enlaces solo-tipo (`import type …`): el espacio de
     // tipos del archivo. Los sitios en posición de tipo llevan su spec en
     // `path` (relativo o bare, como el de valor); los de valor nunca.

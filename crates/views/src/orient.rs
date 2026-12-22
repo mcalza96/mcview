@@ -385,6 +385,27 @@ pub struct Neighbors {
     pub outgoing: Vec<NeighborRow>,
     pub incoming_ambiguous: usize,
     pub outgoing_ambiguous: usize,
+    /// Every incoming file with at least one firm reference, before the
+    /// `top` cap (T-RUST-19DF). A file linked only ambiguously is not
+    /// here; it is in `incoming_ambiguous`. Internal plumbing of
+    /// `orient`, kept out of the serialized shape.
+    #[serde(skip)]
+    pub firm_incoming: BTreeSet<String>,
+}
+
+/// `true` if `origin -> target` is firm evidence: a strong edge or a
+/// strong module reference. The same rule separates firm neighbor rows
+/// from ambiguous ones (T-RUST-19BO) and counts `firm_users`
+/// (T-RUST-19DF).
+fn firme(graph: &Graph, origin: &str, target: &str) -> bool {
+    graph
+        .strong_edges
+        .get(origin)
+        .is_some_and(|ts| ts.iter().any(|t| t == target))
+        || graph
+            .strong_module_refs
+            .get(origin)
+            .is_some_and(|ts| ts.iter().any(|t| t == target))
 }
 
 /// Who enters the target and where it exits to, aggregated per file,
@@ -419,16 +440,7 @@ pub fn neighbors(
         if o_dentro == d_inside {
             continue; // interno, o ajeno al target
         }
-        let unambiguous = graph
-            .strong_edges
-            .get(origin)
-            .map(|ts| ts.iter().any(|t| t == target_node))
-            .unwrap_or(false)
-            || graph
-                .strong_module_refs
-                .get(origin)
-                .map(|ts| ts.iter().any(|t| t == target_node))
-                .unwrap_or(false);
+        let unambiguous = firme(graph, origin, target_node);
         let (side, seen) = if d_inside {
             (&mut incoming, &mut seen_in)
         } else {
@@ -474,11 +486,17 @@ pub fn neighbors(
 
     let (inbound, ent_amb) = rows(&incoming, &seen_in, file_mass);
     let (outbound, sal_amb) = rows(&outgoing, &seen_out, file_mass);
+    let firm_incoming: BTreeSet<String> = seen_in
+        .iter()
+        .filter(|a| incoming.get(*a).is_some_and(|&(_, f)| f > 0.0))
+        .cloned()
+        .collect();
     Neighbors {
         incoming: inbound,
         outgoing: outbound,
         incoming_ambiguous: ent_amb,
         outgoing_ambiguous: sal_amb,
+        firm_incoming,
     }
 }
 
@@ -791,6 +809,15 @@ pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFu
     out
 }
 
+/// A user file is test for the production tally when its declared area is
+/// `test` or when the file conventions already mark it as a test
+/// ([`crate::signals::es_test`]). The exported graph carries no
+/// `#[cfg(test)]` scope, so a test inside a `src/` file still counts as
+/// production (T-RUST-19DF).
+fn es_archivo_test(cfg: &ProjectConfig, file: &str) -> bool {
+    cfg.area_of(file) == "test" || crate::signals::es_test("", file)
+}
+
 /// The complete brief for a target (`views/orient.py:orient`'s dict).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrientBrief {
@@ -799,6 +826,12 @@ pub struct OrientBrief {
     pub seam: Option<Vec<SeamHit>>,
     pub files: Vec<String>,
     pub symbols: usize,
+    /// Distinct files outside the target with at least one firm reference
+    /// into it (T-RUST-19DF): the number that answers "is any product use
+    /// left?". Weak-only homonyms do not count.
+    pub firm_users: usize,
+    /// The same users, minus test files ([`es_archivo_test`]).
+    pub firm_users_production: usize,
     pub mass_pct: f64,
     pub cohesion: f64,
     pub transversal_declarado: bool,
@@ -928,6 +961,12 @@ pub fn orient(
     calientes.truncate(top);
 
     let v = neighbors(graph, &inside, &files, &file_mass);
+    let firm_users = v.firm_incoming.len();
+    let firm_users_production = v
+        .firm_incoming
+        .iter()
+        .filter(|f| !es_archivo_test(cfg, f))
+        .count();
 
     Ok(OrientBrief {
         target: target_node.name.clone(),
@@ -935,6 +974,8 @@ pub fn orient(
         seam: target_node.seam.clone(),
         files: files.iter().cloned().collect(),
         symbols: inside.len(),
+        firm_users,
+        firm_users_production,
         mass_pct: 100.0 * target_mass,
         cohesion: py_round(cohesion(graph, &inside), 3),
         transversal_declarado: cfg.crosscutting_modules.contains(&target_node.name),

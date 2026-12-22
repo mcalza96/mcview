@@ -5,6 +5,13 @@ use std::collections::BTreeSet;
 /// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
 /// composición (`orient`) vive en `mcview-views`; aquí solo el formato.
 fn print_orient(r: &mcview_views::orient::OrientBrief) {
+    // T-RUST-19DF: la pregunta más repetida de las lentes, contestada
+    // arriba: cuántos archivos usan el objetivo con evidencia firme y
+    // cuántos de ellos no son tests.
+    println!(
+        "firm users: {} ({} in production)",
+        r.firm_users, r.firm_users_production
+    );
     println!("\n  ORIENTATION — {}   ({})", r.target, r.kind);
     if let Some(seam) = &r.seam {
         if !seam.is_empty() {

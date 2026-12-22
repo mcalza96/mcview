@@ -276,6 +276,61 @@ fn unresolved_orient_is_exit_2_over_cli_and_iserror_over_mcp() {
     );
 }
 
+/// T-RUST-19DF: `mcview_orient` carries the same firm-user counts as
+/// `--orient --json` for the same target.
+#[test]
+fn orient_payload_carries_the_same_firm_users_as_the_cli() {
+    let dir = common::fixture("firmusers");
+    for (p, t) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/lib.rs", "pub mod dec;\npub mod app;\n"),
+        ("src/dec.rs", "pub fn decide(x: u32) -> bool {\n    x > 2\n}\n"),
+        (
+            "src/app.rs",
+            "use crate::dec::decide;\n\npub fn a() -> bool {\n    decide(1)\n}\n",
+        ),
+        (
+            "tests/t.rs",
+            "use fx::dec::decide;\n\n#[test]\nfn t() {\n    assert!(decide(3));\n}\n",
+        ),
+    ] {
+        let path = dir.join(p);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, t).unwrap();
+    }
+    let st = Command::new(bin())
+        .arg("--init")
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success(), "--init");
+
+    let mut srv = Server::start(&dir);
+    let p = srv.call(
+        1,
+        "mcview_orient",
+        serde_json::json!({"target": "src/dec.rs"}),
+    );
+
+    let (code, out, _err) = run(&dir, &["--orient", "src/dec.rs", "--no-twins", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("cli json");
+    assert!(
+        v["firm_users"].as_u64().unwrap_or(0) >= 1,
+        "app.rs uses decide: {v}"
+    );
+    assert_eq!(p["firm_users"], v["firm_users"], "MCP vs CLI: {p} vs {v}");
+    assert_eq!(
+        p["firm_users_production"], v["firm_users_production"],
+        "MCP vs CLI: {p} vs {v}"
+    );
+}
+
 #[test]
 fn map_and_status_payloads_on_fixture() {
     let dir = fixture("payloads");

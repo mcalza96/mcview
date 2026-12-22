@@ -823,6 +823,8 @@
         "outgoing_total": 5,
         "seam": null,
         "symbols": 40,
+        "firm_users": 9,
+        "firm_users_production": 8,
         "target": "Grafo",
         "temperatura": {
           "ALIVE_BY_NESTING": 3,
@@ -1002,6 +1004,8 @@
         "outgoing_total": 5,
         "seam": null,
         "symbols": 40,
+        "firm_users": 9,
+        "firm_users_production": 8,
         "target": "Grafo",
         "temperatura": {
           "ALIVE_BY_NESTING": 3,
@@ -1171,6 +1175,8 @@
         "outgoing_total": 8,
         "seam": null,
         "symbols": 139,
+        "firm_users": 24,
+        "firm_users_production": 15,
         "target": "Vistas",
         "temperatura": {
           "ALIVE_BY_NESTING": 3,
@@ -1411,6 +1417,8 @@
         "outgoing_total": 8,
         "seam": null,
         "symbols": 139,
+        "firm_users": 24,
+        "firm_users_production": 15,
         "target": "Vistas",
         "temperatura": {
           "ALIVE_BY_NESTING": 3,

@@ -13,8 +13,8 @@
 //! `exact_a.py` carries a docstring and `exact_b.py` does not: sharing
 //! their skeleton proves docstring filtering, not just renaming.
 
-use mcview_extract::extract_file;
-use std::path::{Path, PathBuf};
+use mcview_extract::extract_for_path;
+use std::path::PathBuf;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/py_dup_fixture")
@@ -26,7 +26,7 @@ fn facts_json(rel: &str) -> serde_json::Value {
     let src = std::fs::read_to_string(root().join(format!("{rel}.txt")))
         .unwrap_or_else(|e| panic!("missing {rel}: {e}"));
     let facts =
-        extract_file(Path::new(rel), &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"));
+        extract_for_path(rel, &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"));
     serde_json::to_value(&facts).expect("facts serialize to JSON")
 }
 
@@ -80,7 +80,7 @@ fn blocks_of(v: &serde_json::Value, name: &str) -> Vec<(u32, String, String)> {
 }
 
 fn facts_of_src(rel: &str, src: &str) -> serde_json::Value {
-    let facts = extract_file(Path::new(rel), src).unwrap_or_else(|| panic!("{rel}: no facts"));
+    let facts = extract_for_path(rel, src).unwrap_or_else(|| panic!("{rel}: no facts"));
     serde_json::to_value(&facts).expect("facts serialize to JSON")
 }
 
@@ -184,11 +184,11 @@ fn salida_determinista_doble_corrida() {
     let src = std::fs::read_to_string(root().join("bloques.py.txt"))
         .unwrap_or_else(|e| panic!("missing bloques.py: {e}"));
     let a = serde_json::to_value(
-        &extract_file(Path::new("bloques.py"), &src).expect("bloques.py: no facts"),
+        &extract_for_path("bloques.py", &src).expect("bloques.py: no facts"),
     )
     .expect("facts serialize to JSON");
     let b = serde_json::to_value(
-        &extract_file(Path::new("bloques.py"), &src).expect("bloques.py: no facts"),
+        &extract_for_path("bloques.py", &src).expect("bloques.py: no facts"),
     )
     .expect("facts serialize to JSON");
     assert_eq!(a, b, "two runs over the same source are identical");
@@ -264,7 +264,7 @@ fn match_class_keyword_only_no_entra_en_panico() {
     // incluyendo o desplazado por los `kwd_patterns`).
     let src = "def f(r):\n    match r:\n        case Accepted(data=name):\n            return name\n";
     let facts = std::panic::catch_unwind(|| {
-        mcview_extract::extract_file(std::path::Path::new("m.py"), src)
+        mcview_extract::extract_for_path("m.py", src)
     });
     assert!(facts.is_ok(), "extraer un MatchClass no entra en pánico");
     let v = serde_json::to_value(&facts.unwrap().expect("m.py: no facts"))
@@ -281,7 +281,7 @@ fn match_class_con_kwargs_separa_posicionales() {
     // debe caer entre posicionales y keywords, como el oráculo.
     let src = "def elige(x):\n    match x:\n        case Punto(a, b=c):\n            return a\n";
     let facts = std::panic::catch_unwind(|| {
-        mcview_extract::extract_file(std::path::Path::new("kconfig_kw_min.py"), src)
+        mcview_extract::extract_for_path("kconfig_kw_min.py", src)
     });
     assert!(facts.is_ok(), "extraer un MatchClass con kwargs no entra en pánico");
     let v = serde_json::to_value(&facts.unwrap().expect("kconfig_kw_min.py: no facts"))
@@ -307,7 +307,7 @@ fn un_archivo_fallido_no_bloquea_al_resto() {
     let mut salidas = 0usize;
     for (rel, src) in lote {
         let facts = std::panic::catch_unwind(|| {
-            mcview_extract::extract_file(std::path::Path::new(rel), src)
+            mcview_extract::extract_for_path(rel, src)
         });
         assert!(facts.is_ok(), "{rel} no interrumpe el lote");
         let facts = facts.unwrap();

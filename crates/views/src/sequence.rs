@@ -1155,8 +1155,7 @@ pub fn mermaid(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> St
 // ------------------------------------------------------------- report_reach
 
 /// `sequence.report_reach` as text.
-pub fn report_reach(graph: &Graph, cfg: &ProjectConfig, outcome: &ReachOutcome) -> String {
-    let _ = (graph, cfg); // Python takes the weave; the text needs only `r`.
+pub fn report_reach(outcome: &ReachOutcome) -> String {
     let r = match outcome {
         ReachOutcome::Error(e) => return format!("\n  {e}\n"),
         ReachOutcome::Reached(r) => r,

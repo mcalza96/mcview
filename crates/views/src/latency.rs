@@ -335,8 +335,6 @@ fn matcher_next_cubre(patron: &str, ruta: &str) -> bool {
                     rx.truncate(rx.len() - 1);
                 }
                 rx.push_str("(/.*)?");
-            } else if con_barra {
-                rx.push_str("[^/]+");
             } else {
                 rx.push_str("[^/]+");
             }

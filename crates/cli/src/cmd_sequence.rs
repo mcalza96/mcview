@@ -281,7 +281,7 @@ if let Some(entry) = args.sequence.clone() {
         } else {
             println!(
                 "{}",
-                mcview_views::sequence::report_reach(graph_ref, cfg_ref, &outcome)
+                mcview_views::sequence::report_reach(&outcome)
             );
             if let (true, mcview_views::sequence::ReachOutcome::Reached(r)) =
                 (args.full, &outcome)

@@ -614,9 +614,12 @@ fn objetivo_cargo(raiz: &Path, paquete: &str) -> Result<(Objetivo, String), Stri
 /// La raíz de módulo que mcview antepone a las rutas de un archivo:
 /// `crates/cli/src/main.rs` → `cli`, `regex-syntax/src/lib.rs` →
 /// `regex_syntax`, `src/lib.rs` → `` (sin crate). Es la regla
-/// `crate_dir_of_rel` del extractor vista desde el `src_path` del target.
+/// `crate_dir_of_rel` del extractor vista desde el `src_path` del target,
+/// siempre relativo a la raíz del repo: dónde esté clonado no cambia nada.
 fn prefijo_de_modulo(raiz: &Path, src: &Path) -> String {
-    let rel = src.strip_prefix(raiz).unwrap_or(src);
+    let Some(rel) = relativo_a(raiz, src) else {
+        return String::new();
+    };
     let partes: Vec<String> = rel
         .components()
         .filter_map(|c| match c {
@@ -632,13 +635,31 @@ fn prefijo_de_modulo(raiz: &Path, src: &Path) -> String {
     String::new()
 }
 
-/// Directorio de fuentes del paquete: hasta el primer `src` del `src_path`
-/// (`crates/facts/src/lib.rs` → `crates/facts/src`,
+/// `ruta` relativa a `raiz`: primero textual; si no cuelga (raíz no canónica,
+/// enlaces como `/var` → `/private/var` en macOS), se reintenta canonicalizando.
+fn relativo_a(raiz: &Path, ruta: &Path) -> Option<PathBuf> {
+    ruta.strip_prefix(raiz)
+        .ok()
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            let r = raiz.canonicalize().ok()?;
+            let p = ruta.canonicalize().ok()?;
+            p.strip_prefix(&r).ok().map(Path::to_path_buf)
+        })
+}
+
+/// Directorio de fuentes del paquete: el `src` del `src_path` relativo a la
+/// raíz del repo (`crates/facts/src/lib.rs` → `crates/facts/src`,
 /// `regex-syntax/src/lib.rs` → `regex-syntax/src`). Ahí se leen los traits
-/// declarados por el crate medido.
-fn raiz_de_fuentes(src: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in src.components() {
+/// declarados por el crate medido. Anclado a la raíz, no a la ruta absoluta:
+/// un repo clonado bajo `~/src` no mete `src` ajenos.
+fn raiz_de_fuentes(raiz: &Path, src: &Path) -> PathBuf {
+    let Some(rel) = relativo_a(raiz, src) else {
+        // Sin raíz conocida, el directorio del target es lo único seguro.
+        return src.parent().map(Path::to_path_buf).unwrap_or_default();
+    };
+    let mut out = raiz.to_path_buf();
+    for c in rel.components() {
         out.push(c.as_os_str());
         if c.as_os_str() == "src" {
             return out;
@@ -955,6 +976,126 @@ fn declara_rasgo(texto: &str) -> Option<String> {
     None
 }
 
+/// El texto con comentarios y literales de cadena/carácter en blanco (los
+/// saltos de línea se conservan): un `trait` escrito ahí no es una declaración
+/// del crate. Reconoce `//`, `/* */` anidados, `"…"` con escapes,
+/// `r"…"`/`r#"…"#` y `'x'`/`'\n'`.
+fn codigo_visible(texto: &str) -> String {
+    let c: Vec<char> = texto.chars().collect();
+    let mut out = String::with_capacity(texto.len());
+    let mut i = 0;
+    while i < c.len() {
+        let actual = c[i];
+        let siguiente = c.get(i + 1).copied();
+        if actual == '/' && siguiente == Some('/') {
+            while i < c.len() && c[i] != '\n' {
+                out.push(' ');
+                i += 1;
+            }
+        } else if actual == '/' && siguiente == Some('*') {
+            let mut nivel = 0;
+            while i < c.len() {
+                match (c[i], c.get(i + 1).copied()) {
+                    ('/', Some('*')) => {
+                        nivel += 1;
+                        out.push_str("  ");
+                        i += 2;
+                    }
+                    ('*', Some('/')) => {
+                        nivel -= 1;
+                        out.push_str("  ");
+                        i += 2;
+                        if nivel == 0 {
+                            break;
+                        }
+                    }
+                    (x, _) => {
+                        out.push(if x == '\n' { '\n' } else { ' ' });
+                        i += 1;
+                    }
+                }
+            }
+        } else if let Some(hashes) = inicio_crudo(&c, i) {
+            while c[i] != '"' {
+                out.push(' ');
+                i += 1;
+            }
+            out.push(' ');
+            i += 1;
+            while i < c.len() {
+                let x = c[i];
+                if x == '"' && (0..hashes).all(|k| c.get(i + 1 + k) == Some(&'#')) {
+                    for _ in 0..=hashes {
+                        out.push(' ');
+                    }
+                    i += 1 + hashes;
+                    break;
+                }
+                out.push(if x == '\n' { '\n' } else { ' ' });
+                i += 1;
+            }
+        } else if actual == '"' {
+            out.push(' ');
+            i += 1;
+            while i < c.len() {
+                let x = c[i];
+                if x == '\\' {
+                    out.push_str("  ");
+                    i += 2;
+                    continue;
+                }
+                out.push(if x == '\n' { '\n' } else { ' ' });
+                i += 1;
+                if x == '"' {
+                    break;
+                }
+            }
+        } else if actual == '\'' {
+            let fin = match c.get(i + 1) {
+                Some('\\') => Some(i + 3),
+                Some(_) if c.get(i + 2) == Some(&'\'') => Some(i + 2),
+                _ => None,
+            }
+            .filter(|&f| c.get(f) == Some(&'\''));
+            match fin {
+                Some(f) => {
+                    for x in &c[i..=f] {
+                        out.push(if *x == '\n' { '\n' } else { ' ' });
+                    }
+                    i = f + 1;
+                }
+                None => {
+                    out.push(actual);
+                    i += 1;
+                }
+            }
+        } else {
+            out.push(actual);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Si en `i` empieza una cadena cruda (`r"`, `r#"`, `br"`, …), cuántos `#`
+/// lleva. `r#ident` es un identificador crudo, no una cadena.
+fn inicio_crudo(c: &[char], i: usize) -> Option<usize> {
+    let mut j = i;
+    if c.get(j) == Some(&'b') && c.get(j + 1) == Some(&'r') {
+        j += 2;
+    } else if c.get(j) == Some(&'r') {
+        j += 1;
+    } else {
+        return None;
+    }
+    let mut hashes = 0;
+    while c.get(j) == Some(&'#') {
+        hashes += 1;
+        j += 1;
+    }
+    (c.get(j) == Some(&'"')).then_some(hashes)
+}
+
 /// Traits declarados en las fuentes del crate (los `.rs` bajo `dir`). Es la
 /// declaración escrita, no una inferencia de mcview: un método de un trait
 /// propio es una definición de este crate.
@@ -973,7 +1114,7 @@ fn rasgos_de_fuentes(dir: &Path) -> BTreeSet<String> {
                 let Ok(texto) = std::fs::read_to_string(&p) else {
                     continue;
                 };
-                for linea in texto.lines() {
+                for linea in codigo_visible(&texto).lines() {
                     if let Some(nombre) = declara_rasgo(linea) {
                         out.insert(nombre);
                     }
@@ -1751,7 +1892,11 @@ fn medir_entrada(
             &dump,
             target_dir.as_deref(),
         )?;
-        let (llamadas, defs) = leer_dumps(&dump, &raiz, &raiz_de_fuentes(Path::new(&src)))?;
+        let (llamadas, defs) = leer_dumps(
+            &dump,
+            &raiz,
+            &raiz_de_fuentes(&raiz, Path::new(&src)),
+        )?;
         println!(
             "  {} llamadas únicas del compilador en {paquete}",
             llamadas.len()
@@ -2169,6 +2314,63 @@ mod tests {
         assert_eq!(prefijo_de_modulo(raiz, &cli), "cli");
         assert_eq!(prefijo_de_modulo(raiz, &regex), "regex_syntax");
         assert_eq!(prefijo_de_modulo(raiz, &suelto), "");
+    }
+
+    /// Escribe `texto` en `ruta`, creando los directorios que falten.
+    fn escribir(ruta: &Path, texto: &str) {
+        std::fs::create_dir_all(ruta.parent().expect("ruta con padre")).expect("crear dirs");
+        std::fs::write(ruta, texto).expect("escribir fuente");
+    }
+
+    #[test]
+    fn la_raiz_de_fuentes_no_depende_de_donde_este_clonado_el_repo() {
+        let td = util::TempDir::new("oraculo-src").expect("tempdir");
+        // El repo cuelga de una carpeta llamada `src`, como `~/src/mcview`.
+        let repo = td.path().join("src").join("repo");
+        let uno = repo.join("crates").join("uno");
+        let dos = repo.join("crates").join("dos");
+        escribir(&uno.join("src").join("lib.rs"), "pub trait Propio {}\n");
+        escribir(&dos.join("src").join("lib.rs"), "pub trait Ajeno {}\n");
+        escribir(&uno.join("tests").join("t.rs"), "trait DeTest {}\n");
+        let raiz = raiz_de_fuentes(&repo, &uno.join("src").join("lib.rs"));
+        assert_eq!(raiz, uno.join("src"));
+        assert_eq!(
+            rasgos_de_fuentes(&raiz),
+            BTreeSet::from(["Propio".to_owned()])
+        );
+    }
+
+    #[test]
+    fn relativo_a_reintenta_canonicalizando() {
+        let td = util::TempDir::new("oraculo-rel").expect("tempdir");
+        let repo = td.path().join("repo");
+        std::fs::create_dir_all(repo.join("sub")).expect("crear sub");
+        let src = repo.join("crates").join("uno").join("src").join("lib.rs");
+        escribir(&src, "pub trait Propio {}\n");
+        // La raíz textual no es prefijo (`sub/..`), pero es el mismo directorio.
+        let raiz = repo.join("sub").join("..");
+        assert!(src.strip_prefix(&raiz).is_err());
+        assert_eq!(
+            relativo_a(&raiz, &src),
+            Some(Path::new("crates").join("uno").join("src").join("lib.rs"))
+        );
+    }
+
+    #[test]
+    fn un_trait_en_cadena_o_comentario_de_bloque_no_cuenta() {
+        let td = arbol_con(concat!(
+            "pub trait Real {}\n",
+            "// trait DeLinea\n",
+            "/* trait DeBloque\n",
+            "   trait OtroBloque */\n",
+            "const A: &str = \"trait EnCadena\";\n",
+            "const B: &str = r#\"trait EnCruda\"#;\n",
+            "const C: &str = r\"trait OtraCruda\";\n",
+        ));
+        assert_eq!(
+            rasgos_de_fuentes(td.path()),
+            BTreeSet::from(["Real".to_owned()])
+        );
     }
 
     #[test]

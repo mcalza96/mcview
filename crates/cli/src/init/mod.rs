@@ -17,7 +17,7 @@ pub(crate) mod rust;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, detect_external, under_external, WalkDir, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
+use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, detect_external, under_external, WalkDir, Lector, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
@@ -112,7 +112,9 @@ fn notas_sin_medir(
 
 // ------------------------------------------------------------------ detect
 
-pub fn detect(root: &Path) -> Findings {
+/// Detección de `--init`. `generados` es el conjunto que el índice ya tiene
+/// (T-OPT-11): si viene, no se releen cabeceras para resolverlo.
+pub fn detect(root: &Path, generados: Option<&BTreeSet<String>>) -> Findings {
     let walked = walk(root);
     // T-RUST-19AS: el código externo se aparta ANTES de contar: ni los
     // conteos por lenguaje, ni los crates/bins/libs, ni las raíces lo
@@ -313,33 +315,33 @@ pub fn detect(root: &Path) -> Findings {
 
     // Código generado (T-RUST-18K): se informa, no se excluye. El índice
     // los conserva (área `generated`); `--status` y duplicados los apartan
-    // al presentar.
-    {
-        let mut fuentes: Vec<String> = Vec::new();
-        fuentes.extend(py.iter().cloned());
-        fuentes.extend(ts.iter().cloned());
-        fuentes.extend(rs.iter().cloned());
-        fuentes.extend(go.iter().cloned());
-        let mut gen: Vec<String> = mcview_facts::generated::scan(root, &fuentes)
-            .into_iter()
-            .collect();
-        gen.sort();
-        out.generated = gen;
-    }
+    // al presentar. T-OPT-11: el lector comparte la lectura con los
+    // detectores de lenguaje; con el conjunto ya dado por el índice, no
+    // se rastrea. Se resuelve al final, cuando ya se leyeron las fuentes.
+    let mut lector = Lector::new(
+        root,
+        if generados.is_some() {
+            None
+        } else {
+            let mut fuentes: Vec<String> = Vec::new();
+            fuentes.extend(py.iter().cloned());
+            fuentes.extend(ts.iter().cloned());
+            fuentes.extend(rs.iter().cloned());
+            fuentes.extend(go.iter().cloned());
+            Some(fuentes)
+        },
+    );
 
-    if out.language == "rust" {
-        detect_rs(root, &walked, &mut out);
-        return out;
+    match out.language.as_str() {
+        "rust" => detect_rs(root, &walked, &mut out),
+        "go" => detect_go(root, &walked, &mut out),
+        "typescript" => detect_ts(root, &walked, &mut out, &mut lector),
+        _ => detect_py(root, &py, &mut out, &mut lector),
     }
-    if out.language == "go" {
-        detect_go(root, &walked, &mut out);
-        return out;
-    }
-    if out.language == "typescript" {
-        detect_ts(root, &walked, &mut out);
-        return out;
-    }
-    detect_py(root, &py, &mut out);
+    out.generated = match generados {
+        Some(conjunto) => conjunto.iter().cloned().collect(),
+        None => lector.fin().into_iter().collect(),
+    };
     out
 }
 
@@ -373,8 +375,14 @@ pub fn detect(root: &Path) -> Findings {
 // `--diff` (`--diff` compara índices entre refs git, no configs) y
 // `--json` es su vista previa no destructiva («or --json to see what it
 // would derive»).
-pub(crate) fn aviso_desfasada(cfg: &mcview_facts::Config) -> Option<String> {
-    let derivadas = raices_derivadas(&detect(&cfg.root));
+/// Aviso de config desfasada sobre todas las raíces. `generados` es el
+/// conjunto que el índice ya tiene (T-OPT-11): si viene, la detección no
+/// relee cabeceras para decidir el aviso.
+pub(crate) fn aviso_desfasada(
+    cfg: &mcview_facts::Config,
+    generados: Option<&BTreeSet<String>>,
+) -> Option<String> {
+    let derivadas = raices_derivadas(&detect(&cfg.root, generados));
     if derivadas.is_empty() {
         return None;
     }
@@ -511,7 +519,7 @@ fn classify_rel(dir_rel: &str, src_root: &str) -> String {
 // --------------------------------------------------------------------- CLI
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut findings = detect(&root);
+    let mut findings = detect(&root, None);
     if json {
         println!(
             "{}",
@@ -854,6 +862,61 @@ def inside_string(): pass
             &"bx".chars().collect::<Vec<_>>()
         ));
     }
+
+    /// T-OPT-11: el conjunto de generados que `detect` informa es el mismo
+    /// que `generated::scan`, aunque ahora salga de la misma lectura que
+    /// hacen los detectores de lenguaje (aquí, `detect_py`).
+    #[test]
+    fn generados_igual_a_scan_en_python() {
+        let dir = std::env::temp_dir().join(format!("mcview-opt11-py-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |rel: &str, texto: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, texto).unwrap();
+        };
+        w("a.py", "// @generated by x\nprint(1)\n");
+        w("b.py", "print(2)\n");
+        w("c.ts", "// DO NOT EDIT\n");
+        w(".gitattributes", "b.py linguist-generated\n");
+        let f = super::detect(&dir, None);
+        let fuentes: Vec<String> = ["a.py", "b.py", "c.ts"].iter().map(|s| s.to_string()).collect();
+        let scan: Vec<String> = mcview_facts::generated::scan(&dir, &fuentes)
+            .into_iter()
+            .collect();
+        assert_eq!(f.generated, scan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-OPT-11: ídem por el camino paralelo de `detect_ts` (server actions)
+    /// y las rutas conocidas del detector de generados.
+    #[test]
+    fn generados_igual_a_scan_en_typescript() {
+        let dir = std::env::temp_dir().join(format!("mcview-opt11-ts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |rel: &str, texto: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, texto).unwrap();
+        };
+        w("package.json", r#"{"name":"x","version":"1.0.0"}"#);
+        w("src/a.ts", "// @generated by x\nexport const a = 1;\n");
+        w("src/b.ts", "export const b = 2;\n");
+        w("src/c.gen.ts", "export const c = 3;\n");
+        w(".gitattributes", "src/b.ts linguist-generated\n");
+        let f = super::detect(&dir, None);
+        let fuentes: Vec<String> = ["src/a.ts", "src/b.ts", "src/c.gen.ts"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let scan: Vec<String> = mcview_facts::generated::scan(&dir, &fuentes)
+            .into_iter()
+            .collect();
+        assert_eq!(f.generated, scan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -878,7 +941,7 @@ mod tests_19aq {
     }
 
     fn genera(dir: &std::path::Path) -> String {
-        let f = detect(dir);
+        let f = detect(dir, None);
         let t = render(dir, &f);
         std::fs::write(dir.join("mcview.toml"), &t).unwrap();
         t
@@ -886,7 +949,7 @@ mod tests_19aq {
 
     fn aviso(dir: &std::path::Path) -> Option<String> {
         let cfg = mcview_facts::Config::load(&dir.join("mcview.toml")).expect("el toml generado parsea");
-        aviso_desfasada(&cfg)
+        aviso_desfasada(&cfg, None)
     }
 
     /// T-RUST-19AQ (d): `--init` en un árbol limpio y luego `--status` ⇒

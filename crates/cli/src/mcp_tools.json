@@ -41,7 +41,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entry point: a symbol name, `path::symbol` or `path:line` to pin one definition, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories."
+          "description": "Entry point: a symbol name, `path::symbol` or `path:line` to pin one definition, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories («project▸file:symbol» for one exact symbol there)."
         },
         "to": {
           "type": "string",
@@ -265,11 +265,6 @@
           "type": "boolean",
           "default": false
         },
-        "limit": {
-          "type": "number",
-          "description": "Max rows to return.",
-          "default": 25
-        },
         "project": {
           "type": "string",
           "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
@@ -313,24 +308,10 @@
   },
   {
     "name": "mcview_init",
-    "description": "Derive a starter mcview.toml from what the project ALREADY declares: [project.scripts], the Dockerfile CMD, the decorators that register into a dispatch dict, the single uvicorn.run. Call it when another tool says there is no config. It PROPOSES with the provenance of every root written next to it — the human reviews before believing numbers. It never overwrites an existing config unless force=true.",
+    "description": "Not served here: run `mcview --init` in the repository when another tool says there is no config. It derives a starter mcview.toml from what the project already declares, with the provenance of every root written next to it, for a human to review before believing numbers.",
     "inputSchema": {
       "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
-        },
-        "write": {
-          "type": "boolean",
-          "default": false,
-          "description": "Write mcview.toml. With false it only returns what it would derive, which is the safe default for an agent."
-        },
-        "force": {
-          "type": "boolean",
-          "default": false
-        }
-      },
+      "properties": {},
       "required": []
     }
   },

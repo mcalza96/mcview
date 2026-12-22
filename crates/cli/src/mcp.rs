@@ -358,7 +358,7 @@ fn resolve_config(args: &Map<String, Value>) -> Result<String, CallErr> {
             Err(CallErr::Missing(format!(
                 "No {which} found walking up from {from}. Declaring the roots is \
                  mandatory — without them reachability declares the whole project \
-                 dead. Call `mcview_init` to derive a starter config from what this \
+                 dead. Run `mcview --init` to derive a starter config from what this \
                  project already declares, then read what it wrote before believing \
                  any number."
             )))
@@ -374,13 +374,6 @@ fn obj(pairs: Vec<(&str, Value)>) -> Value {
         m.insert(k.to_owned(), v);
     }
     Value::Object(m)
-}
-
-fn stub(name: &str) -> Value {
-    obj(vec![(
-        "error",
-        Value::String(format!("{name} is not ported in the Rust MCP server")),
-    )])
 }
 
 fn opt_string(args: &Map<String, Value>, key: &str) -> Option<String> {
@@ -697,10 +690,14 @@ fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Va
     ]))
 }
 
-fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
-    use mcview_views::sequence::{
-        collect_ids, reach_all, trace_with, TraceOptions, TraceOutcome, TOPE_POR_NIVEL,
-    };
+fn tool_process(
+    server: &mut Project,
+    args: &Map<String, Value>,
+    cfg_path: &str,
+) -> Result<Value, CallErr> {
+    use crate::cmd_common::{config_dir_abs, config_label, weave_obs};
+    use crate::cmd_sequence::{alcanzar, trazar, unido};
+    use mcview_views::sequence::{TraceOptions, TraceOutcome, TOPE_POR_NIVEL};
     use std::collections::BTreeSet;
 
     // `a["target"]`, then `"▸" in target`: a non-string scalar fails there.
@@ -735,14 +732,28 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
     } else {
         BTreeMap::new()
     };
-    let (vgraph, rank, pcfg) = server.snapshot();
-    let obs_set: Option<BTreeSet<String>> = if want_runtime {
-        Some(obs_map.keys().cloned().collect())
-    } else {
-        None
-    };
+    let obs_set: Option<BTreeSet<String>> = want_runtime.then(|| {
+        let seen = obs_map.keys().cloned().collect();
+        if target.contains('▸') {
+            weave_obs(&seen, &config_label(cfg_path))
+        } else {
+            seen
+        }
+    });
     let to_v = args.get("to").cloned().unwrap_or(Value::Null);
     let has_to = truthy(&to_v);
+
+    // `project▸point` walks the woven graph of the workspace, as `--sequence`.
+    let ground = |server: &mut Project, to: Option<&str>| {
+        if target.contains('▸') {
+            unido(&config_dir_abs(cfg_path), &target, to)
+                .map(|u| (u.graph, u.rank, u.cfg, Some(u.entrada)))
+                .map_err(CallErr::Fail)
+        } else {
+            let (graph, rank, cfg) = server.snapshot();
+            Ok((graph, rank, cfg, None))
+        }
+    };
 
     // `all` branch. `all` and `to` do not compose, and that error is
     // returned before any depth is read, exactly as Python.
@@ -759,29 +770,15 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
             )]));
         }
         let depth = py_int(args, "depth", 4)?;
-        let narr_opts = TraceOptions {
+        let opts = TraceOptions {
             depth,
             top: TOPE_POR_NIVEL,
             dst: None,
             obs: obs_set.as_ref(),
         };
-        let narrated = match trace_with(&vgraph, &pcfg, &rank, &target, &narr_opts) {
-            TraceOutcome::Traced(r) => {
-                let mut vistos = BTreeSet::new();
-                collect_ids(&r.tree, &mut vistos);
-                Some(vistos)
-            }
-            TraceOutcome::Error(_) => Some(BTreeSet::new()),
-        };
+        let (vgraph, rank, pcfg, entrada) = ground(server, None)?;
         let weak = args.get("weak").map(truthy).unwrap_or(false);
-        let outcome = reach_all(
-            &vgraph,
-            &pcfg,
-            &target,
-            obs_set.as_ref(),
-            narrated.as_ref(),
-            !weak,
-        );
+        let outcome = alcanzar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts, weak);
         let mut v: Value =
             serde_json::from_str(&crate::cmd_sequence::reach_json(
             &outcome,
@@ -844,7 +841,8 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
         dst: dst.as_deref(),
         obs: obs_set.as_ref(),
     };
-    let outcome = trace_with(&vgraph, &pcfg, &rank, &target, &opts);
+    let (vgraph, rank, pcfg, entrada) = ground(server, dst.as_deref())?;
+    let outcome = trazar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts);
     let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json(&outcome)).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
@@ -853,30 +851,44 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
                 // The user named the start; what is open is WHICH of the
                 // symbols it names. Say which one was taken and list the
                 // others, never the product's doors (T-RUST-19BX).
-                let mut cands: Vec<(f64, SymbolChoice)> =
-                    mcview_views::sequence::resolve(&vgraph, &pcfg, &target)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(|id| {
-                            let s = vgraph.symbol(&id)?;
-                            let w = rank.get(&id).copied().unwrap_or(0.0);
-                            Some((
-                                w,
-                                SymbolChoice {
-                                    file: s.file.clone(),
-                                    name: s.name.clone(),
-                                    line: s.line,
-                                    product: !pcfg.is_external(&s.file),
-                                },
-                            ))
-                        })
-                        .collect();
+                let woven = entrada.is_some();
+                let named = match entrada {
+                    Some(en) => en.map(|en| en.ids).unwrap_or_default(),
+                    None => mcview_views::sequence::resolve(&vgraph, &pcfg, &target)
+                        .unwrap_or_default(),
+                };
+                let mut cands: Vec<(f64, SymbolChoice)> = named
+                    .into_iter()
+                    .filter_map(|id| {
+                        let s = vgraph.symbol(&id)?;
+                        let w = rank.get(&id).copied().unwrap_or(0.0);
+                        Some((
+                            w,
+                            SymbolChoice {
+                                file: s.file.clone(),
+                                name: s.name.clone(),
+                                line: s.line,
+                                product: !pcfg.is_external(&s.file),
+                            },
+                        ))
+                    })
+                    .collect();
                 cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 let choices: Vec<SymbolChoice> = cands.into_iter().map(|(_, c)| c).collect();
-                let names: Vec<String> = qualified_choices(&vgraph, &choices)
-                    .into_iter()
-                    .take(8)
-                    .collect();
+                // The weave resolves `project▸file:symbol`, not the forms of a
+                // single project.
+                let (qualified, form) = if woven {
+                    (
+                        choices.iter().map(|c| format!("{}:{}", c.file, c.name)).collect(),
+                        "`project▸path:symbol`",
+                    )
+                } else {
+                    (
+                        qualified_choices(&vgraph, &choices),
+                        "`path::symbol` (or `path:line`)",
+                    )
+                };
+                let names: Vec<String> = qualified.into_iter().take(8).collect();
                 m.insert(
                     "ask_the_user".to_owned(),
                     obj(vec![
@@ -891,12 +903,10 @@ fn tool_process(server: &mut Project, args: &Map<String, Value>) -> Result<Value
                         ),
                         (
                             "question",
-                            Value::String(
+                            Value::String(format!(
                                 "Ask which one the user means, unless the context already \
-                                 says so; then call again with `path::symbol` (or `path:line`) \
-                                 as the target."
-                                    .to_owned(),
-                            ),
+                                 says so; then call again with {form} as the target."
+                            )),
                         ),
                         ("candidates", serde_json::json!(names)),
                     ]),
@@ -932,13 +942,11 @@ fn tool_blueprint(server: &mut Project) -> Result<Value, CallErr> {
     Ok(serde_json::to_value(&bp).unwrap_or(Value::Null))
 }
 
-fn tool_seams(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
-    if args.get("workspace").map(truthy).unwrap_or(false) {
-        // The Python oracle unpacks the bridges list into the result dict
-        // (`{**bridges}`) and dies with this TypeError on every call; the
-        // measured behaviour is reproduced, traceback aside.
-        return fail("TypeError: 'list' object is not a mapping".to_owned());
-    }
+fn tool_seams(
+    server: &mut Project,
+    args: &Map<String, Value>,
+    cfg_path: &str,
+) -> Result<Value, CallErr> {
     let built_cfg = server.index.config().clone();
     let declared = matches!(&built_cfg.seams, toml::Value::Table(t) if !t.is_empty());
     let input = crate::cmd_seams::seams_input(&built_cfg);
@@ -971,11 +979,17 @@ fn tool_seams(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
             ),
         ])
     };
-    Ok(obj(vec![
+    let mut v = obj(vec![
         ("project", Value::String(server.fresh_cfg.name.clone())),
         ("catalog", catalog),
         ("caveat", Value::String(CAVEAT_SEAMS.to_owned())),
-    ]))
+    ]);
+    if args.get("workspace").is_some_and(truthy) {
+        let cats = Index::bridges_catalogs(&crate::cmd_common::config_dir_abs(cfg_path));
+        v["bridges"] =
+            serde_json::to_value(mcview_views::seams::join(&cats)).unwrap_or(Value::Null);
+    }
+    Ok(v)
 }
 
 fn toml_to_json(v: &toml::Value) -> Value {
@@ -1081,16 +1095,8 @@ fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
 
 // ------------------------------------------------------------------------- route
 
-fn tool_route(
-    server: &mut Project,
-    args: &Map<String, Value>,
-    cfg_path: &str,
-) -> Result<Value, CallErr> {
-    let _ = server;
-    let dir = Path::new(cfg_path)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
+fn tool_route(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let dir = crate::cmd_common::config_dir_abs(cfg_path);
     let ws = dir.join("mcview.workspace.toml");
     if !ws.exists() {
         return Ok(obj(vec![(
@@ -1104,13 +1110,15 @@ fn tool_route(
     let text = std::fs::read_to_string(&ws).map_err(|e| CallErr::Fail(format!("OSError: {e}")))?;
     let doc: toml::Value =
         toml::from_str(&text).map_err(|e| CallErr::Fail(format!("TOMLDecodeError: {e}")))?;
-    let declared: Vec<Value> = match doc.get("routes") {
-        Some(toml::Value::Array(items)) => items
-            .iter()
-            .map(|d| d.get("name").map(toml_to_json).unwrap_or(Value::Null))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let routes = doc
+        .get("routes")
+        .and_then(toml::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let declared: Vec<Value> = routes
+        .iter()
+        .map(|d| d.get("name").map(toml_to_json).unwrap_or(Value::Null))
+        .collect();
     let name_v = args.get("name").cloned().unwrap_or(Value::Null);
     if !truthy(&name_v) {
         return Ok(obj(vec![
@@ -1118,27 +1126,36 @@ fn tool_route(
             ("caveat", Value::String(ROUTE_LIST_CAVEAT.to_owned())),
         ]));
     }
-    let found = match &name_v {
-        Value::String(n) => declared.iter().any(|d| d.as_str() == Some(n.as_str())),
-        _ => false,
-    };
-    if !found {
+    let chosen = routes
+        .iter()
+        .find(|d| name_v.is_string() && d.get("name").and_then(toml::Value::as_str) == name_v.as_str());
+    let Some(chosen) = chosen else {
         return Ok(obj(vec![
             ("error", Value::String("unknown route".to_owned())),
             ("declared_routes", Value::Array(declared)),
         ]));
-    }
-    Ok(stub("mcview_route"))
+    };
+    let (src, dst) = crate::cmd_route::route_ends(chosen);
+    let weave = Index::weave_for(&dir).map_err(CallErr::Fail)?;
+    let outcome = mcview_views::route::trace_weave(&weave, &src, &dst);
+    Ok(crate::cmd_route::route_json(&outcome))
 }
 
 // ----------------------------------------------------------------------- dispatch
 
 fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallErr> {
     let name = name_v.as_str().unwrap_or("");
-    // `mcview_init` runs before config resolution in Python (it exists for
-    // repos without one); it is a write tool and stays unported here.
+    // Answered before config resolution: it is for repos without one.
     if name == "mcview_init" {
-        return Ok(stub(name));
+        return Ok(obj(vec![(
+            "error",
+            Value::String(
+                "This server does not write configs. Run `mcview --init` in the \
+                 repository: it proposes the mcview.toml with the provenance of \
+                 every root."
+                    .to_owned(),
+            ),
+        )]));
     }
     let args: &Map<String, Value> = match args_v {
         Value::Object(m) => m,
@@ -1171,10 +1188,12 @@ fn call_inner(
     let name = name_v.as_str().unwrap_or("");
     let cfg_path = resolve_config(args)?;
     // T-RUST-19CJ: exists and diff read the config, the files on disk and
-    // git; they never need the built project, so they answer before it.
+    // git, and route weaves every project of the workspace; none needs this
+    // project's index, so they answer before it is built.
     match name {
         "mcview_exists" => return tool_exists(&cfg_path, args),
         "mcview_diff" => return tool_diff(&cfg_path, args),
+        "mcview_route" => return tool_route(&cfg_path, args),
         _ => {}
     }
     let project = srv.project(&cfg_path)?;
@@ -1182,12 +1201,11 @@ fn call_inner(
         "mcview_map" => tool_map(project, args),
         "mcview_status" => tool_status(project, args),
         "mcview_orient" => tool_orient(project, args),
-        "mcview_process" => tool_process(project, args),
+        "mcview_process" => tool_process(project, args, &cfg_path),
         "mcview_blueprint" => tool_blueprint(project),
-        "mcview_seams" => tool_seams(project, args),
+        "mcview_seams" => tool_seams(project, args, &cfg_path),
         "mcview_locks" => tool_locks(project, args),
         "mcview_primitives" => tool_primitives(project),
-        "mcview_route" => tool_route(project, args, &cfg_path),
         "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_latency" => tool_latency(project, args),
         _ => Ok(obj(vec![(
@@ -1315,7 +1333,7 @@ pub fn serve() -> i32 {
                     Err(CallErr::Missing(e)) => {
                         let payload = obj(vec![
                             ("error", Value::String(e)),
-                            ("next", Value::String("mcview_init".to_owned())),
+                            ("next", Value::String("mcview --init".to_owned())),
                         ]);
                         obj(vec![
                             ("jsonrpc", Value::String("2.0".to_owned())),

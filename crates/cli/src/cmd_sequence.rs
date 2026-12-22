@@ -2,11 +2,18 @@ use super::Ctx;
 use super::cmd_common::{config_dir_abs, config_label, status_map_from, weave_obs};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::path::Path;
 use mcview_index::Index;
+use mcview_views::config::ProjectConfig;
+use mcview_views::graph::Graph;
+use mcview_views::route::RouteOutcome;
+use mcview_views::sequence::{
+    collect_ids, reach_all, reach_all_resolved, trace_with, trace_with_resolved, ReachOutcome,
+    TraceOptions, TraceOutcome,
+};
 
 /// JSON de `trace` con las claves exactas de `views/sequence.py`.
 pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> String {
-    use mcview_views::sequence::TraceOutcome;
     match outcome {
         TraceOutcome::Error(e) => {
             serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
@@ -41,7 +48,6 @@ pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> Stri
 /// JSON de `reach_all` con las claves exactas de `views/sequence.py`.
 /// With `full` (T-RUST-19CH), adds `reachable_ids`: every reached id.
 pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: bool) -> String {
-    use mcview_views::sequence::ReachOutcome;
     match outcome {
         ReachOutcome::Error(e) => {
             serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
@@ -65,6 +71,87 @@ pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: b
                 }
             }
             serde_json::to_string_pretty(&v).unwrap()
+        }
+    }
+}
+
+/// El grafo unido de `proyecto▸punto`, con la entrada ya resuelta en él.
+pub(crate) struct Unido {
+    pub(crate) graph: Graph,
+    pub(crate) cfg: ProjectConfig,
+    pub(crate) rank: BTreeMap<String, f64>,
+    pub(crate) entrada: Result<Entrada, String>,
+}
+
+/// Los símbolos que nombra la entrada y, si hay destino, lo que queda en
+/// algún camino hacia él.
+pub(crate) struct Entrada {
+    pub(crate) ids: BTreeSet<String>,
+    inside: Option<BTreeSet<String>>,
+}
+
+pub(crate) fn unido(config_dir: &Path, entry: &str, to: Option<&str>) -> Result<Unido, String> {
+    let weave = Index::weave_for(config_dir)?;
+    let (graph, cfg) = Index::weave_views(&weave);
+    let rank = mcview_views::heatmap::pagerank(&graph, &cfg);
+    let entrada = match weave.resolve(entry) {
+        (_, Some(e)) => Err(e),
+        (ids, None) => match to.map(|dst| mcview_views::route::trace_weave(&weave, entry, dst)) {
+            None => Ok(Entrada { ids, inside: None }),
+            Some(RouteOutcome::Trace(r)) => Ok(Entrada {
+                ids,
+                inside: Some(r.inside.iter().cloned().collect()),
+            }),
+            Some(RouteOutcome::Error(e)) => Err(e),
+        },
+    };
+    Ok(Unido {
+        graph,
+        cfg,
+        rank,
+        entrada,
+    })
+}
+
+/// `trace_with`, o la entrada ya resuelta si se camina el grafo unido.
+pub(crate) fn trazar(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    entry: &str,
+    entrada: Option<&Result<Entrada, String>>,
+    opts: &TraceOptions,
+) -> TraceOutcome {
+    match entrada {
+        None => trace_with(graph, cfg, rank, entry, opts),
+        Some(Err(e)) => TraceOutcome::Error(e.clone()),
+        Some(Ok(en)) => {
+            let inside = opts.dst.and(en.inside.clone());
+            trace_with_resolved(graph, rank, entry, &en.ids, inside, opts)
+        }
+    }
+}
+
+/// `reach_all` sobre el mismo grafo, medido contra lo que contaría el relato.
+pub(crate) fn alcanzar(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    entry: &str,
+    entrada: Option<&Result<Entrada, String>>,
+    opts: &TraceOptions,
+    weak: bool,
+) -> ReachOutcome {
+    let opts = TraceOptions { dst: None, ..*opts };
+    let mut narrated = BTreeSet::new();
+    if let TraceOutcome::Traced(r) = trazar(graph, cfg, rank, entry, entrada, &opts) {
+        collect_ids(&r.tree, &mut narrated);
+    }
+    match entrada {
+        None => reach_all(graph, cfg, entry, opts.obs, Some(&narrated), !weak),
+        Some(Err(e)) => ReachOutcome::Error(e.clone()),
+        Some(Ok(en)) => {
+            reach_all_resolved(graph, cfg, entry, &en.ids, opts.obs, Some(&narrated), !weak)
         }
     }
 }
@@ -164,9 +251,9 @@ if let Some(entry) = args.sequence.clone() {
     } else {
         None
     };
-    let weave_owned: Option<mcview_graph::weave::Weave> = if use_weave {
-        match Index::weave_for(&config_dir_abs(&cfg_path)) {
-            Ok(w) => Some(w),
+    let unido = if use_weave {
+        match unido(&config_dir_abs(&cfg_path), &entry, args.to.as_deref()) {
+            Ok(u) => Some(u),
             Err(e) => {
                 eprintln!("{e}");
                 std::process::exit(1);
@@ -175,107 +262,19 @@ if let Some(entry) = args.sequence.clone() {
     } else {
         None
     };
-    let wviews: Option<(
-        mcview_views::graph::Graph,
-        mcview_views::config::ProjectConfig,
-        BTreeMap<String, f64>,
-    )> = weave_owned.as_ref().map(|w| {
-        let (g, c) = Index::weave_views(w);
-        let r = mcview_views::heatmap::pagerank(&g, &c);
-        (g, c, r)
-    });
-    let (graph_ref, cfg_ref, rank_ref): (
-        &mcview_views::graph::Graph,
-        &mcview_views::config::ProjectConfig,
-        &BTreeMap<String, f64>,
-    ) = match &wviews {
-        Some((g, c, r)) => (g, c, r),
+    let (graph_ref, cfg_ref, rank_ref) = match &unido {
+        Some(u) => (&u.graph, &u.cfg, &u.rank),
         None => (vgraph, &pcfg, &rank),
     };
-    let mut resolved_ids: Option<BTreeSet<String>> = None;
-    let mut resolved_inside: Option<BTreeSet<String>> = None;
-    let mut resolve_error: Option<String> = None;
-    if let Some(weave) = &weave_owned {
-        let (ids, err) = weave.resolve(&entry);
-        match err {
-            Some(e) => resolve_error = Some(e),
-            None => {
-                resolved_ids = Some(ids);
-                if let Some(dst) = &args.to {
-                    match mcview_views::route::trace_weave(weave, &entry, dst) {
-                        mcview_views::route::RouteOutcome::Trace(r) => {
-                            resolved_inside =
-                                Some(r.inside.iter().cloned().collect());
-                        }
-                        mcview_views::route::RouteOutcome::Error(e) => {
-                            resolve_error = Some(e);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let opts = mcview_views::sequence::TraceOptions {
+    let entrada = unido.as_ref().map(|u| &u.entrada);
+    let opts = TraceOptions {
         depth: args.depth,
         top: mcview_views::sequence::TOPE_POR_NIVEL,
         dst: args.to.as_deref(),
         obs: obs_set.as_ref(),
     };
     if args.todas {
-        let opts_no_dst = mcview_views::sequence::TraceOptions {
-            dst: None,
-            ..opts
-        };
-        let traced = if let Some(e) = &resolve_error {
-            mcview_views::sequence::TraceOutcome::Error(e.clone())
-        } else if let Some(ids) = &resolved_ids {
-            mcview_views::sequence::trace_with_resolved(
-                graph_ref,
-                rank_ref,
-                &entry,
-                ids,
-                None,
-                &opts_no_dst,
-            )
-        } else {
-            mcview_views::sequence::trace_with(
-                graph_ref,
-                cfg_ref,
-                rank_ref,
-                &entry,
-                &opts_no_dst,
-            )
-        };
-        let narrated = match &traced {
-            mcview_views::sequence::TraceOutcome::Traced(r) => {
-                let mut vistos = BTreeSet::new();
-                mcview_views::sequence::collect_ids(&r.tree, &mut vistos);
-                Some(vistos)
-            }
-            mcview_views::sequence::TraceOutcome::Error(_) => Some(BTreeSet::new()),
-        };
-        let outcome = if let Some(e) = &resolve_error {
-            mcview_views::sequence::ReachOutcome::Error(e.clone())
-        } else if let Some(ids) = &resolved_ids {
-            mcview_views::sequence::reach_all_resolved(
-                graph_ref,
-                cfg_ref,
-                &entry,
-                ids,
-                obs_set.as_ref(),
-                narrated.as_ref(),
-                !args.weak,
-            )
-        } else {
-            mcview_views::sequence::reach_all(
-                graph_ref,
-                cfg_ref,
-                &entry,
-                obs_set.as_ref(),
-                narrated.as_ref(),
-                !args.weak,
-            )
-        };
+        let outcome = alcanzar(graph_ref, cfg_ref, rank_ref, &entry, entrada, &opts, args.weak);
         if args.json {
             println!("{}", reach_json(&outcome, args.full));
         } else {
@@ -283,7 +282,7 @@ if let Some(entry) = args.sequence.clone() {
                 "{}",
                 mcview_views::sequence::report_reach(graph_ref, cfg_ref, &outcome)
             );
-            if let (true, mcview_views::sequence::ReachOutcome::Reached(r)) =
+            if let (true, ReachOutcome::Reached(r)) =
                 (args.full, &outcome)
             {
                 println!("  ── EVERY REACHED SYMBOL ({}) ──", r.reachable_ids.len());
@@ -294,20 +293,7 @@ if let Some(entry) = args.sequence.clone() {
         }
         return;
     }
-    let outcome = if let Some(e) = &resolve_error {
-        mcview_views::sequence::TraceOutcome::Error(e.clone())
-    } else if let Some(ids) = &resolved_ids {
-        mcview_views::sequence::trace_with_resolved(
-            graph_ref,
-            rank_ref,
-            &entry,
-            ids,
-            resolved_inside.clone(),
-            &opts,
-        )
-    } else {
-        mcview_views::sequence::trace_with(graph_ref, cfg_ref, rank_ref, &entry, &opts)
-    };
+    let outcome = trazar(graph_ref, cfg_ref, rank_ref, &entry, entrada, &opts);
     if args.json {
         println!("{}", trace_json(&outcome));
         return;

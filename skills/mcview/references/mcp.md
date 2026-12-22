@@ -19,16 +19,16 @@ than one project; otherwise it works on the directory where it started.
 | `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`), with the rows and order of `--status`. `aviso_config` appears when `mcview.toml` declares fewer roots than `--init` would detect today. Without `level`, the summary census. |
 | `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. |
 | `mcview_primitives` | `project`, `projectPath` | Functions reimplementing a primitive declared outside its canonical implementation. |
-| `mcview_seams` | `workspace`, `limit`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds shared state (same table touched without calling each other). |
+| `mcview_seams` | `workspace`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds `bridges`, the same as `--bridges --json`, with the shared state (same table touched without calling each other). |
 | `mcview_duplicates` | `target`, `all`, `project`, `projectPath` | EVERY duplicate (Type-1/2 groups and Type-3 pairs), or only the ones touching `target`. |
 | `mcview_latency` | `target` (required), `depth`, `project`, `projectPath` | Which awaits block a Next navigation: parallelisable serials, seams reached more than once, and awaits before the first boundary. Structure, not timings. |
 | `mcview_exists` | `content` (required), `path`, `lang`, `project`, `projectPath` | Does this draft already exist, by name and by shape? Pass the draft text as `content` and its future path as `path` (or `lang`). Python, TypeScript, Rust and Go. The cheapest anti-duplication question: call it before writing a new function or file. |
 | `mcview_diff` | `ref` (required), `fan_in`, `project`, `projectPath` | What a change did to the structure against a git ref; the same object as `--diff REF --json`. Call it before delivering. |
 
-## Listed but not ported: use the CLI
+## Listed but not served: use the CLI
 
-`mcview_init` shows up in `tools/list`, but the Rust server answers that it
-is not ported. Use the binary: `mcview --init [--force]` proposes the
+`mcview_init` shows up in `tools/list` only to say how to start: the server
+does not write configs. Use the binary: `mcview --init [--force]` proposes the
 configuration, and you review it before believing a number.
 
 ## Shape of a call

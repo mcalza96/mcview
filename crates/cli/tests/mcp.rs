@@ -636,16 +636,112 @@ fn missing_config_payload_carries_next_step() {
         format!(
             "No mcview.toml found walking up from {cwd}. Declaring the roots is \
              mandatory — without them reachability declares the whole project \
-             dead. Call `mcview_init` to derive a starter config from what this \
+             dead. Run `mcview --init` to derive a starter config from what this \
              project already declares, then read what it wrote before believing \
              any number."
         )
     );
-    assert_eq!(p["next"], "mcview_init");
+    assert_eq!(p["next"], "mcview --init");
+    let init = srv.call(2, "mcview_init", serde_json::json!({}));
+    assert!(
+        init["error"].as_str().unwrap().contains("Run `mcview --init`"),
+        "{init}"
+    );
     assert!(
         p.get("_seconds").is_none(),
         "sin _seconds, como el _Missing de Python"
     );
+}
+
+/// AUD-13: ruta entre proyectos, `proyecto▸punto` y `workspace` dan lo mismo
+/// que `--route`, `--sequence` y `--bridges`.
+#[test]
+fn workspace_answers_are_the_same_as_the_cli() {
+    let dir = fixture("workspace");
+    for (name, body) in [
+        ("a", "def main():\n    helper()\n\ndef helper():\n    db.table(\"users\")\n"),
+        ("b", "def serve():\n    db.table(\"users\")\n"),
+    ] {
+        fs::create_dir_all(dir.join(name)).unwrap();
+        fs::write(dir.join(name).join("x.py"), body).unwrap();
+        fs::write(
+            dir.join(format!("mcview.{name}.toml")),
+            format!(
+                "[project]\nname = \"{name}\"\nroot = \"{name}\"\n\n[roots]\ndirs = [\"x.py\"]\n\n\
+                 [seams.touches]\ntable = [\"table\"]\n"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("mcview.workspace.toml"),
+        "[[routes]]\nname = \"r1\"\nsrc = \"a▸main\"\ndst = \"a▸helper\"\n\n\
+         [[routes]]\nname = \"rota\"\nsrc = \"a▸nada\"\ndst = \"a▸helper\"\n",
+    )
+    .unwrap();
+    let mut srv = Server::start(&dir);
+    let mut same = |tool: &str, args: serde_json::Value, field: Option<&str>, flags: &[&str]| {
+        let mut p = srv.call(1, tool, args);
+        if let Some(f) = field {
+            p = p[f].take();
+        } else {
+            for own in ["_seconds", "caveat", "weight_caveat", "ask_the_user"] {
+                p.as_object_mut().unwrap().remove(own);
+            }
+        }
+        let (code, out, err) = run(&dir, flags);
+        assert_eq!(code, 0, "{err}");
+        let cli: serde_json::Value = serde_json::from_str(&out).expect("cli json");
+        assert_eq!(p, cli, "{flags:?}");
+        p
+    };
+    let p = same("mcview_route", serde_json::json!({"name": "r1"}), None, &["--route", "r1", "--json"]);
+    assert_eq!(p["projects"], serde_json::json!(["a"]));
+    let p = same("mcview_route", serde_json::json!({"name": "rota"}), None, &["--route", "rota", "--json"]);
+    assert!(p["error"].is_string(), "{p}");
+    let main = "a▸x.py:main";
+    let p = same(
+        "mcview_process",
+        serde_json::json!({"target": main}),
+        None,
+        &["--sequence", main, "--json"],
+    );
+    assert_eq!(p["tree"]["steps"].as_array().unwrap().len(), 1, "{p}");
+    same(
+        "mcview_process",
+        serde_json::json!({"target": main, "to": "a▸helper"}),
+        None,
+        &["--sequence", main, "--to", "a▸helper", "--json"],
+    );
+    let p = same(
+        "mcview_process",
+        serde_json::json!({"target": main, "all": true}),
+        None,
+        &["--sequence", main, "--all", "--json"],
+    );
+    assert_eq!(p["reachable"], 2, "{p}");
+    same(
+        "mcview_process",
+        serde_json::json!({"target": "a▸nada"}),
+        None,
+        &["--sequence", "a▸nada", "--json"],
+    );
+    let p = same(
+        "mcview_seams",
+        serde_json::json!({"workspace": true}),
+        Some("bridges"),
+        &["--bridges", "--json"],
+    );
+    assert!(p.is_array(), "{p}");
+
+    // Lo que ofrece `ask_the_user` sirve tal cual como nuevo objetivo.
+    let p = srv.call(2, "mcview_process", serde_json::json!({"target": "a▸x.py"}));
+    let cands = p["ask_the_user"]["candidates"].as_array().expect("candidatos").clone();
+    assert_eq!(cands.len(), 2, "{p}");
+    for cand in cands {
+        let p = srv.call(3, "mcview_process", serde_json::json!({"target": cand}));
+        assert_eq!(p["of_candidates"], 1, "{cand}: {p}");
+    }
 }
 
 fn fixture_locks(name: &str, locks: &str) -> PathBuf {

@@ -5,9 +5,7 @@
 mod common;
 use common::*;
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Una función de `n` sentencias; el nombre no entra en la forma.
 fn funcion(nombre: &str, n: usize) -> String {
@@ -38,23 +36,6 @@ fn declara(dir: &Path, min: Option<u32>) {
         toml.push_str(&format!("\n[duplicates]\nmin_statements = {m}\n"));
     }
     write(dir, "mcview.toml", &toml);
-}
-
-fn mcp(dir: &Path, tool: &str, args: Value) -> Value {
-    let mut child = Command::new(bin())
-        .arg("--mcp")
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": tool, "arguments": args}});
-    writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
-    let out = child.wait_with_output().unwrap();
-    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
-    serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
 /// Los grupos de gemelas, por la CLI; el MCP tiene que dar los mismos.

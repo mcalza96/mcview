@@ -1328,7 +1328,7 @@ pub(crate) fn exists_memo_gc(root: &Path) -> usize {
 /// El índice de `--exists`, en el orden de `os.walk`
 /// (`graph/index.py:build`): archivos en el orden del directorio, luego
 /// subdirectorios en el mismo orden, solo los del lenguaje del candidato,
-/// fuera los excluidos por patrón. Las entradas de cada archivo salen de un
+/// fuera los excluidos por patrón y los de `[duplicates] exclude`. Las entradas de cada archivo salen de un
 /// memo propio (T-OPT-07) con la misma clave que los hechos: si nada cambió
 /// no se decodifica el pack, y si cambió un archivo solo ese se recalcula.
 fn build_exists_index(
@@ -1375,7 +1375,9 @@ fn build_exists_index(
                 Ok(r) => r.to_string_lossy().replace('\\', "/"),
                 Err(_) => continue,
             };
-            if excluded.iter().any(|rx| rx.is_match(&rel)) {
+            // `[duplicates] exclude`: what the census does not compare is not
+            // offered as already existing either.
+            if excluded.iter().any(|rx| rx.is_match(&rel)) || cfg.excluded_from_duplicates(&rel) {
                 continue;
             }
             out.push((rel, path));

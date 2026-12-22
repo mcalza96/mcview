@@ -15,14 +15,16 @@
 //! the insertion order of Python's dict decides them there.
 
 use crate::atlas::py_round;
-use crate::duplicates::blake2b;
+use crate::duplicates::{blake2b, statements};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `SIGNATURE_K` in `graph/index.py`: hashes kept per sketch.
 pub const SIGNATURE_K: usize = 48;
-/// `query`'s default threshold.
+/// `query`'s shape threshold. Fixed on purpose: a pre-write warning that
+/// fires too often is ignored, and `[duplicates] jaccard_threshold` tunes
+/// the census (`--duplicates`), not this query.
 pub const DEFAULT_THRESHOLD: f64 = 0.75;
 
 /// One indexed (or querying) function/class: `_analyze_source`'s dict —
@@ -408,8 +410,7 @@ fn set_change<T: Ord>(a: &[T], b: &[T]) -> (usize, usize) {
 /// shorter. A function that swaps statements instead of adding one is a
 /// different function that shares a style.
 fn statements_contained(a: &str, b: &str) -> bool {
-    let sa: Vec<&str> = a.split('|').filter(|s| !s.is_empty()).collect();
-    let sb: Vec<&str> = b.split('|').filter(|s| !s.is_empty()).collect();
+    let (sa, sb) = (statements(a), statements(b));
     let (short, long) = if sa.len() <= sb.len() {
         (&sa, &sb)
     } else {

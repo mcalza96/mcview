@@ -264,69 +264,20 @@ pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collecte
 }
 
 /// One file: disk-cache hit → parse its stored text; miss → extract,
-/// store, hash. Returns `None` exactly where the old serial collect
+/// store, hash. Returns `None` exactly where the serial collect
 /// inserted nothing: unreadable, non-UTF-8, or extractor `None`
 /// (a cached omission). A cache entry that fails to parse (shape drift)
 /// is treated as a miss and overwritten — the cache can only ever cost
 /// time, never correctness.
-pub(crate) fn extract_one(
-    rel: &str,
-    path: &Path,
-    disk: &DiskCache,
-    use_cache: bool,
-) -> Option<(FileFacts, String)> {
-    let bytes = std::fs::read(path).ok()?;
-    let key = use_cache.then(|| mcview_extract::cache::cache_key(&bytes, rel));
-    if let Some(k) = &key {
-        // Raw stored bytes (no copy under the lock): the per-file hash is
-        // the sha256 of what the pack holds, so a warm hit hashes ~12 MB
-        // of compressed facts instead of ~140 MB of text, and the text is
-        // expanded outside the lock only to parse it.
-        if let Some(hit) = disk.get_bytes(k) {
-            if hit.is_empty() {
-                return None; // cached omission: the extractor emitted nothing
-            }
-            if let Some(text) = facts_text(&hit) {
-                if let Ok(facts) = serde_json::from_str::<FileFacts>(&text) {
-                    return Some((facts, sha256_hex(&hit)));
-                }
-            }
-            // Corrupt/drifted entry: fall through and re-extract over it.
-        }
-    }
-    let src = std::str::from_utf8(&bytes).ok()?;
-    match extract_for_path(rel, src) {
-        Some(facts) => {
-            // Compact directly: `to_string` of the same Value yields exactly
-            // the bytes `compact_value(to_string_pretty(..))` produced, with
-            // no pretty print and no re-parse in between.
-            let stored = serde_json::to_string(&facts_json(&facts))
-                .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-            let hash = match &key {
-                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
-                None => sha256_hex(&facts_bytes(&stored)),
-            };
-            Some((facts, hash))
-        }
-        None => {
-            if let Some(k) = &key {
-                disk.put(k, "");
-            }
-            None
-        }
-    }
-}
-
-/// Bulk-loop variant of [`extract_one`]: the cache lookup hits the
-/// caller-held [`snapshot`](DiskCache::snapshot) with zero locks — the
-/// parallel warm loop never touches the mutex. Returns the pair, the pack
-/// key it lives under (`None` when the disk cache is disabled) and the
-/// observed key for the caller's batched [`note_live`](DiskCache::note_live)
-/// (`None` on misses: `put` marks live itself; `None` pairs carry no key).
-/// Single-file callers ([`update_file`](crate::Index::update_file)) keep
-/// using [`extract_one`].
+///
+/// The cache lookup hits the caller-held
+/// [`snapshot`](DiskCache::snapshot) with zero locks — the parallel warm
+/// loop never touches the mutex. Returns the pair, the pack key it lives
+/// under (`None` when the disk cache is disabled) and the observed key
+/// for the caller's batched [`note_live`](DiskCache::note_live) (`None`
+/// on misses: `put` marks live itself; `None` pairs carry no key).
 #[allow(clippy::type_complexity)]
-fn extract_one_snapped(
+pub(crate) fn extract_one_snapped(
     rel: &str,
     path: &Path,
     disk: &DiskCache,

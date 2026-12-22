@@ -22,6 +22,7 @@
 //!   sees each file again once its earlier context is gone.
 //! - **Short.** At most [`CAP`] characters, always with the caveat.
 
+use crate::card::CARD;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -376,13 +377,14 @@ fn context_reply(event: &str, text: &str) -> String {
 }
 
 fn session_guide() -> String {
+    // T-RUST-19DE: la tarjeta reemplaza la prosa que decía lo mismo (exists /
+    // orient / sequence) y viene de `card::CARD`, la única fuente. El tope
+    // CAP deja lugar al recordatorio de compactación de una sesión llena.
     format!(
         "mcview is set up in this repository (structure computed from today's AST).\n\
          - Before your first read or edit of each file, a hook adds who uses it, what it depends \
          on and same-name copies elsewhere: read it before changing the file.\n\
-         - Before writing new code: `mcview --exists FILE` shows what already exists \
-         with that shape; `mcview --orient PATH|SYMBOL` orients you on any module; \
-         `mcview --sequence ENTRY --all` lists everything an entry reaches.\n\
+         {CARD}\
          - Before opening or taking a ticket: paste in it the output of `mcview --orient \
          TARGET --flow`, `mcview --exists FILE` and `mcview --duplicates TARGET`, and say \
          what mcview did not resolve.\n\

@@ -44,6 +44,9 @@ first read or edit of a file brings its orientation. The hook orients files;
 it does not fill the ticket evidence, and it only checks new Python files for
 twins. Run the rest yourself.
 
+The five questions and the command that answers each, one line each:
+`references/card.md`.
+
 ## The three doors
 
 1. **Orient yourself in an area** (first, almost always):

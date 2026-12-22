@@ -1,0 +1,5 @@
+- Who uses X? → `--orient X`
+- Does something like this already exist? → `--exists FILE`
+- What does this entry reach? → `--sequence X --all`
+- What did my change do? → `--diff main`
+- Is it dead? → `--status`

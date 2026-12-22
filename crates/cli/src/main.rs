@@ -35,6 +35,7 @@
 //! Determinismo: todo mapa que cruza a salidas es `BTreeMap` o vectores
 //! ordenados; ningún `HashMap` se itera en un resultado.
 
+mod card;
 mod check_dead;
 mod init;
 mod mcp;

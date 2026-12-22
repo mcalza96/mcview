@@ -29,6 +29,16 @@ const VERSION: &str = "1.0.0";
 const INSTRUCTIONS: &str = include_str!("mcp_instructions.txt");
 const TOOLS_JSON: &str = include_str!("mcp_tools.json");
 
+/// Where `mcp_instructions.txt` inserts the question→command card: the text
+/// keeps the marker, never a copy of the card (T-RUST-19DE).
+const CARD_MARKER: &str = "{{card}}";
+
+/// The server instructions with the card filled in from its single source
+/// (`crate::card::CARD`).
+fn instructions() -> String {
+    INSTRUCTIONS.replace(CARD_MARKER, crate::card::CARD)
+}
+
 const CAVEAT_MASS: &str = "mass is STRUCTURAL CENTRALITY, not importance and not real frequency. Measured against a runtime probe it does NOT predict execution (AUC 0.506). A file at the top is one that many paths from the roots cross — plumbing, usually.";
 const CAVEAT_DEAD: &str = "DEAD_CANDIDATE is a HYPOTHESIS, not a deletion order: it means no static evidence of use. Names reached only through a string (a registry, mock.patch, config dispatch) are invisible to it. Confirm with runtime or by hand before deleting.";
 const CAVEAT_ORDER: &str = "The order is the WRITTEN one, not the executed one. A call inside an `if` shows up even if it never runs; a dynamically dispatched one does not show up even if it always runs.";
@@ -1777,7 +1787,7 @@ pub fn serve() -> i32 {
                                     ("version", Value::String(VERSION.to_owned())),
                                 ]),
                             ),
-                            ("instructions", Value::String(INSTRUCTIONS.to_owned())),
+                            ("instructions", Value::String(instructions())),
                         ]),
                     ),
                 ]);

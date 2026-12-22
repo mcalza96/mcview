@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `git ls-files -z [-- <pattern>]` in `root`; paths as listed by git.
 pub fn ls_files(root: &Path, pattern: Option<&str>) -> Result<Vec<String>, String> {
@@ -48,6 +49,30 @@ pub fn git_run(root: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+static CONTADOR_TMP: AtomicU64 = AtomicU64::new(0);
+
+/// Crea una carpeta nueva bajo el dir temporal del sistema y devuelve su
+/// ruta; quien llama la borra. El contador la distingue dentro del proceso
+/// (la hora no basta: dos hilos pueden leer la misma) y `create_dir`
+/// rechaza una que ya exista, así que nunca se comparte.
+pub fn dir_temporal(prefijo: &str) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    for _ in 0..100 {
+        let n = CONTADOR_TMP.fetch_add(1, Ordering::Relaxed);
+        let ruta =
+            std::env::temp_dir().join(format!("{prefijo}-{}-{nanos}-{n}", std::process::id()));
+        match std::fs::create_dir(&ruta) {
+            Ok(()) => return Ok(ruta),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("no se pudo crear {}: {e}", ruta.display())),
+        }
+    }
+    Err("no se pudo crear un dir temporal exclusivo".to_owned())
+}
+
 /// A disposable directory under the system temp dir, removed on drop.
 pub struct TempDir {
     path: PathBuf,
@@ -55,18 +80,7 @@ pub struct TempDir {
 
 impl TempDir {
     pub fn new(prefix: &str) -> Result<TempDir, String> {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
-            "{prefix}-{}-{nanos}-{}",
-            std::process::id(),
-            nanos
-        ));
-        std::fs::create_dir_all(&path)
-            .map_err(|e| format!("no se pudo crear {}: {e}", path.display()))?;
-        Ok(TempDir { path })
+        dir_temporal(prefix).map(|path| TempDir { path })
     }
 
     pub fn path(&self) -> &Path {
@@ -127,4 +141,35 @@ static CANDADO_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 pub fn candado_env() -> std::sync::MutexGuard<'static, ()> {
     CANDADO_ENV.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Candado (T-RUST-19DZ): muchas `TempDir` con el mismo prefijo, creadas
+    /// desde varios hilos y vivas a la vez, nunca comparten carpeta. El
+    /// reloj no basta para distinguirlas: en macOS avanza de a microsegundos.
+    #[test]
+    fn temp_dir_con_el_mismo_prefijo_nunca_comparte_carpeta() {
+        const HILOS: usize = 8;
+        const POR_HILO: usize = 50;
+        let salida = std::sync::Barrier::new(HILOS);
+        let vivas: Vec<TempDir> = std::thread::scope(|s| {
+            let hilos: Vec<_> = (0..HILOS)
+                .map(|_| {
+                    s.spawn(|| {
+                        salida.wait();
+                        (0..POR_HILO)
+                            .map(|_| TempDir::new("mcview-tempdir-unico").expect("tempdir"))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            hilos.into_iter().flat_map(|h| h.join().expect("hilo")).collect()
+        });
+        let rutas: std::collections::BTreeSet<&Path> = vivas.iter().map(TempDir::path).collect();
+        assert_eq!(rutas.len(), HILOS * POR_HILO, "hay carpetas compartidas");
+        assert!(rutas.iter().all(|r| r.is_dir()));
+    }
 }

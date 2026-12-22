@@ -27,7 +27,6 @@ use std::process::Command;
 
 use crate::util;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const AYUDA: &str = "\
 uso: cargo run -p xtask -- corpus <manifiesto.toml> [--mcview-bin <bin>]\n\
@@ -225,30 +224,6 @@ fn copiar_arbol(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-static CONTADOR_TMP: AtomicU64 = AtomicU64::new(0);
-
-/// Dir temporal exclusivo bajo el dir temporal del sistema; se borra con
-/// `borrar_tmp`.
-fn dir_temporal() -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    for _ in 0..100 {
-        let n = CONTADOR_TMP.fetch_add(1, Ordering::Relaxed);
-        let ruta = std::env::temp_dir().join(format!(
-            "corpus-dead-{}-{nanos}-{n}",
-            std::process::id()
-        ));
-        match std::fs::create_dir(&ruta) {
-            Ok(()) => return Ok(ruta),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("no se pudo crear {}: {e}", ruta.display())),
-        }
-    }
-    Err("no se pudo crear un dir temporal exclusivo".to_owned())
-}
-
 /// Arma el `Command` para el binario de mcview en `tmp`: fija
 /// `RAYON_NUM_THREADS` al valor del entorno o al defecto (2) para no
 /// saturar la máquina compartida. Un valor explícito siempre manda.
@@ -300,7 +275,7 @@ fn medir_uno(
     bin: &str,
     out: &mut dyn Write,
 ) -> Result<Totales, String> {
-    let tmp = dir_temporal()?;
+    let tmp = util::dir_temporal("corpus-dead")?;
     let res = medir_uno_en(nombre, r, base, bin, &tmp, out);
     let _ = std::fs::remove_dir_all(&tmp);
     res

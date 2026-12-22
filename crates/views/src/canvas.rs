@@ -224,7 +224,7 @@ function path(){
   stack.forEach((p, i) => parts.push('<b data-i="'+i+'">' + (p.label||p.parent) + '</b>'));
   r.innerHTML = parts.join(' <span>›</span> ') +
     ' <span>· ' + nodes.length + ' nodes · ' + edges.length + ' conexiones</span>';
-  r.querySereaderAll('b').forEach(b => b.onclick = () => {
+  r.querySelectorAll('b').forEach(b => b.onclick = () => {
     const i = +b.dataset.i;
     stack = stack.slice(0, i + 1);
     view = i < 0 ? {level:'module', parent:null} : stack[i].view;

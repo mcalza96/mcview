@@ -337,6 +337,9 @@ fn i4_python_lista_en_variable_no_avisa() {
 
 const RS_BASE: &str = "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).args([\"config\", \"limpiar\"]).status();\n}\n";
 
+/// El mismo comando armado por partes, una sentencia por palabra.
+const RS_PARTES: &str = "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n";
+
 #[test]
 fn i5_rust_env_antes_de_los_argumentos_no_avisa() {
     let filas = filas_tras_reescribir(
@@ -393,6 +396,24 @@ fn i9_rust_command_en_variable_no_avisa() {
         "app/worker.rs",
         RS_BASE,
         "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.args([\"config\", \"limpiar\"]);\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i13_rust_command_por_partes_junto_con_args_no_avisa() {
+    let filas = filas_tras_reescribir("inv-i13", CLI_DOS, "app/worker.rs", RS_PARTES, RS_BASE);
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn i14_rust_command_por_partes_junto_con_arg_arg_no_avisa() {
+    let filas = filas_tras_reescribir(
+        "inv-i14",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_PARTES,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    Command::new(b).arg(\"config\").arg(\"limpiar\").status();\n}\n",
     );
     assert!(filas.is_empty(), "{filas:?}");
 }
@@ -603,8 +624,9 @@ fn j4_rust_borrar_el_command_por_partes_se_ve() {
         "app/worker.rs",
         "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n}\n",
     );
-    // La última sentencia acumula la cadena entera; las anteriores son
-    // prefijos de ella.
+    // Una sola fila: el Command armado por partes es una invocación, no un
+    // prefijo por sentencia.
+    assert_eq!(filas.len(), 1, "{filas:?}");
     let (_, evidencia) = filas
         .iter()
         .find(|f| f.0 == ["config", "limpiar"])

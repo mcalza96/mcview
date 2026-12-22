@@ -4597,6 +4597,164 @@ fn es_eslabon(n: Node) -> bool {
         .is_some_and(|c| c.kind() == "call_expression" && c.child_by_field_name("function") == Some(fe))
 }
 
+/// La raíz de una cadena de métodos: `c` en `c.env(…).arg(…)`.
+fn raiz_de_cadena(mut n: Node) -> Option<Node> {
+    loop {
+        match n.kind() {
+            "identifier" => return Some(n),
+            "parenthesized_expression" => n = n.named_child(0)?,
+            "call_expression" => n = n.child_by_field_name("function")?,
+            "field_expression" => n = n.child_by_field_name("value")?,
+            _ => return None,
+        }
+    }
+}
+
+/// Palabras que una cadena de métodos sobre una variable agrega por encima de
+/// ella, en el orden del comando: `c.env(…).arg("x")` → `["x"]`.
+fn palabras_de_cadena<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    vistos: &mut BTreeSet<usize>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = n;
+    loop {
+        match cur.kind() {
+            "parenthesized_expression" => {
+                let Some(inner) = cur.named_child(0) else {
+                    break;
+                };
+                cur = inner;
+            }
+            "call_expression" => {
+                let Some(func) = cur.child_by_field_name("function") else {
+                    break;
+                };
+                if func.kind() != "field_expression" {
+                    break;
+                }
+                let campo = func
+                    .child_by_field_name("field")
+                    .map(|f| text(f, src))
+                    .unwrap_or("");
+                match campo {
+                    "arg" => {
+                        if let Some(w) = primer_argumento(cur).and_then(|a| literal_rust(a, src)) {
+                            if !w.starts_with('-') {
+                                out.push(w);
+                            }
+                        }
+                    }
+                    "args" => {
+                        if let Some(a) = primer_argumento(cur) {
+                            if let Some((ws, _)) =
+                                palabras_arreglo(a, src, enlaces, cur.start_byte(), vistos)
+                            {
+                                out.extend(ws);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                let Some(value) = func.child_by_field_name("value") else {
+                    break;
+                };
+                cur = value;
+            }
+            _ => break,
+        }
+    }
+    out.reverse();
+    out
+}
+
+/// Un `Command` ligado a una variable es una sola invocación: las palabras de
+/// su inicializador y de todas sus sentencias, con la línea del primer
+/// `arg`/`args` que agrega palabras (o la del inicializador). Devuelve también
+/// los nodos que el recorrido general ya no debe contar por separado.
+fn por_partes<'n>(
+    root: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    muts: &[Mutacion<'n>],
+    tree: &tree_sitter::Tree,
+) -> (Vec<crate::invocaciones::Lanzamiento>, BTreeSet<usize>) {
+    use crate::invocaciones::Lanzamiento;
+    let mut out = Vec::new();
+    let mut saltar = BTreeSet::new();
+    let llamadas: Vec<Node> = crate::walk_nodes(root)
+        .into_iter()
+        .filter(|n| n.kind() == "call_expression" && !es_eslabon(*n))
+        .collect();
+    for e in enlaces {
+        let fin = enlaces
+            .iter()
+            .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+            .map(|x| x.at)
+            .min()
+            .unwrap_or(usize::MAX);
+        let propias: Vec<&Mutacion> = muts
+            .iter()
+            .filter(|m| m.name == e.name && m.scope == e.scope && m.at > e.at && m.at < fin)
+            .collect();
+        if propias.is_empty() {
+            continue;
+        }
+        let Some(mut c) = comando(e.value, src, enlaces, &[], &mut BTreeSet::new()) else {
+            continue;
+        };
+        let mut linea = None;
+        for m in &propias {
+            let antes = c.palabras.len();
+            suma_mutacion(&mut c, m.call, src, enlaces, &mut BTreeSet::new());
+            if linea.is_none() && c.palabras.len() > antes {
+                linea = Some(line_of(m.call));
+            }
+        }
+        // Cadenas sobre la variable (`c.env(…).arg(…)`): suman palabras que
+        // ninguna sentencia suelta registra. Se suma una vez cada una, en orden.
+        for n in &llamadas {
+            let Some(raiz) = raiz_de_cadena(*n) else {
+                continue;
+            };
+            if raiz.kind() != "identifier"
+                || text(raiz, src) != e.name
+                || scope_de(*n) != e.scope
+                || enlace_antes(enlaces, &e.name, raiz.start_byte(), e.scope).map(|x| x.at)
+                    != Some(e.at)
+            {
+                continue;
+            }
+            saltar.insert(n.start_byte());
+            let directa = n
+                .child_by_field_name("function")
+                .and_then(|f| f.child_by_field_name("value"))
+                .is_some_and(|v| v.kind() == "identifier");
+            if directa {
+                continue;
+            }
+            for w in palabras_de_cadena(*n, src, enlaces, &mut BTreeSet::new()) {
+                if !c.palabras.contains(&w) {
+                    c.palabras.push(w);
+                }
+            }
+        }
+        if c.palabras.is_empty() {
+            continue;
+        }
+        saltar.insert(e.value.start_byte());
+        out.push(Lanzamiento {
+            line: linea.unwrap_or_else(|| line_of(e.value)),
+            binario: c.binario,
+            palabras: c.palabras,
+            test: en_test_rust(e.value, src, tree),
+        });
+    }
+    (out, saltar)
+}
+
 /// ¿El identificador llega como argumento de una llamada, sin pasar por otra
 /// cosa? `aux(&exe, &args)` sí; `args[0]`, `tabla[args]` o `x == args` no.
 fn es_argumento(mut n: Node) -> bool {
@@ -4685,11 +4843,16 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
     let all = crate::walk_nodes(root);
     let enlaces = enlaces(root, src);
     let muts = mutaciones(root, src);
+    let (partes, saltar) = por_partes(root, src, &enlaces, &muts, &tree);
     // Tramos de las invocaciones: un literal dentro de una no es un literal
     // aparte (`--diff` pregunta por literales que no sean otra invocación).
     let mut tramos: Vec<(usize, usize)> = Vec::new();
     for &n in &all {
         if n.kind() != "call_expression" || es_eslabon(n) {
+            continue;
+        }
+        if saltar.contains(&n.start_byte()) {
+            tramos.push((n.start_position().row, n.end_position().row));
             continue;
         }
         let mut vistos = BTreeSet::new();
@@ -4707,6 +4870,7 @@ pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
             test: en_test_rust(n, src, &tree),
         });
     }
+    out.invocaciones.extend(partes);
     out.indirectas = indirectas(root, src, &enlaces, &tree);
     for &n in &all {
         if n.kind() != "string_literal" && n.kind() != "raw_string_literal" {
@@ -4913,12 +5077,19 @@ mod invocaciones_tests {
         let l = invocaciones(
             "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n",
         );
-        assert!(
-            l.invocaciones
-                .iter()
-                .any(|i| i.palabras == ["config", "limpiar"]),
-            "{l:?}"
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn el_command_por_partes_con_if_y_dos_enlaces() {
+        let l = invocaciones(
+            "fn f(b: &str, x: bool) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    if x {\n        c.arg(\"limpiar\");\n    }\n    c.status();\n    let mut c = Command::new(b);\n    c.arg(\"otro\");\n}\n",
         );
+        let mut palabras: Vec<Vec<String>> =
+            l.invocaciones.iter().map(|i| i.palabras.clone()).collect();
+        palabras.sort();
+        assert_eq!(palabras, [vec!["config", "limpiar"], vec!["otro"]], "{l:?}");
     }
 
     #[test]

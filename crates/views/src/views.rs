@@ -92,16 +92,121 @@ pub(crate) fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
 
 // --------------------------------------------------------------------- CSR
 
+/// One column of a matrix in CSC form: `(row, value)`, rows ascending.
+pub(crate) type Column = Vec<(u32, f64)>;
+
 /// Minimal CSR matrix with sorted, duplicate-free column indices per row
 /// and no explicit zeros. Values are `f64` (see module note on the
-/// `float32` construction points).
+/// `float32` construction points); column indices are `u32` (T-OPT-06:
+/// 4 bytes per entry instead of 8, and the dimensions are asserted to fit).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CsrMatrix {
     pub nrows: usize,
     pub ncols: usize,
     pub indptr: Vec<usize>,
-    pub indices: Vec<usize>,
+    pub indices: Vec<u32>,
     pub data: Vec<f64>,
+}
+
+/// Turns a worker's dense accumulator into a sorted, zero-free column and
+/// clears the touched slots. A dense touched set is scanned (O(n)) instead
+/// of sorted (O(t log t)); both give the same ascending order.
+fn take_touched(acc: &mut [f64], seen: &mut [bool], touched: &mut Vec<u32>) -> Column {
+    let mut out: Column = Vec::with_capacity(touched.len());
+    if touched.len() * 4 >= acc.len() {
+        for i in 0..acc.len() {
+            if seen[i] {
+                if acc[i] != 0.0 {
+                    out.push((i as u32, acc[i]));
+                }
+                acc[i] = 0.0;
+                seen[i] = false;
+            }
+        }
+    } else {
+        touched.sort_unstable();
+        for &i in touched.iter() {
+            let iu = i as usize;
+            if acc[iu] != 0.0 {
+                out.push((i, acc[iu]));
+            }
+            acc[iu] = 0.0;
+            seen[iu] = false;
+        }
+    }
+    touched.clear();
+    out
+}
+
+/// `csc @ csc` where `csc` is the transpose of the MCL matrix (`csc.row(j)`
+/// is column `j` of the matrix, rows ascending), parallel over columns.
+/// Bit-identical to `matmat`: element `(i, j)` accumulates
+/// `self[i, k] * self[k, j]` with `k` ascending, into a dense accumulator.
+/// `post` sees each finished column and may only drop or rewrite values,
+/// never reorder them.
+pub(crate) fn matmat_post_csc(
+    csc: &CsrMatrix,
+    post: impl Fn(&mut Column) + Sync,
+) -> Vec<Column> {
+    assert_eq!(csc.nrows, csc.ncols, "matmat_post needs a square matrix");
+    let n = csc.nrows;
+    (0..n)
+        .into_par_iter()
+        .map_init(
+            || (vec![0.0f64; n], vec![false; n], Vec::<u32>::new()),
+            |(acc, seen, touched), j| {
+                let (ks, kvals) = csc.row(j);
+                for (&k, &b) in ks.iter().zip(kvals) {
+                    // Column k, not row k: the term is self[i, k] * self[k, j].
+                    let (is, ivals) = csc.row(k as usize);
+                    for (&i, &v) in is.iter().zip(ivals) {
+                        let iu = i as usize;
+                        if !seen[iu] {
+                            seen[iu] = true;
+                            touched.push(i);
+                        }
+                        acc[iu] += b * v;
+                    }
+                }
+                let mut col = take_touched(acc, seen, touched);
+                post(&mut col);
+                col
+            },
+        )
+        .collect()
+}
+
+/// Normalise the rows of `csc` as if they were columns of the matrix it
+/// transposes: each row sums in ascending column order and is scaled by
+/// `1/sum` (zero rows keep scale 1). Same arithmetic, in the same order,
+/// as `normalize_columns` over the transpose.
+pub(crate) fn normalize_csc(csc: &mut CsrMatrix) {
+    let sums: Vec<f64> = (0..csc.nrows)
+        .into_par_iter()
+        .map(|r| csc.data[csc.indptr[r]..csc.indptr[r + 1]].iter().sum())
+        .collect();
+    let mut offset = 0usize;
+    for r in 0..csc.nrows {
+        let len = csc.indptr[r + 1] - csc.indptr[r];
+        let inv = if sums[r] == 0.0 { 1.0 } else { 1.0 / sums[r] };
+        for v in &mut csc.data[offset..offset + len] {
+            *v *= inv;
+        }
+        offset += len;
+    }
+}
+
+/// Bit-for-bit equality: shape, structure and value bits.
+pub(crate) fn matrix_bit_eq(a: &CsrMatrix, b: &CsrMatrix) -> bool {
+    a.nrows == b.nrows
+        && a.ncols == b.ncols
+        && a.indptr == b.indptr
+        && a.indices == b.indices
+        && a.data.len() == b.data.len()
+        && a.data
+            .iter()
+            .zip(&b.data)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
 impl CsrMatrix {
@@ -120,7 +225,7 @@ impl CsrMatrix {
     }
 
     /// Row segment `(column indices, values)`, columns ascending.
-    pub fn row(&self, r: usize) -> (&[usize], &[f64]) {
+    pub fn row(&self, r: usize) -> (&[u32], &[f64]) {
         (
             &self.indices[self.indptr[r]..self.indptr[r + 1]],
             &self.data[self.indptr[r]..self.indptr[r + 1]],
@@ -128,6 +233,9 @@ impl CsrMatrix {
     }
 
     pub fn get(&self, r: usize, c: usize) -> f64 {
+        let Ok(c) = u32::try_from(c) else {
+            return 0.0;
+        };
         let (cols, vals) = self.row(r);
         match cols.binary_search(&c) {
             Ok(pos) => vals[pos],
@@ -177,6 +285,10 @@ impl CsrMatrix {
         nrows: usize,
         ncols: usize,
     ) -> Self {
+        assert!(
+            nrows <= u32::MAX as usize && ncols <= u32::MAX as usize,
+            "CsrMatrix dimensions must fit u32"
+        );
         // Callers pass entries sorted by (row, col) — BTreeMap iteration.
         let entries: Vec<(usize, usize, f64)> = entries.collect();
         let mut indptr = vec![0usize; nrows + 1];
@@ -190,7 +302,7 @@ impl CsrMatrix {
         let mut indices = Vec::with_capacity(entries.len());
         let mut data = Vec::with_capacity(entries.len());
         for &(_, c, v) in &entries {
-            indices.push(c);
+            indices.push(c as u32);
             data.push(v);
         }
         CsrMatrix {
@@ -204,7 +316,8 @@ impl CsrMatrix {
 
     /// Rows of `(column, value)` pairs, columns ascending and unique per
     /// row; explicit zeros are dropped.
-    pub(crate) fn from_rows(rows: Vec<Vec<(usize, f64)>>, ncols: usize) -> Self {
+    pub(crate) fn from_rows(rows: Vec<Vec<(u32, f64)>>, ncols: usize) -> Self {
+        assert!(ncols <= u32::MAX as usize, "CsrMatrix dimensions must fit u32");
         let nrows = rows.len();
         let mut indptr = Vec::with_capacity(nrows + 1);
         indptr.push(0);
@@ -228,25 +341,85 @@ impl CsrMatrix {
         }
     }
 
-    /// Transpose (also the CSC storage of the same matrix).
-    pub fn transpose(&self) -> CsrMatrix {
-        let mut indptr = vec![0usize; self.ncols + 1];
+    /// Columns as `(row, value)` pairs, rows ascending per column.
+    #[cfg(test)]
+    pub(crate) fn to_columns(&self) -> Vec<Column> {
+        let mut counts = vec![0usize; self.ncols];
         for &c in &self.indices {
-            indptr[c + 1] += 1;
+            counts[c as usize] += 1;
+        }
+        let mut cols: Vec<Column> = counts.iter().map(|&n| Vec::with_capacity(n)).collect();
+        for r in 0..self.nrows {
+            let (cs, vs) = self.row(r);
+            for (&c, &v) in cs.iter().zip(vs) {
+                cols[c as usize].push((r as u32, v));
+            }
+        }
+        cols
+    }
+
+    /// CSR from columns, in one pass: exactly `from_rows(cols, ncols)
+    /// .transpose()`, without materialising the intermediate transpose.
+    #[cfg(test)]
+    pub(crate) fn from_columns(cols: Vec<Column>, nrows: usize, ncols: usize) -> Self {
+        assert_eq!(cols.len(), ncols, "from_columns needs one vec per column");
+        assert!(
+            nrows <= u32::MAX as usize && ncols <= u32::MAX as usize,
+            "CsrMatrix dimensions must fit u32"
+        );
+        let mut indptr = vec![0usize; nrows + 1];
+        for col in &cols {
+            for &(r, v) in col {
+                if v != 0.0 {
+                    indptr[r as usize + 1] += 1;
+                }
+            }
         }
         for i in 1..indptr.len() {
             indptr[i] += indptr[i - 1];
         }
-        let mut indices = vec![0usize; self.nnz()];
+        let mut indices = vec![0u32; indptr[nrows]];
+        let mut data = vec![0.0f64; indptr[nrows]];
+        let mut cursor = indptr.clone();
+        for (j, col) in cols.iter().enumerate() {
+            for &(r, v) in col {
+                if v == 0.0 {
+                    continue;
+                }
+                let at = cursor[r as usize];
+                indices[at] = j as u32;
+                data[at] = v;
+                cursor[r as usize] += 1;
+            }
+        }
+        CsrMatrix {
+            nrows,
+            ncols,
+            indptr,
+            indices,
+            data,
+        }
+    }
+
+    /// Transpose (also the CSC storage of the same matrix).
+    pub fn transpose(&self) -> CsrMatrix {
+        let mut indptr = vec![0usize; self.ncols + 1];
+        for &c in &self.indices {
+            indptr[c as usize + 1] += 1;
+        }
+        for i in 1..indptr.len() {
+            indptr[i] += indptr[i - 1];
+        }
+        let mut indices = vec![0u32; self.nnz()];
         let mut data = vec![0.0f64; self.nnz()];
         let mut cursor = indptr.clone();
         for r in 0..self.nrows {
             let (cols, vals) = self.row(r);
-            for (pos, &c) in cols.iter().enumerate() {
-                let at = cursor[c];
-                indices[at] = r;
-                data[at] = vals[pos];
-                cursor[c] += 1;
+            for (&c, &v) in cols.iter().zip(vals) {
+                let at = cursor[c as usize];
+                indices[at] = r as u32;
+                data[at] = v;
+                cursor[c as usize] += 1;
             }
         }
         CsrMatrix {
@@ -262,46 +435,48 @@ impl CsrMatrix {
     /// ascending `k` order into a dense accumulator, so the result is
     /// bit-identical for any pool size.
     pub fn matmat(&self, other: &CsrMatrix) -> CsrMatrix {
+        self.matmat_post_rows(other, |_, _| {})
+    }
+
+    /// `matmat` with `post(row_index, row)` applied to each finished row
+    /// before it is kept: the full product never exists at once, so a
+    /// caller that prunes can skip its allocation (T-OPT-06).
+    pub(crate) fn matmat_post_rows(
+        &self,
+        other: &CsrMatrix,
+        post: impl Fn(usize, &mut Column) + Sync,
+    ) -> CsrMatrix {
         assert_eq!(self.ncols, other.nrows, "matmat shape mismatch");
         // One dense accumulator per worker, reused across its rows and
         // reset only where touched (allocating two `ncols`-wide vectors per
         // row was ~21% of `--k`, most of it returning pages to the OS). A
         // reset slot holds `0.0` exactly as a fresh one did, so every sum
         // still starts from the same value: results are unchanged.
-        let rows: Vec<Vec<(usize, f64)>> = (0..self.nrows)
+        let rows: Vec<Column> = (0..self.nrows)
             .into_par_iter()
             .map_init(
                 || {
                     (
                         vec![0.0f64; other.ncols],
                         vec![false; other.ncols],
-                        Vec::<usize>::new(),
+                        Vec::<u32>::new(),
                     )
                 },
                 |(acc, seen, touched), i| {
                     let (ks, kvals) = self.row(i);
-                    for (pos, &k) in ks.iter().enumerate() {
-                        let a = kvals[pos];
-                        let (js, jvals) = other.row(k);
-                        for (jpos, &j) in js.iter().enumerate() {
-                            if !seen[j] {
-                                seen[j] = true;
+                    for (&k, &a) in ks.iter().zip(kvals) {
+                        let (js, jvals) = other.row(k as usize);
+                        for (&j, &v) in js.iter().zip(jvals) {
+                            let ju = j as usize;
+                            if !seen[ju] {
+                                seen[ju] = true;
                                 touched.push(j);
                             }
-                            acc[j] += a * jvals[jpos];
+                            acc[ju] += a * v;
                         }
                     }
-                    touched.sort_unstable();
-                    let row: Vec<(usize, f64)> = touched
-                        .iter()
-                        .filter(|&&j| acc[j] != 0.0)
-                        .map(|&j| (j, acc[j]))
-                        .collect();
-                    for &j in touched.iter() {
-                        acc[j] = 0.0;
-                        seen[j] = false;
-                    }
-                    touched.clear();
+                    let mut row = take_touched(acc, seen, touched);
+                    post(i, &mut row);
                     row
                 },
             )
@@ -322,57 +497,17 @@ impl CsrMatrix {
     /// same ascending-`k` order `matmat` uses row-wise; the two factors
     /// are the same values and IEEE multiplication is commutative, so
     /// every rounding is the same.
+    #[cfg(test)]
     pub(crate) fn matmat_post(
         &self,
-        post: impl Fn(&mut Vec<(usize, f64)>) + Sync,
+        post: impl Fn(&mut Column) + Sync,
     ) -> CsrMatrix {
         assert_eq!(
             self.nrows, self.ncols,
             "matmat_post is self @ self, which needs a square matrix"
         );
-        let csc = self.transpose();
-        let cols: Vec<Vec<(usize, f64)>> = (0..self.ncols)
-            .into_par_iter()
-            .map_init(
-                || {
-                    (
-                        vec![0.0f64; self.nrows],
-                        vec![false; self.nrows],
-                        Vec::<usize>::new(),
-                    )
-                },
-                |(acc, seen, touched), j| {
-                    let (ks, kvals) = csc.row(j);
-                    for (pos, &k) in ks.iter().enumerate() {
-                        let b = kvals[pos];
-                        // Column k of `self` (CSC row), not row k: the term
-                        // is self[i, k] * self[k, j].
-                        let (is, ivals) = csc.row(k);
-                        for (ipos, &i) in is.iter().enumerate() {
-                            if !seen[i] {
-                                seen[i] = true;
-                                touched.push(i);
-                            }
-                            acc[i] += b * ivals[ipos];
-                        }
-                    }
-                    touched.sort_unstable();
-                    let mut col: Vec<(usize, f64)> = touched
-                        .iter()
-                        .filter(|&&i| acc[i] != 0.0)
-                        .map(|&i| (i, acc[i]))
-                        .collect();
-                    for &i in touched.iter() {
-                        acc[i] = 0.0;
-                        seen[i] = false;
-                    }
-                    touched.clear();
-                    post(&mut col);
-                    col
-                },
-            )
-            .collect();
-        CsrMatrix::from_rows(cols, self.nrows).transpose()
+        let cols = matmat_post_csc(&self.transpose(), post);
+        CsrMatrix::from_columns(cols, self.nrows, self.ncols)
     }
 
     /// Elementwise `value **=r` over stored entries, parallel per entry.
@@ -398,7 +533,7 @@ impl CsrMatrix {
         self.data
             .par_iter_mut()
             .zip(self.indices.par_iter())
-            .for_each(|(v, &c)| *v *= inv[c]);
+            .for_each(|(v, &c)| *v *= inv[c as usize]);
     }
 
     /// Column-normalise (`X @ diags(1/s)`, zero columns keep scale 1).
@@ -418,15 +553,16 @@ impl CsrMatrix {
         rows: &[usize],
         col_index: &BTreeMap<usize, usize>,
     ) -> CsrMatrix {
-        let out_rows: Vec<Vec<(usize, f64)>> = rows
+        let out_rows: Vec<Column> = rows
             .iter()
             .map(|&r| {
                 let (cols, vals) = self.row(r);
-                let mut mapped: Vec<(usize, f64)> = cols
+                let mut mapped: Column = cols
                     .iter()
-                    .copied()
-                    .zip(vals.iter().copied())
-                    .filter_map(|(c, v)| col_index.get(&c).map(|&nc| (nc, v)))
+                    .zip(vals)
+                    .filter_map(|(&c, &v)| {
+                        col_index.get(&(c as usize)).map(|&nc| (nc as u32, v))
+                    })
                     .collect();
                 mapped.sort_by_key(|&(c, _)| c);
                 mapped
@@ -439,25 +575,25 @@ impl CsrMatrix {
     /// replaces an existing diagonal entry, inserts one when the row is
     /// non-empty and the maximum is non-zero.
     pub(crate) fn setdiag_row_max(&self) -> CsrMatrix {
-        let rows: Vec<Vec<(usize, f64)>> = (0..self.nrows)
+        let rows: Vec<Column> = (0..self.nrows)
             .map(|r| {
                 let (cols, vals) = self.row(r);
                 let row_max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let mut out: Vec<(usize, f64)> = Vec::with_capacity(cols.len() + 1);
+                let mut out: Column = Vec::with_capacity(cols.len() + 1);
                 let mut has_diag = false;
-                for (pos, &c) in cols.iter().enumerate() {
-                    if c == r {
+                for (&c, &v) in cols.iter().zip(vals) {
+                    if c as usize == r {
                         has_diag = true;
                         if row_max != 0.0 {
                             out.push((c, row_max));
                         }
                     } else {
-                        out.push((c, vals[pos]));
+                        out.push((c, v));
                     }
                 }
                 if !has_diag && !vals.is_empty() && row_max != 0.0 {
-                    let at = out.partition_point(|&(c, _)| c < r);
-                    out.insert(at, (r, row_max));
+                    let at = out.partition_point(|&(c, _)| (c as usize) < r);
+                    out.insert(at, (r as u32, row_max));
                 }
                 out
             })
@@ -467,13 +603,12 @@ impl CsrMatrix {
 
     /// Every entry through `f32` (Python `csr_matrix(A, dtype=np.float32)`).
     pub(crate) fn as_f32(&self) -> CsrMatrix {
-        let rows: Vec<Vec<(usize, f64)>> = (0..self.nrows)
+        let rows: Vec<Column> = (0..self.nrows)
             .map(|r| {
                 let (cols, vals) = self.row(r);
                 cols.iter()
-                    .copied()
-                    .zip(vals.iter().copied())
-                    .map(|(c, v)| (c, v as f32 as f64))
+                    .zip(vals)
+                    .map(|(&c, &v)| (c, v as f32 as f64))
                     .filter(|&(_, v)| v != 0.0)
                     .collect()
             })
@@ -680,36 +815,25 @@ pub fn lexical_view_docs(docs: &[Vec<String>], top_k: usize) -> CsrMatrix {
     let x = CsrMatrix::from_triplets_f32(n, vocab.len(), &triplets);
     // Row-normalise X (norm 0 -> 1).
     let x_scaled = {
-        let rows: Vec<Vec<(usize, f64)>> = (0..x.nrows)
+        let rows: Vec<Column> = (0..x.nrows)
             .map(|r| {
                 let (cols, vals) = x.row(r);
                 let norma = vals.iter().map(|v| v * v).sum::<f64>().sqrt();
                 let norma = if norma == 0.0 { 1.0 } else { norma };
                 cols.iter()
-                    .copied()
-                    .zip(vals.iter().copied())
-                    .map(|(c, v)| (c, v / norma))
+                    .zip(vals)
+                    .map(|(&c, &v)| (c, v / norma))
                     .collect()
             })
             .collect();
         CsrMatrix::from_rows(rows, x.ncols)
     };
-    let s = x_scaled.matmat(&x_scaled.transpose());
-    // setdiag(0): drop diagonal entries, then prune rows.
-    let s = {
-        let rows: Vec<Vec<(usize, f64)>> = (0..s.nrows)
-            .map(|r| {
-                let (cols, vals) = s.row(r);
-                cols.iter()
-                    .copied()
-                    .zip(vals.iter().copied())
-                    .filter(|&(c, _)| c != r)
-                    .collect()
-            })
-            .collect();
-        CsrMatrix::from_rows(rows, s.ncols)
-    };
-    prune_rows(&s, top_k)
+    // setdiag(0) and row prune fused into the product's rows: the full
+    // n x n similarity is never materialised (T-OPT-06).
+    x_scaled.matmat_post_rows(&x_scaled.transpose(), |r, row| {
+        row.retain(|&(c, _)| c as usize != r);
+        prune_row(row, top_k);
+    })
 }
 
 /// `views/views.py:lexical_view` over `nodes`, reading the source window
@@ -810,24 +934,35 @@ pub fn evolution_view(
 /// `top_k`-th largest (ties at the cut survive, so a row may keep more
 /// than `top_k`). Parallel over rows.
 pub fn prune_rows(mat: &CsrMatrix, top_k: usize) -> CsrMatrix {
-    let rows: Vec<Vec<(usize, f64)>> = (0..mat.nrows)
+    let rows: Vec<Column> = (0..mat.nrows)
         .into_par_iter()
         .map(|r| {
             let (cols, vals) = mat.row(r);
-            if top_k == 0 || cols.len() <= top_k {
-                return cols.iter().copied().zip(vals.iter().copied()).collect();
-            }
-            let mut sorted: Vec<f64> = vals.to_vec();
-            sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-            let corte = sorted[top_k - 1];
-            cols.iter()
-                .copied()
-                .zip(vals.iter().copied())
-                .filter(|&(_, v)| v >= corte)
-                .collect()
+            let mut row: Column = cols.iter().zip(vals).map(|(&c, &v)| (c, v)).collect();
+            prune_row(&mut row, top_k);
+            row
         })
         .collect();
     CsrMatrix::from_rows(rows, mat.ncols)
+}
+
+/// Per row/column prune: keep the values at or above the `top_k`-th
+/// largest (ties at the cut survive). `select_nth_unstable_by` finds the
+/// same cut value a full sort would, in O(n) instead of O(n log n); the
+/// order and the values of the kept entries are untouched.
+pub(crate) fn prune_row(kept: &mut Column, top_k: usize) {
+    if top_k == 0 || kept.len() <= top_k {
+        return;
+    }
+    // Selection on a copy of the values: `select_nth_unstable_by` reorders
+    // in place, and the row's column order must survive.
+    let mut vals: Vec<f64> = kept.iter().map(|&(_, v)| v).collect();
+    let corte = *vals
+        .select_nth_unstable_by(top_k - 1, |a, b| {
+            b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .1;
+    kept.retain(|&(_, v)| v >= corte);
 }
 
 /// Column-wise prune used by MCL (`communities.py: prune`): drop values
@@ -838,12 +973,11 @@ pub fn prune_rows(mat: &CsrMatrix, top_k: usize) -> CsrMatrix {
 #[cfg(test)]
 pub(crate) fn prune_columns(mat: &CsrMatrix, poda: f64, top_k: usize) -> CsrMatrix {
     let csc = mat.transpose();
-    let cols: Vec<Vec<(usize, f64)>> = (0..csc.nrows)
+    let cols: Vec<Column> = (0..csc.nrows)
         .into_par_iter()
         .map(|c| {
             let (rows_idx, vals) = csc.row(c);
-            let mut kept: Vec<(usize, f64)> =
-                rows_idx.iter().copied().zip(vals.iter().copied()).collect();
+            let mut kept: Column = rows_idx.iter().zip(vals).map(|(&r, &v)| (r, v)).collect();
             prune_column(&mut kept, poda, top_k);
             kept
         })
@@ -856,15 +990,9 @@ pub(crate) fn prune_columns(mat: &CsrMatrix, poda: f64, top_k: usize) -> CsrMatr
 /// step (`matmat_post`): drop values `< poda` (and exact zeros), then keep
 /// the values at or above the `top_k`-th largest (ties at the cut
 /// survive). Input is in ascending row order and stays that way.
-pub(crate) fn prune_column(kept: &mut Vec<(usize, f64)>, poda: f64, top_k: usize) {
+pub(crate) fn prune_column(kept: &mut Column, poda: f64, top_k: usize) {
     kept.retain(|&(_, v)| v >= poda && v != 0.0);
-    if top_k == 0 || kept.len() <= top_k {
-        return;
-    }
-    let mut sorted: Vec<f64> = kept.iter().map(|&(_, v)| v).collect();
-    sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-    let corte = sorted[top_k - 1];
-    kept.retain(|&(_, v)| v >= corte);
+    prune_row(kept, top_k);
 }
 
 // ----------------------------------------------------------------- combine
@@ -879,13 +1007,12 @@ pub fn normalize_max(mat: &CsrMatrix) -> CsrMatrix {
         return mat.clone();
     }
     let inv = (1.0f32 / m as f32) as f64;
-    let rows: Vec<Vec<(usize, f64)>> = (0..mat.nrows)
+    let rows: Vec<Column> = (0..mat.nrows)
         .map(|r| {
             let (cols, vals) = mat.row(r);
             cols.iter()
-                .copied()
-                .zip(vals.iter().copied())
-                .map(|(c, v)| (c, v * inv))
+                .zip(vals)
+                .map(|(&c, &v)| (c, v * inv))
                 .collect()
         })
         .collect();
@@ -906,13 +1033,12 @@ pub fn combine(
     let (we, wl, wv) = weights;
     fn scaled(mat: &CsrMatrix, w: f64) -> Option<CsrMatrix> {
         let norm = normalize_max(mat);
-        let rows: Vec<Vec<(usize, f64)>> = (0..norm.nrows)
+        let rows: Vec<Column> = (0..norm.nrows)
             .map(|r| {
                 let (cols, vals) = norm.row(r);
                 cols.iter()
-                    .copied()
-                    .zip(vals.iter().copied())
-                    .map(|(c, v)| (c, w * v))
+                    .zip(vals)
+                    .map(|(&c, &v)| (c, w * v))
                     .collect()
             })
             .collect();
@@ -931,12 +1057,12 @@ pub fn combine(
     };
     let terms = [&term_e, &term_l, &term_v];
     let nrows = estructural.nrows;
-    let rows: Vec<Vec<(usize, f64)>> = (0..nrows)
+    let rows: Vec<Column> = (0..nrows)
         .into_par_iter()
         .map(|r| {
             let mut pos = [0usize; 3];
             let mut lens = [0usize; 3];
-            let mut slices: [(&[usize], &[f64]); 3] = [(&[], &[]), (&[], &[]), (&[], &[])];
+            let mut slices: [(&[u32], &[f64]); 3] = [(&[], &[]), (&[], &[]), (&[], &[])];
             for (t, term) in terms.iter().enumerate() {
                 if let Some(m) = term {
                     if r < m.nrows {
@@ -945,9 +1071,9 @@ pub fn combine(
                     }
                 }
             }
-            let mut out: Vec<(usize, f64)> = Vec::new();
+            let mut out: Column = Vec::new();
             loop {
-                let mut next: Option<usize> = None;
+                let mut next: Option<u32> = None;
                 for t in 0..3 {
                     if pos[t] < lens[t] {
                         let c = slices[t].0[pos[t]];
@@ -1129,5 +1255,27 @@ mod tests {
         );
         // La poda realmente corta: sin ella cada columna tendría ~44 valores.
         assert!(referencia.data.len() < n * n);
+    }
+
+    /// T-OPT-06: `from_columns` es exactamente `from_rows(...).transpose()`
+    /// y `to_columns` es su inversa, índices y bits incluidos.
+    #[test]
+    fn columnas_ida_y_vuelta() {
+        let cols: Vec<Column> = vec![
+            vec![(0, 1.5), (2, -0.25)],
+            vec![],
+            vec![(1, 2.0), (3, 0.0), (3, 4.5)],
+            vec![(0, 0.5)],
+        ];
+        let directo = CsrMatrix::from_columns(cols.clone(), 4, 4);
+        let via = CsrMatrix::from_rows(cols, 4).transpose();
+        assert_eq!(directo.indptr, via.indptr);
+        assert_eq!(directo.indices, via.indices);
+        assert_eq!(
+            directo.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            via.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        let vuelta = CsrMatrix::from_columns(directo.to_columns(), directo.nrows, directo.ncols);
+        assert_eq!(vuelta, directo, "to_columns y from_columns son inversas");
     }
 }

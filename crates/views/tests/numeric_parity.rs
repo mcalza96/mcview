@@ -119,7 +119,7 @@ fn entries_of(mat: &CsrMatrix) -> Vec<(usize, usize, f64)> {
     for r in 0..mat.nrows {
         let (cols, vals) = mat.row(r);
         for (pos, &c) in cols.iter().enumerate() {
-            out.push((r, c, vals[pos]));
+            out.push((r, c as usize, vals[pos]));
         }
     }
     out

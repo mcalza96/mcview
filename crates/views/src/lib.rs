@@ -62,7 +62,7 @@ pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
     best_twins, compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration,
-    DiffReport, DupIntroducida, EsqueletoEntry, GramEntry, HuerfanoNuevo, LostProductUse, NewEdge,
+    DiffReport, DupIntroducida, GramEntry, HuerfanoNuevo, LostProductUse, NewEdge,
     ProductUse, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey, TwinComponents, Verdict,
     ALTA_CONFIANZA, DEFAULT_FAN_IN,
 };

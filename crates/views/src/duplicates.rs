@@ -14,13 +14,11 @@
 //!   threshold `t`, pairs sharing fewer than 3 grams discarded, ranked by
 //!   duplicated volume (`jaccard * tokens`).
 //! - Minimum statements (M-360, single rule): `analyze` itself queues
-//!   functions with ≥ [`MIN_STATEMENTS_FN`] statements and blocks
-//!   with ≥ [`MIN_STATEMENTS_BLOCK`]. This is the same rule the CLI
-//!   prefilter applies (`duplicate_entries`, cfg defaults 4/3), now
-//!   enforced at the one chokepoint every caller shares — the MCP path
-//!   fed raw skeletons and produced trivial 1-statement groups. A
-//!   higher cfg minimum still filters upstream; a lower one is floored
-//!   here: 4/3 is the rule, not a default.
+//!   functions with at least the caller's `min_statements` and blocks
+//!   with ≥ [`MIN_STATEMENTS_BLOCK`]. A `min_statements` under
+//!   [`MIN_STATEMENTS_FN`] is floored to it: 4 is the rule, not a
+//!   default. A higher block minimum filters upstream
+//!   (`duplicate_entries`, `cfg.min_statements_block`).
 //! - Copies bypass (T-RUST-18D, M-381): the same function name with an
 //!   identical skeleton in ≥ [`MIN_DISTINCT_FILES_BYPASS`] distinct files
 //!   is reported no matter its size, so small functions copied across
@@ -51,8 +49,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub const N_GRAMA: usize = 5;
 
 /// Minimum statements for a function skeleton to enter the queue
-/// (M-360): the CLI's rule (`min_statements` default), enforced here so
-/// CLI and MCP see the same groups.
+/// (M-360): the default of `[duplicates] min_statements` and the lowest
+/// value it can take. Enforced here so CLI and MCP see the same groups.
 ///
 /// T-RUST-18D (M-381): an identical copy in [`MIN_DISTINCT_FILES_BYPASS`]
 /// or more distinct files is reported regardless of size — small
@@ -430,16 +428,21 @@ pub fn grupo_es_espejo(symbols: &[DupSymbol]) -> bool {
 /// Jaccard threshold explicit (the oracle reads `cfg.jaccard_threshold`).
 /// Entries are consumed in export order, which is the order the oracle
 /// iterates `project.symbols`. The minimum-statements rule (M-360) is
-/// applied here — see the module note — so pre-filtered (CLI) and raw
-/// (MCP) entries yield the same report. The T-RUST-18D bypass lives here
+/// applied here — see the module note — with `min_statements` (the
+/// project's `cfg.min_statements`) floored to [`MIN_STATEMENTS_FN`]. The T-RUST-18D bypass lives here
 /// too: small functions still queue, and the same function name in
 /// [`MIN_DISTINCT_FILES_BYPASS`] distinct files survives regardless of
 /// size.
 ///
 /// Espejos (T-RUST-18P): los grupos/pares marcados con [`grupo_es_espejo`]
 /// van al final de su lista (orden estable, sin descartar nada).
-/// van al final de su lista (orden estable, sin descartar nada).
-pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> DuplicatesReport {
+pub fn analyze(
+    entries: &[SkeletonEntry],
+    threshold: f64,
+    min_statements: usize,
+    with_blocks: bool,
+) -> DuplicatesReport {
+    let min_statements = min_statements.max(MIN_STATEMENTS_FN);
     // `(symbol, skeleton, fingerprint, meets_floor)`: small functions
     // queue with `false` so the exact-group filter below can apply the
     // 18D bypass; blocks keep their floor upstream of this flag.
@@ -457,7 +460,7 @@ pub fn analyze(entries: &[SkeletonEntry], threshold: f64, with_blocks: bool) -> 
                     line: e.line,
                     kind: e.kind.clone(),
                 };
-                let grande = statement_count(esq) >= MIN_STATEMENTS_FN;
+                let grande = statement_count(esq) >= min_statements;
                 fingerprints.push((sym, esq.clone(), blake2b_hex(esq.as_bytes(), 16), grande));
             }
         }
@@ -882,5 +885,23 @@ mod tests {
     fn statement_count_reads_pipe_joined_rows() {
         assert_eq!(statement_count("Assign|Return"), 2);
         assert_eq!(statement_count("Assign"), 1);
+    }
+
+    #[test]
+    fn statement_count_reads_both_transports() {
+        // Rust/TS row: `|`-joined shapes, kinds carry no pipe.
+        assert_eq!(statement_count(""), 0);
+        assert_eq!(statement_count("expression_statement"), 1);
+        assert_eq!(
+            statement_count("let_declaration|expression_statement(call_expression(a,b))"),
+            2
+        );
+        // Python row: Module([dump, dump]) — nested commas are deeper.
+        assert_eq!(statement_count("Module([])"), 0);
+        assert_eq!(statement_count("Module([Assign()])"), 1);
+        assert_eq!(
+            statement_count("Module([Assign(Call(Name(), Load()), BinOp()), Return(Name())])"),
+            2
+        );
     }
 }

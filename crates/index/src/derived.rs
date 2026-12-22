@@ -6,6 +6,7 @@
 
 use mcview_facts::{is_git_tree, Config as FactsConfig, FileFacts};
 use mcview_views::config::ProjectConfig;
+use mcview_views::duplicates::statement_count;
 use mcview_views::graph::Graph as ViewsGraph;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -245,7 +246,7 @@ pub(crate) fn read_runtime(
     symbols: &[mcview_views::graph::Symbol],
 ) -> BTreeMap<String, i64> {
     let mut rows: BTreeMap<String, BTreeMap<String, (i64, i64)>> = BTreeMap::new();
-    for dir in ["mcview", "salud"] {
+    for dir in [".mcview", ".salud"] {
         let dir_path = root.join(dir);
         let entries = match std::fs::read_dir(&dir_path) {
             Ok(e) => e,
@@ -319,49 +320,6 @@ pub(crate) fn read_runtime(
         }
     }
     out
-}
-
-/// Statements carried by one transported skeleton — the consumer-side
-/// minimum-statements rule (`python_extract`/`rust_extract` both leave
-/// it to the consumer; Python `RSProject._piezas` reads it off the
-/// transport the same way):
-///
-/// - Python row (`Module([s1, s2, …])`): separators are the commas at
-///   depth 2 (inside `Module( [ … ] )`, outside every nested dump).
-/// - Rust/TS rows: one shape per statement joined with `|`; shapes are
-///   node-kind trees (`kind(child,child)`), so `|` separators sit at
-///   paren depth 0 and kinds never contain one.
-pub(crate) fn statement_count(skeleton: &str) -> usize {
-    if skeleton.is_empty() {
-        return 0;
-    }
-    if let Some(rest) = skeleton.strip_prefix("Module([") {
-        if rest == "])" || rest.is_empty() {
-            return 0;
-        }
-        let mut depth = 0usize;
-        let mut commas = 0usize;
-        for c in skeleton.chars() {
-            match c {
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth = depth.saturating_sub(1),
-                ',' if depth == 2 => commas += 1,
-                _ => {}
-            }
-        }
-        return commas + 1;
-    }
-    let mut depth = 0i64;
-    let mut pipes = 0usize;
-    for c in skeleton.chars() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
-            '|' if depth == 0 => pipes += 1,
-            _ => {}
-        }
-    }
-    pipes + 1
 }
 
 /// Aplica el mínimo de statements de Python (`_fingerprint(body, min)`):
@@ -925,7 +883,9 @@ impl crate::FactsSubset for ExistsSubset {
 
 /// Entradas del índice para un archivo (`graph/index.py:_analyze_source`):
 /// funciones y clases en orden de hechos (walk BFS, como `ast.walk`), con
-/// la huella solo si alcanza el mínimo duro del índice (4 statements).
+/// la huella solo si alcanza `MIN_STATEMENTS_FN`. Un mínimo mayor en la
+/// config lo aplica `exists_query`: estas entradas van al memo, que no
+/// depende de la config.
 fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::exists::IndexEntry> {
     use mcview_views::exists::IndexEntry;
     let lines: Vec<&str> = src.lines().collect();
@@ -940,7 +900,7 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
                 .iter()
                 .find(|e| e.line == sym.line && e.name == sym.name)
                 .and_then(|e| e.skeleton.clone());
-            fingerprinted(raw, 4, true)
+            fingerprinted(raw, mcview_views::duplicates::MIN_STATEMENTS_FN, true)
         } else {
             None
         };
@@ -1793,7 +1753,7 @@ pub(crate) fn snapshot_from(
     rank: &BTreeMap<String, f64>,
 ) -> mcview_views::diff::Snapshot {
     use mcview_views::diff::{
-        EsqueletoEntry, GramEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
+        GramEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
     };
     let mut symbols: Vec<SnapshotSymbol> = Vec::new();
     let mut pos: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -1910,7 +1870,6 @@ pub(crate) fn snapshot_from(
                 .insert(st.name.clone());
         }
     }
-    let mut esqueletos: Vec<EsqueletoEntry> = Vec::new();
     let mut grams: Vec<GramEntry> = Vec::new();
     let mut epos: BTreeMap<(String, String), usize> = BTreeMap::new();
     for s in &views.symbols {
@@ -1929,12 +1888,10 @@ pub(crate) fn snapshot_from(
             continue;
         };
         let key = (s.file.clone(), s.name.clone());
-        let fp = mcview_views::duplicates::blake2b_hex(esq.as_bytes(), 16);
-        let fp8: String = fp.chars().take(8).collect();
         let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
             .into_iter()
             .collect();
-        let statements = mcview_views::duplicates::statement_count(&esq);
+        let statements = statement_count(&esq);
         let cs: Vec<String> = calls
             .get(&key)
             .map(|c| c.iter().cloned().collect())
@@ -1946,7 +1903,6 @@ pub(crate) fn snapshot_from(
         let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
         match epos.get(&key) {
             Some(&i) => {
-                esqueletos[i].fingerprint = fp8;
                 grams[i].grams = gr;
                 grams[i].statements = statements;
                 grams[i].calls = cs;
@@ -1954,12 +1910,7 @@ pub(crate) fn snapshot_from(
                 grams[i].test = test;
             }
             None => {
-                epos.insert(key.clone(), esqueletos.len());
-                esqueletos.push(EsqueletoEntry {
-                    file: key.0.clone(),
-                    name: key.1.clone(),
-                    fingerprint: fp8,
-                });
+                epos.insert(key.clone(), grams.len());
                 grams.push(GramEntry {
                     file: key.0,
                     name: key.1,
@@ -2012,7 +1963,6 @@ pub(crate) fn snapshot_from(
         alive_not_product: keys_of("ALIVE_NOT_PRODUCT"),
         rows,
         conc,
-        esqueletos,
         grams,
         jaccard_threshold: cfg.jaccard_threshold,
         edges,
@@ -2030,10 +1980,23 @@ pub(crate) fn exists_query(
     rel: &str,
     lang: &str,
 ) -> mcview_views::exists::ExistsResult {
-    let index = build_exists_index(root, cfg, excluded, lang);
-    let new_entries = extract_candidate(lang, rel, src)
+    use mcview_views::duplicates::MIN_STATEMENTS_FN;
+    let mut index = build_exists_index(root, cfg, excluded, lang);
+    let mut new_entries = extract_candidate(lang, rel, src)
         .map(|f| index_entries(&f, rel, src))
         .unwrap_or_default();
+    // Bajo el `min_statements` de la config una función no se compara por
+    // forma; sigue comparándose por nombre y por referencias.
+    let min = cfg.min_statements.max(0) as usize;
+    if min > MIN_STATEMENTS_FN {
+        let old = index.iter_mut().flat_map(|(_, entries)| entries);
+        for e in old.chain(&mut new_entries) {
+            if e.skeleton.as_deref().is_some_and(|s| statement_count(s) < min) {
+                e.skeleton = None;
+                e.prepare();
+            }
+        }
+    }
     mcview_views::exists::query(
         &index,
         &new_entries,
@@ -2044,7 +2007,7 @@ pub(crate) fn exists_query(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_exists_index, field_names, statement_count};
+    use super::{build_exists_index, field_names};
 
     /// T-RUST-19DT: el recorrido de `--exists` poda con la misma regla.
     #[test]
@@ -2204,24 +2167,6 @@ mod tests {
         assert!(
             got.decorators.is_empty() && got.alias.is_empty() && got.branches.is_empty(),
             "los campos no pedidos quedan vacíos"
-        );
-    }
-
-    #[test]
-    fn statement_count_reads_both_transports() {
-        // Rust/TS row: `|`-joined shapes, kinds carry no pipe.
-        assert_eq!(statement_count(""), 0);
-        assert_eq!(statement_count("expression_statement"), 1);
-        assert_eq!(
-            statement_count("let_declaration|expression_statement(call_expression(a,b))"),
-            2
-        );
-        // Python row: Module([dump, dump]) — nested commas are deeper.
-        assert_eq!(statement_count("Module([])"), 0);
-        assert_eq!(statement_count("Module([Assign()])"), 1);
-        assert_eq!(
-            statement_count("Module([Assign(Call(Name(), Load()), BinOp()), Return(Name())])"),
-            2
         );
     }
 

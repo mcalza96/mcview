@@ -444,6 +444,11 @@ echo "## uninstall.sh sobre lo instalado (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] && ok "uninstall sale 0" || falla "uninstall salió $code"
 [ ! -e "$P1/bin/mcview" ] && ok "retira mcview" || falla "dejó mcview"
+grep -q 'mcview setup --remove' "$OUT" && ok "dice que corra mcview setup --remove antes de borrar el binario" || falla "no dice que corra mcview setup --remove"
+grep -q 'What remains in your agents' "$OUT" && ok "nombra lo que queda en los agentes" || falla "no nombra lo que queda en los agentes"
+grep -q 'MCP server registration' "$OUT" && ok "nombra el registro MCP que queda" || falla "no nombra el registro MCP"
+grep -q 'skill copy' "$OUT" && ok "nombra la skill que queda" || falla "no nombra la skill"
+grep -q 'hook entries' "$OUT" && ok "nombra los hooks que quedan" || falla "no nombra los hooks"
 
 # --- 13b. Si el respaldo no se puede copiar, uninstall.sh sale 1 y no dice
 # que restauró.

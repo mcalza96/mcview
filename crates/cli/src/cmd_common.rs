@@ -102,20 +102,6 @@ pub(crate) fn config_dir_abs(cfg_path: &str) -> PathBuf {
         .unwrap_or_else(|| abs.clone())
 }
 
-/// Workspace label of a config path (`mcview.toml` → `principal`,
-/// `mcview.<label>.toml` → label), as `config.workspace_configs`.
-pub(crate) fn config_label(cfg_path: &str) -> String {
-    let base = Path::new(cfg_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let stem = base.trim_end_matches(".toml");
-    match stem.split_once('.') {
-        Some((_, rest)) => rest.to_owned(),
-        None => "principal".to_owned(),
-    }
-}
-
 /// Python slice length for `xs[:limit]` (negative counts from the end).
 pub(crate) fn py_slice_len(n: usize, limit: i64) -> usize {
     if limit >= 0 {

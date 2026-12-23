@@ -169,6 +169,94 @@ fn bloques_en_orden_del_oraculo_try_with_for_while() {
 }
 
 #[test]
+fn bloque_else_de_if_lleva_tipo_linea_y_contenido() {
+    let v = facts_of_src(
+        "else_if.py",
+        "def f(x):\n    if x:\n        y = 1\n    else:\n        y += x\n",
+    );
+    let bloques = blocks_of(&v, "f");
+    assert_eq!(
+        bloques.iter().filter(|b| b.1 == "else").count(),
+        1,
+        "un solo bloque else: {bloques:?}"
+    );
+    assert!(
+        bloques.contains(&(
+            2u32,
+            "else".to_owned(),
+            "Module([AugAssign(Name('_', Store()), Add(), Name('_', Load()))])".to_owned(),
+        )),
+        "el else de la línea 2 con su contenido: {bloques:?}"
+    );
+}
+
+#[test]
+fn bloque_while_else_lleva_tipo_linea_y_contenido() {
+    let v = facts_of_src(
+        "while_else.py",
+        "def f(n):\n    while n > 0:\n        n -= 1\n    else:\n        n = 0\n",
+    );
+    let bloques = blocks_of(&v, "f");
+    assert_eq!(
+        bloques.iter().filter(|b| b.1 == "while-else").count(),
+        1,
+        "un solo bloque while-else: {bloques:?}"
+    );
+    assert!(
+        bloques.contains(&(
+            2u32,
+            "while-else".to_owned(),
+            "Module([Assign([Name('_', Store())], Constant('_'))])".to_owned(),
+        )),
+        "el while-else de la línea 2 con su contenido: {bloques:?}"
+    );
+}
+
+#[test]
+fn bloque_try_else_lleva_tipo_linea_y_contenido() {
+    let v = facts_of_src(
+        "try_else.py",
+        "def f():\n    try:\n        v = carga()\n    except ValueError:\n        v = 0\n    else:\n        v += 1\n",
+    );
+    let bloques = blocks_of(&v, "f");
+    assert_eq!(
+        bloques.iter().filter(|b| b.1 == "try-else").count(),
+        1,
+        "un solo bloque try-else: {bloques:?}"
+    );
+    assert!(
+        bloques.contains(&(
+            2u32,
+            "try-else".to_owned(),
+            "Module([AugAssign(Name('_', Store()), Add(), Constant('_'))])".to_owned(),
+        )),
+        "el try-else de la línea 2 con su contenido: {bloques:?}"
+    );
+}
+
+#[test]
+fn bloque_finally_lleva_tipo_linea_y_contenido() {
+    let v = facts_of_src(
+        "finally.py",
+        "def f():\n    try:\n        v = carga()\n    except ValueError:\n        v = 0\n    finally:\n        v += 1\n",
+    );
+    let bloques = blocks_of(&v, "f");
+    assert_eq!(
+        bloques.iter().filter(|b| b.1 == "finally").count(),
+        1,
+        "un solo bloque finally: {bloques:?}"
+    );
+    assert!(
+        bloques.contains(&(
+            2u32,
+            "finally".to_owned(),
+            "Module([AugAssign(Name('_', Store()), Add(), Constant('_'))])".to_owned(),
+        )),
+        "el finally de la línea 2 con su contenido: {bloques:?}"
+    );
+}
+
+#[test]
 fn cuerpo_solo_docstring_da_skeleton_nulo() {
     let v = facts_json("bloques.py");
     assert_eq!(

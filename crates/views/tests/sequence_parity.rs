@@ -279,9 +279,9 @@ fn sequence_is_deterministic_across_two_runs() {
     }
 }
 
-fn node(name: &str, loc: &str, steps: Vec<StepNode>) -> StepNode {
+fn node(id: &str, name: &str, loc: &str, steps: Vec<StepNode>) -> StepNode {
     StepNode {
-        id: loc.to_owned(),
+        id: id.to_owned(),
         name: name.to_owned(),
         loc: loc.to_owned(),
         line: None,
@@ -298,24 +298,32 @@ fn node(name: &str, loc: &str, steps: Vec<StepNode>) -> StepNode {
 
 #[test]
 fn synthetic_collapse_signature_and_counts() {
-    let leaf = |loc: &str| node("x", loc, vec![]);
-    let p1 = node("p", "f.py:1", vec![leaf("f.py:2")]);
-    let p2 = node("p", "f.py:9", vec![leaf("f.py:10")]);
+    // Mismo destino en cada repetición (T-RUST-19EH): p1/p2 comparten id
+    // (y el de su hijo x), y los tres y comparten el suyo; los loc son
+    // solo para nombrar qué nodo quedó.
+    let leaf = |loc: &str| node("x-dest", "x", loc, vec![]);
+    let p1 = node("p-dest", "p", "f.py:1", vec![leaf("f.py:2")]);
+    let p2 = node("p-dest", "p", "f.py:9", vec![leaf("f.py:10")]);
     let tree = node(
+        "root-id",
         "root",
         "f.py:0",
         vec![
             p1,
             p2,
-            node("y", "f.py:20", vec![]),
-            node("y", "f.py:21", vec![]),
-            node("y", "f.py:22", vec![]),
+            node("y-dest", "y", "f.py:20", vec![]),
+            node("y-dest", "y", "f.py:21", vec![]),
+            node("y-dest", "y", "f.py:22", vec![]),
         ],
     );
     assert_eq!(
         signature(&tree.steps[0]),
-        Signature("p".to_owned(), vec![Signature("x".to_owned(), vec![])]),
-        "signature is the recursive shape"
+        Signature(
+            "p".to_owned(),
+            "p-dest".to_owned(),
+            vec![Signature("x".to_owned(), "x-dest".to_owned(), vec![])]
+        ),
+        "signature is the recursive shape, with destination"
     );
     let collapsed = collapse(tree);
     assert_eq!(
@@ -341,7 +349,82 @@ fn synthetic_collapse_signature_and_counts() {
     assert_eq!(count_leaves(&collapsed), 5, "root + p1+x + p2 + merged y");
     let mut ids = BTreeSet::new();
     collect_ids(&collapsed, &mut ids);
-    assert_eq!(ids.len(), 5, "collect_ids over the collapsed tree");
+    assert_eq!(ids.len(), 4, "collect_ids over the collapsed tree");
+}
+
+#[test]
+fn collapse_no_junta_homonimos_de_distinto_destino() {
+    // Caso del ticket: dos `push` homónimos, seguidos, en archivos
+    // distintos. No se juntan en «×2»: el segundo destino queda a la vista.
+    let tree = node(
+        "src/lib.rs:5:dos",
+        "dos",
+        "src/lib.rs:5",
+        vec![
+            node("src/pila.rs:3:push", "push", "src/pila.rs:3", vec![]),
+            node("src/otra.rs:3:push", "push", "src/otra.rs:3", vec![]),
+        ],
+    );
+    let collapsed = collapse(tree);
+    assert_eq!(collapsed.steps.len(), 2, "ambos push quedan");
+    assert_eq!(collapsed.steps[0].loc, "src/pila.rs:3");
+    assert_eq!(collapsed.steps[1].loc, "src/otra.rs:3");
+    assert_eq!(collapsed.steps[0].times, None, "sin contador en el primero");
+    assert_eq!(collapsed.steps[1].times, None, "sin contador en el segundo");
+    let mut ids = BTreeSet::new();
+    collect_ids(&collapsed, &mut ids);
+    assert!(ids.contains("src/pila.rs:3:push"), "id pila presente: {ids:?}");
+    assert!(ids.contains("src/otra.rs:3:push"), "id otra presente: {ids:?}");
+}
+
+#[test]
+fn collapse_junta_llamadas_al_mismo_destino() {
+    // Mismo destino repetido: sí sale «×2».
+    let tree = node(
+        "src/lib.rs:5:dos",
+        "dos",
+        "src/lib.rs:5",
+        vec![
+            node("src/pila.rs:3:push", "push", "src/pila.rs:3", vec![]),
+            node("src/pila.rs:3:push", "push", "src/pila.rs:3", vec![]),
+        ],
+    );
+    let collapsed = collapse(tree);
+    assert_eq!(collapsed.steps.len(), 1, "quedan en un paso");
+    assert_eq!(collapsed.steps[0].times, Some(2), "mismo destino: ×2");
+    assert_eq!(collapsed.steps[0].loc, "src/pila.rs:3", "primer destino");
+}
+
+#[test]
+fn collapse_no_omite_subarbol_de_otro_destino() {
+    // «already told» solo para el mismo destino: el subárbol del segundo
+    // push (otra.rs) se narra, no se omite como el de pila.rs.
+    let tree = node(
+        "src/lib.rs:5:dos",
+        "dos",
+        "src/lib.rs:5",
+        vec![
+            node(
+                "src/pila.rs:3:push",
+                "push",
+                "src/pila.rs:3",
+                vec![node("src/pila.rs:6:anota", "anota", "src/pila.rs:6", vec![])],
+            ),
+            node(
+                "src/otra.rs:3:push",
+                "push",
+                "src/otra.rs:3",
+                vec![node("src/otra.rs:6:anota", "anota", "src/otra.rs:6", vec![])],
+            ),
+        ],
+    );
+    let collapsed = collapse(tree);
+    assert_eq!(collapsed.steps.len(), 2, "ambos push quedan");
+    assert_eq!(collapsed.steps[1].already_told, None, "no se omite");
+    assert_eq!(collapsed.steps[1].hidden, None, "nada oculto");
+    assert_eq!(collapsed.steps[1].steps.len(), 1, "su hijo se narra");
+    assert_eq!(collapsed.steps[1].steps[0].loc, "src/otra.rs:6");
+    assert_eq!(collapsed.steps[1].steps[0].id, "src/otra.rs:6:anota");
 }
 
 fn synthetic_graph() -> Graph {

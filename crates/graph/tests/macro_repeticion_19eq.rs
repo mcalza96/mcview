@@ -32,8 +32,15 @@ fn fixture_cruce_eq(main_src: &str) -> (std::path::PathBuf, mcview_graph::Graph)
     // La macro vive en lib.rs y se invoca (o no) desde main.rs: el grafo
     // lee la fuente de disco (`cfg.root`) para las rutas `$crate::…`,
     // como ya hace con las llamadas peladas del cuerpo (19EG).
-    let root =
-        std::env::temp_dir().join(format!("mcview-19eq-cruce-{}", std::process::id()));
+    // Directorio único por llamada: los #[test] corren en paralelo en el
+    // mismo proceso y compartir ruta hacía que uno borrara el fixture
+    // del otro a mitad de la escritura.
+    static SECUENCIA_19EQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SECUENCIA_19EQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!(
+        "mcview-19eq-cruce-{}-{n}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&root);
     let src_dir = root.join("src");
     std::fs::create_dir_all(&src_dir).expect("temporal del fixture");

@@ -27,9 +27,10 @@
 //! left to the 04P cascade — same-file resolves firm, the ambiguous rest
 //! never becomes a firm edge), a macro invocation (`nombre!{...}`) is
 //! itself a use of the defined macro (T-RUST-19AE (b)), the qualified
-//! `a::b::f(` calls in the invoked `macro_rules!` body count as use at
-//! the invocation site (T-RUST-19AE (a): a defined-never-invoked macro
-//! revives nothing), and every name in expression position
+//! `a::b::f(` calls and the bare `f(` calls (T-RUST-19EG) in the invoked
+//! `macro_rules!` body count as use at the invocation site (T-RUST-19AE
+//! (a): a defined-never-invoked macro revives nothing), and every name
+//! in expression position
 //! (T-RUST-04Q2 T0: `for x in CONST`, `.unwrap_or(CONST)` — definitions,
 //! bindings, type annotations, `use` paths, attributes and macro interiors
 //! never are). Method calls through the trait the
@@ -3066,6 +3067,83 @@ fn blank_strings_and_comments(text: &str) -> String {
 /// Only `::`-qualified shapes (turbofish allowed): a bare `f(` inside a
 /// macro is format-string noise more often than a call, and the caller
 /// keeps the name fallback for everything the grammar parses.
+/// Bare `f(` calls inside one macro_rules expansion text (T-RUST-19EG):
+/// plain names, deduplicated in source order, turbofish allowed
+/// (`f::<T>(`). Only call shape counts — a mention is not a call — and
+/// path/method/macro shapes are left to their own scanners (prev char
+/// `:`/`.`/`$`/`#`/`'` or a following `!` never emits). The caller is
+/// the expansion of an invoked macro, never raw invocation text, so a
+/// defined-never-invoked macro revives nothing through here either.
+fn macro_bare_calls(token_text: &str) -> Vec<String> {
+    let clean = blank_strings_and_comments(token_text);
+    let bytes = clean.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_')
+            || (i > 0
+                && (bytes[i - 1].is_ascii_alphanumeric()
+                    || matches!(bytes[i - 1], b':' | b'.' | b'$' | b'#' | b'\'')
+                    || bytes[i - 1] == b'_'))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+            j += 1;
+        }
+        let word = &clean[i..j];
+        // Una definición `fn f(` en el cuerpo define, no llama.
+        let mut p = i;
+        while p > 0 && bytes[p - 1].is_ascii_whitespace() {
+            p -= 1;
+        }
+        let mut q = p;
+        while q > 0 && (bytes[q - 1].is_ascii_alphanumeric() || bytes[q - 1] == b'_') {
+            q -= 1;
+        }
+        if is_macro_noise(word) || &clean[q..p] == "fn" {
+            i = j.max(i + 1);
+            continue;
+        }
+        let mut k = j;
+        while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        // Optional turbofish: `f::<T>(`.
+        if k + 2 < bytes.len() && bytes[k] == b':' && bytes[k + 1] == b':' && bytes[k + 2] == b'<' {
+            let mut depth = 0usize;
+            let mut u = k + 2;
+            while u < bytes.len() {
+                if bytes[u] == b'<' {
+                    depth += 1;
+                } else if bytes[u] == b'>' {
+                    depth -= 1;
+                    if depth == 0 {
+                        u += 1;
+                        break;
+                    }
+                } else if bytes[u] == b'(' || bytes[u] == b';' {
+                    break;
+                }
+                u += 1;
+            }
+            if depth == 0 {
+                k = u;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+            }
+        }
+        if k < bytes.len() && bytes[k] == b'(' && !out.iter().any(|n| n == word) {
+            out.push(word.to_owned());
+        }
+        i = j.max(i + 1);
+    }
+    out
+}
+
 fn macro_call_sites(token_text: &str) -> Vec<(usize, String, Vec<String>)> {
     let clean = blank_strings_and_comments(token_text);
     let bytes = clean.as_bytes();
@@ -3672,6 +3750,25 @@ fn preceding_attributes(node: Node, src: &str) -> Vec<String> {
         {
             if let Some(head) = children_of(attr).into_iter().find(|c| c.is_named()) {
                 let name = last_segment(text(head, src));
+                // T-RUST-19EG: la forma `#[unsafe(no_mangle)]` lleva el
+                // nombre real dentro del paréntesis y `unsafe` de cabeza;
+                // sin desenvolverla, lo que el enlazador entra por esa
+                // vía queda invisible para quien siembra raíces.
+                let name = if name == "unsafe" {
+                    children_of(attr)
+                        .into_iter()
+                        .find(|c| c.is_named() && c.kind() == "token_tree")
+                        .and_then(|tree| {
+                            crate::walk_nodes(tree).into_iter().find_map(|d| {
+                                (d.kind() == "identifier")
+                                    .then(|| last_segment(text(d, src)))
+                                    .filter(|n| !n.is_empty())
+                            })
+                        })
+                        .unwrap_or(name)
+                } else {
+                    name
+                };
                 if !name.is_empty() {
                     names.push(name);
                 }
@@ -4613,6 +4710,28 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                                         path: qpath,
                                                     });
                                                 }
+                                            }
+                                            // T-RUST-19EG: las llamadas
+                                            // peladas del cuerpo invocado
+                                            // (`f()` sin ruta) cuentan en
+                                            // el sitio de invocación como
+                                            // cualquier nombre pelado ahí:
+                                            // el escáner calificado de
+                                            // arriba no las veía y una
+                                            // función llamada solo desde
+                                            // el cuerpo moría en falso.
+                                            for bname in macro_bare_calls(body) {
+                                                let path = resolve_site(
+                                                    n,
+                                                    Some(vec![bname.clone()]),
+                                                );
+                                                ref_sites.push(RefSite {
+                                                    line: line_of(n),
+                                                    name: bname,
+                                                    fuerza: 1.0,
+                                                    lexico: true,
+                                                    path,
+                                                });
                                             }
                                         }
                                     }

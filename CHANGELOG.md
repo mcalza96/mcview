@@ -151,6 +151,14 @@ two entries under Changed.
 - The opencode plugin also orients the file a command changed when the command
   already carried a note, and orients each file again after a compaction. Print
   it again with `mcview hook --setup opencode` to get both.
+- Rust: a `main.rs` declared as an exact file in `[roots] dirs` now seeds
+  only its top-level `main` as a root, so an unused function in that file
+  is reported `DEAD_CANDIDATE` instead of silently kept alive by its file.
+  Declared folders, a declared `src/lib.rs`, `#[test]` code and `build.rs`
+  are unchanged. What the compiler or linker enters on its own
+  (`#[global_allocator]`, `#[panic_handler]`, `#[no_mangle]`,
+  `#[export_name]`, also wrapped in `#[unsafe(...)]`) and a function called
+  bare from an invoked `macro_rules!` body stay alive.
 
 ### Removed
 

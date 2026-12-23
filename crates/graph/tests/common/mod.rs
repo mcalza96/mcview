@@ -28,6 +28,11 @@ pub fn dead(g: &mcview_graph::Graph) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+pub fn hechos_rust(rel: &str, src: &str) -> mcview_facts::FileFacts {
+    mcview_extract::extract_rust_for_path(rel, src)
+        .unwrap_or_else(|| panic!("{rel}: el extractor Rust no dio hechos"))
+}
+
 pub fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::FileFacts> {
     ficheros
         .into_iter()

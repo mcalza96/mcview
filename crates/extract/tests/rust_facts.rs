@@ -38,14 +38,22 @@ fn refsite(line: u32, name: &str) -> RefSite {
     refsite_to(line, name, "")
 }
 
+/// Una invocación real (`f()`): el extractor la marca `is_call`.
+fn refsite_call_to(line: u32, name: &str, path: &str) -> RefSite {
+    let mut s = refsite_to(line, name, path);
+    s.is_call = true;
+    s
+}
+
 /// T-RUST-04Q: the resolved qualified path travels with the site.
 fn refsite_to(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
+    RefSite { is_call: false,
         line,
         name: name.to_owned(),
         fuerza: 1.0,
         lexico: true,
         path: path.to_owned(),
+        origin: String::new(),
     }
 }
 
@@ -125,9 +133,9 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         // too, pathless — the bridge drops them through `locales`, the
         // same split as the Python row.
         ref_sites: vec![
-            refsite_to(4, "doble", "util::doble"),
+            refsite_call_to(4, "doble", "util::doble"),
             refsite(4, "x"),
-            refsite_to(4, "helper", "helper"),
+            refsite_call_to(4, "helper", "helper"),
             refsite(4, "x"),
             refsite(8, "x"),
             refsite(8, "x"),

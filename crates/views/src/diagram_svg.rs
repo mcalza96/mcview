@@ -79,7 +79,7 @@ fn css(placed: &PlacedDiagram, index_of: &BTreeMap<String, usize>) -> String {
         ".edge.backward path{stroke:var(--warn);marker-end:url(#dia-back)}".to_owned(),
         ".edge:hover path,.edge:focus path{stroke:var(--accent);marker-end:url(#dia-acc)}"
             .to_owned(),
-        ".lb-bg{fill:var(--panel);opacity:.88}".to_owned(),
+        ".lb-bg{fill:var(--ground)}".to_owned(),
         ".lb{fill:var(--ink-soft);font-size:11px;font-weight:600}".to_owned(),
         ".ev{fill:var(--muted);font-size:10px;opacity:0}".to_owned(),
         ".edge:hover .ev,.edge:focus .ev{opacity:1}".to_owned(),

@@ -67,12 +67,13 @@ fn mapa() -> BTreeMap<String, FileFacts> {
             sym("ayuda", "function", 12, 20),
             sym("suelta", "function", 22, 30),
         ],
-        ref_sites: vec![RefSite {
+        ref_sites: vec![RefSite { is_call: false,
             line: 3,
             name: "ayuda".to_owned(),
             fuerza: 1.0,
             lexico: true,
             path: String::new(),
+            origin: String::new(),
         }],
         ..Default::default()
     };

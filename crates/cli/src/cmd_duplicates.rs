@@ -1,8 +1,10 @@
 use super::Ctx;
-use super::cmd_common::{print_orient_error};
+use super::cmd_common::{json_for_display, print_orient_error};
+use mcview_views::display::display;
 use mcview_index::Index;
 use mcview_views::duplicates::{
-    for_files, group_is_generated, sort_generated_last, DuplicatesReport,
+    effective_min_statements, effective_min_statements_block, for_files, group_is_generated,
+    sort_generated_last, DuplicatesReport,
 };
 use mcview_views::orient::{resolve, ResolveError, ResolveOutcome};
 use std::collections::BTreeSet;
@@ -89,9 +91,14 @@ fn print_duplicates(
         if group_is_generated(symbols, generated) { "  [generado]" } else { "" }
     };
     match target {
-        Some(t) => println!("\n  DUPLICATES — {name} (target: {t})"),
-        None => println!("\n  DUPLICATES — {name}"),
+        Some(t) => println!("\n  DUPLICATES — {} (target: {})", display(name), display(t)),
+        None => println!("\n  DUPLICATES — {}", display(name)),
     }
+    // T-RUST-19EM (#323): el encabezado dice el mínimo que se aplicó de
+    // verdad (el declarado manda solo sobre el piso de `analyze`).
+    let min_statements = effective_min_statements(min_statements.max(0) as usize);
+    let min_statements_block =
+        effective_min_statements_block(min_statements_block.max(0) as usize);
     println!(
         "  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
          {} nested blocks with ≥{})",
@@ -99,13 +106,13 @@ fn print_duplicates(
     );
     println!("    Type-1/2 (identical skeleton): {} groups", report.type12.len());
     for g in &report.type12 {
-        let mut names: Vec<&str> = g.symbols.iter().map(|s| s.name.as_str()).collect();
+        let mut names: Vec<String> = g.symbols.iter().map(|s| display(&s.name)).collect();
         names.sort();
         names.dedup();
         let marca = marca(&g.symbols);
         println!("      ×{}  {}{}", g.symbols.len(), names.join(", "), marca);
         for s in &g.symbols {
-            println!("            {}  {}", s.loc(), s.name);
+            println!("            {}  {}", display(&s.loc()), display(&s.name));
         }
     }
     println!("    Type-3 (similar shape): {} pairs", report.type3.len());
@@ -113,10 +120,14 @@ fn print_duplicates(
         let marca = marca(&[p.a.clone(), p.b.clone()]);
         println!(
             "      {:.2}  ~{} tok  {} ~ {}{}",
-            p.jaccard, p.tokens, p.a.name, p.b.name, marca
+            p.jaccard,
+            p.tokens,
+            display(&p.a.name),
+            display(&p.b.name),
+            marca
         );
-        println!("            {}  {}", p.a.loc(), p.a.name);
-        println!("            {}  {}", p.b.loc(), p.b.name);
+        println!("            {}  {}", display(&p.a.loc()), display(&p.a.name));
+        println!("            {}  {}", display(&p.b.loc()), display(&p.b.name));
     }
     println!(
         "    Total: {} ({} identical groups + {} near pairs)",
@@ -132,7 +143,13 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let (report, generated) = match compute(&mut ctx.index, target) {
         Ok(r) => r,
         Err(e) if args.json => {
-            println!("{}", serde_json::to_string_pretty(&e).unwrap());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json_for_display(
+                    serde_json::to_value(&e).unwrap()
+                ))
+                .unwrap()
+            );
             // `duplicates_mode_lists_all_groups_and_pairs` lo fija en 0.
             return 0;
         }
@@ -143,7 +160,10 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     };
     if args.json {
         let out = to_json(&ctx.pcfg.name, target, &report, &generated);
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
     } else {
         print_duplicates(
             &ctx.pcfg.name,

@@ -1,4 +1,5 @@
-use super::cmd_common::glosa;
+use super::cmd_common::{glosa, json_for_display};
+use mcview_views::display::display;
 use super::Ctx;
 use mcview_index::Index;
 use mcview_views::signals::Senal;
@@ -236,7 +237,8 @@ pub(crate) fn run(ctx: &mut Ctx) {
         for entrada in &facts_cfg.plugin_entrypoints {
             if !sembrados.contains(entrada.as_str()) {
                 eprintln!(
-                    "  plugin_entrypoints: {entrada} no coincide con ninguna función de nivel de módulo"
+                    "  plugin_entrypoints: {} no coincide con ninguna función de nivel de módulo",
+                    display(entrada)
                 );
             }
         }
@@ -283,7 +285,11 @@ pub(crate) fn run(ctx: &mut Ctx) {
             // intacto); el conteo aparte va a stderr.
             eprintln!("  {omitidos_generado} en código generado (omitidos)");
         }
-        println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(serde_json::Value::Array(rows)))
+                .unwrap()
+        );
         if args.procedencia {
             eprintln!(
                 "  procedencia: {:.1}s sobre {} símbolos",
@@ -302,7 +308,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
                 Some(Senal::Chequeo) => "  [chequeo]",
                 None => "",
             };
-            println!("  {:8} {:34} {}{}{}", f.kind, f.name, f.loc(), mark, tag);
+            println!("  {:8} {:34} {}{}{}", display(&f.kind), display(&f.name), display(&f.loc()), mark, tag);
             if let Some(p) = procedencia.get(&f.id) {
                 println!("    procedencia: {}", resume_dead(p));
             }
@@ -327,19 +333,20 @@ fn resume_dead(p: &serde_json::Value) -> String {
     let clase = p.get("clase").and_then(|c| c.as_str()).unwrap_or("?");
     match clase {
         "quedó huérfana" | "nació sin uso" => {
-            let commit = p.get("commit").and_then(|c| c.as_str()).unwrap_or("?");
-            let fecha = p.get("fecha").and_then(|c| c.as_str()).unwrap_or("?");
-            let asunto = p.get("asunto").and_then(|c| c.as_str()).unwrap_or("");
-            let confianza = p.get("confianza").and_then(|c| c.as_str()).unwrap_or("?");
+            let commit = display(p.get("commit").and_then(|c| c.as_str()).unwrap_or("?"));
+            let fecha = display(p.get("fecha").and_then(|c| c.as_str()).unwrap_or("?"));
+            let asunto = display(p.get("asunto").and_then(|c| c.as_str()).unwrap_or(""));
+            let confianza = display(p.get("confianza").and_then(|c| c.as_str()).unwrap_or("?"));
             format!("{clase} en {commit} ({fecha}) «{asunto}» [confianza {confianza}]")
         }
         _ => {
-            let detalle = p
-                .get("detalle")
-                .or_else(|| p.get("motivo"))
-                .and_then(|c| c.as_str())
-                .unwrap_or("?");
-            format!("{clase}: {detalle}")
+            let detalle = display(
+                p.get("detalle")
+                    .or_else(|| p.get("motivo"))
+                    .and_then(|c| c.as_str())
+                    .unwrap_or("?"),
+            );
+            format!("{}: {detalle}", display(clase))
         }
     }
 }

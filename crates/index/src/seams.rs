@@ -37,7 +37,11 @@ pub(crate) fn catalog(index: &Index) -> Catalog {
     let seams: SeamsConfig = match cfg.seams.clone().try_into() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("mcview: warning: {}: `[seams]` cannot be read, so no seam is detected: {e}", cfg.name);
+            eprintln!(
+                "mcview: warning: {}: `[seams]` cannot be read, so no seam is detected: {}",
+                mcview_facts::display(&cfg.name),
+                mcview_facts::display_message(&e.to_string())
+            );
             return Catalog { declarado: true, ..Catalog::default() };
         }
     };

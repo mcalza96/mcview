@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{config_dir_abs, git_capture, repo_of, RepoPaths};
+use super::cmd_common::{config_dir_abs, git_capture, json_for_display, repo_of, RepoPaths};
+use mcview_views::display::display;
 use super::usage_error;
 use std::collections::{BTreeMap, HashSet};
 
@@ -148,10 +149,17 @@ pub(crate) fn run(ctx: &mut Ctx) {
             },
             "resultados": resultados,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
         return;
     }
-    println!("\n  MULTIPLE VIEWS — {}   ({} symbols)", pcfg.name, symbols);
+    println!(
+        "\n  MULTIPLE VIEWS — {}   ({} symbols)",
+        display(&pcfg.name),
+        symbols
+    );
     println!("  topology says who calls whom, not what each thing is about\n");
     println!(
         "    structural nnz={}   lexical nnz={}   evolutionary nnz={}\n",
@@ -164,7 +172,11 @@ pub(crate) fn run(ctx: &mut Ctx) {
         let mark = if d != 0.0 { format!("   {d:+.3}") } else { String::new() };
         println!(
             "  {:20} {:5.1} {:4} {:8.3} {:7.3}{mark}",
-            view, inflation, k, purity, nmi
+            display(view),
+            inflation,
+            k,
+            purity,
+            nmi
         );
     }
     println!("\n  NMI = agreement with YOUR declared partition, penalizing");

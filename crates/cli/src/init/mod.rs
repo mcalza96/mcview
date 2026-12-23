@@ -22,6 +22,8 @@ use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_pack
 use self::rust::{detect_rs, rust_root_counts};
 use self::render::{declaradas, render, findings_json, solo_raices_sin_producto};
 use super::invocaciones::podado;
+use crate::cmd_common::json_for_display;
+use mcview_views::display::display;
 
 // ------------------------------- T-RUST-19AL retorno (h/i, M-758)
 
@@ -615,13 +617,34 @@ fn aviso_raiz_superior(root: &Path) -> Option<String> {
     ))
 }
 
+/// Calcula y escribe la propuesta de `mcview.toml` en `root` (T-ONB-09):
+/// la misma detección y render que `run`, sin su salida larga. Devuelve el
+/// texto escrito. Falla sin escribir cuando no hay archivos de un lenguaje
+/// soportado, igual que `run`. El llamador decide si el archivo ya existe:
+/// `setup` solo lo invoca cuando el proyecto no está configurado.
+pub(crate) fn proponer(root: &Path) -> Result<String, String> {
+    let findings = detect(root, None, None);
+    if findings.n_py + findings.n_ts + findings.n_rs + findings.n_go == 0 {
+        return Err(format!(
+            "no supported source files found under {}: mcview reads Python (.py), \
+             TypeScript (.ts/.tsx), Rust (.rs) and Go (.go); nothing was written",
+            ruta_para_mostrar(root)
+        ));
+    }
+    let texto = render(root, &findings);
+    let target = root.join("mcview.toml");
+    std::fs::write(&target, &texto)
+        .map_err(|e| format!("could not write {}: {e}", target.display()))?;
+    Ok(texto)
+}
+
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut findings = detect(&root, None, None);
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&findings_json(&findings)).unwrap()
+            serde_json::to_string_pretty(&json_for_display(findings_json(&findings))).unwrap()
         );
         return 0;
     }
@@ -703,17 +726,17 @@ pub fn run(json: bool, force: bool) -> i32 {
         // T-RUST-19AL retorno (h): si el manifiesto eligió y quedó una
         // carpeta de otro lenguaje, el resumen la nombra.
         for n in findings.notes.iter().filter(|n| n.contains("sin medir")) {
-            println!("  {n}");
+            println!("  {}", display(n));
         }
     } else if findings.language == "go" {
         // T-RUST-19AL: el resumen informa los dos lenguajes (cuenta TS)
         // y la ruta del módulo como raíz de la decisión.
         println!("  go · {} .go files · {} .ts/.tsx", findings.n_go, findings.n_ts);
         if !findings.go_module.is_empty() {
-            println!("  module {}", findings.go_module);
+            println!("  module {}", display(&findings.go_module));
         }
         for n in findings.notes.iter().filter(|n| n.contains("sin medir")) {
-            println!("  {n}");
+            println!("  {}", display(n));
         }
     } else {
         let n_dec = findings.decorators.len();
@@ -776,11 +799,11 @@ pub fn run(json: bool, force: bool) -> i32 {
     if findings.generated.is_empty() {
         println!("  generated: none detected");
     } else {
-        let muestra: Vec<&str> = findings
+        let muestra: Vec<String> = findings
             .generated
             .iter()
             .take(12)
-            .map(|s| s.as_str())
+            .map(|s| display(s))
             .collect();
         let resto = findings.generated.len().saturating_sub(muestra.len());
         let cola = if resto > 0 {
@@ -800,11 +823,11 @@ pub fn run(json: bool, force: bool) -> i32 {
     if findings.external.is_empty() {
         println!("  external: none detected");
     } else {
-        let muestra: Vec<&str> = findings
+        let muestra: Vec<String> = findings
             .external
             .iter()
             .take(12)
-            .map(|(d, _)| d.as_str())
+            .map(|(d, _)| display(d))
             .collect();
         let resto = findings.external.len().saturating_sub(muestra.len());
         let cola = if resto > 0 {

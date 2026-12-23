@@ -35,6 +35,7 @@
 //! vectores ordenados; dos corridas sobre los mismos hechos dan la misma
 //! salida.
 
+use crate::display::display;
 use crate::graph::{Graph, SymbolIndex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1162,7 +1163,7 @@ pub fn analyze(
 /// Presentación de texto (el CLI solo imprime).
 pub fn report(r: &LatencyReport) -> String {
     let mut f: Vec<String> = vec![
-        format!("\n  LATENCY — {}", r.route),
+        format!("\n  LATENCY — {}", display(&r.route)),
         "  qué esperas bloquean la navegación y dónde\n".to_owned(),
     ];
     f.push("  ── CADENA ── lo que Next ejecuta en la navegación".to_owned());
@@ -1171,16 +1172,24 @@ pub fn report(r: &LatencyReport) -> String {
     }
     for l in &r.chain {
         let extra = match (&l.matcher, &l.nota) {
-            (Some(m), _) => format!("  [matcher: {}]", m.join(", ")),
-            (None, Some(n)) => format!("  [{n}]"),
+            (Some(m), _) => format!(
+                "  [matcher: {}]",
+                m.iter().map(|x| display(x)).collect::<Vec<_>>().join(", ")
+            ),
+            (None, Some(n)) => format!("  [{}]", display(n)),
             (None, None) => String::new(),
         };
-        f.push(format!("    {:10} {}{}", l.kind_str(), l.file, extra));
+        f.push(format!(
+            "    {:10} {}{}",
+            display(l.kind_str()),
+            display(&l.file),
+            extra
+        ));
     }
     if !r.avisos.is_empty() {
         f.push("  ── AVISOS ──".to_owned());
         for a in &r.avisos {
-            f.push(format!("    {a}"));
+            f.push(format!("    {}", display(a)));
         }
     }
     f.push("\n  ── (1) ESPERAS EN SERIE ── pares que podrían paralelizarse".to_owned());
@@ -1191,12 +1200,24 @@ pub fn report(r: &LatencyReport) -> String {
         let desde = if s.desde.is_empty() {
             String::new()
         } else {
-            format!("  (desde {})", s.desde.join(", "))
+            format!(
+                "  (desde {})",
+                s.desde.iter().map(|x| display(x)).collect::<Vec<_>>().join(", ")
+            )
         };
-        f.push(format!("    {}  {} + {}{}", s.func, s.primero, s.segundo, desde));
+        f.push(format!(
+            "    {}  {} + {}{}",
+            display(&s.func),
+            display(&s.primero),
+            display(&s.segundo),
+            desde
+        ));
         f.push(format!(
             "      {} [{}]  →  {} [{}]",
-            s.primero_patron, s.primero_clase, s.segundo_patron, s.segundo_clase
+            display(&s.primero_patron),
+            display(&s.primero_clase),
+            display(&s.segundo_patron),
+            display(&s.segundo_clase)
         ));
     }
     f.push("\n  ── (2) COSTURAS REPETIDAS ── la misma costura, más de una vez".to_owned());
@@ -1207,11 +1228,23 @@ pub fn report(r: &LatencyReport) -> String {
         let lits = if g.literales.is_empty() {
             String::new()
         } else {
-            format!(" ({})", g.literales.join(", "))
+            format!(
+                " ({})",
+                g.literales.iter().map(|x| display(x)).collect::<Vec<_>>().join(", ")
+            )
         };
-        f.push(format!("    {} [{}]{lits}  ×{}", g.patron, g.clase, g.hits.len()));
+        f.push(format!(
+            "    {} [{}]{lits}  ×{}",
+            display(&g.patron),
+            display(&g.clase),
+            g.hits.len()
+        ));
         for h in &g.hits {
-            f.push(format!("      {}  (desde {})", h.loc, h.eslabon));
+            f.push(format!(
+                "      {}  (desde {})",
+                display(&h.loc),
+                display(&h.eslabon)
+            ));
         }
     }
     f.push("\n  ── (3) ANTES DEL PRIMER LÍMITE ── bloquean sin loading ni Suspense".to_owned());
@@ -1221,14 +1254,18 @@ pub fn report(r: &LatencyReport) -> String {
     for b in &r.blocking {
         f.push(format!(
             "    {}  {} [{}]  (desde {}, segmento «{}»)",
-            b.loc, b.patron, b.clase, b.eslabon, b.segmento
+            display(&b.loc),
+            display(&b.patron),
+            display(&b.clase),
+            display(&b.eslabon),
+            display(&b.segmento)
         ));
     }
     if !r.segments_without_loading.is_empty() {
         f.push("    segmentos sin loading.tsx:".to_owned());
         for s in &r.segments_without_loading {
             let nombre = if s.is_empty() { "(raíz)" } else { s };
-            f.push(format!("      {nombre}"));
+            f.push(format!("      {}", display(nombre)));
         }
     }
     f.push("\n  ── ESPERAS DE CLIENTE ── corren en el navegador, no bloquean".to_owned());
@@ -1238,7 +1275,10 @@ pub fn report(r: &LatencyReport) -> String {
     for b in &r.client_waits {
         f.push(format!(
             "    {}  {} [{}]  (desde {})",
-            b.loc, b.patron, b.clase, b.eslabon
+            display(&b.loc),
+            display(&b.patron),
+            display(&b.clase),
+            display(&b.eslabon)
         ));
     }
     f.push(format!("\n  caveat: {CAVEAT}\n"));

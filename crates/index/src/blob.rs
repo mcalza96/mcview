@@ -22,12 +22,15 @@
 //! trailing byte yields `None` (the caller rebuilds and overwrites).
 
 use mcview_views::duplicates::DuplicatesReport;
-use mcview_views::graph::{Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
+use mcview_views::graph::{CallSite, Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Version of the blob's meaning. A different one is a miss (the key
 /// carries the index version too, so old blobs are never even looked up).
-pub(crate) const VERSION: u32 = 4;
+/// v6 (T-RUST-19BE rework): `call_sites` left this blob — it is stored in
+/// its own entry (`encode_call_sites`) so a normal command never reads
+/// or materializes it; only `--calls`/`mcview_calls` load it, on demand.
+pub(crate) const VERSION: u32 = 6;
 
 const MAGIC: &[u8; 4] = b"MCIX";
 
@@ -340,6 +343,9 @@ pub(crate) fn encode(
         seen.insert(k);
         seen.extend(vs.iter().map(|(_, s)| s.as_str()));
     }
+    // T-RUST-19BE rework (v6): `call_sites` is NOT part of this blob or
+    // its string table; it lives in a separate entry read only by
+    // `--calls` (see `encode_call_sites` below).
     for (k, v) in &views.branches {
         seen.extend([k.as_str(), v.as_str()]);
     }
@@ -434,6 +440,8 @@ pub(crate) fn encode(
     write_call_order(&mut w, &views.call_order, &t);
     // synthetic_call_order: same shape (T-RUST-19DI).
     write_call_order(&mut w, &views.synthetic_call_order, &t);
+
+    // call_sites: separate entry since v6 (see `encode_call_sites`).
 
     // branches: key delta + value index (map order is sorted).
     w.uvar(views.branches.len() as u64);
@@ -668,6 +676,9 @@ pub(crate) fn decode(
     let call_order = read_call_order(&mut r, &strings)?;
     let synthetic_call_order = read_call_order(&mut r, &strings)?;
 
+    // call_sites: separate entry since v6; the decoded graph leaves it
+    // empty and `--calls` loads it on demand (`Index::call_sites`).
+
     let mut branches = BTreeMap::new();
     let n = usize::try_from(r.uvar()?).ok()?;
     if n > r.remaining() {
@@ -772,6 +783,7 @@ pub(crate) fn decode(
         weights,
         call_order,
         synthetic_call_order,
+        call_sites: BTreeMap::new(),
         branches,
         module_refs: map_from_packed(module_refs, &strings)?,
         strong_module_refs,
@@ -783,6 +795,120 @@ pub(crate) fn decode(
         pagerank,
     };
     Some((views, rank, duplicates))
+}
+
+/// The `call_sites` entry (v6): its own little blob with its own string
+/// table, stored under a sibling key next to the main derived blob.
+/// Only `--calls` / `mcview_calls` decode it, on demand; every other
+/// command leaves these bytes untouched on disk. Row order is the call
+/// order — preserved, like the old in-blob section.
+pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<u8> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    for (k, rows) in sites {
+        seen.insert(k.as_str());
+        for r in rows {
+            seen.extend([
+                r.name.as_str(),
+                r.resolution.as_str(),
+                r.receiver_type.as_deref().unwrap_or(""),
+            ]);
+            seen.extend(r.targets.iter().map(String::as_str));
+            seen.extend(r.weak_targets.iter().map(String::as_str));
+        }
+    }
+    let t = Strings::from_set(seen);
+    let mut w = Writer::default();
+    w.buf.extend_from_slice(MAGIC);
+    w.uvar(VERSION as u64);
+    write_strings(&mut w, &t.list);
+    w.uvar(sites.len() as u64);
+    for (owner, rows) in sites {
+        w.uvar(t.ix(owner) as u64);
+        w.uvar(rows.len() as u64);
+        for r in rows {
+            w.uvar(r.line as u64);
+            w.uvar(t.ix(&r.name) as u64);
+            w.uvar(t.ix(&r.resolution) as u64);
+            match &r.receiver_type {
+                Some(rt) => {
+                    w.u8(1);
+                    w.uvar(t.ix(rt) as u64);
+                }
+                None => w.u8(0),
+            }
+            w.u8(if r.strong { 1 } else { 0 });
+            w.list(&r.targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
+            w.list(&r.weak_targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
+        }
+    }
+    w.buf
+}
+
+/// Decode a `call_sites` entry. `None` on any damage or foreign version,
+/// same miss contract as [`decode`].
+pub(crate) fn decode_call_sites(bytes: &[u8]) -> Option<BTreeMap<String, Vec<CallSite>>> {
+    let mut r = Reader::new(bytes);
+    if r.b.get(..MAGIC.len())? != MAGIC {
+        return None;
+    }
+    r.pos = MAGIC.len();
+    if r.uvar()? != VERSION as u64 {
+        return None;
+    }
+    let strings = read_strings(&mut r)?;
+    let own = |i: u32| -> Option<String> { strings.get(i as usize).cloned() };
+    let n_owners = usize::try_from(r.uvar()?).ok()?;
+    if n_owners > r.remaining() {
+        return None;
+    }
+    let mut out = BTreeMap::new();
+    for _ in 0..n_owners {
+        let owner = own(u32::try_from(r.uvar()?).ok()?)?;
+        let n_rows = usize::try_from(r.uvar()?).ok()?;
+        if n_rows > r.remaining() {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(n_rows);
+        for _ in 0..n_rows {
+            let line = u32::try_from(r.uvar()?).ok()?;
+            let name = own(u32::try_from(r.uvar()?).ok()?)?;
+            let resolution = own(u32::try_from(r.uvar()?).ok()?)?;
+            let receiver_type = match r.u8()? {
+                0 => None,
+                1 => Some(own(u32::try_from(r.uvar()?).ok()?)?),
+                _ => return None,
+            };
+            let strong = match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            let targets = r
+                .list()?
+                .iter()
+                .map(|&i| own(i))
+                .collect::<Option<Vec<_>>>()?;
+            let weak_targets = r
+                .list()?
+                .iter()
+                .map(|&i| own(i))
+                .collect::<Option<Vec<_>>>()?;
+            rows.push(CallSite {
+                line,
+                name,
+                resolution,
+                receiver_type,
+                strong,
+                targets,
+                weak_targets,
+            });
+        }
+        out.insert(owner, rows);
+    }
+    if r.remaining() != 0 {
+        return None;
+    }
+    Some(out)
 }
 
 /// Rebuild the string side of a packed map.
@@ -843,6 +969,29 @@ mod tests {
             ],
             call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
             synthetic_call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
+            call_sites: BTreeMap::from([(
+                main.clone(),
+                vec![
+                    CallSite {
+                        line: 3,
+                        name: "dup".to_owned(),
+                        resolution: "annotation".to_owned(),
+                        receiver_type: Some("Store".to_owned()),
+                        strong: true,
+                        targets: vec![a.clone()],
+                        weak_targets: Vec::new(),
+                    },
+                    CallSite {
+                        line: 4,
+                        name: "dup".to_owned(),
+                        resolution: "by-name-only".to_owned(),
+                        receiver_type: None,
+                        strong: false,
+                        targets: vec![a.clone(), b.clone()],
+                        weak_targets: Vec::new(),
+                    },
+                ],
+            )]),
             branches: BTreeMap::from([(main.clone(), "else".to_owned())]),
             module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
             strong_module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
@@ -886,6 +1035,9 @@ mod tests {
             && x.strong_edges == y.strong_edges
             && x.call_order == y.call_order
             && x.synthetic_call_order == y.synthetic_call_order
+            // `call_sites` is not compared here: since v6 it lives in its
+            // own entry and the main decode leaves it empty (asserted in
+            // the roundtrip test below).
             && x.branches == y.branches
             && x.module_refs == y.module_refs
             && x.strong_module_refs == y.strong_module_refs
@@ -918,9 +1070,24 @@ mod tests {
         let (views, rank, dups) = fixture();
         let bytes = encode(&views, &rank, &dups);
         let (views2, rank2, dups2) = decode(&bytes).expect("el blob decodifica");
-        assert!(same_views(&views2, &views), "el grafo reconstruido es idéntico");
+        assert!(
+            same_views(&views2, &views),
+            "el grafo reconstruido es idéntico"
+        );
         assert!(same_rank(&rank2, &rank), "el rank es idéntico bit a bit");
         assert_eq!(dups2, dups);
+        // v6: the main blob does not carry call_sites at all; the separate
+        // entry round-trips them exactly and is read only on demand.
+        assert!(
+            views2.call_sites.is_empty(),
+            "el blob principal no lee call_sites"
+        );
+        let sites_bytes = encode_call_sites(&views.call_sites);
+        assert_eq!(
+            decode_call_sites(&sites_bytes),
+            Some(views.call_sites.clone())
+        );
+        assert!(decode_call_sites(&sites_bytes[..sites_bytes.len() / 2]).is_none());
         // Determinista: el mismo estado da los mismos bytes.
         assert_eq!(encode(&views, &rank, &dups), bytes);
     }

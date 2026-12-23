@@ -13,7 +13,8 @@
 //! `Index::with_ref_index`, the detached-worktree mechanism `--diff`
 //! already uses, and prints before → after per signal.
 
-use super::cmd_common::{config_dir_abs, repo_of};
+use super::cmd_common::{config_dir_abs, json_for_display, repo_of};
+use mcview_views::display::display;
 use super::{Args, Ctx};
 use mcview_index::Index;
 use mcview_views::duplicates::{group_is_generated, DupSymbol, DuplicatesReport};
@@ -503,8 +504,8 @@ fn opt_text(before: Option<usize>, after: Option<usize>) -> String {
 fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<&str>) {
     let b = |f: &dyn Fn(&DebtPanel) -> usize| before.map(f);
     match reference {
-        Some(r) => println!("\n  DEBT — {} (since {r}; examples from the working tree)", after.project),
-        None => println!("\n  DEBT — {}", after.project),
+        Some(r) => println!("\n  DEBT — {} (since {}; examples from the working tree)", display(&after.project), display(r)),
+        None => println!("\n  DEBT — {}", display(&after.project)),
     }
     println!("  Structural-debt signals. There is no total score on purpose: read them together.\n");
 
@@ -515,9 +516,9 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
     );
     for e in &after.duplicate_examples {
         let marca = if e.generated { "  [generated]" } else { "" };
-        println!("      ×{}  {}{}", e.copies, e.names.join(", "), marca);
+        println!("      ×{}  {}{}", e.copies, e.names.iter().map(|n| display(n)).collect::<Vec<_>>().join(", "), marca);
         for s in e.symbols.iter().take(TOP) {
-            println!("            {s}");
+            println!("            {}", display(s));
         }
         if e.symbols.len() > TOP {
             println!("            … and {} more copies", e.symbols.len() - TOP);
@@ -544,7 +545,7 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
     );
     for e in &after.near_examples {
         let marca = if e.generated { "  [generated]" } else { "" };
-        println!("      {:.2}  ~{} tok  {} ~ {}{}", e.jaccard, e.tokens, e.a, e.b, marca);
+        println!("      {:.2}  ~{} tok  {} ~ {}{}", e.jaccard, e.tokens, display(&e.a), display(&e.b), marca);
     }
     if after.near_pairs > after.near_examples.len() {
         println!(
@@ -569,7 +570,7 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
     for e in &after.split_examples {
         println!(
             "      {:28} {:4} sym across {:2} groups · {:.0}% in the largest",
-            e.module.chars().take(28).collect::<String>(),
+            display(&e.module.chars().take(28).collect::<String>()),
             e.symbols,
             e.groups,
             e.concentration * 100.0
@@ -586,12 +587,12 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
 
     println!(
         "  Concentration: heaviest line {} holds {:.2}% of the mass with {:.2}% of the symbols",
-        after.heaviest_unit, after.heaviest_mass_pct, after.heaviest_symbol_pct
+        display(&after.heaviest_unit), after.heaviest_mass_pct, after.heaviest_symbol_pct
     );
     for e in &after.concentration_examples {
         println!(
             "      {:28} {:6.2}% mass · {:6.2}% symbols",
-            e.unit.chars().take(28).collect::<String>(),
+            display(&e.unit.chars().take(28).collect::<String>()),
             e.mass_pct,
             e.symbol_pct
         );
@@ -623,7 +624,7 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
         ("DEAD_CANDIDATE", &after.dead_examples, after.dead),
     ] {
         for e in examples {
-            println!("      {label}: {} ({})", e.name, e.loc);
+            println!("      {label}: {} ({})", display(&e.name), display(&e.loc));
         }
         if shown_total > examples.len() {
             println!(
@@ -658,7 +659,7 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
         )
     );
     for f in after.long_files.iter().take(TOP) {
-        println!("      {}  {} lines", f.file, f.lines);
+        println!("      {}  {} lines", display(&f.file), f.lines);
     }
     if after.long_files.len() > TOP {
         println!("      … and {} more", after.long_files.len() - TOP);
@@ -672,7 +673,10 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
 pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let panel = compute(&mut ctx.index, ctx.args.inflation);
     if ctx.args.json {
-        println!("{}", serde_json::to_string_pretty(&panel_json(&panel)).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(panel_json(&panel))).unwrap()
+        );
     } else {
         print_panel(&panel, None, None);
     }
@@ -719,7 +723,10 @@ pub(crate) fn run_since(args: &Args, cfg_path: &str, reference: &str) {
             "delta": delta_json(&before, &after),
             "caveat": CAVEAT_DEBT,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
     } else {
         print_panel(&after, Some(&before), Some(reference));
     }

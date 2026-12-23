@@ -517,7 +517,19 @@ pub fn bridge_diagram(bridges: &[Bridge], catalogs: &BTreeMap<String, Catalog>) 
         .collect();
     let mut l: Vec<String> = vec!["flowchart LR".to_owned()];
     for (proj, nid) in &ids {
-        l.push(format!("  {}[\"{}\"]", nid, e(proj)));
+        // Mermaid rótulo: igual que `flow::nickname`, una comilla o un
+        // corchete del nombre no puede cerrar el rótulo (el `e()` es
+        // para el `<pre>`, y el texto decodificado es lo que lee mermaid).
+        let rotulo: String = crate::display::display(proj)
+            .chars()
+            .map(|c| match c {
+                '"' => '\'',
+                '[' => '(',
+                ']' => ')',
+                other => other,
+            })
+            .collect();
+        l.push(format!("  {}[\"{}\"]", nid, e(&rotulo)));
     }
 
     // First-seen order, like Python's Counter dict.

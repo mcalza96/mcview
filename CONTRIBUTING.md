@@ -83,5 +83,8 @@ it. Say in the pull request which parts you did not verify yourself.
 
 A maintainer reviews every pull request. First-time contributors may need a maintainer to approve
 the CI run. If you get no answer in a week, please comment on the pull request.
+Pull requests that touch sensitive files (agent instructions, CI, build scripts, manifests, `xtask/`)
+get a red check listing them when the author is not the maintainer — it only means an extra look at
+those files, and naming the change in the pull request description helps the reviewer.
 
 By contributing, you agree that your work is released under the [MIT license](LICENSE).

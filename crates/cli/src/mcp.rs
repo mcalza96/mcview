@@ -13,7 +13,7 @@
 use mcview_facts::{absolute, discover, is_git_tree, Config as FactsConfig, DirExcludes};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
-use crate::cmd_common::{estados_validos, ORDEN};
+use crate::cmd_common::{estados_validos, json_for_display, ORDEN};
 use mcview_views::orient::{qualified_choices, SymbolChoice};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -602,6 +602,27 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     Ok(v)
 }
 
+/// `mcview_calls` (T-RUST-19BE): the `--calls` listing for one function —
+/// where each call goes and how the graph resolved it (`resolution`),
+/// with the receiver type when known. Same report as `--calls --json`.
+fn tool_calls(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let target = arg_string(args, "target")?;
+    // Load the call-sites entry on demand, before the snapshot clone;
+    // other tools snapshot the main graph without it (19BE rework).
+    let _ = server.index.call_sites();
+    let (vgraph, _rank, _pcfg) = server.snapshot();
+    match mcview_views::calls::calls_for(&vgraph, &target) {
+        Ok(r) => Ok(serde_json::to_value(&r).unwrap_or(Value::Null)),
+        Err(e) => Err(CallErr::Tool(obj(vec![
+            ("error", Value::String(e)),
+            (
+                "caveat",
+                Value::String(mcview_views::calls::CAVEAT.to_owned()),
+            ),
+        ]))),
+    }
+}
+
 /// T-RUST-17A: `mcview_duplicates` — TODOS los duplicados del proyecto
 /// (o los que tocan `target`), sin preview ni tope 4+4: el mismo cálculo y
 /// JSON que `--duplicates`.
@@ -1109,6 +1130,7 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
         "mcview_primitives" => tool_primitives(project),
         "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_latency" => tool_latency(project, args),
+        "mcview_calls" => tool_calls(project, args),
         _ => Ok(obj(vec![(
             "error",
             Value::String(format!("unknown tool: {}", py_display(name_v))),
@@ -1125,7 +1147,12 @@ fn text_result(payload: &Value) -> Value {
             ("type", Value::String("text".to_owned())),
             (
                 "text",
-                Value::String(serde_json::to_string_pretty(payload).unwrap_or_default()),
+                // T-SEG-01: lo que lee el agente por MCP lleva la misma
+                // regla que el `--json` de la CLI (ver `json_for_display`).
+                Value::String(
+                    serde_json::to_string_pretty(&json_for_display(payload.clone()))
+                        .unwrap_or_default(),
+                ),
             ),
         ])]),
     )])
@@ -1243,7 +1270,9 @@ pub fn serve() -> i32 {
                         ])
                     }
                     Err(CallErr::Fail(first_line)) => {
-                        let text = format!("{first_line}\n");
+                        // Texto plano (no JSON): un nombre del repo en el
+                        // error no puede abrir su propia línea (T-SEG-01).
+                        let text = format!("{}\n", mcview_views::display_message(&first_line));
                         obj(vec![
                             ("jsonrpc", Value::String("2.0".to_owned())),
                             ("id", id_v),

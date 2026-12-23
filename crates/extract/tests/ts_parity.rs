@@ -207,23 +207,27 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
     );
     assert!(
         facts.ref_sites.contains(&RefSite {
+            is_call: false,
             line: 3,
             name: "Inner".to_owned(),
             fuerza: 1.0,
             lexico: true,
             // T-RUST-04Q: only the Rust row resolves paths.
             path: String::new(),
+            origin: String::new(),
         }),
         "inline type used as return annotation still references Inner"
     );
     assert!(
         facts.ref_sites.contains(&RefSite {
+            is_call: false,
             line: 4,
             name: "v".to_owned(),
             fuerza: 0.25,
             lexico: false,
             // T-RUST-04Q: only the Rust row resolves paths.
             path: String::new(),
+            origin: String::new(),
         }),
         "attribute site inner(x).v"
     );

@@ -8,7 +8,7 @@ Antes de tocar nada:
 2. Regístrate: `relay registrar --rol <rol>`.
 3. Lee `ORG.md` y `FLUJO.md`.
 
-En `local.toml` (no versionado), `[roles.<rol>]` solo puede fijar `harness` y `modelo`: mandan sobre `proyecto.toml` en esa máquina.
+`local.toml` (no versionado) solo puede fijar estas claves, que mandan sobre `proyecto.toml` en esa máquina: `roles.*.harness`, `roles.*.modelo`, `roles.*.superficie`, `modelo_claude`, `entorno_dev.CARGO_BUILD_JOBS`, `resources.cache.dir`, `resources.cache.env`, `resources.seed_build_dirs`, `estado.piloto`, `estado.en_sitio`, `gate_entorno.CARGO_BUILD_JOBS`, `gate_entorno.NEXTEST_TEST_THREADS`.
 
 Los comandos se invocan como `relay …` desde el PATH (`relay trinquete`, `relay init <gestion>` en una máquina limpia), nunca con una ruta absoluta.
 

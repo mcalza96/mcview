@@ -13,6 +13,7 @@
 
 pub mod atlas;
 pub mod blueprint;
+pub mod calls;
 pub mod canvas;
 pub mod decisions;
 pub mod communities;
@@ -22,6 +23,7 @@ pub mod diagram_svg;
 pub mod config;
 pub mod consumption;
 pub mod diff;
+pub mod display;
 pub mod duplicates;
 pub mod exists;
 pub mod figure;
@@ -55,6 +57,7 @@ pub use blueprint::{
     build as blueprint_build, report as blueprint_report, Blueprint, BlueprintCut,
     BlueprintEdge, BlueprintNode, Door, CAVEATS,
 };
+pub use calls::{calls_for, CallRow, CallsReport, CAVEAT as CALLS_CAVEAT, MAX_TARGETS as CALLS_MAX_TARGETS};
 pub use canvas::page as canvas_page;
 pub use decisions::{
     build as decisions_build, report as decisions_report, DecisionBranch, DecisionEdge,
@@ -78,11 +81,12 @@ pub use diff::{
     ProductUse, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey, TwinComponents, Verdict,
     ALTA_CONFIANZA, DEFAULT_FAN_IN,
 };
+pub use display::{display, display_json_value, display_message, DISPLAY_MAX};
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
-    analyze, blake2b, blake2b_hex, grupo_es_espejo, ngrams, statement_count,
-    DuplicatesReport, SkeletonBlock, SkeletonEntry, Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK,
-    MIN_STATEMENTS_FN, N_GRAMA,
+    analyze, blake2b, blake2b_hex, effective_min_statements, effective_min_statements_block,
+    grupo_es_espejo, ngrams, statement_count, DuplicatesReport, SkeletonBlock, SkeletonEntry,
+    Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK, MIN_STATEMENTS_FN, N_GRAMA,
 };
 pub use exists::{
     jaccard as exists_jaccard, query as exists_query, signature_of, ExistsResult, IndexEntry,

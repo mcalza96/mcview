@@ -49,11 +49,16 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
         // al extractor), nunca la extensión del archivo local.
         let src = std::fs::read_to_string(corpus.join(format!("{file}.txt")))
             .unwrap_or_else(|e| panic!("read corpus file {file}: {e}"));
-        let got = extract_for_path(file, &src)
+        let mut got = extract_for_path(file, &src)
             .unwrap_or_else(|| panic!("{file}: .py must dispatch"));
         // Determinism: a second run over the same text is identical.
         let again = extract_for_path(file, &src).expect("dispatch again");
         assert_eq!(got, again, "{file}: extraction is not deterministic");
+        // T-RUST-19BE: el oráculo congelado no conoce la marca de llamada;
+        // la cubren `python_facts.rs` y `calls_19be.rs`.
+        for r in &mut got.ref_sites {
+            r.is_call = false;
+        }
 
         for i in 0..6 {
             tot_golden[i] += counts(want)[i];

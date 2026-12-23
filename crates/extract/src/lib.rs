@@ -125,7 +125,10 @@ fn isolated(rel: &str, f: impl FnOnce() -> Option<FileFacts> + std::panic::Unwin
     match std::panic::catch_unwind(f) {
         Ok(v) => v,
         Err(_) => {
-            eprintln!("mcview-extract: aviso: no se pudo extraer {rel}, se omite");
+            eprintln!(
+                "mcview-extract: aviso: no se pudo extraer {}, se omite",
+                mcview_facts::display(&rel)
+            );
             None
         }
     }

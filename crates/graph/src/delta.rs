@@ -1,10 +1,40 @@
 //! Mutaciones de resolución hacia `EdgeStore` internado (T-RUST-19BW).
 
-use crate::edge_store::EdgeStore;
+use crate::edge_store::{CallSiteRow, EdgeStore};
 use crate::intern::SymId;
 use crate::resolve_index::ResolveIndex;
 use crate::Graph;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Contexto del sitio que la resolución está decidiendo (T-RUST-19BE):
+/// lo pone quien decide (`refer_rust` y pares) justo antes de emitir, y
+/// `emit_symbol_edges` lo consume al registrar el sitio. Así la
+/// procedencia nace en el punto de decisión, no se reconstruye después.
+pub(crate) struct SiteCtx {
+    pub name: String,
+    pub resolution: String,
+    pub receiver_type: Option<String>,
+    /// T-RUST-19BE (rework ronda 1): only actual invocation sites are
+    /// recorded as call rows; type/field/import reads still emit their
+    /// graph edges but leave no row here.
+    pub record: bool,
+}
+
+/// Foto del sitio al entrar a resolverlo: si al salir no hay fila nueva
+/// para `(owner, line, name)`, el sitio no llevó arista y se registra
+/// igual, marcado sin destino (nada se omite en silencio).
+pub(crate) struct SiteSnap {
+    owner: Option<SymId>,
+    line: i64,
+    name: String,
+    before: usize,
+    /// Lectura léxica de un local ligado del dueño (`x` en `x.m()`): no
+    /// es una llamada a un símbolo, así que no deja fila sin destino.
+    local: bool,
+    /// El extractor marcó el sitio como invocación real (19BE rework):
+    /// solo esos sitios dejan fila, emitida o sin destino.
+    call: bool,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct RootAccum {
@@ -35,9 +65,121 @@ pub(crate) struct BuildOut<'a> {
     pub es: &'a mut EdgeStore,
     pub roots: &'a mut RootAccum,
     pub idx: &'a ResolveIndex,
+    pub site: Option<SiteCtx>,
+    /// Whether the site currently being decided is an actual invocation
+    /// (set by `snap_site` or `set_site_call`); `begin_site` captures it.
+    pub site_call: bool,
+    /// Rust build: a tuple constructor whose every chosen target is a
+    /// type symbol (`Tipo(x)`) is not listed as a call (19BE rework);
+    /// in Python/TS `Clase()` does count as a call.
+    pub es_rust: bool,
+    /// The current site's row was emitted but suppressed as a Rust
+    /// tuple constructor; `finish_site` must not re-add it unresolved.
+    pub site_suppressed: bool,
 }
 
 impl BuildOut<'_> {
+    /// Abre el sitio `(line, name)` para la foto de entrada/salida.
+    pub(crate) fn snap_site(
+        &mut self,
+        owner: Option<SymId>,
+        line: i64,
+        name: &str,
+        lexico: bool,
+        es_llamada: bool,
+    ) -> SiteSnap {
+        self.site_call = es_llamada;
+        self.site_suppressed = false;
+        let before = owner
+            .and_then(|o| self.es.call_sites.get(&o))
+            .map_or(0, Vec::len);
+        let local = lexico
+            && owner
+                .and_then(|o| self.idx.locales(o))
+                .is_some_and(|ligados| ligados.contains(name));
+        SiteSnap {
+            owner,
+            line,
+            name: name.to_owned(),
+            before,
+            local,
+            call: es_llamada,
+        }
+    }
+
+    /// Cierra el sitio: si ninguna emisión registró fila para él, deja
+    /// una marcada sin destino con la procedencia de respaldo dada.
+    pub(crate) fn finish_site(
+        &mut self,
+        snap: SiteSnap,
+        resolution: &str,
+        receiver_type: Option<String>,
+    ) {
+        self.site = None;
+        if !snap.call {
+            return;
+        }
+        if self.site_suppressed {
+            return;
+        }
+        let Some(owner) = snap.owner else { return };
+        // Solo las filas nuevas: recorrer todas las del dueño en cada sitio
+        // sería cuadrático en funciones con miles de llamadas.
+        let registrado = self.es.call_sites.get(&owner).is_some_and(|rows| {
+            rows[snap.before..]
+                .iter()
+                .any(|r| r.line == snap.line && r.name == snap.name)
+        });
+        // 19BE rework: en Rust un sitio sin destino cuyo nombre parte
+        // con mayúscula es un constructor de tupla sin símbolo destino
+        // (una variante de otro archivo), no una llamada omitida. Una
+        // llamada real sin destino (nombre en minúscula) sí se lista.
+        let ctor_sin_destino = self.es_rust
+            && snap
+                .name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_uppercase());
+        if !registrado && !snap.local && !ctor_sin_destino {
+            self.es
+                .call_sites
+                .entry(owner)
+                .or_default()
+                .push(CallSiteRow {
+                    line: snap.line,
+                    name: snap.name,
+                    resolution: resolution.to_owned(),
+                    receiver_type,
+                    strong: false,
+                    chosen: Vec::new(),
+                    extra: Vec::new(),
+                });
+        }
+    }
+
+    /// Marks whether the decision now starting is an actual invocation;
+    /// for emission paths that record without a `snap_site` photo first
+    /// (the TS module-resolved helper).
+    pub(crate) fn set_site_call(&mut self, es_llamada: bool) {
+        self.site_call = es_llamada;
+    }
+
+    /// Pone la procedencia que la decisión en curso va a emitir.
+    pub(crate) fn begin_site(
+        &mut self,
+        name: &str,
+        resolution: &str,
+        receiver_type: Option<String>,
+    ) {
+        self.site_suppressed = false;
+        self.site = Some(SiteCtx {
+            name: name.to_owned(),
+            resolution: resolution.to_owned(),
+            receiver_type,
+            record: self.site_call,
+        });
+    }
+
     fn sid_str(&self, id: SymId) -> String {
         self.idx.intern.resolve(id).to_owned()
     }
@@ -100,8 +242,43 @@ impl BuildOut<'_> {
                         .or_default()
                         .push((line, chosen[0]));
                 }
+                // T-RUST-19BE: el sitio queda registrado con la
+                // procedencia que la decisión puso en `site`. Sin
+                // contexto (emisiones internas sin sitio) no hay fila.
+                if let Some(ctx) = self.site.take() {
+                    // 19BE rework: en Rust un constructor de tupla no es
+                    // llamada; si todo destino elegido es un tipo, la
+                    // arista queda pero la fila no.
+                    let es_ctor_tupla = self.es_rust
+                        && !chosen.is_empty()
+                        && chosen.iter().all(|&t| self.idx.es_tipo(t));
+                    if ctx.record && es_ctor_tupla {
+                        self.site_suppressed = true;
+                    }
+                    if ctx.record && !es_ctor_tupla {
+                        self.es
+                            .call_sites
+                            .entry(src)
+                            .or_default()
+                            .push(CallSiteRow {
+                                line,
+                                name: ctx.name.clone(),
+                                resolution: ctx.resolution.clone(),
+                                receiver_type: ctx.receiver_type.clone(),
+                                // Invariant (19BE rework): a `by-name-only`
+                                // row is a weak/distributed resolution, never
+                                // a strong one.
+                                strong: unambiguous
+                                    && !metodo_nativo
+                                    && ctx.resolution != "by-name-only",
+                                chosen: chosen.to_vec(),
+                                extra: extra.to_vec(),
+                            });
+                    }
+                }
             }
             None => {
+                self.site = None;
                 let rel_id = self.idx.file_sym(rel);
                 self.es
                     .module_refs
@@ -140,6 +317,8 @@ impl BuildOut<'_> {
         destinos: &[SymId],
     ) {
         if destinos.is_empty() {
+            // Sin destinos no hay fila ni contexto que heredar (19BE).
+            self.site = None;
             return;
         }
         let cuota = fuerza / destinos.len() as f64;

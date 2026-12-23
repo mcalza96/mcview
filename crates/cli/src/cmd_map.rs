@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::print_no_modules;
+use super::cmd_common::{json_for_display, print_no_modules};
+use mcview_views::display::display;
 use mcview_views::heatmap::{Concentration, FileMass};
 
 /// El JSON de `--map --json` y de `mcview_map`; `rows` son las filas a listar.
@@ -30,14 +31,14 @@ fn print_map(name: &str, rows: &[FileMass], conc: &Concentration, has_modules: b
     // T-ONB-03: con 0 archivos medidos no hay mapa que listar: una frase,
     // sin el «None files concentrate» de la tabla vacía.
     if conc.total == 0 {
-        println!("\n  HEAT MAP — {name}");
+        println!("\n  HEAT MAP — {}", display(name));
         println!("  no files were measured: there is nothing to map yet.\n");
         return;
     }
     if !has_modules {
         print_no_modules();
     }
-    println!("\n  HEAT MAP — {name}");
+    println!("\n  HEAT MAP — {}", display(name));
     println!("  expected usage mass, derived from structure (without executing anything)");
     let c50 = conc
         .archivos_50pct
@@ -53,7 +54,7 @@ fn print_map(name: &str, rows: &[FileMass], conc: &Concentration, has_modules: b
     for f in rows.iter().take(30) {
         let n = std::cmp::max(1, (f.pct / top * ancho as f64) as usize);
         let barra = "█".repeat(n);
-        println!("  {:5.2}% {barra:<ancho$} {}", f.pct, f.file);
+        println!("  {:5.2}% {barra:<ancho$} {}", f.pct, display(&f.file));
     }
     let cold = rows.iter().filter(|f| f.pct < 0.01).count();
     println!("\n  {cold} product files with mass < 0.01% — cold periphery.");
@@ -77,7 +78,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let (rows, conc) = file_rows(index);
     if args.json {
         let out = to_json(&pcfg.name, &rows, &conc);
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
     } else {
         print_map(&pcfg.name, &rows, &conc, !pcfg.modules.is_empty());
     }

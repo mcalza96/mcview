@@ -15,9 +15,11 @@ mod modo;
 mod procedencia;
 mod cmd_atlas;
 mod cmd_blueprint;
+mod cmd_calls;
 mod cmd_common;
 mod cmd_debt;
 mod cmd_diagram;
+mod cmd_doctor;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
@@ -63,6 +65,8 @@ struct Args {
     pub(crate) orient: Option<String>,
     pub(crate) no_twins: bool,
     pub(crate) sequence: Option<String>,
+    /// `--calls FUNC` (T-RUST-19BE): per-call-site resolution listing.
+    pub(crate) calls: Option<String>,
     pub(crate) depth: i64,
     pub(crate) to: Option<String>,
     pub(crate) todas: bool,
@@ -170,6 +174,7 @@ Orienting yourself:
   mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
+  mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved
   mcview --status STATUS [--limit N] [--procedencia]   symbols in one liveness grade
   mcview --exists FILE [--lang ID]    does this already exist, by name or by shape?
   mcview --route NAME [--html]        what a message crosses between two workspace points
@@ -208,7 +213,8 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
-  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, and show the plan (nothing is written yet)
+  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it)
+  mcview doctor [--json]   read-only checks reusing setup detection: one line per check, with the command that fixes it; exits 1 when there are problems
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
   mcview update [--check] [--json]    update mcview itself; the only command that uses the network
@@ -216,7 +222,7 @@ Agents:
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json]\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json] | mcview doctor [--json]\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");
@@ -242,13 +248,13 @@ const KNOWN: &[&str] = &[
     "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
     "--atlas", "--diagram", "--archify", "--svg", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
-    "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
-    "--json-stdin", "--git", "--help", "hook", "skill", "setup", "update",
+    "--reach", "--cross", "--calls", "--check-dead", "--procedencia", "--root", "--symbols",
+    "--json-stdin", "--git", "--help", "hook", "skill", "setup", "doctor", "update",
 ];
 
 /// La parecida más cercana a lo escrito, si la distancia la vuelve
-/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `doctor`
-/// no tiene parecida y no se inventa ninguna.
+/// creíble: `init` -> `--init`, `--orientt` -> `--orient`,
+/// `doctoor` -> `doctor`.
 fn suggestion(other: &str) -> Option<&'static str> {
     let raw = other.split('=').next().unwrap_or(other);
     let buscado = raw.trim_start_matches('-');
@@ -328,6 +334,7 @@ fn parse_args() -> Args {
             "--orient" => a.orient = Some(next_value("--orient")),
             "--no-twins" => a.no_twins = true,
             "--sequence" => a.sequence = Some(next_value("--sequence")),
+            "--calls" => a.calls = Some(next_value("--calls")),
             "--depth" => {
                 let v = next_value("--depth");
                 a.depth = v
@@ -517,10 +524,15 @@ fn main() {
         if raw.first().map(String::as_str) == Some("skill") {
             std::process::exit(cmd_skill::run(&raw[1..]));
         }
-        // T-ONB-08: `setup` detecta y muestra el plan; en esta parte no
-        // lee el proyecto (no abre el índice) ni escribe nada.
+        // T-ONB-08/09: `setup` detecta, muestra el plan y lo aplica tras
+        // una confirmación (o con --yes); no abre el índice para decidir.
         if raw.first().map(String::as_str) == Some("setup") {
             std::process::exit(cmd_setup::run(&raw[1..]));
+        }
+        // T-ONB-13: `doctor` solo lee (misma detección que `setup`); no
+        // abre el índice ni escribe nada.
+        if raw.first().map(String::as_str) == Some("doctor") {
+            std::process::exit(cmd_doctor::run(&raw[1..]));
         }
     }
     let args = parse_args();
@@ -727,6 +739,10 @@ fn run_modes(ctx: &mut Ctx, modo: Modo) {
         }
         Modo::Sequence => {
             let code = cmd_sequence::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Calls => {
+            let code = cmd_calls::run(ctx);
             finish(ctx, code);
         }
         Modo::Route => cmd_route::run(ctx),

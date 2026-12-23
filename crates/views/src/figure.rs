@@ -9,7 +9,14 @@
 /// into `<desc>` instead of being silently truncated.
 pub const TITLE_MAX: usize = 60;
 
-/// Python `html.escape(s, quote=True)`: `&`, `<`, `>`, `"` and `'`.
+/// Python `html.escape(s, quote=True)`: `&`, `<`, `>`, `"` and `'`, más la
+/// parte de T-SEG-01 que el HTML no escapa solo: un control (salvo los
+/// blancos que la estructura del documento sí usa: `\t`, `\n`, `\r`), un
+/// C1, un separador o un invisible/de dirección de
+/// [`crate::display::is_forbidden`] se escribe visible (`\u{200b}`), para
+/// que un nombre del repositorio no pueda hacerse pasar por otra cosa ni
+/// siquiera dentro de una etiqueta. Un texto normal sale byte a byte como
+/// salía.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -19,6 +26,9 @@ pub fn escape(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#x27;"),
+            c if crate::display::is_forbidden(c) && !matches!(c, '\t' | '\n' | '\r') => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32))
+            }
             _ => out.push(c),
         }
     }

@@ -206,6 +206,19 @@ pub(crate) fn copia_intacta(dest: &Path) -> bool {
         })
 }
 
+/// La versión anotada en la copia de `dest` (`.mcview-version`), si la hay.
+/// Sirve para distinguir «intacta y al día» de «intacta de una versión
+/// anterior» sin ejecutar nada.
+pub(crate) fn version_en(dest: &Path) -> Option<String> {
+    let texto = std::fs::read_to_string(dest.join(VERSION_FILE)).ok()?;
+    let v = texto.trim();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v.to_owned())
+    }
+}
+
 /// ¿Hay una copia de la skill en `dest` (con o sin manifiesto)?
 pub(crate) fn hay_copia(dest: &Path) -> bool {
     dest.join("SKILL.md").is_file() || dest.join(MANIFEST_FILE).is_file()

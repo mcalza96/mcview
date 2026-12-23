@@ -435,8 +435,10 @@ struct Reemplazo {
 fn reemplazar(staged: &Path, exe: &Path) -> Result<Reemplazo, String> {
     let bin_dir = exe.parent().ok_or("the executable has no directory")?;
     let tmp = bin_dir.join(format!(".mcview.tmp.{}", std::process::id()));
-    std::fs::copy(staged, &tmp)
-        .map_err(|e| format!("could not copy the new binary next to the current one: {e}"))?;
+    std::fs::copy(staged, &tmp).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("could not copy the new binary next to the current one: {e}")
+    })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -450,6 +452,7 @@ fn reemplazar(staged: &Path, exe: &Path) -> Result<Reemplazo, String> {
         })?;
         if let Err(e) = std::fs::rename(&tmp, exe) {
             let _ = std::fs::rename(&respaldo, exe);
+            let _ = std::fs::remove_file(&tmp);
             return Err(format!("could not put the new binary in place: {e}"));
         }
         let sin_borrar = match std::fs::remove_file(&respaldo) {
@@ -464,6 +467,21 @@ fn reemplazar(staged: &Path, exe: &Path) -> Result<Reemplazo, String> {
         })?;
         Ok(Reemplazo { respaldo_sin_borrar: None })
     }
+}
+
+/// Anota en `estado` lo que quedó instalado, como `scripts/install.sh`.
+fn anotar_estado(estado: &Path, version: &str, sha: &str, url: &str) -> Result<(), String> {
+    std::fs::create_dir_all(estado).map_err(|e| format!("{}: {e}", estado.display()))?;
+    for (nombre, texto) in [
+        ("installed-version.txt", format!("mcview {version}\n")),
+        ("installed-sha.txt", format!("{sha}\n")),
+        ("installed-origin.txt", format!("{url}\n")),
+        ("installed-files.txt", "mcview\n".to_owned()),
+    ] {
+        let destino = estado.join(nombre);
+        std::fs::write(&destino, texto).map_err(|e| format!("{}: {e}", destino.display()))?;
+    }
+    Ok(())
 }
 
 /// Tras reemplazar, el binario nuevo refresca las copias de la skill: su
@@ -808,16 +826,17 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let retiro = retirar_extract(&exe, &estado_dir, &tmp.0);
 
     // Anotar lo que quedó instalado, como hace el instalador.
-    if std::fs::create_dir_all(&estado_dir).is_ok() {
-        let _ = std::fs::write(estado_dir.join("installed-version.txt"), format!("mcview {staged_version}\n"));
-        let _ = std::fs::write(estado_dir.join("installed-sha.txt"), format!("{actual_sha}\n"));
-        let _ = std::fs::write(estado_dir.join("installed-origin.txt"), format!("{url}\n"));
-        let _ = std::fs::write(estado_dir.join("installed-files.txt"), "mcview\n");
-    }
+    let anotado = anotar_estado(&estado_dir, &staged_version, &actual_sha, &url);
 
     let (refrescadas, pendientes) = refrescar_con_nuevo(&exe);
 
     let mut notas: Vec<String> = Vec::new();
+    if let Err(e) = &anotado {
+        notas.push(format!(
+            "the install record could not be written ({e}): the next `mcview update` will not \
+             recognize this binary; run the installer again to repair it"
+        ));
+    }
     if let Some(r) = &retiro.retirado {
         notas.push(format!("removed {}: mcview no longer ships it", r.display()));
     }

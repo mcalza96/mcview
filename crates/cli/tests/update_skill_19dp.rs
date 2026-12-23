@@ -513,3 +513,23 @@ fn json_map_hook_y_mcp_no_nombran_versiones_nuevas() {
     assert!(texto.contains("tools/list") || texto.contains("mcview_"), "{texto}");
     assert!(!texto.contains("9.9.9"), "el MCP nombra la versión nueva: {texto}");
 }
+
+#[test]
+fn update_avisa_si_no_puede_anotar_la_instalacion() {
+    let guarda = common::Dir(fixture("update-sin-registro"));
+    let raiz = guarda.0.clone();
+    let home = raiz.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let base = release_falsa(&raiz, "9.9.9", false);
+    let exe = instalar_copia(&raiz, true);
+    // Un directorio donde va un archivo del registro: escribirlo falla.
+    let origen = estado_de(&raiz).join("installed-origin.txt");
+    fs::remove_file(&origen).unwrap();
+    fs::create_dir(&origen).unwrap();
+    let (code, out, err) = correr(&exe, &home, &home, Some(&base), &["update", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let v = json_de(&out);
+    assert_eq!(v["status"], "updated");
+    let notas = v["notes"].to_string();
+    assert!(notas.contains("install record could not be written"), "{notas}");
+}

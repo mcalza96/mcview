@@ -904,9 +904,10 @@ mcview --reindex          # build the cache
 mcview --exists crates/cli/src/main.rs
 ```
 
-The default shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately:
-lower would catch more real duplication but fire far more often, and a gate that always shouts
-becomes invisible.
+The shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately: lower would
+catch more real duplication but fire far more often, and a gate that always shouts becomes
+invisible. It is fixed: `[duplicates] jaccard_threshold` moves `--duplicates`, not this query.
+`[duplicates] exclude` and `min_statements` do apply here.
 
 ## Agent hooks: orientation before the first read or edit
 

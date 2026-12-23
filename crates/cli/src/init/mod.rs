@@ -14,7 +14,8 @@ pub(crate) mod rust;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use self::common::{Findings, has_real_root, under_src_root, walk, is_test_file, entry_file, detect_external, under_external, WalkDir, Lector, TEST_DIRS, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
+use mcview_views::signals::{es_archivo_de_test, DIRS_TEST};
+use self::common::{Findings, has_real_root, under_src_root, walk, entry_file, detect_external, under_external, WalkDir, Lector, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
@@ -254,7 +255,7 @@ pub fn detect(
         let rel = classify_rel(&d.rel, &out.src_root);
         if d.name.starts_with("scratch") && !out.scratch_dirs.contains(&rel) {
             out.scratch_dirs.push(rel);
-        } else if TEST_DIRS.contains(&d.name.as_str()) && !out.test_dirs.contains(&rel) {
+        } else if DIRS_TEST.contains(&d.name.as_str()) && !out.test_dirs.contains(&rel) {
             out.test_dirs.push(rel);
         } else if EXAMPLE_DIRS.contains(&d.name.as_str()) && !out.example_dirs.contains(&rel) {
             // T-RUST-19Y: los ejemplos van a su área propia, no a auxiliary.
@@ -277,7 +278,7 @@ pub fn detect(
         files.extend(go.iter().cloned());
         let mut vistos = std::collections::BTreeSet::new();
         for f in &files {
-            if !is_test_file(f) || !vistos.insert(f.clone()) {
+            if !es_archivo_de_test(f) || !vistos.insert(f.clone()) {
                 continue;
             }
             // Como `classify_rel`: la comparación es contra la raíz del

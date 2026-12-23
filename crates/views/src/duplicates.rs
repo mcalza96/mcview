@@ -231,30 +231,31 @@ fn intersection_count(a: &[u64], b: &[u64]) -> usize {
     n
 }
 
-/// Top-level statements in a transported skeleton: the count the
-/// minimum-statements rule (`cfg.min_statements`) compares against, read
-/// off the shape itself because the facts carry the skeleton, not the AST
-/// (mirrors `extraction/rs.py:_piezas` for the `|`-joined rows).
+/// The top-level statements of a transported skeleton, each as its own
+/// slice, read off the shape itself because the facts carry the skeleton,
+/// not the AST (mirrors `extraction/rs.py:_piezas` for the `|`-joined rows).
 ///
 /// - Python row: `Module([s1, s2, …])` — elements of the outer list, with
 ///   nested brackets and quoted strings (which may hold commas/brackets)
 ///   skipped at depth.
-/// - Rust row: one shape per statement joined by `|`.
-pub fn statement_count(skeleton: &str) -> usize {
+/// - Every other row: one shape per statement joined by `|`.
+pub fn statements(skeleton: &str) -> Vec<&str> {
     if skeleton.is_empty() {
-        return 0;
+        return Vec::new();
     }
     let Some(rest) = skeleton.strip_prefix("Module([") else {
-        return skeleton.matches('|').count() + 1;
+        return skeleton.split('|').collect();
     };
     if rest.starts_with(']') {
-        return 0;
+        return Vec::new();
     }
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut end = rest.len();
     let mut depth: i32 = 1; // inside Module([
-    let mut commas = 0usize;
     let mut quote: Option<char> = None;
     let mut escaped = false;
-    for c in rest.chars() {
+    for (i, c) in rest.char_indices() {
         if let Some(q) = quote {
             if escaped {
                 escaped = false;
@@ -269,14 +270,25 @@ pub fn statement_count(skeleton: &str) -> usize {
             '\'' | '"' => quote = Some(c),
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 1 => commas += 1,
+            ',' if depth == 1 => {
+                out.push(rest[start..i].trim());
+                start = i + 1;
+            }
             _ => {}
         }
         if depth == 0 {
+            end = i;
             break;
         }
     }
-    commas + 1
+    out.push(rest[start..end].trim());
+    out
+}
+
+/// How many [`statements`] a skeleton has: the count the
+/// minimum-statements rule (`cfg.min_statements`) compares against.
+pub fn statement_count(skeleton: &str) -> usize {
+    statements(skeleton).len()
 }
 
 // ---------------------------------------------------------------------------
@@ -858,7 +870,7 @@ pub fn blake2b_hex(data: &[u8], digest_size: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::statement_count;
+    use super::{statement_count, statements};
 
     #[test]
     fn statement_count_reads_top_level_only() {
@@ -902,6 +914,15 @@ mod tests {
         assert_eq!(
             statement_count("Module([Assign(Call(Name(), Load()), BinOp()), Return(Name())])"),
             2
+        );
+    }
+
+    #[test]
+    fn statements_splits_only_at_the_top_level() {
+        assert_eq!(statements("a|b(c,d)|e"), ["a", "b(c,d)", "e"]);
+        assert_eq!(
+            statements(r"Module([Assign(Name(), [Load(), 'a, \'b']), Expr(Call()), Return()])"),
+            [r"Assign(Name(), [Load(), 'a, \'b'])", "Expr(Call())", "Return()"]
         );
     }
 }

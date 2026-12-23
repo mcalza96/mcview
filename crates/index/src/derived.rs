@@ -1227,7 +1227,7 @@ fn write_exists_memo(
         entries: entries.to_vec(),
     });
     let Some(dir) = path.parent() else { return };
-    if std::fs::create_dir_all(dir).is_err() {
+    if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
     static SEQ: AtomicU64 = AtomicU64::new(0);

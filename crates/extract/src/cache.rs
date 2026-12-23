@@ -999,7 +999,7 @@ impl DiskCache {
     /// decodes at `memcpy` speed. Atomic rename, same as before.
     fn write_pack_map(&self, map: &BTreeMap<String, Value>) {
         let raw = encode_frame(map);
-        if std::fs::create_dir_all(&self.dir).is_err() {
+        if mcview_facts::create_state_dir(&self.dir).is_err() {
             return;
         }
         let tmp = self.dir.join(format!(".tmp-pack-{}", std::process::id()));

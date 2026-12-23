@@ -361,12 +361,14 @@ fn skills_inexistentes(texto: &str) -> Vec<String> {
         .collect()
 }
 
-/// Lo que genera `--init`: el `mcview.toml` recién escrito en un dir vacío.
+/// Lo que genera `--init`: el `mcview.toml` recién escrito en un dir con un
+/// archivo Python (sin código no escribe nada, T-ONB-03).
 fn texto_init_generado() -> String {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_mcview"));
     let cuna = std::env::temp_dir().join(format!("mcview-skill19aj-init-{}", std::process::id()));
     let _ = fs::remove_dir_all(&cuna);
     fs::create_dir_all(&cuna).expect("cuna temporal");
+    fs::write(cuna.join("app.py"), "def main():\n    return 1\n").expect("código de la cuna");
     let salida = Command::new(&bin)
         .arg("--init")
         .current_dir(&cuna)
@@ -374,7 +376,7 @@ fn texto_init_generado() -> String {
         .expect("mcview --init corre");
     assert!(
         salida.status.success(),
-        "mcview --init sale 0 en un dir vacío"
+        "mcview --init sale 0 en un dir con código"
     );
     let texto =
         fs::read_to_string(cuna.join("mcview.toml")).expect("mcview --init escribe mcview.toml");

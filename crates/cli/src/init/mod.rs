@@ -572,6 +572,49 @@ fn classify_rel(dir_rel: &str, src_root: &str) -> String {
 // -------------------------------------------------------------- detect: py
 
 // --------------------------------------------------------------------- CLI
+
+/// Ruta para mostrar: con `/`, sin el prefijo extendido de Windows.
+fn ruta_para_mostrar(p: &Path) -> String {
+    p.display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+}
+
+/// T-ONB-03: `--init` en una subcarpeta de un repo git que tiene arriba
+/// un `mcview.toml` o un manifiesto escribe donde se pidió, y avisa dónde
+/// está esa raíz. Un paquete de un monorepo es un uso legítimo: avisa, no
+/// falla. La búsqueda no pasa de la raíz del repo; sin repo no hay aviso.
+fn aviso_raiz_superior(root: &Path) -> Option<String> {
+    const MANIFIESTOS: &[&str] =
+        &["Cargo.toml", "go.mod", "pyproject.toml", "setup.py", "package.json"];
+    let cwd = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let git = cwd.ancestors().find(|a| a.join(".git").exists())?;
+    let arriba: Vec<&Path> = cwd
+        .ancestors()
+        .skip(1)
+        .take_while(|a| a.starts_with(git))
+        .collect();
+    // Una config ya escrita manda sobre un manifiesto más cercano, y nunca
+    // se propone `--force`: borraría lo que alguien ajustó a mano.
+    if let Some(dir) = arriba.iter().find(|a| a.join("mcview.toml").is_file()) {
+        let dir = ruta_para_mostrar(dir);
+        return Some(format!(
+            "{dir} already has a mcview.toml. The one written here covers only this folder.\n    \
+             To use the one above instead, delete this one and run mcview from here."
+        ));
+    }
+    let (dir, manifiesto) = arriba.iter().find_map(|a| {
+        let m = MANIFIESTOS.iter().find(|m| a.join(m).is_file())?;
+        Some((ruta_para_mostrar(a), m))
+    })?;
+    Some(format!(
+        "{dir} has a {manifiesto}: it looks like the project root. The mcview.toml written \
+         here covers only this folder.\n    \
+         To configure the project instead, run: cd {dir} && mcview --init"
+    ))
+}
+
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut findings = detect(&root, None, None);
@@ -581,6 +624,18 @@ pub fn run(json: bool, force: bool) -> i32 {
             serde_json::to_string_pretty(&findings_json(&findings)).unwrap()
         );
         return 0;
+    }
+    // T-ONB-03: sin ningún archivo de un lenguaje soportado no se escribe
+    // nada (ni con `--force`): una config vacía diría «0 files» para
+    // siempre. Con `--json` la forma se conserva tal cual, arriba.
+    if findings.n_py + findings.n_ts + findings.n_rs + findings.n_go == 0 {
+        eprintln!(
+            "  no supported source files found under {}: mcview reads Python (.py), \
+             TypeScript (.ts/.tsx), Rust (.rs) and Go (.go). Nothing was written; \
+             add a source file in one of those languages and run mcview --init again.",
+            ruta_para_mostrar(&root)
+        );
+        return 1;
     }
     let target = root.join("mcview.toml");
     if target.exists() && !force {
@@ -628,6 +683,10 @@ pub fn run(json: bool, force: bool) -> i32 {
         return 1;
     }
     println!("\n  wrote {}", target.display());
+    // T-ONB-03: en una subcarpeta, el aviso de la raíz va con el resumen.
+    if let Some(aviso) = aviso_raiz_superior(&root) {
+        println!("\n  ⚠ {aviso}");
+    }
     if findings.language == "rust" {
         let rc = rust_root_counts(&findings);
         println!(

@@ -1646,7 +1646,7 @@ const DIFF_BASE_KEEP: usize = 8;
 /// Best effort: a failed write only costs the next diff a fresh build.
 fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     let Some(dir) = path.parent() else { return };
-    if std::fs::create_dir_all(dir).is_err() {
+    if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
     let Ok(bytes) = serde_json::to_vec(snap) else {

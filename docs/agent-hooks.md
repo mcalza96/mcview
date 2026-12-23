@@ -73,7 +73,8 @@ The rules that keep it out of the way:
   is unchanged, or for `MCVIEW_HOOK_CACHE_SECS` (default 600) after it changed: while an agent
   edits, the index changes all the time, but who uses a file hardly does. The session start
   brings the index up to date in a background process, so the first edit does not pay for it.
-- **Worktrees.** `.mcview/` is ignored by git, so a new worktree has no index. There the hook
+- **Worktrees.** `.mcview/` is local state: when mcview creates it, it writes
+  `.mcview/.gitignore` containing `*`, so git ignores it and a new worktree has no index. There the hook
   reads the main checkout's index (found with `git rev-parse --git-common-dir`). When your copy
   of the file differs from the indexed one, it drops from the orientation the symbols whose name
   no longer appears in your copy and the note says how many are gone, or that the file exists

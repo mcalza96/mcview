@@ -15,7 +15,7 @@
 //! the disk layer (the parity oracle).
 
 use mcview_extract::cache::{
-    cache_disabled, facts_identity, facts_identity_hash, facts_text, DiskCache, Value,
+    cache_disabled, facts_hash_hex, facts_identity_hash, facts_text, DiskCache, Value,
 };
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::generated::AttrSource;
@@ -331,9 +331,9 @@ pub(crate) fn extract_one_snapped(
                     // The stored header carries the canonical hash: no need
                     // to decode the value again to name it.
                     facts_identity_hash(&stored_bytes)
-                        .unwrap_or_else(|| sha256_hex(&facts_identity(&stored)))
+                        .unwrap_or_else(|| facts_hash_hex(&stored))
                 }
-                None => sha256_hex(&facts_identity(&stored)),
+                None => facts_hash_hex(&stored),
             };
             Some(((facts, hash), key, None))
         }

@@ -7,12 +7,13 @@
 //! of `key → value`, not compressed as a whole. The key is
 //! `<sha256(content)>-<EXTRACTOR_CODE_HASH>-<sha256(relpath)[..16]>`; the
 //! value is the file's facts in canonical JSON, minified on the write path
-//! and then stored per top-level field (T-OPT-08: `MCF2` + canonical hash +
+//! and then stored per top-level field (T-OPT-08: `MCF3` + canonical hash +
 //! one deflated chunk per field, see [`facts_bytes`]; a reader inflates only
-//! the fields it asks for, and the canonical identity bytes behind the
-//! per-file hash did not change). The readers expand it back to the same
-//! text, which `collect` parses to facts exactly as before. A pack that is
-//! not this frame is a miss.
+//! the fields it asks for. The canonical hash is sha256 of a prefix plus the
+//! compact text itself, no identity compression pass (T-OPT-16): each file's
+//! facts are deflated exactly once, when stored). The readers expand it
+//! back to the same text, which `collect` parses to facts exactly as
+//! before. A pack that is not this frame is a miss.
 //!
 //! The relpath discriminator is not optional: the Rust extractor is
 //! path-aware (T-RUST-04Q resolves `super::`/`crate::` against the file's
@@ -115,21 +116,24 @@ fn hex(bytes: &[u8]) -> String {
 /// check — a miss, never wrong facts. So is a pack without the magic.
 const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 
-/// Magic + version of one stored facts value (T-OPT-08): `MCF2`, then the
-/// canonical hash (32 bytes), a chunk count and one deflated chunk per
-/// top-level field. A reader asks for the fields it needs and inflates only
-/// those: the saved facts are dominated by one field (`ref_sites` is ~86 %
-/// of a real repo), so decoding everything to use a fraction is the cost
-/// this format removes. The identity bytes below stay unchanged, so the
-/// per-file hash and every cache key derived from it survive the format
-/// change; an `MCF1` value is the old format: never served, it is a miss
-/// and gets re-extracted.
-const FACTS_MAGIC: &[u8; 4] = b"MCF2";
+/// Magic + version of one stored facts value (T-OPT-08; bumped by
+/// T-OPT-16): `MCF3`, then the canonical hash (32 bytes), a chunk count and
+/// one deflated chunk per top-level field. A reader asks for the fields it
+/// needs and inflates only those: the saved facts are dominated by one
+/// field (`ref_sites` is ~86 % of a real repo), so decoding everything to
+/// use a fraction is the cost this format removes. The header hash changed
+/// rule with the bump (see [`FACTS_IDENTITY_PREFIX`]), so an `MCF2` value —
+/// whose hash was computed over a deflated copy of the text — is never
+/// served as if it were `MCF3`: it is a miss and gets re-extracted, exactly
+/// like an `MCF1` value.
+const FACTS_MAGIC: &[u8; 4] = b"MCF3";
 
-/// Magic of the canonical identity bytes ([`facts_identity`]): the hash of
-/// a file's facts is the sha256 of `MCF1` + deflate of the compact JSON
-/// text, exactly as since T-RUST-19BC. Storage may change; this must not.
-const FACTS_IDENTITY_MAGIC: &[u8; 4] = b"MCF1";
+/// Domain-separating prefix of the canonical hash ([`facts_hash`]): the
+/// hash of a file's facts is sha256(prefix + compact JSON text), computed
+/// straight from the text with no compression pass (T-OPT-16). The trailing
+/// NUL makes the prefix/text split unambiguous. One place computes it, so
+/// cold, warm and cache-disabled runs all name a file identically.
+const FACTS_IDENTITY_PREFIX: &[u8] = b"mcview-facts-v3\0";
 
 /// Deflate level for stored facts. rscode's 140 MB of facts: level 1 →
 /// 17,8 MB compressing in 0,40 s and expanding in 0,33 s; level 6 →
@@ -141,11 +145,11 @@ const FACTS_LEVEL: u32 = 6;
 /// The stored form of one file's facts: [`FACTS_MAGIC`], the canonical hash,
 /// and one deflated chunk per top-level JSON field (see [`facts_bytes`]).
 /// Deterministic for the same text, which is what lets the per-file hash be
-/// the sha256 of the identity bytes both cold (just encoded) and warm (read
-/// back from the header).
+/// [`facts_hash_hex`] of the text both cold (just encoded) and warm (read
+/// back from the header). The text is deflated once per field here; the
+/// hash needs no compressed copy of it (T-OPT-16).
 pub fn facts_bytes(compacted: &str) -> Vec<u8> {
-    let identity = facts_identity(compacted);
-    let hash = Sha256::digest(&identity);
+    let hash = facts_hash(compacted);
     // One chunk per top-level field, raw text preserved and in the original
     // order (a canonical value round-trips byte-identical). Anything that is
     // not a JSON object is stored as one unnamed chunk, so `facts_text`
@@ -282,15 +286,21 @@ fn key_is(raw: &str, name: &str) -> bool {
     serde_json::from_str::<String>(&format!("\"{raw}\"")).is_ok_and(|k| k == name)
 }
 
-/// The canonical identity bytes of one file's facts: `MCF1` + deflate of the
-/// compact JSON text. [`facts_bytes`] changed the storage format; this did
-/// not, so a file's hash (sha256 of these bytes) and every cache key built
-/// from it are the same before and after.
-pub fn facts_identity(compacted: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(compacted.len() / 8 + 16);
-    out.extend_from_slice(FACTS_IDENTITY_MAGIC);
-    out.extend_from_slice(&deflate_text(compacted));
-    out
+/// The canonical hash of one file's facts: sha256 of
+/// [`FACTS_IDENTITY_PREFIX`] plus the compact JSON text, uncompressed
+/// (T-OPT-16). This is the one place the identity is computed: storing
+/// ([`facts_bytes`]), the warm header read and the cache-disabled path all
+/// derive the same value from the same text.
+pub fn facts_hash(compacted: &str) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(FACTS_IDENTITY_PREFIX);
+    h.update(compacted.as_bytes());
+    h.finalize().into()
+}
+
+/// [`facts_hash`] in hex, the per-file hash `collect` reports.
+pub fn facts_hash_hex(compacted: &str) -> String {
+    hex(&facts_hash(compacted))
 }
 
 /// Header and chunks of one stored value: the canonical hash plus
@@ -371,8 +381,9 @@ pub fn facts_field(stored: &[u8], name: &str) -> Option<Option<String>> {
     }
 }
 
-/// The canonical hash carried in the header (sha256 of [`facts_identity`]):
-/// the per-file hash the warm run reports without decoding anything.
+/// The canonical hash carried in the header ([`facts_hash_hex`] of the
+/// compact text): the per-file hash the warm run reports without decoding
+/// anything.
 pub fn facts_identity_hash(stored: &[u8]) -> Option<String> {
     let frame = facts_frame(stored)?;
     Some(frame.hash.iter().map(|b| format!("{b:02x}")).collect())
@@ -809,8 +820,8 @@ impl DiskCache {
     /// (`collect`) compact once and store here — routing through [`put`]
     /// would parse + serialize the ~70 KB value a second time on every
     /// cold miss. Returns the bytes the pack now holds for `key` (the
-    /// caller hashes them: the per-file hash is the sha256 of the stored
-    /// value, identical cold and warm). All other callers keep using
+    /// caller hashes them: the per-file hash is [`facts_hash_hex`] of the
+    /// compacted text, identical cold and warm). All other callers keep using
     /// [`put`].
     pub fn put_precompacted(&self, key: &str, compacted: &str) -> Arc<[u8]> {
         let value: Arc<[u8]> = if compacted.is_empty() {
@@ -1301,7 +1312,7 @@ mod tests {
     fn binary_frame_roundtrips() {
         // El marco binario hace roundtrip byte-exacto; lo ajeno se filtra
         // y lo truncado es miss, no pánico. Los hechos vivos viajan en su
-        // formato (MCF2): un texto plano bajo clave viva es el
+        // formato (MCF3): un texto plano bajo clave viva es el
         // formato viejo y no se sirve.
         let k = cache_key(b"fn main() {}", "src/lib.rs");
         let mut map: BTreeMap<String, Value> = BTreeMap::new();
@@ -1423,8 +1434,9 @@ mod tests {
 
     #[test]
     fn facts_fields_are_read_one_at_a_time_and_the_hash_is_canonical() {
-        // T-OPT-08: cada campo se infla solo y el hash del encabezado es el
-        // de la identidad canónica (MCF1), no el de los bytes guardados.
+        // T-OPT-08: cada campo se infla solo. T-OPT-16: el hash del
+        // encabezado es el de la identidad canónica (prefijo + texto, sin
+        // comprimir), no el de los bytes guardados.
         let text = r#"{"a":[1,2],"b":"x","c":{"d":true}}"#;
         let packed = facts_bytes(text);
         assert_eq!(
@@ -1440,7 +1452,7 @@ mod tests {
             Some("{\"d\":true}")
         );
         assert_eq!(facts_field(&packed, "z"), Some(None), "ausente no es daño");
-        let want: String = Sha256::digest(facts_identity(text))
+        let want: String = Sha256::digest(format!("mcview-facts-v3\0{text}"))
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
@@ -1452,10 +1464,50 @@ mod tests {
 
     #[test]
     fn old_facts_format_is_a_miss() {
-        // Un pack del formato anterior (MCF1) se descarta: el archivo se
-        // vuelve a extraer en vez de servir bytes viejos.
+        // Un pack del formato anterior (MCF1 o MCF2) se descarta: el
+        // archivo se vuelve a extraer en vez de servir bytes viejos.
         let key = cache_key(b"fn main() {}", "src/lib.rs");
         assert_eq!(classify_value(&key, b"MCF1viejo"), None);
+        assert_eq!(classify_value(&key, b"MCF2viejo"), None);
+    }
+
+    #[test]
+    fn previous_format_pack_is_discarded_and_rebuilt_like_cold() {
+        // T-OPT-16: un valor MCF2 estructuralmente válido (una marca
+        // anterior, con el hash calculado sobre una copia deflate del
+        // texto) no se sirve como MCF3: el pack se descarta, el archivo se
+        // rehace y responde igual que en frío, con el hash nuevo.
+        let text = "{\"symbols\":[]}";
+        let chunk = deflate_text(text);
+        let mut old = Vec::new();
+        old.extend_from_slice(b"MCF2");
+        old.extend_from_slice(&[0u8; 32]);
+        old.extend_from_slice(&1u16.to_le_bytes());
+        old.extend_from_slice(&0u16.to_le_bytes());
+        old.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+        old.extend_from_slice(&chunk);
+        assert_eq!(facts_text(&old), None, "la marca anterior no se sirve");
+        assert_eq!(facts_identity_hash(&old), None);
+        let root = temp_root("mcf2-pack");
+        let dir = cache_dir(&root);
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        let mut raw: BTreeMap<String, Value> = BTreeMap::new();
+        raw.insert(key.clone(), Value::Bytes(Arc::from(old)));
+        std::fs::write(dir.join(PACK_NAME), encode_frame(&raw)).expect("plant MCF2 pack");
+        let cache = DiskCache::new(&root);
+        assert_eq!(cache.get(&key), None, "marca anterior: miss, se rehace");
+        let stored = cache.put_precompacted(&key, text);
+        assert_eq!(
+            facts_identity_hash(&stored).as_deref(),
+            Some(facts_hash_hex(text).as_str()),
+            "el valor rehecho lleva el hash nuevo"
+        );
+        assert_eq!(cache.get(&key).as_deref(), Some(text));
+        cache.flush();
+        let warm = DiskCache::new(&root);
+        assert_eq!(warm.get(&key).as_deref(), Some(text), "igual que en frío");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

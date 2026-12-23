@@ -567,7 +567,7 @@ impl Index {
         })
     }
 
-    /// One pending file's `decorators`, inflating only that MCF2 chunk: the
+    /// One pending file's `decorators`, inflating only that MCF3 chunk: the
     /// single field [`TestScope`] reads. An absent or damaged value
     /// re-extracts the file (same recovery as [`Index::decode_pending`]).
     fn decode_pending_decorators(
@@ -1851,7 +1851,7 @@ mod tests {
     fn test_scope_from_the_fast_path_equals_the_one_from_all_facts() {
         // T-RUST-19DF: TestScope answers per file. On the fast path it
         // decodes single files itself (`decode_pending`), so it must read
-        // the MCF2 chunks exactly like the fully materialized facts do.
+        // the MCF3 chunks exactly like the fully materialized facts do.
         // `MCVIEW_EXTRACT_NO_CACHE` is process-wide: hold the lock so no
         // parallel test disables the cache under these opens.
         let _env = crate::test_env::lock();

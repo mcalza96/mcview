@@ -193,6 +193,78 @@ pub struct PatternReceiver {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<u32>,
 }
+/// Un paso para derivar el tipo de un receptor en el grafo
+/// (T-RUST-19BD), extensión del mecanismo diferido de T-RUST-19EB: el
+/// extractor registra lo que falta por resolver y el grafo lo completa
+/// donde se ven todos los archivos, con tope de 8 pasos. `Root` es un
+/// tipo ya escrito (parámetro, anotación, `self`, literal); `Field` baja
+/// por un campo declarado en otro archivo; los tres `*Return` piden el
+/// tipo de retorno declarado de una función libre, de un asociado
+/// (`Pila::new`) o de un método sobre el tipo corriente. `unwrapped`
+/// marca el `?` sobre `Result`/`Option`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReceiverStep {
+    Root {
+        name: String,
+        path: String,
+    },
+    Field {
+        field: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<u32>,
+    },
+    MethodReturn {
+        method: String,
+        #[serde(default)]
+        unwrapped: bool,
+    },
+    AssocReturn {
+        owner: String,
+        owner_path: String,
+        method: String,
+        #[serde(default)]
+        unwrapped: bool,
+    },
+    FreeReturn {
+        name: String,
+        module: String,
+        #[serde(default)]
+        unwrapped: bool,
+    },
+}
+
+/// Un método cuyo tipo de receptor se deriva en el grafo (T-RUST-19BD):
+/// `line`/`method`/`receiver` localizan la llamada (`receiver` es el
+/// local, o `""` para una cadena sin nombre) y `steps` la cadena de
+/// tipos hasta el receptor. Vacío en las demás filas; se omite cuando
+/// está vacío.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeferredReceiver {
+    pub line: u32,
+    pub method: String,
+    pub receiver: String,
+    pub steps: Vec<ReceiverStep>,
+}
+
+/// El retorno declarado de una función de este archivo (T-RUST-19BD):
+/// `line`/`name` localizan el símbolo; `owner`/`owner_path` el tipo del
+/// `impl` (`""` en una libre); `type_name`/`type_path` el tipo simple
+/// declarado devolver (`Self` ya traducido al dueño), `wrapped` si iba
+/// en `Result<…>`/`Option<…>`. Solo viaja cuando el tipo es del proyecto
+/// según el propio archivo; el grafo exige además definición única.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FnReturn {
+    pub line: u32,
+    pub name: String,
+    pub owner: String,
+    pub owner_path: String,
+    pub type_name: String,
+    pub type_path: String,
+    #[serde(default)]
+    pub wrapped: bool,
+}
+
 /// Una condición `#[cfg(…)]` sobre una función (T-RUST-19AH):
 /// `line`/`name` localizan el símbolo; `cfg` es el texto interior crudo
 /// del predicado (`unix`, `windows`, `target_os = "linux"`,
@@ -414,6 +486,15 @@ pub struct FileFacts {
     /// cuando está vacío.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pattern_receivers: Vec<PatternReceiver>,
+    /// Métodos cuyo receptor se deriva de un tipo declarado en otro
+    /// archivo (T-RUST-19BD), en orden de walk. Vacío en las demás
+    /// filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred_receivers: Vec<DeferredReceiver>,
+    /// Retornos declarados de este archivo (T-RUST-19BD), en orden de
+    /// walk. Vacío en las demás filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fn_returns: Vec<FnReturn>,
 }
 
 #[cfg(test)]

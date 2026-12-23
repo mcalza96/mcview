@@ -7,7 +7,7 @@ mod common;
 use common::*;
 
 use mcview_extract::{extract_for_path, extract_rust, FileFacts, LocaleScope};
-use mcview_facts::{BlockEntry, DecoratorEntry, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{BlockEntry, DecoratorEntry, FnReturn, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -183,6 +183,17 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         directive: String::new(),
         decl_fields: Vec::new(),
         pattern_receivers: Vec::new(),
+        deferred_receivers: Vec::new(),
+        // T-RUST-19BD: `nuevo` declara devolver `Self` (= `Contador`).
+        fn_returns: vec![FnReturn {
+            line: 16,
+            name: "nuevo".to_owned(),
+            owner: "Contador".to_owned(),
+            owner_path: "Contador".to_owned(),
+            type_name: "Contador".to_owned(),
+            type_path: "Contador".to_owned(),
+            wrapped: false,
+        }],
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -224,6 +235,8 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         directive: String::new(),
         decl_fields: Vec::new(),
         pattern_receivers: Vec::new(),
+        deferred_receivers: Vec::new(),
+        fn_returns: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

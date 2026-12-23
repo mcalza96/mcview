@@ -1969,6 +1969,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         directive: directriz,
         decl_fields: Vec::new(),
         pattern_receivers: Vec::new(),
+        deferred_receivers: Vec::new(),
+        fn_returns: Vec::new(),
     })
 }
 
@@ -2080,6 +2082,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         directive: String::new(),
         decl_fields: Vec::new(),
         pattern_receivers: Vec::new(),
+        deferred_receivers: Vec::new(),
+        fn_returns: Vec::new(),
     })
 }
 

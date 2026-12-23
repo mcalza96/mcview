@@ -5,6 +5,8 @@
 //! (`cmd_map::file_rows` plus `heatmap::by_module`, as `--map` and
 //! `--modules` compute them), liveness grades (`cmd_status::listado`,
 //! the `--status` listing) — plus product files over a line threshold.
+//! Duplicate groups and near pairs made only of test code are set
+//! aside and counted, under the same test-code rule as liveness.
 //! There is deliberately no total score: a composite number is not
 //! refutable, and once it exists it becomes the goal instead of the
 //! code. `--since REF` computes the same panel at REF through
@@ -14,7 +16,7 @@
 use super::cmd_common::{config_dir_abs, repo_of};
 use super::{Args, Ctx};
 use mcview_index::Index;
-use mcview_views::duplicates::{group_is_generated, DuplicatesReport};
+use mcview_views::duplicates::{group_is_generated, DupSymbol, DuplicatesReport};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -82,7 +84,9 @@ pub(crate) struct DebtPanel {
     pub(crate) duplicate_groups: usize,
     pub(crate) redundant_copies: usize,
     pub(crate) duplicate_examples: Vec<DuplicateExample>,
+    pub(crate) duplicate_test_groups_omitted: usize,
     pub(crate) near_pairs: usize,
+    pub(crate) near_test_pairs_omitted: usize,
     pub(crate) near_examples: Vec<NearExample>,
     pub(crate) split_lines: usize,
     pub(crate) split_symbols: usize,
@@ -152,13 +156,28 @@ pub(crate) fn compute(index: &mut Index, inflation: f64) -> DebtPanel {
             BTreeSet::new(),
         )
     });
-    panel.duplicate_groups = report.type12.len();
-    panel.redundant_copies = report
+    // Groups and pairs made only of test code are set aside and
+    // counted, with the same rule as the liveness grades below
+    // (`test_scope`, or a test by name or file): writing a repeated
+    // test is not debt. A group mixing product and test stays.
+    // `--duplicates` is untouched: it reads the full report.
+    let scope = index.test_scope();
+    let es_test_symbol = |s: &DupSymbol| {
+        scope.is_test(&s.file, s.line, &s.name) || mcview_views::signals::es_test(&s.name, &s.file)
+    };
+    let grupo_es_test = |symbols: &[DupSymbol]| {
+        !symbols.is_empty() && symbols.iter().all(|s| es_test_symbol(s))
+    };
+    let (grupos_test, mut groups): (Vec<_>, Vec<_>) = report
         .type12
+        .iter()
+        .partition(|g| grupo_es_test(&g.symbols));
+    panel.duplicate_test_groups_omitted = grupos_test.len();
+    panel.duplicate_groups = groups.len();
+    panel.redundant_copies = groups
         .iter()
         .map(|g| g.symbols.len().saturating_sub(1))
         .sum();
-    let mut groups: Vec<&mcview_views::duplicates::Type12Group> = report.type12.iter().collect();
     groups.sort_by(|a, b| {
         group_is_generated(&a.symbols, &generated)
             .cmp(&group_is_generated(&b.symbols, &generated))
@@ -184,11 +203,15 @@ pub(crate) fn compute(index: &mut Index, inflation: f64) -> DebtPanel {
             }
         })
         .collect();
-    panel.near_pairs = report.type3.len();
+    let (pares_test, mut pairs): (Vec<_>, Vec<_>) = report
+        .type3
+        .iter()
+        .partition(|p| es_test_symbol(&p.a) && es_test_symbol(&p.b));
+    panel.near_test_pairs_omitted = pares_test.len();
+    panel.near_pairs = pairs.len();
     let pair_generated = |p: &mcview_views::duplicates::Type3Pair| {
         group_is_generated(&[p.a.clone(), p.b.clone()], &generated)
     };
-    let mut pairs: Vec<&mcview_views::duplicates::Type3Pair> = report.type3.iter().collect();
     pairs.sort_by(|a, b| {
         pair_generated(a)
             .cmp(&pair_generated(b))
@@ -336,6 +359,7 @@ fn panel_json(p: &DebtPanel) -> serde_json::Value {
             "duplicates": {
                 "groups": p.duplicate_groups,
                 "redundant_copies": p.redundant_copies,
+                "test_groups_omitted": p.duplicate_test_groups_omitted,
                 "examples": p.duplicate_examples.iter().map(|e| serde_json::json!({
                     "copies": e.copies,
                     "names": e.names,
@@ -345,6 +369,7 @@ fn panel_json(p: &DebtPanel) -> serde_json::Value {
             },
             "near_duplicates": {
                 "pairs": p.near_pairs,
+                "test_pairs_omitted": p.near_test_pairs_omitted,
                 "examples": p.near_examples.iter().map(|e| serde_json::json!({
                     "jaccard": e.jaccard,
                     "tokens": e.tokens,
@@ -422,9 +447,17 @@ fn delta_json(before: &DebtPanel, after: &DebtPanel) -> serde_json::Value {
         "duplicates": {
             "groups": delta(before.duplicate_groups, after.duplicate_groups),
             "redundant_copies": delta(before.redundant_copies, after.redundant_copies),
+            "test_groups_omitted": delta(
+                before.duplicate_test_groups_omitted,
+                after.duplicate_test_groups_omitted,
+            ),
         },
         "near_duplicates": {
             "pairs": delta(before.near_pairs, after.near_pairs),
+            "test_pairs_omitted": delta(
+                before.near_test_pairs_omitted,
+                after.near_test_pairs_omitted,
+            ),
         },
         "split_lines": {
             "lines": delta(before.split_lines, after.split_lines),
@@ -498,6 +531,12 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
     } else if after.duplicate_groups > 0 {
         println!("      … all of them — mcview --duplicates");
     }
+    if after.duplicate_test_groups_omitted > 0 {
+        println!(
+            "      ({} duplicate groups are test code, set aside — mcview --duplicates lists them)",
+            after.duplicate_test_groups_omitted
+        );
+    }
 
     println!(
         "  Near duplicates (type 3): {} pairs",
@@ -514,6 +553,12 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
         );
     } else if after.near_pairs > 0 {
         println!("      … all of them — mcview --duplicates");
+    }
+    if after.near_test_pairs_omitted > 0 {
+        println!(
+            "      ({} near pairs are test code, set aside — mcview --duplicates lists them)",
+            after.near_test_pairs_omitted
+        );
     }
 
     println!(

@@ -33,6 +33,23 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+fn proyecto_rust(name: &str, main_rs: &str) -> PathBuf {
+    let dir = fixture(name);
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+         [roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n",
+    );
+    write(&dir, "src/main.rs", main_rs);
+    dir
+}
+
 fn proyecto_con_copias(name: &str) -> PathBuf {
     let dir = fixture(name);
     write(&dir, "mcview.toml", TOML_MINI);
@@ -207,4 +224,230 @@ fn debt_no_cuenta_los_tests_como_deuda() {
         vivos(&despues)["alive_not_product_tests_omitted"].as_u64().unwrap() >= 1,
         "{despues}"
     );
+}
+
+// T-RUST-19EI: los duplicados formados solo por tests también quedan
+// aparte en `--debt` (con la misma regla que liveness); un grupo que
+// mezcla producto y test se queda, y `--duplicates` no cambia.
+
+const RUST_CON_MIXTO_Y_TESTS: &str = r#"fn apoyo(n: i32) -> i32 {
+    n + 1
+}
+
+fn registra(n: i32) {}
+
+fn copia_producto() {
+    let a = apoyo(1);
+    let b = apoyo(2);
+    let c = apoyo(3);
+    let total = a + b + c;
+    registra(total);
+}
+
+fn main() {
+    copia_producto();
+    registra(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_copia_producto() {
+        let a = apoyo(1);
+        let b = apoyo(2);
+        let c = apoyo(3);
+        let total = a + b + c;
+        registra(total);
+    }
+
+    #[test]
+    fn test_copia_uno() {
+        let a = apoyo(4);
+        let b = apoyo(5);
+        let total = a * b;
+        let extra = total + 1;
+        assert_eq!(extra, 31);
+    }
+
+    #[test]
+    fn test_copia_dos() {
+        let a = apoyo(4);
+        let b = apoyo(5);
+        let total = a * b;
+        let extra = total + 1;
+        assert_eq!(extra, 31);
+    }
+
+    #[test]
+    fn test_cerca_uno() {
+        let a = apoyo(1);
+        let b = apoyo(2);
+        let c = apoyo(3);
+        let d = apoyo(4);
+        let e = apoyo(5);
+        let f = apoyo(6);
+        let g = apoyo(7);
+        let h = apoyo(8);
+        let total = a + b + c + d + e + f + g + h;
+        assert_eq!(total, 44);
+    }
+
+    #[test]
+    fn test_cerca_dos() {
+        let a = apoyo(1);
+        let b = apoyo(2);
+        let c = apoyo(3);
+        let d = apoyo(4);
+        let e = apoyo(5);
+        let f = apoyo(6);
+        let g = apoyo(7);
+        let h = apoyo(8);
+        let total = a + b + c + d + e + f + g + h;
+        assert_eq!(total, 44);
+        assert_eq!(total * 2, 88);
+    }
+}
+"#;
+
+#[test]
+fn debt_aparta_el_grupo_y_el_par_solo_de_tests_y_deja_el_mixto() {
+    let dir = proyecto_rust("debt-dup-tests", RUST_CON_MIXTO_Y_TESTS);
+    let v = json(&dir, &["--debt"]);
+    let dup = &v["signals"]["duplicates"];
+    // Queda solo el grupo mixto (producto + test); el grupo de dos
+    // tests idénticos queda aparte, contado.
+    assert_eq!(dup["groups"], 1, "{v}");
+    assert_eq!(dup["redundant_copies"], 1, "{v}");
+    assert_eq!(dup["test_groups_omitted"], 1, "{v}");
+    let nombres = dup["examples"][0]["names"].clone();
+    assert_eq!(nombres, serde_json::json!(["copia_producto", "test_copia_producto"]), "{v}");
+    // El par cercano de dos tests también queda aparte, contado.
+    assert_eq!(v["signals"]["near_duplicates"]["pairs"], 0, "{v}");
+    assert_eq!(v["signals"]["near_duplicates"]["test_pairs_omitted"], 1, "{v}");
+
+    let (code, out, err) = run(&dir, &["--debt"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("1 groups · 1 redundant copies"), "{out}");
+    assert!(
+        out.contains("(1 duplicate groups are test code, set aside"),
+        "{out}"
+    );
+    assert!(
+        out.contains("(1 near pairs are test code, set aside"),
+        "{out}"
+    );
+
+    // `--duplicates` no cambia: sigue listando todo, tests incluidos.
+    let (code, out, err) = run(&dir, &["--duplicates"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("test_copia_uno") && out.contains("test_copia_dos"), "{out}");
+    assert!(out.contains("test_cerca_uno") && out.contains("test_cerca_dos"), "{out}");
+    assert!(out.contains("copia_producto"), "{out}");
+}
+
+const RUST_UN_TEST: &str = r#"fn apoyo(n: i32) -> i32 {
+    n + 1
+}
+
+fn registra(n: i32) {}
+
+fn copia_producto() {
+    let a = apoyo(1);
+    let b = apoyo(2);
+    let c = apoyo(3);
+    let total = a + b + c;
+    registra(total);
+}
+
+fn main() {
+    copia_producto();
+    registra(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_copia_uno() {
+        let a = apoyo(4);
+        let b = apoyo(5);
+        let total = a * b;
+        let extra = total + 1;
+        assert_eq!(extra, 31);
+    }
+}
+"#;
+
+const RUST_DOS_TESTS: &str = r#"fn apoyo(n: i32) -> i32 {
+    n + 1
+}
+
+fn registra(n: i32) {}
+
+fn copia_producto() {
+    let a = apoyo(1);
+    let b = apoyo(2);
+    let c = apoyo(3);
+    let total = a + b + c;
+    registra(total);
+}
+
+fn main() {
+    copia_producto();
+    registra(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_copia_uno() {
+        let a = apoyo(4);
+        let b = apoyo(5);
+        let total = a * b;
+        let extra = total + 1;
+        assert_eq!(extra, 31);
+    }
+
+    #[test]
+    fn test_copia_dos() {
+        let a = apoyo(4);
+        let b = apoyo(5);
+        let total = a * b;
+        let extra = total + 1;
+        assert_eq!(extra, 31);
+    }
+}
+"#;
+
+#[test]
+fn debt_since_al_agregar_un_test_repetido_no_suma_deuda() {
+    let dir = proyecto_rust("debt-since-test", RUST_UN_TEST);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+
+    // Agregar el segundo test idéntico: `--duplicates` ve el grupo,
+    // pero `--since` compara con la misma regla en los dos lados, así
+    // que la deuda no sube y el apartado pasa de 0 a 1.
+    write(&dir, "src/main.rs", RUST_DOS_TESTS);
+    let v = json(&dir, &["--debt", "--since", &base]);
+    assert_eq!(v["before"]["signals"]["duplicates"]["groups"], 0, "{v}");
+    assert_eq!(v["before"]["signals"]["duplicates"]["test_groups_omitted"], 0, "{v}");
+    assert_eq!(v["after"]["signals"]["duplicates"]["groups"], 0, "{v}");
+    assert_eq!(v["after"]["signals"]["duplicates"]["test_groups_omitted"], 1, "{v}");
+    assert_eq!(v["delta"]["duplicates"]["groups"], 0, "{v}");
+    assert_eq!(v["delta"]["duplicates"]["redundant_copies"], 0, "{v}");
+    assert_eq!(v["delta"]["duplicates"]["test_groups_omitted"], 1, "{v}");
+
+    let (code, out, err) = run(&dir, &["--duplicates"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("test_copia_uno") && out.contains("test_copia_dos"), "{out}");
 }

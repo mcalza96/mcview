@@ -723,9 +723,11 @@ fn detectar(
     }
     // PATH (T-ONB-10): el perfil de la terminal en uso y si el directorio
     // de este binario ya está ahí. Solo lee el perfil (`cmd_setup_path`).
+    let zdotdir = std::env::var_os("ZDOTDIR").map(PathBuf::from);
     let path_plan = crate::cmd_setup_path::plan_path(
         home,
         entorno.xdg_config_home.as_deref(),
+        zdotdir.as_deref(),
         shell_env,
         cfg!(target_os = "macos"),
         cfg!(unix),

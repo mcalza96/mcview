@@ -7,12 +7,16 @@
 //!
 //! - La terminal sale de `$SHELL` (`bash`, `zsh`, `fish`; otra shell POSIX
 //!   o desconocida cae a `~/.profile`): `bash` usa `~/.bashrc` en Linux y
-//!   `~/.bash_profile` en macOS, `zsh` usa `~/.zshrc` y `fish` usa
+//!   en macOS el primero que exista de `.bash_profile`, `.bash_login`,
+//!   `.profile` (en ese orden; si no hay ninguno se crea `.bash_profile`),
+//!   `zsh` usa `$ZDOTDIR/.zshrc` si `ZDOTDIR` está definida y no vacía
+//!   (si no, `~/.zshrc`) y `fish` usa
 //!   `$XDG_CONFIG_HOME/fish/config.fish` (o `~/.config/fish/config.fish`).
 //! - El bloque es una línea entre `# >>> mcview PATH >>>` y
 //!   `# <<< mcview PATH <<<` (`export PATH="…:$PATH"` en POSIX y
 //!   `fish_add_path` en `fish`). La copia previa va a `<perfil>.mcview-bak`
-//!   y solo se escribe cuando el perfil ya existía, antes de tocarlo.
+//!   y solo se escribe cuando el perfil ya existía, antes de tocarlo, con
+//!   los permisos del original desde que se crea.
 //! - Las funciones de texto son puras (reciben el contenido y el destino),
 //!   así se prueban por terminal en cualquier sistema operativo, también
 //!   en Windows. La única lectura/escritura queda en `plan_path` (solo lee)
@@ -65,11 +69,15 @@ impl Shell {
     }
 }
 
-/// El perfil de `shell` bajo `hogar`: `xdg_config_home` solo mueve a `fish`.
+/// El perfil de `shell` bajo `hogar`: `xdg_config_home` solo mueve a
+/// `fish` y `zdotdir` (solo si está definida y no vacía) solo mueve a
+/// `zsh`. Para `bash` en macOS el que exista lo elige `perfil_bash_macos`
+/// en el plan; acá queda el que se crearía si no hay ninguno.
 pub(crate) fn perfil_para(
     shell: Shell,
     hogar: &Path,
     xdg_config_home: Option<&Path>,
+    zdotdir: Option<&Path>,
     es_macos: bool,
 ) -> PathBuf {
     match shell {
@@ -80,7 +88,10 @@ pub(crate) fn perfil_para(
                 hogar.join(".bashrc")
             }
         }
-        Shell::Zsh => hogar.join(".zshrc"),
+        Shell::Zsh => zdotdir
+            .filter(|z| !z.as_os_str().is_empty())
+            .map(|z| z.join(".zshrc"))
+            .unwrap_or_else(|| hogar.join(".zshrc")),
         Shell::Fish => xdg_config_home
             .map(Path::to_path_buf)
             .unwrap_or_else(|| hogar.join(".config"))
@@ -88,6 +99,23 @@ pub(crate) fn perfil_para(
             .join("config.fish"),
         Shell::Posix => hogar.join(".profile"),
     }
+}
+
+/// Los perfiles que lee un `bash` de login en macOS, en orden: se lee
+/// solo el primero que exista.
+pub(crate) const PERFILES_BASH_MACOS: [&str; 3] =
+    [".bash_profile", ".bash_login", ".profile"];
+
+/// El perfil de un `bash` de login en macOS según cuáles existen: el
+/// primero de `PERFILES_BASH_MACOS` que exista; si no hay ninguno, el que
+/// se crea (`.bash_profile`), para no tapar un `.profile` que ya hubiera.
+pub(crate) fn perfil_bash_macos(hogar: &Path, existen: &[&str]) -> PathBuf {
+    for nombre in PERFILES_BASH_MACOS {
+        if existen.contains(&nombre) {
+            return hogar.join(nombre);
+        }
+    }
+    hogar.join(PERFILES_BASH_MACOS[0])
 }
 
 /// La copia previa de un perfil: el nombre del perfil más `.mcview-bak`
@@ -210,8 +238,74 @@ fn formas_dir(dir: &Path, hogar: Option<&Path>) -> Vec<String> {
     formas
 }
 
+/// Los caracteres que pueden pegar a una entrada de `PATH` en una línea
+/// de perfil sin formar parte de ella (comillas, separadores, espacios).
+fn es_delimitador(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '\'' | ':' | ';' | '=' | '(' | ')' | '{' | '}')
+}
+
+/// ¿`forma` aparece en `linea` como entrada completa? Pegada a otra cosa
+/// no cuenta: `…/bin2` o `…/bin/sub` no son `…/bin`, pero una `/` final
+/// antes del separador sí (`…/bin/:$PATH`).
+fn contiene_entrada(linea: &str, forma: &str) -> bool {
+    if forma.is_empty() {
+        return false;
+    }
+    for (i, _) in linea.match_indices(forma) {
+        let antes_ok =
+            i == 0 || linea[..i].chars().last().is_some_and(es_delimitador);
+        if !antes_ok {
+            continue;
+        }
+        let resto = &linea[i + forma.len()..];
+        let sin_barras = resto.trim_start_matches('/');
+        let despues_ok = resto.is_empty()
+            || resto.chars().next().is_some_and(es_delimitador)
+            || (resto.starts_with('/')
+                && (sin_barras.is_empty()
+                    || sin_barras.chars().next().is_some_and(es_delimitador)));
+        if despues_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// ¿La línea asigna `PATH` (con o sin `export`)? El nombre debe ser
+/// exactamente `PATH`: `MANPATH` o `PATHS` no cuentan. Ante la duda
+/// devuelve false: repetir una entrada no daña.
+fn asigna_path(t: &str) -> bool {
+    let mut resto = t;
+    if let Some(r) = resto.strip_prefix("export") {
+        if r.starts_with(|c: char| c.is_whitespace()) {
+            resto = r.trim_start();
+        }
+    }
+    let Some(r) = resto.strip_prefix("PATH") else {
+        return false;
+    };
+    let r = r.strip_prefix('+').unwrap_or(r);
+    r.trim_start_matches(|c: char| c.is_whitespace())
+        .starts_with('=')
+}
+
+/// ¿La línea de fish agrega al `PATH`: `fish_add_path …` o
+/// `set … PATH …`? Otra variable (`MANPATH`, `fish_user_paths`) no cuenta.
+fn fish_agrega_path(t: &str) -> bool {
+    fn palabra(w: &str) -> &str {
+        w.trim_matches(|c| c == '"' || c == '\'' || c == ';')
+    }
+    let mut palabras = t.split_whitespace().map(palabra);
+    match palabras.next() {
+        Some("fish_add_path") => true,
+        Some("set") => palabras.any(|w| w == "PATH"),
+        _ => false,
+    }
+}
+
 /// ¿Alguna línea que no es comentario ya agrega `dir` al `PATH` a mano?
-/// Una línea comentada no cuenta: no se ejecuta.
+/// Una línea comentada no cuenta: no se ejecuta. Solo cuenta una entrada
+/// completa del directorio en una asignación a `PATH`.
 fn linea_manual(texto: &str, shell: Shell, dir: &Path, hogar: Option<&Path>) -> bool {
     let formas = formas_dir(dir, hogar);
     texto.lines().any(|linea| {
@@ -219,16 +313,10 @@ fn linea_manual(texto: &str, shell: Shell, dir: &Path, hogar: Option<&Path>) -> 
         if t.is_empty() || t.starts_with('#') {
             return false;
         }
+        let es_entrada = |f: &String| contiene_entrada(t, f);
         match shell {
-            Shell::Fish => {
-                (t.contains("fish_add_path") || t.starts_with("set "))
-                    && formas.iter().any(|f| t.contains(f.as_str()))
-            }
-            _ => {
-                t.contains("PATH")
-                    && (t.contains("export") || t.starts_with("PATH="))
-                    && formas.iter().any(|f| t.contains(f.as_str()))
-            }
+            Shell::Fish => fish_agrega_path(t) && formas.iter().any(es_entrada),
+            _ => asigna_path(t) && formas.iter().any(es_entrada),
         }
     })
 }
@@ -349,6 +437,7 @@ fn sin_hogar() -> EstadoPath {
 pub(crate) fn plan_path(
     hogar: Option<&Path>,
     xdg_config_home: Option<&Path>,
+    zdotdir: Option<&Path>,
     shell_env: Option<&str>,
     es_macos: bool,
     soportado: bool,
@@ -375,7 +464,18 @@ pub(crate) fn plan_path(
             estado: sin_hogar(),
         };
     };
-    let perfil = perfil_para(shell, hogar, xdg_config_home, es_macos);
+    let perfil = if shell == Shell::Bash && es_macos {
+        // Un bash de login en macOS lee solo el primer perfil que exista:
+        // se toca ese, y solo se crea `.bash_profile` si no hay ninguno.
+        let existen: Vec<&str> = PERFILES_BASH_MACOS
+            .iter()
+            .copied()
+            .filter(|nombre| hogar.join(nombre).exists())
+            .collect();
+        perfil_bash_macos(hogar, &existen)
+    } else {
+        perfil_para(shell, hogar, xdg_config_home, zdotdir, es_macos)
+    };
     if omitido {
         return PathPlan {
             shell,
@@ -414,6 +514,45 @@ pub(crate) fn plan_path(
     }
 }
 
+/// Escribe la copia previa con los permisos del perfil original: nace
+/// con esos permisos y, si ya había una copia más abierta, se le ponen
+/// los del original antes de escribir el contenido, para que un perfil
+/// con secretos nunca quede legible para otros usuarios.
+fn escribir_copia(
+    ruta: &Path,
+    texto: &str,
+    permisos: Option<&std::fs::Permissions>,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // Al crear se suma el bit de escritura del dueño (un original de
+        // solo lectura igual se puede copiar); los permisos exactos se
+        // ponen antes de escribir el contenido.
+        let modo = permisos.map_or(0o666, |p| (p.mode() & 0o7777) | 0o200);
+        let mut archivo = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(modo)
+            .open(ruta)?;
+        if let Some(p) = permisos {
+            archivo.set_permissions(p.clone())?;
+        }
+        archivo.write_all(texto.as_bytes())?;
+        return Ok(());
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(ruta, texto)?;
+        if let Some(p) = permisos {
+            std::fs::set_permissions(ruta, p.clone())?;
+        }
+        Ok(())
+    }
+}
+
 /// Aplica `con_bloque` sobre el perfil de disco: si hay que cambiar algo,
 /// primero deja la copia previa (cuando el perfil ya existía) y recién
 /// después escribe. Si el directorio ya está, no escribe nada ni refresca
@@ -448,7 +587,8 @@ pub(crate) fn asegurar_en_perfil(
     }
     let backup = if existia {
         let ruta = ruta_backup(perfil);
-        std::fs::write(&ruta, &texto).map_err(|e| {
+        let permisos = std::fs::metadata(perfil).ok().map(|m| m.permissions());
+        escribir_copia(&ruta, &texto, permisos.as_ref()).map_err(|e| {
             format!(
                 "could not write the backup {}: {e}; {} was not touched",
                 ruta.display(),
@@ -496,37 +636,74 @@ mod tests {
         let xdg = hogar.join(".config");
         let config_fish = xdg.join("fish").join("config.fish");
         assert_eq!(
-            perfil_para(Shell::Bash, &hogar, None, false),
+            perfil_para(Shell::Bash, &hogar, None, None, false),
             hogar.join(".bashrc")
         );
         assert_eq!(
-            perfil_para(Shell::Bash, &hogar, None, true),
+            perfil_para(Shell::Bash, &hogar, None, None, true),
             hogar.join(".bash_profile")
         );
         assert_eq!(
-            perfil_para(Shell::Zsh, &hogar, None, false),
+            perfil_para(Shell::Zsh, &hogar, None, None, false),
             hogar.join(".zshrc")
         );
         assert_eq!(
-            perfil_para(Shell::Zsh, &hogar, None, true),
+            perfil_para(Shell::Zsh, &hogar, None, None, true),
             hogar.join(".zshrc")
         );
+        // Con ZDOTDIR definida y no vacía, zsh lee de ahí; vacía no manda.
+        let zdotdir = hogar.join("zdot");
         assert_eq!(
-            perfil_para(Shell::Fish, &hogar, Some(&xdg), false),
+            perfil_para(Shell::Zsh, &hogar, None, Some(&zdotdir), false),
+            zdotdir.join(".zshrc")
+        );
+        assert_eq!(
+            perfil_para(Shell::Zsh, &hogar, None, Some(Path::new("")), false),
+            hogar.join(".zshrc")
+        );
+        // ZDOTDIR no mueve a las demás shells.
+        assert_eq!(
+            perfil_para(Shell::Bash, &hogar, None, Some(&zdotdir), false),
+            hogar.join(".bashrc")
+        );
+        assert_eq!(
+            perfil_para(Shell::Fish, &hogar, Some(&xdg), None, false),
             config_fish
         );
         assert_eq!(
-            perfil_para(Shell::Fish, &hogar, None, false),
+            perfil_para(Shell::Fish, &hogar, None, None, false),
             config_fish
         );
         let xdg_especial = PathBuf::from("xdg");
         assert_eq!(
-            perfil_para(Shell::Fish, &hogar, Some(&xdg_especial), false),
+            perfil_para(Shell::Fish, &hogar, Some(&xdg_especial), None, false),
             xdg_especial.join("fish").join("config.fish")
         );
         assert_eq!(
-            perfil_para(Shell::Posix, &hogar, None, true),
+            perfil_para(Shell::Posix, &hogar, None, None, true),
             hogar.join(".profile")
+        );
+    }
+
+    #[test]
+    fn bash_en_macos_usa_el_primer_perfil_que_existe() {
+        let hogar = hogar();
+        assert_eq!(perfil_bash_macos(&hogar, &[]), hogar.join(".bash_profile"));
+        assert_eq!(
+            perfil_bash_macos(&hogar, &[".profile"]),
+            hogar.join(".profile")
+        );
+        assert_eq!(
+            perfil_bash_macos(&hogar, &[".bash_login", ".profile"]),
+            hogar.join(".bash_login")
+        );
+        assert_eq!(
+            perfil_bash_macos(&hogar, &[".profile", ".bash_login"]),
+            hogar.join(".bash_login")
+        );
+        assert_eq!(
+            perfil_bash_macos(&hogar, &[".bash_profile", ".bash_login", ".profile"]),
+            hogar.join(".bash_profile")
         );
     }
 
@@ -644,6 +821,100 @@ mod tests {
     }
 
     #[test]
+    fn una_ruta_que_solo_empieza_igual_no_cuenta_como_hecha() {
+        let d = dir();
+        let txt = d.display().to_string();
+        let hogar_buf = hogar();
+        let hogar = hogar_buf.as_path();
+        // Solo comparte el comienzo, es una subruta, o es el prefijo en
+        // `~/…`/`$HOME/…`: no agrega el directorio, así que el bloque va.
+        for linea in [
+            format!("export PATH=\"{txt}2:$PATH\"\n"),
+            format!("export PATH=\"{txt}/sub:$PATH\"\n"),
+            "export PATH=\"~/.local/bin2:$PATH\"\n".to_owned(),
+            "export PATH=\"$HOME/.local/bin2:$PATH\"\n".to_owned(),
+            "export PATH=\"$HOME/.local/bin/sub:$PATH\"\n".to_owned(),
+        ] {
+            let (_, cambio) =
+                con_bloque(&linea, Shell::Bash, &d, Some(hogar)).unwrap();
+            assert_eq!(cambio, Cambio::Agregado, "{linea}");
+        }
+        let prefijo_fish = format!("fish_add_path '{txt}2'\n");
+        let (_, cambio) =
+            con_bloque(&prefijo_fish, Shell::Fish, &d, Some(hogar)).unwrap();
+        assert_eq!(cambio, Cambio::Agregado, "{prefijo_fish}");
+        // Entrada completa, también con `/` final: ya está, sin duplicar.
+        for linea in [
+            format!("export PATH=\"{txt}/:$PATH\"\n"),
+            format!("export PATH=\"$PATH:{txt}\"\n"),
+            format!("export PATH=\"{txt}:$PATH\"\n"),
+            "export PATH=\"$HOME/.local/bin/:$PATH\"\n".to_owned(),
+            "export PATH=\"~/.local/bin:$PATH\"\n".to_owned(),
+            format!("PATH=\"{txt}:$PATH\"\n"),
+        ] {
+            let (out, cambio) =
+                con_bloque(&linea, Shell::Bash, &d, Some(hogar)).unwrap();
+            assert_eq!(cambio, Cambio::YaEstaba, "{linea}");
+            assert_eq!(out, linea);
+        }
+        let completa_fish = format!("fish_add_path '{txt}/'\n");
+        let (out, cambio) =
+            con_bloque(&completa_fish, Shell::Fish, &d, Some(hogar)).unwrap();
+        assert_eq!(cambio, Cambio::YaEstaba, "{completa_fish}");
+        assert_eq!(out, completa_fish);
+    }
+
+    #[test]
+    fn solo_una_asignacion_a_path_cuenta_como_hecha() {
+        let d = dir();
+        let txt = d.display().to_string();
+        let hogar_buf = hogar();
+        let hogar = hogar_buf.as_path();
+        // Otra variable que menciona el directorio (o empieza con PATH):
+        // no agrega al PATH, así que el bloque va.
+        for linea in [
+            format!("export MANPATH=\"{txt}/man\"\n"),
+            format!("export MANPATH=\"{txt}\"\n"),
+            format!("MANPATH=\"{txt}:$MANPATH\"\n"),
+            format!("export PATHS=\"{txt}:$PATHS\"\n"),
+        ] {
+            let (_, cambio) =
+                con_bloque(&linea, Shell::Bash, &d, Some(hogar)).unwrap();
+            assert_eq!(cambio, Cambio::Agregado, "{linea}");
+        }
+        for linea in [
+            format!("set -gx MANPATH {txt}\n"),
+            format!("set -gx fish_user_paths {txt}\n"),
+            format!("set -gx PATHS {txt}\n"),
+        ] {
+            let (_, cambio) =
+                con_bloque(&linea, Shell::Fish, &d, Some(hogar)).unwrap();
+            assert_eq!(cambio, Cambio::Agregado, "{linea}");
+        }
+        // Asignación a PATH, con o sin export (y en fish, `set … PATH`):
+        // ya está.
+        for linea in [
+            format!("export PATH=\"{txt}:$PATH\"\n"),
+            format!("PATH=\"{txt}:$PATH\"\n"),
+        ] {
+            let (out, cambio) =
+                con_bloque(&linea, Shell::Bash, &d, Some(hogar)).unwrap();
+            assert_eq!(cambio, Cambio::YaEstaba, "{linea}");
+            assert_eq!(out, linea);
+        }
+        for linea in [
+            format!("set -gx PATH {txt} $PATH\n"),
+            format!("set PATH {txt}\n"),
+            format!("fish_add_path {txt}\n"),
+        ] {
+            let (out, cambio) =
+                con_bloque(&linea, Shell::Fish, &d, Some(hogar)).unwrap();
+            assert_eq!(cambio, Cambio::YaEstaba, "{linea}");
+            assert_eq!(out, linea);
+        }
+    }
+
+    #[test]
     fn las_marcas_desbalanceadas_no_se_tocan() {
         let d = dir();
         for texto in [
@@ -715,6 +986,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn la_copia_previa_conserva_los_permisos_del_original() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = temporal("permisos");
+        let d = dir();
+        let modo_de = |p: &Path| {
+            std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+        };
+        // Sin copia previa: la copia nace con los permisos del original.
+        let perfil = base.join(".zshrc");
+        std::fs::write(&perfil, "# mia\n").unwrap();
+        std::fs::set_permissions(&perfil, std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+        asegurar_en_perfil(&perfil, Shell::Zsh, &d, None).unwrap();
+        assert_eq!(modo_de(&ruta_backup(&perfil)), 0o600);
+        assert_eq!(
+            std::fs::read_to_string(ruta_backup(&perfil)).unwrap(),
+            "# mia\n"
+        );
+        // Con una copia previa más abierta: también queda como el original.
+        let perfil = base.join(".bashrc");
+        std::fs::write(&perfil, "# mia bash\n").unwrap();
+        std::fs::set_permissions(&perfil, std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let copia = ruta_backup(&perfil);
+        std::fs::write(&copia, "copia vieja\n").unwrap();
+        std::fs::set_permissions(&copia, std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        asegurar_en_perfil(&perfil, Shell::Bash, &d, None).unwrap();
+        assert_eq!(modo_de(&copia), 0o600);
+        assert_eq!(std::fs::read_to_string(&copia).unwrap(), "# mia bash\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn asegurar_con_marcas_malas_no_toca_el_archivo() {
         let base = temporal("malformado");
@@ -736,6 +1042,7 @@ mod tests {
         let p = plan_path(
             Some(&base),
             None,
+            None,
             Some("/usr/bin/zsh"),
             false,
             true,
@@ -750,6 +1057,7 @@ mod tests {
         let p = plan_path(
             Some(&base),
             None,
+            None,
             Some("/usr/bin/zsh"),
             false,
             true,
@@ -761,6 +1069,7 @@ mod tests {
         // --no-path: omitido, aunque el perfil no exista.
         let p = plan_path(
             Some(&base),
+            None,
             None,
             Some("/bin/bash"),
             false,
@@ -774,6 +1083,7 @@ mod tests {
         let p = plan_path(
             Some(&base),
             None,
+            None,
             Some("/bin/bash"),
             false,
             false,
@@ -782,8 +1092,90 @@ mod tests {
         );
         assert!(matches!(p.estado, EstadoPath::NoAplica(_)));
         assert_eq!(p.perfil, None);
-        let p = plan_path(None, None, None, false, true, false, &d);
+        let p = plan_path(None, None, None, None, false, true, false, &d);
         assert!(matches!(p.estado, EstadoPath::NoAplica(_)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn el_plan_usa_zdotdir_y_el_primer_perfil_bash_en_macos() {
+        let base = temporal("planzdot");
+        let d = dir();
+        // zsh con ZDOTDIR: el perfil vive ahí, no en el HOME.
+        let zdotdir = base.join("zdot");
+        std::fs::create_dir_all(&zdotdir).unwrap();
+        let p = plan_path(
+            Some(&base),
+            None,
+            Some(&zdotdir),
+            Some("/usr/bin/zsh"),
+            false,
+            true,
+            false,
+            &d,
+        );
+        assert_eq!(p.perfil, Some(zdotdir.join(".zshrc")));
+        assert_eq!(p.estado, EstadoPath::Falta);
+        // ZDOTDIR vacía no manda: vuelve al HOME.
+        let p = plan_path(
+            Some(&base),
+            None,
+            Some(Path::new("")),
+            Some("/usr/bin/zsh"),
+            false,
+            true,
+            false,
+            &d,
+        );
+        assert_eq!(p.perfil, Some(base.join(".zshrc")));
+        // bash en macOS: el primero que exista; si no hay ninguno, se crea
+        // `.bash_profile`. En Linux estos archivos no cambian nada.
+        let p = plan_path(
+            Some(&base),
+            None,
+            None,
+            Some("/bin/bash"),
+            true,
+            true,
+            false,
+            &d,
+        );
+        assert_eq!(p.perfil, Some(base.join(".bash_profile")));
+        std::fs::write(base.join(".profile"), "# mia\n").unwrap();
+        let p = plan_path(
+            Some(&base),
+            None,
+            None,
+            Some("/bin/bash"),
+            true,
+            true,
+            false,
+            &d,
+        );
+        assert_eq!(p.perfil, Some(base.join(".profile")));
+        std::fs::write(base.join(".bash_login"), "# mia\n").unwrap();
+        let p = plan_path(
+            Some(&base),
+            None,
+            None,
+            Some("/bin/bash"),
+            true,
+            true,
+            false,
+            &d,
+        );
+        assert_eq!(p.perfil, Some(base.join(".bash_login")));
+        let p = plan_path(
+            Some(&base),
+            None,
+            None,
+            Some("/bin/bash"),
+            false,
+            true,
+            false,
+            &d,
+        );
+        assert_eq!(p.perfil, Some(base.join(".bashrc")));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -27,6 +27,7 @@ fn config() -> Config {
         plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: Vec::new(),
+        go_packages: Vec::new(),
         external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),

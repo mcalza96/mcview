@@ -180,6 +180,14 @@ dirs = ["entrypoints/worker.py", "entrypoints/main.py", "tests/"]
 product_dirs = ["entrypoints/worker.py", "entrypoints/main.py"]
 ```
 
+For Go, `--init` reads the `go.mod` module and declares each non-test, non-generated
+`package main` file with `func main()` — `cmd/*/main.go` included — in `dirs` and
+`product_dirs`, with its provenance in a comment, the same rule as Rust binaries (a `main`
+under an `examples/` folder stays an example). A module with no `main` is a library: instead
+of `dirs` it declares the new `[roots] go_packages` key, one entry per package folder with
+no recursion (`go_packages = [".", "doc"]`), and the exported names of those packages —
+methods included — are its public API; nothing under `internal/` is API.
+
 Checked against a config a human had written by hand for a 740-file backend, `--init` derived the
 two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
 not decide it flagged as candidates, and the whole census difference was those flagged roots.

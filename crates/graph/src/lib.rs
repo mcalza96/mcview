@@ -1324,6 +1324,35 @@ fn resolve(
     } else {
         None
     };
+    // T-ONB-01 (espejo para Go): un archivo Go declarado exacto en `dirs`
+    // (`is_exact_root_file`) que define un `func main()` de nivel superior
+    // en `package main` siembra solo esa `main` como `root_module`; el
+    // resto vive si algo lo alcanza. `sembrar_go` sigue sembrando
+    // `go_main`/`go_init` como antes. Las carpetas declaradas no cambian.
+    let paquete_go = facts
+        .symbols
+        .iter()
+        .find_map(|(_, _, _, _, m)| (!m.is_empty()).then(|| m.clone()))
+        .unwrap_or_default();
+    let linea_main_go: Option<i64> = if cfg.language == "go"
+        && cfg.is_exact_root_file(rel)
+        && paquete_go == "main"
+    {
+        idx.file_syms(rel).and_then(|lst| {
+            lst.iter().copied().find_map(|sid| {
+                let key = idx.sym_key(sid);
+                let s = g.symbols.get(key)?;
+                (idx.name(sid) == "main"
+                    && s.kind == "function"
+                    && idx.top_level(sid)
+                    && !g.dueno.contains_key(key))
+                .then_some(s.line)
+            })
+        })
+    } else {
+        None
+    };
+    let linea_main_tope = linea_main_tope.or(linea_main_go);
 
     // Entradas efectivas: las del extractor más una vacía por símbolo sin
     // entrada. Espejo del padding de `extraction/rs.py` (el extractor Rust
@@ -4636,8 +4665,18 @@ fn sembrar_go(
         go.vivos_de_interfaces(&dir)
     };
     let en_producto = cfg.is_product_dir(rel);
+    // T-ONB-01: `func init()` lo ejecuta Go sin que nadie lo llame: en un
+    // archivo que no es de test (ni de ejemplo, ni externo) cuenta como
+    // raíz de producto aunque el archivo no esté en `product_dirs`.
+    let init_es_producto = !es_test
+        && !matches!(cfg.area_of(rel), "test" | "examples")
+        && !cfg.is_external(rel);
+    // T-ONB-01: la API exportada de un paquete declarado en
+    // `[roots] go_packages` (biblioteca sin `main`) es producto sin
+    // recursión; el resto mantiene la regla de `product_dirs`.
+    let en_pkg_go = cfg.is_go_package_dir(rel);
     let mut sembrar = |razon: &str, sid: SymId, producto: bool| {
-        out.add_root(razon.to_owned(), sid, producto && en_producto);
+        out.add_root(razon.to_owned(), sid, producto);
     };
     for (nombre, clase, linea, _fin, _modulo) in &facts.symbols {
         let sid = por_sitio
@@ -4649,14 +4688,14 @@ fn sembrar_go(
         };
         let sid_key = idx.sym_key(sid);
         if generado {
-            sembrar("generated", sid, true);
+            sembrar("generated", sid, en_producto);
             continue;
         }
         if *clase == "function" && nombre == "main" && paquete == "main" {
-            sembrar("go_main", sid, true);
+            sembrar("go_main", sid, en_producto);
         }
         if *clase == "function" && nombre == "init" {
-            sembrar("go_init", sid, true);
+            sembrar("go_init", sid, init_es_producto);
         }
         if es_test && *clase == "function" && es_raiz_test_go(nombre) {
             sembrar("go_test", sid, false);
@@ -4664,14 +4703,14 @@ fn sembrar_go(
         // La API vive en archivos de build: el `_test.go` no se
         // compila al paquete (sus exportados son solo raíz de test).
         if !es_test && paquete != "main" && !interno && es_exportado_go(nombre) {
-            sembrar("go_api", sid, true);
+            sembrar("go_api", sid, en_producto || en_pkg_go);
         }
         if *clase == "function"
             && g.dueno.contains_key(sid_key)
             && (METODOS_GO_IMPLICITOS.binary_search(&nombre.as_str()).is_ok()
                 || vivos_iface.contains(nombre))
         {
-            sembrar("go_interface", sid, true);
+            sembrar("go_interface", sid, en_producto);
         }
     }
 }

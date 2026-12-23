@@ -20,7 +20,7 @@ use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
-use self::render::{declaradas, render, findings_json};
+use self::render::{declaradas, render, findings_json, solo_raices_sin_producto};
 use super::invocaciones::podado;
 
 // ------------------------------- T-RUST-19AL retorno (h/i, M-758)
@@ -339,7 +339,7 @@ pub fn detect(
 
     match out.language.as_str() {
         "rust" => detect_rs(root, &walked, &mut out),
-        "go" => detect_go(root, &mut out),
+        "go" => detect_go(root, &go, &mut out),
         "typescript" => detect_ts(root, &walked, &mut out, &mut lector),
         _ => detect_py(root, &py, &mut out, &mut lector),
     }
@@ -475,6 +475,12 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
         push(&f.in_config(rel));
     }
     for (rel, _) in &f.rust_bins {
+        push(&f.in_config(rel));
+    }
+    // T-ONB-01: los `main.go` de Go que `--init` escribiría en `dirs`.
+    // `go_packages` no entra: no es una raíz de `dirs`, es la API que el
+    // grafo productiza por su clave propia.
+    for (rel, _) in &f.go_bins {
         push(&f.in_config(rel));
     }
     for (rel, _) in &f.rust_libs {
@@ -682,6 +688,10 @@ pub fn run(json: bool, force: bool) -> i32 {
                 findings.test_files.len()
             );
         }
+    }
+    if solo_raices_sin_producto(&findings) {
+        println!("\n  ⚠ only test roots were found: no product root is declared, so the census");
+        println!("    will not serve until you declare where this project starts (see mcview.toml).");
     }
     if !has_real_root(&findings) {
         println!("\n  ⚠ nothing real was found: no root is declared, so code nobody calls");

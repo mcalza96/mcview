@@ -567,7 +567,10 @@ fn layout_inner(diagram: &Diagram, diff: Option<&DiagramDiff>) -> PlacedDiagram 
     let mut sublabel = vec![String::new(); ids.len()];
     for (i, n) in diagram.nodes.iter().enumerate() {
         let full = if n.name.is_empty() { n.id.clone() } else { n.name.clone() };
-        let sub = format!("{:.1}% mass · {} symbols", n.mass_pct, n.symbols);
+        let sub = n
+            .sublabel
+            .clone()
+            .unwrap_or_else(|| format!("{:.1}% mass · {} symbols", n.mass_pct, n.symbols));
         let name_max = (MAX_BOX_W - 2 * PAD_X) as f64;
         let shown = truncate_to_width(&full, name_max, NAME_FONT);
         let need = text_width(&shown, NAME_FONT)

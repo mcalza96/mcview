@@ -371,7 +371,12 @@ if let Some(entry) = args.sequence.clone() {
         return 2;
     }
     if args.html {
-        let comando = std::env::args().collect::<Vec<_>>().join(" ");
+        // The page names the tool, never the binary's path.
+        let mut comando = "mcview".to_owned();
+        for arg in std::env::args().skip(1) {
+            comando.push(' ');
+            comando.push_str(&arg);
+        }
         let idx = graph_ref.index();
         println!(
             "{}",

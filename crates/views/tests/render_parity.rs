@@ -313,8 +313,10 @@ fn journey_svg_parses_with_viewbox_and_declared_counts() {
     let o = oracle();
     let svg = journey_draw(&o.value().journey.tree, &lane_of(&o.value().journey.lanes));
     let (_title, desc) = check_svg_skeleton(&svg, "journey");
+    // The last two steps share a lane consecutively, so T-DIA-04
+    // folds them into one group: 4 steps draw as 3 marks.
     assert!(
-        svg.contains("viewBox=\"0 0 816 282\""),
+        svg.contains("viewBox=\"0 0 684 282\""),
         "viewBox covers the full figure"
     );
     let steps = journey_flatten(&o.value().journey.tree, &lane_of(&o.value().journey.lanes));
@@ -325,19 +327,32 @@ fn journey_svg_parses_with_viewbox_and_declared_counts() {
         .count();
     let vistos = steps.iter().filter(|s| s.ejecutado == Some(true)).count();
     let esperado = format!(
-        "{} steps in order across {} lanes, {cruces} of them crossing between repositories; {vistos} were seen executing.",
+        "{} steps in order across {} lanes, folded into 3 groups (1 of them holding 2 consecutive steps in one lane); {cruces} of them crossing between repositories; {vistos} were seen executing.",
         steps.len(),
         lanes.len()
     );
     println!("journey desc: {desc}");
     assert_eq!(desc, esperado, "<desc> declares the measured counts");
     assert_eq!((steps.len(), lanes.len(), cruces, vistos), (4, 3, 1, 1));
-    assert_eq!(svg.matches("<circle").count(), 5, "4 steps + 1 seen ring");
-    assert_eq!(svg.matches("<path").count(), 3, "one elbow per gap");
+    assert_eq!(
+        svg.matches("<circle").count(),
+        4,
+        "3 folded groups + 1 seen ring"
+    );
+    assert_eq!(
+        svg.matches("<path").count(),
+        2,
+        "one elbow per gap between groups"
+    );
     assert_eq!(
         svg.matches("<g>").count(),
-        4,
-        "each tooltip wrapped in its own <g>"
+        2,
+        "each single-step tooltip wrapped in its own <g>"
+    );
+    assert_eq!(
+        svg.matches("<g class=\"grupo\"").count(),
+        1,
+        "the folded pair is one focusable group"
     );
     // The xmlns namespace URI is not a fetch: strip it before looking
     // for network markers.

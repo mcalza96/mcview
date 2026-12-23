@@ -578,21 +578,12 @@ pub(crate) fn run(ctx: &mut Ctx) {
             }
             if args.html {
                 if let Some(fd) = &flow_data {
-                    let files_set: BTreeSet<String> =
-                        brief.files.iter().cloned().collect();
-                    let seq = mcview_views::flow::mermaid_sequence(
-                        &fd.outcome,
-                        &brief.target,
-                        9,
-                    );
-                    let map = mcview_views::flow::mermaid(
-                        &fd.outcome,
-                        &brief.target,
-                        &fd.usan,
-                        &fd.depende,
-                        &mcview_views::flow::internal_parts(&files_set, 5),
-                    );
-                    let comando = std::env::args().collect::<Vec<_>>().join(" ");
+                    // The page names the tool, never the binary's path.
+                    let mut comando = "mcview".to_owned();
+                    for arg in std::env::args().skip(1) {
+                        comando.push(' ');
+                        comando.push_str(&arg);
+                    }
                     let bf = mcview_views::page::BriefFlow {
                         flow: &fd.outcome,
                         usan: &fd.usan,
@@ -601,7 +592,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     };
                     println!(
                         "{}",
-                        mcview_views::page::render(&brief, Some(bf), &seq, &map, &comando)
+                        mcview_views::page::render(&brief, Some(bf), &comando)
                     );
                     return;
                 }

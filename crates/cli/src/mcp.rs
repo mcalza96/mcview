@@ -169,6 +169,15 @@ fn py_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, Cal
     }
 }
 
+/// A non-negative integer argument; rejects negative values with an error.
+fn non_negative_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, CallErr> {
+    let v = py_int(args, key, default)?;
+    if v < 0 {
+        return fail(format!("'{key}' needs an integer, 0 or more"));
+    }
+    Ok(v)
+}
+
 // --------------------------------------------------------------------- project
 
 struct Project {
@@ -451,7 +460,7 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
             ))
         }
     }
-    let limit = py_int(args, "limit", 25)?;
+    let limit = non_negative_int(args, "limit", 25)?;
     let (d, v) = crate::cmd_diff::compute(
         Path::new(&repo),
         cfg_path,
@@ -478,10 +487,10 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
 }
 
 fn tool_map(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let lim = non_negative_int(args, "limit", 25)?;
     let (vgraph, rank, _pcfg) = server.snapshot();
     let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
     let conc = mcview_views::heatmap::concentration(&rows);
-    let lim = py_int(args, "limit", 25)?;
     let rows = &rows[..crate::cmd_common::py_slice_len(rows.len(), lim)];
     let out = crate::cmd_map::to_json(&server.fresh_cfg.name, rows, &conc);
     Ok(with_caveat(out, CAVEAT_MASS))
@@ -492,6 +501,7 @@ fn tool_status(
     args: &Map<String, Value>,
     cfg_path: &str,
 ) -> Result<Value, CallErr> {
+    let lim = non_negative_int(args, "limit", 25)?;
     let level_v = args.get("level");
     let has_level = level_v.map(truthy).unwrap_or(false);
     let (vgraph, _rank, _pcfg) = server.snapshot();
@@ -516,7 +526,6 @@ fn tool_status(
             ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
         ]));
     }
-    let lim = py_int(args, "limit", 25)?;
     let level_name = level_v.and_then(Value::as_str).unwrap_or("");
     // T-RUST-19DS: un nivel que no existe no puede volver como
     // `total: 0` y parecer un nivel vacío; se nombran los válidos.

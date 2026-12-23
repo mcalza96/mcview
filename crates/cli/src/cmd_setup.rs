@@ -1,4 +1,4 @@
-//! `mcview setup [--yes] [--dry-run] [--json]` (T-ONB-08/09): detecta el
+//! `mcview setup [--yes] [--dry-run] [--json] [--hooks]` (T-ONB-08/09/11): detecta el
 //! proyecto, los agentes instalados, si `mcview` está en el `PATH` y qué está
 //! ya hecho, muestra el plan y —con una sola pregunta `Apply? [Y/n]`, o sin
 //! ella con `--yes`— lo aplica: escribe el `mcview.toml` del proyecto, instala
@@ -26,6 +26,12 @@
 //!   (`$SHELL`), con copia previa del perfil; `--no-path` lo salta y si el
 //!   directorio ya está en el perfil no se agrega nada. Si el `mcview` del
 //!   `PATH` es otro binario, se avisa y se registra este.
+//! - Los hooks solo entran con `--hooks` (actúan en cada sesión): se
+//!   fusionan en la configuración de cada agente detectado, con copia
+//!   previa y sin tocar las ajenas; un archivo ilegible no se toca y se
+//!   imprime el bloque para pegar. La lógica vive en
+//!   `cmd_setup_hooks.rs`; acá solo se enchufa. Codex además pide aprobar
+//!   los hooks nuevos con `/hooks`, y el plan y el resultado lo avisan.
 //! - La decisión de salida es una función pura (`decidir`) que recibe si hay
 //!   terminal, y la respuesta a la pregunta otra (`confirmar`), para probarlas
 //!   sin una terminal real. Sin terminal y sin `--yes` se muestra el plan y se
@@ -44,11 +50,14 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--no-path]\n\
+const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path]\n\
      detect the project, the installed agents and whether mcview is on PATH,\n\
      show the plan and apply it after one confirmation (Apply? [Y/n]);\n\
      --yes applies without asking; --dry-run shows the plan and exits 0;\n\
      --json prints the plan (or the result, with --yes) as one object;\n\
+     --hooks also installs the agents' hooks, merged into each agent's config\n\
+     with a backup (Codex hooks must be approved with /hooks); without it,\n\
+     hooks are not included;\n\
      --no-path skips adding this binary's directory to your shell profile.\n\
      without a terminal and without --yes it shows the plan and exits 2.";
 
@@ -121,6 +130,7 @@ pub(crate) struct AgenteDet {
     pub(crate) skill: &'static str,
     pub(crate) skill_version: Option<String>,
     pub(crate) mcp: McpEstado,
+    pub(crate) hooks: crate::cmd_setup_hooks::HooksAgente,
     pub(crate) legacy: Option<Legado>,
 }
 
@@ -136,6 +146,9 @@ pub(crate) struct Plan {
     /// La raíz candidata era el propio HOME: fuera del plan, con aviso.
     pub(crate) hogar: Option<PathBuf>,
     pub(crate) agents: Vec<AgenteDet>,
+    /// Se pidieron los hooks (`--hooks`): sin esto no entran y no cuentan
+    /// para «nada que hacer».
+    pub(crate) hooks: bool,
     pub(crate) mcview_on_path: bool,
     pub(crate) mcview_path: Option<PathBuf>,
     /// El paso `PATH` en Linux/macOS (T-ONB-10): perfil de la terminal en
@@ -584,6 +597,7 @@ fn detectar(
     extensiones: &[String],
     exe: &Path,
     consultar_mcp: bool,
+    con_hooks: bool,
     shell_env: Option<&str>,
     no_path: bool,
 ) -> Plan {
@@ -645,6 +659,11 @@ fn detectar(
             } else {
                 None
             };
+            let hooks = if con_hooks {
+                crate::cmd_setup_hooks::detectar_hooks(id, home, entorno)
+            } else {
+                crate::cmd_setup_hooks::HooksAgente::no_pedido()
+            };
             AgenteDet {
                 id,
                 found: found.is_some(),
@@ -653,6 +672,7 @@ fn detectar(
                 skill,
                 skill_version,
                 mcp,
+                hooks,
                 legacy,
             }
         })
@@ -695,6 +715,53 @@ fn detectar(
         }
     }
 
+    if con_hooks {
+        // Codex carga a la vez los hooks de hooks.json y los que este
+        // config.toml declara en línea; no se toca este último.
+        if let Some(h) = home {
+            if agents.iter().any(|a| a.id == "codex" && a.found)
+                && crate::cmd_setup_hooks::codex_con_hooks_inline(h, entorno)
+            {
+                warnings.push(format!(
+                    "{} already declares hooks inline ([hooks] in TOML): Codex loads \
+                     both that and hooks.json and warns at startup. setup writes \
+                     hooks.json only and does not touch that file.",
+                    entorno
+                        .codex_home
+                        .clone()
+                        .unwrap_or_else(|| h.join(".codex"))
+                        .join("config.toml")
+                        .display()
+                ));
+            }
+        }
+        // Grok también lee los hooks de Claude en settings.json. Si
+        // Claude Code está detectado y sus hooks quedan instalados (o
+        // ya lo estaban), el archivo propio de Grok no se escribe: el
+        // paso de Grok lo dice y cuenta como hecho. Si los de Claude
+        // son ilegibles, el de Grok sí se instala. El aviso de doble
+        // ejecución queda solo para cuando ambos archivos ya existían
+        // de antes; no se borra ninguno.
+        let grok_instalado = agents.iter().any(|a| {
+            a.id == "grok"
+                && a.found
+                && matches!(
+                    a.hooks.estado,
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
+                )
+        });
+        if claude_cubre_a_grok(&agents) && grok_instalado {
+            warnings.push(
+                "Grok also reads the mcview hooks in Claude Code's settings.json: \
+                 with hooks installed for both agents (Claude Code's and the \
+                 pre-existing Grok file) they may run twice in Grok. Keep only \
+                 one set (remove the hooks from settings.json or the \
+                 ~/.grok/hooks file); setup deletes neither."
+                    .to_owned(),
+            );
+        }
+    }
+
     let exe_dir = exe
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -734,6 +801,21 @@ fn detectar(
         no_path,
         &exe_dir,
     );
+    // Los hooks llaman a `mcview hook` por nombre: sin mcview en el PATH
+    // fallan. Si el perfil ya lo agrega, o lo va a agregar este plan, basta
+    // con una terminal nueva; si no, fallan en cada sesión.
+    if con_hooks && !mcview_on_path {
+        let hasta = match &path_plan.estado {
+            EstadoPath::YaEsta | EstadoPath::Falta => {
+                "until you restart your agents from a new terminal"
+            }
+            _ => "in every session until mcview is on PATH",
+        };
+        warnings.push(format!(
+            "mcview is not on PATH: the installed hooks run mcview hook by \
+             name, so they will fail {hasta}."
+        ));
+    }
     if let EstadoPath::Error(e) = &path_plan.estado {
         warnings.push(e.clone());
     }
@@ -824,10 +906,102 @@ fn detectar(
         });
     }
 
+    if con_hooks {
+        // Grok cubierto por Claude Code: su paso dice que usa los de
+        // Claude y cuenta como hecho (salvo que su archivo ya trajera
+        // los suyos de antes: ese caso queda como ya instalado y el
+        // aviso de doble ejecución va en `warnings`).
+        let grok_cubierto = claude_cubre_a_grok(&agents);
+        let claude_dest_txt = agents
+            .iter()
+            .find(|a| a.id == "claude")
+            .and_then(|a| a.hooks.dest.as_ref())
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        for a in &agents {
+            if !a.found {
+                continue;
+            }
+            let nombre = nombre_agente(a.id);
+            let dest_txt = a
+                .hooks
+                .dest
+                .as_ref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            if a.id == "grok"
+                && grok_cubierto
+                && !matches!(
+                    a.hooks.estado,
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
+                )
+            {
+                steps.push(Paso {
+                    area: format!("{nombre} hooks"),
+                    action: format!(
+                        "Grok uses the Claude Code hooks at {claude_dest_txt}; \
+                         its own hooks file at {dest_txt} is not written"
+                    ),
+                    done: true,
+                });
+                continue;
+            }
+            let nota = if a.id == "codex" {
+                " (then approve them with /hooks in Codex)"
+            } else {
+                ""
+            };
+            let (action, done) =
+                match &a.hooks.estado {
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado => (
+                        format!("hooks already installed in {nombre} at {dest_txt}{nota}"),
+                        true,
+                    ),
+                    crate::cmd_setup_hooks::EstadoHooks::Distinto => (
+                        format!(
+                            "replace the hooks plugin for {nombre} at {dest_txt} \
+                             (with a backup){nota}"
+                        ),
+                        false,
+                    ),
+                    crate::cmd_setup_hooks::EstadoHooks::Ilegible => (
+                        format!(
+                            "hooks for {nombre}: the config at {dest_txt} could not \
+                             be read as JSON; setup will not touch it{nota}"
+                        ),
+                        false,
+                    ),
+                    crate::cmd_setup_hooks::EstadoHooks::SinDestino => (
+                        format!(
+                            "hooks for {nombre}: HOME is not set; the hooks cannot \
+                             be located{nota}"
+                        ),
+                        false,
+                    ),
+                    _ => (
+                        format!("install the hooks for {nombre} in {dest_txt}{nota}"),
+                        false,
+                    ),
+                };
+            steps.push(Paso {
+                area: format!("{nombre} hooks"),
+                action,
+                done,
+            });
+        }
+    } else {
+        steps.push(Paso {
+            area: "hooks".to_owned(),
+            action: "not included (add them with --hooks)".to_owned(),
+            done: false,
+        });
+    }
+
     Plan {
         project,
         hogar: en_home,
         agents,
+        hooks: con_hooks,
         mcview_on_path,
         mcview_path,
         path_plan,
@@ -843,10 +1017,10 @@ fn detectar(
 /// `doctor` (T-ONB-13) para no detectar dos veces lo mismo de dos maneras.
 /// Solo lee: ningún directorio se crea ni se modifica. Con `consultar_mcp`
 /// además pregunta a la CLI de cada agente por su registro MCP; `doctor` no
-/// lo pide porque promete no ejecutar a nadie. `no_path` es el `--no-path`
-/// de `setup`: el perfil de la terminal se mira igual, pero el paso queda
-/// omitido en el plan.
-pub(crate) fn detectar_actual(consultar_mcp: bool, no_path: bool) -> Plan {
+/// lo pide porque promete no ejecutar a nadie. `con_hooks` y `no_path` son
+/// el `--hooks` y el `--no-path` de `setup`: con el segundo el perfil de la
+/// terminal se mira igual, pero el paso queda omitido en el plan.
+pub(crate) fn detectar_actual(consultar_mcp: bool, con_hooks: bool, no_path: bool) -> Plan {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let home = home_dir();
     let entorno = EntornoAgentes::desde_entorno();
@@ -865,6 +1039,7 @@ pub(crate) fn detectar_actual(consultar_mcp: bool, no_path: bool) -> Plan {
         &extensiones,
         &exe,
         consultar_mcp,
+        con_hooks,
         shell_env.as_deref(),
         no_path,
     )
@@ -947,6 +1122,8 @@ fn json_plan(plan: &Plan, dry_run: bool, yes: bool, terminal: bool) -> Value {
                 "skill": a.skill,
                 "skill_version": a.skill_version,
                 "mcp_status": a.mcp.etiqueta(),
+                "hooks_dest": a.hooks.dest.as_ref().map(|d| d.display().to_string()),
+                "hooks_status": a.hooks.estado.etiqueta(),
                 "legacy_skill_dest": a.legacy.as_ref().map(|l| l.dest.display().to_string()),
             })
         })
@@ -967,6 +1144,7 @@ fn json_plan(plan: &Plan, dry_run: bool, yes: bool, terminal: bool) -> Value {
         "project": project,
         "project_is_home": plan.hogar.as_ref().map(|h| h.display().to_string()),
         "agents": agents,
+        "hooks": plan.hooks,
         "path": {
             "mcview_on_path": plan.mcview_on_path,
             "mcview_at": plan.mcview_path.as_ref().map(|r| r.display().to_string()),
@@ -1262,6 +1440,21 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
         }
     }
 
+    // Grok cubierto por Claude Code (devolución 1, punto 2): si los
+    // hooks de Claude quedan instalados, el archivo propio de Grok no
+    // se escribe; si fallan al aplicar, el de Grok sí se instala. El
+    // orden de AGENTES pone a Claude antes que a Grok, así que al
+    // llegar a Grok ya se conoce el resultado de Claude.
+    let grok_cubierto = plan.hooks && claude_cubre_a_grok(&plan.agents);
+    let claude_hooks_dest = plan
+        .agents
+        .iter()
+        .find(|a| a.id == "claude")
+        .and_then(|a| a.hooks.dest.clone())
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    let mut claude_hooks_ok = false;
+
     for a in &plan.agents {
         if !a.found {
             continue;
@@ -1396,6 +1589,39 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
                 }
             }
         }
+
+        // Hooks: solo con --hooks; la fusión vive en cmd_setup_hooks.
+        if plan.hooks {
+            if a.id == "grok"
+                && grok_cubierto
+                && claude_hooks_ok
+                && !matches!(
+                    a.hooks.estado,
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
+                )
+            {
+                let grok_dest_txt = a
+                    .hooks
+                    .dest
+                    .as_ref()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default();
+                paso(
+                    &format!("{nombre} hooks"),
+                    "already",
+                    format!(
+                        "Grok uses the Claude Code hooks at {claude_hooks_dest}; \
+                         its own hooks file at {grok_dest_txt} was not written"
+                    ),
+                );
+            } else {
+                let r = crate::cmd_setup_hooks::aplicar_hooks(a.id, &a.hooks);
+                if a.id == "claude" {
+                    claude_hooks_ok = matches!(r.estado, "ok" | "already");
+                }
+                paso(&format!("{nombre} hooks"), r.estado, r.detalle);
+            }
+        }
     }
 
     if proyecto_ok {
@@ -1413,11 +1639,30 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
     out
 }
 
+/// ¿Los hooks de Claude Code cubren a Grok (que también lee
+/// `settings.json`)? Solo si Claude Code está detectado y sus hooks
+/// quedan instalados o ya lo estaban (`Ausente` = se van a instalar,
+/// `Instalado` = ya están); si su archivo es ilegible o no hay destino,
+/// el archivo propio de Grok sí se instala.
+fn claude_cubre_a_grok(agents: &[AgenteDet]) -> bool {
+    agents.iter().any(|a| {
+        a.id == "claude"
+            && a.found
+            && matches!(
+                a.hooks.estado,
+                crate::cmd_setup_hooks::EstadoHooks::Ausente
+                    | crate::cmd_setup_hooks::EstadoHooks::Instalado
+            )
+    })
+}
+
 /// ¿No queda nada por aplicar? Proyecto configurado (o ninguno), el
 /// `PATH` cubierto (`mcview` en el entorno, su directorio ya en el perfil
 /// de la terminal, omitido con `--no-path` o no aplicable en esta
 /// plataforma), y en cada agente detectado la skill intacta y al día y el
-/// MCP ya registrado con este binario.
+/// MCP ya registrado con este binario. Con `--hooks`,
+/// los hooks de cada agente detectado también cuentan; los de Grok, además,
+/// cuando los cubre Claude Code (su archivo no se escribe).
 fn nada_que_hacer(plan: &Plan) -> bool {
     if plan.project.as_ref().is_some_and(|p| !p.configured) {
         return false;
@@ -1425,10 +1670,17 @@ fn nada_que_hacer(plan: &Plan) -> bool {
     if !plan.mcview_on_path && !plan.path_plan.estado.cubierto() {
         return false;
     }
+    let grok_cubierto = claude_cubre_a_grok(&plan.agents);
     plan.agents.iter().filter(|a| a.found).all(|a| {
         a.skill == "intact"
             && a.skill_version.as_deref() == Some(version())
             && matches!(a.mcp, McpEstado::Registrado)
+            && (!plan.hooks
+                || matches!(
+                    a.hooks.estado,
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
+                )
+                || (a.id == "grok" && grok_cubierto))
     })
 }
 
@@ -1520,12 +1772,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let mut yes = false;
     let mut dry_run = false;
     let mut json = false;
+    let mut hooks = false;
     let mut no_path = false;
     for a in args {
         match a.as_str() {
             "--yes" => yes = true,
             "--dry-run" => dry_run = true,
             "--json" => json = true,
+            "--hooks" => hooks = true,
             "--no-path" => no_path = true,
             "-h" | "--help" => {
                 println!("{AYUDA}");
@@ -1535,7 +1789,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let plan = detectar_actual(true, no_path);
+    let plan = detectar_actual(true, hooks, no_path);
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
     match decidir(terminal, dry_run, yes, json) {

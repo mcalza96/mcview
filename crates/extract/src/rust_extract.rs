@@ -2064,6 +2064,33 @@ fn local_type_env<'a>(
                     }
                 }
             }
+            // `|x| …` sin tipo: la gramática deja el patrón suelto, sin
+            // `parameter`, y también liga su nombre dentro de la clausura.
+            "closure_parameters" => {
+                let clo = parent_in(n, parents).unwrap_or(n);
+                for pat in children_of(n) {
+                    if !pat.is_named() || pat.kind() == "parameter" {
+                        continue;
+                    }
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        clo.start_byte(),
+                        clo.end_byte(),
+                        false,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
+                    bind_pattern(&mut events, pat);
+                }
+            }
             "let_declaration" => {
                 let Some(pat) = n.child_by_field_name("pattern") else {
                     continue;

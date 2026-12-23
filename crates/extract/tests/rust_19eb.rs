@@ -287,3 +287,26 @@ pub fn sombra(o: Otro) {{
         "el patrón tipa dentro del valor del let, y un let interior sin tipo sombrea al parámetro"
     );
 }
+
+#[test]
+fn el_parametro_de_una_clausura_sombrea_dentro_de_ella() {
+    let src = format!(
+        "{BASE}
+pub fn patron(v: Verdict, otros: &[Otro], pares: &[(Otro, u8)]) {{
+    if let Verdict::Red {{ attribution, .. }} = v {{
+        otros.iter().for_each(|attribution| attribution.snapshot());
+        pares.iter().for_each(|(attribution, _)| attribution.snapshot());
+        attribution.snapshot();
+    }}
+}}
+pub fn parametro(a: Attribution, otros: &[Otro]) {{
+    otros.iter().for_each(|a| a.snapshot());
+}}
+"
+    );
+    assert_eq!(
+        paths_de(&facts(&src), "snapshot"),
+        vec!["", "", "Attribution::snapshot", ""],
+        "la clausura liga su propio nombre; fuera de ella sigue mandando el patrón"
+    );
+}

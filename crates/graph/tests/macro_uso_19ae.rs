@@ -28,6 +28,7 @@ fn config(producto: Vec<String>, superficies: Vec<(&str, &str)>) -> Config {
         plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: producto,
+        go_packages: Vec::new(),
         external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),

@@ -1,24 +1,24 @@
-# Instala mcview en Windows sin compilar: descarga la ultima release
-# publicada para este sistema, verifica su sha256 y la deja en $Prefix\bin
-# (T-RUST-19DO).
+# Installs mcview on Windows without building: downloads the latest
+# published release for this system, verifies its sha256 and puts it in
+# $Prefix\bin.
 #
-# Uso:
+# Usage:
 #   irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex
 #   .\scripts\install.ps1 [-Version X.Y.Z] [-Prefix DIR] [-Target TRIPLE] [-Base URL] [-FromSource]
 #
-# Opciones:
-#   -Version X.Y.Z   release a instalar (default: la ultima publicada)
-#   -Prefix DIR      prefijo; el binario va a DIR\bin (default %USERPROFILE%\.local)
-#   -Target TRIPLE   objetivo a descargar (default: x86_64-pc-windows-msvc)
-#   -Base URL        base de las descargas (default: releases de GitHub)
-#   -FromSource      compila este checkout con cargo e instala (como antes)
+# Options:
+#   -Version X.Y.Z   release to install (default: the latest published)
+#   -Prefix DIR      prefix; the binary goes to DIR\bin (default %USERPROFILE%\.local)
+#   -Target TRIPLE   target to download (default: x86_64-pc-windows-msvc)
+#   -Base URL        download base (default: GitHub releases)
+#   -FromSource      builds this checkout with cargo and installs it (as before)
 #
-# Variables equivalentes: MCVIEW_VERSION, MCVIEW_INSTALL_PREFIX,
+# Equivalent variables: MCVIEW_VERSION, MCVIEW_INSTALL_PREFIX,
 # MCVIEW_TARGET, MCVIEW_RELEASE_BASE, MCVIEW_FROM_SOURCE=1,
-# MCVIEW_NO_PATH_UPDATE=1 (no toca el PATH).
+# MCVIEW_NO_PATH_UPDATE=1 (does not touch PATH).
 #
-# No pide privilegios de administrador, no envia datos y no toca la
-# configuracion de ningun agente.
+# It asks for no administrator privileges, sends no data and does not
+# touch any agent's configuration.
 param(
   [string]$Version = $env:MCVIEW_VERSION,
   [string]$Prefix = $env:MCVIEW_INSTALL_PREFIX,
@@ -41,8 +41,8 @@ $Supported = 'x86_64-pc-windows-msvc'
 
 function Write-Log($msg) { Write-Host "mcview-install: $msg" }
 function Die($msg) {
-  # throw y no exit: con la linea de una sola vez (irm | iex) un exit
-  # cerraria la sesion de PowerShell del usuario.
+  # throw, not exit: with the one-liner (irm | iex) an exit would close
+  # the user's PowerShell session.
   throw "mcview-install: $msg"
 }
 
@@ -63,7 +63,7 @@ function Get-Target {
 
 function Get-LatestVersion($tmpDir) {
   if ($Version) { return $Version.TrimStart('v') }
-  # Un espejo puede publicar LATEST; GitHub no, y ahi se consulta la API.
+  # A mirror may publish LATEST; GitHub does not, and there the API is used.
   try {
     $latest = Join-Path $tmpDir 'latest'
     Get-File "$Base/LATEST" $latest
@@ -81,8 +81,8 @@ function Get-LatestVersion($tmpDir) {
   return $null
 }
 
-# Instala un .exe de forma atomica: copia a un temporal del mismo
-# directorio, lo prueba y recien entonces lo renombra sobre el anterior.
+# Installs an .exe atomically: copies it to a temporary file in the same
+# directory, tries it, and only then renames it over the previous one.
 function Install-Exe($src, $name, $checkArgs) {
   $dest = Join-Path $BinDir "${name}.exe"
   $tmp = Join-Path $BinDir ".${name}.tmp.$PID.exe"
@@ -90,27 +90,28 @@ function Install-Exe($src, $name, $checkArgs) {
   try {
     if ($checkArgs) {
       & $tmp @checkArgs | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "salio $LASTEXITCODE" }
+      if ($LASTEXITCODE -ne 0) { throw "exited $LASTEXITCODE" }
     }
   } catch {
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-    Die "el binario descargado ($name) no se ejecuta en este sistema: $_"
+    Die "the downloaded binary ($name) does not run on this system: $_"
   }
   try {
     Move-Item -LiteralPath $tmp -Destination $dest -Force
   } catch {
-    # Windows no deja reemplazar un .exe en uso. No se deja el temporal ni se
-    # toca el binario anterior: se dice que hacer y se corta.
+    # Windows will not replace an .exe in use. No temporary file is left
+    # and the previous binary is untouched: say what to do and stop.
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-    Die "no se pudo reemplazar $dest porque esta en uso (por ejemplo, el servidor MCP de un agente o una terminal abierta tiene ${name}.exe abierto). Cierra esos procesos y vuelve a intentar: el mcview anterior sigue intacto y no quedo ningun temporal. Detalle: $_"
+    Die "could not replace $dest because it is in use (for example, an agent's MCP server or an open terminal has ${name}.exe open). Close those processes and try again: the previous mcview is untouched and no temporary file was left behind. Detail: $_"
   }
-  Write-Log "instalado $dest"
+  Write-Log "installed $dest"
 }
 
-# mcview-extract se retiro despues de la 0.3.2: ya no se instala. El que
-# esta en $BinDir es, byte a byte, el que copio este instalador? Consta de
-# donde se bajo y su sha256: se baja de nuevo y se compara con el que traia.
-# (Desde el codigo no quedaba rastro en Windows.)
+# mcview-extract was retired after 0.3.2: it is no longer installed. Is
+# the one in $BinDir, byte for byte, the one this installer copied? There
+# is a record of where it was downloaded from and its sha256: it is
+# downloaded again and compared with the one it brought.
+# (From source there was no trace left on Windows.)
 function Test-OwnExtract($exe, $dir) {
   $originFile = Join-Path $StateDir 'installed-origin.txt'
   $shaFile = Join-Path $StateDir 'installed-sha.txt'
@@ -131,33 +132,34 @@ function Test-OwnExtract($exe, $dir) {
   }
 }
 
-# Quita el mcview-extract de una version anterior. Si no consta que lo puso
-# el instalador, lo deja y avisa. Va antes de reescribir $StateDir.
+# Removes the mcview-extract of a previous version. If there is no record
+# that the installer put it there, it is left and a warning is printed.
+# Runs before $StateDir is rewritten.
 function Remove-OldExtract($dir) {
   $exe = Join-Path $BinDir 'mcview-extract.exe'
   if (-not (Test-Path -LiteralPath $exe)) { return }
   if (Test-OwnExtract $exe $dir) {
     try {
       Remove-Item -LiteralPath $exe -Force
-      Write-Log "retirado ${exe}: mcview ya no lo trae"
+      Write-Log "removed ${exe}: mcview no longer ships it"
     } catch {
-      Write-Log "aviso: mcview ya no trae mcview-extract y no se pudo borrar $exe (esta en uso?). Borralo a mano. Detalle: $_"
+      Write-Log "warning: mcview no longer ships mcview-extract but $exe could not be deleted (in use?). Delete it by hand. Detail: $_"
     }
   } else {
-    Write-Log "aviso: mcview ya no trae mcview-extract y $exe queda como esta: no consta que lo pusiera este instalador. Si es de mcview, borralo a mano."
+    Write-Log "warning: mcview no longer ships mcview-extract and $exe is left as it is: there is no record that this installer put it there. Delete it by hand if it is mcview's."
   }
 }
 
 function Install-FromSource {
   if (-not $PSScriptRoot) {
-    Die "-FromSource necesita el repo: clonalo y corre scripts\install.ps1 -FromSource"
+    Die "-FromSource needs the repo: clone it and run scripts\install.ps1 -FromSource"
   }
   $root = Split-Path -Parent $PSScriptRoot
   if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Die "falta cargo en el PATH. Instala la release sin compilar: irm https://raw.githubusercontent.com/$Repo/main/scripts/install.ps1 | iex"
+    Die "cargo is missing from PATH. Install the release binary instead: irm https://raw.githubusercontent.com/$Repo/main/scripts/install.ps1 | iex"
   }
   & cargo build --release --locked --manifest-path (Join-Path $root 'Cargo.toml') -p mcview-cli
-  if ($LASTEXITCODE -ne 0) { Die "cargo build fallo" }
+  if ($LASTEXITCODE -ne 0) { Die "cargo build failed" }
   New-Item -ItemType Directory -Force -Path $BinDir, $StateDir | Out-Null
   Install-Exe (Join-Path $root 'target\release\mcview.exe') 'mcview' @('--version')
   $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("mcview-install-" + [guid]::NewGuid().ToString('N'))
@@ -171,42 +173,42 @@ function Install-FromSource {
 function Install-FromRelease {
   $target = Get-Target
   if (-not $target) {
-    Die "no hay binario publicado para este sistema ($env:PROCESSOR_ARCHITECTURE). Objetivos publicados: ${Supported}. Revisa $ReleasesPage"
+    Die "no published binary for this system ($env:PROCESSOR_ARCHITECTURE). Published target: ${Supported}. See $ReleasesPage"
   }
   $Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("mcview-install-" + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
   try {
     $resolved = Get-LatestVersion $Tmp
     if (-not $resolved) {
-      Die "no se pudo averiguar la ultima version (sin red?). Fija una con -Version X.Y.Z o revisa $ReleasesPage"
+      Die "could not find the latest version (no network?). Pin one with -Version X.Y.Z, or see $ReleasesPage"
     }
     $asset = "mcview-$resolved-${target}.zip"
     $url = "$Base/v$resolved/$asset"
-    Write-Log "descargando mcview $resolved para $target..."
+    Write-Log "downloading mcview $resolved for $target..."
     $zip = Join-Path $Tmp $asset
     $shaFile = "${zip}.sha256"
     try {
       Get-File $url $zip
       Get-File "${url}.sha256" $shaFile
     } catch {
-      Die "no se pudo descargar $url`n  Existe la version $resolved para $target? Revisa $ReleasesPage`n  o fija otra version con -Version X.Y.Z"
+      Die "could not download $url`n  Does version $resolved exist for $target? See $ReleasesPage`n  or pin another version with -Version X.Y.Z"
     }
 
     $expected = ((Get-Content -LiteralPath $shaFile -Raw).Trim() -split '\s+')[0].ToLower()
-    if ($expected -notmatch '^[0-9a-f]{64}$') { Die "el sha256 publicado no se entiende: '$expected'" }
+    if ($expected -notmatch '^[0-9a-f]{64}$') { Die "the published sha256 could not be read: '$expected'" }
     $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) {
-      Die "sha256 no coincide para $asset`n  esperado: $expected`n  obtenido: $actual`n  La descarga llego cortada o corrupta. No se instalo nada: el mcview anterior sigue intacto. Reintenta: $url"
+      Die "sha256 mismatch for $asset`n  expected: $expected`n  got: $actual`n  The download arrived truncated or corrupt. Nothing was installed: the previous mcview is untouched. Try again: $url"
     }
 
     $expand = Join-Path $Tmp 'x'
     try {
       Expand-Archive -LiteralPath $zip -DestinationPath $expand -Force
     } catch {
-      Die "no se pudo descomprimir $asset (descarga cortada?). No se instalo nada."
+      Die "could not unpack $asset (truncated download?). Nothing was installed."
     }
     $exe = Get-ChildItem -LiteralPath $expand -Recurse -Filter 'mcview.exe' -File | Select-Object -First 1
-    if (-not $exe) { Die "$asset no trae el binario mcview.exe. No se instalo nada." }
+    if (-not $exe) { Die "$asset does not contain the mcview.exe binary. Nothing was installed." }
 
     New-Item -ItemType Directory -Force -Path $BinDir, $StateDir | Out-Null
     Install-Exe ($exe.FullName) 'mcview' @('--version')
@@ -222,7 +224,7 @@ function Install-FromRelease {
   }
 }
 
-# Agrega una entrada al final del valor crudo del PATH, sin tocar el resto.
+# Appends an entry at the end of the raw PATH value, without touching the rest.
 function Add-PathEntry([string]$raw, [string]$entry) {
   if (-not $raw) { return $entry }
   if (@($raw -split ';') -contains $entry) { return $raw }
@@ -230,9 +232,9 @@ function Add-PathEntry([string]$raw, [string]$entry) {
   return $raw + ';' + $entry
 }
 
-# Escribe el PATH del usuario leyendo el valor crudo (DoNotExpand...): las
-# entradas guardadas como %VARIABLE% quedan tal cual y el valor conserva su
-# tipo (ExpandString si lo era). Devuelve $true si lo cambio.
+# Writes the user PATH reading the raw value (DoNotExpand...): entries
+# stored as %VARIABLE% stay as they are and the value keeps its type
+# (ExpandString if it was one). Returns $true if it changed it.
 function Update-UserPath($key, [string]$entry) {
   $names = @($key.GetValueNames())
   if ($names -notcontains 'Path') {
@@ -244,6 +246,16 @@ function Update-UserPath($key, [string]$entry) {
   if ($new -eq $raw) { return $false }
   $key.SetValue('Path', $new, $key.GetValueKind('Path'))
   return $true
+}
+
+# The next command to run: the full path to the installed binary, quoted
+# when it holds anything but plain path characters. Single quotes: PowerShell
+# expands nothing inside them. It is only printed, never run.
+function Format-SetupCommand($exe) {
+  if ($exe -notmatch '^[A-Za-z0-9_.:~\\/-]+$') {
+    return "'" + $exe.Replace("'", "''") + "' setup"
+  }
+  return "$exe setup"
 }
 
 function Show-Summary($installed) {
@@ -266,7 +278,7 @@ function Show-Summary($installed) {
 
   if (-not $inUserPath) {
     if ($env:MCVIEW_NO_PATH_UPDATE) {
-      Write-Host "PATH: $BinDir no esta en el PATH del usuario. Ponlo primero en esta sesion:"
+      Write-Host "PATH: $BinDir is not in your user PATH. Put it first in this session:"
       Write-Host "  $prepend"
       $lineaDada = $true
     } else {
@@ -275,30 +287,30 @@ function Show-Summary($installed) {
         Update-UserPath $writable $BinDir | Out-Null
         $writable.Close()
       }
-      Write-Host "PATH: agregado $BinDir al PATH del usuario (abre una terminal nueva para verlo)."
+      Write-Host "PATH: added $BinDir to your user PATH (open a new terminal to see it)."
     }
   }
   if (($env:Path -split ';') -notcontains $BinDir) { $env:Path = "$BinDir;$env:Path" }
 
   Write-Host ''
-  Write-Log "mcview $installed instalado en $mcviewExe"
+  Write-Log "mcview $installed installed at $mcviewExe"
   if ($found -and $found.Source -and ($found.Source -ieq $mcviewExe)) {
     Write-Host "PATH: OK ($BinDir)"
   } elseif ($found -and $found.Source) {
-    Write-Host "OJO: otro mcview en $($found.Source) tapa al recien instalado ($mcviewExe)."
-    Write-Host '  Quita esa carpeta del PATH o desinstala esa version.'
+    Write-Host "WARNING: another mcview at $($found.Source) shadows the newly installed one ($mcviewExe)."
+    Write-Host '  Remove that folder from PATH, or uninstall that version.'
     if (-not $lineaDada -and -not $inPath) {
-      Write-Host '  O ponlo primero en esta sesion:'
+      Write-Host '  Or put it first in this session:'
       Write-Host "  $prepend"
     }
   } else {
-    Write-Host "PATH: $BinDir (abre una terminal nueva para tener mcview en el PATH)"
+    Write-Host "PATH: $BinDir (open a new terminal to have mcview on PATH)"
   }
-  Write-Host 'Siguiente paso: mcview --init (dentro de tu proyecto)'
+  Write-Host "Next step: & $(Format-SetupCommand $mcviewExe) (in your project)"
 }
 
-# Al ejecutarse corre la instalacion. El test hace `. install.ps1` con
-# $McviewInstallSkipMain para probar solo las funciones.
+# When run, it performs the installation. The test dot-sources
+# `install.ps1` with $McviewInstallSkipMain to test only the functions.
 if (-not $McviewInstallSkipMain) {
   if ($env:MCVIEW_FROM_SOURCE -eq '1') { $FromSource = $true }
 

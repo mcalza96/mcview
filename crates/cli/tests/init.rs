@@ -54,7 +54,7 @@ fn rust_fixture_proposes_rust_with_real_roots_no_false_warning() {
     assert!(out.contains("4 crate(s)"), "cuenta crates: {out}");
     assert!(out.contains("3 bin(s)"), "cuenta bins: {out}");
     assert!(
-        out.contains("declared roots: 6 product · 2 test"),
+        out.contains("declared roots: 3 product · 2 test · 3 other"),
         "desglose producto/test: {out}"
     );
     assert!(
@@ -127,8 +127,8 @@ fn rust_without_any_bin_or_lib_warns_and_falls_back() {
         out.contains("nothing real was found"),
         "la advertencia SÍ sale en fallback real: {out}"
     );
-    let dirs = line_starting(&toml(&dir), "dirs = ");
-    assert_eq!(dirs, "dirs = [\"./\"]", "fallback a directorios");
+    let text = toml(&dir);
+    assert!(!text.contains("\ndirs = "), "sin raíces no se escribe `dirs`: {text}");
 }
 
 #[test]
@@ -212,7 +212,24 @@ fn python_tree_proposes_python_unchanged() {
         !text.contains("language ="),
         "python es el default, sin línea:\n{text}"
     );
-    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+    assert!(!text.contains("\ndirs = "), "sin raíces no se escribe `dirs`: {text}");
+}
+
+/// AUD-23: sin entradas, ni el resumen ni el toml dicen que «todo es raíz»:
+/// dicen que no hay ninguna y qué escribir.
+#[test]
+fn sin_entradas_dice_que_no_hay_raices() {
+    let dir = fixture("sinraices");
+    write(&dir, "a.py", "X = 1\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{err}");
+    let text = toml(&dir);
+    assert!(out.contains("no root is declared"), "{out}");
+    assert!(text.contains("NO ROOT IS DECLARED"), "{text}");
+    assert!(text.contains("dirs = [\"path/to/main_file\"]"), "{text}");
+    for t in [&out, &text] {
+        assert!(!t.to_lowercase().contains("whole directories"), "{t}");
+    }
 }
 
 #[test]
@@ -466,7 +483,7 @@ fn convention_without_framework_is_not_a_root() {
         "sin entradas reales avisa el fallback: {out}"
     );
     let text = toml(&dir);
-    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+    assert!(!text.contains("\ndirs = "), "sin raíces no se escribe `dirs`: {text}");
 }
 
 #[test]
@@ -1787,7 +1804,9 @@ fn init_script_without_workflow_nor_example_stays_dead() {
     assert_eq!(code, 0, "init sale 0: {out}");
     let text = toml(&dir);
     assert!(
-        !line_starting(&text, "dirs = ").contains("herramienta.py"),
+        !text
+            .lines()
+            .any(|l| l.starts_with("dirs = ") && l.contains("herramienta.py")),
         "el script suelto no es raíz: {text}"
     );
 

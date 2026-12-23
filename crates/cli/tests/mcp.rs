@@ -464,6 +464,21 @@ fn status_tool_lists_the_same_rows_as_the_cli() {
     assert_eq!(dead["symbols"][1]["señal"], serde_json::Value::Null);
 }
 
+/// AUD-23: `aviso_config` trae también el aviso de `dirs = ["./"]`.
+#[test]
+fn status_says_that_dot_slash_declares_nothing() {
+    let dir = fixture("status-dot-slash");
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"x\"\nroot = \".\"\n\n[roots]\ndirs = [\"./\"]\n",
+    )
+    .unwrap();
+    let mut srv = Server::start(&dir);
+    let p = srv.call(1, "mcview_status", serde_json::json!({"level": "DEAD_CANDIDATE"}));
+    let aviso = p["aviso_config"].as_str().unwrap_or_default();
+    assert!(aviso.contains("\"./\" en [roots] dirs no casa con ningún archivo"), "{p}");
+}
+
 #[test]
 fn status_unknown_level_is_an_error_naming_the_valid_levels() {
     // T-RUST-19DS: `mcview_status {level}` tenía el mismo problema que

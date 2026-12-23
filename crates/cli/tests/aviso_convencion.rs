@@ -272,6 +272,58 @@ fn layout_src_se_detecta_desde_la_carpeta_del_toml() {
     );
 }
 
+/// AUD-23: `dirs = ["./"]` no casa con ninguna ruta. `--status` lo dice (y
+/// `mcview_status`, ver `mcp.rs`), la lista es la de una config sin `dirs` y las
+/// raíces que faltan dejan de callarse.
+#[test]
+fn dirs_punto_barra_avisa_que_no_declara_nada() {
+    let dir = fixture("punto-barra");
+    write(&dir, "a.py", "def suelta():\n    return 1\n");
+    let base = "[project]\nname = \"x\"\nroot = \".\"\n\n[roots]\n";
+    let status = ["--status", "DEAD_CANDIDATE", "--json"];
+
+    write(&dir, "mcview.toml", base);
+    let (_, sin_dirs, err) = run(&dir, &status);
+    assert!(sin_dirs.contains("suelta"), "{sin_dirs}");
+    assert!(!err.contains("no casa con ningún archivo"), "{err:?}");
+
+    let linea = "dirs = [\"./\"]\nproduct_dirs = [\"./\"]\n";
+    write(&dir, "mcview.toml", &format!("{base}{linea}"));
+    let (code, out, err) = run(&dir, &status);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, sin_dirs, "lo muerto no cambia y stdout queda intacto");
+    let aviso = "\"./\" en [roots] dirs no casa con ningún archivo y no declara ninguna raíz";
+    assert!(err.contains(aviso), "{err:?}");
+    assert!(!err.contains(AVISO), "nada que detectar aquí: {err:?}");
+
+    write(&dir, "tests/test_a.py", "def test_a():\n    pass\n");
+    let (_, _, err) = run(&dir, &status);
+    assert!(err.contains(aviso), "{err:?}");
+    assert!(
+        err.contains("mcview.toml declara 0 raíces, hoy se detectan 1"),
+        "la línea ya no tapa lo que falta: {err:?}"
+    );
+}
+
+/// AUD-23: páginas de Next en paquetes que el `package.json` raíz no nombra.
+/// `--init` no declara su carpeta: lo dice en el toml, sin `./`, y `--status`
+/// las cuenta como raíces que faltan.
+#[test]
+fn paginas_sin_carpeta_declarada_lo_dicen() {
+    let dir = fixture("sin-carpeta");
+    write(&dir, "package.json", "{\"name\": \"m\"}");
+    for web in ["w1", "w2"] {
+        write_next(&dir.join(web));
+    }
+    let (code, _, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{err}");
+    let text = fs::read_to_string(dir.join("mcview.toml")).unwrap();
+    assert!(text.contains("none of their directories is"), "{text}");
+    assert!(!text.contains("\ndirs = "), "{text}");
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(err.contains("mcview.toml declara 0 raíces, hoy se detectan 6"), "{err:?}");
+}
+
 // ── Candado T-RUST-19CM (movido de `tests/helpers_en_common.rs`) ──────────
 // Los helpers de test compartidos viven UNA sola vez, en `tests/common/mod.rs`
 // de su crate. La lista de pendientes solo se achica.

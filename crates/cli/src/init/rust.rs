@@ -12,12 +12,10 @@ pub struct RustRootCounts {
     pub libs: usize,
     pub extra_dirs: usize,
     pub tests: usize,
-    pub product: usize,
-    pub test: usize,
 }
 
-/// Raíces Rust declaradas, producto vs test (M-441): conteos de entradas
-/// DECLARADAS, no de símbolos expandidos.
+/// Lo que se encontró en Rust, por clase (M-441): conteos de entradas, no de
+/// símbolos expandidos.
 pub fn rust_root_counts(f: &Findings) -> RustRootCounts {
     RustRootCounts {
         crates: f.rust_crates.len(),
@@ -25,8 +23,6 @@ pub fn rust_root_counts(f: &Findings) -> RustRootCounts {
         libs: f.rust_libs.len(),
         extra_dirs: f.rust_extra_dirs.len(),
         tests: f.test_dirs.len(),
-        product: f.rust_bins.len() + f.rust_libs.len() + f.rust_extra_dirs.len(),
-        test: f.test_dirs.len(),
     }
 }
 

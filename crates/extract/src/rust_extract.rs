@@ -250,6 +250,113 @@ fn own_bound(fn_node: Node, src: &str) -> BTreeSet<String> {
     out
 }
 
+/// Names bound by one pattern, `pattern_names` plus the shorthand struct
+/// fields (`Punto { x, .. }` binds `x`): `pattern_names` only recurses
+/// into a `field_pattern`'s `pattern` child, and the shorthand form has
+/// none —its `name` child is the binding itself.
+fn pattern_bound_names(node: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    pattern_names(node, src, &mut out);
+    for sub in crate::walk_nodes(node) {
+        if sub.kind() == "shorthand_field_identifier" {
+            let t = text(sub, src);
+            if !t.is_empty() {
+                out.insert(t.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19EF: names bound by one closure's parameters. `|x|` leaves the
+/// pattern loose under `closure_parameters`; `|x: T|` wraps it in a
+/// `parameter` whose `pattern` field holds it. Both go through
+/// `pattern_bound_names`, so tuples and struct patterns bind their
+/// fields too.
+fn closure_bound_names(clo: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let Some(params) = clo
+        .child_by_field_name("parameters")
+        .or_else(|| children_of(clo).into_iter().find(|c| c.kind() == "closure_parameters"))
+    else {
+        return out;
+    };
+    for c in children_of(params) {
+        if !c.is_named() {
+            continue;
+        }
+        if c.kind() == "parameter" {
+            if let Some(pat) = c.child_by_field_name("pattern") {
+                out.extend(pattern_bound_names(pat, src));
+            }
+        } else {
+            out.extend(pattern_bound_names(c, src));
+        }
+    }
+    out
+}
+
+/// T-RUST-19EF: whether the bare `name` at `node` is a variable bound by
+/// an enclosing closure —its parameter, or a `let` inside the closure
+/// (keyed by the enclosing block node id, from the let's end byte to the
+/// block's end)— instead of a use of the homonymous symbol. The climb
+/// stops at a `function_item`: a nested function's names are its own, and
+/// it never captures the closure's variables. Computed once per closure
+/// and per let block (see the call site) and reused by every site.
+fn closure_shadowed(
+    node: Node,
+    name: &str,
+    parents: &HashMap<usize, Node>,
+    closure_bound: &HashMap<usize, BTreeSet<String>>,
+    let_bound: &HashMap<usize, BTreeMap<String, usize>>,
+) -> bool {
+    if closure_bound.is_empty() && let_bound.is_empty() {
+        return false;
+    }
+    let pos = node.start_byte();
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        match p.kind() {
+            "function_item" => break,
+            "closure_expression" => {
+                if closure_bound
+                    .get(&p.id())
+                    .is_some_and(|s| s.contains(name))
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        if matches!(p.kind(), "block" | "closure_expression") {
+            if let Some(by_name) = let_bound.get(&p.id()) {
+                if by_name.get(name).is_some_and(|&lo| pos >= lo) {
+                    return true;
+                }
+            }
+        }
+        cur = p;
+    }
+    false
+}
+
+/// Whether a call's function is a bare identifier (through turbofish and
+/// parentheses), as opposed to a path (`x::m()`) or a method (`y.x()`),
+/// which keep counting even when a closure binds the name (19EF Do 4).
+fn bare_callee(node: Node) -> bool {
+    match node.kind() {
+        "identifier" => true,
+        "generic_function" => node
+            .child_by_field_name("function")
+            .is_some_and(bare_callee),
+        "parenthesized_expression" => children_of(node)
+            .into_iter()
+            .find(|c| c.is_named())
+            .is_some_and(bare_callee),
+        _ => false,
+    }
+}
+
 /// The bare name a call refers to: identifier callee as written,
 /// `a::b::f` by its last segment, `obj.f()` by the field name, through
 /// turbofish (`generic_function`) and parentheses. Anything else
@@ -4143,6 +4250,69 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         fn_types.insert(n.id(), env);
     }
 
+    // T-RUST-19EF: lo ligado por cada clausura, calculado una vez aquí y
+    // reusado por cada sitio de abajo. Los parámetros de cada clausura y,
+    // por bloque, los `let` que viven dentro de una clausura (desde el
+    // fin del `let` hasta el fin de su bloque). El grafo recorta los
+    // locales por función (`locales`): meter ahí estos nombres taparía
+    // usos reales fuera de la clausura, así que se resuelve aquí, donde
+    // se ve la clausura. Los `let` de la función no entran: ya los
+    // recorta `locales` como hoy.
+    let mut closure_bound: HashMap<usize, BTreeSet<String>> = HashMap::new();
+    for &n in &nodes {
+        if n.kind() == "closure_expression" {
+            let bound = closure_bound_names(n, src);
+            if !bound.is_empty() {
+                closure_bound.insert(n.id(), bound);
+            }
+        }
+    }
+    let mut closure_let_bound: HashMap<usize, BTreeMap<String, usize>> = HashMap::new();
+    for &n in &nodes {
+        if n.kind() != "let_declaration" {
+            continue;
+        }
+        // Solo los `let` dentro de una clausura, sin cruzar una fn.
+        let mut cur = n;
+        let mut scope: Option<Node> = None;
+        let mut in_closure = false;
+        while let Some(p) = parent_in(cur, &parents) {
+            match p.kind() {
+                "function_item" => break,
+                "closure_expression" => {
+                    in_closure = true;
+                    if scope.is_none() {
+                        scope = Some(p);
+                    }
+                    break;
+                }
+                "block" => {
+                    if scope.is_none() {
+                        scope = Some(p);
+                    }
+                }
+                _ => {}
+            }
+            cur = p;
+        }
+        if !in_closure {
+            continue;
+        }
+        let Some(scope) = scope else { continue };
+        let Some(pat) = n.child_by_field_name("pattern") else {
+            continue;
+        };
+        let names = pattern_bound_names(pat, src);
+        let lo = n.end_byte();
+        let by_name = closure_let_bound.entry(scope.id()).or_default();
+        for name in names {
+            let entry = by_name.entry(name).or_insert(lo);
+            if lo < *entry {
+                *entry = lo;
+            }
+        }
+    }
+
     // Reference sites: calls and named-type constructions (with their
     // resolved paths), every `use` binding, and qualified calls inside
     // macro bodies — all in walk order.
@@ -4166,7 +4336,22 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let mut segs = func.and_then(|f| call_path_segments(f, src));
                 let written_path = segs.is_some();
                 if let Some(name) = name {
-                    if !name.is_empty() && !under_non_use(n, &non_use) {
+                    // T-RUST-19EF: llamar por el nombre pelado a la variable
+                    // que la clausura liga (`|x| x()`) no es uso del símbolo
+                    // homónimo. Una ruta (`x::m()`) o un método (`y.x()`)
+                    // sí siguen contando (Do 4): solo se salta el pelado.
+                    let callee_es_variable = func.is_some_and(bare_callee)
+                        && closure_shadowed(
+                            n,
+                            &name,
+                            &parents,
+                            &closure_bound,
+                            &closure_let_bound,
+                        );
+                    if !name.is_empty()
+                        && !callee_es_variable
+                        && !under_non_use(n, &non_use)
+                    {
                         // T-RUST-04Q2 T2: a method call through the trait
                         // the receiver indicates (`self` in `impl Trait` /
                         // `trait`, a generic- or `dyn Trait`-typed
@@ -4627,25 +4812,47 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     .is_some_and(|p| role_field(p, top) == Some("pattern"));
                 if is_head {
                     if let Some((name, segs)) = expr_use_site(n, src, &parents, &non_use) {
-                        let segs = segs.or_else(|| Some(vec![name.clone()]));
-                        let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
-                        let path = resolve_site(n, segs);
-                        ref_sites.push(RefSite {
-                            line: line_of(n),
-                            name,
-                            fuerza: 1.0,
-                            lexico: true,
-                            path,
-                        });
-                        if let Some((qname, qsegs)) = qualifier {
-                            let qpath = resolve_site(n, Some(qsegs));
+                        // T-RUST-19EF: un identificador pelado (`x`, `x.campo`,
+                        // `x.m()` como receptor, `f(x)`) cuyo nombre liga la
+                        // clausura envolvente —parámetro o `let` interior— es
+                        // la variable, no un uso del símbolo homónimo; eso
+                        // incluye el propio identificador que liga (`|x|`).
+                        // Una ruta escrita (`x::m`, `Tipo::x`, más de un
+                        // segmento) sigue contando aunque la clausura ligue
+                        // el primer segmento (Do 4).
+                        let pelado = match &segs {
+                            None => true,
+                            Some(s) => s.len() <= 1,
+                        };
+                        let variable_ligada = pelado
+                            && closure_shadowed(
+                                n,
+                                &name,
+                                &parents,
+                                &closure_bound,
+                                &closure_let_bound,
+                            );
+                        if !variable_ligada {
+                            let segs = segs.or_else(|| Some(vec![name.clone()]));
+                            let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
+                            let path = resolve_site(n, segs);
                             ref_sites.push(RefSite {
                                 line: line_of(n),
-                                name: qname,
+                                name,
                                 fuerza: 1.0,
                                 lexico: true,
-                                path: qpath,
+                                path,
                             });
+                            if let Some((qname, qsegs)) = qualifier {
+                                let qpath = resolve_site(n, Some(qsegs));
+                                ref_sites.push(RefSite {
+                                    line: line_of(n),
+                                    name: qname,
+                                    fuerza: 1.0,
+                                    lexico: true,
+                                    path: qpath,
+                                });
+                            }
                         }
                     } else if in_pattern && !under_non_use(n, &non_use) {
                         if let Some(segs) = path_segments(top, src) {

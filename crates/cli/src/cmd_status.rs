@@ -36,18 +36,18 @@ impl mcview_index::FactsSubset for StatusFacts {
 
 /// Una fila de `--status` y de `mcview_status`.
 pub(crate) struct Fila {
-    id: String,
-    name: String,
-    kind: String,
-    file: String,
-    line: u32,
-    end: u32,
-    probado: bool,
-    senal: Option<Senal>,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) end: u32,
+    pub(crate) probado: bool,
+    pub(crate) senal: Option<Senal>,
 }
 
 impl Fila {
-    fn loc(&self) -> String {
+    pub(crate) fn loc(&self) -> String {
         format!("{}:{}", self.file, self.line)
     }
 

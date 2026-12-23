@@ -37,6 +37,14 @@ curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/instal
 cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and updates your PATH
 ```
 
+Linux binaries by system (each name is one release file): `x86_64-unknown-linux-gnu`
+covers Linux x86_64 with glibc — the name is unchanged, so installations from earlier
+releases keep updating to it — and `x86_64-unknown-linux-musl` (since 0.6.0) covers
+Linux x86_64 with musl, such as Alpine. `aarch64-unknown-linux-musl` (since 0.6.0) is the
+Linux ARM64 binary and also runs on glibc ARM systems. The installer and `mcview update`
+make the same choice on the same machine: gnu on glibc x86_64 (musl measured more than
+10% slower there), musl on musl systems and on ARM64.
+
 On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.
 If your terminal does not find `mcview` yet, run the full path that the installer prints at the end.
 Options, manual download, building from source and first-run setup in full:

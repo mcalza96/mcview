@@ -31,7 +31,7 @@ use std::process::Command;
 const REPO: &str = "mcalza96/mcview";
 const BASE_DEFECTO: &str = "https://github.com/mcalza96/mcview/releases/download";
 const SOPORTADOS: &str =
-    "aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc";
+    "aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc";
 
 const AYUDA: &str = "usage: mcview update [--check] [--json]\n\
      updates mcview itself to the latest release (the only command that uses the network);\n\
@@ -202,14 +202,32 @@ fn ultima_version(base: &str, tmp: &Path) -> Result<String, String> {
     ))
 }
 
-fn objetivo() -> Result<String, String> {
-    if let Ok(t) = std::env::var("MCVIEW_TARGET") {
-        if !t.trim().is_empty() {
-            return Ok(t.trim().to_owned());
-        }
-    }
-    match (std::env::consts::OS, std::env::consts::ARCH) {
+/// ¿El sistema usa musl como libc? Mismo criterio que `linux_musl()`
+/// en `scripts/install.sh`: un `libc.musl-*` en `/lib` o `/usr/lib`.
+/// En un sistema sin esas carpetas (macOS, Windows) es falso.
+fn sistema_es_musl() -> bool {
+    ["/lib", "/usr/lib"].iter().any(|dir| {
+        std::fs::read_dir(dir)
+            .map(|mut entradas| {
+                entradas.any(|e| {
+                    e.map(|e| e.file_name().to_string_lossy().starts_with("libc.musl-"))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// El target publicado para este equipo. Misma tabla que
+/// `detect_target()` en `scripts/install.sh` (un test falla si se
+/// separan): musl midió más de 10 % más lento que glibc (T-ONB-15),
+/// así que en x86_64 con glibc se conserva el binario gnu y el musl
+/// queda para los sistemas musl y para ARM64 (sin gnu publicado).
+fn objetivo_para(os: &str, arch: &str, musl: bool) -> Result<String, String> {
+    match (os, arch) {
+        ("linux", "x86_64") if musl => Ok("x86_64-unknown-linux-musl".to_owned()),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu".to_owned()),
+        ("linux", "aarch64" | "arm64") => Ok("aarch64-unknown-linux-musl".to_owned()),
         ("macos", "aarch64") => Ok("aarch64-apple-darwin".to_owned()),
         ("macos", "x86_64") => Ok("x86_64-apple-darwin".to_owned()),
         ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc".to_owned()),
@@ -217,6 +235,19 @@ fn objetivo() -> Result<String, String> {
             "no published binary for this system ({os}/{arch}). Published targets: {SOPORTADOS}"
         )),
     }
+}
+
+fn objetivo() -> Result<String, String> {
+    if let Ok(t) = std::env::var("MCVIEW_TARGET") {
+        if !t.trim().is_empty() {
+            return Ok(t.trim().to_owned());
+        }
+    }
+    objetivo_para(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        sistema_es_musl(),
+    )
 }
 
 struct Procedencia {
@@ -900,6 +931,39 @@ mod tests {
         assert_eq!(cmp_version("9.9.9", "0.3.2"), Ordering::Greater);
         assert_eq!(cmp_version("v1.2", "1.2.0"), Ordering::Equal);
         assert_eq!(cmp_version("0.3.2", "0.3.10"), Ordering::Less);
+    }
+
+    #[test]
+    fn objetivo_linux_segun_arquitectura_y_libc() {
+        // La misma tabla que detect_target() en scripts/install.sh:
+        // glibc x86_64 conserva gnu; musl x86_64 y todo ARM64 van a musl.
+        assert_eq!(
+            objetivo_para("linux", "x86_64", true).unwrap(),
+            "x86_64-unknown-linux-musl"
+        );
+        assert_eq!(
+            objetivo_para("linux", "x86_64", false).unwrap(),
+            "x86_64-unknown-linux-gnu"
+        );
+        assert_eq!(
+            objetivo_para("linux", "aarch64", false).unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            objetivo_para("linux", "arm64", true).unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            objetivo_para("macos", "aarch64", false).unwrap(),
+            "aarch64-apple-darwin"
+        );
+        assert_eq!(
+            objetivo_para("windows", "x86_64", false).unwrap(),
+            "x86_64-pc-windows-msvc"
+        );
+        let err = objetivo_para("linux", "riscv64", false).unwrap_err();
+        assert!(err.contains("x86_64-unknown-linux-musl"), "{err}");
+        assert!(err.contains("aarch64-unknown-linux-musl"), "{err}");
     }
 
     #[test]

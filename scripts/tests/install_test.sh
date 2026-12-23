@@ -20,7 +20,13 @@ falla() { echo "FALLA - $*"; fallos=$((fallos + 1)); }
 case $(uname -s)/$(uname -m) in
   Darwin/arm64|Darwin/aarch64) TRIPLE=aarch64-apple-darwin ;;
   Darwin/x86_64) TRIPLE=x86_64-apple-darwin ;;
-  Linux/x86_64|Linux/amd64) TRIPLE=x86_64-unknown-linux-gnu ;;
+  Linux/x86_64|Linux/amd64)
+    # La misma elección que install.sh: musl si el sistema es musl.
+    case $(ls /lib/libc.musl-*.so.1 /usr/lib/libc.musl-*.so.1 2>/dev/null | head -n 1) in
+      */libc.musl-*) TRIPLE=x86_64-unknown-linux-musl ;;
+      *) TRIPLE=x86_64-unknown-linux-gnu ;;
+    esac ;;
+  Linux/arm64|Linux/aarch64) TRIPLE=aarch64-unknown-linux-musl ;;
   *) echo "install_test: sin release falsa para $(uname -s)/$(uname -m)"; exit 0 ;;
 esac
 
@@ -70,6 +76,7 @@ EOF
 
 make_release 0.3.0
 make_release 0.2.0
+make_release 0.3.0 aarch64-unknown-linux-musl
 
 OUT=$TMP/out.txt
 
@@ -256,7 +263,30 @@ sed 's/^/  /' "$OUT"
 [ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló en un sistema sin binario"
 grep -q 'no published binary' "$OUT" && ok "says there is no published binary" || falla "did not say there is no binary"
 grep -q 'x86_64-unknown-linux-gnu' "$OUT" && ok "lista los objetivos publicados" || falla "no listó los objetivos"
+grep -q 'x86_64-unknown-linux-musl' "$OUT" && ok "lista el x86_64 musl entre los publicados" || falla "no listó el x86_64 musl"
+grep -q 'aarch64-unknown-linux-musl' "$OUT" && ok "lista el ARM64 musl entre los publicados" || falla "no listó el ARM64 musl"
 [ ! -e "$TMP/p6/bin/mcview" ] && ok "no dejó nada instalado" || falla "dejó algo instalado"
+
+# --- 6b. Linux ARM64: baja el asset aarch64 musl (uname falso).
+mkdir -p "$TMP/fakeuname-arm"
+cat > "$TMP/fakeuname-arm/uname" <<'EOF'
+#!/bin/sh
+case $1 in
+  -m) echo aarch64 ;;
+  *) echo Linux ;;
+esac
+EOF
+chmod 755 "$TMP/fakeuname-arm/uname"
+TEST_PATH=$TMP/fakeuname-arm:$PATH_BASE
+instala --prefix "$TMP/p6arm" > "$OUT" 2>&1
+code=$?
+TEST_PATH=
+echo "## Linux ARM64 (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "instala en ARM64" || falla "instalar en ARM64 salió $code"
+grep -q 'for aarch64-unknown-linux-musl' "$OUT" && ok "en ARM64 baja el asset aarch64 musl" || falla "en ARM64 no bajó el asset aarch64 musl"
+v=$("$TMP/p6arm/bin/mcview" --version 2>&1)
+[ "$v" = "0.3.0" ] && ok "en ARM64 instala la última versión" || falla "en ARM64 quedó '$v'"
 
 # --- 7. Reinstalar sobre una versión anterior.
 P4=$TMP/p4

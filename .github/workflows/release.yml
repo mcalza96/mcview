@@ -1,5 +1,6 @@
 # T-RUST-19AO: build `mcview` in release for the
-# supported targets (Linux x86_64, macOS arm64 and x86_64, Windows x86_64)
+# supported targets (Linux x86_64 gnu and musl, Linux ARM64 musl,
+# macOS arm64 and x86_64, Windows x86_64)
 # and publish it on a GitHub Release when a `v*` tag is pushed. Creating
 # the tag and publishing is the owner's call, after merge: only a tag
 # publishes. Uses only GITHUB_TOKEN, with `contents: write` solely on the
@@ -35,18 +36,24 @@ jobs:
         include:
           - os: ubuntu-latest
             label: linux
-            targets: x86_64-unknown-linux-gnu
-            native: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu x86_64-unknown-linux-musl
+            smoke: x86_64-unknown-linux-gnu x86_64-unknown-linux-musl
+          # T-ONB-15: Linux ARM64 builds and smoke-tests on a real ARM
+          # runner, so the published aarch64 musl binary actually ran.
+          - os: ubuntu-24.04-arm
+            label: linux-arm64
+            targets: aarch64-unknown-linux-musl
+            smoke: aarch64-unknown-linux-musl
           - os: macos-latest
             label: macos
             targets: aarch64-apple-darwin x86_64-apple-darwin
             # The Intel target is cross-built on this arm64 runner: it
             # is packed and uploaded like the others, but not executed.
-            native: aarch64-apple-darwin
+            smoke: aarch64-apple-darwin
           - os: windows-latest
             label: windows
             targets: x86_64-pc-windows-msvc
-            native: x86_64-pc-windows-msvc
+            smoke: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -71,7 +78,13 @@ jobs:
           done
       - name: smoke test of the release binaries
         shell: bash
-        run: sh scripts/humo.sh "target/${{ matrix.native }}/release"
+        # Word splitting is intended: `smoke` lists every target this
+        # machine can execute; cross-built targets are not listed.
+        run: |
+          set -euo pipefail
+          for target in ${{ matrix.smoke }}; do
+            sh scripts/humo.sh "target/${target}/release"
+          done
       - name: pack with checksums
         shell: bash
         run: |

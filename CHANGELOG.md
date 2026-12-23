@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Linux musl binaries: `x86_64-unknown-linux-musl` (such as Alpine) and
+  `aarch64-unknown-linux-musl` (Linux ARM64, built and smoke-tested on an
+  ARM runner). The installer and `mcview update` choose the same file on
+  the same machine: gnu on glibc x86_64, musl on musl systems and on ARM64.
+  Musl measured more than 10% slower than glibc on glibc x86_64, so the
+  gnu binary — same file name as before — is kept where glibc works.
+
 ## [0.5.0] - 2026-12-23
 
 One command, `mcview setup`, now gets a machine and a repository ready.

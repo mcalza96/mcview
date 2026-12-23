@@ -7,25 +7,26 @@ there, who uses it and what breaks if you change it** — in seconds, so the ans
 be stale. One local binary; Python, TypeScript, Rust and Go; usable as a CLI or as an
 MCP server (`mcview --mcp`) for agents.
 
-One question, answered from today's AST (real output on this repository, trimmed):
+Before you change a file, ask who uses it: `mcview --orient crates/views/src/figure.rs`
+(real output on this repository, trimmed):
 
 ```
-  HEAT MAP — mcview-rust
-  expected usage mass, derived from structure (without executing anything)
-
-  5 files concentrate 50% of usage · 15 hold 80%   (of 134)
-
-  30.21% ██████████████████████████████████████████ crates/cli/src/main.rs
-   5.97% ████████                                   crates/cli/src/cmd_hook.rs
-   5.56% ███████                                    crates/facts/src/config.rs
-   4.88% ██████                                     crates/extract/src/cache.rs
-   4.67% ██████                                     crates/index/src/lib.rs
-   4.61% ██████                                     crates/cli/src/mcp.rs
+  ── WHO USES IT ── ordered by the mass of the other side (7 of 7) ──
+      0.66%  crates/views/src/page.rs                                1.0 refs
+      0.12%  crates/views/src/canvas.rs                              1.0 refs
+      0.06%  crates/views/src/journey.rs                             6.0 refs
+      0.01%  crates/views/src/walkthrough.rs                        11.0 refs
+  … trimmed
+  ── PUBLIC FUNCTIONS ── firm callers from outside, by function (3 of 3) ──
+       6  escape                           crates/views/src/figure.rs:20
+            ← crates/views/src/canvas.rs:423
+            ← crates/views/src/diagram_svg.rs:201
+            ← crates/views/src/diagram_svg.rs:317
   … trimmed
 ```
 
-Read it against its caveat, not around it: that mass is structural centrality, measured
-not to predict execution. It says where the system goes, not what matters most.
+The percentages are structural centrality, measured not to predict execution: they say
+where the system goes, not what matters most.
 
 ## Install
 
@@ -95,8 +96,7 @@ args = ["--mcp"]
 | Where structural debt piles up | `mcview --debt` |
 | Explain it to someone who will not read the code | `mcview --blueprint` |
 
-Every command also answers over MCP where a JSON result fits — MCP (15 tools), started
-as `mcview --mcp`. The full question-to-command table, with the latency and provenance
+Every command also answers over MCP (`mcview --mcp`) where a JSON result fits. The full question-to-command table, with the latency and provenance
 queries, is in [docs/commands.md](docs/commands.md). How to read each output, and what
 each number does not claim, is in [docs/reading-output.md](docs/reading-output.md).
 

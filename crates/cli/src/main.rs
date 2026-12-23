@@ -338,15 +338,8 @@ fn resolve_config(args: &Args) -> String {
         .unwrap_or_default()
 }
 
-fn config_missing(which: &str) -> ! {
-    let cwd = std::env::current_dir()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| ".".to_owned());
-    eprintln!(
-        "could not find {which} walking up from {cwd}.\n\
-         Declaring the roots is mandatory: write a {which} at the project \
-         root, or pass --config <path>."
-    );
+fn config_missing(first_line: &str, advice: &str) -> ! {
+    eprintln!("{first_line}\n{advice}");
     std::process::exit(1);
 }
 
@@ -428,13 +421,46 @@ fn main() {
     }
 
     let cfg_path = resolve_config(&args);
-    let which = if let Some(p) = &args.project {
-        format!("mcview.{p}.toml")
-    } else {
-        "mcview.toml".to_owned()
-    };
     if cfg_path.is_empty() || !Path::new(&cfg_path).exists() {
-        config_missing(&which);
+        // T-RUST-19DQ: el consejo nombra el paso que sí crea el archivo que
+        // falta. `--init` solo escribe `./mcview.toml` (con `--project` o
+        // `--config` es un error de uso), así que en esas variantes hay que
+        // derivar y copiar, no prometer que `--init` crea ese archivo.
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_owned());
+        if let Some(p) = &args.config {
+            config_missing(
+                &format!("could not find the config at {p}."),
+                &format!(
+                    "Declaring the roots is mandatory. Run `mcview --init` at the project \
+                     root: it derives mcview.toml in the current directory, not {p}. Read \
+                     what it wrote, copy it to {p}, and check it with \
+                     `mcview --map --config {p}` before believing a number — or write {p} \
+                     by hand."
+                ),
+            );
+        } else if let Some(p) = &args.project {
+            let which = format!("mcview.{p}.toml");
+            config_missing(
+                &format!("could not find {which} walking up from {cwd}."),
+                &format!(
+                    "Declaring the roots is mandatory. Run `mcview --init` at the project \
+                     root: it derives mcview.toml, not {which}. Read what it wrote, copy \
+                     it to {which}, and check it with `mcview --map --project {p}` before \
+                     believing a number — or write {which} by hand, or drop --project."
+                ),
+            );
+        } else {
+            config_missing(
+                &format!("could not find mcview.toml walking up from {cwd}."),
+                "Declaring the roots is mandatory. Run `mcview --init` at the project \
+                 root to derive a starter mcview.toml from what this project already \
+                 declares, read what it wrote, and check it with `mcview --map` before \
+                 believing a number — or write mcview.toml by hand, or pass \
+                 --config <path>.",
+            );
+        }
     }
 
     // --diff runs before the index opens, like `mcview.py`: both

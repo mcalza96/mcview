@@ -467,7 +467,7 @@ agent registers it the same way: one local server, then `projectPath` per
 call when it serves more than one repository.
 
 ```bash
-claude mcp add --scope user mcview -- mcview --mcp
+claude mcp add -s user mcview -- mcview --mcp
 ```
 
 The same registration in each agent's own config file. Claude Code
@@ -502,8 +502,10 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp
 The repo ships one skill, in English, for users of any agent: `SKILL.md`
 (when to run what — session start, after a compaction, before a ticket, before delivering —,
 the three doors, the ticket evidence block, how to read each number and what it does not
-claim, and when an answer is too weak to stand on) plus six references (`references/cli.md` commands and flags, `references/mcp.md`
+claim, when an answer is too weak to stand on, first time in a repository from
+zero to a reliable answer, and update) plus seven references (`references/cli.md` commands and flags, `references/mcp.md`
 tools, `references/instalar.md` install and per-agent MCP setup,
+`references/primera-vez.md` first-time setup and update,
 `references/procesos.md` processes in order, `references/diagramas.md`
 diagrams, `references/copias-que-derivaron.md` duplicates and drifted
 copies). Install it per agent with `mcview skill --setup claude|codex|opencode`

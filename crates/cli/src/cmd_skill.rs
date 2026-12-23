@@ -25,6 +25,7 @@ const COPIAS_MD: &str =
 const DIAGRAMAS_MD: &str = include_str!("../../../skills/mcview/references/diagramas.md");
 const INSTALAR_MD: &str = include_str!("../../../skills/mcview/references/instalar.md");
 const MCP_MD: &str = include_str!("../../../skills/mcview/references/mcp.md");
+const PRIMERA_VEZ_MD: &str = include_str!("../../../skills/mcview/references/primera-vez.md");
 const PROCESOS_MD: &str = include_str!("../../../skills/mcview/references/procesos.md");
 
 /// Los archivos de la skill, con ruta relativa a su carpeta (con `/`).
@@ -36,6 +37,7 @@ pub(crate) const EMBEBIDOS: &[(&str, &str)] = &[
     ("references/diagramas.md", DIAGRAMAS_MD),
     ("references/instalar.md", INSTALAR_MD),
     ("references/mcp.md", MCP_MD),
+    ("references/primera-vez.md", PRIMERA_VEZ_MD),
     ("references/procesos.md", PROCESOS_MD),
 ];
 

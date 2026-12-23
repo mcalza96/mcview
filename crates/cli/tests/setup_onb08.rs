@@ -2,8 +2,9 @@
 //! agentes instalados (agentes falsos en el `PATH`; en Windows, uno `.exe` y
 //! otro `.cmd`), si `mcview` está en el `PATH` y qué está ya hecho, y
 //! muestra el plan sin escribir nada. Sin terminal y sin `--yes` muestra el
-//! plan y sale con 2. Todo contra carpetas temporales y un HOME aislado:
-//! ningún caso toca la configuración real.
+//! plan y sale con 2. (La aplicación del plan es T-ONB-09, en
+//! `setup_onb09.rs`; acá solo cambia el caso `--yes`.) Todo contra carpetas
+//! temporales y un HOME aislado: ningún caso toca la configuración real.
 
 mod common;
 use common::*;
@@ -268,14 +269,27 @@ fn mcview_en_el_path_sale_hecho_y_fuera_sale_pendiente() {
 }
 
 #[test]
-fn yes_sin_terminal_no_escribe_en_esta_parte() {
+fn yes_sin_terminal_aplica_el_plan() {
+    // T-ONB-09 (Do 1 y caso «la nota de --yes»): --yes salta la pregunta y
+    // aplica; la nota de T-ONB-08 («en esta parte nada se escribe») ya no
+    // vale porque esta parte aplica. Este test exigía lo contrario en
+    // T-ONB-08 y se reescribe con la misma fuerza sobre el comportamiento
+    // nuevo.
     let (_guarda, raiz, proyecto) = escenario("con-yes");
     write(&proyecto, "pyproject.toml", "[project]\nname = \"x\"\n");
+    write(
+        &proyecto,
+        "app/main.py",
+        "def create_app():\n    return 1\n\nif __name__ == \"__main__\":\n    create_app()\n",
+    );
 
     let (code, out, err) = ejecutar(&raiz, &proyecto, &["setup", "--yes"], &[]);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("Nothing was written"), "{out}");
-    assert!(!proyecto.join("mcview.toml").exists(), "no escribió nada");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("mcview.toml written"), "{out}");
+    assert!(
+        proyecto.join("mcview.toml").is_file(),
+        "con --yes el proyecto quedó escrito"
+    );
 }
 
 #[test]

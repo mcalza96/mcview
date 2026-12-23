@@ -615,6 +615,27 @@ fn aviso_raiz_superior(root: &Path) -> Option<String> {
     ))
 }
 
+/// Calcula y escribe la propuesta de `mcview.toml` en `root` (T-ONB-09):
+/// la misma detección y render que `run`, sin su salida larga. Devuelve el
+/// texto escrito. Falla sin escribir cuando no hay archivos de un lenguaje
+/// soportado, igual que `run`. El llamador decide si el archivo ya existe:
+/// `setup` solo lo invoca cuando el proyecto no está configurado.
+pub(crate) fn proponer(root: &Path) -> Result<String, String> {
+    let findings = detect(root, None, None);
+    if findings.n_py + findings.n_ts + findings.n_rs + findings.n_go == 0 {
+        return Err(format!(
+            "no supported source files found under {}: mcview reads Python (.py), \
+             TypeScript (.ts/.tsx), Rust (.rs) and Go (.go); nothing was written",
+            ruta_para_mostrar(root)
+        ));
+    }
+    let texto = render(root, &findings);
+    let target = root.join("mcview.toml");
+    std::fs::write(&target, &texto)
+        .map_err(|e| format!("could not write {}: {e}", target.display()))?;
+    Ok(texto)
+}
+
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut findings = detect(&root, None, None);

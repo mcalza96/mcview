@@ -1,32 +1,49 @@
-//! `mcview setup [--yes] [--dry-run] [--json]` (T-ONB-08, parte 1): detecta
-//! el proyecto, los agentes instalados, si `mcview` está en el `PATH` y qué
-//! está ya hecho (config del proyecto, copia de la skill), y muestra el
-//! plan. En esta parte nada se escribe: aplicar el plan es la parte 2.
+//! `mcview setup [--yes] [--dry-run] [--json]` (T-ONB-08/09): detecta el
+//! proyecto, los agentes instalados, si `mcview` está en el `PATH` y qué está
+//! ya hecho, muestra el plan y —con una sola pregunta `Apply? [Y/n]`, o sin
+//! ella con `--yes`— lo aplica: escribe el `mcview.toml` del proyecto, instala
+//! o actualiza la skill de cada agente detectado y registra el servidor MCP
+//! con la CLI del propio agente, con la ruta completa de este binario.
 //!
 //! - Proyecto: el ancestro más cercano con `mcview.toml` o, si no hay, la
 //!   raíz git (ancestro con `.git`). Fuera de proyecto no hay paso de proyecto.
+//!   Si esa raíz es a su vez el HOME, no se toma como proyecto sin preguntar:
+//!   queda fuera del plan y se avisa.
 //! - Agentes: se busca el ejecutable en el `PATH` (en Windows, con las
-//!   extensiones de `PATHEXT`: un agente npm suele ser `.exe`/`.cmd`). No se
-//!   ejecuta ningún agente para detectar: la presencia en el `PATH` basta.
+//!   extensiones de `PATHEXT`: un agente npm suele ser `.exe`/`.cmd`).
 //! - La carpeta de la skill de cada agente es la de `cmd_skill::destino_en`
 //!   (personal), con las variables del entorno ya aplicadas vía
-//!   `EntornoAgentes`.
-//! - Sin terminal y sin `--yes` se muestra el plan y se sale con 2, sin
-//!   esperar (INFORME 4.4). La decisión es una función pura (`decidir`) que
-//!   recibe si hay terminal, para probarla sin una terminal real.
+//!   `EntornoAgentes`. Una copia intacta de otra versión se actualiza; una
+//!   modificada a mano no se pisa. La copia vieja de Codex
+//!   (`destino_legado_codex`) nunca se borra acá: si existe, se avisa.
+//! - MCP: primero se comprueba el registro existente (con la CLI del agente;
+//!   para opencode, leyendo su config —`mcp.servers.mcview`—, porque
+//!   `opencode mcp list` necesita el servicio corriendo). «Ya existe» con este
+//!   mismo binario cuenta como hecho; con otro, no se pisa: se imprime el
+//!   bloque para pegar. Un archivo que no se puede interpretar no se toca.
+//! - El `PATH` no se edita: si el `mcview` del `PATH` es otro binario, se
+//!   avisa y se registra este; si no hay ninguno, el paso queda indicado.
+//! - La decisión de salida es una función pura (`decidir`) que recibe si hay
+//!   terminal, y la respuesta a la pregunta otra (`confirmar`), para probarlas
+//!   sin una terminal real. Sin terminal y sin `--yes` se muestra el plan y se
+//!   sale con 2, sin esperar (INFORME 4.4). La segunda vez, con todo hecho,
+//!   dice que no hay nada que hacer.
 
 use crate::cmd_skill::{
-    copia_intacta, destino_en, hay_copia, home_dir, version, EntornoAgentes, AGENTES,
+    copia_intacta, destino_en, destino_legado_codex, hay_copia, home_dir, instalar, version,
+    version_en, EntornoAgentes, Resultado, AGENTES,
 };
 use serde_json::{json, Value};
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json]\n\
      detect the project, the installed agents and whether mcview is on PATH,\n\
-     and show the plan; nothing is written (applying comes in a later step)\n\
-     without a terminal and without --yes it shows the plan and exits 2;\n\
-     --dry-run shows the plan and exits 0; --json prints the plan as one object.";
+     show the plan and apply it after one confirmation (Apply? [Y/n]);\n\
+     --yes applies without asking; --dry-run shows the plan and exits 0;\n\
+     --json prints the plan (or the result, with --yes) as one object.\n\
+     without a terminal and without --yes it shows the plan and exits 2.";
 
 /// El nombre para mostrar de cada agente (el id es el del ejecutable).
 pub(crate) fn nombre_agente(id: &str) -> &'static str {
@@ -47,6 +64,45 @@ pub(crate) struct Proyecto {
     pub(crate) languages: Vec<&'static str>,
 }
 
+/// La copia vieja de Codex (`$CODEX_HOME/skills/mcview`, defecto
+/// `~/.codex/skills/mcview`): Codex la sigue leyendo, así que si convive con
+/// la vigente la skill aparece dos veces.
+pub(crate) struct Legado {
+    dest: PathBuf,
+    intacta: bool,
+}
+
+/// El estado del registro MCP `mcview` de un agente, tal como se alcanzó a
+/// comprobar sin escribir nada.
+#[derive(Clone)]
+pub(crate) enum McpEstado {
+    /// Ya registrado y apuntando a este binario.
+    Registrado,
+    /// Sin registro (la comprobación respondió que no existe).
+    Ausente,
+    /// Registrado, pero apuntando a otro comando.
+    Otro(String),
+    /// No se sabe: la consulta a la CLI del agente falló, no respondió con un
+    /// registro o no se pidió (`doctor`):
+    /// al aplicar se intenta registrar igual.
+    ConsultaFallida,
+    /// La config del agente existe pero no se puede interpretar como JSON:
+    /// no se toca y se imprime el bloque para pegar.
+    ConfigIlegible(String),
+}
+
+impl McpEstado {
+    fn etiqueta(&self) -> &'static str {
+        match self {
+            McpEstado::Registrado => "registered",
+            McpEstado::Ausente => "absent",
+            McpEstado::Otro(_) => "other-binary",
+            McpEstado::ConsultaFallida => "unverified",
+            McpEstado::ConfigIlegible(_) => "unparseable",
+        }
+    }
+}
+
 /// Un agente detectado y el estado de su copia personal de la skill:
 /// `absent`, `intact` (calza con su manifiesto), `present` (hay copia, no
 /// verificada intacta) o `unknown` (sin HOME no hay destino que mirar).
@@ -56,10 +112,12 @@ pub(crate) struct AgenteDet {
     pub(crate) path: Option<PathBuf>,
     pub(crate) skill_dest: Option<PathBuf>,
     pub(crate) skill: &'static str,
+    pub(crate) skill_version: Option<String>,
+    pub(crate) mcp: McpEstado,
+    pub(crate) legacy: Option<Legado>,
 }
 
-/// Un paso del plan. `done` es lo que la detección alcanza a saber sin
-/// ejecutar a nadie: el registro MCP de un agente no se comprueba acá.
+/// Un paso del plan.
 pub(crate) struct Paso {
     pub(crate) area: String,
     pub(crate) action: String,
@@ -68,28 +126,56 @@ pub(crate) struct Paso {
 
 pub(crate) struct Plan {
     pub(crate) project: Option<Proyecto>,
+    /// La raíz candidata era el propio HOME: fuera del plan, con aviso.
+    pub(crate) hogar: Option<PathBuf>,
     pub(crate) agents: Vec<AgenteDet>,
     pub(crate) mcview_on_path: bool,
     pub(crate) mcview_path: Option<PathBuf>,
+    pub(crate) exe: PathBuf,
     pub(crate) exe_dir: PathBuf,
     pub(crate) steps: Vec<Paso>,
+    pub(crate) warnings: Vec<String>,
 }
 
-/// La decisión de salida, como función pura: código de salida y nota que
-/// cierra el plan. `--dry-run` siempre sale 0; sin terminal y sin `--yes`
-/// sale 2 (no hay con quién confirmar); en el resto, 0.
-fn decidir(terminal: bool, dry_run: bool, yes: bool) -> (i32, &'static str) {
+/// Lo que hay que hacer: mostrar el plan y salir con un código (y la nota de
+/// cierre), o aplicar —con pregunta si hay terminal y no se pidió `--yes`.
+/// `--json` nunca pregunta: sin `--yes` muestra el plan.
+#[derive(Debug)]
+enum Destino {
+    Plan(i32, &'static str),
+    Aplicar { preguntar: bool },
+}
+
+fn decidir(terminal: bool, dry_run: bool, yes: bool, json: bool) -> Destino {
+    let sin_terminal = "Nothing was written: no terminal to confirm. \
+                        Re-run with --yes to apply the plan.";
     if dry_run {
-        (0, "Dry run: nothing was written.")
-    } else if !terminal && !yes {
-        (
-            2,
-            "Nothing was written: no terminal to confirm. \
-             Re-run with --yes to apply the plan.",
-        )
+        Destino::Plan(0, "Dry run: nothing was written.")
+    } else if yes {
+        Destino::Aplicar { preguntar: false }
+    } else if json {
+        if terminal {
+            Destino::Plan(
+                0,
+                "Nothing was written: --json shows the plan; add --yes to apply it.",
+            )
+        } else {
+            Destino::Plan(2, sin_terminal)
+        }
+    } else if !terminal {
+        Destino::Plan(2, sin_terminal)
     } else {
-        (0, "Nothing was written: this step only shows the plan.")
+        Destino::Aplicar { preguntar: true }
     }
+}
+
+/// La respuesta a la única pregunta (`Apply? [Y/n]`): vacío, `y` o `yes`
+/// (sin distinción de mayúsculas) aplican; cualquier otra cosa, no.
+fn confirmar(respuesta: &str) -> bool {
+    matches!(
+        respuesta.trim().to_ascii_lowercase().as_str(),
+        "" | "y" | "yes"
+    )
 }
 
 #[cfg(unix)]
@@ -141,16 +227,321 @@ fn extensiones_path() -> Vec<String> {
     vec![String::new()]
 }
 
-/// El proyecto de `cwd`: el ancestro más cercano con `mcview.toml`, que es el
-/// que usan los demás comandos (en un monorepo puede estar bajo la raíz git);
-/// si no hay, la raíz git. Los lenguajes salen de los manifiestos de la raíz, sin
-/// recorrer el árbol (eso es `--init`).
-fn detectar_proyecto(cwd: &Path) -> Option<Proyecto> {
-    let con_toml = cwd
-        .ancestors()
-        .find(|a| a.join("mcview.toml").is_file());
-    let git = cwd.ancestors().find(|a| a.join(".git").exists());
-    let root = con_toml.or(git)?.to_path_buf();
+/// ¿Son la misma ruta? Igualdad literal o, si ambas se pueden resolver, el
+/// mismo destino canónico (en macOS `/tmp` es `/private/tmp`).
+fn misma_ruta(a: &Path, b: &Path) -> bool {
+    a == b
+        || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
+        }
+}
+
+/// ¿El comando registrado corre este binario? Con ruta, si es la misma. Un
+/// `mcview` a secas (lo que registra el comando del README) corre el del
+/// `PATH`: vale si ese es este.
+fn es_este_binario(cmd: &str, exe: &Path, en_el_path: Option<&Path>) -> bool {
+    match cmd {
+        "mcview" | "mcview.exe" => en_el_path.is_some_and(|r| misma_ruta(r, exe)),
+        _ => misma_ruta(Path::new(cmd), exe),
+    }
+}
+
+/// ¿`texto` nombra la ruta completa de `exe`, y no una que solo empieza igual
+/// (`…/mcview` dentro de `…/mcview-old`)?
+fn nombra_ruta(texto: &str, exe: &Path) -> bool {
+    let ruta = exe.display().to_string();
+    texto.match_indices(&ruta).any(|(i, _)| {
+        texto[i + ruta.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ']'))
+    })
+}
+
+/// Corre `programa` con `args` y devuelve `(éxito, stdout+stderr)`. En
+/// Windows un agente npm suele ser un `.cmd`, que `CreateProcess` no ejecuta
+/// directo: si el arranque falla, se reintenta vía `cmd /c`.
+fn correr(programa: &Path, args: &[&str]) -> Result<(bool, String), String> {
+    #[cfg(windows)]
+    let intentar = |cmd: &mut Command| -> Result<(bool, String), String> {
+        match cmd.output() {
+            Ok(o) => Ok((
+                o.status.success(),
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                ),
+            )),
+            Err(e) => Err(format!("could not run {}: {e}", programa.display())),
+        }
+    };
+    let directo = Command::new(programa).args(args).output();
+    match directo {
+        Ok(o) => Ok((
+            o.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        )),
+        Err(e) => {
+            #[cfg(windows)]
+            {
+                let es_batch = programa
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .map(|x| x.eq_ignore_ascii_case("cmd") || x.eq_ignore_ascii_case("bat"))
+                    .unwrap_or(false);
+                if es_batch {
+                    let mut cmd = Command::new("cmd");
+                    cmd.arg("/c").arg(programa).args(args);
+                    return intentar(&mut cmd);
+                }
+            }
+            Err(format!("could not run {}: {e}", programa.display()))
+        }
+    }
+}
+
+/// Los argumentos con los que cada agente registra `mcview` apuntando a este
+/// binario (`exe`), completo. Verificado contra `claude mcp add --help` y
+/// `opencode mcp add --help` (T-ONB-09): claude lleva `-s user` para que el
+/// registro valga en todo proyecto, opencode `--global` por la misma razón.
+fn args_registro(id: &str, exe: &Path) -> Vec<String> {
+    let exe = exe.display().to_string();
+    match id {
+        "claude" => vec!["mcp", "add", "-s", "user", "mcview", "--", &exe, "--mcp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        "opencode" => vec!["mcp", "add", "--global", "mcview", "--", &exe, "--mcp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        _ => vec!["mcp", "add", "mcview", "--", &exe, "--mcp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
+/// El bloque listo para pegar a mano cuando el registro automático no se
+/// pudo hacer (otro binario ya registrado, config ilegible, CLI que falla):
+/// las formas de `references/instalar.md`, con la ruta completa de este
+/// binario. Nunca se escribe en un archivo ajeno desde acá.
+fn bloque_para_pegar(id: &str, exe: &Path) -> String {
+    let exe_s = exe.display().to_string();
+    match id {
+        "claude" => format!(
+            "claude mcp add -s user mcview -- \"{exe_s}\" --mcp\n{}",
+            serde_json::to_string_pretty(&json!({
+                "mcpServers": {"mcview": {"command": exe_s, "args": ["--mcp"]}}
+            }))
+            .unwrap_or_default()
+        ),
+        "codex" => format!(
+            "[mcp_servers.mcview]\ncommand = {}\nargs = [\"--mcp\"]",
+            serde_json::to_string(&exe_s).unwrap_or_else(|_| format!("\"{exe_s}\""))
+        ),
+        "opencode" => serde_json::to_string_pretty(&json!({
+            "mcp": {"servers": {"mcview": {
+                "type": "local", "command": [exe_s, "--mcp"], "enabled": true
+            }}}
+        }))
+        .unwrap_or_default(),
+        _ => format!("grok mcp add mcview -- \"{exe_s}\" --mcp"),
+    }
+}
+
+/// Quita comentarios (`//` y `/* */` fuera de strings) y comas finales de un
+/// JSONC, para poder leer la config de opencode sin tocarla. Es el mismo
+/// criterio que `scripts/revisar_mcp.sh`.
+fn sin_comentarios_jsonc(texto: &str) -> String {
+    let chars: Vec<char> = texto.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    let mut en_str = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if en_str {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                en_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            en_str = true;
+            out.push(c);
+            i += 1;
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    // Comas finales: , antes de } o ].
+    let mut limpia: Vec<char> = Vec::with_capacity(out.len());
+    for (idx, c) in out.iter().enumerate() {
+        if *c == ',' {
+            let mut j = idx + 1;
+            while j < out.len() && out[j].is_whitespace() {
+                j += 1;
+            }
+            if j < out.len() && (out[j] == '}' || out[j] == ']') {
+                continue;
+            }
+        }
+        limpia.push(*c);
+    }
+    limpia.into_iter().collect()
+}
+
+/// El directorio de config de opencode (`$XDG_CONFIG_HOME/opencode`, defecto
+/// `~/.config/opencode`): el mismo del que sale su carpeta de skill.
+fn dir_config_opencode(home: &Path, entorno: &EntornoAgentes) -> PathBuf {
+    entorno
+        .xdg_config_home
+        .clone()
+        .unwrap_or_else(|| home.join(".config"))
+        .join("opencode")
+}
+
+/// El comando de la entrada `mcview` en una config de opencode ya parseada:
+/// la forma vigente `mcp.servers.mcview` y, de paso, las anteriores
+/// (`mcp.mcview`, `mcpServers.mcview`).
+fn comando_opencode(doc: &Value) -> Option<Option<String>> {
+    let entrada = doc
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .and_then(|s| s.get("mcview"))
+        .or_else(|| doc.get("mcp").and_then(|m| m.get("mcview")))
+        .or_else(|| doc.get("mcpServers").and_then(|m| m.get("mcview")))?;
+    let cmd = entrada.get("command")?;
+    match cmd {
+        Value::Array(a) => Some(a.first().and_then(Value::as_str).map(str::to_owned)),
+        Value::String(s) => Some(Some(s.clone())),
+        _ => Some(None),
+    }
+}
+
+/// El estado del registro MCP de opencode, leyendo su config sin tocarla.
+fn estado_opencode(
+    home: &Path,
+    entorno: &EntornoAgentes,
+    exe: &Path,
+    en_el_path: Option<&Path>,
+) -> McpEstado {
+    let dir = dir_config_opencode(home, entorno);
+    for nombre in ["opencode.json", "opencode.jsonc"] {
+        let ruta = dir.join(nombre);
+        if !ruta.is_file() {
+            continue;
+        }
+        let texto = match std::fs::read_to_string(&ruta) {
+            Ok(t) => t,
+            Err(e) => {
+                return McpEstado::ConfigIlegible(format!(
+                    "{} could not be read ({e})",
+                    ruta.display()
+                ))
+            }
+        };
+        let doc = serde_json::from_str::<Value>(&texto)
+            .or_else(|_| serde_json::from_str::<Value>(&sin_comentarios_jsonc(&texto)));
+        return match doc {
+            Ok(d) => match comando_opencode(&d) {
+                None => McpEstado::Ausente,
+                Some(Some(cmd)) if es_este_binario(&cmd, exe, en_el_path) => McpEstado::Registrado,
+                Some(Some(cmd)) => McpEstado::Otro(cmd),
+                Some(None) => {
+                    McpEstado::Otro("mcview entry without a command".to_owned())
+                }
+            },
+            Err(_) => McpEstado::ConfigIlegible(ruta.display().to_string()),
+        };
+    }
+    McpEstado::Ausente
+}
+
+/// El estado del registro MCP de un agente consultándole a su propia CLI
+/// (`<agente> mcp get mcview`). opencode no entra acá: su `mcp list` necesita
+/// el servicio corriendo y en una máquina sin él falla (verificado en
+/// T-ONB-09); su estado se lee de la config.
+fn estado_mcp_cli(programa: &Path, exe: &Path, en_el_path: Option<&Path>) -> McpEstado {
+    match correr(programa, &["mcp", "get", "mcview"]) {
+        Err(_) => McpEstado::ConsultaFallida,
+        Ok((_, texto)) => {
+            if nombra_ruta(&texto, exe) {
+                McpEstado::Registrado
+            } else if texto.to_ascii_lowercase().contains("no mcp server named") {
+                McpEstado::Ausente
+            } else if texto.lines().any(|l| {
+                l.trim_start().to_ascii_lowercase().starts_with("command:")
+            }) {
+                let cmd = texto
+                    .lines()
+                    .filter_map(|l| {
+                        let t = l.trim_start();
+                        t.strip_prefix("Command:")
+                            .or_else(|| t.strip_prefix("command:"))
+                    })
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if es_este_binario(&cmd, exe, en_el_path) {
+                    McpEstado::Registrado
+                } else {
+                    McpEstado::Otro(cmd)
+                }
+            } else if texto.contains("mcview") {
+                McpEstado::Otro(
+                    texto
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("mcview")
+                        .trim()
+                        .to_owned(),
+                )
+            } else {
+                McpEstado::ConsultaFallida
+            }
+        }
+    }
+}
+
+/// La raíz candidata del proyecto de `cwd`: el ancestro más cercano con
+/// `mcview.toml`, que es el que usan los demás comandos (en un monorepo
+/// puede estar bajo la raíz git); si no hay, la raíz git.
+fn raiz_candidata(cwd: &Path) -> Option<PathBuf> {
+    cwd.ancestors()
+        .find(|a| a.join("mcview.toml").is_file())
+        .or_else(|| cwd.ancestors().find(|a| a.join(".git").exists()))
+        .map(Path::to_path_buf)
+}
+
+/// El proyecto de una raíz ya elegida, con sus lenguajes salidos de los
+/// manifiestos de la raíz, sin recorrer el árbol (eso es `--init`).
+fn proyecto_en(root: PathBuf) -> Proyecto {
     let configured = root.join("mcview.toml").is_file();
     let mut languages: Vec<&'static str> = Vec::new();
     let mut ver = |marcador: &str, etiqueta: &'static str| {
@@ -163,24 +554,47 @@ fn detectar_proyecto(cwd: &Path) -> Option<Proyecto> {
     ver("pyproject.toml", "Python");
     ver("setup.py", "Python");
     ver("package.json", "JavaScript/TypeScript");
-    Some(Proyecto {
+    Proyecto {
         root,
         configured,
         languages,
-    })
+    }
 }
 
 /// Detecta proyecto, agentes, `PATH` y qué está ya hecho, y arma los pasos
-/// del plan. Solo lee: ningún directorio se crea ni se modifica.
-pub(crate) fn detectar(
+/// (y avisos) del plan. Solo lee: ningún directorio se crea ni se modifica.
+/// La única ejecución es la consulta del registro MCP de cada agente, y solo
+/// con `consultar_mcp`: sin ella el registro queda sin verificar.
+fn detectar(
     cwd: &Path,
     home: Option<&Path>,
     entorno: &EntornoAgentes,
     path_dirs: &[PathBuf],
     extensiones: &[String],
     exe: &Path,
+    consultar_mcp: bool,
 ) -> Plan {
-    let project = detectar_proyecto(cwd);
+    let candidata = raiz_candidata(cwd);
+    let en_home = match (&candidata, home) {
+        (Some(r), Some(h)) if misma_ruta(r, h) => Some(r.clone()),
+        _ => None,
+    };
+    let project = if en_home.is_some() {
+        None
+    } else {
+        candidata.map(proyecto_en)
+    };
+
+    let mut warnings: Vec<String> = Vec::new();
+    if let Some(h) = &en_home {
+        warnings.push(format!(
+            "{} is your HOME (a git repository): it is not taken as the project. \
+             Run setup inside your project folder instead.",
+            h.display()
+        ));
+    }
+
+    let mcview_path = en_path("mcview", path_dirs, extensiones);
     let agents: Vec<AgenteDet> = AGENTES
         .iter()
         .map(|id| {
@@ -192,17 +606,82 @@ pub(crate) fn detectar(
                 Some(d) if copia_intacta(d) => "intact",
                 Some(_) => "present",
             };
+            let skill_version = dest.as_ref().and_then(|d| version_en(d));
+            let mcp = match &found {
+                None => McpEstado::Ausente,
+                Some(_) if !consultar_mcp => McpEstado::ConsultaFallida,
+                Some(_) if *id == "opencode" => match home {
+                    Some(h) => estado_opencode(h, entorno, exe, mcview_path.as_deref()),
+                    None => McpEstado::ConsultaFallida,
+                },
+                Some(programa) => estado_mcp_cli(programa, exe, mcview_path.as_deref()),
+            };
+            let legacy = if *id == "codex" {
+                home.and_then(|h| {
+                    let d = destino_legado_codex(h, entorno);
+                    let mismo = dest.as_ref().is_some_and(|x| misma_ruta(x, &d));
+                    if !mismo && hay_copia(&d) {
+                        Some(Legado {
+                            intacta: copia_intacta(&d),
+                            dest: d,
+                        })
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
             AgenteDet {
                 id,
                 found: found.is_some(),
                 path: found,
                 skill_dest: dest,
                 skill,
+                skill_version,
+                mcp,
+                legacy,
             }
         })
         .collect();
-    let mcview_path = en_path("mcview", path_dirs, extensiones);
+
     let mcview_on_path = mcview_path.is_some();
+    if let Some(r) = &mcview_path {
+        if !misma_ruta(r, exe) {
+            warnings.push(format!(
+                "the mcview on PATH ({}) is a different binary than this one ({}); \
+                 the agents will be registered with this one",
+                r.display(),
+                exe.display()
+            ));
+        }
+    }
+    for a in &agents {
+        if let Some(l) = &a.legacy {
+            if a.found {
+                warnings.push(if l.intacta {
+                    format!(
+                        "Codex also reads an older skill copy at {} (intact): with a \
+                         copy at {} the skill appears twice. Delete the old folder to \
+                         keep only the current one.",
+                        l.dest.display(),
+                        a.skill_dest
+                            .as_ref()
+                            .map(|d| d.display().to_string())
+                            .unwrap_or_default()
+                    )
+                } else {
+                    format!(
+                        "Codex also reads an older skill copy at {} (modified by hand): \
+                         it will not be touched. The skill appears twice until you \
+                         remove it by hand.",
+                        l.dest.display()
+                    )
+                });
+            }
+        }
+    }
+
     let exe_dir = exe
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -230,8 +709,19 @@ pub(crate) fn detectar(
         });
     }
     let accion_path = match &mcview_path {
-        Some(ruta) => format!("mcview already on PATH at {}", ruta.display()),
-        None => format!("add {} to PATH", exe_dir.display()),
+        Some(ruta) if misma_ruta(ruta, exe) => {
+            format!("mcview already on PATH at {}", ruta.display())
+        }
+        Some(ruta) => format!(
+            "mcview already on PATH at {} (a different binary than this one, {}; \
+             the agents will be registered with this one)",
+            ruta.display(),
+            exe.display()
+        ),
+        None => format!(
+            "add {} to PATH (setup does not edit your shell profile)",
+            exe_dir.display()
+        ),
     };
     steps.push(Paso {
         area: "PATH".to_owned(),
@@ -247,15 +737,31 @@ pub(crate) fn detectar(
             .as_ref()
             .map(|d| d.display().to_string())
             .unwrap_or_default();
+        let mcp_txt = match &a.mcp {
+            McpEstado::Registrado => "MCP server already registered",
+            McpEstado::Otro(_) => {
+                "MCP server registered to another binary (fix it before registering)"
+            }
+            _ => "register the MCP server",
+        };
         let action = match a.skill {
+            "intact"
+                if a.skill_version.as_deref() == Some(version()) =>
+            {
+                format!("skill already installed at {dest_txt}; {mcp_txt}")
+            }
             "intact" => format!(
-                "skill already installed at {dest_txt}; register the MCP server"
+                "skill {} already installed at {dest_txt} (this binary carries {}; \
+                 it will be updated); {mcp_txt}",
+                a.skill_version.as_deref().unwrap_or("?"),
+                version(),
+                mcp_txt = mcp_txt
             ),
             "present" => format!(
                 "skill copy present at {dest_txt} (check it before overwriting); \
-                 register the MCP server"
+                 {mcp_txt}"
             ),
-            _ => format!("install the skill at {dest_txt}, register the MCP server"),
+            _ => format!("install the skill at {dest_txt}, {mcp_txt}"),
         };
         steps.push(Paso {
             area: nombre_agente(a.id).to_owned(),
@@ -266,19 +772,24 @@ pub(crate) fn detectar(
 
     Plan {
         project,
+        hogar: en_home,
         agents,
         mcview_on_path,
         mcview_path,
+        exe: exe.to_path_buf(),
         exe_dir,
         steps,
+        warnings,
     }
 }
 
 /// La detección de `setup` armada desde el entorno del proceso: cwd, HOME,
 /// variables de cada agente, `PATH`/`PATHEXT` y este ejecutable. La comparte
 /// `doctor` (T-ONB-13) para no detectar dos veces lo mismo de dos maneras.
-/// Solo lee: ningún directorio se crea ni se modifica.
-pub(crate) fn detectar_actual() -> Plan {
+/// Solo lee: ningún directorio se crea ni se modifica. Con `consultar_mcp`
+/// además pregunta a la CLI de cada agente por su registro MCP; `doctor` no
+/// lo pide porque promete no ejecutar a nadie.
+pub(crate) fn detectar_actual(consultar_mcp: bool) -> Plan {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let home = home_dir();
     let entorno = EntornoAgentes::desde_entorno();
@@ -294,9 +805,12 @@ pub(crate) fn detectar_actual() -> Plan {
         &path_dirs,
         &extensiones,
         &exe,
+        consultar_mcp,
     )
 }
 
+/// El texto del plan: lo encontrado, los pasos y los avisos. La nota de
+/// cierre va vacía cuando el plan precede a la pregunta o al resultado.
 fn texto_plan(plan: &Plan, nota: &str) -> String {
     let mut s = format!("\n  mcview {}\n\n  Found\n", version());
     let proyecto_txt = match &plan.project {
@@ -341,16 +855,16 @@ fn texto_plan(plan: &Plan, nota: &str) -> String {
             paso.area, paso.action
         ));
     }
-    s.push_str(&format!("\n  {nota}\n"));
+    for w in &plan.warnings {
+        s.push_str(&format!("\n  warning: {w}"));
+    }
+    if !nota.is_empty() {
+        s.push_str(&format!("\n  {nota}\n"));
+    }
     s
 }
 
-fn json_plan(
-    plan: &Plan,
-    dry_run: bool,
-    yes: bool,
-    terminal: bool,
-) -> Value {
+fn json_plan(plan: &Plan, dry_run: bool, yes: bool, terminal: bool) -> Value {
     let project = plan.project.as_ref().map(|p| {
         json!({
             "root": p.root.display().to_string(),
@@ -369,6 +883,9 @@ fn json_plan(
                 "path": a.path.as_ref().map(|r| r.display().to_string()),
                 "skill_dest": a.skill_dest.as_ref().map(|d| d.display().to_string()),
                 "skill": a.skill,
+                "skill_version": a.skill_version,
+                "mcp_status": a.mcp.etiqueta(),
+                "legacy_skill_dest": a.legacy.as_ref().map(|l| l.dest.display().to_string()),
             })
         })
         .collect();
@@ -386,18 +903,422 @@ fn json_plan(
     json!({
         "version": version(),
         "project": project,
+        "project_is_home": plan.hogar.as_ref().map(|h| h.display().to_string()),
         "agents": agents,
         "path": {
             "mcview_on_path": plan.mcview_on_path,
             "mcview_at": plan.mcview_path.as_ref().map(|r| r.display().to_string()),
+            "exe": plan.exe.display().to_string(),
             "exe_dir": plan.exe_dir.display().to_string(),
         },
         "plan": steps,
+        "warnings": plan.warnings,
         "dry_run": dry_run,
         "yes": yes,
         "terminal": terminal,
+        "applied": false,
         "nothing_written": true,
     })
+}
+
+/// Un paso aplicado (o ya hecho, o no aplicable) y su detalle.
+struct PasoResultado {
+    area: String,
+    estado: &'static str,
+    detalle: String,
+}
+
+/// Lo que la aplicación produjo: resultados por paso, las raíces del
+/// proyecto, la primera respuesta (símbolos, alcanzables desde producto,
+/// candidatos muertos) y los avisos que la aplicación agregó.
+struct SalidaAplicar {
+    resultados: Vec<PasoResultado>,
+    raices: Vec<String>,
+    primera: Option<(u64, u64, u64)>,
+    warnings: Vec<String>,
+}
+
+impl SalidaAplicar {
+    fn fallos(&self) -> usize {
+        self.resultados.iter().filter(|r| r.estado == "failed").count()
+    }
+}
+
+/// Las raíces que el `mcview.toml` declara: primero las superficies (las
+/// llamadas de los procesos que arrancan) y después `dirs`/`product_dirs` de
+/// `[roots]`, sin repetir.
+fn raices_de(texto: &str) -> Vec<String> {
+    let Ok(doc) = toml::from_str::<toml::Value>(texto) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    fn empujar(v: &toml::Value, out: &mut Vec<String>) {
+        match v {
+            toml::Value::String(s) => {
+                if !out.contains(s) {
+                    out.push(s.clone());
+                }
+            }
+            toml::Value::Array(items) => {
+                for i in items {
+                    empujar(i, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(t) = doc.get("surfaces").and_then(|v| v.as_table()) {
+        for v in t.values() {
+            empujar(v, &mut out);
+        }
+    }
+    if let Some(roots) = doc.get("roots") {
+        for clave in ["dirs", "product_dirs"] {
+            if let Some(v) = roots.get(clave) {
+                empujar(v, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// La primera respuesta: el censo (`exe --json` en la raíz del proyecto) en
+/// tres números. Corre este mismo binario como subproceso, en la raíz: el
+/// índice se construye ahí (`<root>/.mcview/`).
+fn primera_respuesta(exe: &Path, root: &Path) -> Option<(u64, u64, u64)> {
+    let o = Command::new(exe)
+        .arg("--json")
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&o.stdout).ok()?;
+    let symbols = v.get("symbols")?.as_u64()?;
+    let niveles = v.get("levels")?;
+    let n = |k: &str| {
+        niveles
+            .get(k)
+            .and_then(|l| l.get("n"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    Some((
+        symbols,
+        n("ALIVE_PRODUCT") + n("ALIVE_PRODUCT_WEAK"),
+        n("DEAD_CANDIDATE"),
+    ))
+}
+
+/// Aplica el plan: proyecto (si falta su config), skill de cada agente
+/// detectado y registro MCP con la CLI del agente. El `PATH` no se toca.
+/// Sigue aunque un paso falle; el código de salida lo cuenta al final.
+fn aplicar(plan: &Plan) -> SalidaAplicar {
+    let mut out = SalidaAplicar {
+        resultados: Vec::new(),
+        raices: Vec::new(),
+        primera: None,
+        warnings: Vec::new(),
+    };
+    let mut paso = |area: &str, estado: &'static str, detalle: String| {
+        out.resultados.push(PasoResultado {
+            area: area.to_owned(),
+            estado,
+            detalle,
+        });
+    };
+
+    // Proyecto: escribir el mcview.toml propuesto (y, con la primera
+    // respuesta, construir el índice en .mcview/).
+    let mut proyecto_ok = false;
+    if let Some(p) = &plan.project {
+        if p.configured {
+            proyecto_ok = true;
+            paso(
+                "project",
+                "already",
+                format!(
+                    "mcview.toml already present at {}",
+                    p.root.join("mcview.toml").display()
+                ),
+            );
+            if let Ok(texto) = std::fs::read_to_string(p.root.join("mcview.toml")) {
+                out.raices = raices_de(&texto);
+            }
+        } else {
+            match crate::init::proponer(&p.root) {
+                Ok(texto) => {
+                    proyecto_ok = true;
+                    out.raices = raices_de(&texto);
+                    paso(
+                        "project",
+                        "ok",
+                        format!(
+                            "mcview.toml written at {}; review its roots",
+                            p.root.join("mcview.toml").display()
+                        ),
+                    );
+                }
+                Err(e) => paso("project", "failed", e),
+            }
+        }
+    }
+
+    // PATH: setup no edita perfiles de shell (fuera del alcance de este
+    // paso); el paso queda indicado y el aviso ya va en el plan.
+    if plan.mcview_on_path {
+        paso(
+            "PATH",
+            "already",
+            format!(
+                "mcview on PATH at {}",
+                plan.mcview_path
+                    .as_ref()
+                    .map(|r| r.display().to_string())
+                    .unwrap_or_default()
+            ),
+        );
+    } else {
+        paso(
+            "PATH",
+            "skipped",
+            format!(
+                "not edited by setup; add {} to PATH yourself",
+                plan.exe_dir.display()
+            ),
+        );
+    }
+
+    for a in &plan.agents {
+        if !a.found {
+            continue;
+        }
+        let nombre = nombre_agente(a.id);
+        // Skill: intacta y al día, hecho; intacta vieja, se actualiza;
+        // modificada a mano, no se pisa.
+        match &a.skill_dest {
+            None => paso(
+                nombre,
+                "failed",
+                "skill: HOME is not set; the skill folder cannot be located".to_owned(),
+            ),
+            Some(dest) => {
+                if a.skill == "intact" && a.skill_version.as_deref() == Some(version()) {
+                    paso(
+                        nombre,
+                        "already",
+                        format!("skill already installed at {}", dest.display()),
+                    );
+                } else {
+                    match instalar(dest, false) {
+                        Ok(Resultado::Instalada) => {
+                            let detalle = if a.skill == "intact" {
+                                format!(
+                                    "skill updated {} -> {} at {}",
+                                    a.skill_version.as_deref().unwrap_or("?"),
+                                    version(),
+                                    dest.display()
+                                )
+                            } else {
+                                format!("skill installed at {}", dest.display())
+                            };
+                            paso(nombre, "ok", detalle);
+                        }
+                        Ok(Resultado::OmitidaModificada) => paso(
+                            nombre,
+                            "failed",
+                            format!(
+                                "skill: {} looks modified by hand; it was not overwritten. \
+                                 Re-run with `mcview skill --setup {} --force` to replace it.",
+                                dest.display(),
+                                a.id
+                            ),
+                        ),
+                        Err(e) => paso(nombre, "failed", format!("skill: {e}")),
+                    }
+                }
+            }
+        }
+
+        // MCP: ya registrado con este binario es éxito; con otro, o con la
+        // config ilegible, no se toca nada y se imprime el bloque para pegar.
+        let bloque = bloque_para_pegar(a.id, &plan.exe);
+        match &a.mcp {
+            McpEstado::Registrado => paso(
+                nombre,
+                "already",
+                format!(
+                    "MCP server already registered with {}",
+                    plan.exe.display()
+                ),
+            ),
+            McpEstado::Otro(cmd) => paso(
+                nombre,
+                "failed",
+                format!(
+                    "MCP server \"mcview\" points to {cmd}, not this binary ({}); \
+                     it was not overwritten. To register this binary:\n{bloque}",
+                    plan.exe.display()
+                ),
+            ),
+            McpEstado::ConfigIlegible(ruta) => paso(
+                nombre,
+                "failed",
+                format!(
+                    "MCP: the config at {ruta} could not be read as JSON; it was not \
+                     touched. To register by hand:\n{bloque}"
+                ),
+            ),
+            McpEstado::Ausente | McpEstado::ConsultaFallida => {
+                let programa = a.path.as_deref().unwrap_or_else(|| Path::new(a.id));
+                let args_owned = args_registro(a.id, &plan.exe);
+                let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
+                match correr(programa, &args) {
+                    Ok((true, _)) => paso(
+                        nombre,
+                        "ok",
+                        format!(
+                            "MCP server registered with {}",
+                            plan.exe.display()
+                        ),
+                    ),
+                    Ok((false, texto))
+                        if texto.to_ascii_lowercase().contains("already exists") =>
+                    {
+                        match estado_mcp_cli(programa, &plan.exe, plan.mcview_path.as_deref()) {
+                            McpEstado::Registrado => paso(
+                                nombre,
+                                "already",
+                                format!(
+                                    "MCP server already registered with {}",
+                                    plan.exe.display()
+                                ),
+                            ),
+                            _ => paso(
+                                nombre,
+                                "failed",
+                                format!(
+                                    "MCP server \"mcview\" already exists but does not \
+                                     point to this binary ({}); it was not overwritten. \
+                                     To register this binary:\n{bloque}",
+                                    plan.exe.display()
+                                ),
+                            ),
+                        }
+                    }
+                    Ok((false, texto)) => paso(
+                        nombre,
+                        "failed",
+                        format!(
+                            "MCP: {} failed: {}. To register by hand:\n{bloque}",
+                            programa.display(),
+                            texto.trim()
+                        ),
+                    ),
+                    Err(e) => paso(
+                        nombre,
+                        "failed",
+                        format!("MCP: {e}. To register by hand:\n{bloque}"),
+                    ),
+                }
+            }
+        }
+    }
+
+    if proyecto_ok {
+        if let Some(p) = &plan.project {
+            match primera_respuesta(&plan.exe, &p.root) {
+                Some(r) => out.primera = Some(r),
+                None => out.warnings.push(format!(
+                    "the first answer (the census at {}) could not be computed; \
+                     run `mcview` there",
+                    p.root.display()
+                )),
+            }
+        }
+    }
+    out
+}
+
+/// ¿No queda nada por aplicar? Proyecto configurado (o ninguno), y en cada
+/// agente detectado la skill intacta y al día y el MCP ya registrado con este
+/// binario. El `PATH` no cuenta: setup no lo edita.
+fn nada_que_hacer(plan: &Plan) -> bool {
+    if plan.project.as_ref().is_some_and(|p| !p.configured) {
+        return false;
+    }
+    plan.agents.iter().filter(|a| a.found).all(|a| {
+        a.skill == "intact"
+            && a.skill_version.as_deref() == Some(version())
+            && matches!(a.mcp, McpEstado::Registrado)
+    })
+}
+
+fn texto_resultado(salida: &SalidaAplicar) -> String {
+    let mut s = String::from("\n  Result\n");
+    for r in &salida.resultados {
+        let detalle = r.detalle.replace('\n', "\n    ");
+        s.push_str(&format!(
+            "    {:<8} {:<13} {}\n",
+            r.estado, r.area, detalle
+        ));
+    }
+    if !salida.raices.is_empty() {
+        s.push_str("\n  Your product starts at\n");
+        for raiz in &salida.raices {
+            s.push_str(&format!("    {raiz}\n"));
+        }
+    }
+    if let Some((symbols, reachable, dead)) = salida.primera {
+        s.push_str(&format!(
+            "\n  First answer\n    {symbols} symbols · {reachable} reachable from product · {dead} dead candidates\n"
+        ));
+    }
+    for w in &salida.warnings {
+        s.push_str(&format!("\n  warning: {w}\n"));
+    }
+    s.push_str("\n  Next: open a new terminal and restart your agents.\n");
+    s
+}
+
+fn json_resultado(plan: &Plan, salida: &SalidaAplicar, nada: bool) -> Value {
+    let mut v = json_plan(plan, false, true, false);
+    let obj = v.as_object_mut().expect("objeto");
+    obj.insert("applied".to_owned(), json!(true));
+    obj.insert("nothing_written".to_owned(), json!(false));
+    obj.insert("nothing_to_do".to_owned(), json!(nada));
+    obj.insert(
+        "results".to_owned(),
+        Value::Array(
+            salida
+                .resultados
+                .iter()
+                .map(|r| {
+                    json!({
+                        "area": r.area,
+                        "status": r.estado,
+                        "detail": r.detalle,
+                    })
+                })
+                .collect(),
+        ),
+    );
+    let mut warnings = plan.warnings.clone();
+    warnings.extend(salida.warnings.iter().cloned());
+    obj.insert("warnings".to_owned(), json!(warnings));
+    obj.insert("roots".to_owned(), json!(salida.raices));
+    obj.insert(
+        "first_answer".to_owned(),
+        salida.primera.map(|(symbols, reachable, dead)| {
+            json!({
+                "symbols": symbols,
+                "reachable_from_product": reachable,
+                "dead_candidates": dead,
+            })
+        }).map_or(Value::Null, |x| x),
+    );
+    v
 }
 
 fn json_error(msg: &str, json: bool) -> i32 {
@@ -428,15 +1349,86 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let plan = detectar_actual();
+    let plan = detectar_actual(true);
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let (code, nota) = decidir(terminal, dry_run, yes);
-    if json {
-        println!("{}", json_plan(&plan, dry_run, yes, terminal));
-    } else {
-        print!("{}", texto_plan(&plan, nota));
+
+    match decidir(terminal, dry_run, yes, json) {
+        Destino::Plan(code, nota) => {
+            if json {
+                println!("{}", json_plan(&plan, dry_run, yes, terminal));
+            } else {
+                print!("{}", texto_plan(&plan, nota));
+            }
+            code
+        }
+        Destino::Aplicar { preguntar } => {
+            if nada_que_hacer(&plan) {
+                if json {
+                    let salida = SalidaAplicar {
+                        resultados: Vec::new(),
+                        raices: Vec::new(),
+                        primera: None,
+                        warnings: Vec::new(),
+                    };
+                    println!("{}", json_resultado(&plan, &salida, true));
+                } else {
+                    print!(
+                        "{}  Everything is already set up. Nothing to do.\n",
+                        texto_plan(&plan, "")
+                    );
+                    if !plan.mcview_on_path {
+                        println!(
+                            "  (mcview is still not on PATH: add {} yourself)",
+                            plan.exe_dir.display()
+                        );
+                    }
+                }
+                return 0;
+            }
+            if !json {
+                print!("{}", texto_plan(&plan, ""));
+            }
+            if preguntar {
+                print!("  Apply? [Y/n] ");
+                let _ = std::io::stdout().flush();
+                let mut linea = String::new();
+                match std::io::stdin().read_line(&mut linea) {
+                    Ok(0) | Err(_) => {
+                        if json {
+                            println!(
+                                "{}",
+                                json!({"error": "no answer (end of input); nothing was written"})
+                            );
+                        } else {
+                            println!("Nothing was written: no answer (end of input).");
+                        }
+                        return 2;
+                    }
+                    Ok(_) => {
+                        if !confirmar(&linea) {
+                            if json {
+                                println!(
+                                    "{}",
+                                    json!({"applied": false, "nothing_written": true})
+                                );
+                            } else {
+                                println!("Nothing was written.");
+                            }
+                            return 0;
+                        }
+                    }
+                }
+            }
+            let salida = aplicar(&plan);
+            let code = if salida.fallos() > 0 { 1 } else { 0 };
+            if json {
+                println!("{}", json_resultado(&plan, &salida, false));
+            } else {
+                print!("{}", texto_resultado(&salida));
+            }
+            code
+        }
     }
-    code
 }
 
 #[cfg(test)]
@@ -444,17 +1436,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn la_ruta_de_otro_binario_que_empieza_igual_no_es_esta() {
+        let exe = Path::new("/bin/mcview");
+        assert!(nombra_ruta("Command: /bin/mcview", exe));
+        assert!(nombra_ruta("Command: /bin/mcview --mcp", exe));
+        assert!(!nombra_ruta("Command: /bin/mcview-old", exe));
+    }
+
+    #[test]
     fn decidir_segun_terminal_dry_run_y_yes() {
-        // --dry-run sale 0 con o sin terminal.
-        assert_eq!(decidir(false, true, false).0, 0);
-        assert_eq!(decidir(true, true, false).0, 0);
+        // --dry-run siempre muestra el plan y sale 0.
+        assert!(matches!(
+            decidir(false, true, false, false),
+            Destino::Plan(0, _)
+        ));
+        assert!(matches!(
+            decidir(true, true, false, false),
+            Destino::Plan(0, _)
+        ));
         // Sin terminal y sin --yes: el plan se muestra y se sale con 2.
-        assert_eq!(decidir(false, false, false).0, 2);
-        let (_, nota) = decidir(false, false, false);
-        assert!(nota.contains("no terminal"), "{nota}");
-        // Con terminal, o con --yes, sale 0 (y en esta parte nada se aplica).
-        assert_eq!(decidir(true, false, false).0, 0);
-        assert_eq!(decidir(false, false, true).0, 0);
+        match decidir(false, false, false, false) {
+            Destino::Plan(2, nota) => assert!(nota.contains("no terminal"), "{nota}"),
+            otro => panic!("sin terminal no se aplica: {otro:?}"),
+        }
+        // Con terminal se aplica preguntando una sola vez.
+        assert!(matches!(
+            decidir(true, false, false, false),
+            Destino::Aplicar { preguntar: true }
+        ));
+        // --yes aplica sin preguntar, haya terminal o no.
+        assert!(matches!(
+            decidir(true, false, true, false),
+            Destino::Aplicar { preguntar: false }
+        ));
+        assert!(matches!(
+            decidir(false, false, true, false),
+            Destino::Aplicar { preguntar: false }
+        ));
+        // --json nunca pregunta: sin --yes muestra el plan (2 sin terminal).
+        assert!(matches!(
+            decidir(false, false, false, true),
+            Destino::Plan(2, _)
+        ));
+        assert!(matches!(
+            decidir(true, false, false, true),
+            Destino::Plan(0, _)
+        ));
+    }
+
+    #[test]
+    fn confirmar_acepta_vacio_y_si_y_rechaza_el_resto() {
+        for si in ["", "\n", "y", "Y", "yes", "YES", "  y  \n"] {
+            assert!(confirmar(si), "{si:?} debe aplicar");
+        }
+        for no in ["n", "no", "N", "x", "quit"] {
+            assert!(!confirmar(no), "{no:?} no debe aplicar");
+        }
     }
 
     #[test]
@@ -490,5 +1527,31 @@ mod tests {
         );
         assert_eq!(en_path("opencode", &dirs, &exts), None);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn el_jsonc_de_opencode_se_lee_sin_tocar_el_archivo() {
+        let texto = "{\n  // comentario\n  \"mcp\": {\n    \"servers\": {\n      \"mcview\": {\n        \"type\": \"local\",\n        \"command\": [\"/opt/mcview\", \"--mcp\",],\n      },\n    },\n  },\n}\n";
+        let v: Value = serde_json::from_str(&sin_comentarios_jsonc(texto)).unwrap();
+        assert_eq!(
+            comando_opencode(&v),
+            Some(Some("/opt/mcview".to_owned()))
+        );
+        // La forma mcp.servers manda sobre la vieja mcp.mcview.
+        let v2: Value = serde_json::from_str(
+            "{\"mcp\":{\"mcview\":{\"command\":\"viejo\"},\"servers\":{\"mcview\":{\"command\":[\"nuevo\"]}}}}",
+        )
+        .unwrap();
+        assert_eq!(comando_opencode(&v2), Some(Some("nuevo".to_owned())));
+    }
+
+    #[test]
+    fn las_raices_salen_de_surfaces_y_de_roots() {
+        let texto = "[roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n\n[surfaces]\nmain = [\"app/main.py:create_app\"]\n";
+        assert_eq!(
+            raices_de(texto),
+            vec!["app/main.py:create_app".to_owned(), "src/".to_owned()]
+        );
+        assert!(raices_de("no es toml {{{").is_empty());
     }
 }

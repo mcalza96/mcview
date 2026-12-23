@@ -229,7 +229,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let plan = detectar_actual();
+    let plan = detectar_actual(false);
     let rev = revisar(&plan);
     let problemas = rev.iter().filter(|r| r.status == "problem").count();
     if json {
@@ -247,17 +247,20 @@ pub(crate) fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd_setup::{AgenteDet, Proyecto};
+    use crate::cmd_setup::{AgenteDet, McpEstado, Proyecto};
     use std::path::PathBuf;
 
     fn plan_base() -> Plan {
         Plan {
             project: None,
+            hogar: None,
             agents: Vec::new(),
             mcview_on_path: true,
             mcview_path: Some(PathBuf::from("/bin/mcview")),
+            exe: PathBuf::from("/bin/mcview"),
             exe_dir: PathBuf::from("/bin"),
             steps: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 
@@ -278,6 +281,9 @@ mod tests {
             path: Some(PathBuf::from("/bin/claude")),
             skill_dest: None,
             skill: "unknown",
+            skill_version: None,
+            mcp: McpEstado::ConsultaFallida,
+            legacy: None,
         });
         let rev = revisar(&plan);
         let claude = rev.iter().find(|r| r.area == "Claude Code").expect("línea de Claude");

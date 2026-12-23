@@ -19,10 +19,10 @@
 //! - `module_of` dispatches on the `label▸` prefix to that label's
 //!   config, mirroring `weave._WeaveConfig.module_of`; an unknown label
 //!   leaves the path untouched, as Python does.
-//! - `route.trace` takes a single-project config, so the composed
-//!   config handed to it prefixes every module name, module prefix,
-//!   surface name and surface target with its label — the same
-//!   composition `_WeaveConfig` applies to `modules`/`surfaces`.
+//! - `project▸target` is resolved here, with that project's own config over
+//!   its own symbols ([`WeaveInput::resolve`]); `--sequence --to` and
+//!   `--route` take their route from the same place, so the same ends mean
+//!   the same symbols with and without `--decisions`.
 //! - The graph crate's helpers take its own `Graph`; the view built
 //!   here carries exactly the fields they read (`symbols`, `weights`,
 //!   `call_order`, `branches`, `seams` from the applied seams), the
@@ -37,8 +37,8 @@
 
 use crate::atlas::{depths, py_round, sort_rows, AtlasEdge};
 use crate::config::ProjectConfig;
-use crate::graph::Graph;
-use crate::route::{trace as route_trace, RouteOutcome, RouteSeam, SEP};
+use crate::graph::{Graph, Symbol};
+use crate::route::{RouteOutcome, RouteSeam, SEP};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,31 +68,53 @@ impl WeaveInput {
         }
     }
 
-    fn combined_cfg(&self) -> ProjectConfig {
-        let mut modules: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut surfaces: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (label, cfg) in &self.cfgs {
-            for (m, prefixes) in &cfg.modules {
-                modules.insert(
-                    format!("{label}{SEP}{m}"),
-                    prefixes
-                        .iter()
-                        .map(|p| format!("{label}{SEP}{p}"))
-                        .collect(),
-                );
-            }
-            for (s, targets) in &cfg.surfaces {
-                surfaces.insert(
-                    format!("{label}{SEP}{s}"),
-                    targets.iter().map(|t| format!("{label}{SEP}{t}")).collect(),
-                );
-            }
-        }
-        ProjectConfig {
-            name: self.cfgs.keys().cloned().collect::<Vec<_>>().join(" + "),
-            modules,
-            surfaces,
-            ..Default::default()
+    /// `project▸target` → prefixed symbol ids. The target is resolved by the
+    /// resolver every single-project view uses, so it accepts the same forms.
+    pub fn resolve(&self, target: &str) -> Result<BTreeSet<String>, String> {
+        let end = target
+            .split_once(SEP)
+            .and_then(|(label, rest)| Some((label, rest, self.cfgs.get(label)?)));
+        let Some((label, rest, cfg)) = end else {
+            let names: Vec<&str> = self.cfgs.keys().map(String::as_str).collect();
+            return Err(format!(
+                "«{target}» must be «project{SEP}target». Projects: {}",
+                names.join(", ")
+            ));
+        };
+        let prefix = format!("{label}{SEP}");
+        // The resolver reads only the symbols: the project's, unprefixed.
+        let project = Graph {
+            symbols: self
+                .graph
+                .symbols
+                .iter()
+                .filter_map(|s| {
+                    Some(Symbol {
+                        id: s.id.strip_prefix(&prefix)?.to_owned(),
+                        file: s.file.strip_prefix(&prefix)?.to_owned(),
+                        ..s.clone()
+                    })
+                })
+                .collect(),
+            ..Graph::default()
+        };
+        let ids = crate::locks::resolve_target(&project, cfg, rest)?;
+        Ok(ids.iter().map(|id| format!("{prefix}{id}")).collect())
+    }
+
+    /// The route between two `project▸target` ends, with the seams it crosses.
+    pub fn route(&self, src: &str, dst: &str) -> RouteOutcome {
+        let ends = self
+            .resolve(src)
+            .and_then(|origin| Ok((origin, self.resolve(dst)?)));
+        match ends {
+            Ok((origin, sink)) => crate::route::trace(
+                &self.graph,
+                (src, &origin),
+                (dst, &sink),
+                &self.applied_seams,
+            ),
+            Err(e) => RouteOutcome::Error(e),
         }
     }
 
@@ -284,13 +306,7 @@ pub fn build(
     obs: Option<&BTreeMap<String, i64>>,
     collapse: bool,
 ) -> DecisionsOutcome {
-    let r = match route_trace(
-        &weave.graph,
-        &weave.combined_cfg(),
-        src,
-        dst,
-        &weave.applied_seams,
-    ) {
+    let r = match weave.route(src, dst) {
         RouteOutcome::Error(e) => return DecisionsOutcome::Error(e),
         RouteOutcome::Trace(r) => r,
     };

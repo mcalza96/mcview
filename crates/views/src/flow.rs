@@ -21,9 +21,10 @@
 //!   id (or first-seen order where Python's sort is stable over an
 //!   ordered input), so no output depends on hashing.
 
-use crate::atlas::{py_round, py_sum};
+use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::{Graph as ExportedGraph, Symbol, SymbolIndex};
+use crate::heatmap::py_sum;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

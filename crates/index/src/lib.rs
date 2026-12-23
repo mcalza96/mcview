@@ -1267,8 +1267,7 @@ impl Index {
     /// The weave as `decisions::WeaveInput` (T-RUST-05I API): exported
     /// prefixed graph, one `ProjectConfig` per label, and the weave's
     /// applied seams as `RouteSeam`s. The per-label configs are the
-    /// same conversion `weave_views` composes; prefixing them is
-    /// `WeaveInput`'s own (`combined_cfg`).
+    /// same conversion `weave_views` composes, without prefixing.
     pub fn weave_input(
         weave: &mcview_graph::weave::Weave,
     ) -> mcview_views::decisions::WeaveInput {

@@ -850,8 +850,7 @@ fn tool_process(
                     .collect();
                 cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 let choices: Vec<SymbolChoice> = cands.into_iter().map(|(_, c)| c).collect();
-                // The weave resolves `project▸file:symbol`, not the forms of a
-                // single project.
+                // A symbol of the weave is only named with its project.
                 let (qualified, form) = if woven {
                     (
                         choices.iter().map(|c| format!("{}:{}", c.file, c.name)).collect(),
@@ -1112,7 +1111,7 @@ fn tool_route(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallEr
     };
     let (src, dst) = crate::cmd_route::route_ends(chosen);
     let weave = Index::weave_for(&dir).map_err(CallErr::Fail)?;
-    let outcome = mcview_views::route::trace_weave(&weave, &src, &dst);
+    let outcome = Index::weave_input(&weave).route(&src, &dst);
     Ok(crate::cmd_route::route_json(&outcome))
 }
 

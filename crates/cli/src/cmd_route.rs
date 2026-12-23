@@ -82,7 +82,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             std::process::exit(1);
         }
     };
-    let outcome = mcview_views::route::trace_weave(&weave, &rsrc, &rdst);
+    let outcome = Index::weave_input(&weave).route(&rsrc, &rdst);
     if args.json {
         let out = route_json(&outcome);
         println!("{}", serde_json::to_string_pretty(&out).unwrap());

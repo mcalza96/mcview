@@ -29,7 +29,7 @@ pub const TOLERANCIA: f64 = 1e-9;
 /// and friends round differently from sequential `+=` in the last ulp.
 /// Every place the Python oracle calls `sum()` is mirrored through here;
 /// plain accumulation loops (`mass[f] += r`) stay sequential on both sides.
-fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
+pub(crate) fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
     let mut sum = 0.0f64;
     let mut compensated = 0.0f64;
     for x in items {

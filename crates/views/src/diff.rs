@@ -27,7 +27,7 @@
 //!   CPython's `sum()` (see `heatmap`'s note); the touched-file order is
 //!   the export's first-seen order.
 
-use crate::heatmap::{Concentration, FileMass};
+use crate::heatmap::{py_sum, Concentration, FileMass};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -332,23 +332,6 @@ fn is_zero(n: &usize) -> bool {
 pub struct DiffConcentration {
     pub before: Option<usize>,
     pub after: Option<usize>,
-}
-
-/// CPython's built-in `sum()` for floats (Neumaier compensated summation);
-/// see `heatmap` for why every oracle `sum()` is mirrored through here.
-fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
 }
 
 /// Python `round(x, 2)`: round-half-even on the scaled decimal value.

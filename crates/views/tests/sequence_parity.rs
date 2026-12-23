@@ -249,7 +249,7 @@ fn sequence_views_match_oracle_exactly() {
         }
         o.check(
             |o| &mut o.targets.get_mut(&key).unwrap().report_reach,
-            report_reach(&g, &cfg, &reach),
+            report_reach(&reach),
             &format!("{key}: report_reach byte-identical"),
         );
     }
@@ -272,8 +272,8 @@ fn sequence_is_deterministic_across_two_runs() {
             "{key}: report differs"
         );
         assert_eq!(
-            report_reach(&g, &cfg, &a_reach),
-            report_reach(&g, &cfg, &b_reach),
+            report_reach(&a_reach),
+            report_reach(&b_reach),
             "{key}: report_reach differs"
         );
     }
@@ -560,7 +560,7 @@ fn synthetic_reach_counts() {
     assert_eq!(reached.lines[0].executed, 2);
     assert_eq!(reached.symbols.len(), 4, "every entry starts at 1.0 visits");
     assert_eq!(reached.not_listed, 0);
-    let text = report_reach(&g, &cfg, &ReachOutcome::Reached(reached));
+    let text = report_reach(&ReachOutcome::Reached(reached));
     assert!(text.contains("executed"), "executed column shown:\n{text}");
     assert!(
         text.contains("2 of them were seen executing"),

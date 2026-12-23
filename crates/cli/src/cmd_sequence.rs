@@ -94,9 +94,10 @@ pub(crate) fn unido(config_dir: &Path, entry: &str, to: Option<&str>) -> Result<
     let weave = Index::weave_for(config_dir)?;
     let (graph, cfg) = Index::weave_views(&weave);
     let rank = mcview_views::heatmap::pagerank(&graph, &cfg);
-    let entrada = match weave.resolve(entry) {
-        (_, Some(e)) => Err(e),
-        (ids, None) => match to.map(|dst| mcview_views::route::trace_weave(&weave, entry, dst)) {
+    let input = Index::weave_input(&weave);
+    let entrada = match input.resolve(entry) {
+        Err(e) => Err(e),
+        Ok(ids) => match to.map(|dst| input.route(entry, dst)) {
             None => Ok(Entrada { ids, inside: None }),
             Some(RouteOutcome::Trace(r)) => Ok(Entrada {
                 ids,
@@ -280,7 +281,7 @@ if let Some(entry) = args.sequence.clone() {
         } else {
             println!(
                 "{}",
-                mcview_views::sequence::report_reach(graph_ref, cfg_ref, &outcome)
+                mcview_views::sequence::report_reach(&outcome)
             );
             if let (true, ReachOutcome::Reached(r)) =
                 (args.full, &outcome)

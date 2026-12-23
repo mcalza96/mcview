@@ -21,7 +21,7 @@ compartidos = ["Cargo.toml", "Cargo.lock"]
 build_dirs = ["target"]
 
 [resources.cache]
-dir = "~/.cache/agent-relay/agent-relay/build-cache"
+# `dir` es de cada máquina: va en `[resources.cache]` de `.agent-relay/local.toml`.
 requires = "sccache"
 env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}" }
 

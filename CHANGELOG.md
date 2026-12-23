@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--debt` sets aside the duplicate groups and near pairs made only of test
+  code, and says how many. `--duplicates` still lists them all.
+
 ## [0.4.0] - 2026-12-23
 
 `mcview update` and `mcview skill` install and refresh mcview without a

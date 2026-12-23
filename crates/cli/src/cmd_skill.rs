@@ -130,22 +130,22 @@ fn modificada(dest: &Path) -> bool {
 
 fn escribir(dest: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dest.join("references"))
-        .map_err(|e| format!("no se pudo crear {}: {e}", dest.display()))?;
+        .map_err(|e| format!("could not create {}: {e}", dest.display()))?;
     let mut hashes: BTreeMap<String, String> = BTreeMap::new();
     let mut escribir_tmp = |rel: &str, contenido: &[u8]| -> Result<(), String> {
         let destino = dest.join(rel);
         if let Some(padre) = destino.parent() {
             std::fs::create_dir_all(padre)
-                .map_err(|e| format!("no se pudo crear {}: {e}", padre.display()))?;
+                .map_err(|e| format!("could not create {}: {e}", padre.display()))?;
         }
         let tmp = destino.with_extension(format!("tmp{}", std::process::id()));
         let mut f = std::fs::File::create(&tmp)
-            .map_err(|e| format!("no se pudo escribir {}: {e}", tmp.display()))?;
+            .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
         f.write_all(contenido)
-            .map_err(|e| format!("no se pudo escribir {}: {e}", tmp.display()))?;
+            .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
         drop(f);
         std::fs::rename(&tmp, &destino)
-            .map_err(|e| format!("no se pudo dejar {}: {e}", destino.display()))?;
+            .map_err(|e| format!("could not put {} in place: {e}", destino.display()))?;
         hashes.insert(rel.replace('\\', "/"), sha256_hex(contenido));
         Ok(())
     };
@@ -164,9 +164,9 @@ fn escribir(dest: &Path) -> Result<(), String> {
         let destino = dest.join(MANIFEST_FILE);
         let tmp = destino.with_extension(format!("tmp{}", std::process::id()));
         std::fs::write(&tmp, manifiesto.as_bytes())
-            .map_err(|e| format!("no se pudo escribir {}: {e}", tmp.display()))?;
+            .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &destino)
-            .map_err(|e| format!("no se pudo dejar {}: {e}", destino.display()))?;
+            .map_err(|e| format!("could not put {} in place: {e}", destino.display()))?;
     }
     Ok(())
 }
@@ -203,20 +203,26 @@ pub(crate) fn refrescar_instaladas(cwd: &Path, home: &Path) -> (Vec<String>, Vec
             }
             vistos.push(dest.clone());
             let s = dest.display().to_string();
+            // El consejo tiene que funcionar al copiarlo: `--project` si la
+            // copia es la del proyecto, y `--force` cuando sin él el comando
+            // respondería «looks modified by hand» (copia con manifiesto
+            // tocada, o sin manifiesto pero distinta de la incrustada).
+            let proj = if proyecto { " --project" } else { "" };
             if dest.join(MANIFEST_FILE).is_file() && copia_intacta(&dest) {
                 match escribir(&dest) {
                     Ok(()) => refrescadas.push(s),
-                    Err(e) => pendientes.push(format!("{s} (no se pudo refrescar: {e})")),
+                    Err(e) => pendientes.push(format!("{s} (could not refresh: {e})")),
                 }
             } else if dest.join(MANIFEST_FILE).is_file() {
                 pendientes.push(format!(
                     "{s} (modified by hand; not touched — overwrite it with \
-                     `mcview skill --setup {agente} --force` if you mean to)"
+                     `mcview skill --setup {agente}{proj} --force` if you mean to)"
                 ));
             } else {
+                let force = if modificada(&dest) { " --force" } else { "" };
                 pendientes.push(format!(
                     "{s} (no mcview manifest; not touched — install it with \
-                     `mcview skill --setup {agente}`)"
+                     `mcview skill --setup {agente}{proj}{force}`)"
                 ));
             }
         }
@@ -424,6 +430,37 @@ mod tests {
         ));
         assert!(copia_intacta(&dest));
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+    }
+
+    #[test]
+    fn lista_embebida_calza_con_la_carpeta_de_skills() {
+        fn rec(dir: &Path, base: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    rec(&p, base, out);
+                } else if p.is_file() {
+                    out.push(
+                        p.strip_prefix(base)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+        let raiz = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("skills")
+            .join("mcview");
+        let mut en_disco = Vec::new();
+        rec(&raiz, &raiz, &mut en_disco);
+        en_disco.sort();
+        let mut embebidos: Vec<String> =
+            EMBEBIDOS.iter().map(|(r, _)| r.to_string()).collect();
+        embebidos.sort();
+        assert_eq!(embebidos, en_disco);
     }
 
     #[test]

@@ -62,11 +62,11 @@ fn cmp_version(a: &str, b: &str) -> Ordering {
 }
 
 fn sha256_archivo(path: &Path) -> Result<String, String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("no se pudo leer {}: {e}", path.display()))?;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     let mut h = Sha256::new();
     let mut buf = [0u8; 65536];
     loop {
-        let n = f.read(&mut buf).map_err(|e| format!("no se pudo leer {}: {e}", path.display()))?;
+        let n = f.read(&mut buf).map_err(|e| format!("could not read {}: {e}", path.display()))?;
         if n == 0 {
             break;
         }
@@ -93,7 +93,7 @@ fn fetch(url: &str, dest: &Path) -> Result<(), String> {
         };
         return std::fs::copy(&origen, dest)
             .map(|_| ())
-            .map_err(|e| format!("no se pudo copiar {origen}: {e}"));
+            .map_err(|e| format!("could not copy {origen}: {e}"));
     }
     if url.starts_with("http://") || url.starts_with("https://") {
         let curl = Command::new("curl")
@@ -120,17 +120,35 @@ fn fetch(url: &str, dest: &Path) -> Result<(), String> {
                     return Ok(());
                 }
             } else {
-                return Err("no hay curl ni wget para descargar".to_owned());
+                return Err("neither curl nor wget is available to download".to_owned());
             }
         }
-        return Err(format!("no se pudo descargar {url}"));
+        return Err(format!("could not download {url}"));
     }
     std::fs::copy(url, dest)
         .map(|_| ())
-        .map_err(|e| format!("no se pudo copiar {url}: {e}"))
+        .map_err(|e| format!("could not copy {url}: {e}"))
 }
 
-/// La última versión: `LATEST` del espejo, o el redirect de `/releases/latest`.
+/// The tag in the last `Location:` header of `texto` (wget prints the
+/// headers), as `latest_tag` in `scripts/install.sh` extracts it.
+fn tag_desde_location(texto: &str) -> Option<String> {
+    texto.lines().rev().find_map(|l| {
+        let (clave, valor) = l.split_once(':')?;
+        if !clave.trim().eq_ignore_ascii_case("location") {
+            return None;
+        }
+        let tag = valor.trim().trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        let v = tag.trim_start_matches('v');
+        (!v.is_empty() && v.bytes().next().map(|b| b.is_ascii_digit()) == Some(true))
+            .then(|| v.to_owned())
+    })
+}
+
+/// The last version: the mirror's `LATEST`, or the `/releases/latest`
+/// redirect. Like `latest_tag` in `scripts/install.sh`: `curl` if there is
+/// one, otherwise `wget` (whose headers are parsed); the probe body goes to
+/// a file in `tmp`, because `/dev/null` is not a path on Windows.
 fn ultima_version(base: &str, tmp: &Path) -> Result<String, String> {
     let latest = tmp.join("LATEST");
     if fetch(&format!("{base}/LATEST"), &latest).is_ok() {
@@ -144,11 +162,14 @@ fn ultima_version(base: &str, tmp: &Path) -> Result<String, String> {
     if base.starts_with("http://") || base.starts_with("https://") {
         let pagina = base.strip_suffix("/download").unwrap_or(base);
         let destino = format!("{pagina}/latest");
-        if let Ok(salida) = Command::new("curl")
-            .args(["-fsSL", "-o", "/dev/null", "-w", "%{url_effective}", &destino])
+        let sumidero = tmp.join("latest-probe.out");
+        match Command::new("curl")
+            .args(["-fsSL", "-o"])
+            .arg(&sumidero)
+            .args(["-w", "%{url_effective}", &destino])
             .output()
         {
-            if salida.status.success() {
+            Ok(salida) if salida.status.success() => {
                 let url = String::from_utf8_lossy(&salida.stdout);
                 let tag = url.trim().trim_end_matches('/').rsplit('/').next().unwrap_or("");
                 let v = tag.trim_start_matches('v');
@@ -156,10 +177,28 @@ fn ultima_version(base: &str, tmp: &Path) -> Result<String, String> {
                     return Ok(v.to_owned());
                 }
             }
+            Ok(_) => {}
+            Err(_) => {
+                if let Ok(salida) = Command::new("wget")
+                    .args(["-S", "-O"])
+                    .arg(&sumidero)
+                    .arg(&destino)
+                    .output()
+                {
+                    let cabeceras = format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&salida.stdout),
+                        String::from_utf8_lossy(&salida.stderr)
+                    );
+                    if let Some(v) = tag_desde_location(&cabeceras) {
+                        return Ok(v);
+                    }
+                }
+            }
         }
     }
     Err(format!(
-        "could not find out the latest version (offline?). Base: {base}"
+        "could not find out the latest version (offline? neither curl nor wget worked). Base: {base}"
     ))
 }
 
@@ -186,9 +225,13 @@ struct Procedencia {
     detalle: String,
 }
 
-/// ¿Este `mcview` lo puso el instalador? Igual que `scripts/install.sh`:
-/// vive en `<prefijo>/bin` y `<prefijo>/share/mcview-rust/` anota esta
-/// versión. Sin eso, vino de cargo, de un gestor de paquetes o de un build.
+/// ¿Este `mcview` lo puso el instalador desde una release? Vive en
+/// `<prefijo>/bin`, y el estado anota esta versión **con un sha256 de
+/// release** (64 hexadecimales) en `installed-sha.txt`. `install.sh
+/// --from-source` también anota la versión, pero deja ahí el SHA de git
+/// (40 hexadecimales) o `sin-git`: eso es un build desde el código y no se
+/// pisa (un `installed-origin.txt` viejo de una release anterior no decide
+/// nada). Sin eso, vino de cargo, de un gestor de paquetes o de un build.
 fn procedencia(exe: &Path) -> Procedencia {
     let Some(bin_dir) = exe.parent() else {
         return Procedencia {
@@ -219,11 +262,24 @@ fn procedencia(exe: &Path) -> Procedencia {
         .join("installed-version.txt")
         .contents_first_line();
     let esperada = format!("mcview {}", version_actual());
-    if anotada.as_deref() == Some(esperada.as_str()) {
+    let sha_anotado = estado.join("installed-sha.txt").contents_first_line();
+    let sha_release = sha_anotado.as_deref().and_then(sha256_texto);
+    if anotada.as_deref() == Some(esperada.as_str()) && sha_release.is_some() {
         Procedencia {
             propio: true,
             estado: Some(estado.clone()),
             detalle: format!("installer state at {}", estado.display()),
+        }
+    } else if anotada.as_deref() == Some(esperada.as_str()) {
+        Procedencia {
+            propio: false,
+            estado: Some(estado.clone()),
+            detalle: format!(
+                "it came from a source build (`install.sh --from-source` / `install.ps1 -FromSource`), \
+                 not from a release: installed-sha.txt at {} says '{}', not a release sha256",
+                estado.display(),
+                sha_anotado.unwrap_or_else(|| "nothing".to_owned())
+            ),
         }
     } else {
         Procedencia {
@@ -268,14 +324,33 @@ fn buscar_nombre(dir: &Path, nombre: &str) -> Option<PathBuf> {
     encontrados.into_iter().next()
 }
 
+/// The system `tar` to extract with. On Windows that is
+/// `%SystemRoot%\System32\tar.exe` when it exists: from Git Bash, plain
+/// `tar` is GNU tar and cannot open `.zip` assets.
+fn tar_programa() -> PathBuf {
+    if cfg!(windows) {
+        if let Ok(root) = std::env::var("SystemRoot") {
+            let p = Path::new(&root).join("System32").join("tar.exe");
+            if p.exists() {
+                return p;
+            }
+        }
+        let p = PathBuf::from(r"C:\Windows\System32\tar.exe");
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::from("tar")
+}
+
 fn extraer(archivo: &Path, a: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(a).map_err(|e| format!("no se pudo crear {}: {e}", a.display()))?;
+    std::fs::create_dir_all(a).map_err(|e| format!("could not create {}: {e}", a.display()))?;
     let args: Vec<String> = if cfg!(windows) {
         vec!["-xf".to_owned()]
     } else {
         vec!["-xzf".to_owned()]
     };
-    let s = Command::new("tar")
+    let s = Command::new(tar_programa())
         .args(&args)
         .arg(archivo)
         .args(["-C"])
@@ -283,11 +358,11 @@ fn extraer(archivo: &Path, a: &Path) -> Result<(), String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_err(|e| format!("no hay `tar` del sistema para descomprimir: {e}"))?;
+        .map_err(|e| format!("no system `tar` available to extract: {e}"))?;
     if s.success() {
         Ok(())
     } else {
-        Err(format!("no se pudo descomprimir {} (¿descarga cortada?)", archivo.display()))
+        Err(format!("could not extract {} (truncated download?)", archivo.display()))
     }
 }
 
@@ -305,26 +380,31 @@ fn retirar_extract(exe: &Path, estado: &Path, tmp: &Path) -> RetiroExtract {
         return RetiroExtract { retirado: None, dejado: None };
     };
     let viejo = bin_dir.join(nombre);
-    if !viejo.exists() {
-        return RetiroExtract { retirado: None, dejado: None };
-    }
+    let meta = match std::fs::symlink_metadata(&viejo) {
+        Ok(m) => m,
+        Err(_) => return RetiroExtract { retirado: None, dejado: None },
+    };
     let dejar = |razon: &str| RetiroExtract {
         retirado: None,
         dejado: Some(format!("{} ({razon})", viejo.display())),
     };
+    // Como en install.sh: un symlink no se toca.
+    if meta.file_type().is_symlink() {
+        return dejar("it is a symlink; left untouched");
+    }
     let (Some(origen), Some(sha_ok)) = (
         estado.join("installed-origin.txt").contents_first_line(),
         estado.join("installed-sha.txt").contents_first_line().and_then(|s| sha256_texto(&s)),
     ) else {
-        return dejar("no consta que lo pusiera este instalador; borrarlo a mano si es de mcview");
+        return dejar("there is no record that this installer put it there; delete it by hand if it is mcview's");
     };
     let previo = tmp.join("previo");
     if std::fs::create_dir_all(&previo).is_err() {
-        return dejar("no se pudo verificar contra la release anterior");
+        return dejar("could not verify it against the previous release");
     }
     let asset = previo.join("previo.tar.gz");
     let Ok(hash_viejo) = sha256_archivo(&viejo) else {
-        return dejar("no se pudo leer para verificarlo");
+        return dejar("could not read it to verify it");
     };
     let verificado = fetch(&origen, &asset).is_ok()
         && sha256_archivo(&asset).map(|h| h == sha_ok) == Ok(true)
@@ -336,10 +416,10 @@ fn retirar_extract(exe: &Path, estado: &Path, tmp: &Path) -> RetiroExtract {
     if verificado {
         match std::fs::remove_file(&viejo) {
             Ok(()) => RetiroExtract { retirado: Some(viejo), dejado: None },
-            Err(e) => dejar(&format!("consta que lo puso el instalador pero no se pudo borrar ({e}); borrarlo a mano")),
+            Err(e) => dejar(&format!("the installer did put it there but it could not be deleted ({e}); delete it by hand")),
         }
     } else {
-        dejar("no consta que lo pusiera este instalador; borrarlo a mano si es de mcview")
+        dejar("there is no record that this installer put it there; delete it by hand if it is mcview's")
     }
 }
 
@@ -356,7 +436,7 @@ fn reemplazar(staged: &Path, exe: &Path) -> Result<Reemplazo, String> {
     let bin_dir = exe.parent().ok_or("the executable has no directory")?;
     let tmp = bin_dir.join(format!(".mcview.tmp.{}", std::process::id()));
     std::fs::copy(staged, &tmp)
-        .map_err(|e| format!("no se pudo copiar el binario nuevo junto al actual: {e}"))?;
+        .map_err(|e| format!("could not copy the new binary next to the current one: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -366,11 +446,11 @@ fn reemplazar(staged: &Path, exe: &Path) -> Result<Reemplazo, String> {
         let respaldo = PathBuf::from(format!("{}.old-{}", exe.display(), std::process::id()));
         std::fs::rename(exe, &respaldo).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            format!("no se pudo renombrar el mcview actual (¿en uso?): {e}")
+            format!("could not rename the current mcview (in use?): {e}")
         })?;
         if let Err(e) = std::fs::rename(&tmp, exe) {
             let _ = std::fs::rename(&respaldo, exe);
-            return Err(format!("no se pudo dejar el binario nuevo en su lugar: {e}"));
+            return Err(format!("could not put the new binary in place: {e}"));
         }
         let sin_borrar = match std::fs::remove_file(&respaldo) {
             Ok(()) => None,
@@ -380,7 +460,7 @@ fn reemplazar(staged: &Path, exe: &Path) -> Result<Reemplazo, String> {
     } else {
         std::fs::rename(&tmp, exe).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            format!("no se pudo reemplazar {}: {e}", exe.display())
+            format!("could not replace {}: {e}", exe.display())
         })?;
         Ok(Reemplazo { respaldo_sin_borrar: None })
     }
@@ -413,13 +493,73 @@ fn refrescar_con_nuevo(exe: &Path) -> (Vec<String>, Vec<String>) {
     )
 }
 
+/// Prueba el binario descargado copiándolo junto al actual
+/// (`<bin>/.mcview.tmp.<pid>`, como `stage_bin` en `install.sh`): el
+/// temporal del sistema puede estar montado `noexec` y ahí no correría.
+/// El temporal se borra siempre, también si la copia falla a medias.
+fn probar_binario(staged: &Path, exe: &Path) -> Result<String, String> {
+    let bin_dir = exe.parent().ok_or("the executable has no directory")?;
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let probe = bin_dir.join(format!(".mcview.tmp.{}{ext}", std::process::id()));
+    let intento = (|| -> Result<String, String> {
+        std::fs::copy(staged, &probe).map_err(|e| {
+            format!("could not copy the new binary next to the current one to test it: {e}")
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755));
+        }
+        let salida = Command::new(&probe)
+            .arg("--version")
+            .output()
+            .map_err(|e| format!("the downloaded binary does not run on this system: {e}"))?;
+        if !salida.status.success() {
+            return Err("the downloaded binary does not run on this system".to_owned());
+        }
+        let v = String::from_utf8_lossy(&salida.stdout).trim().to_owned();
+        if v.is_empty() || v.bytes().next().map(|b| b.is_ascii_digit()) != Some(true) {
+            return Err("the downloaded binary does not run on this system".to_owned());
+        }
+        Ok(v)
+    })();
+    let _ = std::fs::remove_file(&probe);
+    intento
+}
+
 struct TmpDir(PathBuf);
 impl TmpDir {
+    /// Crea un temporal propio sin pisar el de nadie: `create_dir` falla si
+    /// el nombre ya existe y se prueba otro (pid + reloj + intento), con
+    /// permisos 0700 en Unix. Nunca borra un directorio que no creó.
     fn crear() -> Result<TmpDir, String> {
-        let p = std::env::temp_dir().join(format!("mcview-update-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).map_err(|e| format!("no se pudo crear {}: {e}", p.display()))?;
-        Ok(TmpDir(p))
+        use std::time::{SystemTime, UNIX_EPOCH};
+        for intento in 0..100 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let p = std::env::temp_dir().join(format!(
+                "mcview-update-{}-{nanos}-{intento}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&p) {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        if std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).is_err() {
+                            let _ = std::fs::remove_dir(&p);
+                            continue;
+                        }
+                    }
+                    return Ok(TmpDir(p));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("could not create {}: {e}", p.display())),
+            }
+        }
+        Err("could not create a temporary directory".to_owned())
     }
 }
 impl Drop for TmpDir {
@@ -640,24 +780,17 @@ pub(crate) fn run(args: &[String]) -> i32 {
             json!({"latest_version": ultima}),
         );
     };
-    // El binario nuevo tiene que correr y decir una versión antes de pisar.
-    let staged_version = Command::new(&staged)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|s| s.status.success())
-        .map(|s| String::from_utf8_lossy(&s.stdout).trim().to_owned())
-        .filter(|v| !v.is_empty() && v.bytes().next().map(|b| b.is_ascii_digit()) == Some(true));
-    let Some(staged_version) = staged_version else {
-        return error(
-            "the downloaded binary does not run on this system; nothing was installed.".to_owned(),
-            json!({"latest_version": ultima}),
-        );
+    // El binario nuevo tiene que correr y decir una versión antes de pisar;
+    // se prueba junto al actual, no desde el temporal (puede ser `noexec`).
+    let staged_version = match probar_binario(&staged, &exe) {
+        Ok(v) => v,
+        Err(e) => {
+            return error(
+                format!("{e}\nnothing was installed: the previous mcview is intact."),
+                json!({"latest_version": ultima}),
+            )
+        }
     };
-
-    // Antes de reescribir el estado: retirar el mcview-extract anterior si
-    // consta que lo puso el instalador (mismo criterio que install.sh).
-    let retiro = retirar_extract(&exe, &estado_dir, &tmp.0);
 
     let reemplazo = match reemplazar(&staged, &exe) {
         Ok(r) => r,
@@ -668,6 +801,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
             )
         }
     };
+
+    // Después de reemplazar y antes de reescribir el estado, como en
+    // install.sh: si el reemplazo falla, el mcview-extract anterior (de la
+    // versión que sigue instalada) no se ha tocado.
+    let retiro = retirar_extract(&exe, &estado_dir, &tmp.0);
 
     // Anotar lo que quedó instalado, como hace el instalador.
     if std::fs::create_dir_all(&estado_dir).is_ok() {
@@ -759,18 +897,40 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mcview-update-prov-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let bin = base.join("bin");
-        std::fs::create_dir_all(bin.join("..").join("share").join("mcview-rust")).unwrap();
+        let estado = base.join("share").join("mcview-rust");
+        std::fs::create_dir_all(&estado).unwrap();
         let exe = bin.join("mcview");
         // Sin estado anotado: no es del instalador.
         assert!(!procedencia(&exe).propio);
         std::fs::write(
-            base.join("share").join("mcview-rust").join("installed-version.txt"),
+            estado.join("installed-version.txt"),
             format!("mcview {}\n", version_actual()),
         )
         .unwrap();
+        // Solo la versión anotada no basta: --from-source también la escribe.
+        assert!(!procedencia(&exe).propio);
+        // Desde el código: SHA de git (40) o `sin-git` en installed-sha.txt.
+        for sha_origen in ["0123456789abcdef0123456789abcdef01234567", "sin-git"] {
+            std::fs::write(estado.join("installed-sha.txt"), format!("{sha_origen}\n")).unwrap();
+            let p = procedencia(&exe);
+            assert!(!p.propio, "{sha_origen}");
+            assert!(p.detalle.contains("source build"), "{}", p.detalle);
+        }
+        // Desde una release: sha256 de 64 hexadecimales.
+        std::fs::write(estado.join("installed-sha.txt"), format!("{}\n", "a".repeat(64))).unwrap();
         assert!(procedencia(&exe).propio);
         // Fuera de un bin/, cargo manda: no es del instalador.
         assert!(!procedencia(&base.join("target").join("debug").join("mcview")).propio);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tag_desde_location_usa_la_ultima_cabecera() {
+        let texto = "HTTP/1.1 302 Found\r\n\
+            location: https://github.com/mcalza96/mcview/releases/tag/v0.1.0\r\n\
+            Location: https://github.com/mcalza96/mcview/releases/tag/v9.9.9\r\n";
+        assert_eq!(tag_desde_location(texto).as_deref(), Some("9.9.9"));
+        assert_eq!(tag_desde_location("sin cabeceras\n"), None);
+        assert_eq!(tag_desde_location("Location: https://x/tag/latest\n"), None);
     }
 }

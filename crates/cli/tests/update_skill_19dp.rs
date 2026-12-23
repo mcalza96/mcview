@@ -37,7 +37,9 @@ fn sha256(path: &Path) -> String {
 }
 
 /// Copia el binario real bajo `<raiz>/prefijo/bin` con el estado que deja el
-/// instalador, y devuelve esa ruta. Con `propio=false` no anota estado.
+/// instalador desde una release (versión, sha256 del asset, origen y lista
+/// de archivos, igual que `scripts/install.sh`), y devuelve esa ruta.
+/// Con `propio=false` no anota estado.
 fn instalar_copia(raiz: &Path, propio: bool) -> PathBuf {
     let bin_dir = raiz.join("prefijo").join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
@@ -51,9 +53,19 @@ fn instalar_copia(raiz: &Path, propio: bool) -> PathBuf {
             format!("mcview {}\n", version()),
         )
         .unwrap();
+        fs::write(estado.join("installed-sha.txt"), format!("{}\n", sha256(&exe))).unwrap();
+        fs::write(
+            estado.join("installed-origin.txt"),
+            format!("file://{}\n", raiz.join("sin-origen.tar.gz").display()),
+        )
+        .unwrap();
         fs::write(estado.join("installed-files.txt"), "mcview\n").unwrap();
     }
     exe
+}
+
+fn estado_de(raiz: &Path) -> PathBuf {
+    raiz.join("prefijo").join("share").join("mcview-rust")
 }
 
 /// Publica en `<raiz>/releases` una release falsa de `etiqueta` (con un
@@ -73,7 +85,19 @@ fn release_falsa(raiz: &Path, etiqueta: &str, sha_malo: bool) -> PathBuf {
         format!("{dist}.tar.gz")
     };
     let asset_path = dir.join(&asset);
-    let mut tar = Command::new("tar");
+    // En Windows, el tar de System32: el de Git Bash (GNU) no abre `.zip`.
+    let tar_prog = if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+        let p = Path::new(&root).join("System32").join("tar.exe");
+        if p.exists() {
+            p
+        } else {
+            PathBuf::from("tar")
+        }
+    } else {
+        PathBuf::from("tar")
+    };
+    let mut tar = Command::new(&tar_prog);
     if cfg!(windows) {
         tar.args(["--format", "zip", "-cf"]);
     } else {
@@ -210,6 +234,117 @@ fn update_check_solo_informa_y_no_propio_no_reemplaza() {
     assert_eq!(json_de(&out)["status"], "not-owned");
     assert!(json_de(&out)["error"].as_str().unwrap().contains("will not be replaced"));
     assert_eq!(fs::read(&exe).unwrap(), antes);
+}
+
+#[test]
+fn update_desde_el_codigo_no_reemplaza_aunque_quede_un_origen_viejo() {
+    let guarda = common::Dir(fixture("update-desde-codigo")); let raiz = guarda.0.clone();
+    let home = raiz.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let base = release_falsa(&raiz, "9.9.9", false);
+    let exe = instalar_copia(&raiz, true);
+    // Como `install.sh --from-source`: versión anotada, pero installed-sha.txt
+    // con el SHA de git; y un installed-origin.txt viejo de una release.
+    let estado = estado_de(&raiz);
+    fs::write(
+        estado.join("installed-sha.txt"),
+        "0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+    let antes = fs::read(&exe).unwrap();
+    let (code, out, err) = correr(&exe, &home, &home, Some(&base), &["update", "--check", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(json_de(&out)["installer_owned"], false);
+    let (code, out, err) = correr(&exe, &home, &home, Some(&base), &["update", "--json"]);
+    assert_eq!(code, 1, "{out} {err}");
+    let v = json_de(&out);
+    assert_eq!(v["status"], "not-owned");
+    let msg = v["error"].as_str().unwrap();
+    assert!(msg.contains("source build"), "{msg}");
+    assert!(msg.contains("will not be replaced") || msg.contains("not be replaced"), "{msg}");
+    assert_eq!(fs::read(&exe).unwrap(), antes);
+}
+
+#[test]
+fn update_el_consejo_para_la_skill_funciona_al_copiarlo() {
+    let guarda = common::Dir(fixture("update-consejo")); let raiz = guarda.0.clone();
+    let home = raiz.join("home");
+    let cwd = raiz.join("proyecto");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+    let base = release_falsa(&raiz, "9.9.9", false);
+    let exe = instalar_copia(&raiz, true);
+
+    // Copia personal sin manifiesto y con contenido de otra versión (codex):
+    // sin --force, `skill --setup codex` respondería «looks modified».
+    let codex = home.join(".codex").join("skills").join("mcview");
+    fs::create_dir_all(&codex).unwrap();
+    fs::write(codex.join("SKILL.md"), "skill vieja sin manifiesto\n").unwrap();
+    // Copia de proyecto con manifiesto, tocada a mano (claude --project).
+    let (code, _, err) = correr(&exe, &home, &cwd, None, &["skill", "--setup", "claude", "--project"]);
+    assert_eq!(code, 0, "{err}");
+    let claude_proy = cwd.join(".claude").join("skills").join("mcview").join("SKILL.md");
+    let mut c = fs::read_to_string(&claude_proy).unwrap();
+    c.push_str("\nnota a mano\n");
+    fs::write(&claude_proy, &c).unwrap();
+
+    let (code, out, err) = correr(&exe, &home, &cwd, Some(&base), &["update", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let v = json_de(&out);
+    let pendientes = v["skills_pending"].as_array().unwrap().clone();
+    let consejo = |marcador: &str| -> String {
+        let linea = pendientes
+            .iter()
+            .filter_map(|p| p.as_str())
+            .find(|p| p.contains(marcador))
+            .unwrap_or_else(|| panic!("sin pendiente para {marcador}: {pendientes:?}"))
+            .to_owned();
+        linea
+            .split('`')
+            .nth(1)
+            .unwrap_or_else(|| panic!("el pendiente no trae comando: {linea}"))
+            .to_owned()
+    };
+    let cmd_codex = consejo(".codex");
+    assert!(cmd_codex.contains("--force"), "{cmd_codex}");
+    let cmd_claude = consejo(".claude");
+    assert!(cmd_claude.contains("--project"), "{cmd_claude}");
+    assert!(cmd_claude.contains("--force"), "{cmd_claude}");
+
+    // El comando aconsejado, tal cual, deja la copia instalada e intacta.
+    for cmd in [&cmd_codex, &cmd_claude] {
+        let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+        assert_eq!(args[0], "skill", "{cmd}");
+        let (code, out, err) = correr(&exe, &home, &cwd, None, &args);
+        assert_eq!(code, 0, "{cmd}: {out} {err}");
+    }
+    assert!(codex.join(".mcview-manifest.txt").is_file());
+    assert!(!fs::read_to_string(&claude_proy).unwrap().contains("nota a mano"));
+}
+
+#[cfg(unix)]
+#[test]
+fn update_si_el_reemplazo_falla_no_retira_el_extract() {
+    use std::os::unix::fs::PermissionsExt;
+    let guarda = common::Dir(fixture("update-falla-extract")); let raiz = guarda.0.clone();
+    let home = raiz.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let base = release_falsa(&raiz, "9.9.9", false);
+    let exe = instalar_copia(&raiz, true);
+    let bin_dir = exe.parent().unwrap().to_path_buf();
+    let extract = bin_dir.join("mcview-extract");
+    fs::write(&extract, "extract de la version actual\n").unwrap();
+    let antes = fs::read(&exe).unwrap();
+    // Sin permiso de escritura en bin/: la copia de prueba/reemplazo falla.
+    fs::set_permissions(&bin_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let (code, out, err) = correr(&exe, &home, &home, Some(&base), &["update"]);
+    fs::set_permissions(&bin_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(code, 1, "{out} {err}");
+    assert_eq!(fs::read(&exe).unwrap(), antes);
+    assert_eq!(
+        fs::read_to_string(&extract).unwrap(),
+        "extract de la version actual\n"
+    );
 }
 
 #[test]

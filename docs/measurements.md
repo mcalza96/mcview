@@ -1,47 +1,64 @@
 ## How fast
 
-Release build, two Rayon threads, on an 18-core Linux machine with 14 GB of RAM: one row per command, one column per repository, each column
+Release build on the 18-core Linux development machine: one row per command, one column per repository, each column
 named by what mcview measures in it (source files and lines). The small side is this workspace;
-the large side is the biggest repository of the regression corpus. The table is the verbatim
-output of `cargo run -p xtask -- latencia`, re-measured once on 2026-12-23 over `ffcaf7e`
-(the previous table came from an older tree on a different, 10-core machine: the two are not
-comparable), so it is regenerated,
-not trusted. The machine was loaded during this run (`uptime` load average 8.77 / 9.12 / 5.88),
-so wall-clock figures run high and CPU time is the steadier column to compare:
+the middle is ripgrep, pinned by commit in the corpus cache; the large side is the biggest
+repository of the regression corpus. The table is the verbatim output of
+`cargo run -p xtask -- latencia`, measured on 2026-12-23 over
+`96bfd5fbce6d7d1fc7484acca582ef433d1df939` with 2 Rayon threads: it is regenerated, not trusted.
+Each figure is the median of three measured runs. The machine was in use (load average 10.52 at
+start, on 18 cores), so CPU time is the steadier column to compare:
 
-| command | mcview (324 files · 125,696 lines) | openship (6,821 files · 1,379,795 lines) |
-|---|---|---|
-| `--json` (summary) | 0.06 s · 0.05 s CPU · 32 MB | 0.71 s · 0.48 s CPU · 203 MB |
-| `--map` | 0.06 s · 0.05 s CPU · 31 MB | 0.51 s · 0.46 s CPU · 205 MB |
-| `--orient` | 0.29 s · 0.16 s CPU · 43 MB | 0.95 s · 1.15 s CPU · 238 MB |
-| `--sequence` | 0.06 s · 0.05 s CPU · 32 MB | 0.35 s · 0.34 s CPU · 209 MB |
-| `--sequence --all` | 0.10 s · 0.07 s CPU · 33 MB | 1.05 s · 1.04 s CPU · 213 MB |
-| `--status` | 0.36 s · 0.08 s CPU · 42 MB | 0.56 s · 0.69 s CPU · 261 MB |
-| `--duplicates` | 0.08 s · 0.07 s CPU · 31 MB | 0.59 s · 0.47 s CPU · 199 MB |
-| `--exists` | 0.51 s · 0.44 s CPU · 31 MB | 0.59 s · 0.70 s CPU · 72 MB |
-| `--diff` | 1.13 s · 0.81 s CPU · 81 MB | 11.36 s · 10.27 s CPU · 815 MB |
-| `--blueprint` | 0.32 s · 0.14 s CPU · 34 MB | 0.89 s · 0.88 s CPU · 214 MB |
-| `--atlas` | 0.59 s · 0.55 s CPU · 65 MB | 4.55 s · 4.50 s CPU · 508 MB |
-| `--services` | 0.19 s · 0.09 s CPU · 31 MB | 0.58 s · 0.57 s CPU · 225 MB |
-| `--modules` | 0.21 s · 0.18 s CPU · 32 MB | 0.71 s · 0.38 s CPU · 212 MB |
-| `--islands` | 0.32 s · 0.25 s CPU · 32 MB | 0.26 s · 0.25 s CPU · 202 MB |
-| `--hierarchy` | 0.09 s · 0.05 s CPU · 31 MB | 8.11 s · 0.27 s CPU · 200 MB |
-| cold analysis (first run) | 5.82 s · 9.95 s CPU · 106 MB | 34.47 s · 51.53 s CPU · 727 MB |
+| command | mcview (333 files · 128,512 lines) | ripgrep (105 files · 58,530 lines) | openship (6,821 files · 1,379,795 lines) |
+|---|---|---|---|
+| `--json` (summary) | 0.05 s · 0.03 s CPU · 32 MB | 0.02 s · 0.02 s CPU · 24 MB | 0.25 s · 0.24 s CPU · 203 MB |
+| `--map` | 0.05 s · 0.04 s CPU · 32 MB | 0.03 s · 0.02 s CPU · 24 MB | 0.27 s · 0.26 s CPU · 205 MB |
+| `--orient` | 0.11 s · 0.13 s CPU · 43 MB | 0.35 s · 0.34 s CPU · 53 MB | 1.53 s · 1.79 s CPU · 239 MB |
+| `--sequence` | 0.05 s · 0.03 s CPU · 33 MB | 0.03 s · 0.02 s CPU · 25 MB | 0.40 s · 0.39 s CPU · 210 MB |
+| `--sequence --all` | 0.05 s · 0.04 s CPU · 33 MB | 0.16 s · 0.15 s CPU · 27 MB | 1.27 s · 1.25 s CPU · 214 MB |
+| `--status` | 0.06 s · 0.06 s CPU · 43 MB | 0.05 s · 0.05 s CPU · 30 MB | 0.64 s · 0.72 s CPU · 261 MB |
+| `--duplicates` | 0.05 s · 0.04 s CPU · 32 MB | 0.03 s · 0.02 s CPU · 24 MB | 0.26 s · 0.24 s CPU · 200 MB |
+| `--exists` | 0.21 s · 0.21 s CPU · 32 MB | 0.28 s · 0.27 s CPU · 28 MB | 0.56 s · 0.64 s CPU · 71 MB |
+| `--diff` | 0.26 s · 0.28 s CPU · 81 MB | 0.20 s · 0.20 s CPU · 48 MB | 4.17 s · 4.96 s CPU · 814 MB |
+| `--blueprint` | 0.06 s · 0.05 s CPU · 34 MB | 0.05 s · 0.04 s CPU · 26 MB | 0.43 s · 0.41 s CPU · 215 MB |
+| `--atlas` | 0.17 s · 0.16 s CPU · 66 MB | 0.20 s · 0.19 s CPU · 49 MB | 4.56 s · 4.55 s CPU · 508 MB |
+| `--services` | 0.03 s · 0.02 s CPU · 32 MB | 0.03 s · 0.02 s CPU · 24 MB | 0.66 s · 0.65 s CPU · 225 MB |
+| `--modules` | 0.04 s · 0.02 s CPU · 33 MB | 0.04 s · 0.03 s CPU · 26 MB | 0.51 s · 0.50 s CPU · 213 MB |
+| `--islands` | 0.03 s · 0.02 s CPU · 32 MB | 0.03 s · 0.02 s CPU · 24 MB | 0.31 s · 0.29 s CPU · 202 MB |
+| `--hierarchy` | 0.03 s · 0.02 s CPU · 32 MB | 0.03 s · 0.02 s CPU · 24 MB | 0.36 s · 0.34 s CPU · 202 MB |
+| `--k` | 0.04 s · 0.03 s CPU · 32 MB | 0.04 s · 0.03 s CPU · 23 MB | 0.37 s · 0.35 s CPU · 202 MB |
+| `--json` (after adding a function) | 0.76 s · 0.90 s CPU · 97 MB | 1.23 s · 1.25 s CPU · 61 MB | 15.75 s · 17.48 s CPU · 716 MB |
+| `--k` (after adding a function) | 1.72 s · 2.86 s CPU · 97 MB | 3.48 s · 5.54 s CPU · 64 MB | 40.20 s · 62.49 s CPU · 725 MB |
+| `--hierarchy` (after adding a function) | 1.98 s · 3.16 s CPU · 99 MB | 9.43 s · 17.33 s CPU · 94 MB | 72.35 s · 121.14 s CPU · 786 MB |
+| cold analysis (first run) | 3.01 s · 5.18 s CPU · 103 MB | 1.86 s · 2.73 s CPU · 64 MB | 35.51 s · 58.19 s CPU · 718 MB |
+| `.mcview/cache/` size | 3 MB | 1 MB | 27 MB |
 
 `--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of mcview: `crates/extract/src/rust_extract.rs`.
+`--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of ripgrep: `crates/core/flags/defs.rs`.
 `--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of openship: `packages/adapters/src/runtime/docker.ts`.
 
-These times were taken while other processes were running on the machine: wall-clock time can be
-lower on an idle one, and CPU time is the steadier figure to compare.
+The first run in a new repository is the cold analysis: there is no cache yet, so it pays
+extraction and global resolution once. The rows without a note in parentheses run warm, after one
+prior run over an unchanged tree. `--k` and `--hierarchy` store their result, so their warm rows
+are the cost of reading it back.
 
-The first run in a new repository is the cold analysis (last row): there is no cache yet, so it
-pays extraction and global resolution once — tens of seconds on the 1.4M-line repository,
-seconds here. Every other row runs warm, after one prior run: that is the cost of a query in an
-agent's edit-ask loop. `--views` is the calibration mode (weights, the k sweep, the structural +
-lexical + evolutionary pass) and costs more than any row here, so it is not in the table.
+The three "after adding a function" rows are the cost of the first query after an edit: before
+each run, the script adds a new function to the largest file. A new symbol makes mcview derive the
+whole graph again, and it discards the stored results of `--k` and `--hierarchy`, which are
+computed from scratch on top of that. On the 1.4M-line repository those runs varied widely (55 to
+74 s for `--hierarchy`): read them as an order of magnitude. The `.mcview/cache/` row is the
+on-disk cache after all the measured runs (index facts plus view memos).
+
+Cost scales with what each command touches. Cold analysis grows with supported lines and symbols
+across the whole tree. Warm queries re-read cached facts, so they track the index size, and
+`--orient` / `--sequence` on a target also track that file's own fan-in and fan-out. `--diff`
+compares two snapshots, so it costs both trees. `--exists` is mostly walking files and scanning
+signatures, so it tracks file count more than lines. `--views` is the calibration mode (weights,
+the k sweep, the structural + lexical + evolutionary pass) and is not in the table.
 
 Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cache
-(`cargo run -p xtask -- regresion --preparar`).
+(`cargo run -p xtask -- regresion --preparar`) and a ripgrep clone at the pinned commit under
+`~/.cache/mcview-corpus/rust/ripgrep`.
 
 ---
 
@@ -79,7 +96,7 @@ mcview findings that external maintainers reviewed in public:
   the hardened git environment was copied in four places and the copies had drifted. The PR
   unifying them was approved with green CI.
 - [JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685): an `isRecord`
-  helper copied across many files, with two different behaviours. A maintainer confirmed the
+  helper copied across many files, with two different behaviours. A contributor confirmed the
   difference, noting it is an in-memory edge case (not reachable over the network), and agreed
   on a scoped fix with regression tests.
 

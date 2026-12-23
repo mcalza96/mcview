@@ -265,6 +265,8 @@ fn las_paginas_no_ejecutan_el_nombre_hostil() {
     let dir = proyecto_html("seg-html");
     for args in [
         &["--atlas"][..],
+        &["--diagram"][..],
+        &["--diagram", "--svg"][..],
         &["--orient", "imgfunc", "--flow", "--html"][..],
         &["--sequence", "imgfunc", "--html"][..],
         &["--sequence", "scriptfunc", "--html"][..],

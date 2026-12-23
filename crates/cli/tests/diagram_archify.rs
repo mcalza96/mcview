@@ -295,16 +295,18 @@ fn umbral_deja_tres_salientes_y_cuenta_lo_omitido() {
     assert_eq!(salientes4, ["B", "C"], "{doc4}");
 }
 
-/// Sin `--archify`, `--diagram` sale 2 y lo dice. La regla del umbral
-/// por omisión va escrita en `--help`.
+/// Sin `--archify`, `--diagram` sale 0 con la página propia (T-DIA-02),
+/// no con el JSON de archify. La regla del umbral por omisión va escrita
+/// en `--help`.
 #[test]
-fn sin_archify_sale_dos_y_la_ayuda_escribe_la_regla() {
+fn sin_archify_sale_la_pagina_y_la_ayuda_escribe_la_regla() {
     let dir = Dir(fixture("dia-sin-archify"));
     config_abc(&dir.0);
     write(&dir.0, "a/x.rs", "pub fn f() -> i32 { 1 }\n");
     let (code, out, err) = run(&dir.0, &["--diagram"]);
-    assert_eq!(code, 2, "{out}{err}");
-    assert!(err.contains("--archify"), "{err}");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.starts_with("<!doctype html>"), "{out}");
+    assert!(out.contains("<svg"), "{out}");
 
     let (code, out, _) = run(&dir.0, &["--help"]);
     assert_eq!(code, 0);

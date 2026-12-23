@@ -1,7 +1,8 @@
-//! `mcview --diagram --archify`: the common diagram model
-//! (`mcview_views::diagram`) exported as archify JSON on stdout.
-//! Without `--archify` this exits 2 for now; DIA-02 adds the native
-//! drawing on the same model.
+//! `mcview --diagram`: the common diagram model
+//! (`mcview_views::diagram`) drawn three ways on the same model —
+//! `--archify` exports archify JSON on stdout (T-DIA-01), `--svg`
+//! prints only the native SVG (T-DIA-02), and otherwise a standalone
+//! HTML page with the drawing embedded.
 
 use super::Ctx;
 use super::cmd_common::{json_for_display, status_map_from};
@@ -14,12 +15,6 @@ use std::path::Path;
 const CITATION_PATH_MAX: usize = 240;
 
 pub(crate) fn run(ctx: &mut Ctx) -> i32 {
-    if !ctx.args.archify {
-        eprintln!(
-            "mcview: --diagram requires --archify for now (it prints archify JSON on stdout)"
-        );
-        return 2;
-    }
     let pcfg = ctx.pcfg.clone();
     let rank = ctx.rank.clone();
     let status_map = status_map_from(&ctx.census.levels);
@@ -53,39 +48,46 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     // Candidate source per node: its symbols strongest first (rank, then
     // file/line/name), so the archify `sources` can take the heaviest
     // symbol whose file the pinned commit can actually cite.
-    let candidatos: BTreeMap<String, Vec<(String, u32)>> = {
-        let vgraph = index.views_graph();
-        let mut por_nodo: BTreeMap<String, Vec<(f64, String, u32, String)>> = BTreeMap::new();
-        for s in &vgraph.symbols {
+    // The native drawing cites nothing against a pinned commit, so
+    // the archify candidates (and, below, the git evidence) are only
+    // built on the `--archify` path.
+    let candidatos: BTreeMap<String, Vec<(String, u32)>> = if ctx.args.archify {
+        {
+            let vgraph = index.views_graph();
+            let mut por_nodo: BTreeMap<String, Vec<(f64, String, u32, String)>> = BTreeMap::new();
+            for s in &vgraph.symbols {
+                por_nodo
+                    .entry(pcfg.module_of(&s.file))
+                    .or_default()
+                    .push((
+                        rank.get(&s.id).copied().unwrap_or(0.0),
+                        s.file.clone(),
+                        s.line,
+                        s.name.clone(),
+                    ));
+            }
             por_nodo
-                .entry(pcfg.module_of(&s.file))
-                .or_default()
-                .push((
-                    rank.get(&s.id).copied().unwrap_or(0.0),
-                    s.file.clone(),
-                    s.line,
-                    s.name.clone(),
-                ));
-        }
-        por_nodo
-            .into_iter()
-            .map(|(nodo, mut v)| {
-                v.sort_by(|a, b| {
-                    b.0.partial_cmp(&a.0)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                        .then_with(|| a.1.cmp(&b.1))
-                        .then_with(|| a.2.cmp(&b.2))
-                        .then_with(|| a.3.cmp(&b.3))
-                });
-                let mut locs: Vec<(String, u32)> = Vec::new();
-                for (_, f, l, _) in v {
-                    if !locs.contains(&(f.clone(), l)) {
-                        locs.push((f, l));
+                .into_iter()
+                .map(|(nodo, mut v)| {
+                    v.sort_by(|a, b| {
+                        b.0.partial_cmp(&a.0)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| a.1.cmp(&b.1))
+                            .then_with(|| a.2.cmp(&b.2))
+                            .then_with(|| a.3.cmp(&b.3))
+                    });
+                    let mut locs: Vec<(String, u32)> = Vec::new();
+                    for (_, f, l, _) in v {
+                        if !locs.contains(&(f.clone(), l)) {
+                            locs.push((f, l));
+                        }
                     }
-                }
-                (nodo, locs)
-            })
-            .collect()
+                    (nodo, locs)
+                })
+                .collect()
+        }
+    } else {
+        BTreeMap::new()
     };
 
     let (diagram, title) = {
@@ -121,21 +123,29 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
         };
         (d, title)
     };
-    let raiz = if pcfg.index_root.as_os_str().is_empty() {
-        pcfg.project_root.clone()
-    } else {
-        pcfg.index_root.clone()
-    };
-    let evidencia = evidencia_repo(&raiz, &diagram, &candidatos);
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json_for_display(archify(
-            &diagram,
-            &title,
-            &evidencia
-        )))
-        .unwrap()
-    );
+    if ctx.args.archify {
+        let raiz = if pcfg.index_root.as_os_str().is_empty() {
+            pcfg.project_root.clone()
+        } else {
+            pcfg.index_root.clone()
+        };
+        let evidencia = evidencia_repo(&raiz, &diagram, &candidatos);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(archify(
+                &diagram,
+                &title,
+                &evidencia
+            )))
+            .unwrap()
+        );
+        return 0;
+    }
+    if ctx.args.svg {
+        println!("{}", mcview_views::diagram_svg(&diagram, &title));
+        return 0;
+    }
+    println!("{}", mcview_views::diagram_page(&diagram, &title));
     0
 }
 

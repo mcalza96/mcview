@@ -2,8 +2,8 @@
 //! (T-SEG-03): un PR externo se revisa a ojo, y un control de direccion,
 //! un ancho cero, una etiqueta Unicode o un control C0 no se ven en el
 //! diff. Este control recorre el indice de git y dice archivo, linea y
-//! codigo de cada hallazgo. Lo que no es texto UTF-8 (un binario) no se
-//! escanea. Un test que necesite uno de estos caracteres lo escribe con
+//! codigo de cada hallazgo. Un binario (con un byte NUL y sin decodificar
+//! como UTF-8) no se escanea; un texto con un byte roto, si. Un test que necesite uno de estos caracteres lo escribe con
 //! escape (`\u{202e}`), nunca literal: el literal haria fallar este
 //! mismo control sobre el archivo de test.
 //!
@@ -72,12 +72,15 @@ fn hallazgos_en_texto(rel: &str, texto: &str, permitidos: &[(&str, u32, &str)]) 
     out
 }
 
-/// Hallazgos de los bytes de un archivo. Lo que no decodifica como
-/// UTF-8 no es un archivo de texto y no se escanea.
+/// Hallazgos de los bytes de un archivo. Solo se omite un binario: no
+/// decodifica como UTF-8 y trae un byte NUL, la misma senal con que git
+/// lo muestra como binario en el diff. Un texto con un byte roto se
+/// escanea igual: si no, ese byte bastaria para apagar el control.
 fn hallazgos_en_bytes(rel: &str, datos: &[u8]) -> Vec<String> {
     match std::str::from_utf8(datos) {
         Ok(texto) => hallazgos_en_texto(rel, texto, PERMITIDOS),
-        Err(_) => Vec::new(),
+        Err(_) if datos.contains(&0) => Vec::new(),
+        Err(_) => hallazgos_en_texto(rel, &String::from_utf8_lossy(datos), PERMITIDOS),
     }
 }
 
@@ -225,6 +228,15 @@ mod tests {
         std::fs::write(&ruta, [0x1f, 0x8b, 0x00, 0xff, 0x07]).expect("escribe");
         let hallazgos = hallazgos_de_archivo(td.path(), "demo.gz");
         assert!(hallazgos.is_empty(), "{hallazgos:?}");
+    }
+
+    #[test]
+    fn un_byte_roto_no_apaga_el_control() {
+        let mut datos = b"hola\xff\n".to_vec();
+        datos.extend_from_slice("mundo\u{202e}\n".as_bytes());
+        let hallazgos = hallazgos_en_bytes("roto.md", &datos);
+        assert_eq!(hallazgos.len(), 1, "{hallazgos:?}");
+        assert!(hallazgos[0].starts_with("roto.md:2: U+202E"), "{hallazgos:?}");
     }
 
     #[test]

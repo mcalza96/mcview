@@ -140,8 +140,42 @@ fn la_lista_de_sensibles_cubre_lo_del_ticket_y_xtask() {
         // Las plantillas que mcview instala: la skill y el hook.
         "skills/",
         "crates/cli/src/hook_opencode.js",
+        // Las instrucciones y la configuracion de agentes valen tambien
+        // en una subcarpeta, no solo en la raiz.
+        "*/AGENTS.md",
+        "*/CLAUDE.md",
+        "*/.claude/*",
+        ".mcp.json",
+        "opencode.json",
+        ".codex/*",
+        ".grok/*",
     ] {
         assert!(texto.contains(patron), "falta el patron {patron}:\n{texto}");
+    }
+}
+
+#[test]
+fn compara_sin_mayusculas_y_no_calla_si_la_lista_queda_corta() {
+    let texto = leer_workflow_sensibles();
+    let run = bloque_run(&texto);
+    assert!(run.contains("shopt -s nocasematch"), "`claude.md` cuenta:\n{run}");
+    assert!(
+        texto.contains("PR_FILES: ${{ github.event.pull_request.changed_files }}")
+            && run.contains("\"$PR_FILES\" -gt 3000"),
+        "la API lista 3000 archivos como maximo; pasado eso no sale verde:\n{run}"
+    );
+}
+
+/// GitHub obedece una linea de la salida que empiece con `::`. El nombre
+/// de un archivo del PR nunca puede quedar al comienzo de una linea.
+#[test]
+fn el_nombre_del_archivo_nunca_abre_una_linea() {
+    let texto = leer_workflow_sensibles();
+    for linea in bloque_run(&texto).lines().filter(|l| l.contains("printf") || l.contains("echo")) {
+        assert!(
+            !linea.contains("printf '%s") || !(linea.contains("$archivo") || linea.contains("$sensibles")),
+            "imprime un nombre a comienzo de linea: {linea}"
+        );
     }
 }
 

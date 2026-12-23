@@ -545,10 +545,11 @@ Checked against a config a human had written by hand for a 740-file backend, `--
 two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
 not decide it flagged as candidates, and the whole census difference was those flagged roots.
 
-If it finds no registration decorators, no routes and no entrypoint, it says so and falls back to
-whole directories — which is the expensive mistake. On one 448-file project, declaring directories
-gave 649 roots and the flow stopped discriminating: when everything is an entrance, "how do you
-get in" has no answer.
+If it finds no registration decorators, no routes and no entrypoint, it says so and declares no
+root: until you put the files that start the project in `dirs`, code nobody calls reads as dead.
+Do not fill the gap with whole directories, which is the expensive mistake. On one 448-file
+project, declaring directories gave 649 roots and the flow stopped discriminating: when everything
+is an entrance, "how do you get in" has no answer.
 
 ### Before believing a number
 

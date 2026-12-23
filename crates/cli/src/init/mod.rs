@@ -19,7 +19,7 @@ use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
-use self::render::{render, findings_json};
+use self::render::{declaradas, render, findings_json};
 use super::invocaciones::podado;
 
 // ------------------------------- T-RUST-19AL retorno (h/i, M-758)
@@ -392,6 +392,29 @@ pub(crate) fn aviso_desfasada(
     toml: &Path,
     generados: Option<&BTreeSet<String>>,
 ) -> Option<String> {
+    let avisos: Vec<String> = [sin_efecto(cfg), raices_de_menos(cfg, toml, generados)]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!avisos.is_empty()).then(|| avisos.join("; "))
+}
+
+/// `dirs` se compara por prefijo con rutas relativas a `root`, que nunca
+/// empiezan por `./` ni por `/`: la entrada que quiso decir «todo el árbol»
+/// no declara nada.
+fn sin_efecto(cfg: &mcview_facts::Config) -> Option<String> {
+    let d = cfg.root_dirs.iter().find(|d| *d == "./" || *d == "/")?;
+    Some(format!(
+        "mcview.toml: \"{d}\" en [roots] dirs no casa con ningún archivo y no declara ninguna raíz: \
+         pon los archivos que arrancan el proyecto, relativos a root y sin \"./\" delante"
+    ))
+}
+
+fn raices_de_menos(
+    cfg: &mcview_facts::Config,
+    toml: &Path,
+    generados: Option<&BTreeSet<String>>,
+) -> Option<String> {
     let raiz = cfg.root.canonicalize().ok()?;
     let carpeta = std::path::absolute(toml).ok()?.parent()?.canonicalize().ok()?;
     let (base, declarada) = match raiz.strip_prefix(&carpeta) {
@@ -406,7 +429,12 @@ pub(crate) fn aviso_desfasada(
         .iter()
         .filter_map(|p| regex::Regex::new(p).ok())
         .collect();
-    let mut derivadas = raices_derivadas(&detect(base, generados, Some(&declarada)));
+    let hallado = detect(base, generados, Some(&declarada));
+    // Sin raíces reales `--init` no escribe `dirs`: esa config está al día.
+    if cfg.root_dirs.is_empty() && !has_real_root(&hallado) {
+        return None;
+    }
+    let mut derivadas = raices_derivadas(&hallado);
     derivadas.retain(|r| {
         let archivo = entry_file(r);
         raiz.join(archivo).exists()
@@ -493,17 +521,6 @@ fn raices_derivadas(f: &Findings) -> Vec<String> {
 /// `[services]`. Para objetivos calificados (`a.py:main`) vale el
 /// objetivo exacto o que su archivo ya sea raíz.
 fn raiz_declarada(cfg: &mcview_facts::Config, rel: &str) -> bool {
-    // `dirs = ["./"]` (fallback de `--init` sin entradas) y `dirs = ["/"]`
-    // (lo que `--init` escribe cuando la raíz de convención ES la raíz del
-    // proyecto: `root = "app"` con `in_config("app/") = ""` + `"/"`)
-    // declaran todo el árbol bajo la raíz de la config.
-    if cfg
-        .root_dirs
-        .iter()
-        .any(|d| d == "." || d == "./" || d == "/" || d.is_empty())
-    {
-        return true;
-    }
     if cfg.is_root_dir(rel) {
         return true;
     }
@@ -610,9 +627,12 @@ pub fn run(json: bool, force: bool) -> i32 {
             "  rust · {} .rs files · {} crate(s) · {} bin(s) · {} published lib(s) · {} tests/ dir(s) · {} examples/benches dir(s)",
             findings.n_rs, rc.crates, rc.bins, rc.libs, rc.tests, rc.extra_dirs
         );
+        let d = declaradas(&findings);
         println!(
-            "  declared roots: {} product · {} test",
-            rc.product, rc.test
+            "  declared roots: {} product · {} test · {} other",
+            d.product.len(),
+            d.tests,
+            d.dirs.len() - d.product.len() - d.tests
         );
         // T-RUST-19AL retorno (h): si el manifiesto eligió y quedó una
         // carpeta de otro lenguaje, el resumen la nombra.
@@ -663,8 +683,9 @@ pub fn run(json: bool, force: bool) -> i32 {
         }
     }
     if !has_real_root(&findings) {
-        println!("\n  ⚠ nothing real was found: it fell back to whole directories, which is");
-        println!("    the expensive mistake. Open the file — it says what to do instead.");
+        println!("\n  ⚠ nothing real was found: no root is declared, so code nobody calls");
+        println!("    will read as dead. Put the files that start this project in `dirs`: the file");
+        println!("    says how.");
     } else {
         println!("\n  Every root says where it came from. Read it before believing a number:");
         println!("    mcview --map          does the mass look like your system?");

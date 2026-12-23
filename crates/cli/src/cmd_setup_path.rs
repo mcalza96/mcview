@@ -709,7 +709,9 @@ mod tests {
 
     #[test]
     fn la_linea_va_entrecomillada_segun_la_shell() {
-        let d = dir();
+        // Con `/` escritas a mano: `join` pondría `\` en Windows, y dentro
+        // de comillas dobles esa barra se escapa.
+        let d = PathBuf::from("/hogar/.local/bin");
         let txt = d.display().to_string();
         assert_eq!(
             linea_para(Shell::Bash, &d),

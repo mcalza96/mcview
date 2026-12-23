@@ -5,15 +5,13 @@
 //! — collect facts from disk, convert the config for the views, resolve
 //! the graph and convert it to the views graph, read the runtime census
 //! — so a consumer embeds the index instead of re-implementing that
-//! plumbing. The CLI is now a thin shell over it; the MCP server
-//! (T-RUST-08) is the next consumer and must take the same path:
+//! plumbing. The CLI and its MCP server are thin shells over it:
 //!
 //! ```text
 //! let mut index = Index::open(Path::new("mcview.toml"))?;
-//! let brief   = index.orient("symbol")?;        // orientation brief
-//! let outcome = index.process_with("entry", &opts);  // sequence trace
-//! let dups    = index.duplicates();             // clone-report (cached)
-//! let census  = index.census();                 // levels + runtime proof
+//! let brief  = index.orient("symbol")?;  // orientation brief
+//! let dups   = index.duplicates();       // clone-report (cached)
+//! let census = index.census();           // levels + runtime proof
 //! ```
 //!
 //! Queries take `&mut self` because derivations are cached behind the
@@ -194,11 +192,10 @@ pub struct Index {
     /// the config's `Debug` otherwise. Deterministic for the same
     /// input either way; a mismatch can only miss, never hit wrong.
     config_fingerprint: String,
-    excluded: Vec<regex::Regex>,
     /// `os.walk` position per relpath at open time (see
     /// `collect::walk`): the first-appearance order the
     /// duplicates derivation breaks ties with, like Python's insertion
-    /// order. Files pushed later simply have no position.
+    /// order.
     walk_pos: BTreeMap<String, usize>,
     /// The facts, deserialized on first use (T-RUST-19CS): a fast-path
     /// open leaves this empty and `pending` describes where each file's
@@ -312,19 +309,18 @@ impl Index {
         let fingerprint = std::fs::read(config_path)
             .map(|b| collect::sha256_hex(&b))
             .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
-        Index::build(cfg, fingerprint, None, announce_excludes, use_seed)
+        Index::build(cfg, fingerprint, announce_excludes, use_seed)
     }
 
     /// Open from an already-loaded config (collects from disk).
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, None, true, true)
+        Index::build(cfg, fingerprint, true, true)
     }
 
     fn build(
         cfg: Config,
         config_fingerprint: String,
-        given: Option<BTreeMap<String, FileFacts>>,
         announce_excludes: bool,
         use_seed: bool,
     ) -> Result<Index, String> {
@@ -342,28 +338,6 @@ impl Index {
         // tree stamp the fast path compares (T-RUST-19CS).
         let walk = collect::walk(&cfg.root, &cfg, &excluded, announce_excludes);
         let pcfg = derived::to_project_config(&cfg);
-        if let Some(f) = given {
-            let mut fs = BTreeMap::new();
-            let mut hs = BTreeMap::new();
-            for (rel, ff) in f {
-                hs.insert(rel.clone(), collect::facts_hash(&ff));
-                fs.insert(rel, ff);
-            }
-            return Ok(Index {
-                cfg,
-                pcfg,
-                config_fingerprint,
-                excluded,
-                walk_pos: walk.walk_order,
-                facts: OnceLock::from(fs),
-                pending: None,
-                file_hashes: hs,
-                disk,
-                derived: None,
-                runtime: None,
-                generated: None,
-            });
-        }
         // Fast path (T-RUST-19CS): the tree stamp, the config and the code
         // stamp match the last full run, so nothing is read or hashed and
         // the facts stay in the pack until someone asks for them.
@@ -396,7 +370,6 @@ impl Index {
                             cfg,
                             pcfg,
                             config_fingerprint,
-                            excluded,
                             walk_pos: walk.walk_order,
                             facts: OnceLock::new(),
                             pending: Some(PendingFacts {
@@ -459,7 +432,6 @@ impl Index {
             cfg,
             pcfg,
             config_fingerprint,
-            excluded,
             walk_pos: walk.walk_order,
             facts: OnceLock::from(fs),
             pending: None,
@@ -1541,20 +1513,6 @@ impl Index {
         })
     }
 
-    /// Does this candidate source already exist? (the `--exists`
-    /// query, `graph/index.py:query` over a fresh `os.walk` build of
-    /// the `.py` index — no disk cache, so a stale cache can never
-    /// change the answer). The candidate is extracted as Python,
-    /// whatever the project language, like the oracle.
-    pub fn exists_query(
-        &self,
-        src: &str,
-        rel: &str,
-        lang: &str,
-    ) -> mcview_views::exists::ExistsResult {
-        derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel, lang)
-    }
-
     /// The language `--exists` reads a candidate in (T-RUST-19CJ): `lang`
     /// when given (a language id such as `rust`), else the row claiming
     /// `rel`'s extension. A candidate without extension (stdin) stays
@@ -1587,11 +1545,10 @@ impl Index {
         }
     }
 
-    /// [`exists_query`](Self::exists_query) straight from a config path,
-    /// without opening the index: the query only reads the config and
-    /// the files on disk, never the collected facts or the pack, so
-    /// `--exists` no longer pays loading the whole cache (242 MB on a
-    /// 855-file repo). Same config and exclude-pattern errors as
+    /// Does this candidate source already exist? (the `--exists` query),
+    /// without opening the index: it reads the config, the files on disk
+    /// and its own memo, and loads the facts pack only when some file
+    /// misses the memo. Same config and exclude-pattern errors as
     /// [`open`](Self::open).
     pub fn exists_from_config(
         config_path: &Path,
@@ -1603,32 +1560,7 @@ impl Index {
         let excluded = compile_excluded(&cfg)?;
         Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
     }
-
-    /// Sequence trace from one entry (the `--sequence`/`process`
-    /// query) with default depth and no runtime marking.
-    pub fn process(&mut self, entry: &str) -> mcview_views::sequence::TraceOutcome {
-        let opts = mcview_views::sequence::TraceOptions {
-            depth: 4,
-            top: mcview_views::sequence::TOPE_POR_NIVEL,
-            dst: None,
-            obs: None,
-        };
-        self.process_with(entry, &opts)
-    }
-
-    /// Sequence trace with explicit options (runtime marking included
-    /// when the caller passes `obs` — see [`Index::runtime`]).
-    pub fn process_with(
-        &mut self,
-        entry: &str,
-        opts: &mcview_views::sequence::TraceOptions,
-    ) -> mcview_views::sequence::TraceOutcome {
-        self.ensure_derived();
-        let d = self.derived.as_ref().expect("derived ensured");
-        mcview_views::sequence::trace_with(&d.views, &self.pcfg, &d.rank, entry, opts)
-    }
 }
-
 
 /// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,
 /// keyed by the resolved commit, the code that derives it (extractor and

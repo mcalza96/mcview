@@ -347,16 +347,6 @@ pub(crate) fn extract_one_snapped(
     }
 }
 
-/// Hash of one file's facts in canonical (driver) JSON shape, compacted and
-/// then compressed exactly as the pack stores it (T-RUST-19BC): the hash is
-/// the sha256 of the identity bytes, so pushed facts hash like collected
-/// ones and the storage format (T-OPT-08) does not change it.
-pub(crate) fn facts_hash(facts: &FileFacts) -> String {
-    let text = serde_json::to_string(&facts_json(facts))
-        .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-    sha256_hex(&facts_identity(&text))
-}
-
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();

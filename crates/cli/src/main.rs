@@ -41,6 +41,7 @@ mod cmd_services;
 mod cmd_status;
 mod cmd_setup;
 mod cmd_setup_hooks;
+mod cmd_setup_path;
 mod cmd_skill;
 mod cmd_summary;
 mod cmd_update;

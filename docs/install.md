@@ -1,5 +1,19 @@
 # Install
 
+## One command (release binary, no Rust toolchain)
+
+macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex
+```
+
 Both download the latest release for this system, check its `sha256` and
 install it in `~/.local/bin` (`MCVIEW_INSTALL_PREFIX` changes the prefix;
 on Windows the folder is added to your user `PATH`). They end by printing

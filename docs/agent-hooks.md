@@ -1,3 +1,26 @@
+# Agents: when to ask, and the hooks that ask for them
+
+## For agents: three moments, and evidence in every ticket
+
+An agent loses the repository twice: when the session starts, and every time its context is
+compacted. And it is about to write code at the moment it knows least about what is already
+there. mcview is built for those three moments:
+
+| moment | what the agent runs | what it gets |
+|---|---|---|
+| session start | `mcview` and `mcview --map` (or the `SessionStart` hook) | where the system goes, and whether the numbers are credible |
+| after a compaction | the hook's reminder, then `mcview --orient TARGET --no-twins` on the areas in play | the users and dependencies the compaction erased |
+| before a ticket | `mcview --orient TARGET --flow`, `mcview --exists FILE`, `mcview --duplicates TARGET`, `mcview --locks` | proof that it searched for duplicates and read the architecture before changing anything |
+
+The third moment leaves a trace. A ticket that changes code carries an **mcview evidence**
+block: each command and its pasted output, plus what mcview did not resolve and how that was
+covered instead. A structural figure in a ticket ("N callers", "reaches K symbols") comes from
+the query on the exact symbol, never from a grep of importers. The skill
+(`skills/mcview/SKILL.md`, "Ticket evidence") has the block to copy.
+
+Why the block and not a promise: the case that prompted it is in
+[design-notes.md](design-notes.md).
+
 ## The pre-write gate
 
 Detecting duplication means cleaning it up later; the gate is about it not happening. The query

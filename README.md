@@ -41,23 +41,39 @@ On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/
 Options, manual download, building from source and first-run setup in full:
 [docs/install.md](docs/install.md).
 
+Or paste this to your agent:
+
+```text
+Install mcview from https://github.com/mcalza96/mcview (see docs/install.md), run
+`mcview --init` in this project, show me the entry points it declared, then run `mcview`
+and tell me whether the DEAD_CANDIDATE count is plausible here.
+```
+
 <details>
 <summary>Register mcview with your agent (MCP)</summary>
 
 The server is the same binary over stdio (`mcview --mcp`); one global server, then pass
 `projectPath` per call when it serves more than one repository.
 
+Claude Code, for every project:
+
 ```bash
 claude mcp add -s user mcview -- mcview --mcp
 ```
+
+Claude Code, one project (`.mcp.json`):
 
 ```json
 {"mcpServers": {"mcview": {"command": "mcview", "args": ["--mcp"]}}}
 ```
 
+opencode (`opencode.json`):
+
 ```json
 {"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}
 ```
+
+Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.mcview]
@@ -128,7 +144,7 @@ confirmed by a maintainer). Copies that drifted — not vulnerabilities.
 | `--status` | 0.36 s · 0.08 s CPU | 0.56 s · 0.69 s CPU |
 | cold analysis (first run) | 5.82 s · 9.95 s CPU | 34.47 s · 51.53 s CPU |
 
-Re-measured 2026-12-23 on a loaded machine (load average ~9), so wall-clock runs high;
+Measured 2026-12-23 on an 18-core Linux machine under load (load average ~9), so wall-clock runs high;
 CPU time is the steadier figure.
 
 Full figures, dates and how to regenerate them: [docs/measurements.md](docs/measurements.md).

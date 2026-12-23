@@ -1,10 +1,11 @@
 ## How fast
 
-Release build, two Rayon threads: one row per command, one column per repository, each column
+Release build, two Rayon threads, on an 18-core Linux machine with 14 GB of RAM: one row per command, one column per repository, each column
 named by what mcview measures in it (source files and lines). The small side is this workspace;
 the large side is the biggest repository of the regression corpus. The table is the verbatim
 output of `cargo run -p xtask -- latencia`, re-measured once on 2026-12-23 over `ffcaf7e`
-(the previous table was from an older tree and slower hardware state), so it is regenerated,
+(the previous table came from an older tree on a different, 10-core machine: the two are not
+comparable), so it is regenerated,
 not trusted. The machine was loaded during this run (`uptime` load average 8.77 / 9.12 / 5.88),
 so wall-clock figures run high and CPU time is the steadier column to compare:
 

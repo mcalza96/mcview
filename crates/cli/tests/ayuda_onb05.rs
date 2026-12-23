@@ -8,23 +8,21 @@
 mod common;
 use common::*;
 
-/// Cada flag que acepta el analizador de `crates/cli/src/main.rs`
-/// (`parse_args`), copiado a propósito en el test: si el parser suma
-/// un flag y la ayuda no, este candado lo obliga a sumarse a la ayuda.
-/// Incluye los flags de los subcomandos `hook`, `skill` y `update`.
-const FLAGS: &[&str] = &[
-    "--config", "--project", "--json", "--version", "--map", "--orient", "--no-twins",
-    "--sequence", "--depth", "--to", "--all", "--weak", "--full", "--runtime",
-    "--mermaid", "--blueprint", "--seams", "--mcp", "--no-duplicates", "--duplicates",
-    "--exists", "--lang", "--status", "--limit", "--flow", "--html", "--init",
-    "--force", "--diff", "--debt", "--since", "--fan-in", "--risk", "--reindex",
-    "--views", "--weights", "--islands", "--hierarchy", "--k", "--modules",
-    "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
-    "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
-    "--atlas", "--services", "--no-consumer", "--primitives", "--bridges",
-    "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
-    "--json-stdin", "--git", "--help", "--setup", "--check",
-];
+/// Los flags que acepta el analizador, leídos de los brazos `"--x" =>` de
+/// `parse_args`: un flag nuevo sin ayuda pone rojo este candado solo.
+fn flags_del_analizador() -> Vec<&'static str> {
+    let fuente = include_str!("../src/main.rs");
+    let cuerpo = fuente.split_once("fn parse_args()").expect("parse_args").1;
+    let cuerpo = cuerpo.split_once("\nfn ").expect("fin de parse_args").0;
+    cuerpo
+        .lines()
+        .filter_map(|l| l.trim_start().split_once(" => "))
+        .filter(|(brazo, _)| brazo.starts_with('"'))
+        .flat_map(|(brazo, _)| brazo.split(" | "))
+        .map(|f| f.trim_matches('"'))
+        .filter(|f| f.starts_with("--"))
+        .collect()
+}
 
 #[test]
 fn help_sale_0_agrupa_por_pregunta_y_reusa_la_tarjeta() {
@@ -67,8 +65,14 @@ fn cada_flag_del_analizador_aparece_en_help() {
     let dir = fixture("ayuda-onb05-flags");
     let (code, out, err) = run(&dir, &["--help"]);
     assert_eq!(code, 0, "{err}");
-    for flag in FLAGS {
-        assert!(out.contains(flag), "la ayuda no nombra {flag}: {out}");
+    let flags = flags_del_analizador();
+    assert!(flags.len() > 60, "se leyeron los flags del analizador: {flags:?}");
+    // Palabra completa: `--to` no se da por escrito porque exista otro más largo.
+    let palabras: std::collections::BTreeSet<&str> = out
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .collect();
+    for flag in flags.iter().chain(&["--setup", "--check"]) {
+        assert!(palabras.contains(flag), "la ayuda no nombra {flag}: {out}");
     }
     for sub in ["hook", "skill", "update"] {
         assert!(
@@ -117,5 +121,17 @@ fn desconocido_responde_en_dos_o_tres_lineas_con_sugerencia_si_la_hay() {
                 "{args:?}: sin parecida no inventa sugerencia: {err:?}"
             ),
         }
+    }
+}
+
+#[test]
+fn todo_flag_del_analizador_se_puede_sugerir() {
+    // Un flag con una letra de más se sugiere a sí mismo: la lista de
+    // sugerencias no se queda atrás del analizador.
+    let dir = fixture("ayuda-onb05-sugerencias");
+    for flag in flags_del_analizador().into_iter().filter(|f| f.len() > 6) {
+        let (code, _out, err) = run(&dir, &[&format!("{flag}x")]);
+        assert_eq!(code, 2, "{flag}x: {err}");
+        assert!(err.contains(&format!("Did you mean `mcview {flag}`?")), "{flag}x: {err}");
     }
 }

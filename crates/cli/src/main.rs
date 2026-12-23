@@ -507,7 +507,24 @@ pub(crate) struct Ctx {
     pub(crate) generated: BTreeSet<String>,
 }
 
+fn install_broken_pipe_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("");
+        if msg.starts_with("failed printing to stdout:") {
+            std::process::exit(0);
+        }
+        default_hook(info);
+    }));
+}
+
 fn main() {
+    install_broken_pipe_hook();
     let t0 = Instant::now();
     // `mcview hook` is a subcommand with its own arguments: agent hooks
     // (Claude Code, Grok, opencode) that read the event on stdin.

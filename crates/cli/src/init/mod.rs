@@ -923,11 +923,27 @@ def inside_string(): pass
         ));
     }
 
+    /// Los de `fuentes` que el índice toma por generados: el oráculo de
+    /// `Lector`, que resuelve lo mismo con otra lectura.
+    fn generados(dir: &std::path::Path, fuentes: &[&str]) -> Vec<String> {
+        use mcview_facts::generated::{
+            is_generated_with, load_gitattributes, DEFAULT_GENERATED_DIRS, DEFAULT_GENERATED_FILES,
+        };
+        let attrs = load_gitattributes(dir);
+        fuentes
+            .iter()
+            .filter(|rel| {
+                is_generated_with(dir, rel, &attrs, DEFAULT_GENERATED_DIRS, DEFAULT_GENERATED_FILES)
+            })
+            .map(|rel| rel.to_string())
+            .collect()
+    }
+
     /// T-OPT-11: el conjunto de generados que `detect` informa es el mismo
-    /// que `generated::scan`, aunque ahora salga de la misma lectura que
+    /// que da el índice archivo por archivo, aunque salga de la misma lectura que
     /// hacen los detectores de lenguaje (aquí, `detect_py`).
     #[test]
-    fn generados_igual_a_scan_en_python() {
+    fn generados_igual_que_el_indice_en_python() {
         let dir = std::env::temp_dir().join(format!("mcview-opt11-py-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -941,18 +957,14 @@ def inside_string(): pass
         w("c.ts", "// DO NOT EDIT\n");
         w(".gitattributes", "b.py linguist-generated\n");
         let f = super::detect(&dir, None, None);
-        let fuentes: Vec<String> = ["a.py", "b.py", "c.ts"].iter().map(|s| s.to_string()).collect();
-        let scan: Vec<String> = mcview_facts::generated::scan(&dir, &fuentes)
-            .into_iter()
-            .collect();
-        assert_eq!(f.generated, scan);
+        assert_eq!(f.generated, generados(&dir, &["a.py", "b.py", "c.ts"]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// T-OPT-11: ídem por el camino paralelo de `detect_ts` (server actions)
     /// y las rutas conocidas del detector de generados.
     #[test]
-    fn generados_igual_a_scan_en_typescript() {
+    fn generados_igual_que_el_indice_en_typescript() {
         let dir = std::env::temp_dir().join(format!("mcview-opt11-ts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -967,14 +979,10 @@ def inside_string(): pass
         w("src/c.gen.ts", "export const c = 3;\n");
         w(".gitattributes", "src/b.ts linguist-generated\n");
         let f = super::detect(&dir, None, None);
-        let fuentes: Vec<String> = ["src/a.ts", "src/b.ts", "src/c.gen.ts"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let scan: Vec<String> = mcview_facts::generated::scan(&dir, &fuentes)
-            .into_iter()
-            .collect();
-        assert_eq!(f.generated, scan);
+        assert_eq!(
+            f.generated,
+            generados(&dir, &["src/a.ts", "src/b.ts", "src/c.gen.ts"])
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -37,7 +37,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::regresion::raiz_workspace;
+use xtask::arnes::raiz_workspace;
+
 use crate::util;
 
 const AYUDA: &str = "\

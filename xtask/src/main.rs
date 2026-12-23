@@ -30,11 +30,10 @@ mod oraculo_rust;
 mod portability;
 mod python_ratchet;
 mod regresion;
-mod util;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use xtask::corpus;
+use xtask::{corpus, util};
 
 /// The checks, in the sorted order the Python glob produced (the new
 /// `check_golden_provenance` keeps its place in that order).

@@ -38,6 +38,10 @@ two entries under Changed.
   `chequeo` signal.
 - `--atlas --from` with a door declared as a bare name starts from that
   symbol, not from its whole file.
+- Files in the declared `test` area no longer carry mass, even when they are
+  not in `[roots] dirs` or sit under `product_dirs`. In those projects the
+  percentages of `--map`, `--modules`, `--atlas`, `--blueprint` and `--orient`
+  change; liveness levels do not.
 - `--seams`, `--bridges` and `--reach` say that seam literals are not
   detected yet when `[seams]` is declared, instead of blaming the config.
 

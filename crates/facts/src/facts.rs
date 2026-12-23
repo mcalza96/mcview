@@ -47,6 +47,12 @@ pub struct BranchMark {
     pub mark: String,
 }
 
+/// Marca en `RefSite::path` de un sitio Python `globals()["nombre"]` /
+/// `globals().get("nombre")` (T-RUST-19DB): el grafo lo resuelve solo contra
+/// el símbolo de nivel de módulo `nombre` del mismo archivo, nunca contra
+/// homónimos de otros archivos.
+pub const PY_GLOBALS_REF_PATH: &str = "<module-globals>";
+
 /// One reference site `(line, name, fuerza, lexico)` in walk order, plus
 /// the resolved qualified path (`T-RUST-04Q`): what the written path names
 /// once `super::`/`self::`/`crate::`, the file's `use` map and child

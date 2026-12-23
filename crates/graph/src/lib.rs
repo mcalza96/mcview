@@ -1609,6 +1609,15 @@ fn resolve(
             );
             continue;
         }
+        // T-RUST-19DB: un sitio Python `globals()["nombre"]` /
+        // `globals().get("nombre")` marca `PY_GLOBALS_REF_PATH` en `path`:
+        // resuelve solo contra el símbolo de nivel de módulo de ese nombre
+        // en el mismo archivo. El pase global por nombre repartiría la
+        // arista a homónimos de otros archivos, que `globals()` jamás toca.
+        if cfg.language == "python" && path == mcview_facts::PY_GLOBALS_REF_PATH {
+            refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza);
+            continue;
+        }
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
@@ -3693,6 +3702,45 @@ fn refer_ts_importado(
     );
     emitir_ts_resuelto(out, rel, line, fuerza, &destinos);
     true
+}
+
+/// T-RUST-19DB: arista de un sitio `globals()["nombre"]` de Python. Solo el
+/// símbolo de nivel de módulo `nombre` del mismo archivo puede recibirla, y
+/// el recorte por locales no aplica: `globals()` se salta los locales y lee
+/// el espacio del módulo.
+fn refer_globals_mismo_archivo(
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
+    rel: &str,
+    line: i64,
+    name: &str,
+    fuerza: f64,
+) {
+    let Some(lst) = idx.file_syms(rel) else {
+        return;
+    };
+    let targets: Vec<SymId> = lst
+        .iter()
+        .copied()
+        .filter(|&sid| idx.top_level(sid) && idx.name(sid) == name)
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    let source = idx.owner(rel, line);
+    let cuota = fuerza / targets.len() as f64;
+    let unambiguous = targets.len() == 1;
+    out.emit_symbol_edges(
+        source,
+        rel,
+        line,
+        &targets,
+        &[],
+        cuota,
+        cuota,
+        unambiguous,
+        false,
+    );
 }
 
 fn refer(

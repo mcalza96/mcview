@@ -127,6 +127,9 @@ two entries under Changed.
   separate count that could announce more.
 - A running MCP server notices edited, new and deleted files in every
   supported language.
+- Python: `globals()["name"]` and `globals().get("name")` with a literal name
+  count as a use of that function or class of the same file, which was listed
+  in DEAD_CANDIDATE. A computed key still resolves to nothing.
 - Rust: a variable taken from a struct or enum pattern (`match`, `if let`,
   `while let`, `let … else`) has the type its field declares, so
   `attribution.name()` counts as a use of `Attribution::name` and `--diff`

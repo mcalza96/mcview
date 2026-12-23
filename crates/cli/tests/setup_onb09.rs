@@ -529,3 +529,50 @@ fn json_con_yes_aplica_y_reporta() {
         "{v}"
     );
 }
+
+/// El README registra `mcview -- mcview --mcp`, sin ruta: si el `mcview` del
+/// `PATH` es este binario, ya está hecho y no es «otro binario».
+#[test]
+fn registrado_como_en_el_readme_ya_esta_hecho() {
+    let (_guarda, raiz, proyecto) = escenario("readme");
+    let binfake = raiz.join("bin");
+    let (estado, log) = agente_falso(&binfake, "claude");
+    agente_falso(&binfake, "opencode");
+    fs::write(&estado, "mcview\n").unwrap();
+    let config = raiz.join("home/.config/opencode/opencode.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let entrada = r#"{"mcp":{"servers":{"mcview":{"type":"local","command":["mcview","--mcp"]}}}}"#;
+    fs::write(&config, entrada).unwrap();
+
+    let dirs = vec![binfake.clone(), bin_real()];
+    let (code, out, err) = ejecutar(&raiz, &proyecto, &["setup", "--yes"], &dirs);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(out.matches("MCP server already registered with").count(), 2, "{out}");
+    assert!(!log.exists(), "sin mcp add: {out}");
+    assert_eq!(fs::read_to_string(&config).unwrap(), entrada);
+
+    // Si el del PATH es otro, el registro sí apunta a otro binario.
+    agente_falso(&binfake, "mcview");
+    let (code, out, _err) = ejecutar(&raiz, &proyecto, &["setup", "--yes"], &[binfake]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("points to mcview, not this binary"), "{out}");
+}
+
+/// Con la copia vieja de Codex intacta el aviso no puede mandar a
+/// `mcview skill --remove codex`: ese comando borra las dos.
+#[test]
+fn codex_con_copia_vieja_intacta_no_sugiere_borrar_ambas() {
+    let (_guarda, raiz, proyecto) = escenario("codex-intacta");
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "codex");
+    let (code, _out, err) = ejecutar(&raiz, &proyecto, &["skill", "--setup", "codex"], &[]);
+    assert_eq!(code, 0, "{err}");
+    copiar_dir(
+        &raiz.join("home/.agents/skills/mcview"),
+        &raiz.join("home/.codex/skills/mcview"),
+    );
+    let (_code, out, _err) =
+        ejecutar(&raiz, &proyecto, &["setup", "--dry-run"], &[binfake, bin_real()]);
+    assert!(out.contains("Delete the old folder"), "{out}");
+    assert!(!out.contains("--remove codex"), "{out}");
+}

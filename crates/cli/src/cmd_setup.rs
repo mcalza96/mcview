@@ -236,8 +236,26 @@ fn misma_ruta(a: &Path, b: &Path) -> bool {
         }
 }
 
-fn misma_ruta_str(a: &str, b: &Path) -> bool {
-    misma_ruta(Path::new(a), b)
+/// ¿El comando registrado corre este binario? Con ruta, si es la misma. Un
+/// `mcview` a secas (lo que registra el comando del README) corre el del
+/// `PATH`: vale si ese es este.
+fn es_este_binario(cmd: &str, exe: &Path, en_el_path: Option<&Path>) -> bool {
+    match cmd {
+        "mcview" | "mcview.exe" => en_el_path.is_some_and(|r| misma_ruta(r, exe)),
+        _ => misma_ruta(Path::new(cmd), exe),
+    }
+}
+
+/// ¿`texto` nombra la ruta completa de `exe`, y no una que solo empieza igual
+/// (`…/mcview` dentro de `…/mcview-old`)?
+fn nombra_ruta(texto: &str, exe: &Path) -> bool {
+    let ruta = exe.display().to_string();
+    texto.match_indices(&ruta).any(|(i, _)| {
+        texto[i + ruta.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ']'))
+    })
 }
 
 /// Corre `programa` con `args` y devuelve `(éxito, stdout+stderr)`. En
@@ -425,7 +443,12 @@ fn comando_opencode(doc: &Value) -> Option<Option<String>> {
 }
 
 /// El estado del registro MCP de opencode, leyendo su config sin tocarla.
-fn estado_opencode(home: &Path, entorno: &EntornoAgentes, exe: &Path) -> McpEstado {
+fn estado_opencode(
+    home: &Path,
+    entorno: &EntornoAgentes,
+    exe: &Path,
+    en_el_path: Option<&Path>,
+) -> McpEstado {
     let dir = dir_config_opencode(home, entorno);
     for nombre in ["opencode.json", "opencode.jsonc"] {
         let ruta = dir.join(nombre);
@@ -446,7 +469,7 @@ fn estado_opencode(home: &Path, entorno: &EntornoAgentes, exe: &Path) -> McpEsta
         return match doc {
             Ok(d) => match comando_opencode(&d) {
                 None => McpEstado::Ausente,
-                Some(Some(cmd)) if misma_ruta_str(&cmd, exe) => McpEstado::Registrado,
+                Some(Some(cmd)) if es_este_binario(&cmd, exe, en_el_path) => McpEstado::Registrado,
                 Some(Some(cmd)) => McpEstado::Otro(cmd),
                 Some(None) => {
                     McpEstado::Otro("mcview entry without a command".to_owned())
@@ -462,11 +485,11 @@ fn estado_opencode(home: &Path, entorno: &EntornoAgentes, exe: &Path) -> McpEsta
 /// (`<agente> mcp get mcview`). opencode no entra acá: su `mcp list` necesita
 /// el servicio corriendo y en una máquina sin él falla (verificado en
 /// T-ONB-09); su estado se lee de la config.
-fn estado_mcp_cli(programa: &Path, exe: &Path) -> McpEstado {
+fn estado_mcp_cli(programa: &Path, exe: &Path, en_el_path: Option<&Path>) -> McpEstado {
     match correr(programa, &["mcp", "get", "mcview"]) {
         Err(_) => McpEstado::ConsultaFallida,
         Ok((_, texto)) => {
-            if texto.contains(&exe.display().to_string()) {
+            if nombra_ruta(&texto, exe) {
                 McpEstado::Registrado
             } else if texto.to_ascii_lowercase().contains("no mcp server named") {
                 McpEstado::Ausente
@@ -484,7 +507,11 @@ fn estado_mcp_cli(programa: &Path, exe: &Path) -> McpEstado {
                     .unwrap_or("")
                     .trim()
                     .to_owned();
-                McpEstado::Otro(cmd)
+                if es_este_binario(&cmd, exe, en_el_path) {
+                    McpEstado::Registrado
+                } else {
+                    McpEstado::Otro(cmd)
+                }
             } else if texto.contains("mcview") {
                 McpEstado::Otro(
                     texto
@@ -564,6 +591,7 @@ fn detectar(
         ));
     }
 
+    let mcview_path = en_path("mcview", path_dirs, extensiones);
     let agents: Vec<AgenteDet> = AGENTES
         .iter()
         .map(|id| {
@@ -579,10 +607,10 @@ fn detectar(
             let mcp = match &found {
                 None => McpEstado::Ausente,
                 Some(_) if *id == "opencode" => match home {
-                    Some(h) => estado_opencode(h, entorno, exe),
+                    Some(h) => estado_opencode(h, entorno, exe, mcview_path.as_deref()),
                     None => McpEstado::ConsultaFallida,
                 },
-                Some(programa) => estado_mcp_cli(programa, exe),
+                Some(programa) => estado_mcp_cli(programa, exe, mcview_path.as_deref()),
             };
             let legacy = if *id == "codex" {
                 home.and_then(|h| {
@@ -613,7 +641,6 @@ fn detectar(
         })
         .collect();
 
-    let mcview_path = en_path("mcview", path_dirs, extensiones);
     let mcview_on_path = mcview_path.is_some();
     if let Some(r) = &mcview_path {
         if !misma_ruta(r, exe) {
@@ -631,8 +658,8 @@ fn detectar(
                 warnings.push(if l.intacta {
                     format!(
                         "Codex also reads an older skill copy at {} (intact): with a \
-                         copy at {} the skill appears twice. Remove the old one with \
-                         `mcview skill --remove codex` if you mean to.",
+                         copy at {} the skill appears twice. Delete the old folder to \
+                         keep only the current one.",
                         l.dest.display(),
                         a.skill_dest
                             .as_ref()
@@ -1129,7 +1156,7 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
                     Ok((false, texto))
                         if texto.to_ascii_lowercase().contains("already exists") =>
                     {
-                        match estado_mcp_cli(programa, &plan.exe) {
+                        match estado_mcp_cli(programa, &plan.exe, plan.mcview_path.as_deref()) {
                             McpEstado::Registrado => paso(
                                 nombre,
                                 "already",
@@ -1392,6 +1419,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_ruta_de_otro_binario_que_empieza_igual_no_es_esta() {
+        let exe = Path::new("/bin/mcview");
+        assert!(nombra_ruta("Command: /bin/mcview", exe));
+        assert!(nombra_ruta("Command: /bin/mcview --mcp", exe));
+        assert!(!nombra_ruta("Command: /bin/mcview-old", exe));
+    }
 
     #[test]
     fn decidir_segun_terminal_dry_run_y_yes() {

@@ -488,6 +488,53 @@ pub fn build(
     seam: Option<&Seam>,
     eje: &str,
 ) -> AtlasModel {
+    build_inner(graph, cfg, rank, statuses, roots, only, seam, eje, None)
+}
+
+/// [`build`] with the module level's life colour taken from the module's
+/// non-test symbols only (T-DIA-03): a product module whose tests are the
+/// majority must not come out `ALIVE_NOT_PRODUCT` for its tests. Test
+/// symbols still count in `symbols` and in the file level; the page reads
+/// the excluded count as `symbols` minus the counted statuses. `None` in
+/// the shared inner build is exactly [`build`], so existing models are
+/// byte-identical.
+#[allow(clippy::too_many_arguments)]
+pub fn build_excluding_tests(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    statuses: &BTreeMap<String, String>,
+    roots: &BTreeSet<String>,
+    only: Option<&BTreeSet<String>>,
+    seam: Option<&Seam>,
+    eje: &str,
+    is_test: &dyn Fn(&str, u32, &str) -> bool,
+) -> AtlasModel {
+    build_inner(
+        graph,
+        cfg,
+        rank,
+        statuses,
+        roots,
+        only,
+        seam,
+        eje,
+        Some(is_test),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_inner(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    statuses: &BTreeMap<String, String>,
+    roots: &BTreeSet<String>,
+    only: Option<&BTreeSet<String>>,
+    seam: Option<&Seam>,
+    eje: &str,
+    es_test_modulo: Option<&dyn Fn(&str, u32, &str) -> bool>,
+) -> AtlasModel {
     let sym_idx = graph.index();
     let mut depth_map = depths(graph, roots);
     if let Some(only) = only {
@@ -567,6 +614,15 @@ pub fn build(
             if let Some(only) = only {
                 if !only.contains(&s.id) {
                     continue;
+                }
+            }
+            // T-DIA-03: only the module level's colour leaves tests out;
+            // the file level above keeps every symbol counted.
+            if level == MODULO {
+                if let Some(es_test) = es_test_modulo {
+                    if es_test(&s.file, s.line, &s.name) {
+                        continue;
+                    }
                 }
             }
             let group = if level == ARCHIVO {

@@ -10,13 +10,17 @@ use mcview_views::TraceOutcome;
 use std::collections::BTreeSet;
 
 /// Métodos del DOM, del lienzo 2D y de JavaScript que llaman las páginas.
+/// `rect`/`fillRect` (T-DIA-03, las cajas del nivel de módulos) son
+/// `CanvasRenderingContext2D.rect`/`fillRect`, API básica del lienzo 2D
+/// presente en todos los navegadores desde la especificación original.
 const EXISTEN: &[&str] = &[
     "add", "addEventListener", "appendChild", "arc", "atan2", "beginPath", "catch", "ceil",
     "charCodeAt", "clearRect", "closePath", "cos", "createElement", "createObjectURL",
-    "entries", "exp", "fill", "fillText", "filter", "forEach", "getContext", "getElementById",
-    "getPropertyValue", "has", "hypot", "indexOf", "join", "lineTo", "map", "max", "min",
-    "moveTo", "parse", "pipeThrough", "pop", "preventDefault", "push", "quadraticCurveTo",
-    "querySelectorAll", "remove", "removeAttribute", "replace", "restore", "save",
+    "entries", "exp", "fill", "fillRect", "fillText", "filter", "forEach", "getContext",
+    "getElementById", "getPropertyValue", "has", "hypot", "indexOf", "join", "lineTo", "map",
+    "max", "min", "moveTo", "parse", "pipeThrough", "pop", "preventDefault", "push",
+    "quadraticCurveTo", "querySelectorAll", "rect", "remove", "removeAttribute", "replace",
+    "restore", "save",
     "setLineDash", "setTransform", "sin", "slice", "sort", "sqrt", "stream", "stroke",
     "strokeText", "text", "then", "toFixed", "trim", "values",
     // De mermaid y de la propia página, no del navegador.

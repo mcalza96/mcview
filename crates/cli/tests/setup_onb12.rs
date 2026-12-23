@@ -665,7 +665,7 @@ fn remove_con_json_invalido_no_toca_el_archivo_y_sigue_con_el_resto() {
     agente_falso(&binfake, "claude", None);
     let (estado_codex, _) = agente_falso(&binfake, "codex", None);
     let dirs = vec![binfake.clone()];
-    let settings = home.join(".claude/settings.json");
+    let settings = home.join(".claude").join("settings.json");
     let roto = b"{ esto no es json [[[\n";
     escribir_bytes(&settings, roto);
     let codex_hooks = home.join(".codex/hooks.json");
@@ -717,7 +717,7 @@ fn remove_deja_y_nombra_la_skill_modificada_a_mano() {
         "/bin/bash",
     );
     assert_eq!(code, 0, "{out} {err}");
-    let dest = home.join(".claude/skills/mcview");
+    let dest = home.join(".claude").join("skills").join("mcview");
     anexar(&dest.join("SKILL.md"), "\nnota a mano\n");
 
     let (code, out, err) = ejecutar(
@@ -873,8 +873,8 @@ fn la_ayuda_nombra_remove_junto_a_hooks_y_no_path() {
 #[test]
 fn remove_conserva_los_censos_que_el_usuario_dejo_en_mcview() {
     let (_guarda, raíz, proyecto) = escenario("censo");
-    let (code, out, err) = ejecutar(&raíz, &proyecto, &["setup", "--yes"], &[], "/bin/bash");
-    assert!(proyecto.join(".mcview/cache").is_dir(), "setup {code}: {out} {err}");
+    let (code, out, err) = ejecutar(&raíz, &proyecto, &["--map"], &[], "/bin/bash");
+    assert!(proyecto.join(".mcview/cache").is_dir(), "--map {code}: {out} {err}");
     let censo = proyecto.join(".mcview/api-liveness.jsonl");
     escribir_bytes(&censo, b"{\"n\":1}\n");
 

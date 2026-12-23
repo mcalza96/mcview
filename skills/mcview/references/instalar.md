@@ -172,12 +172,11 @@ The server is the same binary: `mcview --mcp` over stdio. When it serves
 globally, pass `projectPath`: one process serves many repositories, and
 without it the answer depends on the directory the client launched it from.
 
-Claude Code, with user scope, so it is available in every project and not
-only this one (the flag that sets the scope to `user` is listed by
-`claude mcp add -h`; README.md shows the same registration):
+Claude Code, with user scope (`-s user`), so it is available in every
+project and not only this one:
 
 ```bash
-claude mcp add mcview -- mcview --mcp
+claude mcp add -s user mcview -- mcview --mcp
 ```
 
 or in `.mcp.json`:

@@ -5,21 +5,10 @@
 //! escribe `./mcview.toml`: hay que derivar y copiar); el cierre de
 //! `--init` trae los pasos siguientes en orden; y los bloques de registro
 //! por agente son los mismos en README.md y en `references/instalar.md`.
-//!
-//! Nota sobre el comando de Claude: `skill_nombres.rs` exige que todo
-//! `--flag` nombrado en la skill exista en `mcview --help`, así que el
-//! flag ajeno de alcance de usuario no puede escribirse literal en la
-//! skill. El README sí lo lleva; aquí se compara el comando quitando ese
-//! token y se exige que la skill diga «user scope» en prosa.
 
 mod common;
 use common::*;
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn linea_con(texto: &str, marca: &str) -> String {
     texto
@@ -59,34 +48,13 @@ fn registro_por_agente_igual_en_readme_e_instalar() {
         fs::read_to_string(repo_root().join("skills/mcview/references/instalar.md"))
             .expect("references/instalar.md");
 
-    // Claude: el comando (sin el token de alcance ajeno, ver la nota arriba).
-    // La línea del comando empieza con él (la prosa también lo nombra).
-    let comando_claude = |texto: &str| {
-        texto
-            .lines()
-            .find(|l| l.trim_start().starts_with("claude mcp add"))
-            .expect("línea del comando de claude")
-            .trim()
-            .to_owned()
-    };
-    let cmd_readme = comando_claude(&readme)
-        .replace("--scope user ", "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let cmd_instalar = comando_claude(&instalar)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert_eq!(cmd_readme, cmd_instalar, "comando de claude divergente");
-    assert!(
-        comando_claude(&readme).contains("--scope user"),
-        "el README registra Claude con alcance de usuario"
+    let claude = linea_con(&readme, "claude mcp add");
+    assert_eq!(
+        claude,
+        linea_con(&instalar, "claude mcp add"),
+        "comando de claude divergente"
     );
-    assert!(
-        instalar.contains("user scope"),
-        "instalar.md dice el alcance de usuario en prosa"
-    );
+    assert!(claude.contains("-s user"), "alcance de usuario: {claude}");
 
     // Claude (.mcp.json), opencode y Codex: bloque idéntico, temperado.
     assert_eq!(

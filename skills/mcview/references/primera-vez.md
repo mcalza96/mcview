@@ -22,8 +22,8 @@ the target folder first, then re-run `mcview --version`.
 mcview update --check
 ```
 
-Done looks like `is up to date`. If it reports an update available, that is
-step 4's job (`mcview update`) — ask before running it.
+Done looks like `is up to date`. If it reports an update available, propose
+`mcview update` (see "Update" below) and ask before running it.
 
 ## 2. The skill, in this agent
 
@@ -75,7 +75,7 @@ ruins the numbers. Judge it with concrete signals, in this order:
 
 Then finish with a question whose answer the user already knows:
 `mcview --orient <X>` for something they use every day must agree with
-what they know. If it does not, fix the roots and re-measure from step 2.
+what they know. If it does not, fix the roots and measure again from signal 2.
 The step ends when those four signals and the known answer fit.
 
 ## 5. The MCP server, registered and answering
@@ -100,9 +100,10 @@ re-reads its configuration.
 mcview hook --setup claude   # or grok | opencode
 ```
 
-This merges into the agent's own configuration, so it needs the same
-permission as step 5. It only orients the first read or edit of each file;
-it does not replace steps 3–5.
+This only prints the block and says which file it goes in; it writes
+nothing. Merge it there, keeping what the file already has, with the same
+permission as step 5. The hook only orients the first read or edit of each
+file; it does not replace steps 3–5.
 
 ## Update
 

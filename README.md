@@ -467,7 +467,7 @@ agent registers it the same way: one local server, then `projectPath` per
 call when it serves more than one repository.
 
 ```bash
-claude mcp add --scope user mcview -- mcview --mcp
+claude mcp add -s user mcview -- mcview --mcp
 ```
 
 The same registration in each agent's own config file. Claude Code

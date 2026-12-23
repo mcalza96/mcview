@@ -492,7 +492,272 @@ pub fn extract_python(src: &str) -> FileFacts {
         return FileFacts::default();
     }
     let py = Translator::new(src).translate_module(root);
-    extract_from_py_ast(&py)
+    let mut facts = extract_from_py_ast(&py);
+    // T-RUST-19DB: `globals()["f"]` / `globals().get("f")` con literal de
+    // texto cuentan como referencia a `f` de nivel de módulo del mismo
+    // archivo. El árbol traducido anonimiza los literales, así que el
+    // nombre solo se puede leer de este árbol de tree-sitter.
+    facts
+        .ref_sites
+        .extend(referencias_globals(root, src, &facts.locales));
+    facts
+}
+
+/// Desenvuelve `parenthesized_expression` hasta el nodo útil.
+fn desenvolver<'a>(mut n: tree_sitter::Node<'a>) -> tree_sitter::Node<'a> {
+    while n.kind() == "parenthesized_expression" {
+        let Some(inner) = crate::invocaciones::named_children(n)
+            .into_iter()
+            .next()
+        else {
+            break;
+        };
+        n = inner;
+    }
+    n
+}
+
+/// ¿Es una llamada sin argumentos al `globals` pelado (no `obj.globals()`)?
+fn es_llamada_globals(n: tree_sitter::Node<'_>, src: &str) -> bool {
+    let n = desenvolver(n);
+    if n.kind() != "call" {
+        return false;
+    }
+    let Some(func) = n.child_by_field_name("function") else {
+        return false;
+    };
+    let func = desenvolver(func);
+    if func.kind() != "identifier" || texto(func, src) != "globals" {
+        return false;
+    }
+    // El builtin `globals` no recibe argumentos.
+    n.child_by_field_name("arguments")
+        .is_some_and(|a| a.named_child_count() == 0)
+}
+
+/// Nombre del literal de texto en `n`, o `None` si no es un literal estático
+/// (variable, `"a" + b`, f-string, bytes): sin literal no se inventa sitio.
+fn literal_globals(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
+    let raw = texto(n, src);
+    let prefix: String = raw
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if prefix.contains('b') || prefix.contains('f') {
+        return None;
+    }
+    let value = literal(n, src)?;
+    (!value.is_empty()).then_some(value)
+}
+
+/// Identificadores bajo `n` (incluido `n` mismo si lo es).
+fn identificadores(n: tree_sitter::Node<'_>, src: &str) -> Vec<String> {
+    crate::walk_nodes(n)
+        .into_iter()
+        .filter(|x| x.kind() == "identifier")
+        .map(|x| texto(x, src).to_owned())
+        .collect()
+}
+
+/// ¿Liga el nombre `globals` un enunciado de nivel de módulo (sin bajar a un
+/// cuerpo de función/clase/lambda)?
+fn liga_globals_en_modulo(n: tree_sitter::Node<'_>, src: &str) -> bool {
+    match n.kind() {
+        "assignment" | "augmented_assignment" | "annotated_assignment"
+        | "pattern_assignment" => n
+            .child_by_field_name("left")
+            .is_some_and(|l| identificadores(l, src).iter().any(|x| x == "globals")),
+        "for_statement" => n
+            .child_by_field_name("left")
+            .is_some_and(|l| identificadores(l, src).iter().any(|x| x == "globals")),
+        "except_clause" => n
+            .child_by_field_name("name")
+            .is_some_and(|x| texto(x, src) == "globals"),
+        "import_statement" | "import_from_statement" => {
+            let mut cursor = n.walk();
+            let hay = n.children_by_field_name("name", &mut cursor).any(|c| {
+                if c.kind() == "aliased_import" {
+                    match c.child_by_field_name("alias") {
+                        Some(a) => texto(a, src) == "globals",
+                        None => texto(c, src)
+                            .split('.')
+                            .next()
+                            .is_some_and(|p| p.trim() == "globals"),
+                    }
+                } else {
+                    texto(c, src)
+                        .split('.')
+                        .next()
+                        .is_some_and(|p| p.trim() == "globals")
+                }
+            });
+            hay
+        }
+        _ => crate::children_of(n)
+            .into_iter()
+            .filter(|c| !matches!(c.kind(), "function_definition" | "class_definition" | "lambda"))
+            .any(|c| liga_globals_en_modulo(c, src)),
+    }
+}
+
+/// Símbolos de nivel de módulo (sin otro función/clase/lambda por fuera).
+fn simbolos_de_modulo(root: tree_sitter::Node<'_>, src: &str) -> BTreeSet<String> {
+    fn recoger(
+        n: tree_sitter::Node<'_>,
+        src: &str,
+        dentro: bool,
+        out: &mut BTreeSet<String>,
+    ) {
+        for c in crate::children_of(n) {
+            match c.kind() {
+                "function_definition" | "class_definition" => {
+                    if !dentro {
+                        if let Some(name) = c.child_by_field_name("name") {
+                            out.insert(texto(name, src).to_owned());
+                        }
+                    }
+                    recoger(c, src, true, out);
+                }
+                "lambda" => recoger(c, src, true, out),
+                _ => recoger(c, src, dentro, out),
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    recoger(root, src, false, &mut out);
+    out
+}
+
+/// ¿Sombrea el `globals` pelado algún ámbito que envuelve a `n`? Nivel de
+/// módulo lo decide el llamador; aquí van la función/lambda que lo contiene
+/// (sus locales ya calculados) y el cuerpo de clase directo.
+fn globals_sombreado_en(n: tree_sitter::Node<'_>, src: &str, locales: &[LocaleScope]) -> bool {
+    let mut cur = n.parent();
+    let mut en_funcion = false;
+    while let Some(x) = cur {
+        match x.kind() {
+            "lambda" => {
+                en_funcion = true;
+                if x.child_by_field_name("parameters")
+                    .is_some_and(|p| identificadores(p, src).iter().any(|i| i == "globals"))
+                {
+                    return true;
+                }
+            }
+            "function_definition" => {
+                en_funcion = true;
+                let line = x.start_position().row as u32 + 1;
+                let name = x
+                    .child_by_field_name("name")
+                    .map(|m| texto(m, src))
+                    .unwrap_or("");
+                if locales
+                    .iter()
+                    .filter(|l| l.line == line && l.name == name)
+                    .any(|l| l.names.iter().any(|i| i == "globals"))
+                {
+                    return true;
+                }
+            }
+            "class_definition" if !en_funcion => {
+                if let Some(body) = x.child_by_field_name("body") {
+                    if crate::children_of(body)
+                        .into_iter()
+                        .any(|s| liga_globals_en_modulo(s, src))
+                    {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        cur = x.parent();
+    }
+    false
+}
+
+/// Sitios `globals()["nombre"]` y `globals().get("nombre"…)` con literal de
+/// texto (T-RUST-19DB): referencia léxica al símbolo de nivel de módulo de
+/// este archivo. Otro diccionario (`tabla["f"]`), una clave no literal y un
+/// `globals` definido por el propio archivo no cuentan.
+fn referencias_globals(
+    root: tree_sitter::Node<'_>,
+    src: &str,
+    locales: &[LocaleScope],
+) -> Vec<RefSite> {
+    // Casi ningún archivo lo usa: sin la palabra no se recorre el árbol.
+    if !src.contains("globals") {
+        return Vec::new();
+    }
+    let de_modulo = simbolos_de_modulo(root, src);
+    if de_modulo.is_empty() {
+        return Vec::new();
+    }
+    // El archivo define su propia función `globals` (o liga el nombre a
+    // nivel de módulo): el `globals()` pelado ya no es el builtin.
+    let sombra_total = crate::walk_nodes(root).into_iter().any(|n| {
+        matches!(n.kind(), "function_definition" | "class_definition")
+            && n.child_by_field_name("name")
+                .is_some_and(|m| texto(m, src) == "globals")
+    }) || liga_globals_en_modulo(root, src);
+    if sombra_total {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        let nombre = (|| -> Option<String> {
+            match n.kind() {
+                "subscript" => {
+                    let value = n.child_by_field_name("value")?;
+                    if !es_llamada_globals(value, src) {
+                        return None;
+                    }
+                    let index = n
+                        .child_by_field_name("subscript")
+                        .or_else(|| n.named_child(1))?;
+                    literal_globals(index, src)
+                }
+                "call" => {
+                    let func = n.child_by_field_name("function").map(desenvolver)?;
+                    if func.kind() != "attribute" {
+                        return None;
+                    }
+                    let attr = func.child_by_field_name("attribute")?;
+                    if texto(attr, src) != "get" {
+                        return None;
+                    }
+                    let obj = func.child_by_field_name("object")?;
+                    if !es_llamada_globals(obj, src) {
+                        return None;
+                    }
+                    let args = n.child_by_field_name("arguments")?;
+                    let first = args.named_child(0)?;
+                    if first.kind() == "keyword_argument" {
+                        return None;
+                    }
+                    literal_globals(first, src)
+                }
+                _ => None,
+            }
+        })();
+        let Some(nombre) = nombre else { continue };
+        if !de_modulo.contains(&nombre) || is_builtin(&nombre) {
+            continue;
+        }
+        if globals_sombreado_en(n, src, locales) {
+            continue;
+        }
+        out.push(RefSite {
+            line: n.start_position().row as u32 + 1,
+            name: nombre,
+            fuerza: 1.0,
+            lexico: true,
+            path: mcview_facts::PY_GLOBALS_REF_PATH.to_owned(),
+        });
+    }
+    out
 }
 
 // ------------------------------------------------------------- invocaciones

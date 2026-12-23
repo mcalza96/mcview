@@ -1,5 +1,31 @@
 use super::Ctx;
 use super::cmd_common::{print_no_modules, py_float};
+use mcview_index::Index;
+use mcview_views::config::ProjectConfig;
+
+/// The discovered groups at `inflation` (memoized under the same key
+/// `--modules` has always used, so `--debt` reads the same cache).
+pub(crate) fn computed_groups(
+    index: &mut Index,
+    pcfg: &ProjectConfig,
+    inflation: f64,
+) -> Vec<Vec<String>> {
+    index.memo("modules", &inflation.to_bits().to_string(), |ix| {
+        mcview_views::communities::cluster(ix.views_graph(), pcfg, inflation)
+    })
+}
+
+/// Declared-vs-discovered disagreement: the SPLIT lines `--modules`
+/// prints, computed once for `--modules` and `--debt` alike.
+pub(crate) fn split_lines(
+    index: &mut Index,
+    pcfg: &ProjectConfig,
+    inflation: f64,
+) -> mcview_views::communities::Contrast {
+    let grupos = computed_groups(index, pcfg, inflation);
+    let vgraph = index.views_graph();
+    mcview_views::communities::contrast(vgraph, pcfg, &grupos)
+}
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -7,9 +33,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let pcfg = ctx.pcfg.clone();
     let rank = ctx.rank.clone();
     let inflation = args.inflation;
-    let grupos: Vec<Vec<String>> = index.memo("modules", &inflation.to_bits().to_string(), |ix| {
-        mcview_views::communities::cluster(ix.views_graph(), &pcfg, inflation)
-    });
+    let grupos: Vec<Vec<String>> = computed_groups(index, &pcfg, inflation);
     let vgraph = index.views_graph();
     let c = mcview_views::communities::contrast(vgraph, &pcfg, &grupos);
     let rows = mcview_views::heatmap::by_module(vgraph, &pcfg, &rank);

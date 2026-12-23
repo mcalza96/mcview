@@ -12,6 +12,7 @@ pub(crate) enum Modo {
     Reindex,
     Exists,
     Duplicates,
+    Debt,
     Views,
     Orient,
     NoConsumer,
@@ -51,6 +52,7 @@ pub(crate) fn modo(a: &Args) -> Modo {
         (a.reindex, Reindex),
         (a.exists.is_some(), Exists),
         (a.duplicates_mode, Duplicates),
+        (a.debt, Debt),
         (a.all_views, Views),
         (a.orient.is_some(), Orient),
         (a.no_consumer, NoConsumer),
@@ -136,7 +138,8 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--fan-in", "--diff", |_, m| m == Diff),
     ("--lang", "--exists", |_, m| m == Exists),
     ("--weights", "--views", |_, m| m == Views),
-    ("--inflation", "--modules", |_, m| m == Modules),
+    ("--inflation", "--modules, and --debt", |_, m| m == Modules || m == Debt),
+    ("--since", "--debt", |_, m| m == Debt),
     ("--workshop", "--atlas", |_, m| m == Atlas),
     ("--from", "--atlas without --workshop, and --diff", |a, m| {
         (m == Atlas && !a.workshop) || m == Diff

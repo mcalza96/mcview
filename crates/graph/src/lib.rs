@@ -236,6 +236,13 @@ pub struct Graph {
     /// el arraigo en el crate definidor se resuelve al expandirlas en el
     /// sitio de invocación. Solo con fuente legible.
     pub macro_crate_paths: BTreeMap<String, Vec<String>>,
+    /// T-RUST-19EG: id de macro → nombres de llamadas peladas (`f()`) de
+    /// su cuerpo, tal como están escritas; al invocar la macro cruzan al
+    /// sitio de invocación y ahí resuelven como cualquier nombre pelado
+    /// escrito ahí (mismo archivo, `use`, evidencia débil), igual que las
+    /// rutas `$crate::…` de arriba arraigan en el crate definidor. Solo
+    /// con fuente legible.
+    pub macro_bare_calls: BTreeMap<String, Vec<String>>,
     /// Dueño del método por id de símbolo (T-RUST-19AM Go, T-RUST-19BF
     /// Rust vía `method_owners`): el receptor base (`Server` en
     /// `func (s *Server) Start()`) o el tipo del `impl` que envuelve
@@ -947,6 +954,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                         if !rutas.is_empty() {
                             g.macro_crate_paths.insert(id.clone(), rutas);
                         }
+                        let llamadas = mcview_facts::macro_bare_calls(&texto);
+                        if !llamadas.is_empty() {
+                            g.macro_bare_calls.insert(id.clone(), llamadas);
+                        }
                     }
                 }
             }
@@ -1272,6 +1283,48 @@ fn resolve(
         }
     }
 
+    // T-RUST-19EG: en un proyecto Rust, un archivo declarado exacto en
+    // `dirs` (`is_exact_root_file`) que define una `fn main` de nivel
+    // superior siembra solo esa `main` como `root_module`; el resto de
+    // símbolos del archivo vive si algo los alcanza. «Nivel superior»:
+    // tope de archivo por contención, función libre (sin dueño de
+    // `impl` ni trait) y módulo definidor sin segmentos extra sobre el
+    // mínimo del archivo (fuera de un `mod` inline). `lib.rs` y
+    // `build.rs` quedan fuera a propósito: declarados, no cambian.
+    let base_archivo = rel.rsplit('/').next().unwrap_or(rel);
+    let linea_main_tope: Option<i64> = if cfg.language == "rust"
+        && cfg.is_exact_root_file(rel)
+        && !matches!(base_archivo, "lib.rs" | "build.rs")
+    {
+        let min_segs = facts
+            .symbols
+            .iter()
+            .map(|(_, _, _, _, m)| {
+                if m.is_empty() {
+                    0
+                } else {
+                    m.split("::").count()
+                }
+            })
+            .min()
+            .unwrap_or(0);
+        idx.file_syms(rel).and_then(|lst| {
+            lst.iter().copied().find_map(|sid| {
+                let key = idx.sym_key(sid);
+                let s = g.symbols.get(key)?;
+                (idx.name(sid) == "main"
+                    && s.kind == "function"
+                    && idx.top_level(sid)
+                    && !g.dueno.contains_key(key)
+                    && !g.impl_traits.contains_key(key)
+                    && idx.symmod(sid).map_or(0, |m| m.split("::").count()) == min_segs)
+                .then_some(s.line)
+            })
+        })
+    } else {
+        None
+    };
+
     // Entradas efectivas: las del extractor más una vacía por símbolo sin
     // entrada. Espejo del padding de `extraction/rs.py` (el extractor Rust
     // solo emite entradas no vacías) y de `_extract` en Python (una por
@@ -1289,7 +1342,7 @@ fn resolve(
             efectivas.push(((*line, name.clone()), Vec::new()));
         }
     }
-    for ((_, name), decs) in &efectivas {
+    for ((line, name), decs) in &efectivas {
         let mut reason: Option<String> = None;
         for d in decs {
             reason = cfg.root_reason(d);
@@ -1297,7 +1350,13 @@ fn resolve(
                 break;
             }
         }
-        if reason.is_none() && is_root_module {
+        // T-RUST-19EG: con `main` de nivel superior en un archivo exacto,
+        // la siembra por archivo se angosta a esa única `main`; las demás
+        // razones de abajo (decoradores, test, intrínsecos) no cambian.
+        if reason.is_none()
+            && is_root_module
+            && linea_main_tope.is_none_or(|top| name == "main" && *line == top)
+        {
             reason = Some("root_module".to_string());
         }
         // `extraction/rs.py:_resolve` (T-RUST-04Q): en proyectos Rust el
@@ -1305,6 +1364,22 @@ fn resolve(
         // el archivo no esté en `dirs` — la misma razón `root_module`.
         if reason.is_none() && cfg.language == "rust" && decs.iter().any(|d| d == "test") {
             reason = Some("root_module".to_string());
+        }
+        // T-RUST-19EG: lo que el compilador o el enlazador usan sin que
+        // nadie lo llame es raíz en cualquier archivo Rust — el
+        // asignador global, el manejador de pánico y lo exportado al
+        // enlace (`#[no_mangle]`/`#[export_name]`, también envueltos en
+        // `#[unsafe(...)]`, que el extractor ya desenvolve). La razón es
+        // el propio atributo, como la de un decorador raíz declarado.
+        if reason.is_none() && cfg.language == "rust" {
+            if let Some(d) = decs.iter().find(|d| {
+                matches!(
+                    d.as_str(),
+                    "global_allocator" | "panic_handler" | "no_mangle" | "export_name"
+                )
+            }) {
+                reason = Some(d.clone());
+            }
         }
         // T-RUST-19S: el `main` de `build.rs` es raíz implícita — Cargo lo
         // ejecuta aunque ningún `dirs` lo declare — pero SOLO `main`: una
@@ -1563,6 +1638,15 @@ fn resolve(
                 Some(&filtro(false, *lexico)),
                 *es_macro_sitio,
             );
+            continue;
+        }
+        // T-RUST-19DB: un sitio Python `globals()["nombre"]` /
+        // `globals().get("nombre")` marca `PY_GLOBALS_REF_PATH` en `path`:
+        // resuelve solo contra el símbolo de nivel de módulo de ese nombre
+        // en el mismo archivo. El pase global por nombre repartiría la
+        // arista a homónimos de otros archivos, que `globals()` jamás toca.
+        if cfg.language == "python" && path == mcview_facts::PY_GLOBALS_REF_PATH {
+            refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza);
             continue;
         }
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
@@ -2823,6 +2907,19 @@ fn refer_rust(
                     );
                 }
             }
+            // T-RUST-19EG: las llamadas peladas del cuerpo invocado
+            // cruzan a este sitio y resuelven acá como cualquier nombre
+            // pelado escrito en el archivo que invoca (la cascada de
+            // siempre, con su recorte por locales): la expansión corre
+            // en la invocación, no en la definición. Sin invocación no
+            // hay expansión — este bloque solo corre para sitios de
+            // invocación de macro ya resueltos.
+            for llamada in idx.macro_bare_calls(m).to_vec() {
+                refer_rust(
+                    g, idx, out, rel, line, &llamada, fuerza, true, "", alias, ctx, uses,
+                    has_glob, false,
+                );
+            }
         }
     }
 }
@@ -3898,6 +3995,45 @@ fn refer_ts_importado(
     true
 }
 
+/// T-RUST-19DB: arista de un sitio `globals()["nombre"]` de Python. Solo el
+/// símbolo de nivel de módulo `nombre` del mismo archivo puede recibirla, y
+/// el recorte por locales no aplica: `globals()` se salta los locales y lee
+/// el espacio del módulo.
+fn refer_globals_mismo_archivo(
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
+    rel: &str,
+    line: i64,
+    name: &str,
+    fuerza: f64,
+) {
+    let Some(lst) = idx.file_syms(rel) else {
+        return;
+    };
+    let targets: Vec<SymId> = lst
+        .iter()
+        .copied()
+        .filter(|&sid| idx.top_level(sid) && idx.name(sid) == name)
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    let source = idx.owner(rel, line);
+    let cuota = fuerza / targets.len() as f64;
+    let unambiguous = targets.len() == 1;
+    out.emit_symbol_edges(
+        source,
+        rel,
+        line,
+        &targets,
+        &[],
+        cuota,
+        cuota,
+        unambiguous,
+        false,
+    );
+}
+
 fn refer(
     g: &Graph,
     idx: &ResolveIndex,
@@ -4812,22 +4948,236 @@ mod tests {
         cfg.root_dirs = vec!["crates/binapp/src/main.rs".to_string()];
         cfg.product_dirs = vec!["crates/binapp/src/main.rs".to_string()];
         let g = build(&map, &cfg);
+        // T-RUST-19EG (autorizado por el dueño): el archivo exacto con
+        // `fn main` de nivel superior ya no siembra todo el archivo —
+        // solo `main` es raíz `root_module`, y `local_helper`, que
+        // nadie llama, no lo es y sale DEAD_CANDIDATE.
         assert_eq!(
             g.roots.iter().cloned().collect::<Vec<_>>(),
-            vec![
-                "crates/binapp/src/main.rs:1:main".to_string(),
-                "crates/binapp/src/main.rs:7:local_helper".to_string()
-            ],
-            "todo símbolo del archivo raíz es raíz root_module, haya atributos o no"
+            vec!["crates/binapp/src/main.rs:1:main".to_string()],
+            "solo main siembra en el archivo exacto con fn main"
+        );
+        assert!(
+            !g.roots.contains("crates/binapp/src/main.rs:7:local_helper"),
+            "local_helper no es raíz: {:?}",
+            g.roots
         );
         assert_eq!(
             g.product_roots, g.roots,
             "el archivo también es product_dirs"
         );
-        assert_eq!(g.reasons.get("root_module"), Some(&2));
+        assert_eq!(g.reasons.get("root_module"), Some(&1));
         assert!(
             g.levels()["ALIVE_PRODUCT"].contains("crates/binapp/src/main.rs:1:main"),
             "el producto se ve en los niveles"
+        );
+        assert!(
+            g.levels()["DEAD_CANDIDATE"]
+                .contains("crates/binapp/src/main.rs:7:local_helper"),
+            "local_helper sin uso es DEAD_CANDIDATE: {:?}",
+            g.levels()
+        );
+    }
+
+    #[test]
+    fn archivo_exacto_sin_main_sigue_sembrando_todo() {
+        // T-RUST-19EG punto 1: la condición exige una `fn main` de
+        // nivel superior; un archivo exacto sin ella siembra como antes.
+        let f = facts(
+            &[("ayuda", "function", 1, 3), ("otra", "function", 5, 7)],
+            &[],
+        );
+        let mut map = BTreeMap::new();
+        map.insert("src/bin/extra.rs".to_string(), f);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root_dirs = vec!["src/bin/extra.rs".to_string()];
+        let g = build(&map, &cfg);
+        assert_eq!(g.reasons.get("root_module"), Some(&2), "{:?}", g.reasons);
+        assert!(g.roots.contains("src/bin/extra.rs:1:ayuda"));
+        assert!(g.roots.contains("src/bin/extra.rs:5:otra"));
+    }
+
+    #[test]
+    fn carpeta_declarada_sigue_sembrando_todo() {
+        // T-RUST-19EG punto 2: una carpeta en `dirs` no se angosta,
+        // aunque un archivo de adentro defina `main`.
+        let f = facts(
+            &[("main", "function", 1, 3), ("suelta", "function", 5, 7)],
+            &[],
+        );
+        let mut map = BTreeMap::new();
+        map.insert("crates/app/tests/main.rs".to_string(), f);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root_dirs = vec!["crates/app/tests/".to_string()];
+        let g = build(&map, &cfg);
+        assert_eq!(g.reasons.get("root_module"), Some(&2), "{:?}", g.reasons);
+        assert!(g.roots.contains("crates/app/tests/main.rs:5:suelta"));
+    }
+
+    #[test]
+    fn lib_declarado_sigue_sembrando_todo_su_archivo() {
+        // T-RUST-19EG punto 2: un `lib.rs` declarado es API pública y
+        // no cambia, tampoco si define una `main` suelta.
+        let f = facts(
+            &[
+                ("main", "function", 1, 3),
+                ("publica", "function", 5, 7),
+                ("interna", "function", 9, 11),
+            ],
+            &[],
+        );
+        let mut map = BTreeMap::new();
+        map.insert("crates/libx/src/lib.rs".to_string(), f);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root_dirs = vec!["crates/libx/src/lib.rs".to_string()];
+        let g = build(&map, &cfg);
+        assert_eq!(g.reasons.get("root_module"), Some(&3), "{:?}", g.reasons);
+        assert!(g.roots.contains("crates/libx/src/lib.rs:9:interna"));
+    }
+
+    #[test]
+    fn main_anidada_o_metodo_no_angosta_el_archivo_exacto() {
+        // T-RUST-19EG punto 1: «de nivel superior» es literal. Una
+        // `main` anidada dentro de otra función no cuenta, y un método
+        // `main` de un `impl` tampoco (consta en `method_owners`).
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root_dirs = vec!["src/main.rs".to_string()];
+
+        let f = facts(
+            &[
+                ("envoltura", "function", 1, 10),
+                ("main", "function", 3, 5),
+                ("suelta", "function", 12, 14),
+            ],
+            &[],
+        );
+        let mut map = BTreeMap::new();
+        map.insert("src/main.rs".to_string(), f);
+        let g = build(&map, &cfg);
+        assert_eq!(
+            g.reasons.get("root_module"),
+            Some(&3),
+            "main anidada no angosta: {:?}",
+            g.reasons
+        );
+
+        let mut f = facts(
+            &[("main", "function", 1, 3), ("suelta", "function", 5, 7)],
+            &[],
+        );
+        f.method_owners = vec![mcview_facts::MethodOwner {
+            line: 1,
+            name: "main".to_string(),
+            owner: "Tipo".to_string(),
+        }];
+        let mut map = BTreeMap::new();
+        map.insert("src/main.rs".to_string(), f);
+        let g = build(&map, &cfg);
+        assert_eq!(
+            g.reasons.get("root_module"),
+            Some(&2),
+            "un método main no angosta: {:?}",
+            g.reasons
+        );
+    }
+
+    #[test]
+    fn atributos_intrinsecos_son_raiz_en_cualquier_archivo_rust() {
+        // T-RUST-19EG punto 3: sin `dirs`, lo que el compilador o el
+        // enlazador entran solos siembra con su propio atributo como
+        // razón, y una suelta sin uso en el mismo archivo sigue DEAD.
+        let mut f = facts(
+            &[
+                ("ALLOC", "type", 1, 2),
+                ("panica", "function", 4, 6),
+                ("expuesta", "function", 8, 10),
+                ("exportada", "function", 12, 14),
+                ("suelta", "function", 16, 18),
+            ],
+            &[],
+        );
+        let dec = |line: u32, name: &str, attr: &str| mcview_facts::DecoratorEntry {
+            line,
+            name: name.to_string(),
+            decorators: vec![attr.to_string()],
+        };
+        f.decorators = vec![
+            dec(1, "ALLOC", "global_allocator"),
+            dec(4, "panica", "panic_handler"),
+            dec(8, "expuesta", "no_mangle"),
+            dec(12, "exportada", "export_name"),
+        ];
+        let mut map = BTreeMap::new();
+        map.insert("crates/libx/src/lib.rs".to_string(), f);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        let g = build(&map, &cfg);
+        for (id, attr) in [
+            ("crates/libx/src/lib.rs:1:ALLOC", "global_allocator"),
+            ("crates/libx/src/lib.rs:4:panica", "panic_handler"),
+            ("crates/libx/src/lib.rs:8:expuesta", "no_mangle"),
+            ("crates/libx/src/lib.rs:12:exportada", "export_name"),
+        ] {
+            assert!(g.roots.contains(id), "{id} es raíz: {:?}", g.roots);
+            assert_eq!(g.reasons.get(attr), Some(&1), "{attr}: {:?}", g.reasons);
+        }
+        assert!(
+            g.levels()["DEAD_CANDIDATE"].contains("crates/libx/src/lib.rs:16:suelta"),
+            "la suelta sigue DEAD: {:?}",
+            g.levels()
+        );
+    }
+
+    #[test]
+    fn test_en_archivo_exacto_sigue_siendo_raiz() {
+        // T-RUST-19EG puntos 1+2: dentro del `main.rs` exacto, el
+        // código `#[test]` siembra como antes (no producto) y lo que
+        // la prueba llama vive por arista; la suelta muere.
+        let mut f = facts(
+            &[
+                ("main", "function", 1, 5),
+                ("prueba", "function", 7, 10),
+                ("ayuda_prueba", "function", 12, 14),
+                ("muerta", "function", 16, 18),
+            ],
+            &[(8, "ayuda_prueba", 1.0, true)],
+        );
+        f.decorators = vec![mcview_facts::DecoratorEntry {
+            line: 7,
+            name: "prueba".to_string(),
+            decorators: vec!["test".to_string()],
+        }];
+        let mut map = BTreeMap::new();
+        map.insert("src/main.rs".to_string(), f);
+        let mut cfg = test_config();
+        cfg.language = "rust".to_string();
+        cfg.root_dirs = vec!["src/main.rs".to_string()];
+        cfg.product_dirs = vec!["src/main.rs".to_string()];
+        let g = build(&map, &cfg);
+        assert!(g.roots.contains("src/main.rs:1:main"), "{:?}", g.roots);
+        assert!(
+            g.roots.contains("src/main.rs:7:prueba"),
+            "la prueba siembra aunque el archivo se angostó: {:?}",
+            g.roots
+        );
+        assert!(
+            !g.product_roots.contains("src/main.rs:7:prueba"),
+            "pero no es producto: {:?}",
+            g.product_roots
+        );
+        assert!(
+            !g.levels()["DEAD_CANDIDATE"].contains("src/main.rs:12:ayuda_prueba"),
+            "la ayuda de la prueba vive por arista: {:?}",
+            g.levels()
+        );
+        assert!(
+            g.levels()["DEAD_CANDIDATE"].contains("src/main.rs:16:muerta"),
+            "la suelta muere: {:?}",
+            g.levels()
         );
     }
 

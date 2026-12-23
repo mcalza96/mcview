@@ -883,7 +883,7 @@ fn script_files(root: &Path, script: &str) -> Vec<String> {
                 if t == "python" || t == "python3" {
                     if toks.get(k + 1).is_some_and(|n| *n == "-m") {
                         if let Some(m) = toks.get(k + 2) {
-                            if let Some(rel) = module_file(root, m) {
+                            if let Some(rel) = module_file(root, m, "__main__.py") {
                                 push_new(&mut out, rel);
                             }
                         }
@@ -921,7 +921,7 @@ fn script_files(root: &Path, script: &str) -> Vec<String> {
                     }
                     if toks.get(j).is_some_and(|n| *n == "-m") {
                         if let Some(m) = toks.get(j + 1) {
-                            if let Some(rel) = module_file(root, m) {
+                            if let Some(rel) = module_file(root, m, "__main__.py") {
                                 push_new(&mut out, rel);
                             }
                         }
@@ -975,20 +975,25 @@ fn repo_file(root: &Path, tok: &str) -> Option<String> {
 
 /// Módulo punteado (`python -m paquete.mod`, `[project.scripts]`) →
 /// `paquete/mod.py` si existe en el repo
-/// (también bajo `src/`/`app`/… si el layout lo usa).
-pub(crate) fn module_file(root: &Path, tok: &str) -> Option<String> {
+/// (también bajo `src/`/`app`/… si el layout lo usa). Si ningún archivo
+/// lleva ese nombre, el módulo es un paquete y manda `en_paquete`: un
+/// script lo importa (`__init__.py`, #327), `python -m` lo ejecuta
+/// (`__main__.py`).
+pub(crate) fn module_file(root: &Path, tok: &str, en_paquete: &str) -> Option<String> {
     let m = tok.trim_matches(|c| c == '\'' || c == '"').trim_end_matches(':');
     if m.is_empty() || m.starts_with('-') || m.contains('/') || m.contains("..") {
         return None;
     }
-    let rel = format!("{}.py", m.replace('.', "/"));
-    if root.join(&rel).is_file() {
-        return Some(rel);
-    }
-    for cand in SRC_DIRS {
-        let pref = format!("{cand}/{rel}");
-        if root.join(&pref).is_file() {
-            return Some(pref);
+    let path = m.replace('.', "/");
+    for rel in [format!("{path}.py"), format!("{path}/{en_paquete}")] {
+        if root.join(&rel).is_file() {
+            return Some(rel);
+        }
+        for cand in SRC_DIRS {
+            let pref = format!("{cand}/{rel}");
+            if root.join(&pref).is_file() {
+                return Some(pref);
+            }
         }
     }
     None

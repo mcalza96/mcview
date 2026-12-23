@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Several commands that ignored part of what you typed, or answered from the
+wrong place, now say so. Scripts that read exit codes should check the first
+two entries under Changed.
+
+### Changed
+
+- A modifier the chosen command does not read is a usage error (exit 2) that
+  names the commands that do read it; it used to be ignored. `--map --flow`,
+  `--atlas --html`, `--orient X --html` without `--flow` and `--config` with
+  `--mcp` are examples. A negative `--limit` is also a usage error.
+- `--duplicates`, `--sequence` and `--propose` exit 2, with the message on
+  stderr, when a target does not resolve; they exited 0. Two forms still
+  exit 0: `--duplicates X --json` and `--sequence 'project▸X' --json`.
+- `--exists` skips files under `[duplicates] exclude`, so a copy that lives
+  only there is no longer offered as a match.
+- `--orient` and `mcview_orient` no longer list test code as homonyms:
+  symbols in the `test` area, or in Rust under `#[cfg(test)]`, are left out.
+- `--init` recognizes more test files by name, such as `*_test.ts`,
+  `*_tests.py` and `*-test.py`. A config written by an earlier version may
+  now get the out-of-date warning.
+- `--status`: a TypeScript or JavaScript file such as `install-test.ts` is no
+  longer taken for a test by its name, so its symbols can carry the
+  `chequeo` signal.
+- `--atlas --from` with a door declared as a bare name starts from that
+  symbol, not from its whole file.
+- `--seams`, `--bridges` and `--reach` say that seam literals are not
+  detected yet when `[seams]` is declared, instead of blaming the config.
+
+### Fixed
+
+- `--atlas`, `--decisions --html` and `--route --html` opened as an empty
+  canvas; they draw their nodes and edges again.
+- The runtime census is read from `.mcview/` and `.salud/`, as the README
+  says. It was looked for in `mcview/` and `salud/`, which are no longer
+  read: move your `*liveness*.jsonl` files if you had them there.
+- `--duplicates`, `--exists` and their MCP tools respect `[duplicates]
+  min_statements`; they always used 4, which is still the minimum.
+- `--exists` recognizes a Python copy with one extra statement, as it
+  already did in the other languages.
+- `--islands` shows again where to cut the first file it says to split.
+- `--check-dead` prints where it found each match, up to three per symbol,
+  and with `--git` the date and commit in which each symbol was born.
+- `--check-dead --git` gives the oldest commit that names the symbol, not the
+  newest, and looks in the repository of `--root`.
+- `--diff` and `--views` read the git repository of the config file, so
+  `--config` works from any directory.
+- `--views`: the evolutionary view counts files of every language, not only
+  Python.
+- `path::symbol` and `path:line` work as doors in `--atlas --from` and
+  `--blueprint`, and as `project▸path::symbol` or `project▸path:line` in
+  `--sequence` and `--route`. `--decisions` also accepts `project▸name` and
+  `project▸door`.
+- `--sequence --html` shows the `×N` of repeated steps, as the text does.
+
 ## [0.3.2] - 2026-12-22
 
 Patch release, and the first one published since 0.3.0: 0.3.1 was tagged but

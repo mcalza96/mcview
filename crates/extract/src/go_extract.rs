@@ -845,5 +845,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         waits: Vec::new(),
         suspense: Vec::new(),
         directive: String::new(),
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     })
 }

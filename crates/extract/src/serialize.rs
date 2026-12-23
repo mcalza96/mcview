@@ -452,5 +452,54 @@ pub fn facts_json(f: &mcview_facts::FileFacts) -> serde_json::Value {
             ),
         );
     }
+    // T-RUST-19EB: solo cuando hay datos, para que las filas sin la
+    // clave sigan byte-idénticas (la caché lee esta misma forma).
+    if !f.decl_fields.is_empty() {
+        o.insert(
+            "decl_fields".to_owned(),
+            serde_json::Value::Array(
+                f.decl_fields
+                    .iter()
+                    .map(|d| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("owner".to_owned(), serde_json::Value::String(d.owner.clone()));
+                        e.insert("module".to_owned(), serde_json::Value::String(d.module.clone()));
+                        e.insert("variant".to_owned(), serde_json::Value::String(d.variant.clone()));
+                        e.insert("field".to_owned(), serde_json::Value::String(d.field.clone()));
+                        if let Some(i) = d.index {
+                            e.insert("index".to_owned(), serde_json::json!(i));
+                        }
+                        e.insert("type_name".to_owned(), serde_json::Value::String(d.type_name.clone()));
+                        e.insert("type_path".to_owned(), serde_json::Value::String(d.type_path.clone()));
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !f.pattern_receivers.is_empty() {
+        o.insert(
+            "pattern_receivers".to_owned(),
+            serde_json::Value::Array(
+                f.pattern_receivers
+                    .iter()
+                    .map(|p| {
+                        let mut e = serde_json::Map::new();
+                        e.insert("line".to_owned(), serde_json::json!(p.line));
+                        e.insert("method".to_owned(), serde_json::Value::String(p.method.clone()));
+                        e.insert("receiver".to_owned(), serde_json::Value::String(p.receiver.clone()));
+                        e.insert("owner".to_owned(), serde_json::Value::String(p.owner.clone()));
+                        e.insert("owner_path".to_owned(), serde_json::Value::String(p.owner_path.clone()));
+                        e.insert("variant".to_owned(), serde_json::Value::String(p.variant.clone()));
+                        e.insert("field".to_owned(), serde_json::Value::String(p.field.clone()));
+                        if let Some(i) = p.index {
+                            e.insert("index".to_owned(), serde_json::json!(i));
+                        }
+                        serde_json::Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+    }
     serde_json::Value::Object(o)
 }

@@ -76,6 +76,9 @@ struct Facts {
     /// Invocaciones `nombre!` de macros que define otro archivo
     /// (T-RUST-19AE retorno M-722): (`line`, `name`) en orden de walk.
     macro_uses: Vec<(i64, String)>,
+    /// Métodos sobre variables de patrón tipadas en otro archivo
+    /// (T-RUST-19EB), en orden de walk.
+    pattern_receivers: Vec<mcview_facts::PatternReceiver>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -133,8 +136,19 @@ impl From<&mcview_facts::FileFacts> for Facts {
                 .iter()
                 .map(|u| (u.line as i64, u.name.clone()))
                 .collect(),
+            pattern_receivers: f.pattern_receivers.clone(),
         }
     }
+}
+
+/// T-RUST-19EB: campos declarados de todo el crate para resolver un
+/// receptor de patrón diferido. La clave exacta es
+/// `(module, owner, variant, field, index)`; la pelada omite el módulo
+/// y guarda `(module, type_path)` para exigir declaración única.
+#[derive(Debug, Clone, Default)]
+struct DeclIndex {
+    exact: BTreeMap<(String, String, String, String, Option<u32>), BTreeSet<String>>,
+    bare: BTreeMap<(String, String, String, Option<u32>), BTreeSet<(String, String)>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -727,6 +741,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // el paso 1 para no releer los hechos durante la resolución.
     let mut impl_por_archivo: BTreeMap<String, Vec<(i64, String, String, String)>> =
         BTreeMap::new();
+    // T-RUST-19EB: campos declarados de todo el crate, por ruta
+    // calificada del dueño y por nombre pelado.
+    let mut decl_index = DeclIndex::default();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
@@ -832,6 +849,28 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                     .collect(),
             );
         }
+        // T-RUST-19EB: campos declarados para los receptores diferidos.
+        for d in &facts.decl_fields {
+            if d.owner.is_empty() || d.type_path.is_empty() {
+                continue;
+            }
+            decl_index
+                .exact
+                .entry((
+                    d.module.clone(),
+                    d.owner.clone(),
+                    d.variant.clone(),
+                    d.field.clone(),
+                    d.index,
+                ))
+                .or_default()
+                .insert(d.type_path.clone());
+            decl_index
+                .bare
+                .entry((d.owner.clone(), d.variant.clone(), d.field.clone(), d.index))
+                .or_default()
+                .insert((d.module.clone(), d.type_path.clone()));
+        }
     }
     // T-RUST-19AS: archivos bajo `external = [...]` del toml. Se indexan
     // igual que el resto (sus llamadas resuelven y mantienen vivo lo que
@@ -914,6 +953,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             rs_ctx.as_ref(),
             ts_ctx.as_mut(),
             go.as_mut(),
+            &decl_index,
         );
     }
     drop(alias_by_file);
@@ -1024,6 +1064,7 @@ fn resolve(
     rs_ctx: Option<&RsCtx>,
     mut ts_ctx: Option<&mut TsCtx>,
     mut go_ctx: Option<&mut GoCtx>,
+    decl_index: &DeclIndex,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -1172,6 +1213,19 @@ fn resolve(
             (line, name.as_str(), &uno, &cierto, name.as_str())
         }));
     for (line, name, fuerza, lexico, path) in sitios {
+        // T-RUST-19EB: un método sobre una variable de patrón cuyo campo
+        // se declara en otro archivo sintetiza la ruta del tipo del
+        // campo (`Attribution::name`), igual que un receptor tipado de
+        // 19CO; sin declaración única el sitio queda como estaba.
+        let mut path_sintetico: Option<String> = None;
+        if cfg.language == "rust" && path.is_empty() {
+            if let Some(ctx) = rs_ctx {
+                if let Some(tipo) = tipo_de_campo_patron(facts, decl_index, ctx, *line, name) {
+                    path_sintetico = Some(format!("{tipo}::{name}"));
+                }
+            }
+        }
+        let path: &str = path_sintetico.as_deref().unwrap_or(path);
         // T-RUST-18M/18V: fuera de Rust solo la fila TypeScript llena `path`:
         // con nombre vacío es el literal de un `import()` dinámico (18M); con
         // nombre es un literal de texto en un archivo que indexa
@@ -1706,6 +1760,61 @@ fn mismo_modulo(idx: &ResolveIndex, a: SymId, b: SymId) -> bool {
         (Some(ma), Some(mb)) => ma == mb,
         _ => false,
     }
+}
+
+/// T-RUST-19EB: el tipo declarado del campo de un receptor de patrón
+/// diferido, o `None` si no hay una única declaración que lo decida.
+/// Con ruta calificada del dueño manda el módulo exacto (el `use`); con
+/// el nombre pelado se exige un solo módulo definidor y un solo tipo.
+fn resolver_campo_patron(
+    p: &mcview_facts::PatternReceiver,
+    decls: &DeclIndex,
+    ctx: &RsCtx,
+) -> Option<String> {
+    let owner_path = ctx.normalizar_ruta(&p.owner_path).into_owned();
+    if let Some((module, owner)) = owner_path.rsplit_once("::") {
+        let key = (
+            module.to_owned(),
+            owner.to_owned(),
+            p.variant.clone(),
+            p.field.clone(),
+            p.index,
+        );
+        let tipos = decls.exact.get(&key)?;
+        (tipos.len() == 1).then(|| tipos.iter().next().cloned()).flatten()
+    } else {
+        let key = (p.owner.clone(), p.variant.clone(), p.field.clone(), p.index);
+        let entries = decls.bare.get(&key)?;
+        let modules: BTreeSet<&String> = entries.iter().map(|(m, _)| m).collect();
+        let tipos: BTreeSet<&String> = entries.iter().map(|(_, t)| t).collect();
+        if modules.len() == 1 && tipos.len() == 1 {
+            tipos.iter().next().map(|s| (*s).clone())
+        } else {
+            None
+        }
+    }
+}
+
+/// T-RUST-19EB: si el sitio `(line, method)` es un método sobre una
+/// variable de patrón, el tipo de su campo resuelto contra el crate.
+/// Dos receptores distintos en la misma línea con tipos distintos no
+/// deciden nada.
+fn tipo_de_campo_patron(
+    facts: &Facts,
+    decls: &DeclIndex,
+    ctx: &RsCtx,
+    line: i64,
+    method: &str,
+) -> Option<String> {
+    let mut tipos: BTreeSet<String> = BTreeSet::new();
+    for p in &facts.pattern_receivers {
+        if p.line as i64 == line && p.method == method {
+            if let Some(t) = resolver_campo_patron(p, decls, ctx) {
+                tipos.insert(t);
+            }
+        }
+    }
+    (tipos.len() == 1).then(|| tipos.iter().next().cloned()).flatten()
 }
 
 fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {

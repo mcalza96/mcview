@@ -1,153 +1,7 @@
 {
-  "canvas": {
-    "model": {
-      "levels": {
-        "file": {
-          "edges": [],
-          "layers": 1,
-          "nodes": [
-            {
-              "col": 0,
-              "depth": 0,
-              "id": "f.py",
-              "layer": 0,
-              "level": "file",
-              "name": "f.py",
-              "parent": "m",
-              "pct": 100.0,
-              "statuses": {
-                "ALIVE_PRODUCT": 2
-              },
-              "sueltos": 0,
-              "symbols": 2
-            }
-          ]
-        },
-        "module": {
-          "edges": [],
-          "layers": 1,
-          "nodes": [
-            {
-              "col": 0,
-              "depth": 0,
-              "id": "m",
-              "layer": 0,
-              "level": "module",
-              "name": "m</x>",
-              "parent": null,
-              "pct": 100.0,
-              "statuses": {
-                "ALIVE_PRODUCT": 2
-              },
-              "sueltos": 0,
-              "symbols": 2
-            }
-          ]
-        },
-        "symbol": {
-          "edges": [],
-          "layers": 2,
-          "nodes": [
-            {
-              "col": 0,
-              "depth": 1,
-              "id": "f.py:1:s",
-              "layer": 1,
-              "name": "s",
-              "parent": "f.py",
-              "pct": 50.0,
-              "status": "ALIVE_PRODUCT"
-            },
-            {
-              "col": 0,
-              "depth": 0,
-              "id": "f.py:2:t",
-              "layer": 0,
-              "name": "t",
-              "parent": "f.py",
-              "pct": 50.0,
-              "status": ""
-            }
-          ]
-        }
-      },
-      "max_depth": 1,
-      "project": "demo <&> \"t\"",
-      "sueltos": 0,
-      "symbols": 2
-    },
-    "page": "<meta charset=\"utf-8\"><title>atlas — demo &lt;&amp;&gt; &quot;t&quot;</title>\n<style>\n:root{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n@media (prefers-color-scheme: dark){ :root{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; } }\n:root[data-tema=\"dark\"]{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; }\n:root[data-tema=\"light\"]{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n\n*{box-sizing:border-box}\nbody{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}\n#barra{position:fixed;top:0;left:0;right:0;height:44px;display:flex;align-items:center;\n gap:14px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--borde);z-index:5}\n#path{font-weight:600;letter-spacing:-.01em}#path span{color:var(--sub);font-weight:400}\n#path b{cursor:pointer;text-decoration:underline dotted}\n#pista{color:var(--sub);margin-left:auto;font-size:12px}\nbutton{font:inherit;padding:3px 10px;border:1px solid var(--borde);border-radius:6px;\n background:transparent;color:var(--fg);cursor:pointer}\ncanvas{position:fixed;top:44px;left:0;cursor:grab}canvas.arrastrando{cursor:grabbing}\n#tip{position:fixed;pointer-events:none;background:var(--panel);border:1px solid var(--borde);\n border-radius:8px;padding:9px 11px;max-width:340px;box-shadow:0 8px 24px #0003;display:none;z-index:9}\n#tip h4{margin:0 0 5px;font-size:13px}#tip dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 10px}\n#tip dt{color:var(--sub)}#tip dd{margin:0}\n#leyenda{position:fixed;bottom:12px;left:12px;background:var(--panel);border:1px solid var(--borde);\n border-radius:8px;padding:9px 11px;z-index:5;font-size:12px}\n#leyenda i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}\n#leyenda div{white-space:nowrap;color:var(--sub)}\n#nota{position:fixed;bottom:12px;right:12px;max-width:330px;color:var(--sub);font-size:11.5px;\n background:var(--panel);border:1px solid var(--borde);border-radius:8px;padding:9px 11px;z-index:5}\n</style>\n<div id=barra>\n  <button id=backward>← back</button>\n  <div id=path></div>\n  <div id=pista>wheel = zoom · drag = move · click = open</div>\n  <button id=tema>theme</button>\n</div>\n<canvas id=c></canvas><div id=tip></div>\n<div id=leyenda></div>\n<div id=nota><b>Height is the dependency layer:</b> plumbing at the bottom, whoever uses it on\ntop. Circle size is usage mass (PageRank), not file size. Color is the census liveness level —\n<b>not</b> reachability.</div>\n<script id=datos type=\"application/json\">{\"levels\":{\"file\":{\"edges\":[],\"layers\":1,\"nodes\":[{\"col\":0,\"depth\":0,\"id\":\"f.py\",\"layer\":0,\"level\":\"file\",\"name\":\"f.py\",\"parent\":\"m\",\"pct\":100.0,\"statuses\":{\"ALIVE_PRODUCT\":2},\"sueltos\":0,\"symbols\":2}]},\"module\":{\"edges\":[],\"layers\":1,\"nodes\":[{\"col\":0,\"depth\":0,\"id\":\"m\",\"layer\":0,\"level\":\"module\",\"name\":\"m<\\/x>\",\"parent\":null,\"pct\":100.0,\"statuses\":{\"ALIVE_PRODUCT\":2},\"sueltos\":0,\"symbols\":2}]},\"symbol\":{\"edges\":[],\"layers\":2,\"nodes\":[{\"col\":0,\"depth\":1,\"id\":\"f.py:1:s\",\"layer\":1,\"name\":\"s\",\"parent\":\"f.py\",\"pct\":50.0,\"status\":\"ALIVE_PRODUCT\"},{\"col\":0,\"depth\":0,\"id\":\"f.py:2:t\",\"layer\":0,\"name\":\"t\",\"parent\":\"f.py\",\"pct\":50.0,\"status\":\"\"}]}},\"max_depth\":1,\"project\":\"demo <&> \\\"t\\\"\",\"sueltos\":0,\"symbols\":2}</script>\n<script>\nconst M = JSON.parse(document.getElementById('datos').textContent);\n// T-DIA-03: placed DIA-02 geometry, or null. It rides inside this\n// script (not a third `<script>`: the atlas page keeps its two\n// scripts — datos + logic), with `</` written `<\\/` below.\nconst DIA = null;\n// T-DIA-03: with a placed DIA-02 diagram the module level draws its boxes\n// and orthogonal arrows; file/symbol levels (and every page without one:\n// route, sequence, workshop) keep the circle canvas below.\nfunction diaEnVista(){\n  return (view.level === 'module' && !view.parent && DIA) ? DIA : null;\n}\nconst COLOR = {\"ALIVE_PRODUCT\": \"#38bdf8\", \"ALIVE_PRODUCT_WEAK\": \"#a78bfa\", \"ALIVE_NOT_PRODUCT\": \"#facc15\", \"ALIVE_BY_NESTING\": \"#fb923c\", \"DEAD_CANDIDATE\": \"#f43f5e\", \"\": \"#64748b\"};\nconst cv = document.getElementById('c'), cx = cv.getContext('2d');\nlet view = {level:'module', parent:null}, stack = [];\nlet esc = 1, dx = 0, dy = 0, nodes = [], edges = [], hover = null, opened = false;\n\n// The symbol level is always drawn scoped to one file: 6,143 dots on screen is not a map,\n// it is noise shaped like a map.\nfunction datos(){\n  const d = M.levels[view.level];\n  let ns = view.parent ? d.nodes.filter(n => n.parent === view.parent) : d.nodes;\n  // What sits behind the dispatch arrives COLLAPSED: 674 symbols across 14 modules, and\n  // opened up they bury the path that really is made of calls, which is what you came to see.\n  if (!opened) ns = ns.filter(n => !n.via_despacho);\n  const ids = new Set(ns.map(n => n.id));\n  return [ns, d.edges.filter(a => ids.has(a.from) && ids.has(a.to))];\n}\n\nfunction disponer(){\n  [nodes, edges] = datos();\n  const dia = diaEnVista();\n  if (dia) {\n    const porId = {};\n    dia.nodes.forEach(b => porId[b.id] = b);\n    nodes.forEach(n => {\n      const b = porId[n.id];\n      if (b) { n.x = b.x + b.w/2; n.y = b.y + b.h/2; n.r = Math.max(b.w, b.h)/2; n._caja = b; }\n    });\n    return;\n  }\n  const layers = Math.max(1, ...nodes.map(n => n.layer)) + 1;\n  const anchoCapa = {};\n  nodes.forEach(n => anchoCapa[n.layer] = Math.max(anchoCapa[n.layer]||0, n.col+1));\n  const cols = Math.max(1, ...Object.values(anchoCapa));\n  const W = cv.clientWidth, H = cv.clientHeight;\n  const px = Math.min(170, Math.max(80, W / (cols+1))), py = Math.min(130, H/(layers+0.6));\n  const maxPct = Math.max(0.001, ...nodes.map(n => n.pct));\n  nodes.forEach(n => {\n    const centered = (anchoCapa[n.layer]-1)/2;\n    n.x = W/2 + (n.col - centered) * px;\n    n.y = H - (n.layer + 0.7) * py;\n    // Square root: the area grows with the mass, not the radius — otherwise a 24% covers half the map.\n    n.r = 5 + 26 * Math.sqrt(n.pct / maxPct);\n  });\n}\n\nconst PROY = [\"#0F6E5C\", \"#B26A00\", \"#5B4BC4\", \"#B03A5B\", \"#20707F\"];\nconst projects = [...new Set(M.levels.module.nodes.map(n => n.project).filter(Boolean))].sort();\nfunction colorDe(n){\n  if (n.project) return PROY[projects.indexOf(n.project) % PROY.length];\n  if (n.status !== undefined) return COLOR[n.status] || COLOR[''];\n  const e = n.statuses || {}; let best = '', max = -1;\n  for (const k in e) if (e[k] > max) { max = e[k]; best = k; }\n  return COLOR[best] || COLOR[''];\n}\n\n// The DIA-02 module drawing on this canvas (T-DIA-03): the geometry\n// (boxes, orthogonal routes, label rects, legend) arrives placed from\n// `diagram_layout::layout` in Rust; here it is only painted, scaled by\n// the same pan/zoom transform as the circle levels. A box's stroke is\n// its life colour, so point 3 (dominant level without tests) is visible\n// without changing the DIA-02 panel fill. The arrowhead is drawn at the\n// last placed point (the SVG marker's base), TIP_LEN toward the box.\nfunction dibujarDia(dia){\n  const dpr = window.devicePixelRatio || 1;\n  const W = cv.clientWidth, H = cv.clientHeight;\n  cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);\n  cx.setTransform(esc*dpr,0,0,esc*dpr,dx*dpr,dy*dpr);\n  cx.lineJoin = 'round'; cx.lineCap = 'round';\n  cx.textBaseline = 'alphabetic';\n  const css = getComputedStyle(document.documentElement);\n  const fg = css.getPropertyValue('--fg').trim(), sub = css.getPropertyValue('--sub').trim();\n  const fondo = css.getPropertyValue('--bg').trim(), panel = css.getPropertyValue('--panel').trim();\n  const bordeFlecha = css.getPropertyValue('--edge').trim();\n  const aviso = css.getPropertyValue('--warn').trim() || \"#9A6B1F\";\n  dia.edges.forEach(a => {\n    const resaltada = hover && (a.from === hover.id || a.to === hover.id);\n    cx.globalAlpha = hover ? (resaltada ? .95 : .15) : .9;\n    cx.lineWidth = a.stroke_width;\n    cx.strokeStyle = a.backward ? aviso : bordeFlecha;\n    cx.setLineDash(a.kind === 'implements' ? [6,4] : []);\n    cx.beginPath();\n    a.points.forEach((p, i) => { if (i === 0) cx.moveTo(p[0], p[1]); else cx.lineTo(p[0], p[1]); });\n    cx.stroke();\n    const u = a.points[a.points.length-2], v = a.points[a.points.length-1];\n    if (u && v) {\n      const ang = Math.atan2(v[1]-u[1], v[0]-u[0]);\n      const ux = Math.cos(ang), uy = Math.sin(ang), px = -uy, py = ux;\n      cx.setLineDash([]); cx.fillStyle = cx.strokeStyle;\n      cx.beginPath();\n      cx.moveTo(v[0] + ux*10, v[1] + uy*10);\n      cx.lineTo(v[0] + px*5, v[1] + py*5);\n      cx.lineTo(v[0] - px*5, v[1] - py*5);\n      cx.closePath(); cx.fill();\n    }\n  });\n  cx.setLineDash([]); cx.globalAlpha = 1;\n  dia.edges.forEach(a => {\n    const r = a.label_rect;\n    cx.fillStyle = fondo; cx.fillRect(r[0], r[1], r[2], r[3]);\n    cx.font = '600 11px system-ui,sans-serif'; cx.textAlign = 'center';\n    cx.fillStyle = fg; cx.fillText(a.label, r[0] + r[2]/2, r[1] + 12);\n  });\n  nodes.forEach(n => {\n    const b = n._caja; if (!b) return;\n    cx.globalAlpha = hover && hover !== n ? .45 : 1;\n    cx.beginPath(); cx.rect(b.x, b.y, b.w, b.h);\n    cx.fillStyle = panel; cx.fill();\n    cx.lineWidth = hover === n ? 2.4 : 1.6;\n    cx.strokeStyle = hover === n ? fg : colorDe(n); cx.stroke();\n    cx.globalAlpha = 1;\n    cx.textAlign = 'left';\n    cx.fillStyle = fg; cx.font = '700 13px ui-sans-serif,system-ui,sans-serif';\n    cx.fillText(b.display_name, b.x + 14, b.y + 25);\n    cx.fillStyle = sub; cx.font = '11px ui-sans-serif,system-ui,sans-serif';\n    cx.fillText(b.sublabel, b.x + 14, b.y + 45);\n  });\n  const tope = dia.height - 10 - dia.legend.length*17;\n  cx.font = '11.5px ui-sans-serif,system-ui,sans-serif'; cx.textAlign = 'left';\n  dia.legend.forEach((li, i) => {\n    const y = tope + 13 + i*17;\n    if (li.first && li.kind !== 'note') {\n      cx.strokeStyle = li.kind === 'backward' ? aviso : bordeFlecha;\n      cx.lineWidth = 2; cx.setLineDash(li.kind === 'implements' ? [6,4] : []);\n      cx.beginPath(); cx.moveTo(14, y-4); cx.lineTo(40, y-4); cx.stroke();\n      cx.setLineDash([]);\n    }\n    cx.fillStyle = sub;\n    cx.fillText(li.text, li.kind === 'note' ? 14 : 48, y);\n  });\n}\n\nfunction draw(){\n  const dia = diaEnVista();\n  if (dia) { dibujarDia(dia); return; }\n  const dpr = window.devicePixelRatio || 1;\n  const W = cv.clientWidth, H = cv.clientHeight;\n  cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);\n  cx.setTransform(esc*dpr,0,0,esc*dpr,dx*dpr,dy*dpr);\n  cx.lineJoin = 'round'; cx.lineCap = 'round';\n  cx.textBaseline = 'alphabetic';\n  const idx = {}; nodes.forEach(n => idx[n.id] = n);\n  const maxPeso = Math.max(1, ...edges.map(a => a.weight));\n  const css = getComputedStyle(document.documentElement);\n  const fg = css.getPropertyValue('--fg').trim(), sub = css.getPropertyValue('--sub').trim();\n  cx.strokeStyle = css.getPropertyValue('--edge').trim();\n  edges.forEach(a => {\n    const o = idx[a.from], d = idx[a.to]; if (!o || !d) return;\n    const highlighted = hover && (a.from === hover.id || a.to === hover.id);\n    cx.globalAlpha = highlighted ? .95 : (hover ? .06 : .3);\n    cx.lineWidth = Math.max(.6, 3.2 * a.weight / maxPeso);\n    cx.setLineDash(a.seam ? [5,4] : []);\n    cx.beginPath(); cx.moveTo(o.x, o.y);\n    cx.quadraticCurveTo((o.x+d.x)/2 + (o.y-d.y)*.12, (o.y+d.y)/2, d.x, d.y);\n    cx.stroke();\n    // The branch number, only where the node DECIDES: elsewhere it would be noise, and a\n    // drawing with a percentage on every line does not read as a decision tree.\n    if (a.p !== undefined) {\n      const mx = (o.x+d.x)/2 + (o.y-d.y)*.06, my = (o.y+d.y)/2 - 4;\n      cx.save(); cx.globalAlpha = hover && !highlighted ? .15 : 1;\n      cx.font = '600 11px system-ui,sans-serif'; cx.textAlign = 'center';\n      cx.lineWidth = 3.5; cx.strokeStyle = css.getPropertyValue('--bg').trim();\n      cx.strokeText(a.p + '%', mx, my); cx.fillStyle = fg;\n      cx.fillText(a.p + '%', mx, my); cx.restore();\n    }\n    // The arrowhead says who uses whom: without direction the map cannot tell a dependency\n    // from its inverse, which is exactly what you came to look at.\n    const ang = Math.atan2(d.y-o.y, d.x-o.x), L = 7;\n    const hx = d.x - Math.cos(ang)*(d.r+2), hy = d.y - Math.sin(ang)*(d.r+2);\n    cx.beginPath(); cx.moveTo(hx, hy);\n    cx.lineTo(hx-Math.cos(ang-.4)*L, hy-Math.sin(ang-.4)*L);\n    cx.moveTo(hx, hy);\n    cx.lineTo(hx-Math.cos(ang+.4)*L, hy-Math.sin(ang+.4)*L);\n    cx.stroke();\n  });\n  cx.setLineDash([]); cx.globalAlpha = 1;\n  nodes.forEach(n => {\n    cx.globalAlpha = hover && hover !== n ? .35 : .9;\n    if (n.dispatch) {\n      // A diamond and not a circle: it is not a component, it is a SEAM — the point where the\n      // system stops resolving by call. Looking different is the point.\n      const R = 16; cx.beginPath();\n      cx.moveTo(n.x, n.y-R); cx.lineTo(n.x+R, n.y); cx.lineTo(n.x, n.y+R); cx.lineTo(n.x-R, n.y);\n      cx.closePath(); cx.fillStyle = \"#9A6B1F\"; cx.fill();\n      cx.lineWidth = 1.5; cx.strokeStyle = \"#7A5316\"; cx.stroke();\n      cx.globalAlpha = 1; cx.fillStyle = '#fff'; cx.font = 'bold 11px ui-sans-serif,sans-serif';\n      cx.textAlign = 'center'; cx.fillText(opened ? '−' : '+', n.x, n.y+4);\n      cx.fillStyle = css.getPropertyValue('--fg').trim();\n      cx.font = '11px ui-sans-serif,system-ui,sans-serif';\n      cx.fillText('the agent chooses by name', n.x, n.y + R + 13);\n      cx.fillStyle = sub;\n      cx.fillText((opened ? 'hide ' : 'show ') + n.symbols + ' behind the seam', n.x, n.y + R + 26);\n      cx.globalAlpha = 1; return;\n    }\n    cx.beginPath(); cx.arc(n.x, n.y, n.r, 0, 7);\n    cx.fillStyle = colorDe(n); cx.fill();\n    // A ring where the flow splits: it is what you come to look for in this view, and\n    // without the mark you have to deduce it by counting outgoing lines.\n    if (n.decide) {\n      cx.beginPath(); cx.arc(n.x, n.y, n.r + 4.5, 0, 7);\n      cx.lineWidth = 1.6; cx.strokeStyle = colorDe(n); cx.globalAlpha = .55; cx.stroke();\n      cx.globalAlpha = hover && hover !== n ? .35 : .9;\n    }\n    if (n.entry) {\n      cx.beginPath(); cx.arc(n.x, n.y, n.r + 8, 0, 7);\n      cx.lineWidth = 2; cx.strokeStyle = fg; cx.setLineDash([3,3]); cx.stroke();\n      cx.setLineDash([]);\n    }\n    if (n === hover) { cx.lineWidth = 2; cx.strokeStyle = fg; cx.stroke(); }\n    cx.globalAlpha = 1;\n    if (esc > .28 || n.r > 9) {\n      cx.fillStyle = hover && hover !== n ? sub : fg;\n      cx.font = (n.r > 16 ? 12 : 11) + 'px ui-sans-serif,system-ui,sans-serif';\n      cx.textAlign = 'center';\n      const t = n.name.length > 26 ? n.name.slice(0,25)+'…' : n.name;\n      // Halo: the background color stroked underneath the text. Without this, a label\n      // falling on an edge reads half text half line, and in the map's dense area that\n      // is most of the labels.\n      cx.lineWidth = 3.5; cx.strokeStyle = css.getPropertyValue('--bg').trim();\n      cx.strokeText(t, n.x, n.y + n.r + 13);\n      cx.fillText(t, n.x, n.y + n.r + 13);\n    }\n  });\n}\n\nfunction enPantalla(ev){\n  return [(ev.clientX - dx) / esc, (ev.clientY - 44 - dy) / esc];\n}\nfunction nodoEn(ev){\n  const [x, y] = enPantalla(ev);\n  if (diaEnVista()) {\n    for (const n of nodes) {\n      const b = n._caja;\n      if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return n;\n    }\n    return null;\n  }\n  let best = null, md = 1e9;\n  nodes.forEach(n => { const r = n.dispatch ? 18 : n.r + 4;\n    const d = Math.hypot(n.x-x, n.y-y); if (d < r && d < md) { md = d; best = n; } });\n  return best;\n}\n\nconst tip = document.getElementById('tip');\nfunction mostrarTip(n, ev){\n  const f = [];\n  f.push(['usage mass', n.pct.toFixed(2) + '%']);\n  f.push(['layer', n.layer]);\n  if (n.symbols !== undefined) f.push(['symbols', n.symbols]);\n  if (n.status) f.push(['status', n.status]);\n  if (n.statuses) for (const k in n.statuses) if (k) f.push([k, n.statuses[k]]);\n  // T-DIA-03: the module colour leaves tests out of `statuses`; what is\n  // left between `symbols` and the counted statuses is what was set aside.\n  if (n.symbols !== undefined && n.statuses) {\n    let contados = 0;\n    for (const k in n.statuses) contados += n.statuses[k];\n    const aparte = n.symbols - contados;\n    if (aparte > 0) f.push(['excluded (tests)', aparte]);\n  }\n  if (n.sueltos) f.push(['no strong path', n.sueltos]);\n  tip.innerHTML = '<h4>' + n.name.replace(/</g,'&lt;') + '</h4><dl>' +\n    f.map(([a,b]) => '<dt>'+a+'</dt><dd>'+b+'</dd>').join('') + '</dl>';\n  tip.style.display = 'block';\n  tip.style.left = Math.min(ev.clientX + 14, innerWidth - 350) + 'px';\n  tip.style.top = Math.min(ev.clientY + 14, innerHeight - 160) + 'px';\n}\n\nfunction path(){\n  const r = document.getElementById('path');\n  const parts = ['<b data-i=\"-1\">' + M.project + '</b>'];\n  stack.forEach((p, i) => parts.push('<b data-i=\"'+i+'\">' + (p.label||p.parent) + '</b>'));\n  const dia = diaEnVista();\n  r.innerHTML = parts.join(' <span>›</span> ') +\n    ' <span>· ' + (dia ? dia.nodes.length : nodes.length) + ' nodes · ' +\n    (dia ? dia.edges.length : edges.length) + ' connections</span>';\n  r.querySelectorAll('b').forEach(b => b.onclick = () => {\n    const i = +b.dataset.i;\n    stack = stack.slice(0, i + 1);\n    view = i < 0 ? {level:'module', parent:null} : stack[i].view;\n    refresh();\n  });\n}\n// Frame on entry: with 18 layers the content ran off screen and the map started by showing\n// half of it. It is computed from the content, not from a hand-picked zoom.\nfunction encuadrar(){\n  const dia = diaEnVista();\n  if (dia) {\n    const m = 30;\n    const W = cv.clientWidth, H = cv.clientHeight;\n    esc = Math.min(1.6, (W-2*m)/Math.max(1, dia.width), (H-2*m)/Math.max(1, dia.height));\n    dx = m + (W-2*m-dia.width*esc)/2;\n    dy = m + (H-2*m-dia.height*esc)/2;\n    return;\n  }\n  if (!nodes.length) return;\n  const x0 = Math.min(...nodes.map(n => n.x-n.r)), x1 = Math.max(...nodes.map(n => n.x+n.r));\n  const y0 = Math.min(...nodes.map(n => n.y-n.r)), y1 = Math.max(...nodes.map(n => n.y+n.r+16));\n  const m = 30;\n  const W = cv.clientWidth, H = cv.clientHeight;\n  esc = Math.min(1.6, (W-2*m)/Math.max(1,x1-x0), (H-2*m)/Math.max(1,y1-y0));\n  dx = m - x0*esc + (W-2*m-(x1-x0)*esc)/2;\n  dy = m - y0*esc + (H-2*m-(y1-y0)*esc)/2;\n}\nfunction refresh(){ disponer(); path(); encuadrar(); draw(); }\n\nfunction abrir(n){\n  if (n.dispatch) { opened = !opened; hover = null; refresh(); return; }\n  const nxt = {module:'file', file:'symbol'}[view.level];\n  if (!nxt) return;\n  const children = M.levels[nxt].nodes.filter(h => h.parent === n.id);\n  if (!children.length) return;\n  stack.push({label: n.name, parent: n.id, view: {level: nxt, parent: n.id}});\n  view = {level: nxt, parent: n.id};\n  hover = null; refresh();\n}\n\nlet arrastrando = false, ox = 0, oy = 0;\ncv.addEventListener('mousedown', e => { arrastrando = true; ox = e.clientX - dx; oy = e.clientY - dy; cv.classList.add('arrastrando'); });\naddEventListener('mouseup', () => { arrastrando = false; cv.classList.remove('arrastrando'); });\ncv.addEventListener('mousemove', e => {\n  if (arrastrando) { tip.style.display = 'none';\n    dx = e.clientX - ox; dy = e.clientY - oy; draw(); return; }\n  const n = nodoEn(e);\n  if (n !== hover) { hover = n; draw(); }\n  if (n) mostrarTip(n, e); else tip.style.display = 'none';\n});\ncv.addEventListener('wheel', e => {\n  e.preventDefault();\n  const k = Math.exp(-e.deltaY * .0016), [mx, my] = [e.clientX, e.clientY - 44];\n  dx = mx - (mx - dx) * k; dy = my - (my - dy) * k; esc *= k; draw();\n}, {passive:false});\ncv.addEventListener('click', e => { const n = nodoEn(e); if (n) abrir(n); });\ndocument.getElementById('backward').onclick = () => {\n  if (!stack.length) return;\n  stack.pop();\n  view = stack.length ? stack[stack.length-1].view : {level:'module', parent:null};\n  refresh();\n};\ndocument.getElementById('tema').onclick = () => {\n  const r = document.documentElement;\n  // Ask the DOM what it IS, not what colour it happens to be. Comparing against a hex\n  // literal put the palette in a fifth place: changing a token silently froze the toggle.\n  const oscuro = r.dataset.tema\n    ? r.dataset.tema === 'dark'\n    : matchMedia('(prefers-color-scheme: dark)').matches;\n  r.dataset.tema = oscuro ? 'light' : 'dark'; draw();\n};\ndocument.getElementById('leyenda').innerHTML = projects.length\n  ? projects.map((p,i) => '<div><i style=\"background:'+PROY[i%PROY.length]+'\"></i>'+p+'</div>').join('')\n    + '<div style=\"margin-top:6px\">╌╌ seam (string, no call)</div>'\n  : Object.entries(COLOR).filter(([k]) => k)\n      .map(([k,v]) => '<div><i style=\"background:'+v+'\"></i>'+k+'</div>').join('');\nif (projects.length) document.getElementById('nota').innerHTML =\n  '<b>' + (projects.length === 1 ? '1 repository' : projects.length + ' repositories') +\n  ' in one map.</b> The dashed lines are SEAMS: a literal ' +\n  '—a route, a tool name— that one project writes and another serves. They are not ' +\n  'calls, and no call graph crosses them.';\n\n// The canvas is sized in PHYSICAL pixels and scaled to logical ones. Without this, on a\n// retina screen (dpr=2) it is drawn at half the panel's resolution and everything —text and\n// edges— comes out blurry. It is not a matter of taste: it is the difference between reading\n// a label and guessing it.\nfunction medir(){\n  const dpr = window.devicePixelRatio || 1;\n  const w = innerWidth, h = innerHeight - 44;\n  cv.width = w * dpr; cv.height = h * dpr;\n  cv.style.width = w + 'px'; cv.style.height = h + 'px';\n  refresh();\n}\naddEventListener('resize', medir); medir();\n</script>\n"
-  },
-  "figure": {
-    "basic": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 50\" width=\"100\" height=\"50\" role=\"img\" aria-labelledby=\"j-t j-d\"><title id=\"j-t\">t</title><desc id=\"j-d\">d</desc>",
-    "escape": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 40\" width=\"200\" height=\"40\" role=\"img\" aria-labelledby=\"x-t x-d\"><title id=\"x-t\">a&lt;b&gt;&amp;&quot;&#x27;c</title><desc id=\"x-d\">d&lt;e&gt;</desc>",
-    "extra": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 99 88\" width=\"300\" height=\"120\" role=\"img\" aria-labelledby=\"z-t z-d\" class=\"j\"><title id=\"z-t\">corto</title><desc id=\"z-d\">completa</desc>",
-    "long_title": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" width=\"10\" height=\"10\" role=\"img\" aria-labelledby=\"y-t y-d\"><title id=\"y-t\">LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL…</title><desc id=\"y-d\">LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL. la descripción</desc>",
-    "node_basic": "<title>m — render/canvas.py:321</title>",
-    "node_escape": "<title>a&lt;b&gt;&amp;&quot;&#x27;c</title>"
-  },
-  "journey": {
-    "empty": "<p>no steps</p>",
-    "lanes": {
-      "s1": "web ▸ rutas",
-      "s2": "web ▸ fondo",
-      "s3": "otro ▸ borde",
-      "s4": "otro ▸ borde"
-    },
-    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 816 282\" width=\"816\" height=\"282\" role=\"img\" aria-labelledby=\"journey-t journey-d\" class=\"journey\"><title id=\"journey-t\">the turn&#x27;s sequence by lanes</title><desc id=\"journey-d\">4 steps in order across 3 lanes, 1 of them crossing between repositories; 1 were seen executing.</desc>\n<rect x=\"0\" y=\"56\" width=\"816\" height=\"62\" class=\"banda\"/>\n<line x1=\"192\" y1=\"87.0\" x2=\"776\" y2=\"87.0\" class=\"riel\" stroke=\"#0F6E5C\"/>\n<text x=\"182\" y=\"84.0\" class=\"lane\" text-anchor=\"end\"> rutas</text>\n<text x=\"182\" y=\"98.0\" class=\"lane-proj\" text-anchor=\"end\" fill=\"#0F6E5C\">web </text>\n<line x1=\"192\" y1=\"149.0\" x2=\"776\" y2=\"149.0\" class=\"riel\" stroke=\"#0F6E5C\"/>\n<text x=\"182\" y=\"146.0\" class=\"lane\" text-anchor=\"end\"> fondo</text>\n<text x=\"182\" y=\"160.0\" class=\"lane-proj\" text-anchor=\"end\" fill=\"#0F6E5C\">web </text>\n<rect x=\"0\" y=\"180\" width=\"816\" height=\"62\" class=\"banda\"/>\n<line x1=\"192\" y1=\"211.0\" x2=\"776\" y2=\"211.0\" class=\"riel\" stroke=\"#B26A00\"/>\n<text x=\"182\" y=\"208.0\" class=\"lane\" text-anchor=\"end\"> borde</text>\n<text x=\"182\" y=\"222.0\" class=\"lane-proj\" text-anchor=\"end\" fill=\"#B26A00\">otro </text>\n<path d=\"M208 87.0 H274.0 V149.0 H340\" class=\"salto\"/>\n<path d=\"M340 149.0 H406.0 V211.0 H472\" class=\"salto cruce\"/>\n<path d=\"M472 211.0 H538.0 V211.0 H604\" class=\"sigue\"/>\n<g><title>entra — a.py:1</title><circle cx=\"208\" cy=\"87.0\" r=\"7\" fill=\"#0F6E5C\" stroke=\"#0F6E5C\" stroke-width=\"2\" class=\"hito\"/></g>\n<text x=\"208\" y=\"69.0\" class=\"step\" text-anchor=\"middle\">entra</text>\n<g><title>procesa &lt;rápido&gt; &amp; más — b.py:2</title><circle cx=\"340\" cy=\"149.0\" r=\"7\" fill=\"#0F6E5C\" stroke=\"#0F6E5C\" stroke-width=\"2\" class=\"hito\"/></g>\n<circle cx=\"340\" cy=\"149.0\" r=\"12\" fill=\"none\" stroke=\"#0F6E5C\" stroke-width=\"1\" opacity=\".33\"/>\n<text x=\"340\" y=\"176.0\" class=\"step\" text-anchor=\"middle\">procesa &lt;rápido&gt; &amp; más</text>\n<text x=\"340\" y=\"189.0\" class=\"step-sub\" text-anchor=\"middle\">×3</text>\n<g><title>cruza — c.py:3</title><circle cx=\"472\" cy=\"211.0\" r=\"7\" fill=\"var(--panel)\" stroke=\"#B26A00\" stroke-width=\"2\" class=\"hito\"/></g>\n<text x=\"472\" y=\"193.0\" class=\"step\" text-anchor=\"middle\">cruza</text>\n<text x=\"472\" y=\"181.0\" class=\"step-sub\" text-anchor=\"middle\">↑ 4 steps ya narrados</text>\n<g><title>sale con un nombre muy muy largo que pasa de veintiséis — d.py:4</title><circle cx=\"604\" cy=\"211.0\" r=\"7\" fill=\"#B26A00\" stroke=\"#B26A00\" stroke-width=\"2\" class=\"hito\"/></g>\n<text x=\"604\" y=\"238.0\" class=\"step\" text-anchor=\"middle\">sale con un nombre muy muy</text>\n</svg>",
-    "tree": {
-      "steps": [
-        {
-          "id": "s1",
-          "loc": "a.py:1",
-          "name": "entra",
-          "steps": [
-            {
-              "ejecutado": true,
-              "id": "s2",
-              "loc": "b.py:2",
-              "name": "procesa <rápido> & más",
-              "steps": [],
-              "veces": 3
-            }
-          ]
-        },
-        {
-          "already_told": true,
-          "ejecutado": false,
-          "hidden": 4,
-          "id": "s3",
-          "loc": "c.py:3",
-          "name": "cruza",
-          "steps": []
-        },
-        {
-          "id": "s4",
-          "loc": "d.py:4",
-          "name": "sale con un nombre muy muy largo que pasa de veintiséis",
-          "steps": []
-        }
-      ]
-    }
-  },
   "tokens": {
-    "dark": {
-      "accent": "#5FBFA6",
-      "accent_soft": "#172B26",
-      "dead": "#D98882",
-      "edge": "#6E7A75",
-      "ground": "#101513",
-      "ink": "#E4EAE7",
-      "ink_soft": "#B9C4BF",
-      "muted": "#8A9791",
-      "panel": "#161D1A",
-      "rule": "#242C29",
-      "soft": "#6E7A75",
-      "warn": "#D2A354",
-      "warn_ink": "#E8C88A",
-      "warn_soft": "#2A2318"
-    },
     "default": ":root{ --ground:#F7F8F7; --panel:#FFFFFF; --ink:#151B19; --ink-soft:#3D4744; --muted:#68736E; --soft:#95A09B; --rule:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n@media (prefers-color-scheme: dark){ :root{ --ground:#101513; --panel:#161D1A; --ink:#E4EAE7; --ink-soft:#B9C4BF; --muted:#8A9791; --soft:#6E7A75; --rule:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; } }\n:root[data-theme=\"dark\"]{ --ground:#101513; --panel:#161D1A; --ink:#E4EAE7; --ink-soft:#B9C4BF; --muted:#8A9791; --soft:#6E7A75; --rule:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; }\n:root[data-theme=\"light\"]{ --ground:#F7F8F7; --panel:#FFFFFF; --ink:#151B19; --ink-soft:#3D4744; --muted:#68736E; --soft:#95A09B; --rule:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n",
+    "renamed": ":root{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n@media (prefers-color-scheme: dark){ :root{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; } }\n:root[data-tema=\"dark\"]{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; }\n:root[data-tema=\"light\"]{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n",
     "light": {
       "accent": "#0F6E5C",
       "accent_soft": "#E4EFEB",
@@ -164,7 +18,22 @@
       "warn_ink": "#7A5316",
       "warn_soft": "#F6EEDF"
     },
-    "renamed": ":root{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n@media (prefers-color-scheme: dark){ :root{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; } }\n:root[data-tema=\"dark\"]{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; }\n:root[data-tema=\"light\"]{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n",
+    "dark": {
+      "accent": "#5FBFA6",
+      "accent_soft": "#172B26",
+      "dead": "#D98882",
+      "edge": "#6E7A75",
+      "ground": "#101513",
+      "ink": "#E4EAE7",
+      "ink_soft": "#B9C4BF",
+      "muted": "#8A9791",
+      "panel": "#161D1A",
+      "rule": "#242C29",
+      "soft": "#6E7A75",
+      "warn": "#D2A354",
+      "warn_ink": "#E8C88A",
+      "warn_soft": "#2A2318"
+    },
     "status": {
       "": "#64748b",
       "ALIVE_BY_NESTING": "#fb923c",
@@ -180,5 +49,147 @@
       "#B03A5B",
       "#20707F"
     ]
+  },
+  "figure": {
+    "basic": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 50\" width=\"100\" height=\"50\" role=\"img\" aria-labelledby=\"j-t j-d\"><title id=\"j-t\">t</title><desc id=\"j-d\">d</desc>",
+    "escape": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 40\" width=\"200\" height=\"40\" role=\"img\" aria-labelledby=\"x-t x-d\"><title id=\"x-t\">a&lt;b&gt;&amp;&quot;&#x27;c</title><desc id=\"x-d\">d&lt;e&gt;</desc>",
+    "long_title": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" width=\"10\" height=\"10\" role=\"img\" aria-labelledby=\"y-t y-d\"><title id=\"y-t\">LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL…</title><desc id=\"y-d\">LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL. la descripción</desc>",
+    "extra": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 99 88\" width=\"300\" height=\"120\" role=\"img\" aria-labelledby=\"z-t z-d\" class=\"j\"><title id=\"z-t\">corto</title><desc id=\"z-d\">completa</desc>",
+    "node_basic": "<title>m — render/canvas.py:321</title>",
+    "node_escape": "<title>a&lt;b&gt;&amp;&quot;&#x27;c</title>"
+  },
+  "journey": {
+    "tree": {
+      "steps": [
+        {
+          "name": "entra",
+          "loc": "a.py:1",
+          "id": "s1",
+          "steps": [
+            {
+              "name": "procesa <rápido> & más",
+              "loc": "b.py:2",
+              "id": "s2",
+              "steps": [],
+              "veces": 3,
+              "ejecutado": true,
+              "already_told": null,
+              "hidden": 0
+            }
+          ],
+          "veces": 1,
+          "ejecutado": null,
+          "already_told": null,
+          "hidden": 0
+        },
+        {
+          "name": "cruza",
+          "loc": "c.py:3",
+          "id": "s3",
+          "steps": [],
+          "veces": 1,
+          "ejecutado": false,
+          "already_told": true,
+          "hidden": 4
+        },
+        {
+          "name": "sale con un nombre muy muy largo que pasa de veintiséis",
+          "loc": "d.py:4",
+          "id": "s4",
+          "steps": [],
+          "veces": 1,
+          "ejecutado": null,
+          "already_told": null,
+          "hidden": 0
+        }
+      ]
+    },
+    "lanes": {
+      "s1": "web ▸ rutas",
+      "s2": "web ▸ fondo",
+      "s3": "otro ▸ borde",
+      "s4": "otro ▸ borde"
+    },
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 684 282\" width=\"684\" height=\"282\" role=\"img\" aria-labelledby=\"journey-t journey-d\" class=\"journey\"><title id=\"journey-t\">the turn&#x27;s sequence by lanes</title><desc id=\"journey-d\">4 steps in order across 3 lanes, folded into 3 groups (1 of them holding 2 consecutive steps in one lane); 1 of them crossing between repositories; 1 were seen executing.</desc>\n<rect x=\"0\" y=\"56\" width=\"684\" height=\"62\" class=\"banda\"/>\n<line x1=\"192\" y1=\"87.0\" x2=\"644\" y2=\"87.0\" class=\"riel\" stroke=\"#0F6E5C\"/>\n<text x=\"182\" y=\"84.0\" class=\"lane\" text-anchor=\"end\"> rutas</text>\n<text x=\"182\" y=\"98.0\" class=\"lane-proj\" text-anchor=\"end\" fill=\"#0F6E5C\">web </text>\n<line x1=\"192\" y1=\"149.0\" x2=\"644\" y2=\"149.0\" class=\"riel\" stroke=\"#0F6E5C\"/>\n<text x=\"182\" y=\"146.0\" class=\"lane\" text-anchor=\"end\"> fondo</text>\n<text x=\"182\" y=\"160.0\" class=\"lane-proj\" text-anchor=\"end\" fill=\"#0F6E5C\">web </text>\n<rect x=\"0\" y=\"180\" width=\"684\" height=\"62\" class=\"banda\"/>\n<line x1=\"192\" y1=\"211.0\" x2=\"644\" y2=\"211.0\" class=\"riel\" stroke=\"#B26A00\"/>\n<text x=\"182\" y=\"208.0\" class=\"lane\" text-anchor=\"end\"> borde</text>\n<text x=\"182\" y=\"222.0\" class=\"lane-proj\" text-anchor=\"end\" fill=\"#B26A00\">otro </text>\n<path d=\"M208 87.0 H274.0 V149.0 H340\" class=\"salto\"/>\n<path d=\"M340 149.0 H406.0 V211.0 H472\" class=\"salto cruce\"/>\n<g><title>entra — a.py:1</title><circle cx=\"208\" cy=\"87.0\" r=\"7\" fill=\"#0F6E5C\" stroke=\"#0F6E5C\" stroke-width=\"2\" class=\"hito\"/></g>\n<text x=\"208\" y=\"69.0\" class=\"step\" text-anchor=\"middle\">entra</text>\n<g><title>procesa &lt;rápido&gt; &amp; más — b.py:2</title><circle cx=\"340\" cy=\"149.0\" r=\"7\" fill=\"#0F6E5C\" stroke=\"#0F6E5C\" stroke-width=\"2\" class=\"hito\"/></g>\n<circle cx=\"340\" cy=\"149.0\" r=\"12\" fill=\"none\" stroke=\"#0F6E5C\" stroke-width=\"1\" opacity=\".33\"/>\n<text x=\"340\" y=\"176.0\" class=\"step\" text-anchor=\"middle\">procesa &lt;rápido&gt; &amp; más</text>\n<text x=\"340\" y=\"189.0\" class=\"step-sub\" text-anchor=\"middle\">×3</text>\n<g class=\"grupo\" tabindex=\"0\" focusable=\"true\" aria-label=\"otro ▸ borde: 2 consecutive steps — cruza … sale con un nombre muy muy largo que pasa de veintiséis\"><title>otro ▸ borde: 2 consecutive steps — cruza … sale con un nombre muy muy largo que pasa de veintiséis</title><circle cx=\"472\" cy=\"211.0\" r=\"7\" fill=\"#B26A00\" stroke=\"#B26A00\" stroke-width=\"2\" class=\"hito\"/></g>\n<text x=\"472\" y=\"193.0\" class=\"step\" text-anchor=\"middle\">cruza</text>\n<text x=\"472\" y=\"181.0\" class=\"step-sub\" text-anchor=\"middle\">2 steps · ↑ 4 already told</text>\n</svg>",
+    "empty": "<p>no steps</p>"
+  },
+  "canvas": {
+    "model": {
+      "project": "demo <&> \"t\"",
+      "levels": {
+        "module": {
+          "nodes": [
+            {
+              "id": "m",
+              "symbols": 2,
+              "statuses": {
+                "ALIVE_PRODUCT": 2
+              },
+              "depth": 0,
+              "sueltos": 0,
+              "parent": null,
+              "level": "module",
+              "name": "m</x>",
+              "pct": 100.0,
+              "layer": 0,
+              "col": 0
+            }
+          ],
+          "edges": [],
+          "layers": 1
+        },
+        "file": {
+          "nodes": [
+            {
+              "id": "f.py",
+              "symbols": 2,
+              "statuses": {
+                "ALIVE_PRODUCT": 2
+              },
+              "depth": 0,
+              "sueltos": 0,
+              "parent": "m",
+              "level": "file",
+              "name": "f.py",
+              "pct": 100.0,
+              "layer": 0,
+              "col": 0
+            }
+          ],
+          "edges": [],
+          "layers": 1
+        },
+        "symbol": {
+          "nodes": [
+            {
+              "id": "f.py:1:s",
+              "depth": 1,
+              "parent": "f.py",
+              "name": "s",
+              "status": "ALIVE_PRODUCT",
+              "pct": 50.0,
+              "layer": 1,
+              "col": 0
+            },
+            {
+              "id": "f.py:2:t",
+              "depth": 0,
+              "parent": "f.py",
+              "name": "t",
+              "status": "",
+              "pct": 50.0,
+              "layer": 0,
+              "col": 0
+            }
+          ],
+          "edges": [],
+          "layers": 2
+        }
+      },
+      "max_depth": 1,
+      "sueltos": 0,
+      "symbols": 2
+    },
+    "page": "<meta charset=\"utf-8\"><title>atlas — demo &lt;&amp;&gt; &quot;t&quot;</title>\n<style>\n:root{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n@media (prefers-color-scheme: dark){ :root{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; } }\n:root[data-tema=\"dark\"]{ --bg:#101513; --panel:#161D1A; --fg:#E4EAE7; --ink-soft:#B9C4BF; --sub:#8A9791; --soft:#6E7A75; --borde:#242C29; --edge:#6E7A75; --accent:#5FBFA6; --accent-soft:#172B26; --warn:#D2A354; --warn-soft:#2A2318; --warn-ink:#E8C88A; --dead:#D98882; }\n:root[data-tema=\"light\"]{ --bg:#F7F8F7; --panel:#FFFFFF; --fg:#151B19; --ink-soft:#3D4744; --sub:#68736E; --soft:#95A09B; --borde:#DDE3E0; --edge:#95A09B; --accent:#0F6E5C; --accent-soft:#E4EFEB; --warn:#9A6B1F; --warn-soft:#F6EEDF; --warn-ink:#7A5316; --dead:#8C3B36; }\n\n*{box-sizing:border-box}\nbody{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}\n#barra{position:fixed;top:0;left:0;right:0;height:44px;display:flex;align-items:center;\n gap:14px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--borde);z-index:5}\n#path{font-weight:600;letter-spacing:-.01em}#path span{color:var(--sub);font-weight:400}\n#path b{cursor:pointer;text-decoration:underline dotted}\n#pista{color:var(--sub);margin-left:auto;font-size:12px}\nbutton{font:inherit;padding:3px 10px;border:1px solid var(--borde);border-radius:6px;\n background:transparent;color:var(--fg);cursor:pointer}\ncanvas{position:fixed;top:44px;left:0;cursor:grab}canvas.arrastrando{cursor:grabbing}\n#tip{position:fixed;pointer-events:none;background:var(--panel);border:1px solid var(--borde);\n border-radius:8px;padding:9px 11px;max-width:340px;box-shadow:0 8px 24px #0003;display:none;z-index:9}\n#tip h4{margin:0 0 5px;font-size:13px}#tip dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 10px}\n#tip dt{color:var(--sub)}#tip dd{margin:0}\n#leyenda{position:fixed;bottom:12px;left:12px;background:var(--panel);border:1px solid var(--borde);\n border-radius:8px;padding:9px 11px;z-index:5;font-size:12px}\n#leyenda i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}\n#leyenda div{white-space:nowrap;color:var(--sub)}\n#nota{position:fixed;bottom:12px;right:12px;max-width:330px;color:var(--sub);font-size:11.5px;\n background:var(--panel);border:1px solid var(--borde);border-radius:8px;padding:9px 11px;z-index:5}\n</style>\n<div id=barra>\n  <button id=backward>← back</button>\n  <div id=path></div>\n  <div id=pista>wheel = zoom · drag = move · click = open</div>\n  <button id=tema>theme</button>\n</div>\n<canvas id=c></canvas><div id=tip></div>\n<div id=leyenda></div>\n<div id=nota><b>Height is the dependency layer:</b> plumbing at the bottom, whoever uses it on\ntop. Circle size is usage mass (PageRank), not file size. Color is the census liveness level —\n<b>not</b> reachability.</div>\n<script id=datos type=\"application/json\">{\"levels\":{\"file\":{\"edges\":[],\"layers\":1,\"nodes\":[{\"col\":0,\"depth\":0,\"id\":\"f.py\",\"layer\":0,\"level\":\"file\",\"name\":\"f.py\",\"parent\":\"m\",\"pct\":100.0,\"statuses\":{\"ALIVE_PRODUCT\":2},\"sueltos\":0,\"symbols\":2}]},\"module\":{\"edges\":[],\"layers\":1,\"nodes\":[{\"col\":0,\"depth\":0,\"id\":\"m\",\"layer\":0,\"level\":\"module\",\"name\":\"m<\\/x>\",\"parent\":null,\"pct\":100.0,\"statuses\":{\"ALIVE_PRODUCT\":2},\"sueltos\":0,\"symbols\":2}]},\"symbol\":{\"edges\":[],\"layers\":2,\"nodes\":[{\"col\":0,\"depth\":1,\"id\":\"f.py:1:s\",\"layer\":1,\"name\":\"s\",\"parent\":\"f.py\",\"pct\":50.0,\"status\":\"ALIVE_PRODUCT\"},{\"col\":0,\"depth\":0,\"id\":\"f.py:2:t\",\"layer\":0,\"name\":\"t\",\"parent\":\"f.py\",\"pct\":50.0,\"status\":\"\"}]}},\"max_depth\":1,\"project\":\"demo <&> \\\"t\\\"\",\"sueltos\":0,\"symbols\":2}</script>\n<script>\nconst M = JSON.parse(document.getElementById('datos').textContent);\n// T-DIA-03: placed DIA-02 geometry, or null. It rides inside this\n// script (not a third `<script>`: the atlas page keeps its two\n// scripts — datos + logic), with `</` written `<\\/` below.\nconst DIA = null;\n// T-DIA-03: with a placed DIA-02 diagram the module level draws its boxes\n// and orthogonal arrows; file/symbol levels (and every page without one:\n// route, sequence, workshop) keep the circle canvas below.\nfunction diaEnVista(){\n  return (view.level === 'module' && !view.parent && DIA) ? DIA : null;\n}\nconst COLOR = {\"ALIVE_PRODUCT\": \"#38bdf8\", \"ALIVE_PRODUCT_WEAK\": \"#a78bfa\", \"ALIVE_NOT_PRODUCT\": \"#facc15\", \"ALIVE_BY_NESTING\": \"#fb923c\", \"DEAD_CANDIDATE\": \"#f43f5e\", \"\": \"#64748b\"};\nconst cv = document.getElementById('c'), cx = cv.getContext('2d');\nlet view = {level:'module', parent:null}, stack = [];\nlet esc = 1, dx = 0, dy = 0, nodes = [], edges = [], hover = null, opened = false;\n\n// The symbol level is always drawn scoped to one file: 6,143 dots on screen is not a map,\n// it is noise shaped like a map.\nfunction datos(){\n  const d = M.levels[view.level];\n  let ns = view.parent ? d.nodes.filter(n => n.parent === view.parent) : d.nodes;\n  // What sits behind the dispatch arrives COLLAPSED: 674 symbols across 14 modules, and\n  // opened up they bury the path that really is made of calls, which is what you came to see.\n  if (!opened) ns = ns.filter(n => !n.via_despacho);\n  const ids = new Set(ns.map(n => n.id));\n  return [ns, d.edges.filter(a => ids.has(a.from) && ids.has(a.to))];\n}\n\nfunction disponer(){\n  [nodes, edges] = datos();\n  const dia = diaEnVista();\n  if (dia) {\n    const porId = {};\n    dia.nodes.forEach(b => porId[b.id] = b);\n    nodes.forEach(n => {\n      const b = porId[n.id];\n      if (b) { n.x = b.x + b.w/2; n.y = b.y + b.h/2; n.r = Math.max(b.w, b.h)/2; n._caja = b; }\n    });\n    return;\n  }\n  const layers = Math.max(1, ...nodes.map(n => n.layer)) + 1;\n  const anchoCapa = {};\n  nodes.forEach(n => anchoCapa[n.layer] = Math.max(anchoCapa[n.layer]||0, n.col+1));\n  const cols = Math.max(1, ...Object.values(anchoCapa));\n  const W = cv.clientWidth, H = cv.clientHeight;\n  const px = Math.min(170, Math.max(80, W / (cols+1))), py = Math.min(130, H/(layers+0.6));\n  const maxPct = Math.max(0.001, ...nodes.map(n => n.pct));\n  nodes.forEach(n => {\n    const centered = (anchoCapa[n.layer]-1)/2;\n    n.x = W/2 + (n.col - centered) * px;\n    n.y = H - (n.layer + 0.7) * py;\n    // Square root: the area grows with the mass, not the radius — otherwise a 24% covers half the map.\n    n.r = 5 + 26 * Math.sqrt(n.pct / maxPct);\n  });\n}\n\nconst PROY = [\"#0F6E5C\", \"#B26A00\", \"#5B4BC4\", \"#B03A5B\", \"#20707F\"];\nconst projects = [...new Set(M.levels.module.nodes.map(n => n.project).filter(Boolean))].sort();\nfunction colorDe(n){\n  if (n.project) return PROY[projects.indexOf(n.project) % PROY.length];\n  if (n.status !== undefined) return COLOR[n.status] || COLOR[''];\n  const e = n.statuses || {}; let best = '', max = -1;\n  for (const k in e) if (e[k] > max) { max = e[k]; best = k; }\n  return COLOR[best] || COLOR[''];\n}\n\n// The DIA-02 module drawing on this canvas (T-DIA-03): the geometry\n// (boxes, orthogonal routes, label rects, legend) arrives placed from\n// `diagram_layout::layout` in Rust; here it is only painted, scaled by\n// the same pan/zoom transform as the circle levels. A box's stroke is\n// its life colour, so point 3 (dominant level without tests) is visible\n// without changing the DIA-02 panel fill. The arrowhead is drawn at the\n// last placed point (the SVG marker's base), TIP_LEN toward the box.\nfunction dibujarDia(dia){\n  const dpr = window.devicePixelRatio || 1;\n  const W = cv.clientWidth, H = cv.clientHeight;\n  cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);\n  cx.setTransform(esc*dpr,0,0,esc*dpr,dx*dpr,dy*dpr);\n  cx.lineJoin = 'round'; cx.lineCap = 'round';\n  cx.textBaseline = 'alphabetic';\n  const css = getComputedStyle(document.documentElement);\n  const fg = css.getPropertyValue('--fg').trim(), sub = css.getPropertyValue('--sub').trim();\n  const fondo = css.getPropertyValue('--bg').trim(), panel = css.getPropertyValue('--panel').trim();\n  const bordeFlecha = css.getPropertyValue('--edge').trim();\n  const aviso = css.getPropertyValue('--warn').trim() || \"#9A6B1F\";\n  dia.edges.forEach(a => {\n    const resaltada = hover && (a.from === hover.id || a.to === hover.id);\n    cx.globalAlpha = hover ? (resaltada ? .95 : .15) : .9;\n    cx.lineWidth = a.stroke_width;\n    cx.strokeStyle = a.backward ? aviso : bordeFlecha;\n    cx.setLineDash(a.kind === 'implements' ? [6,4] : []);\n    cx.beginPath();\n    a.points.forEach((p, i) => { if (i === 0) cx.moveTo(p[0], p[1]); else cx.lineTo(p[0], p[1]); });\n    cx.stroke();\n    const u = a.points[a.points.length-2], v = a.points[a.points.length-1];\n    if (u && v) {\n      const ang = Math.atan2(v[1]-u[1], v[0]-u[0]);\n      const ux = Math.cos(ang), uy = Math.sin(ang), px = -uy, py = ux;\n      cx.setLineDash([]); cx.fillStyle = cx.strokeStyle;\n      cx.beginPath();\n      cx.moveTo(v[0] + ux*10, v[1] + uy*10);\n      cx.lineTo(v[0] + px*5, v[1] + py*5);\n      cx.lineTo(v[0] - px*5, v[1] - py*5);\n      cx.closePath(); cx.fill();\n    }\n  });\n  cx.setLineDash([]); cx.globalAlpha = 1;\n  dia.edges.forEach(a => {\n    const r = a.label_rect;\n    cx.fillStyle = fondo; cx.fillRect(r[0], r[1], r[2], r[3]);\n    cx.font = '600 11px system-ui,sans-serif'; cx.textAlign = 'center';\n    cx.fillStyle = fg; cx.fillText(a.label, r[0] + r[2]/2, r[1] + 12);\n  });\n  nodes.forEach(n => {\n    const b = n._caja; if (!b) return;\n    cx.globalAlpha = hover && hover !== n ? .45 : 1;\n    cx.beginPath(); cx.rect(b.x, b.y, b.w, b.h);\n    cx.fillStyle = panel; cx.fill();\n    cx.lineWidth = hover === n ? 2.4 : 1.6;\n    cx.strokeStyle = hover === n ? fg : colorDe(n); cx.stroke();\n    cx.globalAlpha = 1;\n    cx.textAlign = 'left';\n    cx.fillStyle = fg; cx.font = '700 13px ui-sans-serif,system-ui,sans-serif';\n    cx.fillText(b.display_name, b.x + 14, b.y + 25);\n    cx.fillStyle = sub; cx.font = '11px ui-sans-serif,system-ui,sans-serif';\n    cx.fillText(b.sublabel, b.x + 14, b.y + 45);\n  });\n  const tope = dia.height - 10 - dia.legend.length*17;\n  cx.font = '11.5px ui-sans-serif,system-ui,sans-serif'; cx.textAlign = 'left';\n  dia.legend.forEach((li, i) => {\n    const y = tope + 13 + i*17;\n    if (li.first && li.kind !== 'note') {\n      cx.strokeStyle = li.kind === 'backward' ? aviso : bordeFlecha;\n      cx.lineWidth = 2; cx.setLineDash(li.kind === 'implements' ? [6,4] : []);\n      cx.beginPath(); cx.moveTo(14, y-4); cx.lineTo(40, y-4); cx.stroke();\n      cx.setLineDash([]);\n    }\n    cx.fillStyle = sub;\n    cx.fillText(li.text, li.kind === 'note' ? 14 : 48, y);\n  });\n}\n\nfunction draw(){\n  const dia = diaEnVista();\n  if (dia) { dibujarDia(dia); return; }\n  const dpr = window.devicePixelRatio || 1;\n  const W = cv.clientWidth, H = cv.clientHeight;\n  cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);\n  cx.setTransform(esc*dpr,0,0,esc*dpr,dx*dpr,dy*dpr);\n  cx.lineJoin = 'round'; cx.lineCap = 'round';\n  cx.textBaseline = 'alphabetic';\n  const idx = {}; nodes.forEach(n => idx[n.id] = n);\n  const maxPeso = Math.max(1, ...edges.map(a => a.weight));\n  const css = getComputedStyle(document.documentElement);\n  const fg = css.getPropertyValue('--fg').trim(), sub = css.getPropertyValue('--sub').trim();\n  cx.strokeStyle = css.getPropertyValue('--edge').trim();\n  edges.forEach(a => {\n    const o = idx[a.from], d = idx[a.to]; if (!o || !d) return;\n    const highlighted = hover && (a.from === hover.id || a.to === hover.id);\n    cx.globalAlpha = highlighted ? .95 : (hover ? .06 : .3);\n    cx.lineWidth = Math.max(.6, 3.2 * a.weight / maxPeso);\n    cx.setLineDash(a.seam ? [5,4] : []);\n    cx.beginPath(); cx.moveTo(o.x, o.y);\n    cx.quadraticCurveTo((o.x+d.x)/2 + (o.y-d.y)*.12, (o.y+d.y)/2, d.x, d.y);\n    cx.stroke();\n    // The branch number, only where the node DECIDES: elsewhere it would be noise, and a\n    // drawing with a percentage on every line does not read as a decision tree.\n    if (a.p !== undefined) {\n      const mx = (o.x+d.x)/2 + (o.y-d.y)*.06, my = (o.y+d.y)/2 - 4;\n      cx.save(); cx.globalAlpha = hover && !highlighted ? .15 : 1;\n      cx.font = '600 11px system-ui,sans-serif'; cx.textAlign = 'center';\n      cx.lineWidth = 3.5; cx.strokeStyle = css.getPropertyValue('--bg').trim();\n      cx.strokeText(a.p + '%', mx, my); cx.fillStyle = fg;\n      cx.fillText(a.p + '%', mx, my); cx.restore();\n    }\n    // The arrowhead says who uses whom: without direction the map cannot tell a dependency\n    // from its inverse, which is exactly what you came to look at.\n    const ang = Math.atan2(d.y-o.y, d.x-o.x), L = 7;\n    const hx = d.x - Math.cos(ang)*(d.r+2), hy = d.y - Math.sin(ang)*(d.r+2);\n    cx.beginPath(); cx.moveTo(hx, hy);\n    cx.lineTo(hx-Math.cos(ang-.4)*L, hy-Math.sin(ang-.4)*L);\n    cx.moveTo(hx, hy);\n    cx.lineTo(hx-Math.cos(ang+.4)*L, hy-Math.sin(ang+.4)*L);\n    cx.stroke();\n  });\n  cx.setLineDash([]); cx.globalAlpha = 1;\n  nodes.forEach(n => {\n    cx.globalAlpha = hover && hover !== n ? .35 : .9;\n    if (n.dispatch) {\n      // A diamond and not a circle: it is not a component, it is a SEAM — the point where the\n      // system stops resolving by call. Looking different is the point.\n      const R = 16; cx.beginPath();\n      cx.moveTo(n.x, n.y-R); cx.lineTo(n.x+R, n.y); cx.lineTo(n.x, n.y+R); cx.lineTo(n.x-R, n.y);\n      cx.closePath(); cx.fillStyle = \"#9A6B1F\"; cx.fill();\n      cx.lineWidth = 1.5; cx.strokeStyle = \"#7A5316\"; cx.stroke();\n      cx.globalAlpha = 1; cx.fillStyle = '#fff'; cx.font = 'bold 11px ui-sans-serif,sans-serif';\n      cx.textAlign = 'center'; cx.fillText(opened ? '−' : '+', n.x, n.y+4);\n      cx.fillStyle = css.getPropertyValue('--fg').trim();\n      cx.font = '11px ui-sans-serif,system-ui,sans-serif';\n      cx.fillText('the agent chooses by name', n.x, n.y + R + 13);\n      cx.fillStyle = sub;\n      cx.fillText((opened ? 'hide ' : 'show ') + n.symbols + ' behind the seam', n.x, n.y + R + 26);\n      cx.globalAlpha = 1; return;\n    }\n    cx.beginPath(); cx.arc(n.x, n.y, n.r, 0, 7);\n    cx.fillStyle = colorDe(n); cx.fill();\n    // A ring where the flow splits: it is what you come to look for in this view, and\n    // without the mark you have to deduce it by counting outgoing lines.\n    if (n.decide) {\n      cx.beginPath(); cx.arc(n.x, n.y, n.r + 4.5, 0, 7);\n      cx.lineWidth = 1.6; cx.strokeStyle = colorDe(n); cx.globalAlpha = .55; cx.stroke();\n      cx.globalAlpha = hover && hover !== n ? .35 : .9;\n    }\n    if (n.entry) {\n      cx.beginPath(); cx.arc(n.x, n.y, n.r + 8, 0, 7);\n      cx.lineWidth = 2; cx.strokeStyle = fg; cx.setLineDash([3,3]); cx.stroke();\n      cx.setLineDash([]);\n    }\n    if (n === hover) { cx.lineWidth = 2; cx.strokeStyle = fg; cx.stroke(); }\n    cx.globalAlpha = 1;\n    if (esc > .28 || n.r > 9) {\n      cx.fillStyle = hover && hover !== n ? sub : fg;\n      cx.font = (n.r > 16 ? 12 : 11) + 'px ui-sans-serif,system-ui,sans-serif';\n      cx.textAlign = 'center';\n      const t = n.name.length > 26 ? n.name.slice(0,25)+'…' : n.name;\n      // Halo: the background color stroked underneath the text. Without this, a label\n      // falling on an edge reads half text half line, and in the map's dense area that\n      // is most of the labels.\n      cx.lineWidth = 3.5; cx.strokeStyle = css.getPropertyValue('--bg').trim();\n      cx.strokeText(t, n.x, n.y + n.r + 13);\n      cx.fillText(t, n.x, n.y + n.r + 13);\n    }\n  });\n}\n\nfunction enPantalla(ev){\n  return [(ev.clientX - dx) / esc, (ev.clientY - 44 - dy) / esc];\n}\nfunction nodoEn(ev){\n  const [x, y] = enPantalla(ev);\n  if (diaEnVista()) {\n    for (const n of nodes) {\n      const b = n._caja;\n      if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return n;\n    }\n    return null;\n  }\n  let best = null, md = 1e9;\n  nodes.forEach(n => { const r = n.dispatch ? 18 : n.r + 4;\n    const d = Math.hypot(n.x-x, n.y-y); if (d < r && d < md) { md = d; best = n; } });\n  return best;\n}\n\nconst tip = document.getElementById('tip');\nfunction mostrarTip(n, ev){\n  const f = [];\n  f.push(['usage mass', n.pct.toFixed(2) + '%']);\n  f.push(['layer', n.layer]);\n  if (n.symbols !== undefined) f.push(['symbols', n.symbols]);\n  if (n.status) f.push(['status', n.status]);\n  if (n.statuses) for (const k in n.statuses) if (k) f.push([k, n.statuses[k]]);\n  // T-DIA-03: the module colour leaves tests out of `statuses`; what is\n  // left between `symbols` and the counted statuses is what was set aside.\n  if (n.symbols !== undefined && n.statuses) {\n    let contados = 0;\n    for (const k in n.statuses) contados += n.statuses[k];\n    const aparte = n.symbols - contados;\n    if (aparte > 0) f.push(['excluded (tests)', aparte]);\n  }\n  if (n.sueltos) f.push(['no strong path', n.sueltos]);\n  tip.innerHTML = '<h4>' + n.name.replace(/</g,'&lt;') + '</h4><dl>' +\n    f.map(([a,b]) => '<dt>'+a+'</dt><dd>'+b+'</dd>').join('') + '</dl>';\n  tip.style.display = 'block';\n  tip.style.left = Math.min(ev.clientX + 14, innerWidth - 350) + 'px';\n  tip.style.top = Math.min(ev.clientY + 14, innerHeight - 160) + 'px';\n}\n\nfunction path(){\n  const r = document.getElementById('path');\n  const parts = ['<b data-i=\"-1\">' + M.project + '</b>'];\n  stack.forEach((p, i) => parts.push('<b data-i=\"'+i+'\">' + (p.label||p.parent) + '</b>'));\n  const dia = diaEnVista();\n  r.innerHTML = parts.join(' <span>›</span> ') +\n    ' <span>· ' + (dia ? dia.nodes.length : nodes.length) + ' nodes · ' +\n    (dia ? dia.edges.length : edges.length) + ' connections</span>';\n  r.querySelectorAll('b').forEach(b => b.onclick = () => {\n    const i = +b.dataset.i;\n    stack = stack.slice(0, i + 1);\n    view = i < 0 ? {level:'module', parent:null} : stack[i].view;\n    refresh();\n  });\n}\n// Frame on entry: with 18 layers the content ran off screen and the map started by showing\n// half of it. It is computed from the content, not from a hand-picked zoom.\nfunction encuadrar(){\n  const dia = diaEnVista();\n  if (dia) {\n    const m = 30;\n    const W = cv.clientWidth, H = cv.clientHeight;\n    esc = Math.min(1.6, (W-2*m)/Math.max(1, dia.width), (H-2*m)/Math.max(1, dia.height));\n    dx = m + (W-2*m-dia.width*esc)/2;\n    dy = m + (H-2*m-dia.height*esc)/2;\n    return;\n  }\n  if (!nodes.length) return;\n  const x0 = Math.min(...nodes.map(n => n.x-n.r)), x1 = Math.max(...nodes.map(n => n.x+n.r));\n  const y0 = Math.min(...nodes.map(n => n.y-n.r)), y1 = Math.max(...nodes.map(n => n.y+n.r+16));\n  const m = 30;\n  const W = cv.clientWidth, H = cv.clientHeight;\n  esc = Math.min(1.6, (W-2*m)/Math.max(1,x1-x0), (H-2*m)/Math.max(1,y1-y0));\n  dx = m - x0*esc + (W-2*m-(x1-x0)*esc)/2;\n  dy = m - y0*esc + (H-2*m-(y1-y0)*esc)/2;\n}\nfunction refresh(){ disponer(); path(); encuadrar(); draw(); }\n\nfunction abrir(n){\n  if (n.dispatch) { opened = !opened; hover = null; refresh(); return; }\n  const nxt = {module:'file', file:'symbol'}[view.level];\n  if (!nxt) return;\n  const children = M.levels[nxt].nodes.filter(h => h.parent === n.id);\n  if (!children.length) return;\n  stack.push({label: n.name, parent: n.id, view: {level: nxt, parent: n.id}});\n  view = {level: nxt, parent: n.id};\n  hover = null; refresh();\n}\n\nlet arrastrando = false, ox = 0, oy = 0;\ncv.addEventListener('mousedown', e => { arrastrando = true; ox = e.clientX - dx; oy = e.clientY - dy; cv.classList.add('arrastrando'); });\naddEventListener('mouseup', () => { arrastrando = false; cv.classList.remove('arrastrando'); });\ncv.addEventListener('mousemove', e => {\n  if (arrastrando) { tip.style.display = 'none';\n    dx = e.clientX - ox; dy = e.clientY - oy; draw(); return; }\n  const n = nodoEn(e);\n  if (n !== hover) { hover = n; draw(); }\n  if (n) mostrarTip(n, e); else tip.style.display = 'none';\n});\ncv.addEventListener('wheel', e => {\n  e.preventDefault();\n  const k = Math.exp(-e.deltaY * .0016), [mx, my] = [e.clientX, e.clientY - 44];\n  dx = mx - (mx - dx) * k; dy = my - (my - dy) * k; esc *= k; draw();\n}, {passive:false});\ncv.addEventListener('click', e => { const n = nodoEn(e); if (n) abrir(n); });\ndocument.getElementById('backward').onclick = () => {\n  if (!stack.length) return;\n  stack.pop();\n  view = stack.length ? stack[stack.length-1].view : {level:'module', parent:null};\n  refresh();\n};\ndocument.getElementById('tema').onclick = () => {\n  const r = document.documentElement;\n  // Ask the DOM what it IS, not what colour it happens to be. Comparing against a hex\n  // literal put the palette in a fifth place: changing a token silently froze the toggle.\n  const oscuro = r.dataset.tema\n    ? r.dataset.tema === 'dark'\n    : matchMedia('(prefers-color-scheme: dark)').matches;\n  r.dataset.tema = oscuro ? 'light' : 'dark'; draw();\n};\ndocument.getElementById('leyenda').innerHTML = projects.length\n  ? projects.map((p,i) => '<div><i style=\"background:'+PROY[i%PROY.length]+'\"></i>'+p+'</div>').join('')\n    + '<div style=\"margin-top:6px\">╌╌ seam (string, no call)</div>'\n  : Object.entries(COLOR).filter(([k]) => k)\n      .map(([k,v]) => '<div><i style=\"background:'+v+'\"></i>'+k+'</div>').join('');\nif (projects.length) document.getElementById('nota').innerHTML =\n  '<b>' + (projects.length === 1 ? '1 repository' : projects.length + ' repositories') +\n  ' in one map.</b> The dashed lines are SEAMS: a literal ' +\n  '—a route, a tool name— that one project writes and another serves. They are not ' +\n  'calls, and no call graph crosses them.';\n\n// The canvas is sized in PHYSICAL pixels and scaled to logical ones. Without this, on a\n// retina screen (dpr=2) it is drawn at half the panel's resolution and everything —text and\n// edges— comes out blurry. It is not a matter of taste: it is the difference between reading\n// a label and guessing it.\nfunction medir(){\n  const dpr = window.devicePixelRatio || 1;\n  const w = innerWidth, h = innerHeight - 44;\n  cv.width = w * dpr; cv.height = h * dpr;\n  cv.style.width = w + 'px'; cv.style.height = h + 'px';\n  refresh();\n}\naddEventListener('resize', medir); medir();\n</script>\n"
   }
 }

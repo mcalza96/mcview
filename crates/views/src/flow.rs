@@ -809,3 +809,190 @@ pub fn mermaid(
     l.push("  style OBJ stroke-width:3px".to_owned());
     l.join("\n")
 }
+
+/// One transition weight for the diagrams below: recorded refs
+/// rounded, at least one (a drawn line never weighs nothing).
+fn peso_refs(refs: f64) -> usize {
+    refs.round().max(1.0) as usize
+}
+
+/// The route as a [`Diagram`](crate::diagram::Diagram) (T-DIA-04):
+/// one node per distinct name on the shown paths, one aggregated
+/// edge per transition, weighted by the shown routes through it.
+/// Roots start a route, gates end one inside the target; a name
+/// that does both says both. Names pass through `display` first,
+/// as in the mermaid labels, so a hostile name cannot come out raw.
+pub fn route_diagram(result: &FlowResult) -> crate::diagram::Diagram {
+    use crate::diagram::{Diagram, DiagramEdge, DiagramNode, EdgeKind};
+    let paths: Vec<&Vec<String>> = result
+        .paths
+        .iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    let shown = paths.len();
+    let mut order: Vec<String> = Vec::new();
+    let mut roots: BTreeSet<String> = BTreeSet::new();
+    let mut gates: BTreeSet<String> = BTreeSet::new();
+    let mut en_caminos: BTreeMap<String, usize> = BTreeMap::new();
+    let mut transitions: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for path in &paths {
+        let mut in_path: BTreeSet<String> = BTreeSet::new();
+        for name in path.iter() {
+            let id = display(name);
+            if !order.contains(&id) {
+                order.push(id.clone());
+            }
+            in_path.insert(id);
+        }
+        if let (Some(first), Some(last)) = (path.first(), path.last()) {
+            roots.insert(display(first));
+            gates.insert(display(last));
+        }
+        for id in in_path {
+            *en_caminos.entry(id).or_insert(0) += 1;
+        }
+        for (a, b) in path.iter().zip(path.iter().skip(1)) {
+            *transitions.entry((display(a), display(b))).or_insert(0) += 1;
+        }
+    }
+    let nodes: Vec<DiagramNode> = order
+        .into_iter()
+        .map(|id| {
+            let c = en_caminos.get(&id).copied().unwrap_or(0);
+            let role = match (roots.contains(&id), gates.contains(&id)) {
+                (true, true) => "root and gate",
+                (true, false) => "root",
+                (false, true) => "gate",
+                (false, false) => "step",
+            };
+            DiagramNode {
+                name: id.clone(),
+                sublabel: Some(format!("{role} · {c} of {shown} routes")),
+                id,
+                mass_pct: 0.0,
+                symbols: 0,
+                files: Vec::new(),
+            }
+        })
+        .collect();
+    let edges: Vec<DiagramEdge> = transitions
+        .into_iter()
+        .map(|((from, to), weight)| DiagramEdge {
+            from,
+            to,
+            kind: EdgeKind::Uses,
+            weight,
+            evidence: Vec::new(),
+        })
+        .collect();
+    Diagram {
+        nodes,
+        edges,
+        omitted: Vec::new(),
+    }
+}
+
+/// The neighbourhood as a [`Diagram`](crate::diagram::Diagram)
+/// (T-DIA-04): who uses the target (`usan`, arrows in), what it
+/// depends on (`depende`, arrows out), at most `cap` modules a
+/// side. Modules past the cap are not drawn and are counted as
+/// omitted by threshold, so the drawing's own legend says what
+/// the diagram leaves out.
+pub fn map_diagram(
+    target: &str,
+    usan: &[NeighborModule],
+    depende: &[NeighborModule],
+    cap: usize,
+) -> crate::diagram::Diagram {
+    use crate::diagram::{Diagram, DiagramEdge, DiagramNode, EdgeKind, OmitReason, OmittedEdge};
+    fn push_node(
+        nodes: &mut Vec<DiagramNode>,
+        seen: &mut BTreeSet<String>,
+        id: String,
+        sublabel: String,
+    ) {
+        if seen.insert(id.clone()) {
+            nodes.push(DiagramNode {
+                name: id.clone(),
+                sublabel: Some(sublabel),
+                id,
+                mass_pct: 0.0,
+                symbols: 0,
+                files: Vec::new(),
+            });
+        }
+    }
+    let target_id = display(target);
+    let mut nodes: Vec<DiagramNode> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    push_node(
+        &mut nodes,
+        &mut seen,
+        target_id.clone(),
+        "target subsystem".to_owned(),
+    );
+    let mut edges: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut omitted: Vec<OmittedEdge> = Vec::new();
+    for (i, m) in usan.iter().enumerate() {
+        let id = display(&m.module);
+        if id == target_id {
+            continue;
+        }
+        if i < cap {
+            push_node(
+                &mut nodes,
+                &mut seen,
+                id.clone(),
+                format!("{:.0} refs · uses it", m.refs),
+            );
+            *edges.entry((id, target_id.clone())).or_insert(0) += peso_refs(m.refs);
+        } else {
+            omitted.push(OmittedEdge {
+                from: id,
+                to: target_id.clone(),
+                kind: EdgeKind::Uses,
+                reason: OmitReason::Threshold,
+                weight: peso_refs(m.refs),
+            });
+        }
+    }
+    for (i, m) in depende.iter().enumerate() {
+        let id = display(&m.module);
+        if id == target_id {
+            continue;
+        }
+        if i < cap {
+            push_node(
+                &mut nodes,
+                &mut seen,
+                id.clone(),
+                format!("{:.0} refs · depends on it", m.refs),
+            );
+            *edges.entry((target_id.clone(), id)).or_insert(0) += peso_refs(m.refs);
+        } else {
+            omitted.push(OmittedEdge {
+                from: target_id.clone(),
+                to: id,
+                kind: EdgeKind::Uses,
+                reason: OmitReason::Threshold,
+                weight: peso_refs(m.refs),
+            });
+        }
+    }
+    let edges: Vec<DiagramEdge> = edges
+        .into_iter()
+        .map(|((from, to), weight)| DiagramEdge {
+            from,
+            to,
+            kind: EdgeKind::Uses,
+            weight,
+            evidence: Vec::new(),
+        })
+        .collect();
+    nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    Diagram {
+        nodes,
+        edges,
+        omitted,
+    }
+}

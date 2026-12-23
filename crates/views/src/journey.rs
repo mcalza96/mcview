@@ -148,16 +148,35 @@ pub fn draw(tree: &JourneyTree, lane_of: &dyn Fn(&str) -> String) -> String {
     let y =
         |c: &str| MARGEN_SUP as f64 + row(c) as f64 * ALTO_CARRIL as f64 + ALTO_CARRIL as f64 / 2.0;
     let x = |i: usize| MARGEN_IZQ + i as i64 * ANCHO_PASO;
+
+    // Folding (T-DIA-04): consecutive steps in one lane share one
+    // milestone that declares their count. The segments partition
+    // the steps, so the counts always add back to the total; a
+    // long turn in one lane draws a column wide, not 141.
+    let mut segments: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, p) in steps.iter().enumerate() {
+        match segments.last_mut() {
+            Some((lane, members)) if *lane == p.lane => members.push(i),
+            _ => segments.push((p.lane.clone(), vec![i])),
+        }
+    }
+    let folded_steps: usize = segments
+        .iter()
+        .filter(|(_, m)| m.len() > 1)
+        .map(|(_, m)| m.len())
+        .sum();
+    let folded_groups: usize = segments.iter().filter(|(_, m)| m.len() > 1).count();
     let tone = |c: &str| {
         let idx = projects.iter().position(|p| p == project(c)).unwrap_or(0);
         TONES[idx % TONES.len()]
     };
 
-    let w = MARGEN_IZQ + steps.len() as i64 * ANCHO_PASO + 80;
+    let w = MARGEN_IZQ + segments.len() as i64 * ANCHO_PASO + 80;
     let h = MARGEN_SUP + lanes.len() as i64 * ALTO_CARRIL + 40;
 
-    let cruces = (0..steps.len().saturating_sub(1))
-        .filter(|&i| project(&steps[i].lane) != project(&steps[i + 1].lane))
+    let cruces = segments
+        .windows(2)
+        .filter(|w| project(&w[0].0) != project(&w[1].0))
         .count();
     let vistos = steps.iter().filter(|p| p.ejecutado == Some(true)).count();
 
@@ -167,9 +186,10 @@ pub fn draw(tree: &JourneyTree, lane_of: &dyn Fn(&str) -> String) -> String {
         h as f64,
         "the turn's sequence by lanes",
         &format!(
-            "{} steps in order across {} lanes, {cruces} of them crossing between repositories; {vistos} were seen executing.",
+            "{} steps in order across {} lanes, folded into {} groups ({folded_groups} of them holding {folded_steps} consecutive steps in one lane); {cruces} of them crossing between repositories; {vistos} were seen executing.",
             steps.len(),
-            lanes.len()
+            lanes.len(),
+            segments.len()
         ),
         None,
         "class=\"journey\"",
@@ -209,12 +229,12 @@ pub fn draw(tree: &JourneyTree, lane_of: &dyn Fn(&str) -> String) -> String {
         }
     }
 
-    for i in 0..steps.len().saturating_sub(1) {
-        let (a, b) = (&steps[i], &steps[i + 1]);
-        let (x1, y1) = (x(i), y(&a.lane));
-        let (x2, y2) = (x(i + 1), y(&b.lane));
-        let salta = a.lane != b.lane;
-        let cruza_repo = project(&a.lane) != project(&b.lane);
+    for i in 0..segments.len().saturating_sub(1) {
+        let (a, b) = (&segments[i], &segments[i + 1]);
+        let (x1, y1) = (x(i), y(&a.0));
+        let (x2, y2) = (x(i + 1), y(&b.0));
+        let salta = a.0 != b.0;
+        let cruza_repo = project(&a.0) != project(&b.0);
         let kind = if cruza_repo {
             "salto cruce"
         } else if salta {
@@ -231,21 +251,41 @@ pub fn draw(tree: &JourneyTree, lane_of: &dyn Fn(&str) -> String) -> String {
         ));
     }
 
-    for (i, p) in steps.iter().enumerate() {
-        let (cx, cy) = (x(i), y(&p.lane));
-        let t = tone(&p.lane);
-        let seen = p.ejecutado;
-        let relleno = if seen == Some(false) {
-            "var(--panel)"
+    for (i, (lane, members)) in segments.iter().enumerate() {
+        let first = &steps[members[0]];
+        let last = &steps[*members.last().expect("segment is not empty")];
+        let (cx, cy) = (x(i), y(lane));
+        let t = tone(lane);
+        let multi = members.len() > 1;
+        let any_seen = members
+            .iter()
+            .any(|&j| steps[j].ejecutado == Some(true));
+        let all_unseen = members
+            .iter()
+            .all(|&j| steps[j].ejecutado == Some(false));
+        let relleno = if all_unseen { "var(--panel)" } else { t };
+        if multi {
+            let tip = format!(
+                "{}: {} consecutive steps — {} … {}",
+                lane,
+                members.len(),
+                first.name,
+                last.name
+            );
+            o.push(format!(
+                "<g class=\"grupo\" tabindex=\"0\" focusable=\"true\" aria-label=\"{}\">{}<circle cx=\"{cx}\" cy=\"{}\" r=\"{RADIO}\" fill=\"{relleno}\" stroke=\"{t}\" stroke-width=\"2\" class=\"hito\"/></g>",
+                figure::escape(&tip),
+                figure::node_title(&tip),
+                py_num(cy)
+            ));
         } else {
-            t
-        };
-        o.push(format!(
-            "<g>{}<circle cx=\"{cx}\" cy=\"{}\" r=\"{RADIO}\" fill=\"{relleno}\" stroke=\"{t}\" stroke-width=\"2\" class=\"hito\"/></g>",
-            figure::node_title(&format!("{} — {}", p.name, p.loc)),
-            py_num(cy)
-        ));
-        if seen == Some(true) {
+            o.push(format!(
+                "<g>{}<circle cx=\"{cx}\" cy=\"{}\" r=\"{RADIO}\" fill=\"{relleno}\" stroke=\"{t}\" stroke-width=\"2\" class=\"hito\"/></g>",
+                figure::node_title(&format!("{} — {}", first.name, first.loc)),
+                py_num(cy)
+            ));
+        }
+        if any_seen {
             o.push(format!(
                 "<circle cx=\"{cx}\" cy=\"{}\" r=\"{}\" fill=\"none\" stroke=\"{t}\" stroke-width=\"1\" opacity=\".33\"/>",
                 py_num(cy),
@@ -261,14 +301,22 @@ pub fn draw(tree: &JourneyTree, lane_of: &dyn Fn(&str) -> String) -> String {
         o.push(format!(
             "<text x=\"{cx}\" y=\"{}\" class=\"step\" text-anchor=\"middle\">{}</text>",
             py_num(ty),
-            figure::escape(&first_n(&p.name, 26))
+            figure::escape(&first_n(&first.name, 26))
         ));
         let mut sub = Vec::new();
-        if p.veces > 1 {
-            sub.push(format!("×{}", p.veces));
-        }
-        if p.echo_note {
-            sub.push(format!("↑ {} steps ya narrados", p.hidden));
+        if multi {
+            sub.push(format!("{} steps", members.len()));
+            let hidden: i64 = members.iter().map(|&j| steps[j].hidden).sum();
+            if hidden > 0 {
+                sub.push(format!("↑ {hidden} already told"));
+            }
+        } else {
+            if first.veces > 1 {
+                sub.push(format!("×{}", first.veces));
+            }
+            if first.echo_note {
+                sub.push(format!("↑ {} steps already told", first.hidden));
+            }
         }
         if !sub.is_empty() {
             let ty2 = ty + if arriba { -12.0 } else { 13.0 };
@@ -301,6 +349,7 @@ pub const CSS: &str = "
 .journey .lane-proj{font:11px ui-monospace,monospace; opacity:.85}
 .journey .step{font:12px ui-monospace,SFMono-Regular,monospace; fill:var(--ink)}
 .journey .step-sub{font:600 10.5px system-ui,sans-serif; fill:var(--accent)}
+.journey .grupo{cursor:pointer; outline:none}
 .journey .hito{transition:r .12s ease-out}
 .journey .hito:hover{r:10}
 ";

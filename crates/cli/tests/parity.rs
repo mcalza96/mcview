@@ -413,8 +413,16 @@ fn flow_mermaid_and_html_over_fixture() {
     let (code, out, _err) = run(&dir, &["--orient", "App", "--flow", "--html"]);
     assert_eq!(code, 0);
     assert!(out.starts_with("<!doctype html>"), "página completa, fue: {out:.80}");
-    assert!(out.contains("<h2>Temperatura</h2>"), "sección de temperatura");
-    assert!(out.contains("<h2>El route</h2>"), "sección de ruta");
+    assert!(out.contains("<h2>Temperature</h2>"), "sección de temperatura");
+    assert!(out.contains("<h2>The route</h2>"), "sección de ruta");
+    assert!(
+        out.contains("<svg"),
+        "la ruta se dibuja con DIA-02, no con texto mermaid"
+    );
+    assert!(
+        !out.contains("<pre class=\"mermaid\">"),
+        "sin figura mermaid en la página"
+    );
     let (code, out, _err) = run(&dir, &["--orient", "App", "--flow", "--json"]);
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).expect("JSON válido");

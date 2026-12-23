@@ -732,6 +732,7 @@ mod tests {
             mass_pct: 1.0,
             symbols: 1,
             files: vec!["a/x.rs".to_owned()],
+            sublabel: None,
         }
     }
 

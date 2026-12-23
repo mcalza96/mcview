@@ -311,10 +311,21 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
             }
             _ => String::new(),
         };
-        let tip = format!(
-            "{} — {:.1}% mass, {} symbols{}",
-            n.name, n.mass_pct, n.symbols, files_suffix
-        );
+        // A node with a drawn sublabel override (T-DIA-04: route and
+        // neighbourhood boxes are not modules) says that sublabel in
+        // its tooltip instead of a mass it does not have. The layout
+        // writes the override verbatim, so the mass form is the one
+        // plain module diagrams always carry here.
+        let tip = if n.sublabel
+            == format!("{:.1}% mass · {} symbols", n.mass_pct, n.symbols)
+        {
+            format!(
+                "{} — {:.1}% mass, {} symbols{}",
+                n.name, n.mass_pct, n.symbols, files_suffix
+            )
+        } else {
+            format!("{} — {}{}", n.name, n.sublabel, files_suffix)
+        };
         let ncls = match n.change {
             Some(ChangeState::Added) => "node added",
             Some(ChangeState::Removed) => "node removed",

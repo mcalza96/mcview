@@ -1,7 +1,7 @@
 //! The strict gate in Rust (T-RUST-14A): `cargo test --workspace`, the
 //! selfchecks (`check_portability` and `check_python_ratchet`, ported from
-//! their Python originals, plus `check_golden_provenance` from T-RUST-19BZ),
-//! each run from the tree root.
+//! their Python originals, plus `check_golden_provenance` from T-RUST-19BZ
+//! and `check_invisibles` from T-SEG-03), each run from the tree root.
 //!
 //! Since T-RUST-19DY it also takes `-p PAQUETE` selectors (or `--workspace`):
 //! the tests run for those packages and every own check still runs. With
@@ -41,6 +41,7 @@
 //! against `rustc`'s MIR; all four are separate commands, never the gate.
 
 mod golden_provenance;
+mod invisibles;
 mod latencia;
 mod oraculo_rust;
 mod portability;
@@ -55,8 +56,9 @@ use xtask::{corpus, util};
 
 /// The checks, in the sorted order the Python glob produced (the new
 /// `check_golden_provenance` keeps its place in that order).
-const CHECK_LABELS: [&str; 3] = [
+const CHECK_LABELS: [&str; 4] = [
     "selfcheck/check_golden_provenance",
+    "selfcheck/check_invisibles",
     "selfcheck/check_portability.py",
     "selfcheck/check_python_ratchet.py",
 ];
@@ -709,6 +711,7 @@ fn run_check(label: &str, root: &Path) -> i32 {
     // stderr only when the check fails, so a CI log says WHY.
     let (code, lines) = match label {
         "selfcheck/check_golden_provenance" => golden_provenance::check(root),
+        "selfcheck/check_invisibles" => invisibles::check(root),
         "selfcheck/check_portability.py" => portability::check(root),
         "selfcheck/check_python_ratchet.py" => python_ratchet::check(root),
         _ => (2, Vec::new()),

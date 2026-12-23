@@ -1,8 +1,8 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
 # Gate estricto de 12 (D-5 + D-8 + D-10, OK del dueño vía PO): el crate `xtask`
-# corre `cargo test --workspace` y los tres selfchecks (check_golden_provenance,
-# check_portability y check_python_ratchet). Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
+# corre `cargo test --workspace` y los cuatro selfchecks (check_golden_provenance,
+# check_invisibles, check_portability y check_python_ratchet). Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
 # el JUnit se escribe siempre, también en rojo.
 gate = "cargo run --quiet -p xtask -- ."
 # T-RUST-19EJ (issue #338): selection over the touched crates plus their dependents (`{seleccion}`, expanded by the motor vía `[seleccion]` de abajo); `xtask --entrega` honra la selección aun si el diff sale de `crates/<unidad>/src/`, dice en una línea que es parcial, y la suite completa decide al merge.

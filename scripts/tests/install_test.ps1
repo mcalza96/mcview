@@ -287,6 +287,69 @@ try {
   if ($HashAntes -eq $HashDespues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
   $Restos = @(Get-ChildItem -LiteralPath (Join-Path $P11 'bin') -Force | Where-Object { $_.Name -like '.*tmp*' })
   if ($Restos.Count -eq 0) { Ok 'no deja temporales' } else { Falla "dejo $($Restos.Name -join ', ')" }
+
+  # --- 12. uninstall.ps1 (T-ONB-12): PATH del usuario y corrida completa.
+  $Uninstall = Join-Path $Root 'scripts\uninstall.ps1'
+  if (-not (Test-Path -LiteralPath $Uninstall)) {
+    Falla 'falta scripts\uninstall.ps1'
+  } else {
+    # 12a. Con una clave temporal (nunca el PATH real): sale solo la
+    # carpeta del instalador, duplicada o no; lo demas queda crudo.
+    $McviewUninstallSkipMain = $true
+    . $Uninstall
+    $ClaveUPath = 'Software\mcview-uninstall-test-' + [guid]::NewGuid().ToString('N')
+    $ClaveU = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($ClaveUPath)
+    try {
+      $ClaveU.SetValue('Path', '%USERPROFILE%\bin;C:\Herramientas;C:\mcview\bin;C:\mcview\bin', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+      $cambioU = Remove-UserPathEntry $ClaveU 'C:\mcview\bin'
+      $NuevoU = [string]$ClaveU.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      Write-Host "## uninstall PATH: '$NuevoU' ($($ClaveU.GetValueKind('Path')))"
+      if ($cambioU -and $NuevoU -eq '%USERPROFILE%\bin;C:\Herramientas') { Ok 'uninstall quita solo la carpeta del instalador, sin expandir' } else { Falla "uninstall dejo el PATH '$NuevoU'" }
+      if ($ClaveU.GetValueKind('Path') -eq 'ExpandString') { Ok 'uninstall conserva el tipo ExpandString' } else { Falla "uninstall cambio el tipo a $($ClaveU.GetValueKind('Path'))" }
+      $cambioU2 = Remove-UserPathEntry $ClaveU 'C:\mcview\bin'
+      $OtraU = [string]$ClaveU.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      if (-not $cambioU2 -and $OtraU -eq $NuevoU) { Ok 'uninstall no toca las entradas ajenas' } else { Falla 'uninstall toco el PATH por segunda vez' }
+    } finally {
+      if ($ClaveU) { $ClaveU.Close() }
+      [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($ClaveUPath, $false)
+    }
+
+    # 12b. Corrida completa sobre un prefijo temporal: retira el
+    # binario y el estado, y nombra lo que queda en los agentes. La
+    # carpeta temporal no esta en el PATH real del usuario, asi que
+    # la corrida no lo escribe.
+    $P12u = Join-Path $Tmp 'p12u'
+    New-Item -ItemType Directory -Path (Join-Path $P12u 'bin') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $P12u 'share\mcview-rust') -Force | Out-Null
+    Copy-Item -LiteralPath $Exe -Destination (Join-Path $P12u 'bin\mcview.exe') -Force
+    Set-Content -LiteralPath (Join-Path $P12u 'share\mcview-rust\installed-version.txt') -Value 'mcview 9.9.9' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $P12u 'share\mcview-rust\installed-sha.txt') -Value ('0' * 64) -Encoding ASCII
+    $pathUpdateAntes = $env:MCVIEW_NO_PATH_UPDATE
+    Remove-Item -LiteralPath 'env:MCVIEW_NO_PATH_UPDATE' -ErrorAction SilentlyContinue
+    $eapU = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $outU = & $Pwsh -NoProfile -File $Uninstall -Prefix $P12u 2>&1 | Out-String
+      $codeU = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $eapU
+      if ($null -eq $pathUpdateAntes) {
+        Remove-Item -LiteralPath 'env:MCVIEW_NO_PATH_UPDATE' -ErrorAction SilentlyContinue
+      } else {
+        $env:MCVIEW_NO_PATH_UPDATE = $pathUpdateAntes
+      }
+    }
+    Write-Host "## uninstall.ps1 sobre lo instalado (exit=$codeU)"
+    Write-Host $outU
+    if ($codeU -eq 0) { Ok 'uninstall.ps1 sale 0' } else { Falla "uninstall.ps1 salio $codeU" }
+    if (-not (Test-Path -LiteralPath (Join-Path $P12u 'bin\mcview.exe'))) { Ok 'uninstall.ps1 retira mcview.exe' } else { Falla 'uninstall.ps1 dejo mcview.exe' }
+    if (-not (Test-Path -LiteralPath (Join-Path $P12u 'share\mcview-rust\installed-version.txt'))) { Ok 'uninstall.ps1 retira el estado' } else { Falla 'uninstall.ps1 dejo el estado' }
+    if ($outU -match 'mcview setup --remove') { Ok 'uninstall.ps1 dice que corra mcview setup --remove antes' } else { Falla 'uninstall.ps1 no dice mcview setup --remove' }
+    if ($outU -match 'What remains in your agents') { Ok 'uninstall.ps1 nombra lo que queda en los agentes' } else { Falla 'uninstall.ps1 no nombra lo que queda' }
+    if ($outU -match 'MCP server registration') { Ok 'uninstall.ps1 nombra el registro MCP que queda' } else { Falla 'uninstall.ps1 no nombra el registro MCP' }
+    if ($outU -match 'skill copy') { Ok 'uninstall.ps1 nombra la skill que queda' } else { Falla 'uninstall.ps1 no nombra la skill' }
+    if ($outU -match 'hook entries') { Ok 'uninstall.ps1 nombra los hooks que quedan' } else { Falla 'uninstall.ps1 no nombra los hooks' }
+  }
 } finally {
   Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

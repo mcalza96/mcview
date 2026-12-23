@@ -612,8 +612,7 @@ pub(crate) fn homonym_entries(
 /// `os.walk` order (`order`, from `collect::walk_order`) because
 /// `analyze`'s stable sorts break ties by first appearance — file-sorted
 /// order would re-order same-size groups and equal-volume pairs against
-/// Python. Files without a walk position (embedder-pushed facts) fall
-/// last, tie-broken by path, deterministically.
+/// Python. A file without a walk position falls last, tie-broken by path.
 pub(crate) fn duplicate_entries(
     facts: &BTreeMap<String, FileFacts>,
     cfg: &FactsConfig,
@@ -1528,8 +1527,8 @@ pub(crate) fn weave_project_config(
 }
 
 /// Symbols under `#[test]`/`#[cfg(test)]`, from the `test` decorator the
-/// extractor marks them with. Shared by `--diff` and `--orient` so both
-/// answer "is this symbol test?" the same way (T-RUST-19DF).
+/// extractor marks them with, for `--diff`. `--orient` reads the same
+/// decorator one file at a time (`TestScope`).
 fn test_symbols<'a>(
     decorators: impl IntoIterator<Item = (&'a String, &'a mcview_facts::DecoratorEntry)>,
 ) -> mcview_views::product::TestSymbols {
@@ -1627,10 +1626,6 @@ fn product_uses(
     out.into_iter().collect()
 }
 
-/// Snapshot para `--diff` (`views/diff.py:Snapshot.__init__`) desde
-/// los hechos ya recogidos: símbolos por (file, name) con su área,
-/// niveles dead/weak sin línea, filas de calor y huellas/gramas de
-/// esqueleto de las funciones no excluidas.
 /// The facts `--diff` reads (T-OPT-08): attribute ref sites, function
 /// skeletons, decorators and the owner type of each method. Everything else
 /// in `FileFacts` is skipped by the projection, not built and dropped.
@@ -1694,6 +1689,9 @@ impl crate::FactsSubset for DiffSubset {
     }
 }
 
+/// Snapshot para `--diff` desde los hechos ya recogidos: símbolos por
+/// (file, name) con su área, niveles sin línea, filas de calor, gramas de
+/// esqueleto de las funciones no excluidas, aristas y usos de producto.
 pub(crate) fn snapshot_from(
     facts: &BTreeMap<String, DiffFileFacts>,
     cfg: &FactsConfig,
@@ -1918,8 +1916,9 @@ pub(crate) fn snapshot_from(
     }
 }
 
-/// `mcview.py --exists` sobre el índice fresco: extrae el candidato
-/// Python y delega la consulta en `mcview_views::exists::query`.
+/// La consulta de `--exists`: extrae el candidato en su lenguaje (`lang`)
+/// y la delega en `mcview_views::exists::query` sobre los archivos de ese
+/// mismo lenguaje.
 pub(crate) fn exists_query(
     root: &Path,
     cfg: &FactsConfig,

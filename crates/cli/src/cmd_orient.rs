@@ -334,7 +334,8 @@ fn print_flow_rows(
 /// El dict `flow` de `mcview.py` como JSON: claves del trace, luego
 /// `usan`/`depende`/`target` y, si hay servicios, `services`/
 /// `compartidos`/`files_total` (en ese orden de inserción, como Python).
-/// `crossings` solo está con `--cross`.
+/// `crossings` solo está con `--cross`, y completo: los de `outcome` son los
+/// del diagrama, sin archivos.
 pub(crate) fn flow_json(
     outcome: &mcview_views::flow::FlowOutcome,
     target: &str,
@@ -379,6 +380,23 @@ pub(crate) fn flow_json(
         );
     }
     serde_json::Value::Object(obj)
+}
+
+/// Cuelga los cruces de `--cross` de la ruta: es de donde los lee el diagrama.
+fn draw_crossings(
+    outcome: &mut mcview_views::flow::FlowOutcome,
+    c: &mcview_views::seams::Crossings,
+) {
+    use mcview_views::flow::{FlowCrossing, FlowCrossings, FlowOutcome};
+    let FlowOutcome::Traced(r) = outcome else {
+        return;
+    };
+    let brief = |xs: &[mcview_views::seams::Crossing]| {
+        xs.iter()
+            .map(|x| FlowCrossing { project: x.project.clone(), literal: x.literal.clone() })
+            .collect()
+    };
+    r.crossings = FlowCrossings { entra: brief(&c.entra), sale: brief(&c.sale) };
 }
 
 /// Espejo de `views/seams.py:print_crossings`.
@@ -524,7 +542,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             // --flow: la ruta del target (T-RUST-05C) con vecinos por
             // línea de trabajo y servicios, derivada por el índice;
             // aquí solo se presenta.
-            let flow_data: Option<mcview_index::FlowData> = if args.flow {
+            let mut flow_data: Option<mcview_index::FlowData> = if args.flow {
                 Some(index.flow_for(&brief))
             } else {
                 None
@@ -542,6 +560,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
                 } else {
                     None
                 };
+            if let (Some(cr), Some(fd)) = (&crossings, &mut flow_data) {
+                draw_crossings(&mut fd.outcome, cr);
+            }
             if args.html {
                 if let Some(fd) = &flow_data {
                     let files_set: BTreeSet<String> =

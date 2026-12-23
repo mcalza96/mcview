@@ -765,6 +765,143 @@ fn next_app_dir_is_a_product_root_and_page_is_not_dead() {
 }
 
 #[test]
+fn react_email_emails_dir_is_product_and_template_not_dead() {
+    // T-RUST-19EQ (A): un paquete con `react-email` en dependencias carga
+    // por convención todo su `emails/`; esa carpeta va a `dirs` y a
+    // `product_dirs` como las demás convenciones, y la plantilla (su
+    // tipo de props y su componente) no sale DEAD.
+    let dir = fixture("emaileqdefecto");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/package.json",
+        "{\"name\": \"correo19eq\", \"dependencies\": {\"react-email\": \"2.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/emails/bienvenida.tsx",
+        "type BienvenidaProps = { nombre: string };\nexport default function Bienvenida({ nombre }: BienvenidaProps) { return nombre; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        dirs.contains("packages/correo/emails/"),
+        "dirs lleva emails/ del paquete react-email: {dirs}"
+    );
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("packages/correo/emails/"),
+        "product lleva emails/: {prod}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(!out.contains("bienvenida.tsx"), "la plantilla vive: {out}");
+    assert!(!out.contains("Bienvenida"), "props y componente viven: {out}");
+}
+
+#[test]
+fn react_email_dir_flag_dir_is_product_and_not_dead() {
+    // T-RUST-19EQ (A): con `--dir` en `email dev`/`email export` manda esa
+    // carpeta, declarada como la convención por defecto cuando no hay flag.
+    let dir = fixture("emaileqdir");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/package.json",
+        "{\"name\": \"correo19eq\", \"dependencies\": {\"react-email\": \"2.0.0\"}, \"scripts\": {\"email\": \"email dev --dir plantillas\", \"email:export\": \"email export --dir=plantillas\"}}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/plantillas/despedida.tsx",
+        "export default function Despedida() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("packages/correo/plantillas/"),
+        "product lleva la carpeta de --dir: {prod}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        !out.contains("despedida.tsx"),
+        "la plantilla de --dir vive: {out}"
+    );
+}
+
+#[test]
+fn emails_dir_without_react_email_dep_stays_dead() {
+    // T-RUST-19EQ (A), contrario: sin `react-email` en dependencias, una
+    // carpeta `emails/` es un módulo común y su plantilla sigue DEAD.
+    let dir = fixture("emaileqsin");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/package.json",
+        "{\"name\": \"correo19eq\", \"dependencies\": {\"otro19eq\": \"2.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/emails/bienvenida.tsx",
+        "export default function Bienvenida() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        !dirs.contains("packages/correo/emails/"),
+        "sin la dependencia emails/ no se declara: {dirs}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        out.contains("bienvenida.tsx"),
+        "la plantilla sin convención sigue DEAD: {out}"
+    );
+}
+
+#[test]
 fn scripts_inside_src_root_is_not_auxiliary() {
     // T-RUST-18C: un `scripts/` dentro de la raíz de código (root = src,
     // como `src/scripts/` de isbetter.ai) es producto, no auxiliary.

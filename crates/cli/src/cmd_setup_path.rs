@@ -424,6 +424,160 @@ pub(crate) fn con_bloque(
     }
 }
 
+/// Quita de `texto` el bloque entre marcas, y solo ese bloque: lo de
+/// afuera (incluida una línea `PATH` escrita a mano) queda byte a byte.
+/// `Ok(None)` = no hay bloque. Error = hay marcas pero el bloque no es el
+/// nuestro tal cual (una sola marca, marcas duplicadas o en orden
+/// invertido, o contenido distinto de la única línea de `PATH` que
+/// `setup` escribe): el texto no se toca y quien llama lo nombra.
+pub(crate) fn sin_bloque(texto: &str) -> Result<Option<String>, String> {
+    let trozos: Vec<&str> = texto.split_inclusive('\n').collect();
+    let inicios: Vec<usize> = trozos
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| es_marca(t, MARCA_INICIO))
+        .map(|(i, _)| i)
+        .collect();
+    let fines: Vec<usize> = trozos
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| es_marca(t, MARCA_FIN))
+        .map(|(i, _)| i)
+        .collect();
+    let (b, e) = match (inicios.as_slice(), fines.as_slice()) {
+        ([], []) => return Ok(None),
+        ([b], [e]) if b < e => (*b, *e),
+        _ => {
+            return Err(
+                "unbalanced or duplicated mcview PATH block markers".to_owned()
+            )
+        }
+    };
+    let adentro: Vec<&str> = trozos[b + 1..e]
+        .iter()
+        .map(|t| t.trim())
+        .collect();
+    let es_nuestra = adentro.len() == 1
+        && (asigna_path(adentro[0]) || fish_agrega_path(adentro[0]));
+    if !es_nuestra {
+        return Err(
+            "the mcview PATH block was edited by hand (it does not hold the \
+             single PATH line setup writes)"
+                .to_owned(),
+        );
+    }
+    let mut out = String::new();
+    for t in &trozos[..b] {
+        out.push_str(t);
+    }
+    for t in &trozos[e + 1..] {
+        out.push_str(t);
+    }
+    Ok(Some(out))
+}
+
+/// Lo que `quitar_de_perfil` hizo (o no hizo) sobre un perfil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CambioQuitar {
+    /// No había bloque: no se escribió nada.
+    SinBloque,
+    /// Se quitó el bloque; `borrado` = el archivo quedó sin contenido,
+    /// era el que `setup` creó (sin copia previa suya) y se borró.
+    Quitado { borrado: bool },
+}
+
+/// Un perfil que `setup` puede elegir, con la terminal a la que pertenece
+/// (para `--remove`: la terminal pudo cambiar desde que se instaló).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PerfilCandidato {
+    pub perfil: PathBuf,
+    pub shell: Shell,
+}
+
+/// Todos los perfiles que `setup` puede elegir para este hogar, sin
+/// repetir: el de `bash` en Linux (`.bashrc`) o en macOS (los tres que
+/// lee un `bash` de login, en orden), el de `zsh` (`$ZDOTDIR/.zshrc` si
+/// está definida y no vacía, si no `~/.zshrc`), el de `fish`
+/// (`$XDG_CONFIG_HOME/fish/config.fish` o `~/.config/fish/config.fish`)
+/// y el POSIX (`.profile`).
+pub(crate) fn perfiles_candidatos(
+    hogar: &Path,
+    xdg_config_home: Option<&Path>,
+    zdotdir: Option<&Path>,
+    es_macos: bool,
+) -> Vec<PerfilCandidato> {
+    let mut vistos: Vec<PathBuf> = Vec::new();
+    let mut out: Vec<PerfilCandidato> = Vec::new();
+    let mut push = |perfil: PathBuf, shell: Shell| {
+        if !vistos.contains(&perfil) {
+            vistos.push(perfil.clone());
+            out.push(PerfilCandidato { perfil, shell });
+        }
+    };
+    if es_macos {
+        for nombre in PERFILES_BASH_MACOS {
+            push(hogar.join(nombre), Shell::Bash);
+        }
+    } else {
+        push(hogar.join(".bashrc"), Shell::Bash);
+    }
+    push(
+        perfil_para(Shell::Zsh, hogar, xdg_config_home, zdotdir, false),
+        Shell::Zsh,
+    );
+    push(
+        perfil_para(Shell::Fish, hogar, xdg_config_home, zdotdir, false),
+        Shell::Fish,
+    );
+    push(hogar.join(".profile"), Shell::Posix);
+    out
+}
+
+/// Quita el bloque de `setup` del perfil de disco, sin escribir nada
+/// desde la copia previa: se edita el texto actual y se escribe el
+/// resultado (`fs::write` sigue un enlace simbólico y conserva los
+/// permisos del archivo). Si el resultado queda sin contenido y no hay
+/// copia previa de `setup` (el archivo no existía cuando `setup` lo
+/// tocó: lo creó `setup`), el archivo se borra; si lo había creado el
+/// usuario (hay copia previa), queda aunque quede vacío. Un bloque
+/// malo o un error de lectura no tocan el archivo.
+pub(crate) fn quitar_de_perfil(perfil: &Path) -> Result<CambioQuitar, String> {
+    let texto = match std::fs::read_to_string(perfil) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(CambioQuitar::SinBloque)
+        }
+        Err(e) => {
+            return Err(format!(
+                "could not read {}: {e}; it was not touched",
+                perfil.display()
+            ))
+        }
+    };
+    let nuevo = match sin_bloque(&texto) {
+        Ok(None) => return Ok(CambioQuitar::SinBloque),
+        Ok(Some(n)) => n,
+        Err(e) => {
+            return Err(format!(
+                "{}: {e}; it was not touched",
+                perfil.display()
+            ))
+        }
+    };
+    let es_enlace = std::fs::symlink_metadata(perfil)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if nuevo.is_empty() && !ruta_backup(perfil).exists() && !es_enlace {
+        std::fs::remove_file(perfil).map_err(|e| {
+            format!("could not remove {}: {e}", perfil.display())
+        })?;
+        return Ok(CambioQuitar::Quitado { borrado: true });
+    }
+    std::fs::write(perfil, &nuevo)
+        .map_err(|e| format!("could not write {}: {e}", perfil.display()))?;
+    Ok(CambioQuitar::Quitado { borrado: false })
+}
+
 fn sin_hogar() -> EstadoPath {
     EstadoPath::NoAplica(
         "HOME is not set; setup cannot edit your shell profile".to_owned(),
@@ -1090,6 +1244,102 @@ mod tests {
         let p = plan_path(None, None, None, None, false, true, false, &d);
         assert!(matches!(p.estado, EstadoPath::NoAplica(_)));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sin_bloque_quita_solo_el_bloque_y_conserva_lo_demas() {
+        let d = dir();
+        // Bloque en el medio, con una línea PATH a mano fuera del bloque:
+        // sale solo el bloque, byte a byte el resto.
+        let manual = format!("export PATH=\"{}:$PATH\"\n", d.display());
+        let texto = format!(
+            "# mia\n{manual}{MARCA_INICIO}\n{}\n{MARCA_FIN}\nexport EDITOR=vim\n",
+            linea_para(Shell::Bash, &d)
+        );
+        assert_eq!(
+            sin_bloque(&texto).unwrap(),
+            Some(format!("# mia\n{manual}export EDITOR=vim\n"))
+        );
+        // Sin bloque: nada que quitar. Bloque de fish: su línea vale.
+        assert_eq!(sin_bloque("# mia\n").unwrap(), None);
+        let pez = format!("antes\n{}\ndespues\n", bloque_para(Shell::Fish, &d));
+        assert_eq!(sin_bloque(&pez).unwrap(), Some("antes\ndespues\n".to_owned()));
+        // Una marca sola, duplicada o invertida: error, no se toca.
+        for malo in [
+            format!("{MARCA_INICIO}\nexport EDITOR=vim\n"),
+            format!("export EDITOR=vim\n{MARCA_FIN}\n"),
+            format!("{MARCA_FIN}\nx\n{MARCA_INICIO}\n"),
+        ] {
+            assert!(sin_bloque(&malo).is_err(), "{malo}");
+        }
+        // Editado a mano (otra línea además de la de PATH, o vacío): error.
+        for malo in [
+            format!("{MARCA_INICIO}\n{}\nexport EDITOR=vim\n{MARCA_FIN}\n", linea_para(Shell::Bash, &d)),
+            format!("{MARCA_INICIO}\n{MARCA_FIN}\n"),
+        ] {
+            let err = sin_bloque(&malo).unwrap_err();
+            assert!(err.contains("edited by hand"), "{err}");
+        }
+    }
+
+    #[test]
+    fn quitar_borra_el_perfil_creado_por_setup_y_conserva_el_del_usuario() {
+        let base = temporal("quitar");
+        let d = dir();
+        // Creado por setup (sin copia previa): queda vacío y se borra.
+        let perfil = base.join(".zshrc");
+        asegurar_en_perfil(&perfil, Shell::Zsh, &d, None).unwrap();
+        assert!(!ruta_backup(&perfil).exists());
+        let r = quitar_de_perfil(&perfil).unwrap();
+        assert_eq!(r, CambioQuitar::Quitado { borrado: true });
+        assert!(!perfil.exists(), "el perfil creado por setup se borró");
+        // Del usuario (hay copia previa): queda aunque quede vacío.
+        let perfil = base.join(".bashrc");
+        std::fs::write(&perfil, "# mia\n").unwrap();
+        asegurar_en_perfil(&perfil, Shell::Bash, &d, None).unwrap();
+        std::fs::write(&perfil, format!("{}\n", bloque_para(Shell::Bash, &d))).unwrap();
+        let r = quitar_de_perfil(&perfil).unwrap();
+        assert_eq!(r, CambioQuitar::Quitado { borrado: false });
+        assert_eq!(std::fs::read_to_string(&perfil).unwrap(), "");
+        // Segunda vez: sin bloque, sin cambios.
+        assert_eq!(quitar_de_perfil(&perfil).unwrap(), CambioQuitar::SinBloque);
+        // Bloque malo: error y archivo intacto.
+        let malo = format!("{MARCA_INICIO}\nexport EDITOR=vim\n");
+        std::fs::write(&perfil, &malo).unwrap();
+        assert!(quitar_de_perfil(&perfil).is_err());
+        assert_eq!(std::fs::read_to_string(&perfil).unwrap(), malo);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn los_perfiles_candidatos_cubren_todas_las_terminal() {
+        let hogar = hogar();
+        let xdg = hogar.join(".config");
+        let zdot = hogar.join("zdot");
+        let linux = perfiles_candidatos(&hogar, Some(&xdg), Some(&zdot), false);
+        let rutas: Vec<PathBuf> = linux.iter().map(|c| c.perfil.clone()).collect();
+        assert_eq!(
+            rutas,
+            vec![
+                hogar.join(".bashrc"),
+                zdot.join(".zshrc"),
+                xdg.join("fish").join("config.fish"),
+                hogar.join(".profile"),
+            ]
+        );
+        // macOS: los tres perfiles de bash de login, sin repetir .profile.
+        let mac = perfiles_candidatos(&hogar, None, None, true);
+        let rutas: Vec<PathBuf> = mac.iter().map(|c| c.perfil.clone()).collect();
+        assert_eq!(
+            rutas,
+            vec![
+                hogar.join(".bash_profile"),
+                hogar.join(".bash_login"),
+                hogar.join(".profile"),
+                hogar.join(".zshrc"),
+                hogar.join(".config/fish/config.fish"),
+            ]
+        );
     }
 
     #[test]

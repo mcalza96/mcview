@@ -37,6 +37,7 @@ mod cmd_seams;
 mod cmd_sequence;
 mod cmd_services;
 mod cmd_status;
+mod cmd_setup;
 mod cmd_skill;
 mod cmd_summary;
 mod cmd_update;
@@ -204,6 +205,7 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
+  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, and show the plan (nothing is written yet)
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
   mcview update [--check] [--json]    update mcview itself; the only command that uses the network
@@ -211,7 +213,7 @@ Agents:
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json]\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");
@@ -238,12 +240,12 @@ const KNOWN: &[&str] = &[
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
     "--atlas", "--diagram", "--archify", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
     "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
-    "--json-stdin", "--git", "--help", "hook", "skill", "update",
+    "--json-stdin", "--git", "--help", "hook", "skill", "setup", "update",
 ];
 
 /// La parecida más cercana a lo escrito, si la distancia la vuelve
-/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `setup` y
-/// `doctor` no tienen parecida y no se inventa ninguna.
+/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `doctor`
+/// no tiene parecida y no se inventa ninguna.
 fn suggestion(other: &str) -> Option<&'static str> {
     let raw = other.split('=').next().unwrap_or(other);
     let buscado = raw.trim_start_matches('-');
@@ -510,6 +512,11 @@ fn main() {
         }
         if raw.first().map(String::as_str) == Some("skill") {
             std::process::exit(cmd_skill::run(&raw[1..]));
+        }
+        // T-ONB-08: `setup` detecta y muestra el plan; en esta parte no
+        // lee el proyecto (no abre el índice) ni escribe nada.
+        if raw.first().map(String::as_str) == Some("setup") {
+            std::process::exit(cmd_setup::run(&raw[1..]));
         }
     }
     let args = parse_args();

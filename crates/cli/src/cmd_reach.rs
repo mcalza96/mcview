@@ -1,16 +1,16 @@
 use super::Ctx;
 use super::cmd_common::{py_slice_len};
-use super::cmd_seams::{is_empty, NOT_DETECTED_YET};
+use super::cmd_seams::why_empty;
 
 /// Espejo de `views/seams.py:print_reach`.
-fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64, undetected: bool) {
+fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64, empty: Option<&str>) {
     println!("\n  REACHABILITY BY NAME — {} exported literals\n", rows.len());
     for e in mcview_views::seams::REACH_STATUSES {
         let n = rows.iter().filter(|f| f.status == e).count();
         println!("    {n:4}  {e}");
     }
-    if undetected {
-        println!("\n  {NOT_DETECTED_YET}");
+    if let Some(why) = empty {
+        println!("\n  {why}");
         return;
     }
     if rows.is_empty() {
@@ -48,6 +48,18 @@ fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64, undetected
     println!("  make it selectable write it (docs, tests): it looks alive and is never offered.");
 }
 
+/// La declaración no es una mención: `file` solo cuenta si escribe `lit` más
+/// veces de las que lo declara.
+fn only_declares(file: &str, lit: &str, locs: &[String]) -> bool {
+    let declared = locs
+        .iter()
+        .filter_map(|l| l.rsplit_once(':'))
+        .filter(|(rel, _)| std::path::Path::new(file).ends_with(rel))
+        .count();
+    declared > 0
+        && std::fs::read_to_string(file).is_ok_and(|txt| txt.matches(lit).count() <= declared)
+}
+
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let index = &mut ctx.index;
@@ -62,13 +74,20 @@ pub(crate) fn run(ctx: &mut Ctx) {
     lits.dedup();
     let root_string = facts_cfg.root.to_string_lossy().into_owned();
     let mut excludes = facts_cfg.dir_excludes();
-    let mentions = mcview_views::seams::scan_mentions(
+    let mut mentions = mcview_views::seams::scan_mentions(
         &lits,
         &facts_cfg.root,
         &[root_string],
         &mut excludes,
         mcview_views::seams::DEFAULT_TOPE_BYTES,
     );
+    if let Some(tools) = cat.exports.get("tool") {
+        for (lit, locs) in tools {
+            if let Some(files) = mentions.get_mut(lit) {
+                files.retain(|f| !only_declares(f, lit, locs));
+            }
+        }
+    }
     let seams_table = match &facts_cfg.seams {
         toml::Value::Table(t) => Some(t),
         _ => None,
@@ -91,14 +110,14 @@ pub(crate) fn run(ctx: &mut Ctx) {
         &["tool".to_owned()],
         &str_list("selectors"),
     );
-    let undetected = cat.declarado && is_empty(&cat);
+    let empty = why_empty(&ctx.pcfg.name, &facts_cfg.language, &cat);
     if args.json {
-        if undetected {
-            eprintln!("  {NOT_DETECTED_YET}");
+        if let Some(why) = empty {
+            eprintln!("  {why}");
         }
         println!("{}", serde_json::to_string_pretty(&rows).unwrap());
         return;
     }
-    print_reach_rows(&rows, args.limit, undetected);
+    print_reach_rows(&rows, args.limit, empty.as_deref());
     return;
 }

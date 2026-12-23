@@ -41,6 +41,7 @@
 mod blob;
 pub mod collect;
 pub mod derived;
+mod seams;
 #[cfg(test)]
 mod test_env;
 pub mod timings;
@@ -1109,10 +1110,10 @@ impl Index {
         derived::services_declared(&self.cfg)
     }
 
-    /// The project's seam catalog (see `derived::catalog_for` for the
-    /// declared empty-observations delta).
+    /// The project's seam catalog, read from its sources on every call;
+    /// empty and undeclared without `[seams]`.
     pub fn seams_catalog(&self) -> mcview_views::seams::Catalog {
-        derived::catalog_for(&self.cfg)
+        seams::catalog(self)
     }
 
     /// Snapshot for `--diff` (`views/diff.py:Snapshot`) over this
@@ -1230,7 +1231,7 @@ impl Index {
 
     /// Build the workspace weave from the `mcview*.toml` files in
     /// `config_dir` (T-RUST-07C): each project is indexed on its own
-    /// and woven with its (empty-observations) seam catalog. The
+    /// and woven with its seam catalog. The
     /// principal index is not reused — the weave is its own union.
     pub fn weave_for(config_dir: &Path) -> Result<mcview_graph::weave::Weave, String> {
         let configs = mcview_graph::weave::workspace_configs(config_dir);
@@ -1239,7 +1240,7 @@ impl Index {
         for (label, path) in &configs {
             let idx = Index::open(path)?;
             let graph = mcview_graph::build(idx.facts(), idx.config());
-            let cat = derived::catalog_for(idx.config());
+            let cat = idx.seams_catalog();
             projects.insert(
                 label.clone(),
                 mcview_graph::weave::ProjectInput {
@@ -1296,17 +1297,14 @@ impl Index {
         }
     }
 
-    fn seams_declared(cfg: &Config) -> bool {
-        matches!(&cfg.seams, toml::Value::Table(t) if !t.is_empty())
-    }
-
     /// Catalogs of every workspace project declaring `[seams]`, by
     /// project name (`mcview.py --bridges` / `--cross` inputs;
-    /// `views/seams.py:workspace_catalogs`).
+    /// `views/seams.py:workspace_catalogs`), and the language of each: an
+    /// empty catalog means something else where seams are not detected.
     pub fn bridges_catalogs(
         config_dir: &Path,
-    ) -> BTreeMap<String, mcview_views::seams::Catalog> {
-        let mut out: BTreeMap<String, mcview_views::seams::Catalog> = BTreeMap::new();
+    ) -> (BTreeMap<String, mcview_views::seams::Catalog>, BTreeMap<String, String>) {
+        let mut out = (BTreeMap::new(), BTreeMap::new());
         let Ok(entries) = std::fs::read_dir(config_dir) else {
             return out;
         };
@@ -1324,13 +1322,14 @@ impl Index {
             let Ok(cfg) = Config::load(&path) else {
                 continue;
             };
-            if !Self::seams_declared(&cfg) {
+            if !seams::declared(&cfg) {
                 continue;
             }
             let Ok(idx) = Index::open(&path) else {
                 continue;
             };
-            out.insert(cfg.name.clone(), derived::catalog_for(idx.config()));
+            out.0.insert(cfg.name.clone(), idx.seams_catalog());
+            out.1.insert(cfg.name, cfg.language);
         }
         out
     }
@@ -1343,8 +1342,8 @@ impl Index {
         config_dir: &Path,
     ) -> mcview_views::seams::Crossings {
         let own_name = self.cfg.name.clone();
-        let own = derived::catalog_for(&self.cfg);
-        let mut otros = Self::bridges_catalogs(config_dir);
+        let own = self.seams_catalog();
+        let (mut otros, _) = Self::bridges_catalogs(config_dir);
         otros.remove(&own_name);
         mcview_views::seams::crossings(&own, files, &otros)
     }
@@ -1414,7 +1413,7 @@ impl Index {
                     root: idx.cfg.root.to_string_lossy().into_owned(),
                     cfg: pcfg,
                     module: modelo.levels.module_,
-                    catalog: derived::catalog_for(idx.config()),
+                    catalog: idx.seams_catalog(),
                 },
             );
         }

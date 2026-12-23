@@ -39,9 +39,10 @@ release (downloaded with the system `curl`, `sha256` verified, replaced
 atomically; it is the only command that uses the network), and
 `mcview update --check` only reports whether an update is available.
 A binary the installer did not put there is not replaced: it says where it
-came from and how to update it. `mcview skill --setup claude|codex|opencode`
+came from and how to update it. `mcview skill --setup claude|codex|opencode|grok`
 installs the skill below from inside the binary (`--project` for the
-project folder, `--force` to overwrite a copy modified by hand), and
+project folder, `--force` to overwrite a copy modified by hand;
+`mcview skill --remove <agent>` deletes only manifest-intact files), and
 `update` refreshes the skill copies it installed and ends naming what is
 left (open MCP servers to restart, copies it did not touch).
 
@@ -122,15 +123,22 @@ tools, `references/instalar.md` install and per-agent MCP setup,
 `references/primera-vez.md` first-time setup and update,
 `references/procesos.md` processes in order, `references/diagramas.md`
 diagrams, `references/copias-que-derivaron.md` duplicates and drifted
-copies). Install it per agent with `mcview skill --setup claude|codex|opencode`
+copies). Install it per agent with `mcview skill --setup claude|codex|opencode|grok`
 (personal, or `--project` in the current project; a copy modified by hand is
-not overwritten without `--force`), or by copying the directory:
+not overwritten without `--force`), or by copying the directory.
+`mcview skill --remove <agent>` deletes only the files intact under the
+copy's manifest and names the rest.
 
 | agent | personal | project |
 |---|---|---|
-| Claude Code | `~/.claude/skills/mcview/` | `<project>/.claude/skills/mcview/` |
-| Codex | `~/.codex/skills/mcview/` | `<project>/.codex/skills/mcview/` |
-| opencode | alongside `opencode.json`, under `skills/mcview/` | `<project>/.opencode/skills/mcview/` |
+| Claude Code | `$CLAUDE_CONFIG_DIR/skills/mcview/` (else `~/.claude/skills/mcview/`) | `<project>/.claude/skills/mcview/` |
+| Codex | `~/.agents/skills/mcview/` | `<project>/.codex/skills/mcview/` |
+| opencode | alongside `opencode.json`, under `skills/mcview/` (`$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/`) | `<project>/.opencode/skills/mcview/` |
+| Grok | `$GROK_HOME/skills/mcview/` (else `~/.grok/skills/mcview/`) | `<project>/.grok/skills/mcview/` |
+
+Codex still reads a copy in the deprecated `$CODEX_HOME/skills/mcview/`
+(default `~/.codex/skills/mcview/`): new installs go to `~/.agents/skills/`,
+and `update` and `--remove` still handle an intact copy in the old folder.
 
 Fourteen tools, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
 server is global, pass `projectPath`: one process serves many repositories, and without it the

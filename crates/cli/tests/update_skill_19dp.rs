@@ -158,6 +158,10 @@ fn correr(exe: &Path, home: &Path, cwd: &Path, base: Option<&Path>, args: &[&str
         .env("TMP", &tmp)
         .env("TEMP", &tmp)
         .env_remove("MCVIEW_TARGET")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GROK_HOME")
         .env("MCVIEW_EXTRACT_NO_CACHE", "1");
     match base {
         Some(b) => {
@@ -306,7 +310,7 @@ fn update_el_consejo_para_la_skill_funciona_al_copiarlo() {
 
     // Copia personal sin manifiesto y con contenido de otra versión (codex):
     // sin --force, `skill --setup codex` respondería «looks modified».
-    let codex = home.join(".codex").join("skills").join("mcview");
+    let codex = home.join(".agents").join("skills").join("mcview");
     fs::create_dir_all(&codex).unwrap();
     fs::write(codex.join("SKILL.md"), "skill vieja sin manifiesto\n").unwrap();
     // Copia de proyecto con manifiesto, tocada a mano (claude --project).
@@ -334,7 +338,7 @@ fn update_el_consejo_para_la_skill_funciona_al_copiarlo() {
             .unwrap_or_else(|| panic!("el pendiente no trae comando: {linea}"))
             .to_owned()
     };
-    let cmd_codex = consejo(".codex");
+    let cmd_codex = consejo(".agents");
     assert!(cmd_codex.contains("--force"), "{cmd_codex}");
     let cmd_claude = consejo(".claude");
     assert!(cmd_claude.contains("--project"), "{cmd_claude}");
@@ -391,7 +395,7 @@ fn update_reemplaza_refresca_la_skill_intacta_y_nombra_la_tocada() {
     assert_eq!(code, 0, "{err}");
     let (code, _, err) = correr(&exe, &home, &cwd, None, &["skill", "--setup", "codex"]);
     assert_eq!(code, 0, "{err}");
-    let tocada = home.join(".codex").join("skills").join("mcview").join("SKILL.md");
+    let tocada = home.join(".agents").join("skills").join("mcview").join("SKILL.md");
     let mut contenido = fs::read_to_string(&tocada).unwrap();
     contenido.push_str("\nnota a mano\n");
     fs::write(&tocada, &contenido).unwrap();
@@ -409,7 +413,7 @@ fn update_reemplaza_refresca_la_skill_intacta_y_nombra_la_tocada() {
     );
     let pendientes = v["skills_pending"].as_array().unwrap();
     assert!(
-        pendientes.iter().any(|r| r.as_str().unwrap().contains(".codex")),
+        pendientes.iter().any(|r| r.as_str().unwrap().contains(".agents")),
         "nombró la tocada sin pisarla: {v}"
     );
     assert_eq!(v["mcp_restart_required"], true);

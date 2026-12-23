@@ -488,7 +488,7 @@ fn anotar_estado(estado: &Path, version: &str, sha: &str, url: &str) -> Result<(
 /// contenido incrustado es el de la versión nueva, no el de quien corre.
 fn refrescar_con_nuevo(exe: &Path) -> (Vec<String>, Vec<String>) {
     let manual = vec![
-        "skill copies: check them with `mcview skill --setup claude|codex|opencode` \
+        "skill copies: check them with `mcview skill --setup claude|codex|opencode|grok` \
          (a copy modified by hand needs --force)"
             .to_owned(),
     ];

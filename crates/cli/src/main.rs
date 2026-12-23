@@ -197,13 +197,14 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
-  mcview skill --setup claude|codex|opencode [--project] [--force] [--json]   install the skill that travels inside the binary
+  mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
+  mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
   mcview update [--check] [--json]    update mcview itself; the only command that uses the network
 "#;
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");

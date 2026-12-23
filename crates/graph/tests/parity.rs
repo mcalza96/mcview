@@ -398,7 +398,6 @@ fn config_del_repo_es_el_mapa_rust() {
         cfg.root_dirs,
         vec![
             "crates/cli/src/main.rs",
-            "crates/extract/src/main.rs",
             "xtask/src/main.rs",
             "crates/cli/tests/",
             "crates/extract/tests/",
@@ -412,10 +411,7 @@ fn config_del_repo_es_el_mapa_rust() {
     );
     assert_eq!(
         cfg.product_dirs,
-        vec![
-            "crates/cli/src/main.rs",
-            "crates/extract/src/main.rs"
-        ]
+        vec!["crates/cli/src/main.rs"]
     );
     assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
     assert!(cfg.is_product_dir("crates/cli/src/main.rs"));

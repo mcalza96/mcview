@@ -6,8 +6,6 @@ description = "Per-file fact extraction from source text (tree-sitter), behind t
 
 [dependencies]
 mcview-facts = { path = "../facts" }
-rayon = "1"
-regex = "1"
 serde_json = "1.0"
 sha2 = "0.10"
 # T-RUST-19E: single-file packed cache (`pack.frm`). Pure-Rust
@@ -22,6 +20,9 @@ tree-sitter-python = "0.23"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-rust = "0.23.2"
 tree-sitter-go = "0.23"
+
+[dev-dependencies]
+rayon = "1"
 
 [build-dependencies]
 # T-RUST-18R: the build script hashes the extractor sources with the

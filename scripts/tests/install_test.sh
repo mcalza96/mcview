@@ -43,6 +43,7 @@ REL=$TMP/releases
 mkdir -p "$REL"
 printf '0.3.0\n' > "$REL/LATEST"
 
+# Hasta la 0.3.2 los paquetes traían también mcview-extract.
 make_release() { # <version> [triple]
   _v=$1
   _t=${2:-$TRIPLE}
@@ -57,11 +58,11 @@ if [ "\${1:-}" = "--version" ]; then
 fi
 echo "mcview falso $_v"
 EOF
-  cat > "$_stage/mcview-extract" <<EOF
-#!/bin/sh
-echo "{}"
-EOF
-  chmod 755 "$_stage/mcview" "$_stage/mcview-extract"
+  chmod 755 "$_stage/mcview"
+  if [ "$_v" = 0.2.0 ]; then
+    printf '#!/bin/sh\necho "{}"\n' > "$_stage/mcview-extract"
+    chmod 755 "$_stage/mcview-extract"
+  fi
   ( cd "$TMP/stage" && tar -czf "$_dir/mcview-$_v-$_t.tar.gz" "mcview-$_v-$_t" )
   _h=$(sha256_of "$_dir/mcview-$_v-$_t.tar.gz")
   printf '%s  %s\n' "$_h" "mcview-$_v-$_t.tar.gz" > "$_dir/mcview-$_v-$_t.tar.gz.sha256"
@@ -279,6 +280,75 @@ sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] || falla "instalar --version 0.2.0 salió $code"
 v=$("$P5/bin/mcview" --version 2>&1)
 [ "$v" = "0.2.0" ] && ok "instala la 0.2.0 aunque la última sea 0.3.0" || falla "instaló '$v'"
+[ ! -e "$P5/bin/mcview-extract" ] && ok "no instala el mcview-extract que trae la 0.2.0" || falla "instaló mcview-extract"
+
+# --- 8b. Actualizar desde un instalador que ponía mcview-extract: quita el
+# suyo, y deja con un aviso el que no consta que puso.
+VIEJO=$TMP/stage/mcview-0.2.0-$TRIPLE/mcview-extract
+con_extract() { # <prefijo> <archivo>: lo que dejaba el instalador de la 0.2.0
+  instala --prefix "$1" --version 0.2.0 > /dev/null 2>&1 || falla "instalación previa en $1"
+  rm -f "$1/share/mcview-rust/installed-files.txt"
+  cp "$2" "$1/bin/mcview-extract"
+}
+printf '#!/bin/sh\necho ajeno\n' > "$TMP/ajeno"
+
+P12=$TMP/p12
+con_extract "$P12" "$VIEJO"
+instala --prefix "$P12" > "$OUT" 2>&1
+code=$?
+echo "## actualizar con el mcview-extract del instalador (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "actualizar salió $code"
+v=$("$P12/bin/mcview" --version 2>&1)
+[ "$v" = "0.3.0" ] && ok "actualiza mcview" || falla "quedó la versión '$v'"
+[ ! -e "$P12/bin/mcview-extract" ] && ok "quita el mcview-extract que puso el instalador" || falla "dejó el mcview-extract viejo"
+grep -q 'retirado .*/mcview-extract' "$OUT" && ok "dice que lo retiró" || falla "no dijo que lo retiró"
+
+queda() { # <prefijo> <archivo original> <caso>
+  sed 's/^/  /' "$OUT"
+  [ "$code" -eq 0 ] || falla "$3: salió $code"
+  cmp -s "$2" "$1/bin/mcview-extract" && ok "$3: queda intacto" || falla "$3: lo tocó"
+  grep -q 'aviso: .*mcview-extract' "$OUT" && ok "$3: avisa" || falla "$3: no avisó"
+}
+
+P13=$TMP/p13
+con_extract "$P13" "$TMP/ajeno"
+instala --prefix "$P13" > "$OUT" 2>&1
+code=$?
+echo "## actualizar con un mcview-extract ajeno (exit=$code)"
+queda "$P13" "$TMP/ajeno" "mcview-extract ajeno"
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX=$P13 PATH=$PATH_BASE sh "$UNINSTALL" > "$OUT" 2>&1
+code=$?
+echo "## uninstall.sh con un mcview-extract ajeno (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && [ ! -e "$P13/bin/mcview" ] && ok "retira mcview" || falla "no retiró mcview (exit $code)"
+cmp -s "$TMP/ajeno" "$P13/bin/mcview-extract" && ok "uninstall no toca el ajeno" || falla "uninstall tocó el ajeno"
+
+P14=$TMP/p14
+mkdir -p "$P14/bin"
+cp "$VIEJO" "$P14/bin/mcview-extract"
+instala --prefix "$P14" > "$OUT" 2>&1
+code=$?
+echo "## mcview-extract sin rastro de instalación (exit=$code)"
+queda "$P14" "$VIEJO" "sin rastro"
+
+P15=$TMP/p15
+con_extract "$P15" "$VIEJO"
+printf 'file://%s\n' "$TMP/no-existe.tar.gz" > "$P15/share/mcview-rust/installed-origin.txt"
+instala --prefix "$P15" > "$OUT" 2>&1
+code=$?
+echo "## la release anterior ya no se puede bajar (exit=$code)"
+queda "$P15" "$VIEJO" "sin la release anterior"
+
+P16=$TMP/p16
+con_extract "$P16" "$VIEJO"
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX=$P16 PATH=$PATH_BASE sh "$UNINSTALL" > "$OUT" 2>&1
+code=$?
+echo "## uninstall.sh sobre una instalación anterior (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "uninstall sale 0" || falla "uninstall salió $code"
+[ ! -e "$P16/bin/mcview" ] && [ ! -e "$P16/bin/mcview-extract" ] \
+  && ok "retira los dos binarios de la versión anterior" || falla "dejó un binario"
 
 # --- 9. Prefijo por variable de entorno.
 P6=$TMP/p6env
@@ -311,12 +381,10 @@ grep -q 'necesita el repo' "$OUT" && ok "explica que necesita el repo" || falla 
 
 # --- 12. --from-source sin compilar: árbol falso con cargo falso.
 FAKE=$TMP/fake-repo
-mkdir -p "$FAKE/scripts" "$FAKE/crates/cli/src" "$FAKE/crates/extract" \
-  "$FAKE/target/release" "$TMP/fakebin"
+mkdir -p "$FAKE/scripts" "$FAKE/crates/cli/src" "$FAKE/target/release" "$TMP/fakebin"
 cp "$INSTALL" "$FAKE/scripts/install.sh"
 printf '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "1.2.3"\n' > "$FAKE/Cargo.toml"
 printf '[package]\nname = "mcview-cli"\nversion.workspace = true\n' > "$FAKE/crates/cli/Cargo.toml"
-printf '[package]\nname = "mcview-extract"\nversion.workspace = true\n' > "$FAKE/crates/extract/Cargo.toml"
 printf '{"tools": [{"name": "mcview_x"}]}\n' > "$FAKE/crates/cli/src/mcp_tools.json"
 cat > "$FAKE/target/release/mcview" <<'EOF'
 #!/bin/sh
@@ -334,19 +402,39 @@ case ${1:-} in
   *) echo "mcview falso" ;;
 esac
 EOF
-printf '#!/bin/sh\necho "{}"\n' > "$FAKE/target/release/mcview-extract"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/fakebin/cargo"
-chmod 755 "$FAKE/target/release/mcview" "$FAKE/target/release/mcview-extract" "$TMP/fakebin/cargo"
+chmod 755 "$FAKE/target/release/mcview" "$TMP/fakebin/cargo"
+desde_codigo() { # <prefijo>
+  HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' PATH=$TMP/fakebin:$PATH_BASE \
+    sh "$FAKE/scripts/install.sh" --from-source --prefix "$1" > "$OUT" 2>&1
+}
 P10=$TMP/p10
-HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' PATH=$TMP/fakebin:$PATH_BASE \
-  sh "$FAKE/scripts/install.sh" --from-source --prefix "$P10" > "$OUT" 2>&1
+desde_codigo "$P10"
 code=$?
 echo "## --from-source (cargo falso, sin compilar) (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] && ok "--from-source instala" || falla "--from-source salió $code"
 [ -x "$P10/bin/mcview" ] && ok "deja mcview" || falla "no dejó mcview"
 grep -q 'mcview --mcp tools/list OK' "$OUT" && ok "verifica el MCP" || falla "no verificó el MCP"
-grep -q 'mcview-extract OK' "$OUT" && ok "verifica el extractor" || falla "no verificó el extractor"
+[ ! -e "$P10/bin/mcview-extract" ] && ok "no instala mcview-extract" || falla "instaló mcview-extract"
+
+# --- 12b. --from-source sobre una instalación anterior desde el código, que
+# dejaba mcview-extract en target/release y lo anotaba.
+cp "$VIEJO" "$FAKE/target/release/mcview-extract"
+cp "$VIEJO" "$P10/bin/mcview-extract"
+printf 'mcview 0.2.0\nmcview-extract 0.2.0\n' > "$P10/share/mcview-rust/installed-version.txt"
+desde_codigo "$P10"
+code=$?
+echo "## --from-source con el mcview-extract del instalador (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "--from-source salió $code"
+[ ! -e "$P10/bin/mcview-extract" ] && ok "--from-source quita el que puso" || falla "--from-source dejó el viejo"
+cp "$TMP/ajeno" "$P10/bin/mcview-extract"
+printf 'mcview 0.2.0\nmcview-extract 0.2.0\n' > "$P10/share/mcview-rust/installed-version.txt"
+desde_codigo "$P10"
+code=$?
+echo "## --from-source con un mcview-extract ajeno (exit=$code)"
+queda "$P10" "$TMP/ajeno" "--from-source, ajeno"
 
 # --- 13. uninstall.sh retira lo instalado y sale 0.
 HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX=$P1 PATH=$PATH_BASE \

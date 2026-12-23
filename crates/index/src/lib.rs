@@ -26,7 +26,7 @@
 //! - **In memory**: the views graph, PageRank and —
 //!   once asked — the duplicates report are rebuilt only when the
 //!   facts hash changes. A repeated query with no change is a hit.
-//! - **On disk**: per-file facts through the T-RUST-10A driver cache
+//! - **On disk**: per-file facts through the T-RUST-10A cache
 //!   (`mcview_extract::cache`, shared byte shape), and the derived
 //!   views graph + PageRank (+ duplicates, once computed) as further
 //!   entries in the same packed file (T-RUST-19E), written

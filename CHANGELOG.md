@@ -126,6 +126,13 @@ two entries under Changed.
   already carried a note, and orients each file again after a compaction. Print
   it again with `mcview hook --setup opencode` to get both.
 
+### Removed
+
+- The standalone `mcview-extract` binary; 0.3.2 is the last release that ships
+  it. `mcview` has the extractor built in and never called it. The installers
+  no longer install it, and on update they delete the old copy only when they
+  can verify that they installed it; otherwise they leave it and say so.
+
 ## [0.3.2] - 2026-12-22
 
 Patch release, and the first one published since 0.3.0: 0.3.1 was tagged but

@@ -1,16 +1,15 @@
 #!/bin/sh
-# Prueba de humo de los binarios compilados, en cualquier sistema.
+# Prueba de humo del binario compilado, en cualquier sistema.
 #
-# Uso: scripts/humo.sh <carpeta con mcview y mcview-extract>
+# Uso: scripts/humo.sh <carpeta con mcview>
 #
-# Ejecuta los binarios tal como los recibe un usuario (en Windows,
-# `mcview.exe`; el shell de Git para Windows los encuentra sin la
-# extensión) y comprueba cuatro cosas:
+# Ejecuta el binario tal como lo recibe un usuario (en Windows,
+# `mcview.exe`; el shell de Git para Windows lo encuentra sin la
+# extensión) y comprueba tres cosas:
 #   1. `mcview --version` es la versión del workspace;
 #   2. `mcview --mcp` responde initialize + tools/list con todas las
 #      herramientas de crates/cli/src/mcp_tools.json;
-#   3. `mcview-extract` sobre una carpeta vacía emite {};
-#   4. `mcview --map` sobre selfcheck/rust_fixture sale 0 y nombra un
+#   3. `mcview --map` sobre selfcheck/rust_fixture sale 0 y nombra un
 #      archivo del fixture.
 set -eu
 
@@ -42,11 +41,6 @@ for tool in $(grep -o '"name": *"mcview_[a-z_]*"' "$ROOT/crates/cli/src/mcp_tool
 done
 [ "$n" -gt 0 ] || fail "no se leyó ninguna herramienta de mcp_tools.json"
 echo "humo: --mcp tools/list con las $n herramientas"
-
-mkdir "$TMP/vacio"
-salida=$("$BIN/mcview-extract" "$TMP/vacio" | tr -d '[:space:]')
-[ "$salida" = "{}" ] || fail "mcview-extract sobre vacío emitió: $salida"
-echo "humo: mcview-extract sobre vacío -> {}"
 
 F="$ROOT/selfcheck/rust_fixture"
 (cd "$F" && "$BIN/mcview" --config mcview.toml --map) > "$TMP/map.out" 2> "$TMP/map.err" \

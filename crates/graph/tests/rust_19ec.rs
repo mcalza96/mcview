@@ -724,3 +724,145 @@ fn facade_sin_reexport_no_enlaza_al_crate_no_reexportado() {
         aristas(&g, &src)
     );
 }
+
+// Devolución 2.1: el cuerpo de una macro con caracteres no ASCII (un
+// comentario con `ñandú`) antes de su `$crate::…` no debe abortar el
+// recorrido y la ruta igual se resuelve.
+#[test]
+fn macro_con_tildes_en_el_cuerpo_no_aborta_y_resuelve() {
+    let (_d, g) = workspace(
+        "macrotilde",
+        &[
+            ("Cargo.toml", RAIZ),
+            ("crates/homecrate19ec/Cargo.toml", HOMECRATE_TOML),
+            ("crates/gpui19ec/Cargo.toml", GPUI_TOML),
+            (
+                "crates/app19ec/Cargo.toml",
+                app_toml("homecrate19ec = { path = \"../homecrate19ec\" }\n").as_str(),
+            ),
+            (
+                "crates/homecrate19ec/src/lib.rs",
+                "pub mod apoyo19ec;\npub mod uso19ec;\n\nmacro_rules! dice19ec {\n    () => { /* acción de ñandú */ $crate::apoyo19ec::hace19ec() };\n}\n",
+            ),
+            (
+                "crates/homecrate19ec/src/apoyo19ec.rs",
+                "pub(crate) fn hace19ec() -> u32 {\n    1\n}\n",
+            ),
+            (
+                "crates/homecrate19ec/src/uso19ec.rs",
+                "pub fn arrancar() -> u32 {\n    dice19ec!()\n}\n",
+            ),
+        ],
+        ("bin", "crates/homecrate19ec/src/uso19ec.rs:arrancar"),
+    );
+    let src = id_de(&g, "crates/homecrate19ec/src/uso19ec.rs", "arrancar");
+    let funcion = id_de(&g, "crates/homecrate19ec/src/apoyo19ec.rs", "hace19ec");
+    assert!(
+        aristas(&g, &src).contains(&funcion),
+        "con tildes en el cuerpo, $crate::apoyo19ec::hace19ec enlaza: {:?}",
+        aristas(&g, &src)
+    );
+}
+
+// Devolución 2.2: proyecto de un solo crate (Cargo.toml y src/ en la
+// raíz, sin crates/). La macro vive en src/apoyo19ec.rs junto a la fn
+// homónima que su cuerpo invoca vía $crate::, y se invoca desde otro
+// archivo: la fn no debe quedar muerta.
+const SOLO_TOML: &str = "[package]\nname = \"solo19ec\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n";
+
+#[test]
+fn macro_dollar_crate_en_un_solo_crate_macro_en_apoyo() {
+    let (_d, g) = workspace(
+        "solocrateapoyo",
+        &[
+            ("Cargo.toml", SOLO_TOML),
+            (
+                "src/main.rs",
+                "#[macro_use]\nmod apoyo19ec;\nmod uso19ec;\n\nfn main() {\n    uso19ec::arrancar();\n}\n",
+            ),
+            (
+                "src/apoyo19ec.rs",
+                "macro_rules! revisa19ec {\n    ($a:expr) => {\n        $crate::apoyo19ec::revisa19ec($a)\n    };\n}\n\npub(crate) fn revisa19ec(a: i32) -> i32 {\n    a + 1\n}\n",
+            ),
+            (
+                "src/uso19ec.rs",
+                "pub fn arrancar() -> i32 {\n    revisa19ec!(41)\n}\n",
+            ),
+        ],
+        ("bin", "src/uso19ec.rs:arrancar"),
+    );
+    let src = id_de(&g, "src/uso19ec.rs", "arrancar");
+    // La fn está en la línea 7 de apoyo19ec.rs (la macro, línea 1, comparte nombre).
+    let funcion = "src/apoyo19ec.rs:7:revisa19ec".to_owned();
+    assert!(
+        aristas(&g, &src).contains(&funcion),
+        "un solo crate: la invocación enlaza a la fn del cuerpo $crate::: {:?}",
+        aristas(&g, &src)
+    );
+    let muertos = g.levels().get("DEAD_CANDIDATE").cloned().unwrap_or_default();
+    assert!(
+        !muertos.contains(&funcion),
+        "un solo crate: la fn del cuerpo de la macro no es DEAD_CANDIDATE"
+    );
+}
+
+#[test]
+fn macro_dollar_crate_en_un_solo_crate_macro_en_main() {
+    let (_d, g) = workspace(
+        "solocratemain",
+        &[
+            ("Cargo.toml", SOLO_TOML),
+            (
+                "src/main.rs",
+                "pub mod apoyo19ec;\npub mod uso19ec;\n\nmacro_rules! revisa19ec {\n    ($a:expr) => {\n        $crate::apoyo19ec::revisa_fn19ec($a)\n    };\n}\n\nfn main() {\n    uso19ec::arrancar();\n}\n",
+            ),
+            (
+                "src/apoyo19ec.rs",
+                "pub(crate) fn revisa_fn19ec(a: i32) -> i32 {\n    a + 1\n}\n",
+            ),
+            (
+                "src/uso19ec.rs",
+                "pub fn arrancar() -> i32 {\n    revisa19ec!(41)\n}\n",
+            ),
+        ],
+        ("bin", "src/uso19ec.rs:arrancar"),
+    );
+    let src = id_de(&g, "src/uso19ec.rs", "arrancar");
+    let funcion = id_de(&g, "src/apoyo19ec.rs", "revisa_fn19ec");
+    assert!(
+        aristas(&g, &src).contains(&funcion),
+        "macro en main.rs: la invocación enlaza a la fn del cuerpo $crate::: {:?}",
+        aristas(&g, &src)
+    );
+}
+
+#[test]
+fn macro_dollar_crate_en_un_solo_crate_macro_en_a_b() {
+    let (_d, g) = workspace(
+        "solocrateab",
+        &[
+            ("Cargo.toml", SOLO_TOML),
+            (
+                "src/main.rs",
+                "pub mod a;\npub mod uso19ec;\n\nfn main() {\n    uso19ec::arrancar();\n}\n",
+            ),
+            ("src/a.rs", "pub mod b;\n"),
+            (
+                "src/a/b.rs",
+                "macro_rules! revisa19ec {\n    ($a:expr) => {\n        $crate::a::b::revisa_fn19ec($a)\n    };\n}\n\npub(crate) fn revisa_fn19ec(a: i32) -> i32 {\n    a + 1\n}\n",
+            ),
+            (
+                "src/uso19ec.rs",
+                "pub fn arrancar() -> i32 {\n    revisa19ec!(41)\n}\n",
+            ),
+        ],
+        ("bin", "src/uso19ec.rs:arrancar"),
+    );
+    let src = id_de(&g, "src/uso19ec.rs", "arrancar");
+    let funcion = id_de(&g, "src/a/b.rs", "revisa_fn19ec");
+    assert!(
+        aristas(&g, &src).contains(&funcion),
+        "macro en src/a/b.rs: la invocación enlaza a la fn del cuerpo $crate::: {:?}",
+        aristas(&g, &src)
+    );
+}

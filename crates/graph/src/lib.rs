@@ -17,11 +17,13 @@ mod std_methods;
 mod delta;
 mod edge_store;
 mod intern;
+mod reexports;
 mod resolve_index;
 
 use delta::{BuildOut, RootAccum};
 use edge_store::{materialize_edges, EdgeStore};
 use intern::SymId;
+use reexports::use_statements;
 use resolve_index::ResolveIndex;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};
@@ -215,9 +217,10 @@ pub struct Graph {
     /// `macro_rules!`); sin fuente legible el estado macro es desconocido
     /// y la invocación no recorta nada (fail-open).
     pub fuente_legible: BTreeSet<String>,
-    /// T-RUST-19EC retorno: id de macro → rutas `$crate::…` de su cuerpo,
-    /// arraigadas en el crate definidor (p. ej. `crates::apoyo::revisa` con
-    /// el crate del archivo). Solo con fuente legible.
+    /// T-RUST-19EC retorno: id de macro → rutas `$crate::…` de su cuerpo
+    /// tal como están escritas tras `$crate::` (p. ej. `apoyo::revisa`);
+    /// el arraigo en el crate definidor se resuelve al expandirlas en el
+    /// sitio de invocación. Solo con fuente legible.
     pub macro_crate_paths: BTreeMap<String, Vec<String>>,
     /// Dueño del método por id de símbolo (T-RUST-19AM Go, T-RUST-19BF
     /// Rust vía `method_owners`): el receptor base (`Server` en
@@ -291,45 +294,40 @@ fn linea_es_macro(lineas: &[String], linea: i64) -> bool {
 }
 
 /// T-RUST-19EC retorno: rutas `$crate::a::b::nombre` escritas en `texto`,
-/// devueltas arraigadas en `raiz` (primer segmento del módulo del símbolo
-/// macro, el crate definidor tal como lo nombra el extractor).
-fn rutas_dollar_crate(texto: &str, raiz: &str) -> Vec<String> {
+/// devueltas tal como están tras `$crate::`, sin arraigar: el prefijo de
+/// crate que el extractor pone delante del módulo existe en el layout
+/// `crates/<dir>/src/…` pero no en un proyecto de un solo crate
+/// (`src/…`), así que anteponer el primer segmento del archivo duplicaba
+/// un nivel ahí. El arraigo se resuelve en el sitio de invocación
+/// (`refer_rust`), que sí conoce el crate definidor por `RsCtx`. La
+/// búsqueda va por `match_indices`, que solo devuelve límites de
+/// carácter: ningún corte cae dentro de un carácter multibyte.
+fn rutas_dollar_crate(texto: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    if raiz.is_empty() {
-        return out;
-    }
     let bytes = texto.as_bytes();
-    let mut i = 0;
-    while i + 8 <= bytes.len() {
-        if &texto[i..i + 8] == "$crate::" {
-            let mut segs: Vec<String> = vec![raiz.to_string()];
-            let mut j = i + 8;
-            loop {
-                let start = j;
-                while j < bytes.len()
-                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
-                {
-                    j += 1;
-                }
-                if j == start {
-                    break;
-                }
-                segs.push(texto[start..j].to_string());
-                if j + 1 < bytes.len() && bytes[j] == b':' && bytes[j + 1] == b':' {
-                    j += 2;
-                } else {
-                    break;
-                }
+    for (i, _) in texto.match_indices("$crate::") {
+        let mut segs: Vec<String> = Vec::new();
+        let mut j = i + 8;
+        loop {
+            let start = j;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
             }
-            if segs.len() > 1 {
-                let full = segs.join("::");
-                if !out.contains(&full) {
-                    out.push(full);
-                }
+            if j == start {
+                break;
             }
-            i = j.max(i + 8);
-        } else {
-            i += 1;
+            segs.push(texto[start..j].to_string());
+            if j + 1 < bytes.len() && bytes[j] == b':' && bytes[j + 1] == b':' {
+                j += 2;
+            } else {
+                break;
+            }
+        }
+        if !segs.is_empty() {
+            let full = segs.join("::");
+            if !out.contains(&full) {
+                out.push(full);
+            }
         }
     }
     out
@@ -566,103 +564,19 @@ impl RsCtx {
     }
 
     /// T-RUST-19EC retorno: escanea el `src/` de cada crate buscando los
-    /// `use` de nivel superior que reexportan nombres de otro crate (aristas
-    /// crate→crate, `pub` aparte del resto) y los alias de módulo/ítem que
-    /// esos mismos `use` ligan en cada archivo.
+    /// `use` de nivel superior que reexportan nombres de otro crate y los
+    /// alias que ligan (la lectura vive en `reexports`).
     fn cargar_reexports(&mut self, dirs: &[(String, std::path::PathBuf)]) {
-        let mut pub_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut any_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (dir_name, dir_path) in dirs {
-            let own = dir_name.replace('-', "_");
-            let src_dir = dir_path.join("src");
-            let mut archivos: Vec<std::path::PathBuf> = Vec::new();
-            recoger_rs(&src_dir, &mut archivos);
-            archivos.sort();
-            for f in &archivos {
-                let Ok(txt) = std::fs::read_to_string(f) else {
-                    continue;
-                };
-                let Ok(rel_src) = f.strip_prefix(&src_dir) else {
-                    continue;
-                };
-                let mut modulo: Vec<String> = vec![own.clone()];
-                modulo.extend(modulo_de_archivo(rel_src));
-                // Ligas crudas del archivo y su resolución: primero sin
-                // cadena local (`use shapes::…` tras `use facade::shapes`),
-                // después con la cadena ya resuelta del mismo archivo.
-                let mut crudas: Vec<(u8, String, Vec<String>, bool)> = Vec::new();
-                for (vis, body) in usos_declaracion(&txt) {
-                    for (bound, written, glob) in parse_use_items(&body) {
-                        crudas.push((vis, bound, written, glob));
-                    }
-                }
-                let nombres = self.nombre_a_dir.clone();
-                let resueltos1: Vec<Option<Vec<String>>> = crudas
-                    .iter()
-                    .map(|(_, _, w, _)| resolver_escrito(w, &modulo, &own, &nombres, &BTreeMap::new()))
-                    .collect();
-                let mut locales: BTreeMap<String, Vec<String>> = BTreeMap::new();
-                for ((_, bound, _, glob), res) in crudas.iter().zip(resueltos1.iter()) {
-                    if !glob && !bound.is_empty() {
-                        if let Some(r) = res {
-                            locales.insert(bound.clone(), r.clone());
-                        }
-                    }
-                }
-                for ((vis, bound, written, glob), res1) in crudas.iter().zip(resueltos1.iter()) {
-                    let res = resolver_escrito(written, &modulo, &own, &nombres, &locales)
-                        .or_else(|| res1.clone());
-                    let Some(res) = res else { continue };
-                    let Some(destino) = res.first().cloned() else {
-                        continue;
-                    };
-                    if nombres.values().any(|v| *v == destino) && destino != own {
-                        any_edges.entry(own.clone()).or_default().insert(destino.clone());
-                        if *vis == 1 {
-                            pub_edges.entry(own.clone()).or_default().insert(destino);
-                        }
-                    }
-                    if !*glob && !bound.is_empty() {
-                        let mut clave = modulo.clone();
-                        clave.push(bound.clone());
-                        if clave != res {
-                            self.aliases
-                                .entry(clave.join("::"))
-                                .or_insert_with(|| (res.join("::"), *vis == 1));
-                        }
-                    }
-                }
-            }
-        }
-        self.pub_reach = clausura_crates(&pub_edges);
-        self.any_reach = clausura_crates(&any_edges);
+        let (pub_reach, any_reach, aliases) = reexports::cargar(dirs, &self.nombre_a_dir);
+        self.pub_reach = pub_reach;
+        self.any_reach = any_reach;
+        self.aliases = aliases;
     }
 
     /// T-RUST-19EC retorno: la ruta real que nombra `path` tras seguir el
-    /// alias/reexport ligado por un `use` (exacto o por prefijo de módulo),
-    /// si el llamante puede ver ese alias: `pub use` desde cualquier crate,
-    /// el resto solo desde el crate raíz del alias.
+    /// alias/reexport ligado por un `use`, si el llamante puede verlo.
     fn alias_de(&self, path: &str, caller: &str) -> Option<String> {
-        if let Some((real, es_pub)) = self.aliases.get(path) {
-            if *es_pub || path.split("::").next() == Some(caller) {
-                return Some(real.clone());
-            }
-        }
-        let segs: Vec<&str> = path.split("::").collect();
-        for n in (1..segs.len()).rev() {
-            let clave = segs[..n].join("::");
-            if let Some((real, es_pub)) = self.aliases.get(&clave) {
-                if *es_pub || segs[0] == caller {
-                    let mut r = real.clone();
-                    for s in &segs[n..] {
-                        r.push_str("::");
-                        r.push_str(s);
-                    }
-                    return Some(r);
-                }
-            }
-        }
-        None
+        reexports::alias_de(&self.aliases, path, caller)
     }
 
     /// T-RUST-19CI: a path written with a workspace package's name
@@ -777,297 +691,6 @@ impl RsCtx {
     }
 }
 
-/// T-RUST-19EC retorno: junta los `.rs` bajo `dir` (recursivo, textual).
-fn recoger_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            recoger_rs(&p, out);
-        } else if p.extension().map(|x| x == "rs").unwrap_or(false) {
-            out.push(p);
-        }
-    }
-}
-
-/// Segmentos de módulo de un archivo bajo `src/` (sin el crate):
-/// `lib.rs`/`main.rs` → raíz, `foo/mod.rs` → `foo`, `foo/bar.rs` → `foo::bar`.
-fn modulo_de_archivo(rel_src: &std::path::Path) -> Vec<String> {
-    let mut segs: Vec<String> = rel_src
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    if segs.first().map(|s| s.as_str()) == Some("bin") {
-        return Vec::new();
-    }
-    if let Some(last) = segs.last_mut() {
-        *last = last.strip_suffix(".rs").unwrap_or(last.as_str()).to_string();
-    }
-    if matches!(segs.last().map(|s| s.as_str()), Some("lib" | "main" | "mod")) {
-        segs.pop();
-    }
-    segs.retain(|s| !s.is_empty());
-    segs
-}
-
-/// Profundidad de llaves al inicio de cada línea (textual: saltea strings
-/// dobles y comentarios; las comillas simples de lifetimes no abren nada).
-fn profundidades_linea(src: &str) -> Vec<i32> {
-    let mut out: Vec<i32> = Vec::new();
-    let mut depth: i32 = 0;
-    let mut en_str = false;
-    let mut en_bloque = false;
-    for linea in src.lines() {
-        out.push(depth);
-        let b = linea.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            if en_bloque {
-                if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
-                    en_bloque = false;
-                    i += 2;
-                    continue;
-                }
-                i += 1;
-                continue;
-            }
-            if en_str {
-                if b[i] == b'\\' {
-                    i += 2;
-                    continue;
-                }
-                if b[i] == b'"' {
-                    en_str = false;
-                }
-                i += 1;
-                continue;
-            }
-            if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
-                break;
-            }
-            if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-                en_bloque = true;
-                i += 2;
-                continue;
-            }
-            if b[i] == b'"' {
-                en_str = true;
-            } else if b[i] == b'{' {
-                depth += 1;
-            } else if b[i] == b'}' {
-                depth -= 1;
-            }
-            i += 1;
-        }
-    }
-    out
-}
-
-/// T-RUST-19EC retorno: sentencias `use` de nivel superior (profundidad 0)
-/// con su visibilidad: 0 pelado, 1 `pub`, 2 `pub(…)`. Cuerpo entre `use`
-/// y `;` (puede abarcar líneas).
-fn usos_declaracion(src: &str) -> Vec<(u8, String)> {
-    let depths = profundidades_linea(src);
-    let lineas: Vec<&str> = src.lines().collect();
-    let mut out: Vec<(u8, String)> = Vec::new();
-    let mut i = 0;
-    while i < lineas.len() {
-        if depths.get(i).copied().unwrap_or(0) != 0 {
-            i += 1;
-            continue;
-        }
-        let mut t = lineas[i].trim();
-        while let Some(r) = t.strip_prefix("#[") {
-            match r.find(']') {
-                Some(fin) => t = r[fin + 1..].trim_start(),
-                None => break,
-            }
-        }
-        let (vis, resto): (u8, &str) = if let Some(r) = t.strip_prefix("pub(") {
-            match r.find(')') {
-                Some(fin) => (2, r[fin + 1..].trim_start()),
-                None => (2, ""),
-            }
-        } else if t == "pub" || t.starts_with("pub ") || t.starts_with("pub\t") {
-            (1, t[3..].trim_start())
-        } else {
-            (0, t)
-        };
-        if let Some(tras) = resto.strip_prefix("use") {
-            if tras
-                .as_bytes()
-                .first()
-                .map(|b| b.is_ascii_whitespace())
-                .unwrap_or(false)
-            {
-                let mut cuerpo = tras.to_string();
-                let mut j = i;
-                while !cuerpo.contains(';') && j + 1 < lineas.len() {
-                    j += 1;
-                    cuerpo.push(' ');
-                    cuerpo.push_str(lineas[j]);
-                }
-                if let Some(fin) = cuerpo.find(';') {
-                    out.push((vis, cuerpo[..fin].to_string()));
-                    i = j;
-                }
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// T-RUST-19EC retorno: `(nombre ligado, ruta escrita completa, es_glob)`
-/// de un cuerpo de `use`, anidado y `as` consciente (hermano de
-/// `parse_use_origenes`, que solo guarda el primer segmento). Un glob liga
-/// sin nombre propio: `(«», prefijo, true)`.
-fn parse_use_items(stmt: &str) -> Vec<(String, Vec<String>, bool)> {
-    let mut toks: Vec<String> = Vec::new();
-    let bytes = stmt.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if is_word_byte(bytes[i]) {
-            let start = i;
-            while i < bytes.len() && is_word_byte(bytes[i]) {
-                i += 1;
-            }
-            toks.push(stmt[start..i].to_string());
-        } else if bytes[i] == b':' && bytes.get(i + 1) == Some(&b':') {
-            toks.push("::".to_string());
-            i += 2;
-        } else if matches!(bytes[i], b'{' | b'}' | b',' | b'*') {
-            toks.push((bytes[i] as char).to_string());
-            i += 1;
-        } else {
-            i += 1;
-        }
-    }
-    fn items(
-        toks: &[String],
-        pos: &mut usize,
-        prefix: &[String],
-        out: &mut Vec<(String, Vec<String>, bool)>,
-    ) {
-        loop {
-            if *pos >= toks.len() || toks[*pos] == "}" {
-                return;
-            }
-            let mut segs: Vec<String> = Vec::new();
-            let mut es_glob = false;
-            while *pos < toks.len() {
-                match toks[*pos].as_str() {
-                    "::" => *pos += 1,
-                    "*" => {
-                        es_glob = true;
-                        *pos += 1;
-                    }
-                    "{" | "}" | "," => break,
-                    w if w == "as" => break,
-                    w => {
-                        segs.push(w.to_string());
-                        *pos += 1;
-                    }
-                }
-            }
-            let mut full: Vec<String> = prefix.to_vec();
-            full.extend(segs.iter().cloned());
-            if *pos < toks.len() && toks[*pos] == "{" {
-                *pos += 1;
-                items(toks, pos, &full, out);
-                if *pos < toks.len() && toks[*pos] == "}" {
-                    *pos += 1;
-                }
-            } else if *pos < toks.len() && toks[*pos] == "as" {
-                *pos += 1;
-                if *pos < toks.len() {
-                    out.push((toks[*pos].clone(), full, false));
-                    *pos += 1;
-                }
-            } else if es_glob {
-                out.push((String::new(), full, true));
-            } else if !full.is_empty() {
-                // `a::{self}` liga `a` mismo: el escrito es el prefijo.
-                if full.last().map(|s| s.as_str()) == Some("self") && full.len() > 1 {
-                    let escrito = full[..full.len() - 1].to_vec();
-                    out.push((escrito.last().cloned().unwrap_or_default(), escrito, false));
-                } else {
-                    out.push((full.last().cloned().unwrap_or_default(), full, false));
-                }
-            }
-            if *pos < toks.len() && toks[*pos] == "," {
-                *pos += 1;
-            } else {
-                return;
-            }
-        }
-    }
-    let mut out: Vec<(String, Vec<String>, bool)> = Vec::new();
-    let mut pos = 0;
-    items(&toks, &mut pos, &[], &mut out);
-    out
-}
-
-/// T-RUST-19EC retorno: resuelve la ruta escrita de un `use` contra el
-/// módulo del archivo: `crate::`/nombre del propio crate → raíz del crate,
-/// otro crate del workspace → su directorio, cabeza ligada por otro `use`
-/// del mismo archivo → esa ruta, `super::` sin resolver (`None`), y lo
-/// demás relativo al módulo del archivo.
-fn resolver_escrito(
-    w: &[String],
-    modulo: &[String],
-    own: &str,
-    nombre_a_dir: &BTreeMap<String, String>,
-    locales: &BTreeMap<String, Vec<String>>,
-) -> Option<Vec<String>> {
-    let head = w.first()?;
-    if head == "crate" {
-        let mut r = vec![own.to_string()];
-        r.extend(w[1..].iter().cloned());
-        return Some(r);
-    }
-    if head == "self" {
-        let mut r = modulo.to_vec();
-        r.extend(w[1..].iter().cloned());
-        return Some(r);
-    }
-    if head == "super" {
-        return None;
-    }
-    if let Some(real) = locales.get(head) {
-        let mut r = real.clone();
-        r.extend(w[1..].iter().cloned());
-        return Some(r);
-    }
-    if let Some(d) = nombre_a_dir.get(head) {
-        let mut r = vec![d.clone()];
-        r.extend(w[1..].iter().cloned());
-        return Some(r);
-    }
-    let mut r = modulo.to_vec();
-    r.extend(w.iter().cloned());
-    Some(r)
-}
-
-/// Clausura transitiva de aristas crate→crate (sin el propio nodo).
-fn clausura_crates(aristas: &BTreeMap<String, BTreeSet<String>>) -> BTreeMap<String, BTreeSet<String>> {
-    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for nodo in aristas.keys() {
-        let mut vistos: BTreeSet<String> = BTreeSet::new();
-        let mut pila: Vec<String> = aristas.get(nodo).cloned().unwrap_or_default().into_iter().collect();
-        while let Some(cur) = pila.pop() {
-            if cur == *nodo || !vistos.insert(cur.clone()) {
-                continue;
-            }
-            if let Some(siguientes) = aristas.get(&cur) {
-                pila.extend(siguientes.iter().cloned());
-            }
-        }
-        out.insert(nodo.clone(), vistos);
-    }
-    out
-}
-
 /// `name = "..."` bajo una cabecera exacta `[section]` (línea a línea, sin
 /// parser TOML). Espejo de `_cargo_section_value`.
 fn cargo_section_value(txt: &str, section: &str, key: &str) -> Option<String> {
@@ -1166,97 +789,6 @@ fn parse_use_names(src: &str) -> (BTreeSet<String>, bool) {
     (names, glob)
 }
 
-/// T-RUST-19EC: primer segmento (crate escrito) de cada nombre que un
-/// `use` trae al archivo: nombre ligado → origen. Anidado y `as`
-/// conscientes (`use a::{b::c, d as e}` liga `c`→`a` y `e`→`a`); los
-/// glob no ligan nombre propio y no entran. Espejo textual acotado de
-/// los `use_bindings` del extractor, solo para el primer segmento.
-fn parse_use_origenes(src: &str) -> BTreeMap<String, String> {
-    let mut out: BTreeMap<String, String> = BTreeMap::new();
-    for stmt in use_statements(src) {
-        // Tokens: ident palabra o `::`/`{`/`}`/`,`/`*`; el resto se saltea.
-        let mut toks: Vec<String> = Vec::new();
-        let bytes = stmt.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if is_word_byte(bytes[i]) {
-                let start = i;
-                while i < bytes.len() && is_word_byte(bytes[i]) {
-                    i += 1;
-                }
-                toks.push(stmt[start..i].to_string());
-            } else if bytes[i] == b':' && bytes.get(i + 1) == Some(&b':') {
-                toks.push("::".to_string());
-                i += 2;
-            } else if matches!(bytes[i], b'{' | b'}' | b',' | b'*') {
-                toks.push((bytes[i] as char).to_string());
-                i += 1;
-            } else {
-                i += 1;
-            }
-        }
-        fn items(
-            toks: &[String],
-            pos: &mut usize,
-            prefix: &[String],
-            out: &mut BTreeMap<String, String>,
-        ) {
-            loop {
-                if *pos >= toks.len() || toks[*pos] == "}" {
-                    return;
-                }
-                // Ruta escrita del ítem (`a::b`) hasta `{`, `as`, `,` o `}`.
-                let mut segs: Vec<String> = Vec::new();
-                let mut es_glob = false;
-                while *pos < toks.len() {
-                    match toks[*pos].as_str() {
-                        "::" => *pos += 1,
-                        "*" => {
-                            es_glob = true;
-                            *pos += 1;
-                        }
-                        "{" | "}" | "," => break,
-                        w if w == "as" => break,
-                        w => {
-                            segs.push(w.to_string());
-                            *pos += 1;
-                        }
-                    }
-                }
-                let mut full: Vec<String> = prefix.to_vec();
-                full.extend(segs.iter().cloned());
-                if *pos < toks.len() && toks[*pos] == "{" {
-                    *pos += 1;
-                    items(toks, pos, &full, out);
-                    if *pos < toks.len() && toks[*pos] == "}" {
-                        *pos += 1;
-                    }
-                } else if *pos < toks.len() && toks[*pos] == "as" {
-                    *pos += 1;
-                    if *pos < toks.len() {
-                        if let Some(origen) = full.first() {
-                            out.insert(toks[*pos].clone(), origen.clone());
-                        }
-                        *pos += 1;
-                    }
-                } else if !es_glob {
-                    if let (Some(bound), Some(origen)) = (segs.last(), full.first()) {
-                        out.insert(bound.clone(), origen.clone());
-                    }
-                }
-                if *pos < toks.len() && toks[*pos] == "," {
-                    *pos += 1;
-                } else {
-                    return;
-                }
-            }
-        }
-        let mut pos = 0;
-        items(&toks, &mut pos, &[], &mut out);
-    }
-    out
-}
-
 /// T-RUST-19CF: whether a glob `use` can bring project names into the
 /// file's scope. `use super::*;` is the test-module idiom: it re-imports
 /// the names of the file that holds the module, which are in scope there
@@ -1274,79 +806,6 @@ fn glob_trae_del_proyecto(stmt: &str) -> bool {
         .unwrap_or("")
         .trim();
     !matches!(root, "super" | "std" | "core" | "alloc")
-}
-
-/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
-/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
-fn use_statements(src: &str) -> Vec<String> {
-    let bytes = src.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        // inicio de línea
-        let mut j = i;
-        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-            j += 1;
-        }
-        let rest = &src[j..];
-        let after_pub = if let Some(r) = rest.strip_prefix("pub") {
-            // `pub` solo si sigue '(' o espacio (no `publish::`)
-            let first = r.as_bytes().first().copied();
-            if first == Some(b'(') {
-                match r.find(')') {
-                    Some(close) => {
-                        let after = &r[close + 1..];
-                        if after.starts_with(|c: char| c.is_whitespace()) {
-                            Some(after.trim_start())
-                        } else {
-                            None
-                        }
-                    }
-                    None => None,
-                }
-            } else if first.map(|b| b.is_ascii_whitespace()).unwrap_or(false) {
-                Some(r.trim_start())
-            } else {
-                None
-            }
-        } else {
-            Some(rest)
-        };
-        if let Some(r) = after_pub {
-            if let Some(after_use) = r.strip_prefix("use") {
-                if after_use
-                    .as_bytes()
-                    .first()
-                    .map(|b| b.is_ascii_whitespace())
-                    .unwrap_or(false)
-                {
-                    let body_start = src.len() - after_use.len();
-                    if let Some(semi) = src[body_start..].find(';') {
-                        out.push(src[body_start..body_start + semi].to_string());
-                        i = body_start + semi + 1;
-                        // saltar hasta el inicio de la próxima línea
-                        while i < bytes.len() && bytes[i] != b'\n' {
-                            i += 1;
-                        }
-                        if i < bytes.len() {
-                            i += 1;
-                        }
-                        continue;
-                    }
-                }
-            }
-        }
-        // avanzar a la próxima línea
-        while i < bytes.len() && bytes[i] != b'\n' {
-            i += 1;
-        }
-        if i < bytes.len() {
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    out
 }
 
 /// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
@@ -1463,12 +922,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 }
                 if linea_es_macro(lineas, sym.line as i64) {
                     g.macros.insert(id.clone());
-                    let raiz = module.split("::").next().unwrap_or("");
                     let desde = (sym.line as usize).saturating_sub(1);
                     let hasta = (sym.end as usize).min(lineas.len());
                     if desde < hasta {
                         let texto = lineas[desde..hasta].join("\n");
-                        let rutas = rutas_dollar_crate(&texto, raiz);
+                        let rutas = rutas_dollar_crate(&texto);
                         if !rutas.is_empty() {
                             g.macro_crate_paths.insert(id.clone(), rutas);
                         }
@@ -1883,7 +1341,7 @@ fn resolve(
             match std::fs::read_to_string(cfg.root.join(rel)) {
                 Ok(src) => {
                     let (uses, glob) = parse_use_names(&src);
-                    (uses, glob, parse_use_origenes(&src))
+                    (uses, glob, reexports::origenes(&src))
                 }
                 Err(_) => {
                     let mut uses: BTreeSet<String> = BTreeSet::new();
@@ -2816,8 +2274,6 @@ fn refer_rust(
                             }
                         }
                     }
-                } else if real == qname {
-                    // Alias de raíz pelada (sin módulo): no acierta por ruta.
                 }
             }
         }
@@ -3007,14 +2463,24 @@ fn refer_rust(
     // de la macro invocada es un uso de ese símbolo en este sitio (la
     // expansión corre acá). El extractor ya lo emite cuando macro e
     // invocación comparten archivo; este sitio llega por `macro_uses`
-    // (otro archivo, mismo u otro crate) y el cuerpo se resolvió contra el
-    // crate definidor al construir el grafo. Acierto exacto por módulo ⇒
-    // firme; solo nombre en el mismo crate ⇒ débil.
+    // (otro archivo, mismo u otro crate). La ruta guardada va tal como
+    // está tras `$crate::`; acá se arraiga contra el crate definidor de
+    // la macro: con crate conocido (`crates/<dir>/…`) el módulo del
+    // candidato lleva ese prefijo y se le quita antes de comparar; en un
+    // proyecto de un solo crate (`src/…`) no hay prefijo y la comparación
+    // es directa — anteponer el primer segmento del módulo de la macro
+    // duplicaba un nivel y la ruta nunca acertaba. Acierto exacto por
+    // módulo ⇒ firme; solo nombre en el mismo crate ⇒ débil.
     if es_macro {
         for &m in &chosen {
+            let macro_crate = ctx
+                .crate_dir(idx.file(m))
+                .map(|d| d.replace('-', "_"));
             for ruta in idx.macro_crate_paths(m).to_vec() {
-                let Some((rmods, rname)) = ruta.rsplit_once("::") else {
-                    continue;
+                // Sin `::` la ruta es un nombre de la raíz del crate definidor.
+                let (rmods, rname) = match ruta.rsplit_once("::") {
+                    Some((m, l)) => (m, l),
+                    None => ("", ruta.as_str()),
                 };
                 let Some((_, candidatos)) = idx.by_name_targets(rname) else {
                     continue;
@@ -3022,7 +2488,18 @@ fn refer_rust(
                 let exactos: Vec<SymId> = candidatos
                     .iter()
                     .copied()
-                    .filter(|&t| idx.symmod(t) == Some(rmods))
+                    .filter(|&t| {
+                        let modu = idx.symmod(t).unwrap_or("");
+                        let base = match &macro_crate {
+                            Some(c) if modu == c.as_str() => "",
+                            Some(c) => modu
+                                .strip_prefix(c.as_str())
+                                .and_then(|r| r.strip_prefix("::"))
+                                .unwrap_or(modu),
+                            None => modu,
+                        };
+                        base == rmods
+                    })
                     .collect();
                 if !exactos.is_empty() {
                     let cuota2 = fuerza / exactos.len() as f64;
@@ -3032,20 +2509,20 @@ fn refer_rust(
                     );
                     continue;
                 }
-                let macro_crate = ctx
-                    .crate_dir(idx.file(m))
-                    .map(|d| d.replace('-', "_"))
-                    .unwrap_or_default();
                 let mismos: Vec<SymId> = candidatos
                     .iter()
                     .copied()
                     .filter(|&t| {
-                        !macro_crate.is_empty()
-                            && ctx
-                                .crate_dir(idx.file(t))
-                                .map(|d| d.replace('-', "_"))
-                                .as_deref()
-                                == Some(macro_crate.as_str())
+                        // Sin crate conocido en ambos lados es el mismo
+                        // crate (proyecto de un solo crate): vale débil.
+                        let tc = ctx
+                            .crate_dir(idx.file(t))
+                            .map(|d| d.replace('-', "_"));
+                        match (&macro_crate, &tc) {
+                            (Some(mc), Some(tc)) => mc == tc,
+                            (None, None) => true,
+                            _ => false,
+                        }
                     })
                     .collect();
                 if !mismos.is_empty() {

@@ -160,6 +160,45 @@ struct PlanQuitar {
     hay_algo: bool,
 }
 
+/// Lo que mcview escribe dentro de `.mcview/`, además de su `.gitignore`.
+/// Lo demás es del usuario: `docs/runtime-census.md` le pide dejar ahí los
+/// censos de ejecución, que no se pueden volver a calcular.
+const PARTES_INDICE: [&str; 5] = ["cache", "diff-base", "exists", "hooks", "tree.meta"];
+
+fn hay_indice(dir: &Path) -> bool {
+    PARTES_INDICE
+        .iter()
+        .any(|n| std::fs::symlink_metadata(dir.join(n)).is_ok())
+}
+
+/// Borra de `.mcview/` solo lo que escribió mcview y devuelve, ordenados,
+/// los nombres de lo que queda. Si no queda nada ajeno, se va la carpeta;
+/// si queda, su `.gitignore` también, para que siga fuera de git.
+fn borrar_indice(dir: &Path) -> std::io::Result<Vec<String>> {
+    for nombre in PARTES_INDICE {
+        let ruta = dir.join(nombre);
+        match std::fs::symlink_metadata(&ruta) {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&ruta)?,
+            Ok(_) => std::fs::remove_file(&ruta)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let mut quedan: Vec<String> = Vec::new();
+    for entrada in std::fs::read_dir(dir)? {
+        let nombre = entrada?.file_name().to_string_lossy().into_owned();
+        if nombre != ".gitignore" {
+            quedan.push(nombre);
+        }
+    }
+    quedan.sort();
+    if quedan.is_empty() {
+        let _ = std::fs::remove_file(dir.join(".gitignore"));
+        std::fs::remove_dir(dir)?;
+    }
+    Ok(quedan)
+}
+
 fn detectar_quitar(
     base: &Plan,
     home: Option<&Path>,
@@ -171,7 +210,13 @@ fn detectar_quitar(
         Some(p) => {
             let ruta = p.root.join(".mcview");
             match std::fs::symlink_metadata(&ruta) {
-                Ok(m) if m.is_dir() && !m.file_type().is_symlink() => Indice::Borrar(ruta),
+                Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {
+                    if hay_indice(&ruta) {
+                        Indice::Borrar(ruta)
+                    } else {
+                        Indice::Ninguno
+                    }
+                }
                 Ok(_) => Indice::Intocable(ruta),
                 Err(_) => Indice::Ninguno,
             }
@@ -699,8 +744,18 @@ fn aplicar_quitar(plan: &PlanQuitar) -> SalidaAplicar {
 
     // Proyecto: solo el índice; `mcview.toml` se conserva siempre.
     match &plan.indice {
-        Indice::Borrar(ruta) => match std::fs::remove_dir_all(ruta) {
-            Ok(()) => paso(
+        Indice::Borrar(ruta) => match borrar_indice(ruta) {
+            Ok(quedan) if !quedan.is_empty() => paso(
+                "project",
+                "ok",
+                format!(
+                    "removed the index at {} (mcview.toml is kept); kept \
+                     what mcview did not write there: {}",
+                    ruta.display(),
+                    quedan.join(", ")
+                ),
+            ),
+            Ok(_) => paso(
                 "project",
                 "ok",
                 format!(

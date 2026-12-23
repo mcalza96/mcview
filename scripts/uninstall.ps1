@@ -167,7 +167,7 @@ function Uninstall-Main {
   }
 
   Write-Host ''
-  Write-Host "State in $BinDir:"
+  Write-Host "State in ${BinDir}:"
   if (Test-Path -LiteralPath $mcviewExe) {
     Write-Host "  mcview.exe is still there (see the warning above)."
   } else {

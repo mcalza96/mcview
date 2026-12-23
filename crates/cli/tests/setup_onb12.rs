@@ -865,3 +865,29 @@ fn la_ayuda_nombra_remove_junto_a_hooks_y_no_path() {
     assert!(out.contains("[--remove]"), "{out}");
     assert!(out.contains("combined with --hooks or --no-path"), "{out}");
 }
+
+/// `docs/runtime-census.md` pide dejar los censos en `.mcview/`: son del
+/// usuario y no se pueden volver a calcular. Sale el índice y ellos quedan,
+/// con el `.gitignore` que los mantiene fuera de git.
+#[test]
+fn remove_conserva_los_censos_que_el_usuario_dejo_en_mcview() {
+    let (_guarda, raíz, proyecto) = escenario("censo");
+    let (code, out, err) = ejecutar(&raíz, &proyecto, &["setup", "--yes"], &[], "/bin/bash");
+    assert!(proyecto.join(".mcview/cache").is_dir(), "setup {code}: {out} {err}");
+    let censo = proyecto.join(".mcview/api-liveness.jsonl");
+    escribir_bytes(&censo, b"{\"n\":1}\n");
+
+    let quitar = ["setup", "--remove", "--yes"];
+    let (code, out, err) = ejecutar(&raíz, &proyecto, &quitar, &[], "/bin/bash");
+    assert_eq!(code, 0, "remove: {out} {err}");
+    assert!(out.contains("api-liveness.jsonl"), "nombra lo que queda: {out}");
+    assert_eq!(fs::read(&censo).unwrap(), b"{\"n\":1}\n");
+    assert!(proyecto.join(".mcview/.gitignore").is_file());
+    assert!(!proyecto.join(".mcview/cache").exists(), "el índice salió");
+    assert!(!proyecto.join(".mcview/tree.meta").exists(), "el índice salió");
+
+    let (code, out, _) = ejecutar(&raíz, &proyecto, &quitar, &[], "/bin/bash");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Nothing to remove"), "segunda corrida: {out}");
+    assert!(censo.is_file(), "el censo sigue");
+}

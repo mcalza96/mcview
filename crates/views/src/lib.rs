@@ -18,6 +18,8 @@ pub mod canvas;
 pub mod decisions;
 pub mod communities;
 pub mod diagram;
+pub mod diagram_layout;
+pub mod diagram_svg;
 pub mod config;
 pub mod consumption;
 pub mod diff;
@@ -67,6 +69,11 @@ pub use diagram::{
     build as diagram_build, Diagram, DiagramEdge, DiagramNode, EdgeKind, OmitReason,
     OmittedEdge, DEFAULT_MAX_OUTGOING, MAX_EVIDENCE,
 };
+pub use diagram_layout::{
+    layout as diagram_layout, LegendKind as DiagramLegendKind, LegendLine as DiagramLegendLine,
+    PlacedDiagram, PlacedEdge, PlacedNode,
+};
+pub use diagram_svg::{page as diagram_page, svg as diagram_svg};
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
     best_twins, compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration,

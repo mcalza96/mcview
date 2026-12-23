@@ -16,9 +16,10 @@
 //! * `report` formatting follows Python's f-string widths counted in
 //!   codepoints ([`char_len`]/[`trunc_pad`]).
 
-use crate::atlas::{py_round, py_sum, resolve_declared};
+use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
+use crate::heatmap::py_sum;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -329,8 +330,7 @@ pub fn build(
     for (name, objetivos) in &cfg.surfaces {
         let mut alcanza: BTreeSet<String> = BTreeSet::new();
         for o in objetivos {
-            let (ids, err) = resolve_declared(graph, cfg, o);
-            if err.is_none() {
+            if let Ok(ids) = crate::sequence::resolve(graph, cfg, o) {
                 for i in &ids {
                     if let Some(s) = idx.get(i) {
                         alcanza.insert(cfg.module_of(&s.file));

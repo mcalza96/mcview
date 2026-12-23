@@ -17,7 +17,7 @@ from today's code in one call what otherwise takes reading twenty files, and it 
 - "What is central here?" → `mcview_map`
 - "How does a request get from A to B, across repositories?" → `mcview_route`
 - "Draw how the system works" → `mcview_blueprint`
-- No config yet → every tool says so; call `mcview_init`.
+- No config yet → every tool says so; run `mcview --init`.
 
 On the CLI (`mcview`, the same binary), the command for each question:
 

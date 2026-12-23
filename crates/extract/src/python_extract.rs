@@ -1,10 +1,9 @@
 //! Per-file facts from Python source: a literal transcription of
 //! `extraction/core.py::_extract`, `_own_bound`, `_bound_only_inside` and
 //! `_decorator_name`, run over the CPython-shaped tree from
-//! [`crate::py_ast`]. Where the Python has a quirk (the `exc{k}`/`caso{k}`
-//! branch marks that are built but never land because they are keyed on
-//! non-direct children, `TryStar` not being a `Try`), the transcription
-//! reproduces it — parity against the golden is the contract, not the
+//! [`crate::py_ast`]. Where the Python has a quirk (`except` and `case` bodies
+//! get no branch mark of their own, `TryStar` is not a `Try`), the
+//! transcription reproduces it — parity against the golden is the contract, not the
 //! intent. See `crates/facts/tests/golden/facts.json`.
 
 use crate::builtins::is_builtin;
@@ -146,11 +145,10 @@ fn own_bound(fn_node: &PyNode) -> BTreeSet<String> {
                                 bound.insert(p.clone());
                             }
                         }
-                        if let Kind::Arguments {
-                            regular_defaults, ..
-                        } = &args.kind
-                        {
-                            stack.extend(regular_defaults.iter().map(|i| &args.children[*i]));
+                        // Solo los valores por defecto posicionales, no los
+                        // kw-only: `_own_bound` empuja `args.defaults`.
+                        if let Kind::Arguments { defaults, .. } = &args.kind {
+                            stack.extend(&args.children[defaults.clone()]);
                         }
                     }
                     if n.children.len() > 1 {
@@ -234,34 +232,13 @@ fn descend(node: &PyNode, mark: Option<String>, branches: &mut BTreeMap<u32, Str
                 marked.insert(ptr(kid), format!("{line}#no"));
             }
         }
-        Kind::Try {
-            body,
-            handlers,
-            orelse,
-        } => {
+        Kind::Try { body, orelse, .. } => {
             let line = node.line.unwrap_or(0);
             for kid in &node.children[body.clone()] {
                 marked.insert(ptr(kid), format!("{line}#try"));
             }
-            for (k, handler) in node.children[handlers.clone()].iter().enumerate() {
-                if let Kind::ExceptHandler { body: hbody, .. } = &handler.kind {
-                    for kid in &handler.children[hbody.clone()] {
-                        marked.insert(ptr(kid), format!("{line}#exc{k}"));
-                    }
-                }
-            }
             for kid in &node.children[orelse.clone()] {
                 marked.insert(ptr(kid), format!("{line}#else"));
-            }
-        }
-        Kind::Match { cases } => {
-            let line = node.line.unwrap_or(0);
-            for (k, case) in node.children[cases.clone()].iter().enumerate() {
-                if let Kind::MatchCase { body } = &case.kind {
-                    for kid in &case.children[body.clone()] {
-                        marked.insert(ptr(kid), format!("{line}#caso{k}"));
-                    }
-                }
             }
         }
         _ => {}
@@ -305,7 +282,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 kind: "function".to_owned(),
                 line: n.line.unwrap_or(0),
                 end: n.end.unwrap_or_else(|| n.line.unwrap_or(0)),
-                // T-RUST-04Q: only the Rust row resolves modules.
                 module: String::new(),
             });
         } else if let Some(name) = is_class(n) {
@@ -314,7 +290,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 kind: "class".to_owned(),
                 line: n.line.unwrap_or(0),
                 end: n.end.unwrap_or_else(|| n.line.unwrap_or(0)),
-                // T-RUST-04Q: only the Rust row resolves modules.
                 module: String::new(),
             });
         }
@@ -362,7 +337,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name: last_component(name),
                     fuerza: 1.0,
                     lexico: true,
-                    // T-RUST-04Q: only the Rust row resolves paths.
                     path: String::new(),
                 });
             }
@@ -384,7 +358,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name,
                     fuerza,
                     lexico,
-                    // T-RUST-04Q: only the Rust row resolves paths.
                     path: String::new(),
                 });
             }
@@ -408,7 +381,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name: name.clone(),
                     fuerza: 1.0,
                     lexico: true,
-                    // T-RUST-04Q: only the Rust row resolves paths.
                     path: String::new(),
                 });
             }
@@ -481,7 +453,6 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods: Vec::new(),
-        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
@@ -525,13 +496,13 @@ pub fn extract_python(src: &str) -> FileFacts {
 /// Métodos de `subprocess` que lanzan un proceso (T-RUST-19CV).
 const LANZAN: &[&str] = &["run", "Popen", "call", "check_call", "check_output"];
 
-fn texto<'a>(n: tree_sitter::Node<'_>, src: &'a str) -> &'a str {
+pub(crate) fn texto<'a>(n: tree_sitter::Node<'_>, src: &'a str) -> &'a str {
     &src[n.byte_range()]
 }
 
 /// Ruta punteada de una expresión (`subprocess.run`, `sys.executable`):
 /// solo nombres y atributos; cualquier otra cosa no es una ruta.
-fn ruta(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
+pub(crate) fn ruta(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
     match n.kind() {
         "identifier" => Some(texto(n, src).to_owned()),
         "attribute" => {
@@ -545,7 +516,7 @@ fn ruta(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
 
 /// Valor del literal de cadena en `n`, o `None` si no es un literal de
 /// cadena estático (un nombre, un número, una f-string con interpolación).
-fn literal(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
+pub(crate) fn literal(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
     match n.kind() {
         "string" => cadena(texto(n, src)),
         // Concatenación implícita (`"env-" "cache"`): una sola cadena.
@@ -664,7 +635,7 @@ fn desescapar(s: &str) -> String {
 
 /// Un docstring no es código: el literal que ocupa el primer enunciado de un
 /// módulo, función o clase solo documenta.
-fn es_docstring(n: tree_sitter::Node<'_>) -> bool {
+pub(crate) fn es_docstring(n: tree_sitter::Node<'_>) -> bool {
     let Some(stmt) = n.parent() else {
         return false;
     };

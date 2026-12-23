@@ -1,5 +1,5 @@
 use super::Ctx;
-use super::cmd_common::{py_float};
+use super::cmd_common::{print_no_modules, py_float};
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -30,9 +30,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
         return;
     }
     if pcfg.modules.is_empty() {
-        println!("\n  \u{26a0} no [modules] in the .toml: grouping by DIRECTORY. Every row below");
-        println!("    is a folder, so this measures proximity, not lines of work. Declaring");
-        println!("    them by responsibility is what makes this table mean something.");
+        print_no_modules();
     }
     println!("\n  LINES OF WORK — {}   (inflation {})", pcfg.name, py_float(args.inflation));
     println!("  declared by you vs discovered by the walker\n");

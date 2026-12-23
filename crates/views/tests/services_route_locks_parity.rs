@@ -8,7 +8,7 @@ mod common;
 use common::*;
 use mcview_golden::Golden;
 use mcview_views::{
-    Graph, ProjectConfig, RouteOutcome, RouteSeam, locks_verify, pagerank, propose, read_rows,
+    Graph, ProjectConfig, RouteOutcome, RouteSeam, locks_verify, pagerank, propose, read_rows, resolve_target,
     route_trace, services_from_files, services_reach, services_shared,
 };
 use serde_json::{Map, Value, json};
@@ -163,6 +163,12 @@ fn services_synthetic_two_entrypoints_sharing_code() {
     );
 }
 
+/// La ruta con los extremos resueltos como en un proyecto solo.
+fn ruta(g: &Graph, cfg: &ProjectConfig, src: &str, dst: &str, seams: &[RouteSeam]) -> RouteOutcome {
+    let ids = |t: &str| resolve_target(g, cfg, t).unwrap_or_else(|e| panic!("{t}: {e}"));
+    route_trace(g, (src, &ids(src)), (dst, &ids(dst)), seams)
+}
+
 #[test]
 fn route_real_matches_oracle_including_report_text() {
     let (g, mut gold) = (graph(), golden());
@@ -173,14 +179,14 @@ fn route_real_matches_oracle_including_report_text() {
             sec["src"].as_str().unwrap().to_owned(),
             sec["dst"].as_str().unwrap().to_owned(),
         );
-        let out = route_trace(&g, &cfg, &src, &dst, &[]);
+        let out = ruta(&g, &cfg, &src, &dst, &[]);
         gold.check_ptr(
             &format!("/route_real/{key}/trace"),
             as_value_route(&out),
             &format!("trace {key}"),
         );
         assert_eq!(
-            route_trace(&g, &cfg, &src, &dst, &[]),
+            ruta(&g, &cfg, &src, &dst, &[]),
             out,
             "deterministic {key}"
         );
@@ -260,7 +266,7 @@ fn route_synthetic_with_seam_and_propose_without_candidates() {
         sec["src"].as_str().unwrap().to_owned(),
         sec["dst"].as_str().unwrap().to_owned(),
     );
-    let out = route_trace(&g, &cfg, &src, &dst, &seams);
+    let out = ruta(&g, &cfg, &src, &dst, &seams);
     gold.check_ptr("/synth_locks/route/trace", as_value_route(&out), "route trace");
 
     // No node interposes on a.py → b.py:bb: the "nothing to lock" branch,

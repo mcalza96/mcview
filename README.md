@@ -199,7 +199,7 @@ Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cac
 
 | question | command | MCP tool |
 |---|---|---|
-| Set this up on a repo nobody measured yet | `--init` | `mcview_init` |
+| Set this up on a repo nobody measured yet | `--init` | — |
 | What is this area and how does it work? | `--orient <target> --flow` | `mcview_orient` |
 | What happens, and in what order? | `--sequence <target> --to <dest>` | `mcview_process` |
 | Which edges CAN the flow traverse? | `--sequence <target> --all` | `mcview_process` (`all: true`) |
@@ -218,7 +218,7 @@ Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cac
 | Is this well modularized? | `--k` · `--hierarchy` · `--islands` | — |
 | What actually runs? | `--runtime` | — |
 
-Everything accepts `--json`.
+Every command accepts `--json` except `--reindex`, `--version`, `--walkthrough` and `--mcp`.
 
 `--latency <route>` follows a single navigation — the proxy/middleware whose matcher covers
 the route, then the layouts down to the leaf page or route handler — and reports three
@@ -245,9 +245,9 @@ So the question is never "CLI or MCP": it is which shape the answer has to take.
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
 | the cost that matters | the warm query — ~0.1 s for `--orient` on this workspace, facts packed in one file (measured, see below) | the cold build — ~0.9 s for `--orient` here, paid per invocation unless the cache is used |
 
-`--walkthrough`, `--atlas --html`, `--workshop` and `--cross` are CLI-only because an SVG or
+`--walkthrough`, `--atlas`, `--workshop` and `--cross` are CLI-only because an SVG or
 an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`
-are CLI-only because they still cost seconds. The rest —`--flow`, `--services`, `--runtime`,
+are CLI-only because they still cost seconds. The rest —`--services`,
 `--no-consumer`, `--reach`— are CLI-only for a reason that has **expired**: they were kept out
 when the build cost dominated, and they now run in 0.1–20 ms. That is a scope decision waiting
 to be made, not a measurement.
@@ -545,10 +545,11 @@ Checked against a config a human had written by hand for a 740-file backend, `--
 two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
 not decide it flagged as candidates, and the whole census difference was those flagged roots.
 
-If it finds no registration decorators, no routes and no entrypoint, it says so and falls back to
-whole directories — which is the expensive mistake. On one 448-file project, declaring directories
-gave 649 roots and the flow stopped discriminating: when everything is an entrance, "how do you
-get in" has no answer.
+If it finds no registration decorators, no routes and no entrypoint, it says so and declares no
+root: until you put the files that start the project in `dirs`, code nobody calls reads as dead.
+Do not fill the gap with whole directories, which is the expensive mistake. On one 448-file
+project, declaring directories gave 649 roots and the flow stopped discriminating: when everything
+is an entrance, "how do you get in" has no answer.
 
 ### Before believing a number
 
@@ -691,7 +692,7 @@ the figure was invented. SVG always; PNG only if a converter is already on the m
 There is a third view, `--atlas`, and it is deliberately **not** shown here. It is an
 interactive 2D canvas, so putting it in this file would mean a screenshot — and the position
 of this project is that its output is text on purpose, because an image cannot be diffed and
-goes stale without saying so. Run `mcview --atlas` and open the file it writes.
+goes stale without saying so. Run `mcview --atlas > atlas.html` and open that file.
 
 ### "Alive" is not a boolean
 
@@ -819,8 +820,8 @@ Two relations that are not the same:
   in no call graph, and it is usually where the authorization surface lives.
 
 Routes are the hard case: a route is assembled across three files (`APIRouter(prefix=…)`, the
-`include_router` that mounts it, and the decorator's literal). `route_prefixes` follows that chain
-through the imports and reconstructed 158 of 158 on the reference project.
+`include_router` that mounts it, and the decorator's literal). mcview follows that chain
+through the imports and reconstructed 176 of 176 on the reference project.
 
 ---
 
@@ -903,9 +904,10 @@ mcview --reindex          # build the cache
 mcview --exists crates/cli/src/main.rs
 ```
 
-The default shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately:
-lower would catch more real duplication but fire far more often, and a gate that always shouts
-becomes invisible.
+The shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately: lower would
+catch more real duplication but fire far more often, and a gate that always shouts becomes
+invisible. It is fixed: `[duplicates] jaccard_threshold` moves `--duplicates`, not this query.
+`[duplicates] exclude` and `min_statements` do apply here.
 
 ## Agent hooks: orientation before the first read or edit
 
@@ -984,10 +986,10 @@ cargo run --quiet -p xtask -- .
 
 That is the command `.agent-relay/proyecto.toml` declares (T-RUST-14B). It runs the checks from
 the tree root and writes `.gate/junit.xml`. One run is `cargo test --workspace`, the remaining
-three are the Rust selfchecks in `xtask/` (`check_dead_names`, `check_portability`,
-`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; their JUnit
-labels keep the historic `selfcheck/check_*.py` names so relay reads the same payload), and a
-rule that no generator lives in `crates/`. It exits nonzero if any of them does.
+three are the Rust selfchecks in `xtask/` (`check_golden_provenance`, `check_portability`,
+`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; the JUnit
+labels of the last two keep the historic `selfcheck/check_*.py` names so relay reads the same
+payload). It exits nonzero if any of them does.
 
 To contribute, also run the regression corpus — real repositories pinned by
 commit, with hand-fixed truth:
@@ -1016,7 +1018,7 @@ part of the gate: it only measures, it never changes call resolution.
 Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
 since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
 produced, exercised by `cargo test` — every view, figures included, is parity-locked against
-its golden. A `crates/*/tests/gen_*.py` generator is rejected by the gate, because a second
+its golden. A versioned `.py` generator is rejected by `check_python_ratchet`, because a second
 source of truth is how a frozen spec quietly becomes a live one.
 
 Four lessons from the locks that shaped this suite still govern the Rust ones:
@@ -1026,9 +1028,9 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
   once ran the whole suite green while four checks had compared nothing. The gate therefore
   treats any nonzero exit, including a check that could not measure at all, as failure.
 - **A value computed and then dropped is this codebase's favourite defect.** Nothing crashes;
-  the only signal is an effect nobody was measuring. `check_dead_names` (in `xtask/`, Rust since
-  T-RUST-14A) still guards that shape, deliberately narrow (plain assignments only) so its few
-  rows are real findings a person will read.
+  the only signal is an effect nobody was measuring. The check that guarded that shape read only
+  Python and retired with it; in Rust the plain form is a compiler warning (`unused_variables`,
+  `unused_assignments`), which the gate does not turn into a failure.
 - **Determinism is a measurement property.** The same command over the same code must give the
   same answer, byte for byte. In Rust that is bought structurally — ordered (`BTreeMap`) maps
   and canonical accumulation order in `crates/views`/`crates/graph` — because floating-point

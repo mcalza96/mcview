@@ -8,12 +8,11 @@
 //! hiding the counter. `reach_all` is the exhaustive counterpart: two
 //! closures (complete graph, unambiguous names) and a Markov weighting.
 //!
-//! Scope notes vs the Python module, both forced by the export shape:
+//! Scope notes vs the Python module, forced by the export shape:
 //! - Resolution is the shared `orient` resolver (`crate::orient::resolve`,
 //!   the single copy of the rules since T-RUST-19DL: `ruta::símbolo`,
-//!   `ruta:línea`, `file:symbol`, module, path, symbol name). The surface
-//!   step and the seam-literal step come from that resolver; the 05A
-//!   config slice carries no `surfaces` and the export carries no seam
+//!   `ruta:línea`, `file:symbol`, module, path, symbol name, and
+//!   the surfaces the config declares). The export carries no seam
 //!   catalog, so a target only Python's seam step would resolve returns
 //!   the same `did not resolve: …` error here.
 //! - `--to` (`dst`) is ported over this resolver (route `inside` =
@@ -28,6 +27,8 @@
 
 use crate::config::ProjectConfig;
 use crate::graph::{Graph, SymbolIndex};
+use crate::heatmap::py_sum;
+use crate::route::{invert, reachable};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -42,23 +43,6 @@ pub const PISO_VISITAS: f64 = 0.01;
 const MARKOV_TOLERANCE: f64 = 1e-9;
 const MARKOV_MAX_PASSES: usize = 200;
 const MARKOV_DAMPING: f64 = 0.85;
-
-/// CPython `sum()` for floats (≥3.12) is Neumaier compensated summation;
-/// mirrored from `heatmap.rs` so every Python `sum()` rounds the same way.
-fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
-}
 
 fn char_len(s: &str) -> usize {
     s.chars().count()
@@ -348,24 +332,6 @@ fn step(
     node
 }
 
-fn reachable_from(
-    edges: &BTreeMap<String, Vec<String>>,
-    src: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut seen: BTreeSet<String> = src.clone();
-    let mut stack: Vec<String> = src.iter().cloned().collect();
-    while let Some(cur) = stack.pop() {
-        if let Some(nexts) = edges.get(&cur) {
-            for nxt in nexts {
-                if seen.insert(nxt.clone()) {
-                    stack.push(nxt.clone());
-                }
-            }
-        }
-    }
-    seen
-}
-
 fn reaches_exists(
     edges: &BTreeMap<String, Vec<String>>,
     src: &BTreeSet<String>,
@@ -410,21 +376,15 @@ fn route_inside(
         // T-RUST-19CB: say how far the origin gets instead of leaving an
         // empty walk. The count is the same reachable set `--sequence --all`
         // reports (the origin included).
-        let reached = reachable_from(&graph.strong_edges, &origin).len();
+        let reached = reachable(&graph.strong_edges, &origin).len();
         return Err(format!(
             "no path from «{src}» to «{dst}»: «{src}» reaches {reached} symbols. \
              If there has to be one, the junction is probably a seam that is \
              not declared in the `.toml` of the project that uses it."
         ));
     }
-    let forward = reachable_from(&graph.strong_edges, &origin);
-    let mut invert: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (o, ds) in &graph.strong_edges {
-        for d in ds {
-            invert.entry(d.clone()).or_default().push(o.clone());
-        }
-    }
-    let backward = reachable_from(&invert, &sink);
+    let forward = reachable(&graph.strong_edges, &origin);
+    let backward = reachable(&invert(&graph.strong_edges), &sink);
     Ok(forward.intersection(&backward).cloned().collect())
 }
 
@@ -1040,9 +1000,9 @@ fn report_descend(
     }
 }
 
-/// `sequence.report` as text. The "no [surfaces] declared" warning fires
-/// whenever the entry had several candidates: the 05A config slice has
-/// no `surfaces` (Python's `getattr(cfg, "surfaces", None)` branch).
+/// `sequence.report` as text. With several candidates it says how to name
+/// another start: the qualified forms of the homonyms, or the declared
+/// `[surfaces]`, or that none is declared.
 pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> String {
     let r = match outcome {
         TraceOutcome::Error(e) => return format!("\n  {e}\n"),
@@ -1195,8 +1155,7 @@ pub fn mermaid(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> St
 // ------------------------------------------------------------- report_reach
 
 /// `sequence.report_reach` as text.
-pub fn report_reach(graph: &Graph, cfg: &ProjectConfig, outcome: &ReachOutcome) -> String {
-    let _ = (graph, cfg); // Python takes the weave; the text needs only `r`.
+pub fn report_reach(outcome: &ReachOutcome) -> String {
     let r = match outcome {
         ReachOutcome::Error(e) => return format!("\n  {e}\n"),
         ReachOutcome::Reached(r) => r,

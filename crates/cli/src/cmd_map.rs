@@ -1,4 +1,5 @@
 use super::Ctx;
+use super::cmd_common::print_no_modules;
 
 fn print_map(
     name: &str,
@@ -32,9 +33,7 @@ fn print_map(
         return;
     }
     if !has_modules {
-        println!("\n  \u{26a0} no [modules] in the .toml: grouping by DIRECTORY. Every row below");
-        println!("    is a folder, so this measures proximity, not lines of work. Declaring");
-        println!("    them by responsibility is what makes this table mean something.");
+        print_no_modules();
     }
     println!("\n  HEAT MAP — {name}");
     println!("  expected usage mass, derived from structure (without executing anything)");

@@ -2,9 +2,9 @@
 //! a time, behind the contract of `crates/facts`.
 //!
 //! Languages are *data*, not a dispatch tree: [`LANGUAGES`] is a table of
-//! `{id, extensions, extractor}` rows and the dispatch hooks
-//! ([`extract_file`], [`extract_for_path`]) resolve a path's extension
-//! through it. Adding a language is one new entry plus its extractor
+//! `{id, extensions, extractor}` rows and the dispatch hook
+//! ([`extract_for_path`]) resolves a path's extension through it. Adding a
+//! language is one new entry plus its extractor
 //! function — it touches neither the facts contract nor the dispatch hook
 //! nor any other extractor. This crate ships the Python entry
 //! (tree-sitter-python), the TypeScript entry (tree-sitter-typescript),
@@ -23,6 +23,8 @@
 //! `links = "tree-sitter"` package, and the published TypeScript grammar
 //! targets 0.23, so the Python, Rust and Go grammars pin 0.23 too (see `Cargo.toml`).
 
+use mcview_facts::BranchMark;
+use std::collections::BTreeMap;
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -35,6 +37,7 @@ pub mod serialize;
 pub mod py_skeleton;
 pub mod python_extract;
 pub mod rust_extract;
+pub mod seams;
 pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
@@ -189,10 +192,54 @@ pub(crate) fn walk_nodes<'a>(root: Node<'a>) -> Vec<Node<'a>> {
     out
 }
 
+/// Branch marks of the `if`s among `nodes` (preorder), one per line: every
+/// line of a statement inside an arm says `<if line>#si` or `<if line>#no`,
+/// the Python row's shape, and the innermost `if` wins. An `else if` is a
+/// statement of the `no` arm above it. A statement that starts on a line of
+/// the condition gets no mark: the mark is per line, so it would also claim
+/// the calls of the condition or of the other arm. Shared by Rust and Go,
+/// whose grammars name the fields alike.
+pub(crate) fn if_branches(nodes: &[Node], if_kind: &str) -> Vec<BranchMark> {
+    let row = |n: Node| (n.start_position().row + 1) as u32;
+    let mut marks: BTreeMap<u32, String> = BTreeMap::new();
+    for &n in nodes.iter().filter(|n| n.kind() == if_kind) {
+        let Some(condition) = n.child_by_field_name("condition") else {
+            continue;
+        };
+        let condition_end = (condition.end_position().row + 1) as u32;
+        for (field, side) in [("consequence", "si"), ("alternative", "no")] {
+            let Some(mut arm) = n.child_by_field_name(field) else {
+                continue;
+            };
+            if arm.kind() == "else_clause" {
+                let inner = children_of(arm)
+                    .into_iter()
+                    .find(|c| c.kind() == "block" || c.kind() == if_kind);
+                let Some(inner) = inner else { continue };
+                arm = inner;
+            }
+            let statements = if arm.kind() == "block" {
+                children_of(arm).into_iter().filter(|c| c.is_named()).collect()
+            } else {
+                vec![arm]
+            };
+            for s in statements.into_iter().filter(|s| row(*s) > condition_end) {
+                for line in row(s)..=(s.end_position().row + 1) as u32 {
+                    marks.insert(line, format!("{}#{side}", row(n)));
+                }
+            }
+        }
+    }
+    marks
+        .into_iter()
+        .map(|(line, mark)| BranchMark { line, mark })
+        .collect()
+}
+
 /// Extract `src` with the row claiming `path`; `None` when no row claims the
-/// path or the extractor produced no facts. Same Rust and Go special-case as
-/// [`extract_file`]: the path travels into the extractor (module paths in
-/// Rust, platform suffix in Go). The TypeScript row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
+/// path or the extractor produced no facts. For Rust and Go the path travels
+/// into the extractor (module paths in Rust, platform suffix in Go). The
+/// TypeScript row is path-aware too (T-RUST-18B): Astro endpoint verbs under a
 /// `pages/` directory are emitted as `astro_route` decorators, and
 /// (T-RUST-18Z) React Router framework exports in `app/root.tsx` as
 /// `react_router_root` decorators.
@@ -217,30 +264,6 @@ pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
 pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {
     let entry = entry_for_language(id)?;
     isolated(id, || (entry.extract)(src))
-}
-
-/// The single dispatch hook: path extension → entry → `FileFacts`.
-///
-/// `None` when the extension is not registered; `Some(facts)` otherwise,
-/// with empty facts for a Python file that does not parse.
-///
-/// The Rust row resolves module paths against `path` (T-RUST-04Q:
-/// `super::`/`self::`/`crate::`, the file's `use` map and child modules)
-/// and the Go row resolves the platform suffix against it
-/// (T-RUST-19AN: `_linux.go`), so they go through the path-aware entry;
-/// every other row is path-agnostic and keeps its old call.
-pub fn extract_file(path: &Path, src: &str) -> Option<FileFacts> {
-    let lang = language_for_path(path)?;
-    let rel = path.to_string_lossy().replace('\\', "/");
-    isolated(&rel, || {
-        if lang.id == "rust" {
-            return extract_rust_for_path(&rel, src);
-        }
-        if lang.id == "go" {
-            return go_extract::extract_go_for_path(&rel, src);
-        }
-        (lang.extract)(src)
-    })
 }
 
 #[cfg(test)]

@@ -304,13 +304,22 @@ fn normalise(path: &Path) -> PathBuf {
     out
 }
 
-fn absolute(path: &Path) -> PathBuf {
+/// `path` against the cwd, `.`/`..` resolved without touching fs.
+pub fn absolute(path: &Path) -> PathBuf {
     if path.is_absolute() {
         normalise(path)
     } else {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         normalise(&cwd.join(path))
     }
+}
+
+/// La única regla de «archivo de producto»: fuera del área `test` y no es
+/// una raíz declarada fuera de `product_dirs` (tests sueltos, scripts de
+/// ejemplo). Recibe las tres respuestas ya calculadas porque hay dos structs
+/// de config (el de aquí y el recorte que leen las vistas) y una sola regla.
+pub fn archivo_es_producto(area: &str, es_raiz: bool, es_dir_de_producto: bool) -> bool {
+    area != "test" && (!es_raiz || es_dir_de_producto)
 }
 
 impl Config {
@@ -479,6 +488,11 @@ impl Config {
         self.product_dirs
             .iter()
             .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    /// `true` si el archivo es de producto ([`archivo_es_producto`]).
+    pub fn is_product(&self, rel: &str) -> bool {
+        archivo_es_producto(self.area_of(rel), self.is_root_dir(rel), self.is_product_dir(rel))
     }
 
     /// Las reglas de `[exclude].dirs` para podar un recorrido: los defaults

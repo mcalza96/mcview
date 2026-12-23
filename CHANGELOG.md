@@ -5,7 +5,152 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Several commands that ignored part of what you typed, or answered from the
+wrong place, now say so. Scripts that read exit codes should check the first
+two entries under Changed.
+
+### Added
+
+- `[seams]` is detected in Python and TypeScript: `--seams`, `--bridges`,
+  `--reach` and `mcview_seams` list the tools, routes, tables and RPCs it
+  declares, and `--orient` takes one of those literals as its target. In any
+  other language they say that seams are not detected.
+
+### Changed
+
+- A modifier the chosen command does not read is a usage error (exit 2) that
+  names the commands that do read it; it used to be ignored. `--map --flow`,
+  `--atlas --html`, `--orient X --html` without `--flow` and `--config` with
+  `--mcp` are examples. A negative `--limit` is also a usage error.
+- `--duplicates`, `--sequence` and `--propose` exit 2, with the message on
+  stderr, when a target does not resolve; they exited 0. Two forms still
+  exit 0: `--duplicates X --json` and `--sequence 'project▸X' --json`.
+- `--exists` skips files under `[duplicates] exclude`, so a copy that lives
+  only there is no longer offered as a match.
+- `--orient` and `mcview_orient` no longer list test code as homonyms:
+  symbols in the `test` area, or in Rust under `#[cfg(test)]`, are left out.
+- `--init` recognizes more test files by name, such as `*_test.ts`,
+  `*_tests.py` and `*-test.py`. A config written by an earlier version may
+  now get the out-of-date warning.
+- `--init` no longer writes `dirs = ["./"]` when it finds no root: that line
+  matches no file. It says that no root is declared and how to declare one.
+  `--status` and `mcview_status` warn about a config that already has it.
+- `--locks`: a `src`, `dst` or guarantee that is not text gives EMPTY and exit
+  1, and names the contract and the field.
+- `mcview_orient` returns `flow` only when it is asked for.
+- `--status`: a TypeScript or JavaScript file such as `install-test.ts` is no
+  longer taken for a test by its name, so its symbols can carry the
+  `chequeo` signal.
+- `--atlas --from` with a door declared as a bare name starts from that
+  symbol, not from its whole file.
+- Files in the declared `test` area no longer carry mass, even when they are
+  not in `[roots] dirs` or sit under `product_dirs`. In those projects the
+  percentages of `--map`, `--modules`, `--atlas`, `--blueprint` and `--orient`
+  change; liveness levels do not.
+- `--seams --json` lists in `in_product` the literals that product code
+  writes, as `mcview_seams` already did.
+- `--orient X --flow --cross` also works with `--mermaid sequence` and
+  `--html`, which draw the crossings; `--mermaid map` still refuses it.
+- `--bridges` names the projects that do not declare `[seams]` when it finds
+  no bridge, and no longer suggests it when all of them do.
+
+### Fixed
+
+- `--atlas`, `--decisions --html` and `--route --html` opened as an empty
+  canvas; they draw their nodes and edges again.
+- The runtime census is read from `.mcview/` and `.salud/`, as the README
+  says. It was looked for in `mcview/` and `salud/`, which are no longer
+  read: move your `*liveness*.jsonl` files if you had them there.
+- `--duplicates`, `--exists` and their MCP tools respect `[duplicates]
+  min_statements`; they always used 4, which is still the minimum.
+- `--exists` recognizes a Python copy with one extra statement, as it
+  already did in the other languages.
+- `--islands` shows again where to cut the first file it says to split.
+- An invalid `consumes_tool` pattern in `[seams]` is a warning that names it,
+  and the other keys are still read; it used to stop the command.
+- `--check-dead` prints where it found each match, up to three per symbol,
+  and with `--git` the date and commit in which each symbol was born.
+- `--check-dead --git` gives the oldest commit that names the symbol, not the
+  newest, and looks in the repository of `--root`.
+- `--diff` and `--views` read the git repository of the config file, so
+  `--config` works from any directory.
+- `--views`: the evolutionary view counts files of every language, not only
+  Python.
+- `path::symbol` and `path:line` work as doors in `--atlas --from` and
+  `--blueprint`, and as `project▸path::symbol` or `project▸path:line` in
+  `--sequence` and `--route`. `--decisions` also accepts `project▸name` and
+  `project▸door`.
+- `--sequence --html` shows the `×N` of repeated steps, as the text does.
+- The `--init` summary counts the roots it writes to `mcview.toml`; it kept a
+  separate count that could announce more.
+- A running MCP server notices edited, new and deleted files in every
+  supported language.
+- `mcview_locks`, `mcview_orient` and `mcview_status` give the same answers as
+  the terminal, and `mcview_route` and `project▸door` work in a workspace.
+
+## [0.3.2] - 2026-12-22
+
+Patch release, and the first one published since 0.3.0: 0.3.1 was tagged but
+its binaries never came out, so upgrading also brings everything listed under
+[0.3.1](https://github.com/mcalza96/mcview/blob/v0.3.2/CHANGELOG.md#031---2026-12-22),
+including the fix for the panic on Go code with non-ASCII text. On top of
+that, `--diff` notices subcommands nobody launches any more, `--init` reads
+each manifest one way, and four misreadings of Rust, Go and Astro are fixed.
+
+### Added
+
+- `--diff`: `invocaciones_perdidas` lists the project's own subcommands that
+  production code launched in the base and no longer launches in HEAD, with
+  the `file:line` of each lost invocation. It reads calls in Python and Rust;
+  shell scripts and commands built as text are not seen.
+
+### Changed
+
+- `--exists` names the modified copies of one function, not only the
+  identical ones: a copy with one extra statement or one changed call still
+  counts, and every entry named in a tie is a version of the first.
+- `--init` reads each manifest the same way at the root and in a package.
+  `[project.scripts]` is parsed as TOML (single quotes, inline tables,
+  `[extra]`, modules under `src/`) and `external` is written relative to
+  `[project] root`.
+- `--init`: an invalid `pyproject.toml` or `package.json` no longer
+  contributes entry points, and a root `main` that is not code (`.d.ts`,
+  `.css`, `.json`) is no longer listed.
+- `--init --json` also reports the convention folders the config already
+  declared, and the out-of-date config warning respects `[exclude]`.
+- `mcview-extract` no longer emits `depends`, `conditional` and `in_loop` on
+  await steps; no view read them.
+- `uninstall.sh` exits 1 when it cannot restore what it replaced.
+
+### Fixed
+
+These can change `--status`, `--duplicates` and `--decisions` in Rust, Go and
+Astro projects.
+
+- Rust: `#[cfg(test)]` is read as a predicate and per item. `not(test)` and
+  `feature = "test"` no longer count as test code, and only `#![cfg(test)]`
+  marks the whole file.
+- Go: in `// +build` lines a space means OR and a comma means AND.
+- Astro: a renamed import keeps its original name, so what it imports is no
+  longer reported dead.
+- Rust and Go: two independent `if` statements are no longer reported as one
+  fork; each branch names its `if` and its arm, as in Python.
+
+### Removed
+
+- Leftovers of the retired Python version and code no command used, with no
+  change in what the commands answer.
+
+### Performance
+
+- The out-of-date config check inside `--status` went from 288 ms to 65 ms
+  on a large TypeScript repository (smallest of three runs).
+
 ## [0.3.1] - 2026-12-22
+
+Tagged but never published; its changes ship in 0.3.2.
 
 Patch release: Go code with non-ASCII text no longer panics, and the round of
 work after 0.3.0 lands: sharper `--diff`, `--exists` and `--orient` answers,

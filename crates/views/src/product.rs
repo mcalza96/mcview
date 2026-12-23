@@ -7,9 +7,7 @@
 //! distintas a la misma pregunta.
 //!
 //! Un símbolo es de producto cuando:
-//! - su archivo no está en el área `test`;
-//! - no es una raíz declarada que no sea de producto (tests sueltos,
-//!   scripts de ejemplo: `is_root_dir && !is_product_dir`);
+//! - su archivo lo es ([`ProjectConfig::is_product`]);
 //! - no está bajo `#[test]`/`#[cfg(test)]` (el decorador `test` de los
 //!   hechos), que es lo que un archivo `src/` sí puede esconder.
 
@@ -51,14 +49,6 @@ impl TestSymbols {
     }
 }
 
-/// `true` si el ARCHIVO es de producto: fuera del área `test` y no es una
-/// raíz declarada que no sea de producto. Es la mitad de archivo de
-/// [`es_producto`], compartida con quien juzga una referencia de módulo (el
-/// origen es un archivo, no un símbolo): una sola definición para las dos.
-pub fn archivo_es_producto(cfg: &ProjectConfig, file: &str) -> bool {
-    cfg.area_of(file) != "test" && !(cfg.is_root_dir(file) && !cfg.is_product_dir(file))
-}
-
 /// `true` si `s` es un símbolo de producto (ver la nota del módulo).
 /// `es_test` responde por el alcance `#[test]`/`#[cfg(test)]` del símbolo;
 /// quien no tenga hechos a mano pasa `|_, _, _| false`.
@@ -67,5 +57,5 @@ pub fn es_producto(
     s: &Symbol,
     es_test: impl Fn(&str, u32, &str) -> bool,
 ) -> bool {
-    archivo_es_producto(cfg, &s.file) && !es_test(&s.file, s.line, &s.name)
+    cfg.is_product(&s.file) && !es_test(&s.file, s.line, &s.name)
 }

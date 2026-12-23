@@ -1,4 +1,6 @@
-//! `mcview-extract`: the disposable Rust bridge binary (D-14).
+//! `mcview-extract`: the per-file facts of the `.rs` files under a root.
+//! Only Rust: files of the other languages are skipped (`mcview` links the
+//! library and reads them all; it never runs this binary).
 //!
 //! Reads a project root (plus an optional `mcview.toml`), emits ONE JSON
 //! object on stdout: `relpath → FileFacts` with the field names of the
@@ -16,11 +18,8 @@
 //! facts are cached on disk under `<root>/.mcview/cache` keyed by
 //! content hash + extractor version (`mcview_extract::cache`). The output is
 //! assembled in sorted relpath order from per-file pretty JSON, so it is
-//! byte-identical to the serial uncached run — the bench
-//! (`selfcheck/bench_rust.py`) and `tests/cache_parity.rs` lock that.
-//! `MCVIEW_EXTRACT_NO_CACHE=1` disables the cache.
-//!
-//! puente desechable (D-14); se retira en el corte a Rust.
+//! byte-identical to the serial uncached run — `tests/cache_parity.rs`
+//! locks that. `MCVIEW_EXTRACT_NO_CACHE=1` disables the cache.
 
 use mcview_extract::cache;
 use mcview_extract::{extract_for_path, facts_json};

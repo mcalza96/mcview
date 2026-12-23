@@ -27,9 +27,12 @@
 //! (`BTreeMap`) where Python lists it in toml order; the exact/prefix
 //! resolution that consumes it is unaffected.
 
+use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
-use crate::product::{archivo_es_producto, es_producto};
+use crate::heatmap::py_sum;
+use crate::product::es_producto;
+use mcview_facts::split_surface_target;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,40 +43,6 @@ pub const FRIO: f64 = 1e-12;
 pub const COHESION_MINIMA: f64 = 0.15;
 /// Default number of rows kept per section (`orient`'s `top`).
 pub const DEFAULT_TOP: usize = 8;
-
-/// CPython's built-in `sum()` for floats (≥3.12): Neumaier compensated
-/// summation. Mirrors `heatmap::py_sum`; duplicated here so this module
-/// only touches its own file.
-fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
-}
-
-/// Python's `round(x, ndigits)`: round-half-even on the decimal value.
-fn py_round(x: f64, ndigits: i32) -> f64 {
-    let factor = 10f64.powi(ndigits);
-    (x * factor).round_ties_even() / factor
-}
-
-/// `"cli.py:main"` → `("cli.py", "main")`; `"_handle_text"` → `("", "_handle_text")`.
-/// Twin of `extraction/config.py:split_surface_target` (`rsplit(":", 1)`,
-/// including the empty-file case).
-pub fn split_surface_target(target: &str) -> (String, String) {
-    match target.rsplit_once(':') {
-        Some((file, symbol)) if !file.is_empty() => (file.to_owned(), symbol.to_owned()),
-        _ => (String::new(), target.to_owned()),
-    }
-}
 
 /// One seam hit: where a literal appears, on which side and of which kind.
 /// Mirror of a `seams.search` tuple `(side, kind, locs)`.
@@ -633,7 +602,7 @@ where
     if let Some(s) = index.get(origin) {
         return es_producto(cfg, s, test_sym);
     }
-    if !archivo_es_producto(cfg, origin) {
+    if !cfg.is_product(origin) {
         return false;
     }
     let mut usos = false;
@@ -1034,12 +1003,6 @@ pub struct PublicFunction {
 /// owner→item, …) and that falls inside `src`'s definition. A dispatch edge
 /// carries the impl's line, not a call in the trait method: it is not a
 /// caller (T-RUST-19DI).
-pub fn call_site(graph: &Graph, src: &str, dst: &str) -> Option<u32> {
-    call_site_with(graph, &graph.index(), src, dst)
-}
-
-/// `call_site` with the `id -> symbol` index already built, for callers that
-/// query it in a loop.
 pub fn call_site_with(
     graph: &Graph,
     idx: &crate::graph::SymbolIndex,
@@ -1213,7 +1176,30 @@ pub fn orient<F>(
 where
     F: Fn(&str, u32, &str) -> bool,
 {
-    let target_node = match resolve(graph, cfg, target) {
+    orient_with_seams(
+        graph, cfg, rank, levels, dups, generated, test_sym, target, top,
+        &SeamCatalog::new(),
+    )
+}
+
+/// [`orient`], where the target may also be a literal of `seams`.
+#[allow(clippy::too_many_arguments)]
+pub fn orient_with_seams<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    levels: &BTreeMap<String, Vec<String>>,
+    dups: Option<&Duplicates>,
+    generated: &BTreeSet<String>,
+    test_sym: &F,
+    target: &str,
+    top: usize,
+    seams: &SeamCatalog,
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let target_node = match resolve_with_seams(graph, cfg, target, seams) {
         ResolveOutcome::Error(e) => {
             return Err(OrientError::Resolve {
                 error: e.error,
@@ -1231,7 +1217,7 @@ where
         .filter(|s| files.contains(&s.file))
         .map(|s| s.id.clone())
         .collect();
-    if inside.is_empty() {
+    if inside.is_empty() && target_node.seam.is_none() {
         return Err(OrientError::Message {
             error: format!("{} has no analyzable symbols", target_node.name),
         });

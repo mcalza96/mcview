@@ -184,89 +184,11 @@
       ]
     },
     "cfg": {
-      "modules": {
-        "backend▸Backend": [
-          "api.py",
-          "tools.py"
-        ],
-        "backend▸Svc": [
-          "svc/"
-        ],
-        "frontend▸ApiE": [
-          "api.py"
-        ],
-        "frontend▸Web": [
-          "web.py"
-        ]
-      },
       "name": "backend + frontend",
-      "root": "",
       "surfaces": {
         "backend▸door": [
           "backend▸svc/handlers.py:handle"
         ]
-      }
-    },
-    "cfg_probes": {
-      "area_of_backend_tests": {
-        "arg": "backend▸tests/test_api.py",
-        "method": "area_of",
-        "result": "auxiliary"
-      },
-      "area_of_unknown_label": {
-        "arg": "zz▸x.py",
-        "method": "area_of",
-        "result": "core"
-      },
-      "excluded_backend_tests": {
-        "arg": "backend▸tests/test_api.py",
-        "method": "excluded_from_duplicates",
-        "result": true
-      },
-      "excluded_unknown_label": {
-        "arg": "zz▸tests/test_api.py",
-        "method": "excluded_from_duplicates",
-        "result": false
-      },
-      "is_product_backend_api": {
-        "arg": "backend▸api.py",
-        "method": "is_product_dir",
-        "result": true
-      },
-      "is_product_backend_tests": {
-        "arg": "backend▸tests/test_api.py",
-        "method": "is_product_dir",
-        "result": false
-      },
-      "is_product_unknown_label": {
-        "arg": "zz▸x.py",
-        "method": "is_product_dir",
-        "result": true
-      },
-      "is_root_backend_tests": {
-        "arg": "backend▸tests/test_api.py",
-        "method": "is_root_dir",
-        "result": true
-      },
-      "is_root_unknown_label": {
-        "arg": "zz▸x.py",
-        "method": "is_root_dir",
-        "result": false
-      },
-      "module_of_backend_svc": {
-        "arg": "backend▸svc/handlers.py",
-        "method": "module_of",
-        "result": "backend▸Svc"
-      },
-      "module_of_frontend_web": {
-        "arg": "frontend▸web.py",
-        "method": "module_of",
-        "result": "frontend▸Web"
-      },
-      "module_of_unknown_label": {
-        "arg": "zz▸web.py",
-        "method": "module_of",
-        "result": "zz▸web.py"
       }
     },
     "edges": {

@@ -479,6 +479,19 @@ fn bridges_page_matches_oracle_and_invents_no_node() {
     assert!(drawn.contains("DB"), "shared-state cylinder drawn");
 }
 
+/// El texto y el JSON dicen `×2` de un paso repetido; la página también (AUD-16).
+#[test]
+fn sequence_page_shows_the_repeat_counter() {
+    let mut repetido = step("s1", "guardar", "src/b.rs:1", vec![]);
+    repetido.times = Some(2);
+    let mut r = sequence_result();
+    r.tree = step("s0", "rep", "src/main.rs:3", vec![repetido]);
+    let html = render_sequence(&TraceOutcome::Traced(Box::new(r)), "mcview", &|_| {
+        "B".to_owned()
+    });
+    assert_eq!(html.matches("×2").count(), 1, "el contador sale una vez");
+}
+
 #[test]
 fn sequence_page_matches_oracle() {
     let mut o = oracle();

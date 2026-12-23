@@ -7,7 +7,7 @@
 //! edge without a call site inside the caller is not a caller either.
 
 use mcview_views::graph::{Graph, Symbol};
-use mcview_views::orient::{call_site, firm_callers_from_outside};
+use mcview_views::orient::{call_site_with, firm_callers_from_outside};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn simbolo(id: &str, name: &str, file: &str, line: u32, end: u32) -> Symbol {
@@ -64,17 +64,17 @@ fn graph() -> Graph {
 #[test]
 fn a_dispatch_site_is_not_a_call_site() {
     let g = graph();
-    assert_eq!(call_site(&g, "a.rs:1:correr", "b.rs:20:correr"), None);
+    assert_eq!(call_site_with(&g, &g.index(), "a.rs:1:correr", "b.rs:20:correr"), None);
     // Same pair with a real site and a dispatch site: the real one wins.
-    assert_eq!(call_site(&g, "a.rs:1:correr", "b.rs:10:correr"), Some(2));
-    assert_eq!(call_site(&g, "c.rs:1:usar", "b.rs:10:correr"), Some(3));
+    assert_eq!(call_site_with(&g, &g.index(), "a.rs:1:correr", "b.rs:10:correr"), Some(2));
+    assert_eq!(call_site_with(&g, &g.index(), "c.rs:1:usar", "b.rs:10:correr"), Some(3));
 }
 
 #[test]
 fn a_caller_without_a_site_inside_itself_does_not_enter() {
     let g = graph();
-    assert_eq!(call_site(&g, "d.rs:1:suelto", "b.rs:10:correr"), None, "no site");
-    assert_eq!(call_site(&g, "e.rs:1:fuera", "b.rs:10:correr"), None, "site line 50 outside e.rs:1-4");
+    assert_eq!(call_site_with(&g, &g.index(), "d.rs:1:suelto", "b.rs:10:correr"), None, "no site");
+    assert_eq!(call_site_with(&g, &g.index(), "e.rs:1:fuera", "b.rs:10:correr"), None, "site line 50 outside e.rs:1-4");
 }
 
 #[test]

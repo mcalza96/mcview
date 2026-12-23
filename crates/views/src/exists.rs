@@ -4,9 +4,10 @@
 //! project walk; this crate only answers the query).
 //!
 //! An index entry is one function/class of one indexed file with its
-//! skeleton already filtered by the index's own minimum (`SIGNATURE_K` /
-//! the hardcoded 4 statements of `graph/index.py`, applied by whoever
-//! builds the entries from the facts). `query` answers by name (first 3
+//! skeleton already filtered by the minimum statements of a function
+//! (`[duplicates] min_statements`, never under
+//! `duplicates::MIN_STATEMENTS_FN`), applied by whoever builds the entries
+//! from the facts. `query` answers by name (first 3
 //! per name) and by shape (exact fingerprint, else the best bottom-k
 //! MinHash estimate at or over the threshold), never comparing a file
 //! against itself (`file == rel` skipped, string equality, as Python).
@@ -14,18 +15,20 @@
 //! the insertion order of Python's dict decides them there.
 
 use crate::atlas::py_round;
-use crate::duplicates::blake2b;
+use crate::duplicates::{blake2b, statements};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `SIGNATURE_K` in `graph/index.py`: hashes kept per sketch.
 pub const SIGNATURE_K: usize = 48;
-/// `query`'s default threshold.
+/// `query`'s shape threshold. Fixed on purpose: a pre-write warning that
+/// fires too often is ignored, and `[duplicates] jaccard_threshold` tunes
+/// the census (`--duplicates`), not this query.
 pub const DEFAULT_THRESHOLD: f64 = 0.75;
 
 /// One indexed (or querying) function/class: `_analyze_source`'s dict —
-/// `skeleton` present only for functions over the index minimum.
+/// `skeleton` present only for functions over the minimum statements.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct IndexEntry {
     pub name: String,
@@ -52,6 +55,11 @@ pub struct IndexEntry {
     /// stored and read like [`fingerprint`](Self::fingerprint).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<Vec<u64>>,
+    /// The project keeps this file out of duplicates (`[duplicates]
+    /// exclude`): never a match, but its refs still count for how rare a
+    /// name is. Set per query, never stored.
+    #[serde(skip)]
+    pub excluded: bool,
 }
 
 impl IndexEntry {
@@ -407,8 +415,7 @@ fn set_change<T: Ord>(a: &[T], b: &[T]) -> (usize, usize) {
 /// shorter. A function that swaps statements instead of adding one is a
 /// different function that shares a style.
 fn statements_contained(a: &str, b: &str) -> bool {
-    let sa: Vec<&str> = a.split('|').filter(|s| !s.is_empty()).collect();
-    let sb: Vec<&str> = b.split('|').filter(|s| !s.is_empty()).collect();
+    let (sa, sb) = (statements(a), statements(b));
     let (short, long) = if sa.len() <= sb.len() {
         (&sa, &sb)
     } else {
@@ -507,11 +514,20 @@ pub fn query(
     let mut olds: Vec<Old> = Vec::new();
     let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut by_fingerprint: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut n_corpus = 0usize;
+    let mut df: HashMap<&str, usize> = HashMap::new();
     for (file, entries) in index {
         if file == rel {
             continue;
         }
         for e in entries {
+            n_corpus += 1;
+            for r in &e.refs {
+                *df.entry(r.as_str()).or_default() += 1;
+            }
+            if e.excluded {
+                continue;
+            }
             let idx = olds.len();
             by_name.entry(e.name.clone()).or_default().push(idx);
             let signature = match &e.skeleton {
@@ -539,19 +555,15 @@ pub fn query(
     // half the repo uses says little, `strong_edges` says a lot. `df`
     // counts entries, not occurrences, and the norms are per entry so the
     // cosine of each pair is one pass over the shared names.
-    let n_old = olds.len();
-    // Inverted index over the old refs: it gives both the document
-    // frequency (its posting length) and the candidate generation below.
+    let weights: HashMap<&str, f64> =
+        df.iter().map(|(&name, &n)| (name, idf(n_corpus, n))).collect();
+    // Inverted index over the old refs: the candidate generation below.
     let mut by_ref: HashMap<&str, Vec<usize>> = HashMap::new();
     for (idx, old) in olds.iter().enumerate() {
         for r in &old.entry.refs {
             by_ref.entry(r.as_str()).or_default().push(idx);
         }
     }
-    let weights: HashMap<&str, f64> = by_ref
-        .iter()
-        .map(|(&name, idxs)| (name, idf(n_old, idxs.len())))
-        .collect();
     // A name the index never uses cannot be shared, so it carries no
     // similarity evidence and adds nothing to a norm: the vocabulary is
     // the index. Counting it at the maximum idf would punish every draft
@@ -565,7 +577,7 @@ pub fn query(
     let old_w: Vec<Vec<f64>> = olds.iter().map(|o| weigh(&o.entry.refs)).collect();
     let old_norms: Vec<f64> = old_w.iter().map(|ws| norm_of(ws)).collect();
     // The heaviest weight a name can have in this corpus: df = 1.
-    let max_w = idf(n_old, 1);
+    let max_w = idf(n_corpus, 1);
 
     let mut name_match: Vec<NameMatch> = Vec::new();
     let mut shape_match: Vec<ShapeMatch> = Vec::new();
@@ -772,6 +784,7 @@ mod tests {
             refs: Vec::new(),
             fingerprint: None,
             signature: None,
+            excluded: false,
         }
     }
 
@@ -945,6 +958,26 @@ mod tests {
         assert!(!r.by_shape.is_empty(), "{r:?}");
         assert_eq!(r.by_shape[0].already_in, "orient.rs:700", "{r:?}");
         assert_eq!(r.by_shape[0].signal, "calls", "{r:?}");
+    }
+
+    /// `[duplicates] exclude` hides matches, it does not change how rare a
+    /// name is: the other pairs keep their score.
+    #[test]
+    fn an_excluded_file_is_not_offered_but_still_weighs() {
+        let names = [
+            "call_order", "clone", "collect", "iter", "len", "map", "push", "strong_edges",
+            "symbols", "to_owned", "unwrap",
+        ];
+        let mut index = rare_corpus();
+        index.push(("tests/x.rs".to_owned(), vec![ref_entry("x", "tests/x.rs", 12, &names)]));
+        let new = ref_entry("reescritura", "draft.rs", 1, &names);
+        let all = query(&index, &[new.clone()], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(all.by_shape.len(), 2, "{all:?}");
+        index.last_mut().expect("x.rs").1[0].excluded = true;
+        let r = query(&index, &[new], "draft.rs", DEFAULT_THRESHOLD);
+        assert_eq!(r.by_shape.len(), 1, "{r:?}");
+        assert_eq!(r.by_shape[0].already_in, "orient.rs:700");
+        assert_eq!(r.by_shape[0].overlap, all.by_shape[0].overlap);
     }
 
     #[test]

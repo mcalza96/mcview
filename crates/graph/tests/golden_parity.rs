@@ -3,8 +3,8 @@
 //! (`crates/extract/tests/corpus/corpus.toml`, la Python que el oráculo leyó;
 //! desde T-RUST-13A el `mcview.toml` vivo es el mapa Rust) construyen
 //! el grafo esperado (`graph.json`) campo a campo. Los fingerprints de
-//! skeleton/blocks no van en ese golden; los cubre `tests/parity.rs`
-//! contra su oráculo.
+//! skeleton/blocks no van en ese golden; los cubren los tests de
+//! `mcview-extract` (`py_skeleton.rs`, `rust_skeleton.rs`).
 
 mod common;
 use common::*;
@@ -12,7 +12,7 @@ use mcview_golden::{bless, Golden};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use mcview_facts::{Config, FileFacts};
-use mcview_graph::{build, pagerank};
+use mcview_graph::build;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct GoldenSymbol {
@@ -52,6 +52,8 @@ struct GoldenGraph {
     reasons: BTreeMap<String, i64>,
     roots_by_reason: BTreeMap<String, Vec<String>>,
     levels: BTreeMap<String, Vec<String>>,
+    /// No se compara aquí (`views/tests/heatmap_parity.rs`): viaja para que
+    /// `MCVIEW_BLESS=1` no lo borre del archivo.
     pagerank: Vec<GoldenPagerank>,
 }
 
@@ -226,46 +228,10 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
         "levels",
     );
 
-    // PageRank del golden: ranking descendente, solo producto.
-    let got = pagerank(&graph, &cfg, 0.85, true);
-    assert_eq!(got.len(), expected.pagerank.len(), "nodos en pagerank");
-    let want: BTreeMap<String, f64> = expected
-        .pagerank
-        .iter()
-        .map(|p| (p.id.clone(), p.mass))
-        .collect();
-    let mut max_rel = 0.0f64;
-    let mut worst = String::new();
-    for (sid, w) in &want {
-        let have = got[sid];
-        let rel = if *w != 0.0 {
-            (have - w).abs() / w.abs()
-        } else {
-            (have - w).abs()
-        };
-        if rel > max_rel {
-            max_rel = rel;
-            worst = sid.clone();
-        }
-    }
-    let ranking = |m: &BTreeMap<String, f64>| -> Vec<String> {
-        let mut v: Vec<(&String, &f64)> = m.iter().collect();
-        v.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap().then(a.0.cmp(b.0)));
-        v.iter().map(|(k, _)| (*k).clone()).collect()
-    };
-    assert_eq!(
-        ranking(&got),
-        expected
-            .pagerank
-            .iter()
-            .map(|p| p.id.clone())
-            .collect::<Vec<_>>(),
-        "orden del ranking pagerank del golden"
-    );
     eprintln!(
         "golden graph.json: simbolos={} edges={} strong_edges={} pesos={} \
          call_order={} branches={} module_refs={} strong_module_refs={} \
-         roots={} product_roots={} pagerank_nodos={} max_desvio_relativo={max_rel:e} en {worst}",
+         roots={} product_roots={}",
         expected.symbols.len(),
         expected.edges.values().map(|v| v.len()).sum::<usize>(),
         expected.strong_edges.values().map(|v| v.len()).sum::<usize>(),
@@ -276,10 +242,5 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
         expected.strong_module_refs.values().map(|v| v.len()).sum::<usize>(),
         expected.roots.len(),
         expected.product_roots.len(),
-        expected.pagerank.len(),
-    );
-    assert!(
-        max_rel <= 1e-9,
-        "desvío relativo máximo {max_rel:e} en {worst} supera 1e-9"
     );
 }

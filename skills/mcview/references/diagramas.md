@@ -20,7 +20,7 @@ in the blueprint, it does not go in the drawing.
 
 ```bash
 mcview --orient TARGET --flow --mermaid sequence
-mcview --orient TARGET --mermaid map
+mcview --orient TARGET --flow --mermaid map
 mcview --sequence TARGET --mermaid sequence
 ```
 

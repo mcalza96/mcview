@@ -25,6 +25,7 @@
 //! - La doc se lee del fuente en el CLI (los hechos no llevan docs y
 //!   tocar el extract cambiaría goldens).
 
+use crate::duplicates::statement_count;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Una señal de ordenamiento para un candidato ya listado.
@@ -83,32 +84,44 @@ pub fn es_funcion(kind: &str) -> bool {
     kind == "function" || kind == "method"
 }
 
-/// Directorios de test (los mismos de `--init`: `TEST_DIRS` en
-/// `crates/cli/src/init.rs`).
-const DIRS_TEST: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "e2e"];
+/// Directorios de test, para la señal 'chequeo' y para `--init`.
+pub const DIRS_TEST: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "e2e"];
+
+/// `true` si la ruta es de un archivo de test por su nombre, según la
+/// convención de cada lenguaje. Es la única definición: la usan `--init`,
+/// los homónimos y [`es_test`].
+/// - Cualquiera: `*.test.*`, `*.spec.*` o bajo `__tests__/`, y `*_test.*`.
+/// - Python y Rust, además: `test_*`, `*_tests` y las tres con guion;
+///   `conftest.py`.
+///
+/// Fuera de esos dos lenguajes el prefijo y el guion no dicen nada:
+/// `test_x.go` se compila como producto y `speed-test.tsx` es una página.
+pub fn es_archivo_de_test(archivo: &str) -> bool {
+    if archivo.split('/').any(|s| s == "__tests__") {
+        return true;
+    }
+    let base = archivo.rsplit('/').next().unwrap_or(archivo).to_lowercase();
+    if base.contains(".test.") || base.contains(".spec.") {
+        return true;
+    }
+    let (stem, ext) = base.rsplit_once('.').unwrap_or((&base, ""));
+    if !matches!(ext, "py" | "pyi" | "rs") {
+        return stem.ends_with("_test");
+    }
+    let stem = stem.replace('-', "_");
+    stem.starts_with("test_")
+        || stem.ends_with("_test")
+        || stem.ends_with("_tests")
+        || base == "conftest.py"
+}
 
 /// T-RUST-18S regla 2: `true` si el símbolo es de test, por nombre
-/// (`test_*`, como `test_rejects_x`) o por archivo (segmento de test,
-/// `*_test.rs`, `test_*.py`, `*.test.*`, `*.spec.*`).
+/// (`test_*`, como `test_rejects_x`), por directorio o por archivo
+/// ([`es_archivo_de_test`]).
 pub fn es_test(nombre: &str, archivo: &str) -> bool {
-    if nombre.to_lowercase().starts_with("test_") {
-        return true;
-    }
-    if archivo.split('/').any(|s| DIRS_TEST.contains(&s)) {
-        return true;
-    }
-    let base = archivo.rsplit('/').next().unwrap_or(archivo);
-    let bajo = base.to_lowercase();
-    if bajo.contains(".test.") || bajo.contains(".spec.") {
-        return true;
-    }
-    let stem = bajo.rfind('.').map(|i| &bajo[..i]).unwrap_or(&bajo);
-    stem.starts_with("test_")
-        || stem.starts_with("test-")
-        || stem.ends_with("_test")
-        || stem.ends_with("-test")
-        || stem.ends_with("_tests")
-        || stem.ends_with("-tests")
+    nombre.to_lowercase().starts_with("test_")
+        || archivo.split('/').any(|s| DIRS_TEST.contains(&s))
+        || es_archivo_de_test(archivo)
 }
 
 /// T-RUST-18S regla 3: primera línea del doc de un símbolo, pura y
@@ -202,14 +215,6 @@ pub fn resto_ids(
     out
 }
 
-/// Statements de un esqueleto transportado: la misma lectura que
-/// `duplicates::statement_count` (fila Python `Module([...])` o fila
-/// Rust/TS con `|`). Duplicada aquí para no exponerla allá: el conteo es
-/// la regla del mínimo, no un detalle de duplicados.
-pub fn statement_count(esqueleto: &str) -> usize {
-    super::duplicates::statement_count(esqueleto)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +297,25 @@ mod tests {
         assert!(es_test("check_x", "sub/val.test.ts"));
         assert!(!es_test("check_x", "sub/val.py"));
         assert!(!es_test("checkout", "sub/val.py"));
+    }
+
+    #[test]
+    fn archivos_de_test_por_la_convencion_de_cada_lenguaje() {
+        for f in [
+            "a/test_x.py", "a/x_test.py", "a/x_tests.py", "a/test-x.py", "conftest.py",
+            "a/x_test.rs", "a/x_tests.rs", "a/test_x.rs", "a/x_test.go", "a/x_test.ts",
+            "a/x.test.ts", "a/x.test.tsx", "a/x.spec.js", "a/X.Test.mjs", "a/__tests__/x.ts",
+        ] {
+            assert!(es_archivo_de_test(f), "{f}");
+        }
+        for f in [
+            "a/latest.py", "a/contest.py", "a/conftest.ts", "a/spec.ts", "a/testing.rs",
+            "a/test_x.go", "a/speed-test.tsx", "a/install-test.js", "a/test-tube.js",
+            // El directorio lo juzgan el área y `DIRS_TEST`, no el nombre.
+            "tests/a.ts",
+        ] {
+            assert!(!es_archivo_de_test(f), "{f}");
+        }
     }
 
     #[test]

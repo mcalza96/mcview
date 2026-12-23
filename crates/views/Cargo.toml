@@ -23,9 +23,6 @@ serde_json = "1.0"
 # `walkthrough.load` reads the SPEC TOML: the same `toml` T-RUST-01 left
 # in the workspace (facts, graph). No other new dependency.
 toml = "1.1"
-# Golden tests parse the exported graph and the heatmap oracle as JSON.
+
 [dev-dependencies]
-serde_json = "1.0"
 mcview-golden = { path = "../golden" }
-mcview-graph = { path = "../graph" }
-toml = "1.1"

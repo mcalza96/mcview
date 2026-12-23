@@ -58,8 +58,22 @@ pub fn resolve_target(
     Ok(ids)
 }
 
+/// An endpoint nobody declared: absent, or a value that says nothing.
+fn blank(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Bool(b) => !b,
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+    }
+}
+
 /// The `[[locks]]` from `cfg`, normalized. A contract with no kind, or
-/// with two, is a declaration error reported as such.
+/// with two, is a declaration error reported as such. `mistyped` lists the
+/// endpoints and guarantees that are not text: a badly written contract, not
+/// a name that resolves to nothing. `--locks` fails on it.
 pub fn read_rows(cfg: &ProjectConfig) -> Vec<Value> {
     let mut out = Vec::new();
     for (i, c) in cfg.locks.iter().enumerate() {
@@ -75,7 +89,6 @@ pub fn read_rows(cfg: &ProjectConfig) -> Vec<Value> {
         d.insert("src".to_owned(), get("src").unwrap_or(Value::Null));
         d.insert("dst".to_owned(), get("dst").unwrap_or(Value::Null));
         let kinds: Vec<&str> = KINDS.iter().copied().filter(|t| has(t)).collect();
-        let blank = |v: &Value| matches!(v, Value::Null) || v.as_str() == Some("");
         if kinds.len() != 1 {
             d.insert(
                 "error".to_owned(),
@@ -100,6 +113,14 @@ pub fn read_rows(cfg: &ProjectConfig) -> Vec<Value> {
             };
             d.insert("guarantee".to_owned(), guarantee);
         }
+        let mistyped: Vec<Value> = ["src", "dst", "requires", "crosses"]
+            .into_iter()
+            .filter(|k| get(k).is_some_and(|v| !v.is_string()))
+            .map(Value::from)
+            .collect();
+        if !mistyped.is_empty() {
+            d.insert("mistyped".to_owned(), Value::Array(mistyped));
+        }
         out.push(Value::Object(d));
     }
     out
@@ -122,10 +143,7 @@ fn graph_view(graph: &Graph) -> mcview_graph::Graph {
 fn locs(idx: &crate::graph::SymbolIndex, ids: &[String]) -> Vec<Value> {
     ids.iter()
         .map(|id| {
-            let s = idx.get(id).unwrap_or_else(|| {
-                panic!("locks: unknown symbol id {id:?} (Python raises KeyError)")
-            });
-            Value::String(s.loc())
+            Value::String(idx.get(id).map(|s| s.loc()).unwrap_or_else(|| id.clone()))
         })
         .collect()
 }
@@ -148,18 +166,22 @@ pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
             results.push(Value::Object(r));
             continue;
         }
-        let src_s = obj["src"].as_str().unwrap_or("");
-        let dst_s = obj["dst"].as_str().unwrap_or("");
         let kind_s = obj["kind"].as_str().unwrap_or("");
         let resolved =
             (|| -> Result<(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>), String> {
-                let src = resolve_target(graph, cfg, src_s)?;
-                let dst = resolve_target(graph, cfg, dst_s)?;
-                let guarantee = if obj["guarantee"].is_null() {
-                    BTreeSet::new()
-                } else {
-                    resolve_target(graph, cfg, obj["guarantee"].as_str().unwrap_or(""))?
+                // A value that is not text names nothing. Resolving it as ""
+                // would take the whole project, and an empty origin would
+                // PASS without verifying anything.
+                let ids = |v: &Value| match v.as_str() {
+                    Some(t) => resolve_target(graph, cfg, t),
+                    None => Ok(BTreeSet::new()),
                 };
+                let src = ids(&obj["src"])?;
+                if src.is_empty() {
+                    return Err("the source did not resolve to any symbol in the project".to_owned());
+                }
+                let dst = ids(&obj["dst"])?;
+                let guarantee = ids(&obj["guarantee"])?;
                 Ok((src, dst, guarantee))
             })();
         let (src, dst, guarantee) = match resolved {
@@ -283,9 +305,7 @@ pub fn propose(
             let guarantee: BTreeSet<String> = std::iter::once(sid.clone()).collect();
             if mcview_graph::contracts::evaluate(&edges, &origin, &sink, kind, &guarantee).is_none()
             {
-                let sym = idx.get(sid).unwrap_or_else(|| {
-                    panic!("locks: unknown symbol id {sid:?} (Python raises KeyError)")
-                });
+                let Some(sym) = idx.get(sid) else { break };
                 // Python `round(x, 3)`: round-half-even on the decimal value.
                 let mass_pct = (rank.get(sid.as_str()).copied().unwrap_or(0.0) * 100.0 * 1000.0)
                     .round_ties_even()
@@ -299,8 +319,10 @@ pub fn propose(
                 break;
             }
         }
+        if out.len() >= top {
+            break;
+        }
     }
-    out.truncate(top);
 
     if out.is_empty() {
         // An empty list here means the opposite of "found nothing": there

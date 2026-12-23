@@ -7,7 +7,7 @@
 
 use mcview_views::duplicates::{
     analyze, statement_count, DuplicatesReport, SkeletonBlock, SkeletonEntry,
-    MIN_STATEMENTS_BLOCK,
+    MIN_STATEMENTS_BLOCK, MIN_STATEMENTS_FN,
 };
 use mcview_views::orient::{
     duplicates_of_target, DupSymbol as OrientDupSymbol, DupType12, DupType3, Duplicates,
@@ -102,7 +102,7 @@ fn corpus_como_cli(entries: &[SkeletonEntry]) -> Vec<SkeletonEntry> {
 
 #[test]
 fn grupo_trivial_no_sale_y_el_real_si() {
-    let report = analyze(&corpus_crudo(), 0.80, true);
+    let report = analyze(&corpus_crudo(), 0.80, MIN_STATEMENTS_FN, true);
     let grupos: Vec<Vec<&str>> = report.type12.iter().map(nombres).collect();
 
     // Under the floor: 1-stmt functions and 2-stmt blocks never queue.
@@ -153,8 +153,8 @@ fn cli_y_mcp_dan_los_mismos_grupos() {
     let crudo = corpus_crudo();
     let cli = corpus_como_cli(&crudo);
 
-    let via_mcp = analyze(&crudo, 0.80, true);
-    let via_cli = analyze(&cli, 0.80, true);
+    let via_mcp = analyze(&crudo, 0.80, MIN_STATEMENTS_FN, true);
+    let via_cli = analyze(&cli, 0.80, MIN_STATEMENTS_FN, true);
     assert_eq!(via_mcp, via_cli, "analyze must erase the upstream difference");
 
     // Same brief rows for the same target, both ways.
@@ -226,7 +226,7 @@ fn copia_identica_en_tres_archivos_sale_sin_importar_tamano() {
         entry("misma", "f.rs", "Load|Store", vec![]),
         entry("misma", "f.rs", "Load|Store", vec![]),
     ];
-    let report = analyze(&entries, 0.80, true);
+    let report = analyze(&entries, 0.80, MIN_STATEMENTS_FN, true);
     let grupos: Vec<Vec<&str>> = report.type12.iter().map(nombres).collect();
     assert_eq!(grupos.len(), 1, "solo el trío del mismo nombre: {grupos:?}");
     assert!(

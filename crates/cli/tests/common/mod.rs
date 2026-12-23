@@ -3,10 +3,11 @@
 //! `mod common; use common::*;`.
 #![allow(dead_code)]
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
@@ -43,6 +44,24 @@ pub fn json(dir: &Path, args: &[&str]) -> Value {
         .unwrap();
     serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&out.stdout)))
+}
+
+/// La respuesta de una herramienta del MCP, servido desde `dir`.
+pub fn mcp(dir: &Path, tool: &str, args: Value) -> Value {
+    let mut child = Command::new(bin())
+        .arg("--mcp")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": tool, "arguments": args}});
+    writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
 /// Base de los temporales de test, fuera de cualquier proyecto: bajo el

@@ -55,7 +55,7 @@ The five questions and the command that answers each, one line each:
    literal (table, RPC, route, tool name). If it does not resolve, the command
    lists the modules instead of guessing.
 2. **A process, in order**:
-   `mcview --sequence TARGET [--to DEST] [--all] [--runtime] [--decisions]`
+   `mcview --sequence TARGET [--to DEST [--decisions] | --all] [--runtime]`
    · MCP `mcview_process`. Without `--to` the narrative prunes by mass and
    says so; with `--to` nothing on the way to the destination is pruned.
    `--all` answers the other question: the full SET the entry reaches.

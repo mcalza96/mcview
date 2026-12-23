@@ -126,9 +126,13 @@ impl ProjectConfig {
         })
     }
 
-    /// `views/heatmap.py:_is_product`: a declared root directory that is
-    /// not product (tests, loose scripts) stays OUT of the map.
+    /// `true` when the file is product; the rule itself lives in
+    /// [`mcview_facts::archivo_es_producto`], shared with the graph.
     pub fn is_product(&self, rel: &str) -> bool {
-        !(self.is_root_dir(rel) && !self.is_product_dir(rel))
+        mcview_facts::archivo_es_producto(
+            self.area_of(rel),
+            self.is_root_dir(rel),
+            self.is_product_dir(rel),
+        )
     }
 }

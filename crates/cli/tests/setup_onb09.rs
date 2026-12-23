@@ -102,18 +102,25 @@ fn agente_falso(dir: &Path, nombre: &str) -> (PathBuf, PathBuf) {
              set \"ESTADO={}\"\r\n\
              set \"LOG={}\"\r\n\
              set \"FAIL={}\"\r\n\
-             if \"%1\"==\"mcp\" if \"%2\"==\"get\" (\r\n\
-             \x20 if exist \"%ESTADO%\" (for /f \"delims=\" %%L in ('type \"%ESTADO%\"') do echo Command: %%L & exit /b 0)\r\n\
-             \x20 echo No MCP server named \"mcview\" 1>&2\r\n\
-             \x20 exit /b 1\r\n\
-             )\r\n\
-             if \"%1\"==\"mcp\" if \"%2\"==\"add\" (\r\n\
-             \x20 if exist \"%FAIL%\" (echo forced failure 1>&2 & exit /b 3)\r\n\
-             \x20 echo %* >> \"%LOG%\"\r\n\
-             \x20 echo %* > \"%ESTADO%\"\r\n\
-             \x20 exit /b 0\r\n\
-             )\r\n\
-             exit /b 0\r\n",
+             if not \"%~1\"==\"mcp\" exit 0\r\n\
+             if \"%~2\"==\"get\" goto get\r\n\
+             if \"%~2\"==\"add\" goto add\r\n\
+             exit 0\r\n\
+             :get\r\n\
+             if not exist \"%ESTADO%\" goto nada\r\n\
+             for /f \"usebackq delims=\" %%L in (\"%ESTADO%\") do echo Command: %%L\r\n\
+             exit 0\r\n\
+             :nada\r\n\
+             echo No MCP server named \"mcview\" 1>&2\r\n\
+             exit 1\r\n\
+             :add\r\n\
+             if exist \"%FAIL%\" goto falla\r\n\
+             echo %*>>\"%LOG%\"\r\n\
+             echo %*>\"%ESTADO%\"\r\n\
+             exit 0\r\n\
+             :falla\r\n\
+             echo forced failure 1>&2\r\n\
+             exit 3\r\n",
             estado.display(),
             log.display(),
             fail.display()
@@ -153,6 +160,11 @@ fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
         "def create_app():\n    return 1\n\nif __name__ == \"__main__\":\n    create_app()\n",
     );
     (Dir(raiz.clone()), raiz, proyecto)
+}
+
+/// `ruta` como va dentro de una cadena JSON: en Windows, con `\\` doblada.
+fn en_json(ruta: &Path) -> String {
+    ruta.display().to_string().replace('\\', "\\\\")
 }
 
 fn copiar_dir(origen: &Path, destino: &Path) {
@@ -434,7 +446,7 @@ fn codex_con_copia_vieja_y_nueva_avisa_y_no_borra_la_vieja() {
     let (code, out, err) = ejecutar(&raiz, &proyecto, &["setup", "--yes"], &dirs);
     assert_eq!(code, 0, "{out} {err}");
     assert!(out.contains("older skill copy"), "avisa de la doble: {out}");
-    assert!(out.contains(".codex/skills/mcview"), "nombra la vieja: {out}");
+    assert!(out.replace('\\', "/").contains(".codex/skills/mcview"), "nombra la vieja: {out}");
     assert_eq!(
         fs::read_to_string(&legada_md).unwrap(),
         tocada,
@@ -456,7 +468,7 @@ fn opencode_ya_registrado_no_se_registra_de_nuevo() {
         cfg_dir.join("opencode.json"),
         format!(
             "{{\"mcp\":{{\"servers\":{{\"mcview\":{{\"type\":\"local\",\"command\":[\"{}\",\"--mcp\"]}}}}}}}}",
-            bin().display()
+            en_json(&bin())
         ),
     )
     .unwrap();
@@ -490,7 +502,7 @@ fn opencode_con_config_ilegible_no_se_toca_y_sale_el_bloque() {
     assert_eq!(fs::read(&ilegible).unwrap(), antes, "el archivo quedó intacto");
     assert!(out.contains("could not be read as JSON"), "{out}");
     assert!(
-        out.contains(&bin().display().to_string()),
+        out.contains(&en_json(&bin())),
         "el bloque para pegar nombra a este binario: {out}"
     );
 }

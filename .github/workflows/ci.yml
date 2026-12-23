@@ -52,15 +52,10 @@ jobs:
             sudo apt-get update -q && sudo apt-get install -y -q librsvg2-bin
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install librsvg
-          else
-            # Windows: MSYS2 viene en el runner; solo su ucrt64/bin va al PATH.
-            /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
-            echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
           fi
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
-      # El binario que recibe el usuario, ejecutado en cada sistema (en
-      # Windows, el .exe): versión, MCP y --map.
+      # El binario que recibe el usuario: versión, MCP y --map.
       - name: smoke test of the binary
         shell: bash
         run: |
@@ -68,13 +63,8 @@ jobs:
           sh scripts/humo.sh target/debug
       # T-RUST-19DO: cada instalador contra una release falsa local, sin red.
       - name: install.sh (release falsa)
-        if: runner.os != 'Windows'
         shell: bash
         run: sh scripts/tests/install_test.sh
-      - name: install.ps1 (release falsa)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: pwsh -NoProfile -File scripts/tests/install_test.ps1
 
   # Windows part one (T-RUST-19EK): the cli packages, whose tests spawn
   # the built binary the most. The pacman package cache is restored so
@@ -96,6 +86,7 @@ jobs:
         with:
           path: C:\msys64\var\cache\pacman\pkg
           key: msys2-librsvg-v1
+      # MSYS2 viene en el runner; solo su ucrt64/bin va al PATH.
       - name: install rsvg-convert
         shell: bash
         run: |

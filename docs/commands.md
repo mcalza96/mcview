@@ -43,7 +43,7 @@ degrades to `no disponible`, never to a nonzero exit.
 same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.
 So the question is never "CLI or MCP": it is which shape the answer has to take.
 
-|  | MCP (14 tools) | CLI (views with no MCP twin) |
+|  | MCP | CLI (views with no MCP twin) |
 |---|---|---|
 | who asks | an agent, mid-task | a person, or a hook, or a script |
 | what comes back | JSON, in one call | a figure, a page, a rendered report |

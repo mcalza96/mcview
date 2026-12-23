@@ -19,7 +19,8 @@ install it in `~/.local/bin` (`MCVIEW_INSTALL_PREFIX` changes the prefix;
 on Windows the folder is added to your user `PATH`). They end by printing
 the installed version, the path, whether `PATH` finds it (and the exact
 line to add if not), whether another `mcview` shadows it, and the next
-step: `mcview --init`.
+step: the full path to `mcview setup` (since 0.5.0), quoted when the path
+needs it. The installer prints that command; it never runs setup for you.
 
 With the script saved on disk you can pin a version, a prefix or compile:
 
@@ -45,6 +46,122 @@ project folder, `--force` to overwrite a copy modified by hand;
 `mcview skill --remove <agent>` deletes only manifest-intact files), and
 `update` refreshes the skill copies it installed and ends naming what is
 left (open MCP servers to restart, copies it did not touch).
+
+## Set up your project in one command
+
+Inside your project, run `mcview setup` (since 0.5.0): it detects the
+project and your agents, shows the plan and applies it after one
+confirmation (`--yes` skips it). It writes `mcview.toml`, installs the
+skill in each agent it finds, registers the MCP server with each agent's
+own CLI using this binary's full path, and adds this binary's folder to
+your shell profile; `mcview setup --no-path` (since 0.5.0) skips that
+last step. The `--hooks` option of `mcview setup` (since 0.5.0) also
+installs the Claude Code and Codex hooks. `mcview doctor` (since 0.5.0)
+only reads and says what is missing, one line per check, with the command
+that fixes it.
+
+---
+
+## First run
+
+`mcview setup` (since 0.5.0) already derived `mcview.toml` from what the
+project declares, installed the skill and registered the MCP server:
+
+```bash
+cd your-project
+mcview setup       # (since 0.5.0) config, skill, MCP and PATH, after one confirmation
+mcview             # the census
+mcview --map       # where the system goes
+```
+
+**Declaring the roots is half the work, and it is the only mandatory part.** `--init` will not
+decide which entry points matter — that is a statement about the project, not about the file
+system — but it stops you writing them from memory. It reads a Rust workspace's `[[bin]]` targets
+and `main.rs` files, `[project.scripts]`, the Dockerfile `CMD`, the decorators that register
+into a dispatch dict and the process entrypoints, and writes each root with its provenance
+(the example below is the Python-project shape; a Rust workspace derives its binary `main.rs`
+files instead):
+
+```toml
+[roots]
+#   mcp_tool: 168 uses in 28 files (e.g. api/v1/mcp_tools/ast_tools.py)
+decorators = ["mcp_tool"]
+#   candidate — `mcp_prompt`: 4 uses but only in 1 file. One file is not enough
+#   to declare a registry; look at it.
+route_methods = ["post", "get", "delete", "patch", "put"]
+route_objects = ["router", "app"]
+dirs = ["entrypoints/worker.py", "entrypoints/main.py", "tests/"]
+product_dirs = ["entrypoints/worker.py", "entrypoints/main.py"]
+```
+
+For Go, `--init` reads the `go.mod` module and declares each non-test, non-generated
+`package main` file with `func main()` — `cmd/*/main.go` included — in `dirs` and
+`product_dirs`, with its provenance in a comment, the same rule as Rust binaries (a `main`
+under an `examples/` folder stays an example). A module with no `main` is a library: instead
+of `dirs` it declares the new `[roots] go_packages` key, one entry per package folder with
+no recursion (`go_packages = [".", "doc"]`), and the exported names of those packages —
+methods included — are its public API; nothing under `internal/` is API.
+
+Checked against a config a human had written by hand for a 740-file backend, `--init` derived the
+two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
+not decide it flagged as candidates, and the whole census difference was those flagged roots.
+
+If it finds no registration decorators, no routes and no entrypoint, it says so and declares no
+root: until you put the files that start the project in `dirs`, code nobody calls reads as dead.
+Do not fill the gap with whole directories, which is the expensive mistake. On one 448-file
+project, declaring directories gave 649 roots and the flow stopped discriminating: when everything
+is an entrance, "how do you get in" has no answer.
+
+### Before believing a number
+
+1. **Root count against file count.** If they are close, you declared directories.
+2. **Is `DEAD_CANDIDATE` plausible?** Hundreds in a healthy repo means missing roots — usually a
+   registration decorator. Zero in an old repo means too many.
+3. **Does the map look like your system?** If something marginal tops it, ask what an *edge*
+   means in this codebase before reading the mass.
+4. **Ask it something whose answer you already know.**
+
+### The doors, and why they are worth declaring
+
+`[roots]` says what STARTS. `[surfaces]` says where a **user comes in** — the Telegram handler,
+the HTTP route, the CLI's `main`. They are not the same statement and the second is the one no
+measurement can make: which files are "the web app" against "the Telegram webhook" is a fact
+about the product.
+
+It is worth the two minutes, and the number says why. A file listed in `dirs` makes **every**
+symbol in it a root, which is right for a directory loaded by name and wrong for an entry point:
+measured on a gateway, eight entry files contributed **1,234 roots** where the project's own
+`[project.scripts]` declares eight `main`s. With everything an entrance there is no "how do you
+get in", and the heat map ends up measuring the files you declared instead of where a message
+arrives — its top three WERE the declared files, and became the three platform adapters once the
+doors were exact.
+
+```toml
+[surfaces]
+telegram = ["_handle_text_message", "_handle_command"]
+cli      = ["crates/cli/src/main.rs:main"]   # `file:symbol` when the name is not unique
+```
+
+A surface seeds roots, resolves as a target (`--orient telegram`), and anchors a flow. Without
+one, a walk that starts from a module begins at its heaviest symbol — an inference, and measured
+once, that inference landed on the OUTPUT formatter. The views say so when it happens, and hand
+you the candidate list so you can ask instead of guess.
+
+`mcview --init` proposes the candidates commented out. Naming and grouping them is yours.
+
+What `--init` also derives, and why the counts move when you re-derive: a
+Python library's public API — each package's `__init__.py` plus what it
+re-exports (`__all__` when defined, the imported names otherwise); Rust
+`build.rs` (seeded as `build_script`), `src/bin/` binaries and `examples/`;
+and Rust constants used in expressions, which count as use sites even when
+coarse parse recovery wraps the file. After upgrading the binary, regenerate
+the config (`mcview --init --json` previews without overwriting): `--status`
+warns on stderr when the config declares fewer convention roots than `--init`
+detects today.
+
+---
+
+## Annex: manual download, source builds and per-agent setup
 
 ### Manual download
 
@@ -156,99 +273,3 @@ Verify it answers (one line over stdio returns the tool list):
 ```bash
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp
 ```
-
----
-
-## First run
-
-```bash
-cd your-project
-mcview --init      # derives mcview.toml from what the project already declares
-mcview             # the census
-mcview --map       # where the system goes
-```
-
-**Declaring the roots is half the work, and it is the only mandatory part.** `--init` will not
-decide which entry points matter — that is a statement about the project, not about the file
-system — but it stops you writing them from memory. It reads a Rust workspace's `[[bin]]` targets
-and `main.rs` files, `[project.scripts]`, the Dockerfile `CMD`, the decorators that register
-into a dispatch dict and the process entrypoints, and writes each root with its provenance
-(the example below is the Python-project shape; a Rust workspace derives its binary `main.rs`
-files instead):
-
-```toml
-[roots]
-#   mcp_tool: 168 uses in 28 files (e.g. api/v1/mcp_tools/ast_tools.py)
-decorators = ["mcp_tool"]
-#   candidate — `mcp_prompt`: 4 uses but only in 1 file. One file is not enough
-#   to declare a registry; look at it.
-route_methods = ["post", "get", "delete", "patch", "put"]
-route_objects = ["router", "app"]
-dirs = ["entrypoints/worker.py", "entrypoints/main.py", "tests/"]
-product_dirs = ["entrypoints/worker.py", "entrypoints/main.py"]
-```
-
-For Go, `--init` reads the `go.mod` module and declares each non-test, non-generated
-`package main` file with `func main()` — `cmd/*/main.go` included — in `dirs` and
-`product_dirs`, with its provenance in a comment, the same rule as Rust binaries (a `main`
-under an `examples/` folder stays an example). A module with no `main` is a library: instead
-of `dirs` it declares the new `[roots] go_packages` key, one entry per package folder with
-no recursion (`go_packages = [".", "doc"]`), and the exported names of those packages —
-methods included — are its public API; nothing under `internal/` is API.
-
-Checked against a config a human had written by hand for a 740-file backend, `--init` derived the
-two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
-not decide it flagged as candidates, and the whole census difference was those flagged roots.
-
-If it finds no registration decorators, no routes and no entrypoint, it says so and declares no
-root: until you put the files that start the project in `dirs`, code nobody calls reads as dead.
-Do not fill the gap with whole directories, which is the expensive mistake. On one 448-file
-project, declaring directories gave 649 roots and the flow stopped discriminating: when everything
-is an entrance, "how do you get in" has no answer.
-
-### Before believing a number
-
-1. **Root count against file count.** If they are close, you declared directories.
-2. **Is `DEAD_CANDIDATE` plausible?** Hundreds in a healthy repo means missing roots — usually a
-   registration decorator. Zero in an old repo means too many.
-3. **Does the map look like your system?** If something marginal tops it, ask what an *edge*
-   means in this codebase before reading the mass.
-4. **Ask it something whose answer you already know.**
-
-### The doors, and why they are worth declaring
-
-`[roots]` says what STARTS. `[surfaces]` says where a **user comes in** — the Telegram handler,
-the HTTP route, the CLI's `main`. They are not the same statement and the second is the one no
-measurement can make: which files are "the web app" against "the Telegram webhook" is a fact
-about the product.
-
-It is worth the two minutes, and the number says why. A file listed in `dirs` makes **every**
-symbol in it a root, which is right for a directory loaded by name and wrong for an entry point:
-measured on a gateway, eight entry files contributed **1,234 roots** where the project's own
-`[project.scripts]` declares eight `main`s. With everything an entrance there is no "how do you
-get in", and the heat map ends up measuring the files you declared instead of where a message
-arrives — its top three WERE the declared files, and became the three platform adapters once the
-doors were exact.
-
-```toml
-[surfaces]
-telegram = ["_handle_text_message", "_handle_command"]
-cli      = ["crates/cli/src/main.rs:main"]   # `file:symbol` when the name is not unique
-```
-
-A surface seeds roots, resolves as a target (`--orient telegram`), and anchors a flow. Without
-one, a walk that starts from a module begins at its heaviest symbol — an inference, and measured
-once, that inference landed on the OUTPUT formatter. The views say so when it happens, and hand
-you the candidate list so you can ask instead of guess.
-
-`mcview --init` proposes the candidates commented out. Naming and grouping them is yours.
-
-What `--init` also derives, and why the counts move when you re-derive: a
-Python library's public API — each package's `__init__.py` plus what it
-re-exports (`__all__` when defined, the imported names otherwise); Rust
-`build.rs` (seeded as `build_script`), `src/bin/` binaries and `examples/`;
-and Rust constants used in expressions, which count as use sites even when
-coarse parse recovery wraps the file. After upgrading the binary, regenerate
-the config (`mcview --init --json` previews without overwriting): `--status`
-warns on stderr when the config declares fewer convention roots than `--init`
-detects today.

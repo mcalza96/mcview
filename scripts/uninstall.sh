@@ -1,19 +1,19 @@
 #!/bin/sh
-# Rollback de scripts/install.sh (T-RUST-12A): vuelve al `mcview` de pipx.
+# Rollback of scripts/install.sh: returns to the pipx `mcview`.
 #
-# Orden de restauración:
-#   1. Respaldo hecho por install.sh en $PREFIX/share/mcview-rust/prev-*
-#      (symlink o script python anterior): se restaura tal cual.
-#   2. Si no hay respaldo, re-enlaza el `mcview` del venv de pipx
-#      ($HOME/.local/pipx/venvs/mcview/bin/mcview), que install.sh nunca
-#      tocó.
-#   3. Si tampoco existe el venv, no había versión anterior: el retiro
-#      queda completo y sale 0.
-# Sale con código 1 solo si falla retirar el binario o restaurar.
+# Restore order:
+#   1. Backup made by install.sh in $PREFIX/share/mcview-rust/prev-*
+#      (a previous symlink or python script): restored as it was.
+#   2. If there is no backup, re-links the `mcview` of the pipx venv
+#      ($HOME/.local/pipx/venvs/mcview/bin/mcview), which install.sh
+#      never touched.
+#   3. If the venv does not exist either, there was no previous version:
+#      the removal is complete and it exits 0.
+# It exits 1 only if removing the binary or restoring fails.
 #
-# Solo borra $PREFIX/bin/mcview si es un archivo regular que no es un
-# script python (un binario Rust); si ya hay un symlink de pipx, no hace
-# nada. Override de pruebas: MCVIEW_INSTALL_PREFIX (mismo que install.sh).
+# It only deletes $PREFIX/bin/mcview if it is a regular file that is not
+# a python script (a Rust binary); if there is already a pipx symlink, it
+# does nothing. Test override: MCVIEW_INSTALL_PREFIX (same as install.sh).
 set -eu
 
 PREFIX=${MCVIEW_INSTALL_PREFIX:-$HOME/.local}
@@ -33,39 +33,39 @@ restore_one() {
   backup=$STATE_DIR/prev-$name
   if is_rust_regular "$dest"; then
     rm -f "$dest" || return 1
-    echo "mcview-rust: retirado $dest (binario Rust)"
+    echo "mcview-rust: removed $dest (Rust binary)"
   elif [ -L "$dest" ] || [ -f "$dest" ]; then
-    echo "mcview-rust: $dest no es un binario Rust instalado por install.sh; se deja como está"
+    echo "mcview-rust: $dest is not a Rust binary installed by install.sh; left as it is"
     return 0
   fi
-  # dest ya no existe (o nunca existió): restaurar.
+  # dest no longer exists (or never did): restore.
   if [ -L "$backup" ] || [ -f "$backup" ]; then
     cp -P "$backup" "$dest" || return 1
-    echo "mcview-rust: restaurado respaldo $backup -> $dest"
+    echo "mcview-rust: restored backup $backup -> $dest"
   elif [ "$name" = mcview ] && [ -x "$HOME/.local/pipx/venvs/mcview/bin/mcview" ]; then
     ln -s "$HOME/.local/pipx/venvs/mcview/bin/mcview" "$dest" || return 1
-    echo "mcview-rust: re-enlazado el venv de pipx -> $dest"
+    echo "mcview-rust: re-linked the pipx venv -> $dest"
   elif [ "$name" = mcview ]; then
-    # Instalación desde release (T-RUST-19DO): no hay versión anterior que
-    # restaurar, así que el retiro quedó completo.
-    echo "mcview-rust: sin respaldo ni venv de pipx; no había versión anterior que restaurar."
+    # Installation from a release: there is no previous version to
+    # restore, so the removal is complete.
+    echo "mcview-rust: no backup and no pipx venv; there was no previous version to restore."
   else
-    echo "mcview-rust: $name retirado (no tenía versión pipx previa)"
+    echo "mcview-rust: $name removed (it had no previous pipx version)"
   fi
 }
 
-# El `|| status=1` apaga `set -e` dentro de restore_one: cada paso que
-# puede fallar devuelve 1 por su cuenta.
+# The `|| status=1` turns off `set -e` inside restore_one: each step that
+# can fail returns 1 on its own.
 status=0
 restore_one mcview || status=1
-# Hasta la 0.3.2 el instalador ponía también mcview-extract; desde entonces
-# deja installed-files.txt y ese archivo, si está, no lo puso él.
+# Until 0.3.2 the installer also put mcview-extract there; since then it
+# leaves installed-files.txt and, if that file is there, it did not put it.
 extract=$BIN_DIR/mcview-extract
 if [ -e "$extract" ] || [ -L "$extract" ]; then
   if [ -f "$STATE_DIR/installed-version.txt" ] && [ ! -f "$STATE_DIR/installed-files.txt" ]; then
     restore_one mcview-extract || status=1
   else
-    echo "mcview-rust: $extract no consta como instalado por install.sh; se deja como está"
+    echo "mcview-rust: $extract is not recorded as installed by install.sh; left as it is"
   fi
 elif [ -f "$STATE_DIR/prev-mcview-extract" ] || [ -L "$STATE_DIR/prev-mcview-extract" ]; then
   restore_one mcview-extract || status=1
@@ -74,10 +74,10 @@ rm -f "$STATE_DIR/installed-version.txt" "$STATE_DIR/installed-sha.txt" \
   "$STATE_DIR/installed-origin.txt" "$STATE_DIR/installed-files.txt"
 
 echo
-echo "Estado en $BIN_DIR:"
+echo "State in $BIN_DIR:"
 ls -l "$BIN_DIR/mcview" "$BIN_DIR/mcview-extract" 2>/dev/null || true
 if [ -x "$BIN_DIR/mcview" ]; then
-  echo "mcview --help (primeras líneas):"
+  echo "mcview --help (first lines):"
   "$BIN_DIR/mcview" --help 2>&1 | head -n 3 || true
 fi
 exit $status

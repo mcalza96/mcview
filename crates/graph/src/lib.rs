@@ -170,8 +170,10 @@ struct ReturnIndex {
 /// `--calls` lista por función. `resolution` es la etiqueta en inglés
 /// del punto de decisión (`qualified-path`, `trait`, `self`,
 /// `annotation`, `constructor`, `return`, `field`, `same-file`,
-/// `by-name-only`, `unresolved`); `same-file` es un destino único firme
-/// en el archivo del llamante y `by-name-only` el reparto débil entre
+/// `unique-name`, `by-name-only`, `unresolved`); `same-file` es un destino
+/// único firme en el archivo del llamante (varios homónimos en el repo),
+/// `unique-name` un destino único firme porque el nombre tiene una sola
+/// definición, y `by-name-only` el reparto débil entre
 /// homónimos (nunca firme); `targets` son los destinos elegidos y
 /// `weak_targets`
 /// la evidencia débil extra del mismo sitio. Las aristas sintéticas de
@@ -1172,6 +1174,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             idx: &idx,
             site: None,
             site_call: false,
+            es_rust: cfg.language == "rust",
+            site_suppressed: false,
         };
         let mut go = go_seed.clone();
         resolve(
@@ -3091,12 +3095,17 @@ fn refer_rust_inner(
     let metodo_nativo = !lexico && is_builtin_method(name);
     // T-RUST-19BE (rework ronda 1): `by-name-only` labels the weak
     // distribution among homonyms; a single firm destination cannot
-    // carry it (it contradicted `strong`). At emission time the deciding
-    // mechanism is known: same-file target, or an exact in-scope name.
+    // carry it (it contradicted `strong`). The honest label is
+    // `unique-name` when the name has a single definition (the PO's
+    // round-1 rule), `same-file` when the same-file homonym won among
+    // several definitions, and `unique-name` for the remaining single
+    // firm destination (the one candidate in scope).
     if resolution == "by-name-only" && unambiguous && !metodo_nativo {
-        resolution = match chosen.first() {
-            Some(&t) if idx.file(t) == rel => "same-file".to_owned(),
-            _ => "qualified-path".to_owned(),
+        let mismo_archivo = matches!(chosen.first(), Some(&t) if idx.file(t) == rel);
+        resolution = if mismo_archivo && targets.len() > 1 {
+            "same-file".to_owned()
+        } else {
+            "unique-name".to_owned()
         };
     }
     out.begin_site(name, &resolution, receiver_type.clone());
@@ -4436,12 +4445,8 @@ fn refer_sin_rust(
             "qualified-path"
         } else if unambiguous && !metodo_nativo {
             // 19BE rework: a single firm destination is not the weak
-            // `by-name-only` split.
-            if idx.file(targets[0]) == rel {
-                "same-file"
-            } else {
-                "qualified-path"
-            }
+            // `by-name-only` split; the name has one definition here.
+            "unique-name"
         } else {
             "by-name-only"
         },
@@ -4824,12 +4829,8 @@ fn emitir_go(
             "qualified-path"
         } else if uni && !nativo {
             // 19BE rework: a single firm destination is not the weak
-            // `by-name-only` split.
-            if idx.file(destinos[0]) == rel {
-                "same-file"
-            } else {
-                "qualified-path"
-            }
+            // `by-name-only` split; the name has one definition here.
+            "unique-name"
         } else {
             "by-name-only"
         },

@@ -69,6 +69,13 @@ pub(crate) struct BuildOut<'a> {
     /// Whether the site currently being decided is an actual invocation
     /// (set by `snap_site` or `set_site_call`); `begin_site` captures it.
     pub site_call: bool,
+    /// Rust build: a tuple constructor whose every chosen target is a
+    /// type symbol (`Tipo(x)`) is not listed as a call (19BE rework);
+    /// in Python/TS `Clase()` does count as a call.
+    pub es_rust: bool,
+    /// The current site's row was emitted but suppressed as a Rust
+    /// tuple constructor; `finish_site` must not re-add it unresolved.
+    pub site_suppressed: bool,
 }
 
 impl BuildOut<'_> {
@@ -82,6 +89,7 @@ impl BuildOut<'_> {
         es_llamada: bool,
     ) -> SiteSnap {
         self.site_call = es_llamada;
+        self.site_suppressed = false;
         let before = owner
             .and_then(|o| self.es.call_sites.get(&o))
             .map_or(0, Vec::len);
@@ -111,6 +119,9 @@ impl BuildOut<'_> {
         if !snap.call {
             return;
         }
+        if self.site_suppressed {
+            return;
+        }
         let Some(owner) = snap.owner else { return };
         // Solo las filas nuevas: recorrer todas las del dueño en cada sitio
         // sería cuadrático en funciones con miles de llamadas.
@@ -119,7 +130,17 @@ impl BuildOut<'_> {
                 .iter()
                 .any(|r| r.line == snap.line && r.name == snap.name)
         });
-        if !registrado && !snap.local {
+        // 19BE rework: en Rust un sitio sin destino cuyo nombre parte
+        // con mayúscula es un constructor de tupla sin símbolo destino
+        // (una variante de otro archivo), no una llamada omitida. Una
+        // llamada real sin destino (nombre en minúscula) sí se lista.
+        let ctor_sin_destino = self.es_rust
+            && snap
+                .name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_uppercase());
+        if !registrado && !snap.local && !ctor_sin_destino {
             self.es
                 .call_sites
                 .entry(owner)
@@ -150,6 +171,7 @@ impl BuildOut<'_> {
         resolution: &str,
         receiver_type: Option<String>,
     ) {
+        self.site_suppressed = false;
         self.site = Some(SiteCtx {
             name: name.to_owned(),
             resolution: resolution.to_owned(),
@@ -224,7 +246,16 @@ impl BuildOut<'_> {
                 // procedencia que la decisión puso en `site`. Sin
                 // contexto (emisiones internas sin sitio) no hay fila.
                 if let Some(ctx) = self.site.take() {
-                    if ctx.record {
+                    // 19BE rework: en Rust un constructor de tupla no es
+                    // llamada; si todo destino elegido es un tipo, la
+                    // arista queda pero la fila no.
+                    let es_ctor_tupla = self.es_rust
+                        && !chosen.is_empty()
+                        && chosen.iter().all(|&t| self.idx.es_tipo(t));
+                    if ctx.record && es_ctor_tupla {
+                        self.site_suppressed = true;
+                    }
+                    if ctx.record && !es_ctor_tupla {
                         self.es
                             .call_sites
                             .entry(src)

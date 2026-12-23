@@ -4622,6 +4622,18 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // `typed_name_of`); el tipo «de tupla» de un struct no viaja (Do 2
     // solo cubre variantes de tupla de un enum).
     let type_decls = collect_type_decls(&nodes, src, &parents, &file_base);
+    // T-RUST-19BE rework: constructores de tupla de este archivo
+    // (`Tipo(x)`, `Enum::Variante(x)`): en Rust no son llamadas, así
+    // que su sitio no se marca `is_call`. Viajan el nombre pelado de
+    // la variante y la ruta `Tipo::Variante` del enum definidor.
+    let tuple_constructores: HashSet<String> = type_decls
+        .iter()
+        .filter(|d| !d.tuple.is_empty())
+        .flat_map(|d| match &d.variant {
+            None => vec![d.name.clone()],
+            Some(var) => vec![var.clone(), format!("{}::{}", d.name, var)],
+        })
+        .collect();
     let mut decl_fields: Vec<DeclField> = Vec::new();
     for d in &type_decls {
         let variant = d.variant.clone().unwrap_or_default();
@@ -5065,8 +5077,36 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // formas (identificador pelado, ruta escrita)
                         // siguen léxicas.
                         let lexico = !matches!(func.map(|f| f.kind()), Some("field_expression"));
+                        // T-RUST-19BE rework: un constructor de tupla
+                        // (`Some(x)`, `Tipo(x)`, `Enum::Variante(x)`) no
+                        // es una llamada en Rust. Se reconoce el de este
+                        // archivo y el de `Option`/`Result`; el de otro
+                        // archivo lo suprime el grafo por el kind del
+                        // destino. La arista se emite igual.
+                        let es_ctor_tupla = match func.map(|f| f.kind()) {
+                            Some("identifier") => {
+                                tuple_constructores.contains(name.as_str())
+                                    || matches!(name.as_str(), "Some" | "Ok" | "Err")
+                            }
+                            Some("scoped_expression") => {
+                                let texto = func.map(|f| text(f, src)).unwrap_or_default();
+                                let partes: Vec<&str> = texto.split("::").collect();
+                                let ultimos_dos = (partes.len() >= 2).then(|| {
+                                    format!("{}::{}", partes[partes.len() - 2], partes[partes.len() - 1])
+                                });
+                                tuple_constructores.contains(name.as_str())
+                                    || ultimos_dos.as_deref().is_some_and(|p| {
+                                        tuple_constructores.contains(p)
+                                            || matches!(
+                                                p,
+                                                "Option::Some" | "Result::Ok" | "Result::Err"
+                                            )
+                                    })
+                            }
+                            _ => false,
+                        };
                         ref_sites.push(RefSite {
-                            is_call: true,
+                            is_call: !es_ctor_tupla,
                             line: line_of(n),
                             name,
                             fuerza: 1.0,

@@ -67,7 +67,9 @@ pub fn hacer_tela() -> Tela { Tela { n: 2 } }\n\
 pub fn hacer_mesa() -> Mesa { Mesa { n: 3 } }\n\
 pub fn fantasma() -> i32 { 1 }\n\
 pub trait Medidor { fn medida(&self) -> i32; }\n\
-pub fn dyn_medidor(m: &dyn Medidor) -> i32 { m.medida() }\n";
+pub fn dyn_medidor(m: &dyn Medidor) -> i32 { m.medida() }\n\
+pub struct Par(pub i32);\n\
+pub enum Color { Rgb(i32, i32, i32), Gris }\n";
 
 const CAJA: &str = "use crate::definiciones::Tela;\n\
 pub struct CajaTela { pub tela: Tela }\n\
@@ -87,6 +89,7 @@ pub fn ayudante_unico() -> i32 { 5 }\n\
 pub fn por_nombre_unico() -> i32 { ayudante_unico() }\n\
 pub fn mismo_renglon() -> i32 { let a = hacer_tela(); let b = hacer_mesa(); a.medir() + b.medir() }\n\
 pub fn sin_destino() -> i32 { let t = Tela::nueva(); t.teletransportar() }\n\
+pub fn solo_llamadas(x: &CajaTela) -> i32 { let p = Par(3); let c = Color::Rgb(1, 2, 3); let s = Some(p.0 + x.tela.n); let _ = (p, c, s); hacer_tela().medir() + hacer_mesa().medir() }\n\
 pub fn arrancar() -> i32 { 0 }\n";
 
 const DEF_REL: &str = "crates/fx/src/definiciones.rs";
@@ -228,6 +231,58 @@ fn solo_llamadas_reales_y_by_name_only_nunca_firme() {
     let row = fila(&g, &owner, "ayudante_unico");
     assert_eq!(row.resolution, "qualified-path", "{row:?}");
     assert!(row.strong && row.targets.len() == 1, "{row:?}");
+}
+
+/// Rework ronda 1 (PO): tuple constructors are not calls in Rust —
+/// neither a same-file-style `Some(x)`, a cross-file tuple struct
+/// `Par(3)` resolved to a type symbol, nor a cross-file tuple variant
+/// `Color::Rgb(..)` with no symbol. A type in the signature and a
+/// field read (`x.tela.n`) add no rows either; only the two real
+/// invocations (and their receiver calls) remain.
+#[test]
+fn constructores_de_tupla_no_son_llamadas() {
+    let g = grafo_tabla();
+    let owner = id_de(&g, USO_REL, "solo_llamadas");
+    let nombres: Vec<String> = sitios_de(&g, &owner).into_iter().map(|r| r.name).collect();
+    let mut ordenadas = nombres.clone();
+    ordenadas.sort();
+    assert_eq!(
+        ordenadas,
+        vec![
+            "hacer_mesa".to_owned(),
+            "hacer_tela".to_owned(),
+            "medir".to_owned(),
+            "medir".to_owned(),
+        ],
+        "{nombres:?}"
+    );
+}
+
+/// Rework ronda 1 (PO): when the name has a single definition the
+/// label is `unique-name` (firm, not counted as `by-name-only`); a
+/// name split among homonyms stays `by-name-only` and weak. Exercised
+/// on the non-Rust dispatch (`refer_sin_rust`, Python fixture).
+#[test]
+fn destino_unico_por_nombre_es_unique_name() {
+    let map = hechos_python(vec![
+        (
+            "a.py",
+            "def ayudante_unico():\n    return 1\n\ndef comun():\n    return 2\n",
+        ),
+        (
+            "b.py",
+            "def comun():\n    return 3\n\ndef principal():\n    a = ayudante_unico()\n    return a + comun()\n",
+        ),
+    ]);
+    let g = build(&map, &config_python());
+    let owner = id_de(&g, "b.py", "principal");
+    let row = fila(&g, &owner, "ayudante_unico");
+    assert_eq!(row.resolution, "unique-name", "{row:?}");
+    assert!(row.strong, "{row:?}");
+    assert_eq!(row.targets, vec![id_de(&g, "a.py", "ayudante_unico")], "{row:?}");
+    let row = fila(&g, &owner, "comun");
+    assert_eq!(row.resolution, "by-name-only", "{row:?}");
+    assert!(!row.strong && row.targets.len() == 2, "{row:?}");
 }
 
 #[test]

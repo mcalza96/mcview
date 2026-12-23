@@ -5,6 +5,15 @@
 # 15-20 minutes or were never assigned, which left main red for no code reason.
 # Runs the same strict gate the project declares in
 # `.agent-relay/proyecto.toml`. No secrets. Minimal permissions.
+# T-RUST-19EK (issue #337): Windows runs the strict gate in two parallel
+# jobs that split the workspace packages between them (`gate-windows-a`
+# and `gate-windows-b`, each through `xtask --entrega` with its `-p`
+# selectors; both also run the four own checks). The aggregator job keeps
+# the name the motor waits for, `gate (windows-latest)`, runs even when a
+# part failed or was skipped, and fails unless both parts succeeded. The
+# smoke test and the `install.ps1` rehearsal ride in the second part. No
+# test stops running on Windows: the union of the two `-p` lists is the
+# whole workspace, guarded by `acciones_ci_fijadas`.
 name: CI
 
 on:
@@ -23,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -43,15 +52,10 @@ jobs:
             sudo apt-get update -q && sudo apt-get install -y -q librsvg2-bin
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install librsvg
-          else
-            # Windows: MSYS2 viene en el runner; solo su ucrt64/bin va al PATH.
-            /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
-            echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
           fi
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
-      # El binario que recibe el usuario, ejecutado en cada sistema (en
-      # Windows, el .exe): versión, MCP y --map.
+      # El binario que recibe el usuario: versión, MCP y --map.
       - name: smoke test of the binary
         shell: bash
         run: |
@@ -59,10 +63,89 @@ jobs:
           sh scripts/humo.sh target/debug
       # T-RUST-19DO: cada instalador contra una release falsa local, sin red.
       - name: install.sh (release falsa)
-        if: runner.os != 'Windows'
         shell: bash
         run: sh scripts/tests/install_test.sh
+
+  # Windows part one (T-RUST-19EK): the cli packages, whose tests spawn
+  # the built binary the most. The pacman package cache is restored so
+  # the librsvg install below does not download again (the job that
+  # misses saves it; bump the key when the installed package changes).
+  gate-windows-a:
+    name: gate windows a
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: C:\msys64\var\cache\pacman\pkg
+          key: msys2-librsvg-v1
+      # MSYS2 viene en el runner; solo su ucrt64/bin va al PATH.
+      - name: install rsvg-convert
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
+          echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+      - name: strict gate parte a
+        run: cargo run --quiet -p xtask -- . --entrega -p mcview-cli
+
+  # Windows part two (T-RUST-19EK): every other workspace package, plus
+  # the binary smoke test and the install.ps1 rehearsal.
+  gate-windows-b:
+    name: gate windows b
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: C:\msys64\var\cache\pacman\pkg
+          key: msys2-librsvg-v1
+      - name: install rsvg-convert
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-librsvg
+          echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+      - name: strict gate parte b
+        run: cargo run --quiet -p xtask -- . --entrega -p mcview-extract -p mcview-facts -p mcview-golden -p mcview-graph -p mcview-index -p mcview-views -p xtask
+      - name: smoke test of the binary
+        shell: bash
+        run: |
+          cargo build --quiet -p mcview-cli
+          sh scripts/humo.sh target/debug
       - name: install.ps1 (release falsa)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: pwsh -NoProfile -File scripts/tests/install_test.ps1
+
+  # The name the motor waits for (T-RUST-19EK): green only when both
+  # Windows parts succeeded; a failed, skipped or cancelled part turns
+  # this job red instead of silently dropping its tests.
+  gate-windows:
+    name: gate (windows-latest)
+    needs: [gate-windows-a, gate-windows-b]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: ambas partes de Windows en verde
+        env:
+          PARTE_A: ${{ needs.gate-windows-a.result }}
+          PARTE_B: ${{ needs.gate-windows-b.result }}
+        shell: bash
+        run: |
+          if [ "$PARTE_A" != "success" ] || [ "$PARTE_B" != "success" ]; then
+            echo "::error::gate (windows-latest): parte a=$PARTE_A parte b=$PARTE_B"
+            exit 1
+          fi
+          echo "gate (windows-latest): ambas partes en verde"

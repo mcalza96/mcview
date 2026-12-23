@@ -292,6 +292,18 @@
           "default": 5,
           "description": "`new_edges` lists the firm edges the change adds into a symbol that already had at least this many firm callers in the base."
         },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entries whose firm reach is compared between `ref` and HEAD (repeatable `--from` in the CLI). For each entry, `alcance_perdido` lists the symbols it reached at `ref` and no longer reaches, with their HEAD liveness level; an entry gone from HEAD says so and still lists what it reached. Firm reach only: it does not cross processes."
+        },
+        "limit": {
+          "type": "integer",
+          "default": 25,
+          "description": "Maximum lost symbols listed per entry in `alcance_perdido`; `perdidos_fuera` counts the ones the limit left out."
+        },
         "project": {
           "type": "string",
           "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."

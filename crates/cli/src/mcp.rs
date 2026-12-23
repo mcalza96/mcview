@@ -409,15 +409,49 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
         Some(Value::Number(n)) => n.as_u64().unwrap_or(5) as usize,
         _ => mcview_views::diff::DEFAULT_FAN_IN,
     };
-    let (d, v) = crate::cmd_diff::compute(Path::new(&repo), cfg_path, &reference, fan_in)
-        .map_err(CallErr::Fail)?;
+    // `from`: una entrada o varias (T-RUST-19EA), como `--from` repetible.
+    let mut froms: Vec<String> = Vec::new();
+    match args.get("from") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(s)) => froms.push(s.clone()),
+        Some(Value::Array(items)) => {
+            for item in items {
+                match item {
+                    Value::String(s) => froms.push(s.clone()),
+                    other => {
+                        return fail(format!("'from' items must be strings, got {other}"))
+                    }
+                }
+            }
+        }
+        Some(other) => {
+            return fail(format!(
+                "'from' must be a string or an array of strings, got {other}"
+            ))
+        }
+    }
+    let limit = py_int(args, "limit", 25)?;
+    let (d, v) = crate::cmd_diff::compute(
+        Path::new(&repo),
+        cfg_path,
+        &reference,
+        fan_in,
+        &froms,
+        limit,
+    )
+    .map_err(CallErr::Fail)?;
     let changed = crate::cmd_diff::changed_symbols(Path::new(&repo), cfg_path, &reference)
         .map_err(CallErr::Fail)?;
     let mut res = crate::cmd_diff::to_json(&d, &v);
     if let Value::Object(m) = &mut res {
         m.insert("changed_symbols".to_owned(), Value::Array(changed));
         m.insert("ref".to_owned(), Value::String(reference));
-        m.insert("caveat".to_owned(), Value::String(CAVEAT_DIFF.to_owned()));
+        let caveat = if froms.is_empty() {
+            CAVEAT_DIFF.to_owned()
+        } else {
+            format!("{CAVEAT_DIFF} {}", crate::cmd_diff::CAVEAT_ALCANCE)
+        };
+        m.insert("caveat".to_owned(), Value::String(caveat));
     }
     Ok(res)
 }

@@ -306,6 +306,7 @@ fn un_modificador_que_el_modo_no_lee_es_error_de_uso() {
         (&["--map", "--limit", "3"], "--limit"),
         (&["--map", "--no-duplicates"], "--no-duplicates"),
         (&["--risk", "--limit", "3"], "--limit"),
+        (&["--diff", "HEAD", "--limit", "2"], "--limit"),
         (&["--locks", "--weights", "1,1,1"], "--weights"),
         (&["--k", "--inflation", "2"], "--inflation"),
         (&["--map", "--fan-in", "2"], "--fan-in"),

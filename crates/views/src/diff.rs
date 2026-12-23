@@ -275,6 +275,36 @@ pub struct InvocacionPerdida {
     pub evidencia: Vec<String>,
 }
 
+/// Un símbolo que una entrada alcanzaba en la base y ya no alcanza en HEAD
+/// (T-RUST-19EA): `nivel` es su nivel de vida en HEAD, o `"gone"` si el
+/// símbolo ya no existe allí. La identidad es la de [`SymKey`] (`file`,
+/// `name`), la misma con que `compare` empareja los snapshots: mover un
+/// símbolo de línea no es una pérdida de alcance.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SimboloAlcancePerdido {
+    pub symbol: String,
+    pub path: String,
+    pub nivel: String,
+}
+
+/// Lo que una entrada de `--diff --from` dejó de alcanzar entre la base y
+/// HEAD (T-RUST-19EA). `compare` lo deja vacío (el alcance se corre en el
+/// CLI, como las invocaciones) y el CLI lo llena; sin `--from` no aparece.
+/// Si la entrada no resuelve en la base, `error` lo dice y `perdidos` va
+/// vacío; si no existe en HEAD, `existe_en_head` es falso y la lista trae
+/// igual todo lo que alcanzaba. `perdidos_fuera` cuenta los símbolos que
+/// el `limit` dejó fuera de `perdidos`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlcancePerdido {
+    pub entrada: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub existe_en_head: bool,
+    pub perdidos: Vec<SimboloAlcancePerdido>,
+    pub perdidos_fuera: usize,
+    pub caveat: String,
+}
+
 /// The typed signals of `compare` — no single score, by design.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DiffReport {
@@ -313,6 +343,12 @@ pub struct DiffReport {
     /// default keeps the goldens and old reports readable.
     #[serde(default)]
     pub invocaciones_perdidas: Vec<InvocacionPerdida>,
+    /// Por entrada pedida con `--from`, lo que dejó de alcanzar entre la
+    /// base y HEAD (T-RUST-19EA). `compare` lo deja vacío y el CLI lo
+    /// llena; vacío también es «no se pidió», así que el JSON solo lo
+    /// trae cuando se pidió. Default keeps the goldens readable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alcance_perdido: Vec<AlcancePerdido>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -458,7 +494,7 @@ const DEAD_CANDIDATE: &str = "DEAD_CANDIDATE";
 
 /// The liveness grade of every symbol of a snapshot. `DEAD_CANDIDATE` wins
 /// over the weaker grades, so a symbol listed in two sets reads as dead.
-fn levels(s: &Snapshot) -> BTreeMap<SymKey, &'static str> {
+pub fn levels(s: &Snapshot) -> BTreeMap<SymKey, &'static str> {
     let dead: BTreeSet<&SymKey> = s.dead.iter().collect();
     let weak: BTreeSet<&SymKey> = s.weak.iter().collect();
     let not_product: BTreeSet<&SymKey> = s.alive_not_product.iter().collect();
@@ -795,6 +831,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         // El escaneo de invocaciones necesita el repositorio, no las
         // instantáneas: lo llena el CLI y `verdict` lo lee si viene.
         invocaciones_perdidas: Vec::new(),
+        alcance_perdido: Vec::new(),
     }
 }
 

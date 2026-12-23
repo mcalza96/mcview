@@ -86,6 +86,10 @@ struct Args {
     /// `--diff --fan-in N`: minimum firm callers the destination had in
     /// the base for a new edge to be listed (default 5).
     pub(crate) fan_in: usize,
+    /// `--diff REF --from ENTRY` (repeatable, T-RUST-19EA): entries whose
+    /// firm reach is compared between the ref and HEAD. `--from` also sets
+    /// `origin` for `--atlas`, as before.
+    pub(crate) diff_from: Vec<String>,
     pub(crate) risk: bool,
     pub(crate) reindex: bool,
     pub(crate) all_views: bool,
@@ -131,7 +135,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -280,7 +284,11 @@ fn parse_args() -> Args {
             "--route" => a.route = Some(next_value("--route")),
             "--latency" => a.latency = Some(next_value("--latency")),
             "--workshop" => a.workshop = true,
-            "--from" => a.origin = Some(next_value("--from")),
+            "--from" => {
+                let v = next_value("--from");
+                a.origin = Some(v.clone());
+                a.diff_from.push(v);
+            }
             "--atlas" => a.atlas = true,
             "--services" => a.services = true,
             "--no-consumer" => a.no_consumer = true,

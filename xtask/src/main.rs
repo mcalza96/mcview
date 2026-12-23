@@ -10,6 +10,19 @@
 //! whole workspace instead: the selection only sees `crates/`, and tests of
 //! one package read files of others they do not depend on.
 //!
+//! T-RUST-19EJ adds `--entrega` (the delivery gate declared as
+//! `gate_entrega` in `.agent-relay/proyecto.toml`): the selectors are
+//! honored as given — the motor already expanded them to the touched
+//! packages and their dependents — even when the diff leaves
+//! `crates/<unidad>/src/`; the run then says in one line that the selection
+//! is partial, and the full workspace still decides at merge. Without
+//! selectors, entrega recomputes that closure from `GATE_BASE..GATE_HEAD`
+//! (a documentation-only diff runs `xtask` plus the own checks). Merge mode
+//! (no `--entrega`) is unchanged. Every run also reports per-part timings
+//! on stderr at the end (compile as cargo itself measures it, each selected
+//! package, each own check); stdout's `<code> <label>` lines and the JUnit
+//! keep their shape.
+//!
 //! The observable contract is the Python gate's, byte for byte in
 //! stdout: one `<code> <label>` line per run, the JUnit payload at
 //! `<root>/.gate/junit.xml` always written (one testcase per run, a
@@ -31,8 +44,10 @@ mod portability;
 mod python_ratchet;
 mod regresion;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 use xtask::{corpus, util};
 
 /// The checks, in the sorted order the Python glob produced (the new
@@ -56,6 +71,7 @@ struct Pedido {
     root: Option<PathBuf>,
     paquetes: Vec<String>,
     workspace: bool,
+    entrega: bool,
 }
 
 impl Alcance {
@@ -94,6 +110,10 @@ fn parse_args(crudos: &[String]) -> Result<Pedido, String> {
             }
             "--workspace" => {
                 pedido.workspace = true;
+                i += 1;
+            }
+            "--entrega" => {
+                pedido.entrega = true;
                 i += 1;
             }
             otro => return Err(format!("argumento desconocido: {otro}")),
@@ -198,15 +218,24 @@ fn alcance(
     }
 }
 
-/// Package names of the workspace at `root`, from the members' manifests
-/// (plus the root's own `[package]`, when it has one).
-fn paquetes_del_workspace(root: &Path) -> Result<Vec<String>, String> {
+/// Whether `p` shapes every crate's build: the root manifests, the toolchain
+/// config, or a `.cargo/` file (git paths always carry `/`).
+fn moldea_workspace(p: &str) -> bool {
+    matches!(p, "Cargo.toml" | "Cargo.lock")
+        || p.starts_with(".cargo/")
+        || p.starts_with("rust-toolchain")
+}
+
+/// Workspace units at `root`: (member dir as written in the root manifest,
+/// package name); the root package, when present, is the empty dir. A
+/// manifest that does not read or parse is an error.
+fn unidades_del_workspace(root: &Path) -> Result<Vec<(String, String)>, String> {
     let manifiesto = root.join("Cargo.toml");
     let texto = std::fs::read_to_string(&manifiesto)
         .map_err(|e| format!("no se pudo leer {}: {e}", manifiesto.display()))?;
     let m: toml::Value = toml::from_str(&texto)
         .map_err(|e| format!("{} no parsea: {e}", manifiesto.display()))?;
-    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<String> = Vec::new();
     if let Some(members) = m
         .get("workspace")
         .and_then(|w| w.get("members"))
@@ -214,12 +243,15 @@ fn paquetes_del_workspace(root: &Path) -> Result<Vec<String>, String> {
     {
         for member in members {
             if let Some(rel) = member.as_str() {
-                dirs.push(root.join(rel));
+                let rel = rel.trim_end_matches('/');
+                if !rel.is_empty() {
+                    dirs.push(rel.to_owned());
+                }
             }
         }
     }
     if m.get("package").is_some() {
-        dirs.push(root.to_path_buf());
+        dirs.push(String::new());
     }
     if dirs.is_empty() {
         return Err(format!(
@@ -228,8 +260,12 @@ fn paquetes_del_workspace(root: &Path) -> Result<Vec<String>, String> {
         ));
     }
     let mut out = Vec::new();
-    for dir in dirs {
-        let ruta = dir.join("Cargo.toml");
+    for rel in dirs {
+        let ruta = if rel.is_empty() {
+            root.join("Cargo.toml")
+        } else {
+            root.join(&rel).join("Cargo.toml")
+        };
         let texto = std::fs::read_to_string(&ruta)
             .map_err(|e| format!("no se pudo leer {}: {e}", ruta.display()))?;
         let m: toml::Value = toml::from_str(&texto)
@@ -239,9 +275,232 @@ fn paquetes_del_workspace(root: &Path) -> Result<Vec<String>, String> {
             .and_then(|p| p.get("name"))
             .and_then(toml::Value::as_str)
         {
-            out.push(nombre.to_owned());
+            out.push((rel, nombre.to_owned()));
         }
     }
+    Ok(out)
+}
+
+/// Package names every dependency table of a unit manifest names (a renamed
+/// entry counts by its `package`): normal, dev, build and target-specific.
+fn dependencias_de(texto: &str) -> Result<BTreeSet<String>, String> {
+    let m: toml::Value = toml::from_str(texto).map_err(|e| e.to_string())?;
+    const TABLAS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut tablas: Vec<&toml::Value> = TABLAS.iter().filter_map(|t| m.get(*t)).collect();
+    if let Some(targets) = m.get("target").and_then(toml::Value::as_table) {
+        for t in targets.values() {
+            tablas.extend(TABLAS.iter().filter_map(|k| t.get(*k)));
+        }
+    }
+    let mut out = BTreeSet::new();
+    for tabla in tablas {
+        if let Some(tabla) = tabla.as_table() {
+            for (k, v) in tabla {
+                out.insert(
+                    v.get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(k)
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Touched packages plus every package that depends on them, from `cambios`
+/// and the manifests at `root`; second value: every workspace package.
+fn tocados_y_dependientes(
+    root: &Path,
+    cambios: &[String],
+) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    let unidades = unidades_del_workspace(root)?;
+    let nombres: BTreeSet<String> = unidades.iter().map(|(_, n)| n.clone()).collect();
+    if nombres.is_empty() {
+        return Err("el workspace no declara paquetes".to_owned());
+    }
+    let mut alcanzados = BTreeSet::new();
+    for (rel, nombre) in &unidades {
+        if rel.is_empty() {
+            continue;
+        }
+        let prefijo = format!("{rel}/");
+        if cambios.iter().any(|p| p == rel || p.starts_with(&prefijo)) {
+            alcanzados.insert(nombre.clone());
+        }
+    }
+    let mut grafo: Vec<(String, BTreeSet<String>)> = Vec::new();
+    for (rel, nombre) in &unidades {
+        let ruta = if rel.is_empty() {
+            root.join("Cargo.toml")
+        } else {
+            root.join(rel).join("Cargo.toml")
+        };
+        let texto = std::fs::read_to_string(&ruta)
+            .map_err(|e| format!("no se pudo leer {}: {e}", ruta.display()))?;
+        let deps = dependencias_de(&texto)
+            .map_err(|e| format!("{} no parsea: {e}", ruta.display()))?;
+        grafo.push((
+            nombre.clone(),
+            deps.intersection(&nombres).cloned().collect(),
+        ));
+    }
+    loop {
+        let nuevas: Vec<String> = grafo
+            .iter()
+            .filter(|(u, deps)| {
+                !alcanzados.contains(u) && deps.iter().any(|d| alcanzados.contains(d))
+            })
+            .map(|(u, _)| u.clone())
+            .collect();
+        if nuevas.is_empty() {
+            break;
+        }
+        alcanzados.extend(nuevas);
+    }
+    Ok((alcanzados, nombres))
+}
+
+/// The one partial-selection line of a delivery run (stderr, via `main`).
+fn motivo_parcial(fuera: &[String]) -> String {
+    let muestra: Vec<&str> = fuera.iter().take(3).map(String::as_str).collect();
+    format!(
+        "selección parcial de entrega: cambió fuera de crates/<unidad>/src ({}): \
+         corre los paquetes tocados y sus dependientes; la completa corre al merge",
+        muestra.join(", ")
+    )
+}
+
+/// Delivery scope (T-RUST-19EJ): with selectors (the motor already expanded
+/// them to touched packages plus dependents), honor them even when the diff
+/// leaves `crates/<unidad>/src/`; the second value says so in one line when
+/// it does. Without selectors, recompute that closure from
+/// `GATE_BASE..GATE_HEAD`: documentation-only diffs run `xtask` plus the own
+/// checks, a root-manifest change runs the workspace (fail-closed), and
+/// anything unreadable runs the workspace too. Merge mode never comes here.
+fn alcance_entrega(
+    root: &Path,
+    paquetes: &[String],
+    base: Option<&str>,
+    head: Option<&str>,
+) -> (Alcance, Option<String>) {
+    if !paquetes.is_empty() {
+        return match (base, head) {
+            (Some(b), Some(h)) => match cambios(root, b, h) {
+                Ok(cambios) => {
+                    let fuera: Vec<String> = cambios
+                        .iter()
+                        .filter(|p| !cubierta(p) && !es_documentacion(p))
+                        .cloned()
+                        .collect();
+                    let motivo = if fuera.is_empty() {
+                        None
+                    } else {
+                        Some(motivo_parcial(&fuera))
+                    };
+                    (Alcance::Paquetes(paquetes.to_vec()), motivo)
+                }
+                Err(_) => (
+                    Alcance::Paquetes(paquetes.to_vec()),
+                    Some(
+                        "selección parcial de entrega: sin GATE_BASE..GATE_HEAD legible: \
+                         corren los paquetes pedidos; la completa corre al merge"
+                            .to_owned(),
+                    ),
+                ),
+            },
+            _ => (
+                Alcance::Paquetes(paquetes.to_vec()),
+                Some(
+                    "selección parcial de entrega: sin GATE_BASE..GATE_HEAD: \
+                     corren los paquetes pedidos; la completa corre al merge"
+                        .to_owned(),
+                ),
+            ),
+        };
+    }
+    let (Some(base), Some(head)) = (base, head) else {
+        return (
+            Alcance::Workspace,
+            Some("falta GATE_BASE o GATE_HEAD: corre la completa".to_owned()),
+        );
+    };
+    let cambios = match cambios(root, base, head) {
+        Err(e) => return (Alcance::Workspace, Some(format!("{e}: corre la completa"))),
+        Ok(c) => c,
+    };
+    if cambios.is_empty() {
+        return (
+            Alcance::Workspace,
+            Some("sin cambios en GATE_BASE..GATE_HEAD: corre la completa".to_owned()),
+        );
+    }
+    if cambios.iter().all(|p| es_documentacion(p)) {
+        return (
+            Alcance::Paquetes(vec!["xtask".to_owned()]),
+            Some(
+                "selección parcial de entrega: solo documentación: corren xtask y \
+                 los controles; la completa corre al merge"
+                    .to_owned(),
+            ),
+        );
+    }
+    if cambios.iter().any(|p| moldea_workspace(p)) {
+        return (
+            Alcance::Workspace,
+            Some("cambió la raíz del workspace: corre la completa".to_owned()),
+        );
+    }
+    match tocados_y_dependientes(root, &cambios) {
+        Err(e) => (Alcance::Workspace, Some(format!("{e}: corre la completa"))),
+        Ok((alcanzados, todos)) => {
+            if alcanzados == todos {
+                return (
+                    Alcance::Workspace,
+                    Some(
+                        "selección de entrega: alcanza todo el workspace: \
+                         corre la completa"
+                            .to_owned(),
+                    ),
+                );
+            }
+            if alcanzados.is_empty() {
+                return (
+                    Alcance::Paquetes(vec!["xtask".to_owned()]),
+                    Some(
+                        "selección parcial de entrega: sin paquetes bajo crates/: \
+                         corren xtask y los controles; la completa corre al merge"
+                            .to_owned(),
+                    ),
+                );
+            }
+            let fuera: Vec<String> = cambios
+                .iter()
+                .filter(|p| !cubierta(p) && !es_documentacion(p))
+                .cloned()
+                .collect();
+            let motivo = if fuera.is_empty() {
+                "selección parcial de entrega: corren los paquetes tocados y sus \
+                 dependientes; la completa corre al merge"
+                    .to_owned()
+            } else {
+                motivo_parcial(&fuera)
+            };
+            (
+                Alcance::Paquetes(alcanzados.into_iter().collect()),
+                Some(motivo),
+            )
+        }
+    }
+}
+
+/// Package names of the workspace at `root`, from the members' manifests
+/// (plus the root's own `[package]`, when it has one).
+fn paquetes_del_workspace(root: &Path) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = unidades_del_workspace(root)?
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
     out.sort();
     out.dedup();
     Ok(out)
@@ -266,18 +525,94 @@ fn validar_paquetes(root: &Path, paquetes: &[String]) -> Result<(), String> {
     }
 }
 
-/// One gate run: the tests of `alcance` (through `cargo`), then every own
-/// check, which run the same with selectors.
+/// One part's wall time, reported on stderr at the end (T-RUST-19EJ);
+/// `compilar` is the seconds cargo itself printed for that invocation.
+#[derive(Debug, Clone, PartialEq)]
+struct Tiempo {
+    etiqueta: String,
+    total: f64,
+    compilar: Option<f64>,
+}
+
+/// The compile seconds cargo itself reported (`Finished ... in X.XXs` on
+/// stderr), when it printed one.
+fn tiempo_de_compilacion(stderr: &str) -> Option<f64> {
+    let mut hallado = None;
+    for linea in stderr.lines() {
+        if linea.contains("Finished") {
+            if let Some((_, resto)) = linea.rsplit_once(" in ") {
+                if let Ok(seg) = resto.trim().trim_end_matches('s').parse::<f64>() {
+                    hallado = Some(seg);
+                }
+            }
+        }
+    }
+    hallado
+}
+
+/// The closing timing lines (stderr only, so stdout's `<code> <label>`
+/// lines and the JUnit keep their exact shape).
+fn imprimir_tiempos(tiempos: &[Tiempo], total: f64) {
+    for t in tiempos {
+        match t.compilar {
+            Some(c) => eprintln!(
+                "[xtask] tiempo {}: {:.1}s (compilar {:.1}s)",
+                t.etiqueta, t.total, c
+            ),
+            None => eprintln!("[xtask] tiempo {}: {:.1}s", t.etiqueta, t.total),
+        }
+    }
+    eprintln!("[xtask] tiempo total: {:.1}s", total);
+}
+
+/// One gate run: the tests of `alcance` (through `cargo`, one invocation
+/// per selected package so each one's time is its own; the workspace runs
+/// in a single invocation as always), then every own check, which run the
+/// same with selectors.
 fn correr(
     root: &Path,
     alcance: &Alcance,
-    mut cargo: impl FnMut(&[String]) -> i32,
-) -> Vec<(String, i32)> {
-    let mut results = vec![("cargo-test".to_owned(), cargo(&alcance.args()))];
+    mut cargo: impl FnMut(&[String]) -> (i32, f64, Option<f64>),
+) -> (Vec<(String, i32)>, Vec<Tiempo>) {
+    let mut tiempos = Vec::new();
+    let codigo = match alcance {
+        Alcance::Paquetes(ps) if !ps.is_empty() => {
+            let mut code = 0;
+            for p in ps {
+                let (c, total, compilar) = cargo(&["-p".to_owned(), p.clone()]);
+                tiempos.push(Tiempo {
+                    etiqueta: format!("cargo-test -p {p}"),
+                    total,
+                    compilar,
+                });
+                if code == 0 {
+                    code = c;
+                }
+            }
+            code
+        }
+        _ => {
+            let (code, total, compilar) = cargo(&alcance.args());
+            tiempos.push(Tiempo {
+                etiqueta: "cargo-test".to_owned(),
+                total,
+                compilar,
+            });
+            code
+        }
+    };
+    let mut results = vec![("cargo-test".to_owned(), codigo)];
     for label in CHECK_LABELS {
-        results.push((label.to_owned(), run_check(label, root)));
+        let inicio = Instant::now();
+        let code = run_check(label, root);
+        tiempos.push(Tiempo {
+            etiqueta: label.to_owned(),
+            total: inicio.elapsed().as_secs_f64(),
+            compilar: None,
+        });
+        results.push((label.to_owned(), code));
     }
-    results
+    (results, tiempos)
 }
 
 /// The gate's exit code: 0 only if every result is green.
@@ -294,7 +629,8 @@ fn veredicto(results: &[(String, i32)]) -> i32 {
 /// when it fails, the lines that name the failing tests go to stderr, so a
 /// CI log says WHICH test failed (owner OK, 2026-12-17). The exit code, and
 /// so the verdict, is the same as before; a green run prints nothing more.
-fn run_tests(root: &Path, args: &[String]) -> i32 {
+fn run_tests(root: &Path, args: &[String]) -> (i32, f64, Option<f64>) {
+    let inicio = Instant::now();
     let out = match Command::new("cargo")
         .arg("test")
         .args(args)
@@ -303,18 +639,21 @@ fn run_tests(root: &Path, args: &[String]) -> i32 {
         .output()
     {
         Ok(o) => o,
-        Err(_) => return 127,
+        Err(_) => return (127, inicio.elapsed().as_secs_f64(), None),
     };
+    let total = inicio.elapsed().as_secs_f64();
     let code = util::exit_code(out.status);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let compilar = tiempo_de_compilacion(&stderr);
     if code != 0 {
         for line in failure_lines(&String::from_utf8_lossy(&out.stdout))
             .into_iter()
-            .chain(failure_lines(&String::from_utf8_lossy(&out.stderr)))
+            .chain(failure_lines(&stderr))
         {
             eprintln!("{line}");
         }
     }
-    code
+    (code, total, compilar)
 }
 
 /// The lines of a `cargo test` output that say what failed: each `test …
@@ -499,20 +838,27 @@ fn main() {
     if results.is_empty() {
         let base = std::env::var("GATE_BASE").ok();
         let head = std::env::var("GATE_HEAD").ok();
-        let (alcance, motivo) = alcance(
-            &root,
-            &pedido.paquetes,
-            pedido.workspace,
-            base.as_deref(),
-            head.as_deref(),
-        );
+        let (alcance, motivo) = if pedido.entrega {
+            alcance_entrega(&root, &pedido.paquetes, base.as_deref(), head.as_deref())
+        } else {
+            alcance(
+                &root,
+                &pedido.paquetes,
+                pedido.workspace,
+                base.as_deref(),
+                head.as_deref(),
+            )
+        };
         if let Some(motivo) = &motivo {
             eprintln!("[xtask] {motivo}");
         }
-        results = correr(&root, &alcance, |args| run_tests(&root, args));
+        let inicio = Instant::now();
+        let (corridas, tiempos) = correr(&root, &alcance, |args| run_tests(&root, args));
+        results = corridas;
         for (label, code) in &results {
             println!("{code} {label}");
         }
+        imprimir_tiempos(&tiempos, inicio.elapsed().as_secs_f64());
     }
     escribir_junit(&root, &results);
     std::process::exit(veredicto(&results));

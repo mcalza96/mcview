@@ -966,12 +966,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
 }
 
 /// T-RUST-19C (1): poda de alcance producto→test. Un origen de producto
-/// (archivo bajo `product_dirs` y fuera de raíces ajenas, `is_product`, y
-/// fuera del área `test`) nunca lleva a un símbolo del área `test`: la
+/// (`Config::is_product`) nunca lleva a un símbolo del área `test`: la
 /// arista no cuenta para el alcance (ni débil ni firme, ni a nivel de
 /// archivo) ni para el peso. La dirección test→producto y test→test queda
-/// intacta (el origen test no es producto aunque `is_product_file` lo diga
-/// con dirs vacías: el área manda).
+/// intacta.
 fn recortar_test(g: &mut Graph, cfg: &Config) {
     let test: BTreeSet<String> = g
         .symbols
@@ -983,8 +981,8 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
         return;
     }
     let producto = |o: &str| match g.symbols.get(o) {
-        Some(s) => cfg.area_of(&s.file) != "test" && is_product_file(cfg, &s.file),
-        None => cfg.area_of(o) != "test" && is_product_file(cfg, o),
+        Some(s) => cfg.is_product(&s.file),
+        None => cfg.is_product(o),
     };
     for (o, ds) in g.edges.iter_mut() {
         if producto(o) {
@@ -1002,12 +1000,12 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
         }
     }
     for (arch, ds) in g.module_refs.iter_mut() {
-        if cfg.area_of(arch) != "test" && is_product_file(cfg, arch) {
+        if cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
         }
     }
     for (arch, ds) in g.strong_module_refs.iter_mut() {
-        if cfg.area_of(arch) != "test" && is_product_file(cfg, arch) {
+        if cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
         }
     }
@@ -3809,13 +3807,6 @@ fn seed_from_surfaces(g: &mut Graph, cfg: &Config) {
                 .extend(ids);
         }
     }
-}
-
-fn is_product_file(cfg: &Config, file: &str) -> bool {
-    if cfg.is_root_dir(file) && !cfg.is_product_dir(file) {
-        return false;
-    }
-    true
 }
 
 #[cfg(test)]

@@ -98,7 +98,8 @@ try {
   if ((Test-Path -LiteralPath $exe1) -and ((& $exe1 --version | Out-String).Trim() -eq $esperada)) {
     Ok "mcview --version = $esperada"
   } else { Falla 'mcview --version no coincide' }
-  if ($r.Out -match 'mcview --init') { Ok 'sugiere mcview --init' } else { Falla 'no sugiere mcview --init' }
+  $exeQuoted = $exe1 + ' setup'
+  if ($r.Out.Contains($exeQuoted)) { Ok 'ends with the full-path setup command' } else { Falla 'does not end with the full-path setup command' }
   if ($r.Out -match 'PATH') { Ok 'habla del PATH' } else { Falla 'no habla del PATH' }
 
   # --- 2. sha256 que no coincide: falla y el binario anterior queda intacto.
@@ -110,7 +111,7 @@ try {
   Write-Host "## sha256 malo (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo con sha256 malo' }
-  if ($r.Out -match 'sha256 no coincide') { Ok 'dice que el sha256 no coincide' } else { Falla 'no dijo que el sha256 no coincide' }
+  if ($r.Out -match 'sha256 mismatch') { Ok 'says the sha256 does not match' } else { Falla 'did not say the sha256 does not match' }
   $despues = (Get-FileHash -LiteralPath (Join-Path $P2 'bin\mcview.exe') -Algorithm SHA256).Hash
   if ($antes -eq $despues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
   New-Release 0.3.0 | Out-Null
@@ -128,7 +129,7 @@ try {
   Write-Host "## descarga cortada (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo con la descarga cortada' }
-  if ($r.Out -match 'descomprimir|cortada') { Ok 'dice que llego cortada' } else { Falla 'no dijo que llego cortada' }
+  if ($r.Out -match 'unpack|truncated') { Ok 'says it arrived truncated' } else { Falla 'did not say it arrived truncated' }
   $despues = (Get-FileHash -LiteralPath (Join-Path $P3 'bin\mcview.exe') -Algorithm SHA256).Hash
   if ($antes -eq $despues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
   New-Release 0.3.0 | Out-Null
@@ -143,9 +144,9 @@ try {
   Write-Host "## sistema sin binario publicado (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo en un sistema sin binario' }
-  if ($r.Out -match 'no hay binario publicado') { Ok 'dice que no hay binario publicado' } else { Falla 'no dijo que no hay binario' }
-  if ($r.Out -match 'sistema \(ARM64\)') { Ok 'nombra ARM64' } else { Falla 'no nombro ARM64 en el mensaje' }
-  if ($r.Out -notmatch 'sistema \(\s*\)') { Ok 'no deja la arquitectura vacia' } else { Falla 'la arquitectura salio vacia' }
+  if ($r.Out -match 'no published binary') { Ok 'says there is no published binary' } else { Falla 'did not say there is no binary' }
+  if ($r.Out -match 'system \(ARM64\)') { Ok 'names ARM64' } else { Falla 'did not name ARM64 in the message' }
+  if ($r.Out -notmatch 'system \(\s*\)') { Ok 'does not leave the architecture empty' } else { Falla 'the architecture came out empty' }
   if (-not (Test-Path -LiteralPath (Join-Path $Tmp 'p4\bin\mcview.exe'))) { Ok 'no dejo nada instalado' } else { Falla 'dejo algo instalado' }
   foreach ($k in @('PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432')) {
     $Ahora = [Environment]::GetEnvironmentVariable($k)
@@ -171,7 +172,7 @@ try {
   $r = Run-Install @('-Prefix', $P6)
   Write-Host "## PATH sin la carpeta (exit=$($r.Code))"
   Write-Host $r.Out
-  if ($r.Out -match 'no esta en el PATH del usuario') { Ok 'avisa que la carpeta no esta en el PATH' } else { Falla 'no aviso del PATH' }
+  if ($r.Out -match 'is not in your user PATH') { Ok 'warns that the folder is not in the user PATH' } else { Falla 'did not warn about PATH' }
   if ($r.Out.Contains($P6)) { Ok 'nombra la carpeta a agregar' } else { Falla 'no nombro la carpeta' }
 
   # --- 7. Otro mcview delante en el PATH.
@@ -182,7 +183,7 @@ try {
   $r = Run-Install -InstallArgs @('-Prefix', $P7) -Env @{ 'Path' = "$Otro;$env:Path" }
   Write-Host "## con otro mcview delante (exit=$($r.Code))"
   Write-Host $r.Out
-  if ($r.Out -match 'otro mcview') { Ok 'avisa que otro mcview tapa' } else { Falla 'no aviso del otro mcview' }
+  if ($r.Out -match 'another mcview') { Ok 'warns that another mcview shadows it' } else { Falla 'did not warn about the other mcview' }
   if ($r.Out.Contains($Otro)) { Ok 'nombra el mcview que tapa' } else { Falla 'no nombro el que tapa' }
   $linea = '$env:Path = "' + (Join-Path $P7 'bin') + ';$env:Path"'
   if ($r.Out.Contains($linea)) { Ok 'da la linea para poner la carpeta nueva primero' } else { Falla "no dio la linea '$linea'" }
@@ -210,7 +211,7 @@ try {
   if ($r.Code -eq 0) { Ok 'sale 0' } else { Falla "salio $($r.Code)" }
   if ((Get-Content -LiteralPath $originFile -Raw) -match '/v0\.3\.0/') { Ok 'actualiza a la 0.3.0' } else { Falla 'no actualizo a la 0.3.0' }
   if (-not (Test-Path -LiteralPath $Extract8)) { Ok 'quita el mcview-extract.exe que puso el instalador' } else { Falla 'dejo el mcview-extract.exe viejo' }
-  if ($r.Out -match 'retirado') { Ok 'dice que lo retiro' } else { Falla 'no dijo que lo retiro' }
+  if ($r.Out -match 'removed') { Ok 'says it removed it' } else { Falla 'did not say it removed it' }
 
   $Ajeno = Join-Path $Tmp 'ajeno.exe'
   Set-Content -LiteralPath $Ajeno -Value 'programa ajeno' -Encoding ASCII
@@ -229,7 +230,7 @@ try {
         ((Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $caso[2]).Hash)) {
       Ok "$($caso[0]): queda intacto"
     } else { Falla "$($caso[0]): lo toco" }
-    if ($r.Out -match 'no consta') { Ok "$($caso[0]): avisa" } else { Falla "$($caso[0]): no aviso" }
+    if ($r.Out -match 'no record') { Ok "$($caso[0]): warns" } else { Falla "$($caso[0]): did not warn" }
   }
 
   # --- 9. Prefijo por variable de entorno.
@@ -282,18 +283,28 @@ try {
   Write-Host "## mcview.exe en uso (exit=$($r.Code))"
   Write-Host $r.Out
   if ($r.Code -ne 0) { Ok 'falla con exit != 0' } else { Falla 'no fallo con el exe en uso' }
-  if ($r.Out -match 'en uso') { Ok 'dice que esta en uso y que hacer' } else { Falla 'no dijo que estaba en uso' }
+  if ($r.Out -match 'in use') { Ok 'says it is in use and what to do' } else { Falla 'did not say it was in use' }
   $HashDespues = (Get-FileHash -LiteralPath $Exe11 -Algorithm SHA256).Hash
   if ($HashAntes -eq $HashDespues) { Ok 'el binario anterior queda intacto' } else { Falla 'el binario anterior cambio' }
   $Restos = @(Get-ChildItem -LiteralPath (Join-Path $P11 'bin') -Force | Where-Object { $_.Name -like '.*tmp*' })
   if ($Restos.Count -eq 0) { Ok 'no deja temporales' } else { Falla "dejo $($Restos.Name -join ', ')" }
 
-  # --- 12. uninstall.ps1 (T-ONB-12): PATH del usuario y corrida completa.
+  # --- 12. The final command carries the full path, quoted when it holds a space.
+  $P12 = Join-Path $Tmp 'con espacio'
+  $r = Run-Install @('-Prefix', $P12)
+  Write-Host "## prefijo con espacio: comando final entre comillas (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -eq 0) { Ok 'installs with a spaced prefix' } else { Falla "spaced prefix exited $($r.Code)" }
+  $bin12 = Join-Path $P12 'bin'
+  $esperado12 = "& '" + (Join-Path $bin12 'mcview.exe') + "' setup"
+  if ($r.Out.Contains($esperado12)) { Ok 'quotes the full-path setup command' } else { Falla "did not quote the full-path setup command (expected: $esperado12)" }
+
+  # --- 13. uninstall.ps1 (T-ONB-12): PATH del usuario y corrida completa.
   $Uninstall = Join-Path $Root 'scripts\uninstall.ps1'
   if (-not (Test-Path -LiteralPath $Uninstall)) {
     Falla 'falta scripts\uninstall.ps1'
   } else {
-    # 12a. Con una clave temporal (nunca el PATH real): sale solo la
+    # 13a. Con una clave temporal (nunca el PATH real): sale solo la
     # carpeta del instalador, duplicada o no; lo demas queda crudo.
     $McviewUninstallSkipMain = $true
     . $Uninstall
@@ -314,22 +325,22 @@ try {
       [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($ClaveUPath, $false)
     }
 
-    # 12b. Corrida completa sobre un prefijo temporal: retira el
+    # 13b. Corrida completa sobre un prefijo temporal: retira el
     # binario y el estado, y nombra lo que queda en los agentes. La
     # carpeta temporal no esta en el PATH real del usuario, asi que
     # la corrida no lo escribe.
-    $P12u = Join-Path $Tmp 'p12u'
-    New-Item -ItemType Directory -Path (Join-Path $P12u 'bin') -Force | Out-Null
-    New-Item -ItemType Directory -Path (Join-Path $P12u 'share\mcview-rust') -Force | Out-Null
-    Copy-Item -LiteralPath $Exe -Destination (Join-Path $P12u 'bin\mcview.exe') -Force
-    Set-Content -LiteralPath (Join-Path $P12u 'share\mcview-rust\installed-version.txt') -Value 'mcview 9.9.9' -Encoding ASCII
-    Set-Content -LiteralPath (Join-Path $P12u 'share\mcview-rust\installed-sha.txt') -Value ('0' * 64) -Encoding ASCII
+    $P13u = Join-Path $Tmp 'p13u'
+    New-Item -ItemType Directory -Path (Join-Path $P13u 'bin') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $P13u 'share\mcview-rust') -Force | Out-Null
+    Copy-Item -LiteralPath $Exe -Destination (Join-Path $P13u 'bin\mcview.exe') -Force
+    Set-Content -LiteralPath (Join-Path $P13u 'share\mcview-rust\installed-version.txt') -Value 'mcview 9.9.9' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $P13u 'share\mcview-rust\installed-sha.txt') -Value ('0' * 64) -Encoding ASCII
     $pathUpdateAntes = $env:MCVIEW_NO_PATH_UPDATE
     Remove-Item -LiteralPath 'env:MCVIEW_NO_PATH_UPDATE' -ErrorAction SilentlyContinue
     $eapU = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      $outU = & $Pwsh -NoProfile -File $Uninstall -Prefix $P12u 2>&1 | Out-String
+      $outU = & $Pwsh -NoProfile -File $Uninstall -Prefix $P13u 2>&1 | Out-String
       $codeU = $LASTEXITCODE
     } finally {
       $ErrorActionPreference = $eapU
@@ -342,8 +353,8 @@ try {
     Write-Host "## uninstall.ps1 sobre lo instalado (exit=$codeU)"
     Write-Host $outU
     if ($codeU -eq 0) { Ok 'uninstall.ps1 sale 0' } else { Falla "uninstall.ps1 salio $codeU" }
-    if (-not (Test-Path -LiteralPath (Join-Path $P12u 'bin\mcview.exe'))) { Ok 'uninstall.ps1 retira mcview.exe' } else { Falla 'uninstall.ps1 dejo mcview.exe' }
-    if (-not (Test-Path -LiteralPath (Join-Path $P12u 'share\mcview-rust\installed-version.txt'))) { Ok 'uninstall.ps1 retira el estado' } else { Falla 'uninstall.ps1 dejo el estado' }
+    if (-not (Test-Path -LiteralPath (Join-Path $P13u 'bin\mcview.exe'))) { Ok 'uninstall.ps1 retira mcview.exe' } else { Falla 'uninstall.ps1 dejo mcview.exe' }
+    if (-not (Test-Path -LiteralPath (Join-Path $P13u 'share\mcview-rust\installed-version.txt'))) { Ok 'uninstall.ps1 retira el estado' } else { Falla 'uninstall.ps1 dejo el estado' }
     if ($outU -match 'mcview setup --remove') { Ok 'uninstall.ps1 dice que corra mcview setup --remove antes' } else { Falla 'uninstall.ps1 no dice mcview setup --remove' }
     if ($outU -match 'What remains in your agents') { Ok 'uninstall.ps1 nombra lo que queda en los agentes' } else { Falla 'uninstall.ps1 no nombra lo que queda' }
     if ($outU -match 'MCP server registration') { Ok 'uninstall.ps1 nombra el registro MCP que queda' } else { Falla 'uninstall.ps1 no nombra el registro MCP' }

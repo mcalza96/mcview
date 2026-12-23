@@ -1,19 +1,19 @@
 #!/bin/sh
-# Revisa a qué mcview apuntan los clientes MCP de esta máquina (issue #163).
+# Checks which mcview this machine's MCP clients point to (issue #163).
 #
-# Uso: scripts/revisar_mcp.sh <BIN_DIR>
+# Usage: scripts/revisar_mcp.sh <BIN_DIR>
 #
-# Lee los archivos que de verdad leen los clientes y dice, para cada uno,
-# lo que encontró en sus servidores MCP (`mcpServers` de Claude Code, por
-# proyecto incluido, y de Claude Desktop; `mcp` de opencode, `.jsonc` con
-# comentarios incluido). Solo afirma "apunta a <BIN_DIR>/mcview" cuando la
-# entrada lo nombra; nunca modifica nada. Una entrada que apunta a otro
-# mcview (por ejemplo el servidor Python antiguo, `mcp_server.py`) se
-# muestra con el fragmento para corregirla, porque ese servidor entrega
-# números de otro índice sin avisar.
+# Reads the files the clients actually read and says, for each one, what
+# it found in its MCP servers (`mcpServers` of Claude Code, per project
+# included, and of Claude Desktop; `mcp` of opencode, `.jsonc` with
+# comments included). It only claims "points to <BIN_DIR>/mcview" when
+# the entry names it; it never modifies anything. An entry that points
+# to a different mcview (for example the old Python server,
+# `mcp_server.py`) is shown with the fragment to fix it, because that
+# server hands out numbers from a different index without warning.
 #
-# Necesita python3 para leer JSON; sin él lo dice y no afirma nada.
-# Respeta $HOME y $XDG_CONFIG_HOME, así que se prueba con un HOME temporal.
+# It needs python3 to read JSON; without it, it says so and claims nothing.
+# It respects $HOME and $XDG_CONFIG_HOME, so it can be tested with a temporary HOME.
 set -u
 
 BIN_DIR=${1:?uso: revisar_mcp.sh <BIN_DIR>}
@@ -23,10 +23,10 @@ case $(uname -s 2>/dev/null) in
   *) DESKTOP="$XDG/Claude/claude_desktop_config.json" ;;
 esac
 
-echo "Configuración MCP (revisada en los archivos, no supuesta):"
+echo "MCP configuration (read from the files, not assumed):"
 if ! command -v python3 >/dev/null 2>&1; then
-  echo "  ? sin python3 no se pueden leer los archivos de configuración;"
-  echo "    revisa a mano que la entrada \"mcview\" de cada cliente sea:"
+  echo "  ? without python3 the configuration files cannot be read;"
+  echo "    check by hand that each client's \"mcview\" entry is:"
   echo "      \"command\": \"$BIN_DIR/mcview\", \"args\": [\"--mcp\"]"
   exit 0
 fi
@@ -75,7 +75,7 @@ def sin_comentarios(texto):
 
 
 def entradas(tipo, datos):
-    # (dónde, entrada) de cada servidor llamado mcview.
+    # (where, entry) of each server named mcview.
     if not isinstance(datos, dict):
         return
     if tipo == "opencode":
@@ -105,27 +105,27 @@ def comando(e):
 for arg in sys.argv[2:]:
     tipo, ruta = arg.split(":", 1)
     if not os.path.isfile(ruta):
-        print("  - %s: no existe" % ruta)
+        print("  - %s: does not exist" % ruta)
         continue
     try:
         with open(ruta, encoding="utf-8") as f:
             texto = f.read()
         datos = json.loads(sin_comentarios(texto) if ruta.endswith(".jsonc") else texto)
     except (OSError, ValueError) as err:
-        print("  ? %s: no se pudo leer como JSON (%s); revísalo a mano" % (ruta, err))
+        print("  ? %s: could not be read as JSON (%s); check it by hand" % (ruta, err))
         continue
     halladas = list(entradas(tipo, datos))
     if not halladas:
-        print("  - %s: sin entrada mcview; para agregarla:" % ruta)
+        print("  - %s: no mcview entry; to add one:" % ruta)
         print("      " + frag[tipo])
         continue
     for donde, e in halladas:
         cmd = comando(e)
         if cmd[:1] == [mcview] and "--mcp" in cmd:
-            print("  - %s (%s): apunta a %s --mcp" % (ruta, donde, mcview))
+            print("  - %s (%s): points to %s --mcp" % (ruta, donde, mcview))
         else:
-            print("  ! %s (%s): apunta a otro mcview: %s" % (ruta, donde, " ".join(cmd) or "(sin comando)"))
-            print("    para usar este binario, deja la entrada así:")
+            print("  ! %s (%s): points to a different mcview: %s" % (ruta, donde, " ".join(cmd) or "(no command)"))
+            print("    to use this binary, make the entry look like this:")
             print("      " + frag[tipo])
-print("  (reinicia los clientes que apuntan a este binario para que tomen la versión nueva)")
+print("  (restart the clients that point to this binary so they pick up the new version)")
 PY

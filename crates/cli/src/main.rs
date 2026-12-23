@@ -233,25 +233,6 @@ const KNOWN: &[&str] = &[
     "--json-stdin", "--git", "--help", "hook", "skill", "update",
 ];
 
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = if ca == cb { 0 } else { 1 };
-            cur[j + 1] = std::cmp::min(
-                std::cmp::min(prev[j + 1] + 1, cur[j] + 1),
-                prev[j] + cost,
-            );
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
-}
-
 /// La parecida más cercana a lo escrito, si la distancia la vuelve
 /// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `setup` y
 /// `doctor` no tienen parecida y no se inventa ninguna.
@@ -263,7 +244,7 @@ fn suggestion(other: &str) -> Option<&'static str> {
     }
     let mut mejor: Option<(&'static str, usize)> = None;
     for cand in KNOWN {
-        let d = levenshtein(buscado, cand.trim_start_matches('-'));
+        let d = mcview_facts::edit_distance(buscado, cand.trim_start_matches('-'));
         if mejor.map_or(true, |(_, md)| d < md) {
             mejor = Some((cand, d));
         }

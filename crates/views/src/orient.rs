@@ -36,6 +36,7 @@ use mcview_facts::split_surface_target;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// Same threshold as `heatmap.by_file`: at or below this a symbol is cold.
 pub const FRIO: f64 = 1e-12;
@@ -283,6 +284,149 @@ pub(crate) fn ids_of_choices(graph: &Graph, choices: &[SymbolChoice]) -> BTreeSe
         .collect()
 }
 
+/// Up to three names similar to `obj` (T-ONB-04): symbol names, file
+/// paths and basenames, and declared module names, closest first
+/// (distance, then name) so the suggestion is deterministic.
+fn similar_names(graph: &Graph, cfg: &ProjectConfig, obj: &str) -> Vec<String> {
+    let typed = fold(obj);
+    let typed_len = typed.chars().count();
+    if typed.is_empty() {
+        return Vec::new();
+    }
+    let mut pool: BTreeSet<String> = BTreeSet::new();
+    for s in &graph.symbols {
+        pool.insert(s.name.clone());
+        pool.insert(s.file.clone());
+        if let Some(base) = s.file.rsplit('/').next() {
+            pool.insert(base.to_owned());
+        }
+    }
+    pool.extend(cfg.modules.keys().cloned());
+    let mut scored: Vec<(usize, String)> = pool
+        .into_iter()
+        .filter_map(|cand| {
+            let folded = fold(&cand);
+            let len = folded.chars().count();
+            // The length gap is a lower bound of the distance: most of a
+            // large repository is discarded without computing it.
+            if len.abs_diff(typed_len) > 6 {
+                return None;
+            }
+            let d = mcview_facts::edit_distance(&typed, &folded);
+            let close = (d <= 2 && d * 3 <= typed_len.max(len)) || (d <= 6 && d * 4 < typed_len);
+            close.then_some((d, cand))
+        })
+        .collect();
+    scored.sort();
+    scored.truncate(3);
+    scored.into_iter().map(|(_, c)| c).collect()
+}
+
+/// `path` without a leading `\\?\` verbatim prefix, when what follows is
+/// a drive path (`C:/...`): the `\\?\` form and the plain form name the
+/// same file on Windows and must compare equal here.
+fn strip_verbatim(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/") {
+        let b = rest.as_bytes();
+        if b.len() > 2 && b[1] == b':' && b[2] == b'/' {
+            return PathBuf::from(rest);
+        }
+    }
+    p.to_path_buf()
+}
+
+/// The index path of `candidate` under `index_root`, `/`-joined; `None`
+/// when the candidate is not under the root (an existing file outside
+/// the walked root stays unresolved, T-ONB-04).
+fn rel_index_path(candidate: &Path, index_root: &Path) -> Option<String> {
+    let join = |rel: &Path| -> String {
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    if let Ok(rel) = candidate.strip_prefix(index_root) {
+        return Some(join(rel));
+    }
+    let plain_c = strip_verbatim(candidate);
+    let plain_r = strip_verbatim(index_root);
+    if let Ok(rel) = plain_c.strip_prefix(&plain_r) {
+        return Some(join(rel));
+    }
+    let real_c = candidate.canonicalize().ok()?;
+    let real_r = index_root.canonicalize().ok()?;
+    real_c.strip_prefix(&real_r).ok().map(join)
+}
+
+/// Last-attempt path translation (T-ONB-04): `obj` as typed from the
+/// project root, the cwd or absolute (both separators accepted) that
+/// names an existing file under the indexed root becomes the index
+/// path, keeping any `::symbol` / `:line` / `:symbol` selector. Needs
+/// `cfg.index_root`; without it there is nothing to translate against.
+fn translate_target_path(
+    cfg: &ProjectConfig,
+    files_all: &BTreeSet<&str>,
+    obj: &str,
+) -> Option<String> {
+    if cfg.index_root.as_os_str().is_empty() {
+        return None;
+    }
+    let (raw_path, suffix): (String, String) = match parse_qualified_target(obj) {
+        Some(QualifiedTarget::Symbol { path, symbol }) => {
+            (path.to_owned(), format!("::{symbol}"))
+        }
+        Some(QualifiedTarget::Line { path, line }) => (path.to_owned(), format!(":{line}")),
+        None => {
+            let (arch, simbolo) = split_surface_target(obj);
+            let es_file_symbol = !arch.is_empty()
+                && arch != obj
+                && (arch.contains('/') || arch.contains('\\'))
+                && !simbolo.is_empty()
+                && !simbolo.contains('/')
+                && !simbolo.contains('\\');
+            if es_file_symbol {
+                (arch, format!(":{simbolo}"))
+            } else {
+                (obj.to_owned(), String::new())
+            }
+        }
+    };
+    let path_norm = raw_path.replace('\\', "/");
+    let p = Path::new(&path_norm);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if p.is_absolute() {
+        candidates.push(mcview_facts::absolute(p));
+    } else {
+        let mut bases: Vec<PathBuf> = Vec::new();
+        if !cfg.project_root.as_os_str().is_empty() {
+            bases.push(cfg.project_root.clone());
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            bases.push(cwd);
+        }
+        bases.push(cfg.index_root.clone());
+        bases.dedup();
+        for b in &bases {
+            candidates.push(mcview_facts::absolute(&b.join(p)));
+        }
+    }
+    let index_root = mcview_facts::absolute(&cfg.index_root);
+    for cand in &candidates {
+        if !cand.is_file() {
+            continue;
+        }
+        let Some(rel) = rel_index_path(cand, &index_root) else {
+            continue;
+        };
+        if rel.is_empty() || !files_all.contains(rel.as_str()) {
+            continue;
+        }
+        return Some(format!("{rel}{suffix}"));
+    }
+    None
+}
+
 /// `views/orient.py:resolve` against an empty seam catalog (see the
 /// module note): the calls `orient` itself makes.
 pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutcome {
@@ -293,12 +437,25 @@ pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutco
 /// tried in that order — surfaces first, then `ruta::símbolo`/`ruta:línea`,
 /// `file:symbol`, module (exact, then prefix), path, symbol name, seam
 /// literal. Nothing is guessed: if nothing resolves, the candidates come
-/// back in the error.
+/// back in the error. As a last attempt (T-ONB-04), an existing file
+/// path under the indexed root typed from the project root, the cwd or
+/// absolute translates to the index path; the error then names up to
+/// three similar names after its unchanged first line.
 pub fn resolve_with_seams(
     graph: &Graph,
     cfg: &ProjectConfig,
     target: &str,
     catalog: &SeamCatalog,
+) -> ResolveOutcome {
+    resolve_inner(graph, cfg, target, catalog, true)
+}
+
+fn resolve_inner(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    target: &str,
+    catalog: &SeamCatalog,
+    allow_translation: bool,
 ) -> ResolveOutcome {
     let obj = target.trim().trim_end_matches('/');
     let plegado = fold(obj);
@@ -530,8 +687,29 @@ pub fn resolve_with_seams(
         });
     }
 
+    // Last attempt (T-ONB-04): everything above failed, so a current
+    // reading always wins over this translation. The recursive call
+    // carries allow_translation=false: it either resolves now or the
+    // original error stands (naming the target as typed).
+    if allow_translation {
+        if let Some(translated) = translate_target_path(cfg, &files_all, obj) {
+            if translated != obj {
+                if let ResolveOutcome::Target(d) =
+                    resolve_inner(graph, cfg, &translated, catalog, false)
+                {
+                    return ResolveOutcome::Target(d);
+                }
+            }
+        }
+    }
+
+    let mut error = format!("did not resolve: {target}");
+    let similares = similar_names(graph, cfg, obj);
+    if !similares.is_empty() {
+        error.push_str(&format!("\n  did you mean: {}", similares.join(", ")));
+    }
     ResolveOutcome::Error(ResolveError {
-        error: format!("did not resolve: {target}"),
+        error,
         modules: cfg.modules.keys().cloned().collect(),
         coincidencias,
     })

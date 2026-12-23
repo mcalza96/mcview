@@ -45,6 +45,8 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
     };
     ProjectConfig {
         name: cfg.name.clone(),
+        index_root: cfg.root.clone(),
+        project_root: PathBuf::new(),
         root_dirs: cfg.root_dirs.clone(),
         product_dirs: cfg.product_dirs.clone(),
         external_dirs: cfg.external_dirs.clone(),

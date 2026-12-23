@@ -39,6 +39,55 @@ pub fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::Fil
         .collect()
 }
 
+pub fn config_python() -> Config {
+    Config {
+        name: "fixture".to_owned(),
+        root: std::path::PathBuf::from("."),
+        language: "python".to_owned(),
+        root_decorators: BTreeSet::new(),
+        route_methods: BTreeSet::new(),
+        route_objects: BTreeSet::new(),
+        route_object_prefixes: Vec::new(),
+        plugin_entrypoints: Default::default(),
+        root_dirs: Vec::new(),
+        product_dirs: Vec::new(),
+        external_dirs: Vec::new(),
+        excluded_patterns: Vec::new(),
+        ignored_dirs: BTreeSet::new(),
+        areas: BTreeMap::new(),
+        modules: BTreeMap::new(),
+        crosscutting_modules: Vec::new(),
+        exclude_duplicates: Vec::new(),
+        seams: toml::Value::Table(Default::default()),
+        services: toml::Value::Table(Default::default()),
+        observability: Vec::new(),
+        transport: Vec::new(),
+        locks: Vec::new(),
+        surfaces: BTreeMap::new(),
+        dispatch: toml::Value::Table(Default::default()),
+        min_statements: 4,
+        min_statements_block: 3,
+        jaccard_threshold: 0.80,
+        primitives: Default::default(),
+        generated_dirs: mcview_facts::generated::DEFAULT_GENERATED_DIRS
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        generated_files: mcview_facts::generated::DEFAULT_GENERATED_FILES
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        ..Default::default()
+    }
+}
+
+pub fn hechos_python(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::FileFacts> {
+    ficheros
+        .into_iter()
+        .map(|(rel, src)| (rel.to_owned(), mcview_extract::extract_python(src)))
+        .collect()
+}
+
 pub fn site(line: u32, name: &str, path: &str) -> RefSite {
     RefSite {
         line,

@@ -183,6 +183,7 @@ fn la_geometria_dia02_se_cumple_en_el_nivel_de_modulos() {
                 mass_pct: 10.0,
                 symbols: 1,
                 files: vec![format!("src/{id}.rs")],
+                sublabel: None,
             })
             .collect(),
         edges: ids[1..]
@@ -308,6 +309,7 @@ fn un_nombre_hostil_no_cierra_el_script_dia() {
             mass_pct: 1.0,
             symbols: 1,
             files: Vec::new(),
+            sublabel: None,
         }],
         edges: Vec::new(),
         omitted: Vec::new(),

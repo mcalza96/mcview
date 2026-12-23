@@ -89,6 +89,13 @@ pub struct DiagramNode {
     pub symbols: usize,
     /// Files of the module in the graph, sorted.
     pub files: Vec<String>,
+    /// Drawn sublabel override (T-DIA-04 flow pages): a node that is
+    /// not a module has no mass/symbol count to show, so the caller
+    /// writes what the box does say (role and counts). `None` keeps
+    /// the mass/symbols sublabel — and the serialized model — as
+    /// before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sublabel: Option<String>,
 }
 
 /// One aggregated firm edge between two nodes.
@@ -270,6 +277,7 @@ fn construir(
                 mass_pct: n.pct,
                 symbols: n.symbols.unwrap_or_else(|| symbols_of.get(&n.id).copied().unwrap_or(0)),
                 files,
+                sublabel: None,
             }
         })
         .collect();
@@ -926,6 +934,7 @@ mod tests {
             mass_pct,
             symbols,
             files: vec![format!("{}/x.rs", id.to_lowercase())],
+            sublabel: None,
         }
     }
 

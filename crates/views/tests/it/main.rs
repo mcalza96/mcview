@@ -21,6 +21,7 @@ mod duplicates_tamano;
 mod duplicates_umbral;
 mod exclude_dirs_19dt;
 mod firm_users_19df;
+mod flow_page_dia04;
 mod flow_parity;
 mod generated_18k;
 mod heatmap_parity;

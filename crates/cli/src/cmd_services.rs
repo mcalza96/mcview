@@ -308,7 +308,12 @@ if args.bridges {
         }
     }
     if args.html {
-        let comando = std::env::args().collect::<Vec<_>>().join(" ");
+        // The page names the tool, never the binary's path.
+        let mut comando = "mcview".to_owned();
+        for arg in std::env::args().skip(1) {
+            comando.push(' ');
+            comando.push_str(&arg);
+        }
         println!(
             "{}",
             mcview_views::page::render_bridges(&bridges, &ws.catalogs, &comando)

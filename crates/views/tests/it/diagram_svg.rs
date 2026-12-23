@@ -21,6 +21,7 @@ fn nodo(id: &str, mass_pct: f64, symbols: usize) -> DiagramNode {
         mass_pct,
         symbols,
         files: vec![format!("src/{id}.rs")],
+        sublabel: None,
     }
 }
 
@@ -567,6 +568,7 @@ fn nombre_especial_escapa_y_el_largo_se_corta_con_puntos() {
                 mass_pct: 50.0,
                 symbols: 4,
                 files: vec!["src/raro.rs".to_owned()],
+                sublabel: None,
             },
             DiagramNode {
                 id: "largo".to_owned(),
@@ -574,6 +576,7 @@ fn nombre_especial_escapa_y_el_largo_se_corta_con_puntos() {
                 mass_pct: 50.0,
                 symbols: 4,
                 files: vec!["src/largo.rs".to_owned()],
+                sublabel: None,
             },
         ],
         edges: vec![arco(raro, "largo", 5)],

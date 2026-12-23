@@ -201,6 +201,11 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
         .iter()
         .map(|n| (n.id.clone(), &n.files))
         .collect();
+    let sublabel_of: BTreeMap<String, &Option<String>> = diagram
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), &n.sublabel))
+        .collect();
     let mut o: Vec<String> = vec![
         figure::open_svg(
             "dia",
@@ -311,10 +316,16 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
             }
             _ => String::new(),
         };
-        let tip = format!(
-            "{} — {:.1}% mass, {} symbols{}",
-            n.name, n.mass_pct, n.symbols, files_suffix
-        );
+        // A node with a drawn sublabel override (T-DIA-04: route and
+        // neighbourhood boxes are not modules) says that sublabel in
+        // its tooltip instead of a mass it does not have.
+        let tip = match sublabel_of.get(&n.id) {
+            Some(Some(sublabel)) => format!("{} — {}{}", n.name, sublabel, files_suffix),
+            _ => format!(
+                "{} — {:.1}% mass, {} symbols{}",
+                n.name, n.mass_pct, n.symbols, files_suffix
+            ),
+        };
         let ncls = match n.change {
             Some(ChangeState::Added) => "node added",
             Some(ChangeState::Removed) => "node removed",

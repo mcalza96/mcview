@@ -13,12 +13,12 @@
 //! for byte.
 
 use mcview_golden::Golden;
-use mcview_views::flow::{mermaid, mermaid_sequence, trace};
+use mcview_views::flow::trace;
 use mcview_views::page::{
     bridge_diagram, render, render_bridges, render_sequence, BriefFlow, RENDERER_GZ,
 };
 use mcview_views::{
-    internal_parts, neighbors_by_module, orient, pagerank, Bridge, Catalog, Crossing, Crossings,
+    neighbors_by_module, orient, pagerank, Bridge, Catalog, Crossing, Crossings,
     DuplicateRow, Duplicates, FlowCrossings, FlowGuard, FlowOutcome, FlowResult, Graph,
     NeighborModule, OrientBrief, ProjectConfig, StepNode, TraceOutcome, TraceResult,
 };
@@ -36,10 +36,6 @@ fn manifest_dir() -> PathBuf {
 struct CaseOracle {
     comando: String,
     page_normalized: String,
-    #[serde(default)]
-    sequence: String,
-    #[serde(default)]
-    map_html: String,
     #[serde(default)]
     diagram: String,
 }
@@ -211,6 +207,19 @@ fn flow_full() -> (
             from: 3,
         }],
         crossings: FlowCrossings::default(),
+        paths: vec![
+            vec![
+                "entrada_web".to_owned(),
+                "valida".to_owned(),
+                "puerta_demo".to_owned(),
+            ],
+            vec![
+                "cli_main".to_owned(),
+                "valida".to_owned(),
+                "puerta_demo".to_owned(),
+            ],
+        ],
+        raices_que_llegan: 2,
         ..Default::default()
     };
     let usan = vec![
@@ -422,8 +431,6 @@ fn brief_page_matches_oracle() {
             depende: &depende,
             crossings: Some(&crossings),
         }),
-        &o.value().brief.sequence,
-        &o.value().brief.map_html,
         &o.value().brief.comando,
     );
     assert_page_eq(&mut o, |o| &mut o.brief, &mine, "brief");
@@ -435,8 +442,6 @@ fn brief_page_matches_oracle() {
             depende: &depende,
             crossings: Some(&crossings),
         }),
-        &o.value().brief.sequence,
-        &o.value().brief.map_html,
         &o.value().brief.comando,
     );
     assert_eq!(mine, again, "brief page is deterministic");
@@ -445,7 +450,7 @@ fn brief_page_matches_oracle() {
 #[test]
 fn brief_minimal_page_matches_oracle() {
     let mut o = oracle();
-    let mine = render(&brief_min(), None, "", "", &o.value().brief_min.comando);
+    let mine = render(&brief_min(), None, &o.value().brief_min.comando);
     assert_page_eq(&mut o, |o| &mut o.brief_min, &mine, "brief_min");
 }
 
@@ -565,8 +570,6 @@ fn embedded_renderer_is_the_versioned_asset_byte_for_byte() {
             depende: &depende,
             crossings: Some(&crossings),
         }),
-        "",
-        "",
         "mcview.py --orient Demo --flow --html",
     );
     let marker = "type=\"application/gzip-base64\">";
@@ -596,8 +599,6 @@ fn pages_carry_no_network_reference() {
             depende: &depende,
             crossings: Some(&crossings),
         }),
-        &o.value().brief.sequence,
-        &o.value().brief.map_html,
         &o.value().brief.comando,
     );
     let (bridges, catalogs) = bridges_full();
@@ -607,7 +608,14 @@ fn pages_carry_no_network_reference() {
             page.starts_with("<!doctype html>"),
             "{label}: doctype first"
         );
-        assert!(!page.contains("http://"), "{label}: no http:// reference");
+        // Every http:// on these pages is an SVG namespace identifier
+        // (the DIA-02 route/neighbourhood drawings), never a fetched
+        // reference — the same allowance the sequence page makes below.
+        assert_eq!(
+            page.matches("http://").count(),
+            page.matches("http://www.w3.org/2000/svg").count(),
+            "{label}: the only http:// is the SVG namespace"
+        );
         assert!(!page.contains("https://"), "{label}: no https:// reference");
         assert!(!page.contains("cdn.jsdelivr"), "{label}: no CDN fallback");
     }
@@ -671,9 +679,6 @@ fn brief_page_over_this_repo_is_structurally_sound() {
         .collect();
     let outcome = trace(&g, cfg, &inside, &rank);
     let (usan, depende) = neighbors_by_module(&g, cfg, &inside, &files);
-    let parts = internal_parts(&files, 5);
-    let seq = mermaid_sequence(&outcome, &brief.target, 9);
-    let map = mermaid(&outcome, &brief.target, &usan, &depende, &parts);
     let page = render(
         &brief,
         Some(BriefFlow {
@@ -682,8 +687,6 @@ fn brief_page_over_this_repo_is_structurally_sound() {
             depende: &depende,
             crossings: None,
         }),
-        &seq,
-        &map,
         &format!("mcview.py --orient {target} --flow --html"),
     );
     assert!(
@@ -695,10 +698,18 @@ fn brief_page_over_this_repo_is_structurally_sound() {
         "real page: no https:// reference"
     );
     assert!(page.contains("mermaid-gz"), "real page: embedded renderer");
+    assert!(
+        page.contains("<svg"),
+        "real page: route and neighbourhood are DIA-02 drawings"
+    );
+    assert!(
+        !page.contains("<pre class=\"mermaid\">"),
+        "real page: no mermaid text figure"
+    );
     let heads = headings(&page);
     assert!(
-        heads.contains(&"Temperatura".to_owned()),
-        "real page: Temperatura section"
+        heads.contains(&"Temperature".to_owned()),
+        "real page: Temperature section"
     );
     println!(
         "real-repo page for {target}: {} sections {:?}",

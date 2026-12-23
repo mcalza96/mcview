@@ -13,6 +13,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+fn path_vacia(p: &std::path::PathBuf) -> bool {
+    p.as_os_str().is_empty()
+}
+
 /// `root_dirs`/`product_dirs` are prefix lists; `modules` and `areas` map a
 /// name to its declared prefixes. Empty means "nothing declared", which is
 /// Python's default for every one of them.
@@ -21,6 +25,16 @@ pub struct ProjectConfig {
     /// `[project] name` — the label the atlas/blueprint models carry.
     #[serde(default)]
     pub name: String,
+    /// Absolute walked root: index paths (`Symbol.file`) are relative to
+    /// it. Lets the shared resolver translate a path typed from the repo
+    /// root, the cwd or absolute into the index path (T-ONB-04, last
+    /// attempt only). Empty in pure-graph uses: no translation.
+    #[serde(default, skip_serializing_if = "path_vacia")]
+    pub index_root: std::path::PathBuf,
+    /// Absolute directory holding `mcview.toml` (may be an ancestor of
+    /// `index_root` when the config declares e.g. `root = "src"`).
+    #[serde(default, skip_serializing_if = "path_vacia")]
+    pub project_root: std::path::PathBuf,
     #[serde(default)]
     pub root_dirs: Vec<String>,
     #[serde(default)]

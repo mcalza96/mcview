@@ -1,0 +1,38 @@
+name: Wrong answer
+description: mcview said something about your code that is not true
+labels: [bug]
+body:
+  - type: textarea
+    id: code
+    attributes:
+      label: Smallest code that shows it
+      description: Two or three short files are ideal. Remove anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and output
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What is true, and how you know
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options: [Python, TypeScript or JavaScript, Rust, Go, Several]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: mcview 0.4.0, Ubuntu 24.04
+    validations:
+      required: true

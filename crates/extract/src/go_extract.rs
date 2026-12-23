@@ -33,13 +33,22 @@
 //! the local key with the same marker as the imported name. Only a real
 //! rename lands in `alias` (`f` → `"fmt"`), like the Rust row's `as`.
 //!
-//! Reference sites are calls: a bare `F(…)` is lexical (weight `1.0`,
-//! like Python's), a `pkg.F(…)` / `x.M(…)` selector carries the field
-//! name at attribute weight (`0.25`, `lexico` false) with the written
-//! `operand.field` as its path. A bare identifier or selector passed as
-//! a call argument (`http.HandleFunc("/", h)`, `sort.Slice(x, less)`)
-//! is a function used as a value and counts as a use, with the same
-//! weights (T-RUST-19AM). A grammar `ERROR` node never discards
+//! Reference sites are uses of a name: a bare identifier or type name
+//! is lexical (weight `1.0`, like Python's), a selector (`pkg.F(…)`,
+//! `x.M(…)`, a package member in any expression) or a qualified type
+//! (`srv.Widget` in a signature) carries the member name at attribute
+//! weight (`0.25`, `lexico` false) with the written `operand.field` /
+//! `package.Name` as its path. Calls are only one of the forms: type
+//! names in signatures, fields, composite literals, conversions, type
+//! assertions and type switches, type arguments and embedded fields,
+//! and package-level consts/vars in any expression (also as the
+//! receiver of a call, `patron.Find(…)`) count as uses too
+//! (T-ONB-02). A selector that is neither a call, a direct call
+//! argument nor a package-qualified member — a method value such as
+//! `return p.apagar` — is not a site here. Declarations, field
+//! keys of a literal, names shadowed by a local, parameter or type
+//! parameter, and predeclared identifiers are not uses. A grammar
+//! `ERROR` node never discards
 //! the file: extraction proceeds over the recovered tree exactly like
 //! the Rust row (T-RUST-04Q3), and an unparseable text yields empty
 //! facts — never a panic, never `None` (the panic barrier in
@@ -96,8 +105,8 @@ fn default_name(path: &str) -> String {
 /// qualification and generic arguments stripped (`*Server` → `Server`,
 /// `pkg.T[X]` → `T`).
 fn receiver_owner(recv: Node, src: &str) -> String {
-    let param = (0..recv.child_count())
-        .filter_map(|i| recv.child(i))
+    let param = children_of(recv)
+        .into_iter()
         .find(|c| c.kind() == "parameter_declaration");
     let Some(param) = param else {
         return String::new();
@@ -114,59 +123,708 @@ fn receiver_owner(recv: Node, src: &str) -> String {
 }
 
 /// Direct `identifier` children of a node (one `var a, b int`, one
-/// `a, b int` parameter, one `x, y := …` left-hand side).
+/// `a, b int` parameter, one `x, y := …` left-hand side), in one
+/// cursor pass over the children.
 fn direct_idents(node: Node, src: &str) -> Vec<(u32, String)> {
-    (0..node.child_count())
-        .filter_map(|i| node.child(i))
+    children_of(node)
+        .into_iter()
         .filter(|c| c.kind() == "identifier")
         .map(|c| (line_of(c), text(c, src).to_owned()))
         .collect()
 }
 
-/// Bound names inside one function/method body, in walk order:
-/// parameters, named results, and declared names (`var` specs, `:=`
-/// left-hand sides, `range` left-hand sides). Nested function literals
-/// open their own scope and are skipped, like the other rows' scope
-/// rules.
-fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
-    let mut out: BTreeSet<(u32, String)> = BTreeSet::new();
-    let mut stack = vec![func];
-    let mut first = true;
-    while let Some(n) = stack.pop() {
-        if !first && n.kind() == "func_literal" {
-            continue;
+/// Identificadores predeclarados de Go (tipos, constantes, valor cero
+/// y funciones del lenguaje): nombrarlos no es usar un símbolo del
+/// proyecto (T-ONB-02, punto 2).
+const PREDECLARADOS_GO: &[&str] = &[
+    "any", "append", "bool", "byte", "cap", "clear", "close", "comparable", "complex",
+    "complex128", "complex64", "copy", "delete", "error", "false", "float32", "float64",
+    "imag", "int", "int16", "int32", "int64", "int8", "iota", "len", "make", "max", "min",
+    "new", "nil", "panic", "print", "println", "real", "recover", "rune", "string", "true",
+    "uint", "uint16", "uint32", "uint64", "uint8", "uintptr",
+];
+
+fn es_predeclarado_go(name: &str) -> bool {
+    PREDECLARADOS_GO.binary_search(&name).is_ok()
+}
+
+/// Nombres de los parámetros de tipo declarados en un nodo (`List[T]`,
+/// `func F[T any](…)`): el campo `type_parameters`, con cada
+/// `type_parameter_declaration` aportando su nombre. Se recorre una
+/// sola vez por declaración declarante, sobre su subárbol acotado.
+fn type_param_names(decl: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let Some(tp) = decl.child_by_field_name("type_parameters") else {
+        return out;
+    };
+    for n in crate::walk_nodes(tp) {
+        if n.kind() == "type_parameter_declaration" {
+            if let Some(name) = n.child_by_field_name("name") {
+                out.insert(text(name, src).to_owned());
+            }
         }
-        first = false;
-        match n.kind() {
-            "parameter_list" => {
-                for c in children_of(n) {
-                    if c.kind() == "parameter_declaration" {
-                        out.extend(direct_idents(c, src));
+    }
+    out
+}
+
+/// Nombres del lado izquierdo de un `:=` o de un `range` (los que la
+/// declaración liga), para saber si un uso está en su lado derecho.
+/// Se calcula una vez por declaración, no por identificador.
+fn lhs_names(decl: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    if let Some(left) = decl.child_by_field_name("left") {
+        for w in crate::walk_nodes(left) {
+            if w.kind() == "identifier" {
+                out.insert(text(w, src).to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Un marco de la pila del recorrido único de arriba abajo: el nodo
+/// abierto, el campo en que entra respecto de su padre (`name`,
+/// `left`, `body`, …; lo da el cursor al bajar, sin buscar entre
+/// hermanos ni subir padres) y dos marcas heredadas de la ligadura:
+/// estar en el lado izquierdo de un `range` o en el alias de un
+/// `switch` de tipo con `:=`, que es donde el pase liga nombres. El
+/// marco de un `type_switch_statement` además recuerda si su alias
+/// declara (`:=` hasta el fin del alias), para la exclusión de la
+/// declaración al resolver el candidato ya con el árbol cerrado.
+struct Marco<'a> {
+    id: usize,
+    padre: Option<usize>,
+    tipo: &'a str,
+    rol: Option<&'static str>,
+    en_left_range: bool,
+    en_alias_switch: bool,
+    alias_switch_declara: bool,
+}
+
+/// Lo ligado dentro de un ámbito de función/método/literal, acumulado
+/// al pasar por él en el único recorrido: nombres de valor ligados
+/// (parámetros, receptor y resultados incluidos, `var`/`const`,
+/// `:=`, `range` y alias de `switch` de tipo; los literales de
+/// función anidados abren el suyo y no aportan hacia afuera, como en
+/// el antiguo `bound_names`), tipos declarados dentro y parámetros
+/// de tipo de la propia declaración.
+#[derive(Default)]
+struct AmbitoGo {
+    ligados: BTreeSet<String>,
+    tipos_locales: BTreeSet<String>,
+    params_tipo: BTreeSet<String>,
+}
+
+/// Un sitio candidato anotado al pasar por su nodo, con el índice de
+/// su marco padre: la pila de ancestros se rehace desde ahí, sin una
+/// copia por nombre (en una suma de miles de términos la copia era
+/// memoria cuadrática). La decisión de si es uso necesita
+/// los ámbitos completos (un local declarado más abajo tapa igual),
+/// así que se resuelve tras el recorrido desde la pila anotada, sin
+/// volver al árbol: ni subir al padre ni búsqueda entre hermanos,
+/// que en una tabla grande hacían el tiempo cuadrático (T-ONB-02,
+/// devolución 1).
+enum Candidato {
+    Nombre {
+        es_tipo: bool,
+        linea: u32,
+        nombre: String,
+        rol: Option<&'static str>,
+        padre: Option<usize>,
+    },
+    Selector {
+        linea: u32,
+        campo: String,
+        camino: String,
+        rol: Option<&'static str>,
+        padre: Option<usize>,
+        operando: Option<(String, usize)>,
+    },
+    Calificado {
+        linea: u32,
+        nombre: String,
+        camino: String,
+    },
+}
+
+/// Estado del único recorrido de arriba abajo de un archivo Go, con
+/// un `TreeCursor`: la pila de marcos abiertos decide en el momento
+/// el nivel de paquete de un `var_spec`, el ámbito que liga cada
+/// nombre y la pila que viaja con cada candidato.
+struct PaseGo<'a> {
+    src: &'a str,
+    paquete: String,
+    /// Todos los marcos del archivo, y los índices de los abiertos.
+    marcos: Vec<Marco<'a>>,
+    abiertos: Vec<usize>,
+    pila_ambitos: Vec<usize>,
+    ambitos: BTreeMap<usize, AmbitoGo>,
+    tipos: BTreeMap<usize, BTreeSet<String>>,
+    lado_izq: BTreeMap<usize, BTreeSet<String>>,
+    symbols: Vec<SymbolFact>,
+    method_owners: Vec<MethodOwner>,
+    named_exports: Vec<String>,
+    exportaciones: BTreeSet<String>,
+    bodies: BTreeMap<(u32, String), Node<'a>>,
+    alias: BTreeMap<String, String>,
+    imports: BTreeMap<String, ImportBinding>,
+    candidatos: Vec<Candidato>,
+    ifs: Vec<Node<'a>>,
+}
+
+impl<'a> PaseGo<'a> {
+    fn nuevo(src: &'a str, paquete: String) -> Self {
+        PaseGo {
+            src,
+            paquete,
+            marcos: Vec::new(),
+            abiertos: Vec::new(),
+            pila_ambitos: Vec::new(),
+            ambitos: BTreeMap::new(),
+            tipos: BTreeMap::new(),
+            lado_izq: BTreeMap::new(),
+            symbols: Vec::new(),
+            method_owners: Vec::new(),
+            named_exports: Vec::new(),
+            exportaciones: BTreeSet::new(),
+            bodies: BTreeMap::new(),
+            alias: BTreeMap::new(),
+            imports: BTreeMap::new(),
+            candidatos: Vec::new(),
+            ifs: Vec::new(),
+        }
+    }
+
+    /// El marco abierto `n` niveles arriba (0 = el padre).
+    fn arriba(&self, n: usize) -> Option<&Marco<'a>> {
+        let i = self.abiertos.len().checked_sub(n + 1)?;
+        Some(&self.marcos[self.abiertos[i]])
+    }
+
+    fn ligar(&mut self, nombres: Vec<String>) {
+        if let Some(&id) = self.pila_ambitos.last() {
+            if let Some(ambito) = self.ambitos.get_mut(&id) {
+                ambito.ligados.extend(nombres);
+            }
+        }
+    }
+
+    fn exportar(&mut self, nombre: &str) {
+        if is_exported(nombre) && self.exportaciones.insert(nombre.to_owned()) {
+            self.named_exports.push(nombre.to_owned());
+        }
+    }
+
+    /// Entrada a un nodo (el cursor ya está en él y `rol` es su campo
+    /// en el padre): abre ámbito si declara, liga lo que el nodo
+    /// liga, anota símbolos, imports y candidatos, y apila su marco.
+    fn entrar(&mut self, node: Node<'a>, rol: Option<&'static str>) {
+        let tipo = node.kind();
+        let src = self.src;
+        let es_ambito = matches!(
+            tipo,
+            "function_declaration" | "method_declaration" | "func_literal"
+        );
+        let (en_left_range, en_alias_switch) = if es_ambito {
+            (false, false)
+        } else if let Some(padre) = self.arriba(0) {
+            (
+                padre.en_left_range
+                    || (padre.tipo == "range_clause" && rol == Some("left")),
+                padre.en_alias_switch
+                    || (padre.tipo == "type_switch_statement"
+                        && rol == Some("alias")
+                        && padre.alias_switch_declara),
+            )
+        } else {
+            (false, false)
+        };
+        let alias_switch_declara = tipo == "type_switch_statement"
+            && node.child_by_field_name("alias").is_some_and(|alias| {
+                src[node.start_byte()..alias.end_byte()].contains(":=")
+            });
+
+        if es_ambito || matches!(tipo, "type_spec" | "type_alias") {
+            let params = type_param_names(node, src);
+            self.tipos.insert(node.id(), params.clone());
+            if es_ambito {
+                self.ambitos.insert(
+                    node.id(),
+                    AmbitoGo {
+                        params_tipo: params,
+                        ..AmbitoGo::default()
+                    },
+                );
+                self.pila_ambitos.push(node.id());
+            }
+        }
+
+        match tipo {
+            "function_declaration" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = text(name_node, src).to_owned();
+                    self.symbols.push(SymbolFact {
+                        name: name.clone(),
+                        kind: "function".to_owned(),
+                        line: line_of(node),
+                        end: end_of(node),
+                        module: self.paquete.clone(),
+                    });
+                    self.bodies.insert((line_of(node), name.clone()), node);
+                    self.exportar(&name);
+                }
+            }
+            "method_declaration" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = text(name_node, src).to_owned();
+                    let owner = node
+                        .child_by_field_name("receiver")
+                        .map(|r| receiver_owner(r, src))
+                        .unwrap_or_default();
+                    self.symbols.push(SymbolFact {
+                        name: name.clone(),
+                        kind: "function".to_owned(),
+                        line: line_of(node),
+                        end: end_of(node),
+                        module: self.paquete.clone(),
+                    });
+                    if !owner.is_empty() {
+                        self.method_owners.push(MethodOwner {
+                            line: line_of(node),
+                            name: name.clone(),
+                            owner,
+                        });
+                    }
+                    self.bodies.insert((line_of(node), name.clone()), node);
+                    self.exportar(&name);
+                }
+            }
+            "type_spec" | "type_alias" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = text(name_node, src).to_owned();
+                    self.symbols.push(SymbolFact {
+                        name: name.clone(),
+                        kind: "type".to_owned(),
+                        line: line_of(name_node),
+                        end: end_of(name_node),
+                        module: self.paquete.clone(),
+                    });
+                    self.exportar(&name);
+                    if let Some(&id) = self.pila_ambitos.last() {
+                        if let Some(ambito) = self.ambitos.get_mut(&id) {
+                            ambito.tipos_locales.insert(name);
+                        }
                     }
                 }
             }
             "var_spec" | "const_spec" => {
-                out.extend(direct_idents(n, src));
-            }
-            "short_var_declaration" => {
-                if let Some(lhs) = children_of(n).into_iter().find(|c| c.is_named()) {
-                    out.extend(direct_idents(lhs, src));
+                let directos = direct_idents(node, src);
+                self.ligar(
+                    directos.iter().map(|(_, nombre)| nombre.clone()).collect(),
+                );
+                // Nivel de paquete: el padre es `var`/`const` directo
+                // o a través de `var_spec_list`, y ese `var`/`const`
+                // cuelga del archivo. La pila lo dice sin subir.
+                let en_lista = self.arriba(0).is_some_and(|m| m.tipo == "var_spec_list");
+                let decl = usize::from(en_lista);
+                let top = self.arriba(decl).is_some_and(|m| {
+                    matches!(m.tipo, "var_declaration" | "const_declaration")
+                }) && self.arriba(decl + 1).is_some_and(|m| m.tipo == "source_file");
+                if top {
+                    for (line, name) in directos {
+                        self.symbols.push(SymbolFact {
+                            name: name.clone(),
+                            kind: "type".to_owned(),
+                            line,
+                            end: line,
+                            module: self.paquete.clone(),
+                        });
+                        self.exportar(&name);
+                    }
                 }
             }
+            "parameter_list" => {
+                let mut nombres = Vec::new();
+                for c in children_of(node) {
+                    if c.kind() == "parameter_declaration" {
+                        nombres.extend(
+                            direct_idents(c, src)
+                                .into_iter()
+                                .map(|(_, nombre)| nombre),
+                        );
+                    }
+                }
+                self.ligar(nombres);
+            }
+            "short_var_declaration" => {
+                self.lado_izq.insert(node.id(), lhs_names(node, src));
+                let nombres = children_of(node)
+                    .into_iter()
+                    .find(|c| c.is_named())
+                    .map(|lhs| {
+                        direct_idents(lhs, src)
+                            .into_iter()
+                            .map(|(_, nombre)| nombre)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                self.ligar(nombres);
+            }
             "range_clause" => {
-                if let Some(left) = n.child_by_field_name("left") {
-                    for w in crate::walk_nodes(left) {
-                        if w.kind() == "identifier" {
-                            out.insert((line_of(w), text(w, src).to_owned()));
+                self.lado_izq.insert(node.id(), lhs_names(node, src));
+            }
+            "import_spec" => {
+                if let Some(path_node) = node.child_by_field_name("path") {
+                    let path = unquote(text(path_node, src));
+                    if !path.is_empty() {
+                        let default = default_name(&path);
+                        let local = match node.child_by_field_name("name") {
+                            None => default.clone(),
+                            Some(name_node) => match name_node.kind() {
+                                "package_identifier" => text(name_node, src).to_owned(),
+                                "dot" => ".".to_owned(),
+                                "blank_identifier" => "_".to_owned(),
+                                _ => text(name_node, src).to_owned(),
+                            },
+                        };
+                        if !local.is_empty() {
+                            if local != default && local != "." && local != "_" {
+                                self.alias.insert(local.clone(), default.clone());
+                            }
+                            let imported = if local == "." || local == "_" {
+                                local.clone()
+                            } else {
+                                default
+                            };
+                            self.imports.insert(
+                                local,
+                                ImportBinding {
+                                    imported,
+                                    spec: path,
+                                },
+                            );
                         }
+                    }
+                }
+            }
+            "if_statement" => self.ifs.push(node),
+            _ => {}
+        }
+
+        let padre = self.abiertos.last().copied();
+        match tipo {
+            "identifier" => {
+                let nombre = text(node, src).to_owned();
+                if en_left_range || en_alias_switch {
+                    self.ligar(vec![nombre.clone()]);
+                }
+                self.candidatos.push(Candidato::Nombre {
+                    es_tipo: false,
+                    linea: line_of(node),
+                    nombre,
+                    rol,
+                    padre,
+                });
+            }
+            "type_identifier" => {
+                self.candidatos.push(Candidato::Nombre {
+                    es_tipo: true,
+                    linea: line_of(node),
+                    nombre: text(node, src).to_owned(),
+                    rol,
+                    padre,
+                });
+            }
+            "selector_expression" => {
+                if let (Some(operando), Some(campo)) = (
+                    node.child_by_field_name("operand"),
+                    node.child_by_field_name("field"),
+                ) {
+                    // El padre del operando es este selector: su marco
+                    // se apila al final de esta entrada.
+                    let operando_info = (operando.kind() == "identifier")
+                        .then(|| (text(operando, src).to_owned(), self.marcos.len()));
+                    self.candidatos.push(Candidato::Selector {
+                        linea: line_of(node),
+                        campo: text(campo, src).to_owned(),
+                        camino: format!(
+                            "{}.{}",
+                            text(operando, src),
+                            text(campo, src)
+                        ),
+                        rol,
+                        padre,
+                        operando: operando_info,
+                    });
+                }
+            }
+            "qualified_type" => {
+                if let (Some(pkg), Some(nombre)) = (
+                    node.child_by_field_name("package"),
+                    node.child_by_field_name("name"),
+                ) {
+                    let nombre = text(nombre, src);
+                    if !nombre.is_empty() && nombre != "_" {
+                        self.candidatos.push(Candidato::Calificado {
+                            linea: line_of(node),
+                            nombre: nombre.to_owned(),
+                            camino: format!("{}.{}", text(pkg, src), nombre),
+                        });
                     }
                 }
             }
             _ => {}
         }
-        stack.extend(children_of(n));
+
+        self.abiertos.push(self.marcos.len());
+        self.marcos.push(Marco {
+            id: node.id(),
+            padre,
+            tipo,
+            rol,
+            en_left_range,
+            en_alias_switch,
+            alias_switch_declara,
+        });
     }
+
+    /// Salida de un nodo: se cierra su marco y, si abría ámbito, el
+    /// ámbito que ligaba.
+    fn salir(&mut self, node: Node<'a>) {
+        self.abiertos.pop();
+        if matches!(
+            node.kind(),
+            "function_declaration" | "method_declaration" | "func_literal"
+        ) {
+            self.pila_ambitos.pop();
+        }
+    }
+}
+
+/// Los ancestros desde la raíz hasta el marco `desde`, incluido.
+fn pila_hasta<'m, 'a>(marcos: &'m [Marco<'a>], desde: Option<usize>) -> Vec<&'m Marco<'a>> {
+    let mut out: Vec<&Marco> =
+        std::iter::successors(desde, |&i| marcos[i].padre).map(|i| &marcos[i]).collect();
+    out.reverse();
     out
+}
+
+/// El campo del hijo que sigue bajo el ancestro `i` en la pila: el
+/// rol guardado en el marco de ese hijo, o el rol del propio nodo
+/// cuando el ancestro es su padre.
+fn rol_en(
+    ancestros: &[&Marco],
+    i: usize,
+    rol_nodo: Option<&'static str>,
+) -> Option<&'static str> {
+    if i + 1 < ancestros.len() {
+        ancestros[i + 1].rol
+    } else {
+        rol_nodo
+    }
+}
+
+/// ¿El nombre está tapado por un local, parámetro, parámetro de tipo
+/// o tipo local de algún ámbito que lo encierra? Misma semántica que
+/// el antiguo recorrido hacia arriba, ahora sobre la pila anotada en
+/// el recorrido único: `scopes` trae, por id de
+/// función/método/literal, sus nombres ligados de valor, que solo
+/// tapan dentro del `body` (un parámetro no tapa el tipo de otro
+/// parámetro); `tipos` trae los parámetros de tipo de cada
+/// declaración genérica, que tapan en toda su firma; `tipos_locales`
+/// trae los tipos declarados en cada cuerpo. Tipos y valores son
+/// espacios de nombres distintos en Go: un `type_identifier` solo lo
+/// tapan un parámetro de tipo o un tipo local, nunca una variable.
+/// El lado derecho de un `:=` (o de un `range`) se evalúa antes de
+/// ligar sus nombres: un uso ahí no lo tapa la ligadura de esa misma
+/// declaración (`sh, err := sh()`), y el conjunto de la izquierda
+/// viaja calculado una vez por declaración en `lado_izq`.
+fn sombreado(
+    ancestros: &[&Marco],
+    rol_nodo: Option<&'static str>,
+    nombre: &str,
+    es_tipo: bool,
+    scopes: &BTreeMap<usize, BTreeSet<String>>,
+    tipos: &BTreeMap<usize, BTreeSet<String>>,
+    tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
+    lado_izq: &BTreeMap<usize, BTreeSet<String>>,
+) -> bool {
+    let mut en_rhs_propio = false;
+    for i in (0..ancestros.len()).rev() {
+        let p = ancestros[i];
+        let rol = rol_en(ancestros, i, rol_nodo);
+        if rol == Some("right")
+            && matches!(p.tipo, "short_var_declaration" | "range_clause")
+            && lado_izq.get(&p.id).is_some_and(|s| s.contains(nombre))
+        {
+            en_rhs_propio = true;
+        }
+        if tipos.get(&p.id).is_some_and(|s| s.contains(nombre)) {
+            return true;
+        }
+        if rol == Some("body") {
+            if es_tipo {
+                if tipos_locales
+                    .get(&p.id)
+                    .is_some_and(|s| s.contains(nombre))
+                {
+                    return true;
+                }
+            } else if !en_rhs_propio {
+                if scopes.get(&p.id).is_some_and(|s| s.contains(nombre)) {
+                    return true;
+                }
+            }
+            if scopes.contains_key(&p.id) {
+                en_rhs_propio = false;
+            }
+        }
+    }
+    false
+}
+
+/// ¿Este `identifier`/`type_identifier` es la propia declaración y no
+/// un uso? Cubre el campo `name` (función, método, tipo, variable o
+/// constante de paquete, parámetro, parámetro de tipo), el lado
+/// izquierdo de `:=` y de `range`, el alias de un `switch` de tipo y
+/// la clave de campo de un literal compuesto (`T{campo: v}`).
+fn es_declaracion(
+    ancestros: &[&Marco],
+    rol_nodo: Option<&'static str>,
+) -> bool {
+    if rol_nodo == Some("name") {
+        return true;
+    }
+    if let Some(padre) = ancestros.last() {
+        if padre.tipo == "literal_element" {
+            if ancestros.len() >= 2 {
+                let abuelo = ancestros[ancestros.len() - 2];
+                if abuelo.tipo == "keyed_element" && padre.rol == Some("key") {
+                    return true;
+                }
+            }
+        }
+        if matches!(padre.tipo, "import_spec" | "package_clause") {
+            return true;
+        }
+    }
+    for i in 0..ancestros.len() {
+        match (ancestros[i].tipo, rol_en(ancestros, i, rol_nodo)) {
+            ("short_var_declaration", Some("left")) => return true,
+            ("range_clause", Some("left")) => return true,
+            ("type_switch_statement", Some("alias"))
+                if ancestros[i].alias_switch_declara =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// ¿Un `identifier`/`type_identifier` cuenta como uso de un nombre
+/// (T-ONB-02)? No: predeclarados, declaraciones, la clave de un
+/// literal, el nombre de un tipo ya cubierto por su `qualified_type`,
+/// el calificador de paquete de un selector (`srv` en `srv.F()` no es
+/// el símbolo `srv`, manda el sitio del selector) ni un nombre tapado
+/// por un ámbito que lo encierra.
+#[allow(clippy::too_many_arguments)]
+fn es_uso_de_nombre(
+    ancestros: &[&Marco],
+    rol_nodo: Option<&'static str>,
+    nombre: &str,
+    es_tipo: bool,
+    imports: &BTreeMap<String, ImportBinding>,
+    scopes: &BTreeMap<usize, BTreeSet<String>>,
+    tipos: &BTreeMap<usize, BTreeSet<String>>,
+    tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
+    lado_izq: &BTreeMap<usize, BTreeSet<String>>,
+) -> bool {
+    if nombre.is_empty() || nombre == "_" || es_predeclarado_go(nombre) {
+        return false;
+    }
+    if es_declaracion(ancestros, rol_nodo) {
+        return false;
+    }
+    if let Some(padre) = ancestros.last() {
+        if padre.tipo == "qualified_type" {
+            return false;
+        }
+        if !es_tipo
+            && padre.tipo == "selector_expression"
+            && rol_nodo == Some("operand")
+            && imports.contains_key(nombre)
+            && !sombreado(
+                ancestros,
+                rol_nodo,
+                nombre,
+                es_tipo,
+                scopes,
+                tipos,
+                tipos_locales,
+                lado_izq,
+            )
+        {
+            return false;
+        }
+    }
+    !sombreado(
+        ancestros,
+        rol_nodo,
+        nombre,
+        es_tipo,
+        scopes,
+        tipos,
+        tipos_locales,
+        lado_izq,
+    )
+}
+
+/// ¿Un `selector_expression` lleva sitio de referencia? Como hasta
+/// T-ONB-02: la función de una llamada y el argumento directo de una
+/// llamada (función usada como valor). Nuevo: un miembro de paquete
+/// calificado en cualquier expresión (`pkg.Constante`), con el
+/// operando importado y no tapado. Un valor de método a secas
+/// (`p.apagar` devuelto) no entra: es la causa ajena investigada
+/// en T-ONB-02, punto 4.
+#[allow(clippy::too_many_arguments)]
+fn es_sitio_selector(
+    ancestros: &[&Marco],
+    rol_nodo: Option<&'static str>,
+    operando: Option<(&str, &[&Marco])>,
+    imports: &BTreeMap<String, ImportBinding>,
+    scopes: &BTreeMap<usize, BTreeSet<String>>,
+    tipos: &BTreeMap<usize, BTreeSet<String>>,
+    tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
+    lado_izq: &BTreeMap<usize, BTreeSet<String>>,
+) -> bool {
+    let Some(padre) = ancestros.last() else {
+        return false;
+    };
+    if padre.tipo == "call_expression" && rol_nodo == Some("function") {
+        return true;
+    }
+    if padre.tipo == "argument_list" {
+        return true;
+    }
+    if let Some((nombre_op, ancestros_op)) = operando {
+        if imports.contains_key(nombre_op)
+            && !sombreado(
+                ancestros_op,
+                Some("operand"),
+                nombre_op,
+                false,
+                scopes,
+                tipos,
+                tipos_locales,
+                lado_izq,
+            )
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Kind-only shape of a node down to a fixed depth — never text, so
@@ -539,113 +1197,50 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         return Some(FileFacts::default());
     };
     let root = tree.root_node();
-    let nodes = crate::walk_nodes(root);
     let package = package_of(root, src);
 
-    // Symbols: functions, methods (+owner), types, package-level
-    // vars/consts. A `var_spec` is a symbol only at the top level
-    // (parent `var`/`const` declaration straight under the file):
-    // locals travel in `locales` instead.
-    let mut symbols: Vec<SymbolFact> = Vec::new();
-    let mut method_owners: Vec<MethodOwner> = Vec::new();
-    let mut named_exports: Vec<String> = Vec::new();
-    let mut bodies: BTreeMap<(u32, String), Node> = BTreeMap::new();
-    for &n in &nodes {
-        match n.kind() {
-            "function_declaration" => {
-                let Some(name_node) = n.child_by_field_name("name") else {
-                    continue;
-                };
-                let name = text(name_node, src).to_owned();
-                symbols.push(SymbolFact {
-                    name: name.clone(),
-                    kind: "function".to_owned(),
-                    line: line_of(n),
-                    end: end_of(n),
-                    module: package.clone(),
-                });
-                bodies.insert((line_of(n), name.clone()), n);
-                if is_exported(&name) && !named_exports.contains(&name) {
-                    named_exports.push(name);
-                }
+    // El único recorrido del árbol, de arriba abajo con un
+    // `TreeCursor`: al entrar a cada nodo el pase anota símbolos,
+    // imports, ligaduras y candidatos con su marco padre; al
+    // salir cierra marcos y ámbitos. Sin subir al padre ni
+    // búsqueda entre hermanos por identificador (devolución 1 de
+    // T-ONB-02: con tablas grandes eso era cuadrático).
+    let mut pase = PaseGo::nuevo(src, package);
+    let mut cursor = root.walk();
+    let mut rol = cursor.field_name();
+    'pase: loop {
+        pase.entrar(cursor.node(), rol);
+        if cursor.goto_first_child() {
+            rol = cursor.field_name();
+            continue;
+        }
+        loop {
+            pase.salir(cursor.node());
+            if cursor.goto_next_sibling() {
+                rol = cursor.field_name();
+                break;
             }
-            "method_declaration" => {
-                let Some(name_node) = n.child_by_field_name("name") else {
-                    continue;
-                };
-                let name = text(name_node, src).to_owned();
-                let owner = n
-                    .child_by_field_name("receiver")
-                    .map(|r| receiver_owner(r, src))
-                    .unwrap_or_default();
-                symbols.push(SymbolFact {
-                    name: name.clone(),
-                    kind: "function".to_owned(),
-                    line: line_of(n),
-                    end: end_of(n),
-                    module: package.clone(),
-                });
-                if !owner.is_empty() {
-                    method_owners.push(MethodOwner {
-                        line: line_of(n),
-                        name: name.clone(),
-                        owner,
-                    });
-                }
-                bodies.insert((line_of(n), name.clone()), n);
-                if is_exported(&name) && !named_exports.contains(&name) {
-                    named_exports.push(name);
-                }
+            if !cursor.goto_parent() {
+                break 'pase;
             }
-            "type_spec" | "type_alias" => {
-                let Some(name_node) = n.child_by_field_name("name") else {
-                    continue;
-                };
-                let name = text(name_node, src).to_owned();
-                symbols.push(SymbolFact {
-                    name: name.clone(),
-                    kind: "type".to_owned(),
-                    line: line_of(name_node),
-                    end: end_of(name_node),
-                    module: package.clone(),
-                });
-                if is_exported(&name) && !named_exports.contains(&name) {
-                    named_exports.push(name);
-                }
-            }
-            "var_spec" | "const_spec" => {
-                // Nivel de paquete: el padre es `var`/`const` directo o
-                // a través de `var_spec_list` (`var ( … )` en grupo).
-                let mut top = false;
-                let mut up = n.parent();
-                if up.is_some_and(|p| p.kind() == "var_spec_list") {
-                    up = up.and_then(|p| p.parent());
-                }
-                if up.is_some_and(|p| {
-                    matches!(p.kind(), "var_declaration" | "const_declaration")
-                        && p.parent().is_some_and(|g| g.kind() == "source_file")
-                }) {
-                    top = true;
-                }
-                if !top {
-                    continue;
-                }
-                for (line, name) in direct_idents(n, src) {
-                    symbols.push(SymbolFact {
-                        name: name.clone(),
-                        kind: "type".to_owned(),
-                        line,
-                        end: line,
-                        module: package.clone(),
-                    });
-                    if is_exported(&name) && !named_exports.contains(&name) {
-                        named_exports.push(name);
-                    }
-                }
-            }
-            _ => {}
         }
     }
+    let PaseGo {
+        mut symbols,
+        method_owners,
+        named_exports,
+        bodies,
+        alias,
+        imports,
+        candidatos,
+        ifs,
+        ambitos,
+        tipos,
+        lado_izq,
+        marcos,
+        ..
+    } = pase;
+
     // Tightest-first (stable), like the other rows.
     symbols.sort_by_key(|s| s.end - s.line);
 
@@ -653,142 +1248,121 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
     let mut locales: Vec<LocaleScope> = Vec::new();
     for s in symbols.iter().filter(|s| s.kind == "function") {
         if let Some(&node) = bodies.get(&(s.line, s.name.clone())) {
-            let names: BTreeSet<String> = bound_names(node, src)
-                .into_iter()
-                .map(|(_, name)| name)
-                .collect();
-            locales.push(LocaleScope {
-                line: s.line,
-                name: s.name.clone(),
-                names: names.into_iter().collect(),
-            });
+            if let Some(ambito) = ambitos.get(&node.id()) {
+                locales.push(LocaleScope {
+                    line: s.line,
+                    name: s.name.clone(),
+                    names: ambito.ligados.iter().cloned().collect(),
+                });
+            }
         }
     }
     locales.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
 
-    // Imports: static bindings by local name; renames in `alias`.
-    let mut alias: BTreeMap<String, String> = BTreeMap::new();
-    let mut imports: BTreeMap<String, ImportBinding> = BTreeMap::new();
-    for &n in &nodes {
-        if n.kind() != "import_spec" {
-            continue;
-        }
-        let Some(path_node) = n.child_by_field_name("path") else {
-            continue;
-        };
-        let path = unquote(text(path_node, src));
-        if path.is_empty() {
-            continue;
-        }
-        let default = default_name(&path);
-        let local = match n.child_by_field_name("name") {
-            None => default.clone(),
-            Some(name_node) => match name_node.kind() {
-                "package_identifier" => text(name_node, src).to_owned(),
-                "dot" => ".".to_owned(),
-                "blank_identifier" => "_".to_owned(),
-                _ => text(name_node, src).to_owned(),
-            },
-        };
-        if local.is_empty() {
-            continue;
-        }
-        if local != default && local != "." && local != "_" {
-            alias.insert(local.clone(), default.clone());
-        }
-        let imported = if local == "." || local == "_" {
-            local.clone()
-        } else {
-            default
-        };
-        imports.insert(
-            local,
-            ImportBinding {
-                imported,
-                spec: path,
-            },
-        );
+    // Ámbitos de tapado ya cerrados: los nombres de valor de cada
+    // función/método/literal son sus ligados más sus parámetros de
+    // tipo y sus tipos locales, como en el antiguo
+    // `scope_bound_names`.
+    let mut scopes: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut tipos_locales: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for (id, ambito) in &ambitos {
+        let mut nombres = ambito.ligados.clone();
+        nombres.extend(ambito.tipos_locales.iter().cloned());
+        nombres.extend(ambito.params_tipo.iter().cloned());
+        scopes.insert(*id, nombres);
+        tipos_locales.insert(*id, ambito.tipos_locales.clone());
     }
 
-    // Reference sites: calls in walk order.
+    // Reference sites (T-ONB-02): every use of a name in walk order,
+    // not only calls. Bare identifiers and type names travel lexical
+    // (`1.0`); selectors and qualified types travel with their written
+    // path at attribute weight (`0.25`, `lexico` false), like calls
+    // always did. Functions used as values keep counting (T-RUST-19AM):
+    // a bare identifier or selector that is a direct call argument
+    // (`http.HandleFunc("/", h)`) is visited here like any other use.
+    // Declaration names, literal field keys, shadowed names and
+    // predeclared identifiers never become sites (`es_uso_de_nombre`);
+    // locals still shadow downstream through `locales` as well.
     let mut ref_sites: Vec<RefSite> = Vec::new();
-    for &n in &nodes {
-        if n.kind() != "call_expression" {
-            continue;
-        }
-        let Some(fun) = n.child_by_field_name("function") else {
-            continue;
-        };
-        match fun.kind() {
-            "identifier" => {
-                ref_sites.push(RefSite {
-                    line: line_of(fun),
-                    name: text(fun, src).to_owned(),
-                    fuerza: 1.0,
-                    lexico: true,
-                    path: String::new(),
-                    origin: String::new(),
-                });
-            }
-            "selector_expression" => {
-                let (Some(operand), Some(field)) = (
-                    fun.child_by_field_name("operand"),
-                    fun.child_by_field_name("field"),
-                ) else {
-                    continue;
-                };
-                ref_sites.push(RefSite {
-                    line: line_of(fun),
-                    name: text(field, src).to_owned(),
-                    fuerza: 0.25,
-                    lexico: false,
-                    path: format!("{}.{}", text(operand, src), text(field, src)),
-                    origin: String::new(),
-                });
-            }
-            _ => {}
-        }
-        // Functions used as values count as uses (T-RUST-19AM):
-        // `http.HandleFunc("/", h)` or `sort.Slice(x, less)` keep `h`
-        // and `less` alive. Bare identifiers travel lexical (locals
-        // still shadow them downstream); selectors travel with their
-        // written path, like calls.
-        if let Some(args) = n.child_by_field_name("arguments") {
-            for arg in children_of(args).into_iter().filter(|c| c.is_named()) {
-                match arg.kind() {
-                    "identifier" => {
-                        ref_sites.push(RefSite {
-                            line: line_of(arg),
-                            name: text(arg, src).to_owned(),
-                            fuerza: 1.0,
-                            lexico: true,
-                            path: String::new(),
-                            origin: String::new(),
-                        });
-                    }
-                    "selector_expression" => {
-                        let (Some(operand), Some(field)) = (
-                            arg.child_by_field_name("operand"),
-                            arg.child_by_field_name("field"),
-                        ) else {
-                            continue;
-                        };
-                        ref_sites.push(RefSite {
-                            line: line_of(arg),
-                            name: text(field, src).to_owned(),
-                            fuerza: 0.25,
-                            lexico: false,
-                            path: format!("{}.{}", text(operand, src), text(field, src)),
-                            origin: String::new(),
-                        });
-                    }
-                    _ => {}
+    for candidato in &candidatos {
+        match candidato {
+            Candidato::Nombre {
+                es_tipo,
+                linea,
+                nombre,
+                rol,
+                padre,
+            } => {
+                if es_uso_de_nombre(
+                    &pila_hasta(&marcos, *padre),
+                    *rol,
+                    nombre,
+                    *es_tipo,
+                    &imports,
+                    &scopes,
+                    &tipos,
+                    &tipos_locales,
+                    &lado_izq,
+                ) {
+                    ref_sites.push(RefSite {
+                        line: *linea,
+                        name: nombre.clone(),
+                        fuerza: 1.0,
+                        lexico: true,
+                        path: String::new(),
+                        origin: String::new(),
+                    });
                 }
             }
+            Candidato::Selector {
+                linea,
+                campo,
+                camino,
+                rol,
+                padre,
+                operando,
+            } => {
+                let del_operando = operando
+                    .as_ref()
+                    .map(|(nombre, i)| (nombre.as_str(), pila_hasta(&marcos, Some(*i))));
+                if es_sitio_selector(
+                    &pila_hasta(&marcos, *padre),
+                    *rol,
+                    del_operando.as_ref().map(|(n, c)| (*n, c.as_slice())),
+                    &imports,
+                    &scopes,
+                    &tipos,
+                    &tipos_locales,
+                    &lado_izq,
+                ) {
+                    ref_sites.push(RefSite {
+                        line: *linea,
+                        name: campo.clone(),
+                        fuerza: 0.25,
+                        lexico: false,
+                        path: camino.clone(),
+                        origin: String::new(),
+                    });
+                }
+            }
+            Candidato::Calificado {
+                linea,
+                nombre,
+                camino,
+            } => {
+                ref_sites.push(RefSite {
+                    line: *linea,
+                    name: nombre.clone(),
+                    fuerza: 0.25,
+                    lexico: false,
+                    path: camino.clone(),
+                    origin: String::new(),
+                });
+            }
         }
     }
 
-    let branches = crate::if_branches(&nodes, "if_statement");
+    let branches = crate::if_branches(&ifs, "if_statement");
 
     // Skeletons, one per function symbol in walk order.
     let skeletons: Vec<SkeletonEntry> = symbols

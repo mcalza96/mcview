@@ -14,7 +14,27 @@ pub mod macro_calls;
 pub mod seams;
 pub mod worktree;
 
-pub use config::{absolute, archivo_es_producto, discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
+pub use config::{absolute, archivo_es_producto, create_state_dir, discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
 pub use exclude::{relative_dir, DirExcludes, DirRule};
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, FunctionWaits, ImplMethod, ImportBinding, LocaleScope, MacroUse, MethodOwner, PatternReceiver, PY_GLOBALS_REF_PATH, ReceiverStep, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact};
 pub use macro_calls::{blank_strings_and_comments, is_macro_noise, macro_bare_calls};
+
+/// Levenshtein distance over chars, for the "did you mean" suggestions.
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            cur[j + 1] = std::cmp::min(
+                std::cmp::min(prev[j + 1] + 1, cur[j] + 1),
+                prev[j] + cost,
+            );
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}

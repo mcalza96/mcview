@@ -1,0 +1,15 @@
+name: Idea
+description: A question about code that mcview cannot answer yet
+labels: [enhancement]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What were you trying to find out?
+      description: Describe the situation before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you find it out today?

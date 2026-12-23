@@ -27,6 +27,13 @@ pub(crate) fn to_json(name: &str, rows: &[FileMass], conc: &Concentration) -> se
 }
 
 fn print_map(name: &str, rows: &[FileMass], conc: &Concentration, has_modules: bool) {
+    // T-ONB-03: con 0 archivos medidos no hay mapa que listar: una frase,
+    // sin el «None files concentrate» de la tabla vacía.
+    if conc.total == 0 {
+        println!("\n  HEAT MAP — {name}");
+        println!("  no files were measured: there is nothing to map yet.\n");
+        return;
+    }
     if !has_modules {
         print_no_modules();
     }

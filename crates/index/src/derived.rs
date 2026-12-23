@@ -45,6 +45,8 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
     };
     ProjectConfig {
         name: cfg.name.clone(),
+        index_root: cfg.root.clone(),
+        project_root: PathBuf::new(),
         root_dirs: cfg.root_dirs.clone(),
         product_dirs: cfg.product_dirs.clone(),
         external_dirs: cfg.external_dirs.clone(),
@@ -1245,7 +1247,7 @@ fn write_exists_memo(
         entries: entries.to_vec(),
     });
     let Some(dir) = path.parent() else { return };
-    if std::fs::create_dir_all(dir).is_err() {
+    if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
     static SEQ: AtomicU64 = AtomicU64::new(0);

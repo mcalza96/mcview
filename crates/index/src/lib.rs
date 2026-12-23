@@ -308,13 +308,13 @@ impl Index {
         let fingerprint = std::fs::read(config_path)
             .map(|b| collect::sha256_hex(&b))
             .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
-        Index::build(cfg, fingerprint, announce_excludes, use_seed)
+        Index::build(cfg, fingerprint, announce_excludes, use_seed, Some(config_path))
     }
 
     /// Open from an already-loaded config (collects from disk).
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, true, true)
+        Index::build(cfg, fingerprint, true, true, None)
     }
 
     fn build(
@@ -322,6 +322,7 @@ impl Index {
         config_fingerprint: String,
         announce_excludes: bool,
         use_seed: bool,
+        config_path: Option<&Path>,
     ) -> Result<Index, String> {
         let excluded = compile_excluded(&cfg)?;
         // One disk-cache instance per process (T-RUST-19E-retorno-2):
@@ -336,7 +337,16 @@ impl Index {
         // One walk: wanted files (to collect), `os.walk` order and the
         // tree stamp the fast path compares (T-RUST-19CS).
         let walk = collect::walk(&cfg.root, &cfg, &excluded, announce_excludes);
-        let pcfg = derived::to_project_config(&cfg);
+        let mut pcfg = derived::to_project_config(&cfg);
+        // T-ONB-04: the toml's directory is the project root the user
+        // types paths from (it may sit above the walked root, e.g.
+        // `root = "src"`); the shared resolver translates against it.
+        if let Some(p) = config_path {
+            pcfg.project_root = mcview_facts::absolute(p)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+        }
         // Fast path (T-RUST-19CS): the tree stamp, the config and the code
         // stamp match the last full run, so nothing is read or hashed and
         // the facts stay in the pack until someone asks for them.
@@ -1636,7 +1646,7 @@ const DIFF_BASE_KEEP: usize = 8;
 /// Best effort: a failed write only costs the next diff a fresh build.
 fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     let Some(dir) = path.parent() else { return };
-    if std::fs::create_dir_all(dir).is_err() {
+    if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
     let Ok(bytes) = serde_json::to_vec(snap) else {

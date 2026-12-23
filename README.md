@@ -185,6 +185,10 @@ The rest, with the traps measured along the way:
 - [docs/THEORY.md](docs/THEORY.md) — formulas and measured parameters.
 - `skills/mcview/SKILL.md` — the agent skill shipped in this repository.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 MIT. The vendored diagram renderer (`vendor/mermaid.min.js.gz`, mermaid 11) is MIT as well.

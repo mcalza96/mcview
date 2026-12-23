@@ -163,10 +163,12 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
             "<rect width=\"{}\" height=\"{}\" style=\"fill:var(--ground)\"/>",
             placed.width, placed.height
         ),
+        // userSpaceOnUse: the tip is 10 px for every stroke width;
+        // refX=0 puts the marker base at the stroke's end point.
         "<defs>\
-<marker id=\"dia-arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8 z\" style=\"fill:var(--edge)\"/></marker>\
-<marker id=\"dia-back\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8 z\" style=\"fill:var(--warn)\"/></marker>\
-<marker id=\"dia-acc\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8 z\" style=\"fill:var(--accent)\"/></marker>\
+<marker id=\"dia-arrow\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--edge)\"/></marker>\
+<marker id=\"dia-back\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--warn)\"/></marker>\
+<marker id=\"dia-acc\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--accent)\"/></marker>\
 </defs>"
             .to_owned(),
     ];

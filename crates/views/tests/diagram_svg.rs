@@ -9,7 +9,9 @@
 mod common;
 
 use mcview_views::diagram::{Diagram, DiagramEdge, DiagramNode, EdgeKind, OmitReason, OmittedEdge};
-use mcview_views::diagram_layout::{layout, text_width, PlacedDiagram, EV_FONT, NAME_FONT, SUB_FONT};
+use mcview_views::diagram_layout::{
+    layout, text_width, PlacedDiagram, EV_FONT, NAME_FONT, SUB_FONT, TIP_HALF_W, TIP_LEN,
+};
 use mcview_views::diagram_svg::{page, svg};
 use std::collections::BTreeSet;
 
@@ -130,6 +132,187 @@ fn comprueba_bloqueos(p: &PlacedDiagram, etiqueta: &str) {
             );
         }
     }
+    // (h) Every arrowhead is TIP_LEN long (fixed by the marker,
+    // checked in the SVG test), lands exactly on its destination
+    // box edge, and touches no foreign box and no label. Strokes
+    // stay within 1.2..=3.5 px (point 2).
+    let mut todas_etiquetas: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for e in &p.edges {
+        todas_etiquetas.push(e.label_rect);
+        if let Some(r) = e.evidence_rect {
+            todas_etiquetas.push(r);
+        }
+    }
+    for e in &p.edges {
+        assert!(
+            (1.2..=3.5).contains(&e.stroke_width),
+            "{etiqueta}: grosor fuera de 1.2..=3.5 en {}->{}: {}",
+            e.from,
+            e.to,
+            e.stroke_width
+        );
+        let base = *e.points.last().unwrap();
+        let prev = e.points[e.points.len() - 2];
+        let dx = (base.0 - prev.0).signum();
+        let dy = (base.1 - prev.1).signum();
+        assert!(
+            (dx == 0) != (dy == 0),
+            "{etiqueta}: último tramo no ortogonal en {}->{}",
+            e.from,
+            e.to
+        );
+        let tip = (base.0 + dx * TIP_LEN, base.1 + dy * TIP_LEN);
+        let punta = if dx != 0 {
+            (base.0.min(tip.0), base.1 - TIP_HALF_W, TIP_LEN, 2 * TIP_HALF_W)
+        } else {
+            (base.0 - TIP_HALF_W, base.1.min(tip.1), 2 * TIP_HALF_W, TIP_LEN)
+        };
+        let dst = p.nodes.iter().find(|n| n.id == e.to).unwrap();
+        assert!(
+            (tip.1 == dst.y || tip.1 == dst.y + dst.h)
+                && tip.0 >= dst.x
+                && tip.0 <= dst.x + dst.w,
+            "{etiqueta}: la punta de {}->{} no cae en el borde de {}: tip={tip:?} caja=({},{},{},{})",
+            e.from,
+            e.to,
+            dst.id,
+            dst.x,
+            dst.y,
+            dst.w,
+            dst.h
+        );
+        for n in &p.nodes {
+            if n.id == e.to {
+                continue;
+            }
+            assert!(
+                !rects_overlap(punta, (n.x, n.y, n.w, n.h)),
+                "{etiqueta}: la punta de {}->{} toca la caja {}",
+                e.from,
+                e.to,
+                n.id
+            );
+        }
+        for (li, r) in todas_etiquetas.iter().enumerate() {
+            assert!(
+                !rects_overlap(punta, *r),
+                "{etiqueta}: la punta de {}->{} toca la etiqueta {li} {r:?}",
+                e.from,
+                e.to
+            );
+        }
+    }
+    // (i) Parallel runs of distinct arrows that overlap along
+    // their length keep at least 5 px between stroke edges.
+    for (i, a) in p.edges.iter().enumerate() {
+        for b in &p.edges[i + 1..] {
+            for sa in a.points.windows(2) {
+                for sb in b.points.windows(2) {
+                    let ha = sa[0].1 == sa[1].1;
+                    let hb = sb[0].1 == sb[1].1;
+                    if ha && hb {
+                        let ov = sa[0].0.min(sa[1].0).max(sb[0].0.min(sb[1].0));
+                        let ov_end = sa[0].0.max(sa[1].0).min(sb[0].0.max(sb[1].0));
+                        if ov_end > ov {
+                            let dist =
+                                (sa[0].1 - sb[0].1).abs() as f64 - (a.stroke_width + b.stroke_width) / 2.0;
+                            assert!(
+                                dist >= 5.0 - 1e-9,
+                                "{etiqueta}: tramos horizontales paralelos {}->{} y {}->{} a {dist:.2} px de borde (< 5)",
+                                a.from, a.to, b.from, b.to
+                            );
+                        }
+                    } else if !ha && !hb {
+                        let ov = sa[0].1.min(sa[1].1).max(sb[0].1.min(sb[1].1));
+                        let ov_end = sa[0].1.max(sa[1].1).min(sb[0].1.max(sb[1].1));
+                        if ov_end > ov {
+                            let dist =
+                                (sa[0].0 - sb[0].0).abs() as f64 - (a.stroke_width + b.stroke_width) / 2.0;
+                            assert!(
+                                dist >= 5.0 - 1e-9,
+                                "{etiqueta}: tramos verticales paralelos {}->{} y {}->{} a {dist:.2} px de borde (< 5)",
+                                a.from, a.to, b.from, b.to
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // (j) Each label centre lies on its own arrow, and no foreign
+    // horizontal run passes through its rect (stroke included).
+    for (ei, e) in p.edges.iter().enumerate() {
+        let (lx, ly, lw, lh) = e.label_rect;
+        let (cx2, cy2) = (lx * 2 + lw, ly * 2 + lh);
+        let sobre = e.points.windows(2).any(|s| {
+            s[0].1 == s[1].1
+                && s[0].1 * 2 == cy2
+                && s[0].0.min(s[1].0) * 2 <= cx2
+                && cx2 <= s[0].0.max(s[1].0) * 2
+        });
+        assert!(
+            sobre,
+            "{etiqueta}: el centro de la etiqueta de {}->{} no cae sobre su flecha: {:?}",
+            e.from,
+            e.to,
+            e.label_rect
+        );
+        for (fi, f) in p.edges.iter().enumerate() {
+            if fi == ei {
+                continue;
+            }
+            for s in f.points.windows(2) {
+                if s[0].1 != s[1].1 {
+                    continue;
+                }
+                let y = s[0].1 as f64;
+                let dentro_y = y >= ly as f64 - f.stroke_width / 2.0
+                    && y <= (ly + lh) as f64 + f.stroke_width / 2.0;
+                let ov = s[0].0.min(s[1].0).max(lx);
+                let ov_end = s[0].0.max(s[1].0).min(lx + lw);
+                assert!(
+                    !(dentro_y && ov_end > ov),
+                    "{etiqueta}: un tramo de {}->{} pasa por la etiqueta de {}->{}",
+                    f.from,
+                    f.to,
+                    e.from,
+                    e.to
+                );
+            }
+        }
+    }
+    // (k) Two endpoints on the same box edge at least 12 px apart
+    // (centre to centre).
+    for n in &p.nodes {
+        let mut abajo: Vec<i32> = Vec::new();
+        let mut arriba: Vec<i32> = Vec::new();
+        for e in &p.edges {
+            if e.from == n.id {
+                abajo.push(e.points[0].0);
+            }
+            if e.to == n.id {
+                let fin = *e.points.last().unwrap();
+                if fin.1 < n.y {
+                    arriba.push(fin.0);
+                } else {
+                    abajo.push(fin.0);
+                }
+            }
+        }
+        for (xs, lado) in [(&arriba, "arriba"), (&abajo, "abajo")] {
+            let mut xs = xs.clone();
+            xs.sort_unstable();
+            for w in xs.windows(2) {
+                assert!(
+                    w[1] - w[0] >= 12,
+                    "{etiqueta}: puertos a {} px (< 12) en el borde {lado} de {}: {:?}",
+                    w[1] - w[0],
+                    n.id,
+                    xs
+                );
+            }
+        }
+    }
     // Legend texts stay on the canvas too.
     for l in &p.legend {
         let x = if l.kind == mcview_views::diagram_layout::LegendKind::Note {
@@ -228,6 +411,38 @@ fn denso() -> Diagram {
     }
 }
 
+/// Forma de este repo (Devolución 1): 6 cajas en cadena, saltos
+/// de 2 a 4 capas, dos flechas contra las capas y pesos 1..=311.
+fn forma_repo() -> Diagram {
+    let names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+    let nodes: Vec<DiagramNode> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| nodo(n, 100.0 / 6.0 - i as f64, 4 + i))
+        .collect();
+    let mut edges = vec![
+        arco("Alpha", "Beta", 311),
+        arco("Beta", "Gamma", 56),
+        arco("Gamma", "Delta", 67),
+        arco("Delta", "Epsilon", 3),
+        arco("Epsilon", "Zeta", 12),
+        arco("Alpha", "Gamma", 40),   // salto de 2 capas
+        arco("Alpha", "Delta", 9),    // salto de 3
+        arco("Beta", "Epsilon", 21),  // salto de 3
+        arco("Alpha", "Epsilon", 2),  // salto de 4
+        arco("Zeta", "Beta", 30),     // contra las capas
+        arco("Epsilon", "Gamma", 5),  // contra las capas
+    ];
+    for e in &mut edges {
+        e.evidence = vec![format!("src/{}.rs:11", e.from.to_lowercase())];
+    }
+    Diagram {
+        nodes,
+        edges,
+        omitted: Vec::new(),
+    }
+}
+
 /// (a)-(d) sobre los cuatro grafos fijos del ticket.
 #[test]
 fn bloqueos_geometricos_en_los_cuatro_grafos() {
@@ -240,6 +455,29 @@ fn bloqueos_geometricos_en_los_cuatro_grafos() {
         let p = layout(&d);
         comprueba_bloqueos(&p, nombre);
     }
+}
+
+/// (a)-(d) y (h)-(k) sobre el grafo con la forma de este repo.
+#[test]
+fn bloqueos_en_el_grafo_con_forma_de_repo() {
+    let p = layout(&forma_repo());
+    comprueba_bloqueos(&p, "forma_repo");
+}
+
+/// Punto 1 de la Devolución 1: las tres puntas son del mismo
+/// tamaño fijo en espacio de usuario (no crecen con el grosor).
+#[test]
+fn puntas_de_tamano_fijo() {
+    let s = svg(&cadena(), "cadena");
+    assert_eq!(
+        s.matches("markerUnits=\"userSpaceOnUse\"").count(),
+        3,
+        "faltan puntas userSpaceOnUse: {s}"
+    );
+    assert_eq!(s.matches("markerWidth=\"10\"").count(), 3);
+    assert_eq!(s.matches("markerHeight=\"10\"").count(), 3);
+    assert_eq!(s.matches("refX=\"0\"").count(), 3);
+    assert!(!s.contains("markerWidth=\"8\""), "quedó la punta escalable: {s}");
 }
 
 /// (e) La estrella no queda en una sola columna.

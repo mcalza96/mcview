@@ -27,9 +27,33 @@ const MAX_BOX_W: i32 = 232;
 const PAD_X: i32 = 14;
 const TOP: i32 = 16;
 const GAP_PAD: i32 = 6;
-const LABEL_ROW_H: i32 = 18;
-const LANE_STEP: i32 = 5;
-const SUBLANE_STEP: i32 = 7;
+/// Weight-label rect height; the label is centred on its lane.
+pub const LABEL_H: i32 = 14;
+/// Gap top pad to the first track centre: label rects clear the
+/// arrowhead that ends TIP_LEN below a box above (lock h).
+const TOP_INSET: i32 = TIP_LEN + LABEL_H / 2 + 1;
+/// Last track centre to the gap bottom: the label rect clears the
+/// destination arrowhead that ends TIP_LEN above the box (lock h).
+const BOT_INSET: i32 = LABEL_H / 2 + 1 + TIP_LEN;
+/// Arrowhead length in px (the `<marker>` is `userSpaceOnUse`, so
+/// every tip measures this regardless of stroke width). The drawn
+/// stroke ends one tip-length short of the destination box: the
+/// stroke terminates at the base of the tip.
+pub const TIP_LEN: i32 = 10;
+/// Tip half-width in px.
+pub const TIP_HALF_W: i32 = 5;
+/// Minimum edge-to-edge distance between parallel runs of distinct
+/// arrows that overlap along their length (lock i): centre distance
+/// must reach `(wa + wb) / 2 + EDGE_GAP`.
+pub const EDGE_GAP: f64 = 5.0;
+/// Minimum centre distance between two ports on the same box edge
+/// (lock k).
+pub const PORT_GAP: i32 = 12;
+/// Sublane step inside a vertical corridor: `ceil((3.5 + 3.5) / 2 +
+/// EDGE_GAP)` so even the two thickest parallel runs keep the gap.
+const CORRIDOR_STEP: i32 = 9;
+/// Minimum centre distance between neighbouring tracks in a gap.
+const TRACK_MIN: i32 = 8;
 
 /// Conservative per-character advance, in ems, at the given size.
 /// Wide glyphs (`W`, `M`, `%`, `@`) cost almost an em; narrow ones a
@@ -167,8 +191,11 @@ pub struct PlacedDiagram {
     pub legend: Vec<LegendLine>,
 }
 
+/// Stroke width by weight: 1.2 px at weight 0 up to 3.5 px,
+/// logarithmic so 1, 56 and 311 stay distinguishable.
 fn stroke_width(weight: usize) -> f64 {
-    let v = (1.0 + (weight as f64).sqrt() * 0.7).min(6.0);
+    let v = 1.2 + 2.3 * (weight as f64).ln_1p() / 312.0f64.ln_1p();
+    let v = v.min(3.5);
     (v * 10.0).round() / 10.0
 }
 
@@ -179,38 +206,49 @@ enum BandWhich {
     Both,
 }
 
-/// One horizontal run in a gap: its lane (where the line runs) and
-/// its label row (where the weight — and evidence, to its right —
-/// sits above the lanes). Labels sharing a row have disjoint
-/// intervals, which is what keeps lock (d) true by construction.
+/// One horizontal run in a gap. Runs are packed onto tracks (lane
+/// heights): runs whose x-ranges do not overlap may share a track,
+/// so a gap grows only by tracks that truly overlap horizontally
+/// (point 7). Track order is by phase — exit runs (A) above
+/// through runs (Both) above entry runs (B) — so a vertical drop
+/// from the box above never runs parallel under a foreign entry
+/// riser at the same x. The weight label sits centred on its own
+/// run (point 4).
 struct Band {
     gap: usize,
     plan: usize,
     which: BandWhich,
+    /// A = 0 (exit run of a span), Both = 1, B = 2 (entry run).
+    phase: u8,
+    /// x-range of the run.
+    x1: i32,
+    x2: i32,
     mid_x: i32,
-    row: usize,
-    lane_idx: usize,
+    lane_y: i32,
     label_x: i32,
     label_w: i32,
-    label_y: i32,
-    lane_y: i32,
     ev_text: Option<String>,
     ev_x: i32,
     ev_w: i32,
 }
 
-fn run(gap: usize, plan: usize, which: BandWhich, mid_x: i32) -> Band {
+fn run(gap: usize, plan: usize, which: BandWhich, a: i32, b: i32) -> Band {
+    let phase = match which {
+        BandWhich::A => 0,
+        BandWhich::Both => 1,
+        BandWhich::B => 2,
+    };
     Band {
         gap,
         plan,
         which,
-        mid_x,
-        row: 0,
-        lane_idx: 0,
+        phase,
+        x1: a.min(b),
+        x2: a.max(b),
+        mid_x: (a + b) / 2,
+        lane_y: 0,
         label_x: 0,
         label_w: 0,
-        label_y: 0,
-        lane_y: 0,
         ev_text: None,
         ev_x: 0,
         ev_w: 0,
@@ -265,9 +303,45 @@ fn clean_points(pts: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
     out
 }
 
-fn spread(sorted_len: usize, idx: usize, x: i32, w: i32) -> i32 {
+/// Port x positions for `k` ports on one box edge, in sorted
+/// (direction) order. Neighbours are at least `PORT_GAP` apart
+/// (lock k; the box widens to fit). Bottom ports stay in the left
+/// third of the box and top ports in the right third, so in any
+/// gap a riser from the box above (bottom port, left third) and
+/// a riser to the box below (top port, right third) in the same
+/// column land far apart in x (lock i), whatever their lanes.
+fn port_positions(k: usize, x: i32, w: i32, right: bool) -> Vec<i32> {
+    if k == 0 {
+        return Vec::new();
+    }
+    if k == 1 {
+        return vec![if right { x + w - PAD_X } else { x + PAD_X }];
+    }
     let inner = (w - 2 * PAD_X).max(0);
-    x + PAD_X + ((inner as i64) * (idx as i64 + 1) / (sorted_len as i64 + 1)) as i32
+    let max_span = inner / 3;
+    let mut step = (inner / (k as i32 + 1)).max(PORT_GAP);
+    if step * (k as i32 - 1) > max_span {
+        step = PORT_GAP;
+    }
+    (0..k as i32)
+        .map(|i| {
+            if right {
+                x + w - PAD_X - (k as i32 - 1 - i) * step
+            } else {
+                x + PAD_X + i * step
+            }
+        })
+        .collect()
+}
+
+/// Do the x-ranges overlap with positive length (touching counts
+/// as overlap here: a shared endpoint still needs clearance)?
+fn x_overlap(a1: i32, a2: i32, b1: i32, b2: i32) -> bool {
+    a1.min(a2).max(b1.min(b2)) <= a1.max(a2).min(b2.max(b1))
+}
+
+fn rects_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
 /// Place `diagram`. Deterministic: layers, ordering, ports and lanes
@@ -421,6 +495,33 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         .collect();
 
     // --- box sizes ---------------------------------------------------
+    // Port counts per box edge (bottom: every exit plus every
+    // against-layer entry; top: forward entries), so the box can
+    // widen until lock (k) fits: ports at least PORT_GAP apart.
+    let mut port_need = vec![0i32; ids.len()];
+    {
+        let mut bottom_n = vec![0usize; ids.len()];
+        let mut top_n = vec![0usize; ids.len()];
+        for e in &diagram.edges {
+            if let (Some(&f), Some(&t)) = (index_of.get(&e.from), index_of.get(&e.to)) {
+                bottom_n[f] += 1;
+                if row_of[t] > row_of[f] {
+                    top_n[t] += 1;
+                } else {
+                    bottom_n[t] += 1;
+                }
+            }
+        }
+        for i in 0..ids.len() {
+            let k = bottom_n[i].max(top_n[i]);
+            if k >= 2 {
+                // Ports live in the outer third of their edge (see
+                // port_positions), so the box needs three times the
+                // raw span to keep PORT_GAP between neighbours.
+                port_need[i] = 2 * PAD_X + 3 * (k as i32 - 1) * PORT_GAP;
+            }
+        }
+    }
     let mut box_w = vec![MIN_BOX_W; ids.len()];
     let mut display = vec![String::new(); ids.len()];
     let mut sublabel = vec![String::new(); ids.len()];
@@ -431,7 +532,9 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         let shown = truncate_to_width(&full, name_max, NAME_FONT);
         let need = text_width(&shown, NAME_FONT)
             .max(text_width(&sub, SUB_FONT)) + 2.0 * PAD_X as f64;
-        box_w[i] = (need.ceil() as i32).clamp(MIN_BOX_W, MAX_BOX_W);
+        box_w[i] = (need.ceil() as i32)
+            .clamp(MIN_BOX_W, MAX_BOX_W)
+            .max(port_need[i]);
         display[i] = shown;
         sublabel[i] = sub;
     }
@@ -457,13 +560,17 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         let dst_row = row_of[t];
         let forward = dst_row > src_row;
         let same_row = dst_row == src_row;
+        // Long forward spans drop through a middle corridor (never
+        // the right margin); against-layer arrows take the right
+        // margin exclusively, so the two never share a corridor
+        // (point 6 — both margins work).
         let boundary = if same_row {
             None
         } else if forward {
             let mid = ((slot_col[f] + slot_col[t]) as f64 / 2.0).round() as usize;
-            Some(mid.clamp(0, max_cols))
+            Some(mid.clamp(0, max_cols.saturating_sub(1)))
         } else {
-            Some(0)
+            Some(max_cols)
         };
         plans.push(Plan {
             from: f,
@@ -496,9 +603,25 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
             corridor_count[p.boundary.unwrap_or(0)] += 1;
         }
     }
-    let left_w = (16 + corridor_count[0] as i32 * SUBLANE_STEP).max(34);
-    let right_w = (16 + corridor_count[max_cols] as i32 * SUBLANE_STEP).max(26);
-    let between = |b: usize| -> i32 { 14 + corridor_count[b] as i32 * SUBLANE_STEP };
+    let corridor_width = |count: usize, min_w: i32| -> i32 {
+        if count == 0 {
+            min_w
+        } else {
+            (20 + (count as i32 - 1) * CORRIDOR_STEP).max(min_w)
+        }
+    };
+    let left_w = corridor_width(corridor_count[0], 30);
+    let right_w = corridor_width(corridor_count[max_cols], 30);
+    let between = |b: usize| -> i32 { corridor_width(corridor_count[b], 28) };
+    let boundary_w = |b: usize| -> i32 {
+        if b == 0 {
+            left_w
+        } else if b == max_cols {
+            right_w
+        } else {
+            between(b)
+        }
+    };
     let mut slot_left = vec![0i32; max_cols];
     for c in 0..max_cols {
         slot_left[c] = if c == 0 {
@@ -518,23 +641,20 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
     };
     let width = slot_left[max_cols - 1] + slot_w[max_cols - 1] + right_w;
 
-    // Sublane inside each corridor, in plan order.
+    // Sublane inside each corridor, in plan order, CORRIDOR_STEP
+    // apart so parallel risers keep EDGE_GAP between their strokes.
     {
         let mut next_sub = vec![0usize; n_boundaries];
         for p in plans.iter_mut() {
             let b = p.boundary.unwrap_or(0);
             if p.vertical() {
-                p.corridor_x = boundary_left(b) + 5 + next_sub[b] as i32 * SUBLANE_STEP;
+                let bw = boundary_w(b);
+                let span = (corridor_count[b] as i32 - 1) * CORRIDOR_STEP;
+                p.corridor_x =
+                    boundary_left(b) + (bw - span) / 2 + next_sub[b] as i32 * CORRIDOR_STEP;
                 next_sub[b] += 1;
             } else {
-                let bw = if b == 0 {
-                    left_w
-                } else if b == max_cols {
-                    right_w
-                } else {
-                    between(b)
-                };
-                p.corridor_x = boundary_left(b) + bw / 2;
+                p.corridor_x = boundary_left(b) + boundary_w(b) / 2;
             }
         }
     }
@@ -559,32 +679,52 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
                 top[p.to].push(pi);
             }
         }
+        // Ports ordered by where the line goes, not by name
+        // (point 5): the corridor x for span arrows, otherwise the
+        // other box's centre. Leftmost port takes the leftmost
+        // direction, which removes crossings the name order made.
+        let centre_x = |j: usize| node_x[j] + box_w[j] / 2;
+        let exit_key: Vec<i32> = plans
+            .iter()
+            .map(|p| if p.vertical() { p.corridor_x } else { centre_x(p.to) })
+            .collect();
+        let entry_key: Vec<i32> = plans
+            .iter()
+            .map(|p| if p.vertical() { p.corridor_x } else { centre_x(p.from) })
+            .collect();
+        let dir_x = |exit_key: &[i32], entry_key: &[i32], pi: usize, is_exit: bool| -> i32 {
+            if is_exit { exit_key[pi] } else { entry_key[pi] }
+        };
         for i in 0..ids.len() {
             let mut ev = bottom[i].clone();
             ev.sort_by(|a, b| {
                 let (pa, pb) = (&plans[a.0], &plans[b.0]);
                 let ka = if a.1 { &ids[pa.to] } else { &ids[pa.from] };
                 let kb = if b.1 { &ids[pb.to] } else { &ids[pb.from] };
-                ka.cmp(kb).then_with(|| a.1.cmp(&b.1)).then_with(|| a.0.cmp(&b.0))
+                dir_x(&exit_key, &entry_key, a.0, a.1)
+                    .cmp(&dir_x(&exit_key, &entry_key, b.0, b.1))
+                    .then_with(|| ka.cmp(kb))
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.0.cmp(&b.0))
             });
-            let k = ev.len();
+            let xs = port_positions(ev.len(), node_x[i], box_w[i], false);
             for (at, (pi, is_exit)) in ev.into_iter().enumerate() {
-                let x = spread(k, at, node_x[i], box_w[i]);
                 if is_exit {
-                    plans[pi].src_port_x = x;
+                    plans[pi].src_port_x = xs[at];
                 } else {
-                    plans[pi].dst_port_x = x;
+                    plans[pi].dst_port_x = xs[at];
                 }
             }
             let mut tv = top[i].clone();
             tv.sort_by(|&a, &b| {
-                ids[plans[a].from]
-                    .cmp(&ids[plans[b].from])
+                dir_x(&exit_key, &entry_key, a, false)
+                    .cmp(&dir_x(&exit_key, &entry_key, b, false))
+                    .then_with(|| ids[plans[a].from].cmp(&ids[plans[b].from]))
                     .then_with(|| a.cmp(&b))
             });
-            let k = tv.len();
+            let xs = port_positions(tv.len(), node_x[i], box_w[i], true);
             for (at, pi) in tv.into_iter().enumerate() {
-                plans[pi].dst_port_x = spread(k, at, node_x[i], box_w[i]);
+                plans[pi].dst_port_x = xs[at];
             }
         }
     }
@@ -593,17 +733,16 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
     let n_gaps = n_rows + 1;
     let mut bands: Vec<Band> = Vec::new();
     for (pi, p) in plans.iter().enumerate() {
-        let mid = |a: i32, b: i32| (a + b) / 2;
         if p.same_row {
-            bands.push(run(p.src_row + 1, pi, BandWhich::Both, mid(p.src_port_x, p.dst_port_x)));
+            bands.push(run(p.src_row + 1, pi, BandWhich::Both, p.src_port_x, p.dst_port_x));
         } else if !p.backward && p.dst_row == p.src_row + 1 {
-            bands.push(run(p.dst_row, pi, BandWhich::Both, mid(p.src_port_x, p.dst_port_x)));
+            bands.push(run(p.dst_row, pi, BandWhich::Both, p.src_port_x, p.dst_port_x));
         } else if p.backward {
-            bands.push(run(p.src_row + 1, pi, BandWhich::A, mid(p.src_port_x, p.corridor_x)));
-            bands.push(run(p.dst_row + 1, pi, BandWhich::B, mid(p.corridor_x, p.dst_port_x)));
+            bands.push(run(p.src_row + 1, pi, BandWhich::A, p.src_port_x, p.corridor_x));
+            bands.push(run(p.dst_row + 1, pi, BandWhich::B, p.corridor_x, p.dst_port_x));
         } else {
-            bands.push(run(p.src_row + 1, pi, BandWhich::A, mid(p.src_port_x, p.corridor_x)));
-            bands.push(run(p.dst_row, pi, BandWhich::B, mid(p.corridor_x, p.dst_port_x)));
+            bands.push(run(p.src_row + 1, pi, BandWhich::A, p.src_port_x, p.corridor_x));
+            bands.push(run(p.dst_row, pi, BandWhich::B, p.corridor_x, p.dst_port_x));
         }
     }
     // Assign band indexes back to plans.
@@ -629,40 +768,90 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
             }
         }
     }
-    // Order bands inside each gap by where their run sits, then pack
-    // their labels into rows: first row whose intervals are disjoint
-    // from this label's (weight, plus evidence to its right). A gap
-    // is label rows over lane rows: `2*pad + rows*18 + lanes*5`.
+    // Order bands inside each gap by phase, then pack them onto
+    // tracks: a run may share a track only within its phase and
+    // only when its effective interval (the run, widened to its
+    // label rect) is disjoint from the track's. Track spacing is
+    // the least centre distance that keeps EDGE_GAP between
+    // strokes (lock i), keeps a foreign parallel run off a label
+    // rect (lock j) and keeps two labels apart (lock d). A gap
+    // grows only by tracks that truly overlap in x (point 7).
     let mut by_gap: Vec<Vec<usize>> = vec![Vec::new(); n_gaps];
     for (bi, b) in bands.iter().enumerate() {
         by_gap[b.gap].push(bi);
     }
+    // Vertical risers crossing each gap, by plan: a label shifts
+    // along its own run so no foreign riser crosses its rect when
+    // another spot on the run is free (point 4).
+    let mut gap_risers: Vec<Vec<(usize, i32)>> = vec![Vec::new(); n_gaps];
+    for (pi, p) in plans.iter().enumerate() {
+        let ga = bands[p.band_a].gap;
+        gap_risers[ga].push((pi, p.src_port_x));
+        let gd = match p.band_b {
+            Some(bb) => bands[bb].gap,
+            None => ga,
+        };
+        gap_risers[gd].push((pi, p.dst_port_x));
+        if p.vertical() {
+            let (lo, hi) = (ga.min(gd), ga.max(gd));
+            for g in lo..=hi {
+                gap_risers[g].push((pi, p.corridor_x));
+            }
+        }
+    }
     let mut gap_h = vec![0i32; n_gaps];
-    let mut gap_rows = vec![0i32; n_gaps];
     let mut gap_top = vec![0i32; n_gaps];
+    let mut band_off = vec![0i32; bands.len()];
     for (g, list) in by_gap.iter_mut().enumerate() {
         list.sort_by(|&a, &b| {
             bands[a]
-                .mid_x
-                .cmp(&bands[b].mid_x)
+                .phase
+                .cmp(&bands[b].phase)
+                .then_with(|| bands[a].x1.cmp(&bands[b].x1))
+                .then_with(|| bands[a].x2.cmp(&bands[b].x2))
                 .then_with(|| bands[a].plan.cmp(&bands[b].plan))
         });
-        let mut rows: Vec<Vec<(i32, i32)>> = Vec::new();
-        for (lane_idx, &bi) in list.iter().enumerate() {
-            bands[bi].lane_idx = lane_idx;
-            // Entry-only runs (B) get a lane but no label row: the
-            // label sits on the run where the arrow leaves.
+        // Labels first: centred on their own run (point 4).
+        for &bi in list.iter() {
             if bands[bi].which == BandWhich::B {
                 continue;
             }
             let p = &plans[bands[bi].plan];
             let label_w = text_width(&p.weight.to_string(), LABEL_FONT).ceil() as i32 + 10;
-            let center = clamp(
-                bands[bi].mid_x,
-                label_w / 2 + 3,
-                width - label_w / 2 - 3,
+            let (lo, hi) = (
+                bands[bi].x1.max(label_w / 2 + 3),
+                bands[bi].x2.min(width - label_w / 2 - 3),
             );
-            let label_x = center - label_w / 2;
+            let centre = if lo <= hi {
+                let want = bands[bi].mid_x.clamp(lo, hi);
+                let mut chosen = want;
+                let mut offs: Vec<i32> = vec![0];
+                let mut d = 4;
+                while d <= hi - lo {
+                    offs.push(-d);
+                    offs.push(d);
+                    d += 4;
+                }
+                for off in offs {
+                    let c = want + off;
+                    if c < lo || c > hi {
+                        continue;
+                    }
+                    let (rx1, rx2) = (c - label_w / 2 - 2, c - label_w / 2 + label_w + 2);
+                    let pi = bands[bi].plan;
+                    if gap_risers[g]
+                        .iter()
+                        .all(|&(pj, xv)| pj == pi || xv < rx1 || xv > rx2)
+                    {
+                        chosen = c;
+                        break;
+                    }
+                }
+                chosen
+            } else {
+                clamp(bands[bi].mid_x, label_w / 2 + 3, width - label_w / 2 - 3)
+            };
+            let label_x = centre - label_w / 2;
             let ev_x = label_x + label_w + 4;
             let (ev_text, ev_w) = if p.evidence.is_empty() {
                 (None, 0)
@@ -680,31 +869,100 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
                     (Some(shown), w)
                 }
             };
-            let end = if ev_text.is_some() {
-                ev_x + ev_w
-            } else {
-                label_x + label_w
-            };
-            let row = rows
-                .iter()
-                .position(|ivs| ivs.iter().all(|&(a, b)| end + 3 <= a || label_x >= b + 3))
-                .unwrap_or_else(|| {
-                    rows.push(Vec::new());
-                    rows.len() - 1
-                });
-            rows[row].push((label_x, end));
             let b = &mut bands[bi];
-            b.row = row;
             b.label_x = label_x;
             b.label_w = label_w;
             b.ev_text = ev_text;
             b.ev_x = ev_x;
             b.ev_w = ev_w;
         }
-        gap_rows[g] = rows.len() as i32;
-        gap_h[g] = 2 * GAP_PAD
-            + gap_rows[g] * LABEL_ROW_H
-            + list.len() as i32 * LANE_STEP;
+        let eff = |bands: &[Band], bi: usize| -> (i32, i32) {
+            let b = &bands[bi];
+            if b.which == BandWhich::B {
+                (b.x1, b.x2)
+            } else {
+                (b.x1.min(b.label_x), b.x2.max(b.label_x + b.label_w))
+            }
+        };
+        // Tracks, then their centre offsets.
+        let mut tracks: Vec<(u8, Vec<usize>)> = Vec::new();
+        let mut band_track: BTreeMap<usize, usize> = BTreeMap::new();
+        for &bi in list.iter() {
+            let (e1, e2) = eff(&bands, bi);
+            let phase = bands[bi].phase;
+            let mut placed: Option<usize> = None;
+            for (ti, (ph, members)) in tracks.iter().enumerate() {
+                if *ph != phase {
+                    continue;
+                }
+                if members.iter().all(|&mj| {
+                    let (m1, m2) = eff(&bands, mj);
+                    e2 + 3 <= m1 || m2 + 3 <= e1
+                }) {
+                    placed = Some(ti);
+                    break;
+                }
+            }
+            match placed {
+                Some(ti) => {
+                    tracks[ti].1.push(bi);
+                    band_track.insert(bi, ti);
+                }
+                None => {
+                    band_track.insert(bi, tracks.len());
+                    tracks.push((phase, vec![bi]));
+                }
+            }
+        }
+        let pair_need = |a: usize, b: usize, bands: &[Band]| -> i32 {
+            let (ba, bb) = (&bands[a], &bands[b]);
+            let wa = stroke_width(plans[ba.plan].weight);
+            let wb = stroke_width(plans[bb.plan].weight);
+            let mut need = TRACK_MIN as f64;
+            if x_overlap(ba.x1, ba.x2, bb.x1, bb.x2) {
+                need = need.max((wa + wb) / 2.0 + EDGE_GAP);
+            }
+            let half = (LABEL_H / 2) as f64;
+            if ba.which != BandWhich::B
+                && x_overlap(ba.label_x, ba.label_x + ba.label_w, bb.x1, bb.x2)
+            {
+                need = need.max(half + wb / 2.0 + 1.0);
+            }
+            if bb.which != BandWhich::B
+                && x_overlap(bb.label_x, bb.label_x + bb.label_w, ba.x1, ba.x2)
+            {
+                need = need.max(half + wa / 2.0 + 1.0);
+            }
+            if ba.which != BandWhich::B
+                && bb.which != BandWhich::B
+                && x_overlap(ba.label_x, ba.label_x + ba.label_w, bb.label_x, bb.label_x + bb.label_w)
+            {
+                need = need.max((LABEL_H + 2) as f64);
+            }
+            need.ceil() as i32
+        };
+        let mut offsets: Vec<i32> = Vec::new();
+        for t in 0..tracks.len() {
+            if t == 0 {
+                offsets.push(0);
+            } else {
+                let mut need = TRACK_MIN;
+                for &a in &tracks[t - 1].1 {
+                    for &b in &tracks[t].1 {
+                        need = need.max(pair_need(a, b, &bands));
+                    }
+                }
+                offsets.push(offsets[t - 1] + need);
+            }
+        }
+        for (&bi, &ti) in band_track.iter() {
+            band_off[bi] = offsets[ti];
+        }
+        gap_h[g] = if tracks.is_empty() {
+            2 * GAP_PAD
+        } else {
+            TOP_INSET + offsets[offsets.len() - 1] + BOT_INSET
+        };
     }
     {
         let mut y = TOP;
@@ -719,17 +977,21 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
     let content_bottom = gap_top[n_rows] + gap_h[n_rows];
     for (g, list) in by_gap.iter().enumerate() {
         for &bi in list {
-            bands[bi].label_y =
-                gap_top[g] + GAP_PAD + bands[bi].row as i32 * LABEL_ROW_H + 1;
-            bands[bi].lane_y = gap_top[g]
-                + GAP_PAD
-                + gap_rows[g] * LABEL_ROW_H
-                + 2
-                + bands[bi].lane_idx as i32 * LANE_STEP;
+            bands[bi].lane_y = gap_top[g] + TOP_INSET + band_off[bi];
         }
     }
 
     // --- points, labels, nodes -----------------------------------------
+    let all_label_rects: Vec<(i32, i32, i32, i32)> = plans
+        .iter()
+        .map(|p| {
+            let ba = &bands[p.band_a];
+            (ba.label_x, ba.lane_y - LABEL_H / 2, ba.label_w, LABEL_H)
+        })
+        .collect();
+    let box_rects: Vec<(i32, i32, i32, i32)> = (0..ids.len())
+        .map(|i| (node_x[i], node_y[row_of[i]], box_w[i], BOX_H))
+        .collect();
     let mut placed_edges: Vec<PlacedEdge> = Vec::new();
     for p in &plans {
         let sb = node_y[p.src_row] + BOX_H;
@@ -737,12 +999,15 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         let dt = node_y[p.dst_row];
         let ba = &bands[p.band_a];
         let lane_a = ba.lane_y;
+        // The stroke stops TIP_LEN short of the destination box:
+        // it ends at the base of the (fixed-size) arrowhead, whose
+        // tip then lands exactly on the box edge.
         let pts = if p.same_row {
             vec![
                 (p.src_port_x, sb),
                 (p.src_port_x, lane_a),
                 (p.dst_port_x, lane_a),
-                (p.dst_port_x, db),
+                (p.dst_port_x, db + TIP_LEN),
             ]
         } else if p.backward {
             let bb = &bands[p.band_b.expect("backward span has band B")];
@@ -753,14 +1018,14 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
                 (p.corridor_x, lane_a),
                 (p.corridor_x, lane_b),
                 (p.dst_port_x, lane_b),
-                (p.dst_port_x, db),
+                (p.dst_port_x, db + TIP_LEN),
             ]
         } else if p.dst_row == p.src_row + 1 {
             vec![
                 (p.src_port_x, sb),
                 (p.src_port_x, lane_a),
                 (p.dst_port_x, lane_a),
-                (p.dst_port_x, dt),
+                (p.dst_port_x, dt - TIP_LEN),
             ]
         } else {
             let bb = &bands[p.band_b.expect("forward span has band B")];
@@ -771,16 +1036,31 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
                 (p.corridor_x, lane_a),
                 (p.corridor_x, lane_b),
                 (p.dst_port_x, lane_b),
-                (p.dst_port_x, dt),
+                (p.dst_port_x, dt - TIP_LEN),
             ]
         };
         let label = p.weight.to_string();
-        let label_rect = (ba.label_x, ba.label_y, ba.label_w, 14);
+        let label_rect = (ba.label_x, ba.lane_y - LABEL_H / 2, ba.label_w, LABEL_H);
+        // Evidence sits right of the weight label on the same lane,
+        // but only where it overlaps no label, no box and no other
+        // evidence; elsewhere it stays in the arrow's <title>.
         let (evidence_text, evidence_rect) = match &ba.ev_text {
-            Some(ev) => (
-                Some(ev.clone()),
-                Some((ba.ev_x, ba.label_y, ba.ev_w, 14)),
-            ),
+            Some(ev) => {
+                let cand = (ba.ev_x, ba.lane_y - LABEL_H / 2, ba.ev_w, LABEL_H);
+                let ok = cand.0 >= 0
+                    && cand.1 >= 0
+                    && cand.0 + cand.2 <= width
+                    && !all_label_rects.iter().any(|&r| rects_overlap(cand, r))
+                    && !placed_edges.iter().any(|e: &PlacedEdge| {
+                        e.evidence_rect.is_some_and(|r| rects_overlap(cand, r))
+                    })
+                    && !box_rects.iter().any(|&r| rects_overlap(cand, r));
+                if ok {
+                    (Some(ev.clone()), Some(cand))
+                } else {
+                    (None, None)
+                }
+            }
             None => (None, None),
         };
         placed_edges.push(PlacedEdge {

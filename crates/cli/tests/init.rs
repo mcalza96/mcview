@@ -3003,3 +3003,34 @@ fn json_informa_las_carpetas_de_convencion_que_el_toml_declara() {
     assert_eq!(code, 0, "{out} {err}");
     assert!(line_starting(&toml(&dir), "dirs = ").contains("\"app/routes/\""));
 }
+
+#[test]
+fn init_go_carpetas_que_no_son_producto_ni_cambian_la_biblioteca() {
+    // Un `main` auxiliar, de test o en carpeta que Go salta no vuelve
+    // programa a la biblioteca, y esas carpetas tampoco son su API.
+    let main = "package main\n\nfunc main() {}\n";
+    let dir = fixture("go-carpetas-lib");
+    write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(&dir, "m.go", "\u{feff}/*\nLicencia\n*/\npackage m\n\nfunc Api() {}\n");
+    for rel in ["scripts/gen.go", "tools/x/main.go", "test/e/main.go", "_viejo/main.go"] {
+        write(&dir, rel, main);
+    }
+    write(&dir, "_viejo/api/z.go", "package api\n\nfunc Z() {}\n");
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    assert_eq!(line_starting(&text, "go_packages = "), "go_packages = [\".\"]", "{text}");
+    assert!(!text.contains("\nproduct_dirs = "), "ningún main auxiliar es producto:\n{text}");
+
+    // Bajo `cmd/`, un nombre auxiliar sí es un programa.
+    let dir = fixture("go-carpetas-cmd");
+    write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(&dir, "cmd/bench/main.go", &format!("/* c */ {main}"));
+    // La alternativa a `ignore` sí se compila.
+    write(&dir, "main.go", &format!("//go:build ignore || linux\n\n{main}"));
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(prod.contains("\"cmd/bench/main.go\"") && prod.contains("\"main.go\""), "{text}");
+}

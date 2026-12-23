@@ -684,6 +684,10 @@ fn referencias_globals(
     src: &str,
     locales: &[LocaleScope],
 ) -> Vec<RefSite> {
+    // Casi ningún archivo lo usa: sin la palabra no se recorre el árbol.
+    if !src.contains("globals") {
+        return Vec::new();
+    }
     let de_modulo = simbolos_de_modulo(root, src);
     if de_modulo.is_empty() {
         return Vec::new();

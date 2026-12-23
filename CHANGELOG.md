@@ -78,6 +78,8 @@ two entries under Changed.
   newest, and looks in the repository of `--root`.
 - `--diff` and `--views` read the git repository of the config file, so
   `--config` works from any directory.
+- `--reindex` counts the symbols and files of every language, the same totals
+  as the summary; outside Python it always said 0.
 - `--views`: the evolutionary view counts files of every language, not only
   Python.
 - `path::symbol` and `path:line` work as doors in `--atlas --from` and

@@ -1,5 +1,7 @@
 //! Go extraction (T-RUST-19AL): the ticket's synthetic locks.
 
+mod common;
+use common::sites_named;
 use mcview_extract::{extract_for_path, extract_go, extract_go_for_path, language_for_path};
 use std::path::Path;
 
@@ -407,4 +409,298 @@ fn go_branches_nombran_el_if_y_su_brazo() {
     .map(|(l, m)| (l, m.to_owned()))
     .to_vec();
     assert_eq!(marcas, want);
+}
+
+// Candados T-ONB-02: un tipo, una constante o una variable usados de
+// cualquier forma cuentan como uso, no solo las llamadas. Cada forma
+// usa su propio nombre para que la aserción diga cuál faltó.
+
+const FORMAS_DE_TIPO: &str = r#"package demo
+
+import srv "example.com/m/srv"
+
+type EnFirma struct{}
+type EnCampo struct{}
+type EnLiteral struct{}
+type EnConversion struct{}
+type EnAsercion struct{}
+type EnSwitch struct{}
+type EnSwitchPuntero struct{}
+type EnArgumento struct{}
+type EnRestriccion interface{ Marcado() }
+type EmbebidaDesnuda struct{}
+type EmbebidaPuntero struct{}
+
+type Caja[T any] struct{ valor T }
+
+type Contenedora struct {
+	campo EnCampo
+	EmbebidaDesnuda
+	*EmbebidaPuntero
+	srv.Remota
+}
+
+func devuelveFirma(e EnFirma) EnFirma { return e }
+
+func convierte(x int) {
+	_ = EnConversion(x)
+}
+
+func afirma(x any) {
+	_ = x.(EnAsercion)
+}
+
+func interruptor(x any) {
+	switch v := x.(type) {
+	case EnSwitch:
+		_ = v
+	case *EnSwitchPuntero:
+		_ = v
+	default:
+	}
+}
+
+func conArgumento(c Caja[EnArgumento]) {}
+
+func restringida[T EnRestriccion](v T) EnRestriccion { return v }
+
+var completo = EnLiteral{}
+var listaCompleta = []EnLiteral{{}}
+"#;
+
+#[test]
+fn go_tipo_en_firma_campo_y_literal_es_uso() {
+    let facts = extract_go(FORMAS_DE_TIPO).expect("go extrae");
+    // Firma: parámetro y resultado.
+    let en_firma = sites_named(&facts, "EnFirma");
+    assert_eq!(en_firma.len(), 2, "EnFirma en firma: {:?}", facts.ref_sites);
+    assert!(en_firma.iter().all(|s| s.lexico && s.path.is_empty()));
+    // Campo de struct.
+    assert_eq!(sites_named(&facts, "EnCampo").len(), 1, "EnCampo en campo");
+    // Literales compuestos: directo y como elemento de slice.
+    assert_eq!(
+        sites_named(&facts, "EnLiteral").len(),
+        2,
+        "EnLiteral en literales"
+    );
+}
+
+#[test]
+fn go_tipo_en_conversion_asercion_y_switch_es_uso() {
+    let facts = extract_go(FORMAS_DE_TIPO).expect("go extrae");
+    assert_eq!(
+        sites_named(&facts, "EnConversion").len(),
+        1,
+        "EnConversion en conversión"
+    );
+    assert_eq!(
+        sites_named(&facts, "EnAsercion").len(),
+        1,
+        "EnAsercion en aserción"
+    );
+    assert_eq!(
+        sites_named(&facts, "EnSwitch").len(),
+        1,
+        "EnSwitch en switch de tipo"
+    );
+    assert_eq!(
+        sites_named(&facts, "EnSwitchPuntero").len(),
+        1,
+        "EnSwitchPuntero en switch de tipo"
+    );
+}
+
+#[test]
+fn go_tipo_en_parametros_de_tipo_es_uso() {
+    let facts = extract_go(FORMAS_DE_TIPO).expect("go extrae");
+    // Argumento de tipo: Caja[EnArgumento].
+    assert_eq!(
+        sites_named(&facts, "EnArgumento").len(),
+        1,
+        "EnArgumento como argumento de tipo"
+    );
+    // Restricción de un parámetro de tipo.
+    assert_eq!(
+        sites_named(&facts, "EnRestriccion").len(),
+        2,
+        "EnRestriccion como restricción y resultado"
+    );
+    // El parámetro de tipo T no es un símbolo del paquete: su nombre
+    // como tipo de parámetro o resultado está tapado por él mismo.
+    assert!(sites_named(&facts, "T").is_empty(), "T es parámetro de tipo");
+}
+
+#[test]
+fn go_tipo_embebido_es_uso() {
+    let facts = extract_go(FORMAS_DE_TIPO).expect("go extrae");
+    assert_eq!(
+        sites_named(&facts, "EmbebidaDesnuda").len(),
+        1,
+        "embebida directa"
+    );
+    assert_eq!(
+        sites_named(&facts, "EmbebidaPuntero").len(),
+        1,
+        "embebida puntero"
+    );
+    // Embebida calificada: viaja como miembro del paquete importado.
+    let remota = sites_named(&facts, "Remota");
+    assert_eq!(remota.len(), 1, "embebida calificada: {:?}", facts.ref_sites);
+    assert!(!remota[0].lexico && remota[0].path == "srv.Remota");
+    assert!(sites_named(&facts, "srv").is_empty(), "srv es calificador");
+}
+
+#[test]
+fn go_constante_y_variable_en_expresion_es_uso() {
+    let src = r#"package demo
+
+import srv "example.com/m/srv"
+
+const LimiteO = 3
+const OtroLimite = LimiteO + 1
+
+type PatronO struct{}
+
+var patronO = PatronO{}
+var destinoO = "x"
+
+func uso() int {
+	_ = LimiteO * 2
+	var arreglo [LimiteO]int
+	_ = arreglo
+	destinoO = "y"
+	_ = destinoO
+	_ = srv.ConstanteO
+	_ = srv.VariableO
+	patronO.Buscar()
+	return OtroLimite
+}
+"#;
+    let facts = extract_go(src).expect("go extrae");
+    // Constante del paquete en expresiones: inicializador de otra
+    // constante, multiplicación, longitud de arreglo y retorno.
+    let limite = sites_named(&facts, "LimiteO");
+    assert!(limite.len() >= 3, "LimiteO usada: {:?}", facts.ref_sites);
+    assert!(limite.iter().all(|s| s.lexico));
+    assert_eq!(sites_named(&facts, "OtroLimite").len(), 1, "OtroLimite");
+    // Variable del paquete asignada y leída.
+    assert_eq!(sites_named(&facts, "destinoO").len(), 2, "destinoO");
+    // Receptor de una llamada: la variable es el sitio léxico y el
+    // método el selector, como siempre.
+    assert_eq!(sites_named(&facts, "patronO").len(), 1, "patronO receptor");
+    let buscar = sites_named(&facts, "Buscar");
+    assert_eq!(buscar.len(), 1, "Buscar selector");
+    assert!(!buscar[0].lexico && buscar[0].path == "patronO.Buscar");
+    // Calificadas en cualquier expresión, no solo llamadas.
+    for (nombre, camino) in [("ConstanteO", "srv.ConstanteO"), ("VariableO", "srv.VariableO")] {
+        let sitios = sites_named(&facts, nombre);
+        assert_eq!(sitios.len(), 1, "{nombre} calificada");
+        assert!(!sitios[0].lexico && sitios[0].path == camino, "{nombre}");
+    }
+}
+
+#[test]
+fn go_declaracion_propia_no_es_uso() {
+    let src = "package demo\n\ntype SoloDeclarada struct{}\n\nconst NuncaUsada = 1\n\nvar NuncaDeclarada = 2\n\nfunc nuncaLlamada() {}\n";
+    let facts = extract_go(src).expect("go extrae");
+    for nombre in ["SoloDeclarada", "NuncaUsada", "NuncaDeclarada", "nuncaLlamada"] {
+        assert!(
+            sites_named(&facts, nombre).is_empty(),
+            "{nombre} solo se declara: {:?}",
+            facts.ref_sites
+        );
+    }
+}
+
+#[test]
+fn go_clave_de_campo_en_literal_no_es_uso() {
+    let src = "package demo\n\ntype ConClave struct { ValorClave int }\n\nfunc arma() ConClave {\n\treturn ConClave{ValorClave: 3}\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert!(sites_named(&facts, "ValorClave").is_empty(), "la clave no usa");
+    assert_eq!(sites_named(&facts, "ConClave").len(), 2, "el tipo sí: firma y literal");
+}
+
+#[test]
+fn go_tapado_por_parametro_local_y_tipo_no_es_uso() {
+    let src = r#"package demo
+
+type TapadoO struct{}
+
+var valorTapado = 1
+
+func conParametro(TapadoO TapadoO, valorTapado int) int {
+	_ = TapadoO
+	return valorTapado
+}
+
+func conLocal() int {
+	TapadoO := TapadoO{}
+	_ = TapadoO
+	valorTapado := 2
+	return valorTapado
+}
+
+func conTipoLocal() TapadoO {
+	type TapadoO struct{ x int }
+	_ = TapadoO{}
+	return TapadoO{}
+}
+
+func libre() int {
+	return valorTapado
+}
+
+func parDevuelto() (int, error) { return 1, nil }
+
+func conRhsPropio() int {
+	parDevuelto, err := parDevuelto()
+	_ = err
+	return parDevuelto
+}
+"#;
+    let facts = extract_go(src).expect("go extrae");
+    // TapadoO: el tipo del parámetro, el tipo de resultado libre y el
+    // lado derecho del `:=` sí son uso (3): tipos y valores tienen
+    // ámbitos separados, y el lado derecho se evalúa antes de ligar
+    // el nombre nuevo. El cuerpo tapado por el parámetro, por el
+    // local y por el tipo local de conTipoLocal no suma.
+    let tapado = sites_named(&facts, "TapadoO");
+    assert_eq!(tapado.len(), 3, "solo usos libres: {:?}", facts.ref_sites);
+    // valorTapado: tapado por parámetro y por local; libre sí usa.
+    let valor = sites_named(&facts, "valorTapado");
+    assert_eq!(valor.len(), 1, "solo el uso libre: {:?}", facts.ref_sites);
+    // El lado derecho de su propio `:=` no está tapado por él:
+    // `parDevuelto, err := parDevuelto()` sí usa la función, y el
+    // retorno posterior ya es la variable local.
+    assert_eq!(
+        sites_named(&facts, "parDevuelto").len(),
+        1,
+        "solo el lado derecho: {:?}",
+        facts.ref_sites
+    );
+}
+
+#[test]
+fn go_predeclarado_no_es_uso() {
+    let src = "package demo\n\nfunc f(x any) int {\n\ts := string(rune(65))\n\t_ = x.(string)\n\tif s == \"\" || len(s) == len(nil) {\n\t\treturn 0\n\t}\n\treturn int(len(s))\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    for nombre in ["string", "rune", "any", "int", "len", "nil"] {
+        assert!(
+            sites_named(&facts, nombre).is_empty(),
+            "{nombre} es predeclarado: {:?}",
+            facts.ref_sites
+        );
+    }
+}
+
+#[test]
+fn go_valor_de_metodo_sin_llamar_no_es_sitio() {
+    // T-ONB-02, punto 4: el valor de método devuelto (la función de
+    // limpieza que retorna un constructor) no es llamada ni argumento
+    // de llamada: queda fuera aquí y se reporta aparte.
+    let src = "package demo\n\ntype limpiador struct{}\n\nfunc (p *limpiador) apagar() {}\n\nfunc abre() (*limpiador, func()) {\n\tp := &limpiador{}\n\treturn p, p.apagar\n}\n\nfunc cierra(p *limpiador) {\n\tp.apagar()\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    let apagar = sites_named(&facts, "apagar");
+    assert_eq!(apagar.len(), 1, "solo la llamada: {:?}", facts.ref_sites);
+    assert!(!apagar[0].lexico && apagar[0].path == "p.apagar");
 }

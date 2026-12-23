@@ -33,13 +33,22 @@
 //! the local key with the same marker as the imported name. Only a real
 //! rename lands in `alias` (`f` → `"fmt"`), like the Rust row's `as`.
 //!
-//! Reference sites are calls: a bare `F(…)` is lexical (weight `1.0`,
-//! like Python's), a `pkg.F(…)` / `x.M(…)` selector carries the field
-//! name at attribute weight (`0.25`, `lexico` false) with the written
-//! `operand.field` as its path. A bare identifier or selector passed as
-//! a call argument (`http.HandleFunc("/", h)`, `sort.Slice(x, less)`)
-//! is a function used as a value and counts as a use, with the same
-//! weights (T-RUST-19AM). A grammar `ERROR` node never discards
+//! Reference sites are uses of a name: a bare identifier or type name
+//! is lexical (weight `1.0`, like Python's), a selector (`pkg.F(…)`,
+//! `x.M(…)`, a package member in any expression) or a qualified type
+//! (`srv.Widget` in a signature) carries the member name at attribute
+//! weight (`0.25`, `lexico` false) with the written `operand.field` /
+//! `package.Name` as its path. Calls are only one of the forms: type
+//! names in signatures, fields, composite literals, conversions, type
+//! assertions and type switches, type arguments and embedded fields,
+//! and package-level consts/vars in any expression (also as the
+//! receiver of a call, `patron.Find(…)`) count as uses too
+//! (T-ONB-02). A selector that is neither a call, a direct call
+//! argument nor a package-qualified member — a method value such as
+//! `return p.apagar` — is not a site here. Declarations, field
+//! keys of a literal, names shadowed by a local, parameter or type
+//! parameter, and predeclared identifiers are not uses. A grammar
+//! `ERROR` node never discards
 //! the file: extraction proceeds over the recovered tree exactly like
 //! the Rust row (T-RUST-04Q3), and an unparseable text yields empty
 //! facts — never a panic, never `None` (the panic barrier in
@@ -162,11 +171,292 @@ fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
                     }
                 }
             }
+            "type_switch_statement" => {
+                // `switch v := x.(type)`: el alias liga `v` como un
+                // `:=`; con `=` es asignación a un nombre ya ligado y
+                // no declara nada nuevo.
+                if let Some(alias) = n.child_by_field_name("alias") {
+                    let hasta_alias = &src[n.start_byte()..alias.end_byte()];
+                    if hasta_alias.contains(":=") {
+                        for w in crate::walk_nodes(alias) {
+                            if w.kind() == "identifier" {
+                                out.insert((line_of(w), text(w, src).to_owned()));
+                            }
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         stack.extend(children_of(n));
     }
     out
+}
+
+/// Identificadores predeclarados de Go (tipos, constantes, valor cero
+/// y funciones del lenguaje): nombrarlos no es usar un símbolo del
+/// proyecto (T-ONB-02, punto 2).
+const PREDECLARADOS_GO: &[&str] = &[
+    "any", "append", "bool", "byte", "cap", "clear", "close", "comparable", "complex",
+    "complex128", "complex64", "copy", "delete", "error", "false", "float32", "float64",
+    "imag", "int", "int16", "int32", "int64", "int8", "iota", "len", "make", "max", "min",
+    "new", "nil", "panic", "print", "println", "real", "recover", "rune", "string", "true",
+    "uint", "uint16", "uint32", "uint64", "uint8", "uintptr",
+];
+
+fn es_predeclarado_go(name: &str) -> bool {
+    PREDECLARADOS_GO.binary_search(&name).is_ok()
+}
+
+/// El campo del padre para el que este nodo es hijo (`name`, `type`,
+/// `operand`, `function`, …), o `None` si no tiene padre o el campo no
+/// tiene nombre. tree-sitter no guarda el índice del hijo en el nodo:
+/// se busca por id entre los hijos.
+fn field_role(node: Node) -> Option<&'static str> {
+    let parent = node.parent()?;
+    let idx = (0..parent.child_count())
+        .find(|&i| parent.child(i).is_some_and(|c| c.id() == node.id()))?;
+    parent.field_name_for_child(u32::try_from(idx).ok()?)
+}
+
+/// Nombres de los parámetros de tipo declarados en un nodo (`List[T]`,
+/// `func F[T any](…)`): el campo `type_parameters`, con cada
+/// `type_parameter_declaration` aportando su nombre.
+fn type_param_names(decl: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let Some(tp) = decl.child_by_field_name("type_parameters") else {
+        return out;
+    };
+    for n in crate::walk_nodes(tp) {
+        if n.kind() == "type_parameter_declaration" {
+            if let Some(name) = n.child_by_field_name("name") {
+                out.insert(text(name, src).to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Nombres de los tipos declarados dentro de un ámbito, sin bajar a
+/// los literales de función anidados (abren su propio ámbito).
+fn local_type_names(scope: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut stack: Vec<Node> = children_of(scope);
+    while let Some(n) = stack.pop() {
+        if n.kind() == "func_literal" {
+            continue;
+        }
+        if n.kind() == "type_spec" || n.kind() == "type_alias" {
+            if let Some(name) = n.child_by_field_name("name") {
+                out.insert(text(name, src).to_owned());
+            }
+        }
+        stack.extend(children_of(n));
+    }
+    out
+}
+
+/// Nombres ligados en un ámbito (función, método o literal de función)
+/// en el espacio de valores: parámetros (receptor incluido),
+/// resultados, locales y parámetros de tipo, más los tipos declarados
+/// dentro del ámbito. Los literales de función anidados abren su
+/// propio ámbito y no aportan hacia afuera, como en `bound_names`.
+fn scope_bound_names(scope: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = bound_names(scope, src)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    out.extend(type_param_names(scope, src));
+    out.extend(local_type_names(scope, src));
+    out
+}
+
+/// Nombres del lado izquierdo de un `:=` o de un `range` (los que la
+/// declaración liga), para saber si un uso está en su lado derecho.
+fn lhs_names(decl: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    if let Some(left) = decl.child_by_field_name("left") {
+        for w in crate::walk_nodes(left) {
+            if w.kind() == "identifier" {
+                out.insert(text(w, src).to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// ¿El nombre de este nodo está tapado por un local, parámetro,
+/// parámetro de tipo o tipo local de algún ámbito que lo encierra?
+/// `scopes` trae, por id de función/método/literal, sus nombres
+/// ligados de valor, que solo tapan dentro del `body` (un parámetro
+/// no tapa el tipo de otro parámetro); `tipos` trae los parámetros
+/// de tipo de cada declaración genérica, que tapan en toda su firma;
+/// `tipos_locales` trae los tipos declarados en cada cuerpo. Tipos y
+/// valores son espacios de nombres distintos en Go: un
+/// `type_identifier` solo lo tapan un parámetro de tipo o un tipo
+/// local, nunca una variable. El lado derecho de un `:=` (o de un
+/// `range`) se evalúa antes de ligar sus nombres: un uso ahí no lo
+/// tapa la ligadura de esa misma declaración (`sh, err := sh()`).
+fn sombreado(
+    node: Node,
+    src: &str,
+    scopes: &BTreeMap<usize, BTreeSet<String>>,
+    tipos: &BTreeMap<usize, BTreeSet<String>>,
+    tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
+) -> bool {
+    let name = text(node, src);
+    let es_tipo = node.kind() == "type_identifier";
+    let mut cur = node;
+    let mut en_rhs_propio = false;
+    while let Some(p) = cur.parent() {
+        let rol = field_role(cur);
+        if rol == Some("right")
+            && matches!(p.kind(), "short_var_declaration" | "range_clause")
+            && lhs_names(p, src).contains(name)
+        {
+            en_rhs_propio = true;
+        }
+        if let Some(params) = tipos.get(&p.id()) {
+            if params.contains(name) {
+                return true;
+            }
+        }
+        if rol == Some("body") {
+            if es_tipo {
+                if let Some(locales) = tipos_locales.get(&p.id()) {
+                    if locales.contains(name) {
+                        return true;
+                    }
+                }
+            } else if !en_rhs_propio {
+                if let Some(bound) = scopes.get(&p.id()) {
+                    if bound.contains(name) {
+                        return true;
+                    }
+                }
+            }
+            if scopes.contains_key(&p.id()) {
+                en_rhs_propio = false;
+            }
+        }
+        cur = p;
+    }
+    false
+}
+
+/// ¿Este `identifier`/`type_identifier` es la propia declaración y no
+/// un uso? Cubre el campo `name` (función, método, tipo, variable o
+/// constante de paquete, parámetro, parámetro de tipo), el lado
+/// izquierdo de `:=` y de `range`, el alias de un `switch` de tipo y
+/// la clave de campo de un literal compuesto (`T{campo: v}`).
+fn es_declaracion(node: Node, src: &str) -> bool {
+    if field_role(node) == Some("name") {
+        return true;
+    }
+    // La clave de un literal: identifier directo bajo literal_element
+    // que es el campo `key` de un keyed_element.
+    if let Some(parent) = node.parent() {
+        if parent.kind() == "literal_element" {
+            if let Some(gp) = parent.parent() {
+                if gp.kind() == "keyed_element" && field_role(parent) == Some("key") {
+                    return true;
+                }
+            }
+        }
+        if matches!(parent.kind(), "import_spec" | "package_clause") {
+            return true;
+        }
+    }
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        let role = field_role(cur);
+        match (p.kind(), role) {
+            ("short_var_declaration", Some("left")) => return true,
+            ("range_clause", Some("left")) => return true,
+            ("type_switch_statement", Some("alias")) => {
+                // Solo declara con `:=`; con `=` el alias es uso.
+                let upto = &src[p.start_byte()..cur.end_byte()];
+                if upto.contains(":=") {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        cur = p;
+    }
+    false
+}
+
+/// ¿Un `identifier`/`type_identifier` cuenta como uso de un nombre
+/// (T-ONB-02)? No: predeclarados, declaraciones, la clave de un
+/// literal, el nombre de un tipo ya cubierto por su `qualified_type`,
+/// el calificador de paquete de un selector (`srv` en `srv.F()` no es
+/// el símbolo `srv`, manda el sitio del selector) ni un nombre tapado
+/// por un ámbito que lo encierra.
+fn es_uso_de_nombre(
+    node: Node,
+    src: &str,
+    imports: &BTreeMap<String, ImportBinding>,
+    scopes: &BTreeMap<usize, BTreeSet<String>>,
+    tipos: &BTreeMap<usize, BTreeSet<String>>,
+    tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
+) -> bool {
+    let name = text(node, src);
+    if name.is_empty() || name == "_" || es_predeclarado_go(name) {
+        return false;
+    }
+    if es_declaracion(node, src) {
+        return false;
+    }
+    if let Some(parent) = node.parent() {
+        if parent.kind() == "qualified_type" {
+            return false;
+        }
+        if node.kind() == "identifier"
+            && parent.kind() == "selector_expression"
+            && field_role(node) == Some("operand")
+            && imports.contains_key(name)
+            && !sombreado(node, src, scopes, tipos, tipos_locales)
+        {
+            return false;
+        }
+    }
+    !sombreado(node, src, scopes, tipos, tipos_locales)
+}
+
+/// ¿Un `selector_expression` lleva sitio de referencia? Como hasta
+/// T-ONB-02: la función de una llamada y el argumento directo de una
+/// llamada (función usada como valor). Nuevo: un miembro de paquete
+/// calificado en cualquier expresión (`pkg.Constante`), con el
+/// operando importado y no tapado. Un valor de método a secas
+/// (`p.apagar` devuelto) no entra: es la causa ajena investigada
+/// en T-ONB-02, punto 4.
+fn es_sitio_selector(
+    node: Node,
+    src: &str,
+    imports: &BTreeMap<String, ImportBinding>,
+    scopes: &BTreeMap<usize, BTreeSet<String>>,
+    tipos: &BTreeMap<usize, BTreeSet<String>>,
+    tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
+) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if parent.kind() == "call_expression" && field_role(node) == Some("function") {
+        return true;
+    }
+    if parent.kind() == "argument_list" {
+        return true;
+    }
+    if let Some(op) = node.child_by_field_name("operand") {
+        if op.kind() == "identifier" {
+            let name = text(op, src);
+            if imports.contains_key(name) && !sombreado(op, src, scopes, tipos, tipos_locales) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Kind-only shape of a node down to a fixed depth — never text, so
@@ -710,77 +1000,82 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         );
     }
 
-    // Reference sites: calls in walk order.
-    let mut ref_sites: Vec<RefSite> = Vec::new();
+    // Reference sites (T-ONB-02): every use of a name in walk order,
+    // not only calls. Bare identifiers and type names travel lexical
+    // (`1.0`); selectors and qualified types travel with their written
+    // path at attribute weight (`0.25`, `lexico` false), like calls
+    // always did. Functions used as values keep counting (T-RUST-19AM):
+    // a bare identifier or selector that is a direct call argument
+    // (`http.HandleFunc("/", h)`) is visited here like any other use.
+    // Declaration names, literal field keys, shadowed names and
+    // predeclared identifiers never become sites (`es_uso_de_nombre`);
+    // locals still shadow downstream through `locales` as well.
+    let mut scopes: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut tipos: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut tipos_locales: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     for &n in &nodes {
-        if n.kind() != "call_expression" {
-            continue;
-        }
-        let Some(fun) = n.child_by_field_name("function") else {
-            continue;
-        };
-        match fun.kind() {
-            "identifier" => {
-                ref_sites.push(RefSite {
-                    line: line_of(fun),
-                    name: text(fun, src).to_owned(),
-                    fuerza: 1.0,
-                    lexico: true,
-                    path: String::new(),
-                });
+        match n.kind() {
+            "function_declaration" | "method_declaration" | "func_literal" => {
+                scopes.insert(n.id(), scope_bound_names(n, src));
+                tipos.insert(n.id(), type_param_names(n, src));
+                tipos_locales.insert(n.id(), local_type_names(n, src));
             }
-            "selector_expression" => {
-                let (Some(operand), Some(field)) = (
-                    fun.child_by_field_name("operand"),
-                    fun.child_by_field_name("field"),
-                ) else {
-                    continue;
-                };
-                ref_sites.push(RefSite {
-                    line: line_of(fun),
-                    name: text(field, src).to_owned(),
-                    fuerza: 0.25,
-                    lexico: false,
-                    path: format!("{}.{}", text(operand, src), text(field, src)),
-                });
+            "type_spec" | "type_alias" => {
+                tipos.insert(n.id(), type_param_names(n, src));
             }
             _ => {}
         }
-        // Functions used as values count as uses (T-RUST-19AM):
-        // `http.HandleFunc("/", h)` or `sort.Slice(x, less)` keep `h`
-        // and `less` alive. Bare identifiers travel lexical (locals
-        // still shadow them downstream); selectors travel with their
-        // written path, like calls.
-        if let Some(args) = n.child_by_field_name("arguments") {
-            for arg in children_of(args).into_iter().filter(|c| c.is_named()) {
-                match arg.kind() {
-                    "identifier" => {
-                        ref_sites.push(RefSite {
-                            line: line_of(arg),
-                            name: text(arg, src).to_owned(),
-                            fuerza: 1.0,
-                            lexico: true,
-                            path: String::new(),
-                        });
-                    }
-                    "selector_expression" => {
-                        let (Some(operand), Some(field)) = (
-                            arg.child_by_field_name("operand"),
-                            arg.child_by_field_name("field"),
-                        ) else {
-                            continue;
-                        };
-                        ref_sites.push(RefSite {
-                            line: line_of(arg),
-                            name: text(field, src).to_owned(),
-                            fuerza: 0.25,
-                            lexico: false,
-                            path: format!("{}.{}", text(operand, src), text(field, src)),
-                        });
-                    }
-                    _ => {}
+    }
+    let mut ref_sites: Vec<RefSite> = Vec::new();
+    for &n in &nodes {
+        match n.kind() {
+            "identifier" | "type_identifier" => {
+                if es_uso_de_nombre(n, src, &imports, &scopes, &tipos, &tipos_locales) {
+                    ref_sites.push(RefSite {
+                        line: line_of(n),
+                        name: text(n, src).to_owned(),
+                        fuerza: 1.0,
+                        lexico: true,
+                        path: String::new(),
+                    });
                 }
             }
+            "selector_expression" => {
+                if es_sitio_selector(n, src, &imports, &scopes, &tipos, &tipos_locales) {
+                    let (Some(operand), Some(field)) = (
+                        n.child_by_field_name("operand"),
+                        n.child_by_field_name("field"),
+                    ) else {
+                        continue;
+                    };
+                    ref_sites.push(RefSite {
+                        line: line_of(n),
+                        name: text(field, src).to_owned(),
+                        fuerza: 0.25,
+                        lexico: false,
+                        path: format!("{}.{}", text(operand, src), text(field, src)),
+                    });
+                }
+            }
+            "qualified_type" => {
+                let (Some(pkg), Some(name)) = (
+                    n.child_by_field_name("package"),
+                    n.child_by_field_name("name"),
+                ) else {
+                    continue;
+                };
+                let name = text(name, src);
+                if !name.is_empty() && name != "_" {
+                    ref_sites.push(RefSite {
+                        line: line_of(n),
+                        name: name.to_owned(),
+                        fuerza: 0.25,
+                        lexico: false,
+                        path: format!("{}.{}", text(pkg, src), name),
+                    });
+                }
+            }
+            _ => {}
         }
     }
 

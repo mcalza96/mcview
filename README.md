@@ -961,10 +961,12 @@ mcview hook --setup opencode   # a plugin for ~/.config/opencode/plugin/mcview.j
 Grok also reads the hooks in `~/.claude/settings.json`, so install them in one of the two places,
 not both. Claude Code resets what was shown on the `SessionStart` that follows a compaction, so
 its setup has no `PreCompact`; Grok's compaction never fires `SessionStart`, so its setup uses
-`PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there only the edit hook
-adds context. The opencode plugin appends the orientation to the result of the read or edit
-(opencode plugin API v2); if the opencode service does not see your shell's `PATH`, set
-`MCVIEW_BIN` to the binary's path.
+`PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there the read, edit
+and shell hooks add the context. The opencode plugin appends the orientation to the result of the
+read, edit or shell command (opencode plugin API v2) and, after a compaction, orients each file
+again; it has no session start, so it adds neither the guide nor the line that names the files
+already oriented, and does not refresh the index in the background. If the opencode service does
+not see your shell's `PATH`, set `MCVIEW_BIN` to the binary's path.
 
 ---
 

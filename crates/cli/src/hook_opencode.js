@@ -4,9 +4,10 @@
 // shared between reading and editing; before a shell command that names a
 // file it will write, the same orientation runs ahead of the command; after a
 // shell command, its result carries the orientation of a file the command
-// changed. It asks `mcview hook`, the same entry the Claude Code and Grok
-// hooks use. Fail-open: any error, a missing index or a slow view adds nothing
-// and never blocks the tool.
+// changed; after a compaction, each file is oriented again. It asks
+// `mcview hook`, the same entry the Claude Code and Grok hooks use. Fail-open:
+// any error, a missing index or a slow view adds nothing and never blocks the
+// tool.
 import { spawnSync } from "node:child_process";
 
 const EDIT = new Set(["edit", "write", "multiedit"]);
@@ -95,21 +96,32 @@ export default {
     });
     await ctx.tool.hook("execute.after", async (event) => {
       try {
-        let note = notes.get(event.id);
+        const found = [notes.get(event.id)];
         notes.delete(event.id);
-        if (!note && SHELL.has(String(event.tool || "").toLowerCase())) {
+        if (SHELL.has(String(event.tool || "").toLowerCase())) {
           const input = event.input || {};
-          note = ask({
+          // Asked even with a note from before: the command may have changed
+          // a second file that its text does not name.
+          found.push(ask({
             hook_event_name: "PostToolUse",
             tool_name: "Bash",
             session_id: event.sessionID || "opencode",
             cwd: cwd(),
             tool_input: { command: input.command || input.cmd || "" },
-          });
+          }));
         }
+        const note = found.filter(Boolean).join("\n\n");
         if (!note) return;
         if (event.result !== undefined) event.result = append(event.result, note);
       } catch {}
     });
+    // A compaction erases the orientations from the model's context: forget
+    // what was shown, so each file is oriented again. Not awaited: the stream
+    // lives as long as the plugin.
+    (async () => {
+      for await (const event of ctx.event.subscribe({ types: ["session.compaction.ended"] })) {
+        ask({ hook_event_name: "PostCompact", session_id: event.data.sessionID, cwd: cwd() });
+      }
+    })().catch(() => {});
   },
 };

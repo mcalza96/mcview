@@ -1689,8 +1689,8 @@ fn setup(target: Option<&str>) -> i32 {
             println!(
                 "# Save as ~/.grok/hooks/mcview.json. Skip it if the Claude Code hooks are\n\
                  # already in ~/.claude/settings.json: Grok reads that file too.\n\
-                 # Grok's SessionStart shows text to you, not to the model, so only the\n\
-                 # edit hook adds context there.\n{}",
+                 # Grok's SessionStart shows text to you, not to the model, so there the\n\
+                 # read, edit and shell hooks add the context.\n{}",
                 serde_json::to_string_pretty(&cfg).unwrap()
             );
             0

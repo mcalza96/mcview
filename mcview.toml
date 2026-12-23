@@ -9,7 +9,7 @@ language = "rust"
 [roots]
 # Raíces literales por prefijo (sin glob): los examples se enumeran uno a
 # uno; `crates/*/examples/` no matchearía ningún archivo (T-RUST-16A).
-dirs = ["crates/cli/src/main.rs", "xtask/src/main.rs", "crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/", "crates/extract/examples/", "crates/index/examples/", "crates/views/examples/"]
+dirs = ["crates/cli/src/main.rs", "xtask/src/main.rs", "crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/", "crates/index/examples/"]
 product_dirs = ["crates/cli/src/main.rs"]
 
 [modules]
@@ -44,7 +44,7 @@ status = ["crates/cli/src/cmd_status.rs:run"]
 
 [areas]
 test = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]
-auxiliary = ["crates/extract/examples/", "crates/views/examples/"]
+auxiliary = ["crates/index/examples/"]
 
 [duplicates]
 exclude = ["crates/cli/tests/", "crates/extract/tests/", "crates/facts/tests/", "crates/graph/tests/", "crates/views/tests/"]

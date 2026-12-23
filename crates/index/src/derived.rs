@@ -405,200 +405,208 @@ pub(crate) fn homonym_entries(
     facts: &BTreeMap<String, FileFacts>,
     cfg: &FactsConfig,
 ) -> Vec<mcview_views::homonyms::HomonymEntry> {
+    facts
+        .iter()
+        .flat_map(|(rel, ff)| homonym_entries_of(rel, ff, cfg))
+        .collect()
+}
+
+/// The entries of one file (see [`homonym_entries`]).
+pub(crate) fn homonym_entries_of(
+    rel: &str,
+    ff: &FileFacts,
+    cfg: &FactsConfig,
+) -> Vec<mcview_views::homonyms::HomonymEntry> {
     use mcview_views::homonyms::HomonymEntry;
-    let mut ordered: Vec<(&String, &FileFacts)> = facts.iter().collect();
-    ordered.sort_by(|a, b| a.0.cmp(b.0));
     let mut out = Vec::new();
-    for (rel, ff) in ordered {
-        if cfg.excluded_from_duplicates(rel) || cfg.area_of(rel) == "test" {
+    if cfg.excluded_from_duplicates(rel) || cfg.area_of(rel) == "test" {
+        return out;
+    }
+    // T-RUST-19AS: el código externo no produce homónimos ni copias
+    // entre tipos (ambos salen de estas entradas): se lee para
+    // resolver, pero sus copias no forman grupo.
+    if cfg.is_external(rel) {
+        return out;
+    }
+    // T-RUST-18Y: delegation evidence rides on the entries so the
+    // chokepoint (`analyze`) can tell a layered call apart from a
+    // real divergence. `file_refs` is per file: the names it
+    // references outside every symbol range — exactly what the
+    // graph files under `module_refs` (a static `import { f }`
+    // surfaces as ordinary identifier sites, so the import itself
+    // is the evidence; no import table needed). `calls` below is
+    // per function. Both travel as bare names (the graph's
+    // by-name pass).
+    let mut file_refs: Vec<String> = ff
+        .ref_sites
+        .iter()
+        .filter(|s| !s.name.is_empty())
+        .filter(|s| {
+            !ff.symbols
+                .iter()
+                .any(|o| o.line <= s.line && s.line <= o.end)
+        })
+        // Issue #163: a reference whose resolved path is a symbol of
+        // this same file (`use super::{f}` in a test module, `use
+        // self::f`) is the file naming itself, never another layer.
+        // Only the Rust row resolves paths; elsewhere `path` is empty
+        // and nothing changes.
+        .filter(|s| {
+            s.path.is_empty()
+                || !ff.symbols.iter().any(|o| {
+                    o.name == s.name
+                        && (if o.module.is_empty() {
+                            s.path == o.name
+                        } else {
+                            s.path == format!("{}::{}", o.module, o.name)
+                        })
+                })
+        })
+        .map(|s| s.name.clone())
+        .collect();
+    file_refs.sort();
+    file_refs.dedup();
+    for sym in &ff.symbols {
+        if sym.kind != "function" {
             continue;
         }
-        // T-RUST-19AS: el código externo no produce homónimos ni copias
-        // entre tipos (ambos salen de estas entradas): se lee para
-        // resolver, pero sus copias no forman grupo.
-        if cfg.is_external(rel) {
+        if crate::has_test_decorator(Some(&ff.decorators), sym.line, &sym.name) {
             continue;
         }
-        // T-RUST-18Y: delegation evidence rides on the entries so the
-        // chokepoint (`analyze`) can tell a layered call apart from a
-        // real divergence. `file_refs` is per file: the names it
-        // references outside every symbol range — exactly what the
-        // graph files under `module_refs` (a static `import { f }`
-        // surfaces as ordinary identifier sites, so the import itself
-        // is the evidence; no import table needed). `calls` below is
-        // per function. Both travel as bare names (the graph's
-        // by-name pass).
-        let mut file_refs: Vec<String> = ff
-            .ref_sites
+        let skel = ff
+            .skeletons
             .iter()
-            .filter(|s| !s.name.is_empty())
-            .filter(|s| {
-                !ff.symbols
-                    .iter()
-                    .any(|o| o.line <= s.line && s.line <= o.end)
-            })
-            // Issue #163: a reference whose resolved path is a symbol of
-            // this same file (`use super::{f}` in a test module, `use
-            // self::f`) is the file naming itself, never another layer.
-            // Only the Rust row resolves paths; elsewhere `path` is empty
-            // and nothing changes.
-            .filter(|s| {
-                s.path.is_empty()
-                    || !ff.symbols.iter().any(|o| {
-                        o.name == s.name
-                            && (if o.module.is_empty() {
-                                s.path == o.name
-                            } else {
-                                s.path == format!("{}::{}", o.module, o.name)
-                            })
-                    })
-            })
+            .find(|e| e.line == sym.line && e.name == sym.name)
+            .and_then(|e| e.skeleton.clone())
+            .unwrap_or_default();
+        if skel.is_empty() {
+            continue;
+        }
+        let top_level = !ff.symbols.iter().any(|o| {
+            (o.kind == "function" || o.kind == "class")
+                && o.line <= sym.line
+                && sym.end <= o.end
+                && (o.line < sym.line || sym.end < o.end)
+        });
+        // T-RUST-18Y retorno 1: delegation evidence rides on the
+        // entries so the chokepoint (`analyze`) can tell a layered
+        // call apart from a real divergence. `calls` is bare
+        // identifier uses in this copy's range (lexical sites:
+        // recursion and `every(f)` live here — the copy calling
+        // itself, never delegation); `member_calls` is member uses
+        // (`mod.f`, `m["f"]` — non-lexical sites, the outward
+        // edge). Both use the innermost-function rule
+        // (`own_sites`): what the graph resolves into call edges.
+        // Only TypeScript emits non-lexical sites, so
+        // other languages keep `member_calls` empty (no behavior
+        // change there).
+        let own = own_sites(ff, sym);
+        let mut calls: Vec<String> = own
+            .iter()
+            .filter(|s| !s.name.is_empty() && s.lexico)
             .map(|s| s.name.clone())
             .collect();
-        file_refs.sort();
-        file_refs.dedup();
-        for sym in &ff.symbols {
-            if sym.kind != "function" {
-                continue;
-            }
-            if crate::has_test_decorator(Some(&ff.decorators), sym.line, &sym.name) {
-                continue;
-            }
-            let skel = ff
-                .skeletons
+        calls.sort();
+        calls.dedup();
+        let mut member_calls: Vec<String> = own
+            .iter()
+            .filter(|s| !s.name.is_empty() && !s.lexico)
+            .map(|s| s.name.clone())
+            .collect();
+        member_calls.sort();
+        member_calls.dedup();
+        // T-RUST-19T: the same innermost-function evidence, but
+        // only for calls written with a Rust path qualifier
+        // (`crate::m::f`, `super::f`, `self::f`, `Tipo::f`): a
+        // bare call is the copy calling itself (recursion), a
+        // path call is delegation through another layer. Rule 7
+        // reads these as delegation; `calls` stays untouched.
+        let mut qualified_calls: Vec<String> = own
+            .iter()
+            .filter(|s| !s.name.is_empty() && s.lexico)
+            .filter(|s| is_qualified_path(&s.path, &s.name))
+            .map(|s| s.name.clone())
+            .collect();
+        qualified_calls.sort();
+        qualified_calls.dedup();
+        // T-RUST-19P rule 8: the same evidence over the copy's
+        // WHOLE range, nested closures included (factories return
+        // an arrow and the shared call lives inside it) — no
+        // innermost-function filter here; rule 7 keeps `calls`.
+        let mut subtree_calls: Vec<String> = ff
+            .ref_sites
+            .iter()
+            .filter(|s| !s.name.is_empty() && s.lexico)
+            .filter(|s| sym.line <= s.line && s.line <= sym.end)
+            .map(|s| s.name.clone())
+            .collect();
+        subtree_calls.sort();
+        subtree_calls.dedup();
+        let mut subtree_member_calls: Vec<String> = ff
+            .ref_sites
+            .iter()
+            .filter(|s| !s.name.is_empty() && !s.lexico)
+            .filter(|s| sym.line <= s.line && s.line <= sym.end)
+            .map(|s| s.name.clone())
+            .collect();
+        subtree_member_calls.sort();
+        subtree_member_calls.dedup();
+        out.push(HomonymEntry {
+            name: sym.name.clone(),
+            file: rel.to_owned(),
+            line: sym.line,
+            top_level,
+            exported: homonym_exported(rel, &sym.name, &ff.default_exports, &ff.named_exports),
+            default_export: ff.default_exports.iter().any(|n| n == &sym.name),
+            skeleton: skel,
+            calls,
+            member_calls,
+            qualified_calls,
+            file_refs: file_refs.clone(),
+            // T-RUST-19AH: el tipo dueño decide qué pares se comparan
+            // (libres con libres; métodos con el mismo dueño) y el
+            // `impl Trait` nunca forma grupo por nombre.
+            owner: ff
+                .method_owners
                 .iter()
-                .find(|e| e.line == sym.line && e.name == sym.name)
-                .and_then(|e| e.skeleton.clone())
-                .unwrap_or_default();
-            if skel.is_empty() {
-                continue;
-            }
-            let top_level = !ff.symbols.iter().any(|o| {
-                (o.kind == "function" || o.kind == "class")
-                    && o.line <= sym.line
-                    && sym.end <= o.end
-                    && (o.line < sym.line || sym.end < o.end)
-            });
-            // T-RUST-18Y retorno 1: delegation evidence rides on the
-            // entries so the chokepoint (`analyze`) can tell a layered
-            // call apart from a real divergence. `calls` is bare
-            // identifier uses in this copy's range (lexical sites:
-            // recursion and `every(f)` live here — the copy calling
-            // itself, never delegation); `member_calls` is member uses
-            // (`mod.f`, `m["f"]` — non-lexical sites, the outward
-            // edge). Both use the innermost-function rule
-            // (`own_sites`): what the graph resolves into call edges.
-            // Only TypeScript emits non-lexical sites, so
-            // other languages keep `member_calls` empty (no behavior
-            // change there).
-            let own = own_sites(ff, sym);
-            let mut calls: Vec<String> = own
+                .find(|m| m.line == sym.line && m.name == sym.name)
+                .map(|m| m.owner.clone())
+                .unwrap_or_default(),
+            trait_impl: ff
+                .impl_methods
                 .iter()
-                .filter(|s| !s.name.is_empty() && s.lexico)
-                .map(|s| s.name.clone())
-                .collect();
-            calls.sort();
-            calls.dedup();
-            let mut member_calls: Vec<String> = own
+                .any(|m| m.line == sym.line && m.name == sym.name),
+            cfgs: ff
+                .cfg_conds
                 .iter()
-                .filter(|s| !s.name.is_empty() && !s.lexico)
-                .map(|s| s.name.clone())
-                .collect();
-            member_calls.sort();
-            member_calls.dedup();
-            // T-RUST-19T: the same innermost-function evidence, but
-            // only for calls written with a Rust path qualifier
-            // (`crate::m::f`, `super::f`, `self::f`, `Tipo::f`): a
-            // bare call is the copy calling itself (recursion), a
-            // path call is delegation through another layer. Rule 7
-            // reads these as delegation; `calls` stays untouched.
-            let mut qualified_calls: Vec<String> = own
-                .iter()
-                .filter(|s| !s.name.is_empty() && s.lexico)
-                .filter(|s| is_qualified_path(&s.path, &s.name))
-                .map(|s| s.name.clone())
-                .collect();
-            qualified_calls.sort();
-            qualified_calls.dedup();
-            // T-RUST-19P rule 8: the same evidence over the copy's
-            // WHOLE range, nested closures included (factories return
-            // an arrow and the shared call lives inside it) — no
-            // innermost-function filter here; rule 7 keeps `calls`.
-            let mut subtree_calls: Vec<String> = ff
-                .ref_sites
-                .iter()
-                .filter(|s| !s.name.is_empty() && s.lexico)
-                .filter(|s| sym.line <= s.line && s.line <= sym.end)
-                .map(|s| s.name.clone())
-                .collect();
-            subtree_calls.sort();
-            subtree_calls.dedup();
-            let mut subtree_member_calls: Vec<String> = ff
-                .ref_sites
-                .iter()
-                .filter(|s| !s.name.is_empty() && !s.lexico)
-                .filter(|s| sym.line <= s.line && s.line <= sym.end)
-                .map(|s| s.name.clone())
-                .collect();
-            subtree_member_calls.sort();
-            subtree_member_calls.dedup();
-            out.push(HomonymEntry {
-                name: sym.name.clone(),
-                file: rel.clone(),
-                line: sym.line,
-                top_level,
-                exported: homonym_exported(rel, &sym.name, &ff.default_exports, &ff.named_exports),
-                default_export: ff.default_exports.iter().any(|n| n == &sym.name),
-                skeleton: skel,
-                calls,
-                member_calls,
-                qualified_calls,
-                file_refs: file_refs.clone(),
-                // T-RUST-19AH: el tipo dueño decide qué pares se comparan
-                // (libres con libres; métodos con el mismo dueño) y el
-                // `impl Trait` nunca forma grupo por nombre.
-                owner: ff
-                    .method_owners
+                .filter(|c| c.line == sym.line && c.name == sym.name)
+                .map(|c| c.cfg.clone())
+                .collect(),
+            // T-RUST-19P rule 8: a bare call to a function defined
+            // in the same file reaches another project function
+            // even though it was never imported.
+            file_defs: {
+                let mut ds: Vec<String> = ff
+                    .symbols
                     .iter()
-                    .find(|m| m.line == sym.line && m.name == sym.name)
-                    .map(|m| m.owner.clone())
-                    .unwrap_or_default(),
-                trait_impl: ff
-                    .impl_methods
-                    .iter()
-                    .any(|m| m.line == sym.line && m.name == sym.name),
-                cfgs: ff
-                    .cfg_conds
-                    .iter()
-                    .filter(|c| c.line == sym.line && c.name == sym.name)
-                    .map(|c| c.cfg.clone())
-                    .collect(),
-                // T-RUST-19P rule 8: a bare call to a function defined
-                // in the same file reaches another project function
-                // even though it was never imported.
-                file_defs: {
-                    let mut ds: Vec<String> = ff
-                        .symbols
-                        .iter()
-                        .filter(|s| s.kind == "function")
-                        .map(|s| s.name.clone())
-                        .collect();
-                    ds.sort();
-                    ds.dedup();
-                    ds
-                },
-                subtree_calls,
-                subtree_member_calls,
-                // T-RUST-19P rule 8: local name → raw specifier, to
-                // tell project calls (relative specs) apart from
-                // framework/platform glue (bare specs).
-                import_specs: ff
-                    .imports
-                    .iter()
-                    .map(|(local, b)| (local.clone(), b.spec.clone()))
-                    .collect(),
-            });
-        }
+                    .filter(|s| s.kind == "function")
+                    .map(|s| s.name.clone())
+                    .collect();
+                ds.sort();
+                ds.dedup();
+                ds
+            },
+            subtree_calls,
+            subtree_member_calls,
+            // T-RUST-19P rule 8: local name → raw specifier, to
+            // tell project calls (relative specs) apart from
+            // framework/platform glue (bare specs).
+            import_specs: ff
+                .imports
+                .iter()
+                .map(|(local, b)| (local.clone(), b.spec.clone()))
+                .collect(),
+        });
     }
     out
 }

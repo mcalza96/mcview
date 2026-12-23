@@ -2088,6 +2088,8 @@ fn local_type_env<'a>(
                         mod_decls,
                     );
                     bind_pattern(&mut events, pat);
+                    // El valor también se recorre: puede traer un `match`.
+                    stack.extend(children_of(n));
                     continue;
                 }
                 let ty = if let Some(ty) = n.child_by_field_name("type") {

@@ -264,3 +264,26 @@ fn importado_deja_receptor_diferido_y_la_declaracion_exporta_el_campo() {
     assert_eq!(tupla.field, "");
     assert_eq!(tupla.index, Some(0));
 }
+
+#[test]
+fn el_match_dentro_de_un_let_con_patron_tambien_tipa_y_sombrea() {
+    let src = format!(
+        "{BASE}
+pub fn usa(v: Verdict) -> u32 {{
+    let (attribution, n) = match &v {{
+        Verdict::Red {{ attribution, .. }} => (Some(attribution.snapshot()), 1),
+        _ => (None, 2),
+    }};
+    attribution.map_or(n, |_| 0)
+}}
+pub fn sombra(o: Otro) {{
+    let (_a, _b) = {{ let o = desconocido(); o.snapshot(); (1, 2) }};
+}}
+"
+    );
+    assert_eq!(
+        paths_de(&facts(&src), "snapshot"),
+        vec!["Attribution::snapshot", ""],
+        "el patrón tipa dentro del valor del let, y un let interior sin tipo sombrea al parámetro"
+    );
+}

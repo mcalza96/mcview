@@ -32,15 +32,17 @@ fn ejecutar(raiz: &Path, cwd: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
-/// La carpeta personal que toca con las variables puestas por `ejecutar`.
+/// La carpeta personal que toca con las variables puestas por `ejecutar`,
+/// con el separador de la plataforma (en Windows, `join("a/b")` conserva `/`).
 fn destino_esperado(raiz: &Path, agente: &str) -> PathBuf {
-    match agente {
+    let ruta = match agente {
         "claude" => raiz.join("claude-config/skills/mcview"),
         "codex" => raiz.join("home/.agents/skills/mcview"),
         "opencode" => raiz.join("xdg-config/opencode/skills/mcview"),
         "grok" => raiz.join("grok-home/skills/mcview"),
         otro => panic!("agente {otro} no está en este candado"),
-    }
+    };
+    ruta.components().collect()
 }
 
 fn json_de(s: &str) -> serde_json::Value {

@@ -704,3 +704,21 @@ fn go_valor_de_metodo_sin_llamar_no_es_sitio() {
     assert_eq!(apagar.len(), 1, "solo la llamada: {:?}", facts.ref_sites);
     assert!(!apagar[0].lexico && apagar[0].path == "p.apagar");
 }
+
+#[test]
+fn go_tabla_grande_sitios_completos() {
+    // Devolución 1 de T-ONB-02: una tabla de 20.000 filas debe salir
+    // completa (el tiempo se mide en el reporte, sin cota aquí).
+    const FILAS: usize = 20_000;
+    let mut src =
+        String::from("package grande\n\ntype P struct{ a int }\n\nconst K = 1\n\nvar T = []P{\n");
+    for _ in 0..FILAS {
+        src.push_str("P{K},\n");
+    }
+    src.push_str("}\n");
+    let facts = extract_go(&src).expect("go extrae");
+    // El `P` de `[]P` más el de cada fila; el `K` de cada fila.
+    assert_eq!(sites_named(&facts, "P").len(), FILAS + 1, "P completo");
+    assert_eq!(sites_named(&facts, "K").len(), FILAS, "K completo");
+    assert_eq!(facts.ref_sites.len(), 2 * FILAS + 1, "sitios totales");
+}

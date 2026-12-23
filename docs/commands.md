@@ -14,6 +14,7 @@
 | Does this already exist? | `--exists <file>` | `mcview_exists` |
 | Where does the system go? | `--map` | `mcview_map` |
 | What code is unused? | `--status DEAD_CANDIDATE` | `mcview_status` |
+| Where does structural debt pile up, and did this change add any? | `--debt [--since <ref>]` | — |
 | Does this connection still hold? | `--locks` · `--propose <a> <b>` | `mcview_locks` |
 | How do my repositories join? | `--seams` · `--bridges` | `mcview_seams` |
 | What did this change do to the repo? | `--diff <ref>` | `mcview_diff` |

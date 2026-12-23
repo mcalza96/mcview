@@ -20,6 +20,16 @@ pub(crate) fn seams_input(facts_cfg: &FactsConfig) -> mcview_views::seams::Proje
     }
 }
 
+/// Con `[seams]` declarado el catálogo sale vacío porque nadie extrae los
+/// literales todavía (AUD-22), no porque la declaración esté mal.
+pub(crate) const NOT_DETECTED_YET: &str =
+    "`[seams]` is declared, but this version does not detect seam literals yet:\n  \
+     the result is empty for that reason, not because of your declaration.";
+
+pub(crate) fn is_empty(cat: &mcview_views::seams::Catalog) -> bool {
+    cat.exports.is_empty() && cat.touches.is_empty() && cat.consumes.is_empty()
+}
+
 /// Espejo de `views/seams.py:print_rows` (rama declarada).
 fn print_seams(name: &str, cat: &mcview_views::seams::Catalog) {
     if !cat.declarado {
@@ -73,6 +83,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
         } else {
             let input = seams_input(&facts_cfg);
             let cat = mcview_views::seams::detect(&input);
+            if is_empty(&cat) {
+                eprintln!("  {NOT_DETECTED_YET}");
+            }
             let out = serde_json::json!({
                 "exports": cat.exports,
                 "touches": cat.touches,
@@ -90,6 +103,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
     }
     let input = seams_input(&facts_cfg);
     let cat = mcview_views::seams::detect(&input);
+    if is_empty(&cat) {
+        println!("\n  {}: {NOT_DETECTED_YET}\n", pcfg.name);
+        return;
+    }
     print_seams(&pcfg.name, &cat);
     return;
 }

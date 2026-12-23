@@ -903,10 +903,7 @@ pub fn evolution_view(
             current.clear();
             continue;
         }
-        let rel = line.replacen(&strip_prefix, "", 1);
-        if rel.ends_with(".py") {
-            current.push(rel);
-        }
+        current.push(line.replacen(&strip_prefix, "", 1));
     }
     let mut triplets: Vec<(usize, usize, f64)> = Vec::new();
     for ((a, b), &cnt) in &pairs {

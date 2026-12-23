@@ -10,13 +10,24 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     if let Some((from, to)) = &args.propose {
         let outcome =
             mcview_views::locks::propose(vgraph, &pcfg, &rank, from, to, 10);
+        let error = outcome.get("error").and_then(serde_json::Value::as_str);
+        // Two ends that resolve and no path between them is an answer.
+        let unresolved = error.is_some()
+            && [from, to]
+                .iter()
+                .any(|t| mcview_views::locks::resolve_target(vgraph, &pcfg, t).is_err());
+        let code = if unresolved { 2 } else { 0 };
         if args.json {
             println!("{}", serde_json::to_string_pretty(&outcome).unwrap());
-            return 0;
+            return code;
         }
-        if let Some(e) = outcome.get("error").and_then(serde_json::Value::as_str) {
-            println!("\n  {e}\n");
-            return 0;
+        if let Some(e) = error {
+            if unresolved {
+                eprintln!("\n  {e}\n");
+            } else {
+                println!("\n  {e}\n");
+            }
+            return code;
         }
         let get_str = |k: &str| {
             outcome

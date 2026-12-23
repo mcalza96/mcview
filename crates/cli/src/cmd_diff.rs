@@ -1,17 +1,17 @@
 use super::Args;
-use super::cmd_common::{git_bytes, git_capture, nul_names, py_float, RepoPaths};
+use super::cmd_common::{config_dir_abs, git_bytes, nul_names, py_float, repo_of, RepoPaths};
 use std::path::Path;
 use mcview_index::Index;
 
 pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
-    let repo = match git_capture(&["rev-parse", "--show-toplevel"]) {
-        Some(r) => r,
-        None => {
-            eprintln!("git rev-parse failed");
+    let repo = match repo_of(&config_dir_abs(cfg_path)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
             std::process::exit(1);
         }
     };
-    let (d, v) = match compute(Path::new(&repo), cfg_path, reference, args.fan_in) {
+    let (d, v) = match compute(&repo, cfg_path, reference, args.fan_in) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -20,7 +20,7 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     };
     if args.json {
         let mut out = to_json(&d, &v);
-        match changed_symbols(Path::new(&repo), cfg_path, reference) {
+        match changed_symbols(&repo, cfg_path, reference) {
             Ok(cs) => {
                 if let serde_json::Value::Object(m) = &mut out {
                     m.insert("changed_symbols".to_owned(), serde_json::Value::Array(cs));

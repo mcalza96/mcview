@@ -1,5 +1,5 @@
 use super::Ctx;
-use super::cmd_common::{git_capture};
+use super::cmd_common::{config_dir_abs, git_capture, repo_of, RepoPaths};
 use super::usage_error;
 use std::collections::{BTreeMap, HashSet};
 
@@ -8,25 +8,18 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let index = &mut ctx.index;
     let facts_cfg = ctx.facts_cfg.clone();
     let pcfg = ctx.pcfg.clone();
-    let repo = match git_capture(&["rev-parse", "--show-toplevel"]) {
-        Some(r) => r,
-        None => {
-            eprintln!("git rev-parse failed");
+    let repo = match repo_of(&config_dir_abs(&ctx.cfg_path)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
             std::process::exit(1);
         }
     };
-    let root_str = facts_cfg.root.to_string_lossy().into_owned();
-    let root_rel = root_str.replace(&format!("{repo}/"), "");
-    let log_text = git_capture(&[
-        "-C",
+    let root_rel = RepoPaths::new(&facts_cfg.root, &repo).scope;
+    let log_text = git_capture(
         &repo,
-        "log",
-        "-400",
-        "--name-only",
-        "--pretty=format:%H",
-        "--",
-        &root_rel,
-    ])
+        &["log", "-400", "--name-only", "--pretty=format:%H", "--", &root_rel],
+    )
     .unwrap_or_default();
     let parts: Vec<f64> = args.weights.split(',').map(|s| s.trim().to_owned()).collect::<Vec<_>>().iter().map(|s| s.parse::<f64>().unwrap_or_else(|_| usage_error("--weights needs three numbers"))).collect();
     if parts.len() != 3 {
@@ -70,8 +63,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
         }
         mcview_views::blake2b_hex(material.as_bytes(), 32)
     };
+    // `v2`: un memo guardado cuando la vista evolutiva solo contaba `.py` no
+    // responde por esta.
     let params = format!(
-        "{}|{}|{}|{}",
+        "v2|{}|{}|{}|{}",
         args.weights,
         root_rel,
         mcview_views::blake2b_hex(log_text.as_bytes(), 32),

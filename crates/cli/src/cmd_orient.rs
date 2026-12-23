@@ -334,7 +334,7 @@ fn print_flow_rows(
 /// El dict `flow` de `mcview.py` como JSON: claves del trace, luego
 /// `usan`/`depende`/`target` y, si hay servicios, `services`/
 /// `compartidos`/`files_total` (en ese orden de inserción, como Python).
-/// `crossings` sale: solo existe con `--cross`, fuera de este recorte.
+/// `crossings` solo está con `--cross`.
 pub(crate) fn flow_json(
     outcome: &mcview_views::flow::FlowOutcome,
     target: &str,

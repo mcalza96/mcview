@@ -1,12 +1,17 @@
 use super::Ctx;
 use super::cmd_common::{py_slice_len};
+use super::cmd_seams::{is_empty, NOT_DETECTED_YET};
 
 /// Espejo de `views/seams.py:print_reach`.
-fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64) {
+fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64, undetected: bool) {
     println!("\n  REACHABILITY BY NAME — {} exported literals\n", rows.len());
     for e in mcview_views::seams::REACH_STATUSES {
         let n = rows.iter().filter(|f| f.status == e).count();
         println!("    {n:4}  {e}");
+    }
+    if undetected {
+        println!("\n  {NOT_DETECTED_YET}");
+        return;
     }
     if rows.is_empty() {
         println!("\n  (no exported literals of the requested kinds — is [seams] declared?)");
@@ -86,10 +91,14 @@ pub(crate) fn run(ctx: &mut Ctx) {
         &["tool".to_owned()],
         &str_list("selectors"),
     );
+    let undetected = cat.declarado && is_empty(&cat);
     if args.json {
+        if undetected {
+            eprintln!("  {NOT_DETECTED_YET}");
+        }
         println!("{}", serde_json::to_string_pretty(&rows).unwrap());
         return;
     }
-    print_reach_rows(&rows, args.limit);
+    print_reach_rows(&rows, args.limit, undetected);
     return;
 }

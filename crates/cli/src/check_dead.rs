@@ -3,11 +3,9 @@
 //! One pass over the tree classifies every match of every candidate
 //! (`code` / `string` / `comentario` / `definition` / `declaracion` /
 //! `doc`), so the verdict rests on what each match IS, not on how many a
-//! grep found. Text and `--json` outputs reproduce the Python script
-//! literal for literal, quirks included (the text mode's evidence branch
-//! checks for `VIVO`/`REVISAR` prefixes its English verdicts never carry,
-//! so it never prints evidence — kept for parity).
+//! grep found, and the text and `--json` outputs show up to three of them.
 
+use crate::cmd_common::{git_capture, repo_of};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -245,17 +243,6 @@ fn clasificar(line: &str, col: usize, name: &str, ext: &str) -> &'static str {
             }
         }
         for cand in candidates {
-            for kw in ["def ", "class "] {
-                if let Some(after) = cand.strip_prefix(kw) {
-                    let after = after.trim_start();
-                    if let Some(tail) = after.strip_prefix(name) {
-                        if tail.chars().next().is_none_or(|c| !is_word(c)) {
-                            return "definition";
-                        }
-                    }
-                }
-            }
-            // keyword followed by a tab/other whitespace run, not just ' '.
             for kw in ["def", "class"] {
                 if let Some(after) = cand.strip_prefix(kw) {
                     if after.chars().next().is_some_and(|c| c.is_whitespace()) {
@@ -423,27 +410,15 @@ struct Row {
     comentario: usize,
     verdict: &'static str,
     evidencia: Vec<String>,
-    nacio_en: Option<String>,
+    nacio_en: Option<(String, String)>,
 }
 
-fn git_birth(name: &str) -> String {
-    match std::process::Command::new("git")
-        .args(["log", "--oneline", "-1", "--reverse", "-S", name])
-        .output()
-    {
-        Ok(out) => {
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let trimmed = text.trim();
-            trimmed
-                .split('\n')
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(60)
-                .collect()
-        }
-        Err(_) => String::new(),
-    }
+/// Date and `hash subject` of the oldest commit that touches `name`. The whole history is
+/// walked: git applies `-1` before `--reverse`, which gives the newest.
+fn git_birth(repo: &Path, name: &str) -> Option<(String, String)> {
+    let log = git_capture(repo, &["log", "--reverse", "--format=%cs %h %s", "-S", name])?;
+    let (date, commit) = log.lines().next()?.split_once(' ')?;
+    Some((date.to_owned(), commit.chars().take(60).collect()))
 }
 
 pub fn run(
@@ -527,6 +502,10 @@ pub fn run(
         &mut dinamicos,
     );
 
+    let repo = if git { Some(repo_of(Path::new(&root))) } else { None };
+    if let Some(Err(e)) = &repo {
+        eprintln!("--git: {e}");
+    }
     let mut rows: Vec<Row> = Vec::new();
     for (name, loc) in &target {
         let empty = BTreeMap::new();
@@ -600,7 +579,7 @@ pub fn run(
             comentario: get("comentario").len(),
             verdict,
             evidencia,
-            nacio_en: if git { Some(git_birth(name)) } else { None },
+            nacio_en: repo.as_ref().and_then(|r| git_birth(r.as_ref().ok()?, name)),
         });
     }
 
@@ -625,8 +604,9 @@ pub fn run(
             m.insert("comentario".into(), serde_json::json!(r.comentario));
             m.insert("verdict".into(), serde_json::json!(r.verdict));
             m.insert("evidencia".into(), serde_json::json!(r.evidencia));
-            if let Some(n) = &r.nacio_en {
-                m.insert("nacio_en".into(), serde_json::json!(n));
+            if git {
+                let commit = r.nacio_en.as_ref().map_or("", |(_, commit)| commit);
+                m.insert("nacio_en".into(), serde_json::json!(commit));
             }
             out_rows.push(serde_json::Value::Object(m));
         }
@@ -655,11 +635,13 @@ pub fn run(
             "  {:32} {:4} {:4} {:4} {:4}  {}",
             short, r.codigo_externo, r.string, r.doc, r.homonimo, r.verdict
         );
-        // Literal port of the Python evidence branch: its prefixes never
-        // match the English verdicts, so this stays unreachable — parity.
-        if r.verdict.starts_with("VIVO") || r.verdict.starts_with("REVISAR") {
-            for e in &r.evidencia {
-                println!("       ↳ {e}");
+        for e in &r.evidencia {
+            println!("       ↳ {e}");
+        }
+        if let Some(Ok(_)) = &repo {
+            match &r.nacio_en {
+                Some((date, commit)) => println!("       born {date} in {commit}"),
+                None => println!("       born: no commit names it"),
             }
         }
     }

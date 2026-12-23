@@ -7,8 +7,8 @@ CLI views (and their MCP twins) cover it; `references/cli.md` and
 ## The narrative: `mcview --sequence`
 
 ```bash
-mcview --sequence TARGET [--depth N] [--runtime] [--decisions]
-mcview --sequence TARGET --to DEST [--no-collapse]
+mcview --sequence TARGET [--depth N] [--runtime]
+mcview --sequence TARGET --to DEST [--decisions [--no-collapse]]
 mcview --sequence TARGET --all
 ```
 
@@ -17,10 +17,11 @@ so; that is the small story, not the whole truth. With `--to` there is no
 pruning on the way to the destination: everything that leads there and
 nothing else. `--all` answers the other question: the full SET the entry
 reaches, with its weight per working line (incompatible with `--to`).
-`--depth N` sets how deep it descends (default `4`). `--decisions` pulls the
+`--depth N` sets how deep it descends (default `4`). With `--to`, `--decisions` pulls the
 tested forks apart from the reference-share ranking: calls in different
 branches of the same conditional. `--no-collapse` keeps the `--to` plus
-`--decisions` output unfolded.
+`--decisions` output unfolded. `--decisions` takes both ends as
+`project▸target`, even in a repository with a single project.
 
 Read it with its caveats: the sequence is the written order, not the
 executed one. A call inside an `if` shows up even when it never runs; a call
@@ -61,7 +62,7 @@ wait shows up even when it never runs.
 ## What runs: `mcview --services` and `--runtime`
 
 ```bash
-mcview --services [--no-consumer]
+mcview --services
 ```
 
 What runs in each process: the operational answer (what to restart if you

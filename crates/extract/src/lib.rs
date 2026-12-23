@@ -40,6 +40,9 @@ pub mod rust_extract;
 pub mod seams;
 pub mod typescript;
 
+#[cfg(test)]
+mod tmp_test;
+
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use invocaciones::{lanzamientos_for_path, Lanzamiento, Lanzamientos, Literal};
 pub use serialize::facts_json;

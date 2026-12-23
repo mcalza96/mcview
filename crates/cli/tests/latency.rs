@@ -12,7 +12,6 @@ mod common;
 use common::*;
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 fn toml() -> String {
@@ -29,9 +28,8 @@ fn toml() -> String {
 
 /// App sintética: proxy con matcher + layouts + dos hojas (una con
 /// `loading.tsx`, otra sin) + ayudante que también alcanza costuras.
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-{name}"));
     let app = dir.join("app");
     let hoja = app.join("portal").join("planta").join("[id]");
     let panel = app.join("panel");
@@ -478,9 +476,8 @@ fn mcp_latency_ruta_mala_da_error_con_caveat() {
 
 /// App con el matcher "todo menos" de la doc de Next (lookahead) y una
 /// hoja en /dashboard más una ruta excluida en /api/mcp/y.
-fn fixture_todo_menos(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r1a-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_todo_menos(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r1a-{name}"));
     let app = dir.join("app");
     fs::create_dir_all(app.join("dashboard")).unwrap();
     fs::create_dir_all(app.join("api").join("mcp").join("y")).unwrap();
@@ -554,9 +551,8 @@ fn matcher_todo_menos_cubre_dashboard_y_excluye_api_mcp() {
 /// homónimo que vuelve la arista ambigua para el grafo) y `resolverRango`
 /// también por alias; ambas terminan en costura antes del primer
 /// `<Suspense>`, sin `loading.tsx` en el segmento.
-fn fixture_alias(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r1b-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_alias(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r1b-{name}"));
     let app = dir.join("app");
     let libx = dir.join("lib").join("x");
     fs::create_dir_all(app.join("panel")).unwrap();
@@ -654,9 +650,8 @@ fn alias_con_homonimo_alcanza_fetch_en_bloqueo() {
 /// App del punto C: dos componentes `"use client"` con fetch (uno en
 /// `onClick`, otro en `useEffect`) importados por la page, más un fetch
 /// de servidor en la propia page.
-fn fixture_cliente(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r1c-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_cliente(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r1c-{name}"));
     let panel = dir.join("app").join("panel");
     fs::create_dir_all(&panel).unwrap();
     fs::write(dir.join("mcview.toml"), toml()).unwrap();
@@ -747,9 +742,8 @@ fn fetch_de_cliente_no_bloquea_ni_se_repite() {
 
 /// App del punto D: dos fetch con plantilla a URLs distintas y un
 /// `getUser` repetido de verdad entre proxy y page.
-fn fixture_plantilla(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r1d-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_plantilla(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r1d-{name}"));
     let panel = dir.join("app").join("panel");
     fs::create_dir_all(&panel).unwrap();
     fs::write(dir.join("mcview.toml"), toml()).unwrap();
@@ -817,9 +811,8 @@ fn plantilla_distinta_no_se_repite_y_getuser_si() {
 /// `cache(async () => …)` que alcanzan `.from`; `traeCliente` y
 /// `directa` son ayudantes planos. `leerCuenta` se llama desde el proxy
 /// y desde la page; la page encadena `motores`/`permiso` sobre `c`.
-fn fixture_envuelta(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r2-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_envuelta(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r2-{name}"));
     let panel = dir.join("app").join("panel");
     fs::create_dir_all(&panel).unwrap();
     fs::write(dir.join("mcview.toml"), toml()).unwrap();
@@ -964,9 +957,8 @@ fn sin_envoltorio_sigue_igual_y_sin_sitios_llamantes() {
 /// App del punto B: `servicio` vive en un módulo que solo importa la hoja
 /// de otra ruta (`/otra`); la ruta `/panel` nunca lo alcanza, aunque sus
 /// dos `await carga()` sí propagan costura (carga sí la alcanza `/panel`).
-fn fixture_fuera_de_cadena(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r3b-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_fuera_de_cadena(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r3b-{name}"));
     let app = dir.join("app");
     fs::create_dir_all(app.join("panel")).unwrap();
     fs::create_dir_all(app.join("otra")).unwrap();
@@ -1062,9 +1054,8 @@ fn serie_fuera_de_la_cadena_no_sale_y_par_lleva_desde() {
 
 /// App del punto C: `payload` deriva de `base` por un `const` intermedio
 /// (dependencia transitiva, no directa); `ok1`/`ok2` son independientes.
-fn fixture_transitiva(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r3c-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_transitiva(name: &str) -> Dir {
+    let dir = common::fixture(&format!("lat-r3c-{name}"));
     let panel = dir.join("app").join("panel");
     fs::create_dir_all(&panel).unwrap();
     fs::write(dir.join("mcview.toml"), toml()).unwrap();
@@ -1121,9 +1112,8 @@ fn par_con_dato_derivado_no_sale_e_independiente_si() {
 /// App del punto D: la page envuelve en `cache` una función que trae `h`
 /// por `await import("spec")` y la espera; `h` hace `auth.getUser`. El
 /// proxy también llama `auth.getUser`.
-fn fixture_dinamico(name: &str, spec: &str, con_tsconfig: bool) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-lat-r3d-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_dinamico(name: &str, spec: &str, con_tsconfig: bool) -> Dir {
+    let dir = common::fixture(&format!("lat-r3d-{name}"));
     let panel = dir.join("app").join("panel");
     fs::create_dir_all(&panel).unwrap();
     fs::write(dir.join("mcview.toml"), toml()).unwrap();

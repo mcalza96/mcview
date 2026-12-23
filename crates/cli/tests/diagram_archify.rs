@@ -75,7 +75,7 @@ fn tarjeta(doc: &Value) -> Vec<String> {
 /// `HEAD` existe y todo archivo citado está limpio hasta que el test
 /// lo toque. El remoto lo pone cada test (o ninguno).
 fn repo_fixture(name: &str) -> Dir {
-    let dir = Dir(fixture(name));
+    let dir = fixture(name);
     config_abc(&dir.0);
     write(&dir.0, "src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n");
     write(
@@ -110,7 +110,7 @@ fn archify(dir: &Path, extra: &[&str]) -> Value {
 /// bytes idénticos.
 #[test]
 fn usos_firmes_con_peso_tres_y_sin_test() {
-    let dir = Dir(fixture("dia-usos"));
+    let dir = fixture("dia-usos");
     config_abc(&dir.0);
     write(
         &dir.0,
@@ -175,7 +175,7 @@ fn usos_firmes_con_peso_tres_y_sin_test() {
 /// con `variant: "dashed"`, nunca un `uses` más por ese enlace.
 #[test]
 fn rasgo_implementado_en_otro_modulo_sale_implements() {
-    let dir = Dir(fixture("dia-rasgo"));
+    let dir = fixture("dia-rasgo");
     write(
         &dir.0,
         "mcview.toml",
@@ -203,7 +203,7 @@ fn rasgo_implementado_en_otro_modulo_sale_implements() {
 /// distintos y válidos.
 #[test]
 fn nombres_que_se_normalizan_igual_dan_ids_distintos() {
-    let dir = Dir(fixture("dia-ids"));
+    let dir = fixture("dia-ids");
     write(
         &dir.0,
         "mcview.toml",
@@ -237,7 +237,7 @@ fn nombres_que_se_normalizan_igual_dan_ids_distintos() {
 /// Candado (d).
 #[test]
 fn umbral_deja_tres_salientes_y_cuenta_lo_omitido() {
-    let dir = Dir(fixture("dia-umbral"));
+    let dir = fixture("dia-umbral");
     write(
         &dir.0,
         "mcview.toml",
@@ -300,7 +300,7 @@ fn umbral_deja_tres_salientes_y_cuenta_lo_omitido() {
 /// en `--help`.
 #[test]
 fn sin_archify_sale_la_pagina_y_la_ayuda_escribe_la_regla() {
-    let dir = Dir(fixture("dia-sin-archify"));
+    let dir = fixture("dia-sin-archify");
     config_abc(&dir.0);
     write(&dir.0, "a/x.rs", "pub fn f() -> i32 { 1 }\n");
     let (code, out, err) = run(&dir.0, &["--diagram"]);
@@ -449,7 +449,7 @@ fn archivo_modificado_queda_sin_citas_y_la_tarjeta_cuenta() {
 /// dice por qué.
 #[test]
 fn sin_git_no_hay_evidencia_y_la_tarjeta_dice_porque() {
-    let dir = Dir(fixture("dia-sin-git"));
+    let dir = fixture("dia-sin-git");
     config_abc(&dir.0);
     write(&dir.0, "src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n");
     write(&dir.0, "src/a.rs", "pub fn f() -> i32 { crate::b::la_b() }\n");
@@ -484,7 +484,7 @@ fn sin_remoto_no_hay_evidencia_y_la_tarjeta_dice_porque() {
 /// del repositorio, no desde la del proyecto: así las busca archify.
 #[test]
 fn proyecto_en_subcarpeta_cita_rutas_del_repositorio() {
-    let dir = Dir(fixture("dia-subcarpeta"));
+    let dir = fixture("dia-subcarpeta");
     let sub = dir.0.join("paquetes").join("demo");
     std::fs::create_dir_all(&sub).unwrap();
     config_abc(&sub);

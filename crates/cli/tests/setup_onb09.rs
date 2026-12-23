@@ -148,7 +148,8 @@ fn json_de(s: &str) -> serde_json::Value {
 /// Raíz temporal con HOME y proyecto git mínimo con una entrada Python real
 /// (para que `--init`/`proponer` tenga de dónde derivar raíces).
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raiz = fixture(&format!("setup-onb09-{nombre}"));
+    let guarda = fixture(&format!("setup-onb09-{nombre}"));
+    let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -159,7 +160,7 @@ fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
         "app/main.py",
         "def create_app():\n    return 1\n\nif __name__ == \"__main__\":\n    create_app()\n",
     );
-    (Dir(raiz.clone()), raiz, proyecto)
+    (guarda, raiz, proyecto)
 }
 
 /// `ruta` como va dentro de una cadena JSON: en Windows, con `\\` doblada.
@@ -281,7 +282,6 @@ fn agente_que_falla_no_detiene_a_los_demas_e_imprime_el_bloque() {
 #[test]
 fn rutas_con_espacios_aplican() {
     let raiz = fixture("setup-onb09-con espacios");
-    let _guarda = Dir(raiz.clone());
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto con espacios");
     fs::create_dir_all(&home).unwrap();
@@ -385,7 +385,6 @@ fn skill_modificada_a_mano_no_se_pisa() {
 #[test]
 fn home_como_repositorio_git_no_es_el_proyecto() {
     let raiz = fixture("setup-onb09-hogar");
-    let _guarda = Dir(raiz.clone());
     let hogar = raiz.join("home");
     let cwd = hogar.join("sub");
     fs::create_dir_all(hogar.join(".git")).unwrap();

@@ -8,8 +8,7 @@ use std::process::{Command, Stdio};
 
 
 fn workspace(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19ch-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     let files = [
         ("Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
         ("src/lib.rs", "pub fn f0() -> u32 {\n    f1() + 1\n}\n\npub fn f1() -> u32 {\n    f2() + 1\n}\n\npub fn f2() -> u32 {\n    f3() + 1\n}\n\npub fn f3() -> u32 {\n    f4() + 1\n}\n\npub fn f4() -> u32 {\n    f5() + 1\n}\n\npub fn f5() -> u32 {\n    f6() + 1\n}\n\npub fn f6() -> u32 {\n    f7() + 1\n}\n\npub fn f7() -> u32 {\n    f8() + 1\n}\n\npub fn f8() -> u32 {\n    f9() + 1\n}\n\npub fn f9() -> u32 {\n    f10() + 1\n}\n\npub fn f10() -> u32 {\n    f11() + 1\n}\n\npub fn f11() -> u32 {\n    f12() + 1\n}\n\npub fn f12() -> u32 {\n    f13() + 1\n}\n\npub fn f13() -> u32 {\n    f14() + 1\n}\n\npub fn f14() -> u32 {\n    f15() + 1\n}\n\npub fn f15() -> u32 {\n    f16() + 1\n}\n\npub fn f16() -> u32 {\n    f17() + 1\n}\n\npub fn f17() -> u32 {\n    f18() + 1\n}\n\npub fn f18() -> u32 {\n    f19() + 1\n}\n\npub fn f19() -> u32 {\n    f20() + 1\n}\n\npub fn f20() -> u32 {\n    f21() + 1\n}\n\npub fn f21() -> u32 {\n    f22() + 1\n}\n\npub fn f22() -> u32 {\n    f23() + 1\n}\n\npub fn f23() -> u32 {\n    f24() + 1\n}\n\npub fn f24() -> u32 {\n    f25() + 1\n}\n\npub fn f25() -> u32 {\n    f26() + 1\n}\n\npub fn f26() -> u32 {\n    f27() + 1\n}\n\npub fn f27() -> u32 {\n    f28() + 1\n}\n\npub fn f28() -> u32 {\n    f29() + 1\n}\n\npub fn f29() -> u32 {\n    0\n}\n\npub fn new() -> u32 {\n    1\n}\n"),
@@ -27,7 +26,7 @@ fn workspace(name: &str) -> Dir {
         .status()
         .unwrap();
     assert!(st.success(), "--init");
-    Dir(d)
+    d
 }
 
 fn ids(v: &Value) -> Vec<String> {

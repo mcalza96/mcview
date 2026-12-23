@@ -8,17 +8,13 @@
 
 use mcview_facts::{discover, split_surface_target, Config};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 mod common;
 use common::*;
 
-fn temp_dir(label: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("mcview-facts-test-{}-{label}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn temp_dir(label: &str) -> Dir {
+    fixture(label)
 }
 
 fn write(path: &Path, text: &str) {

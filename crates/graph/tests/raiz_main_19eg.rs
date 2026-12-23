@@ -131,8 +131,7 @@ fn llamada_pelada_de_macro_definida_en_otro_archivo_sigue_viva() {
     // desde `main.rs` y llama pelado a una función de la raíz del crate.
     // El grafo lee la fuente de disco (`cfg.root`) para ver el cuerpo,
     // como ya hace con las rutas `$crate::…`.
-    let root = std::env::temp_dir().join(format!("mcview-19eg-cruce-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fixture("19eg-cruce");
     let src_dir = root.join("src");
     std::fs::create_dir_all(&src_dir).expect("temporal del fixture");
     let lib_src = "pub fn destino_cruzado_eg() {}\nmacro_rules! invocada_cruzada_eg {\n    () => { destino_cruzado_eg() };\n}\npub(crate) use invocada_cruzada_eg;\n";
@@ -144,7 +143,7 @@ fn llamada_pelada_de_macro_definida_en_otro_archivo_sigue_viva() {
     map.insert("src/lib.rs".to_owned(), hechos_rust("src/lib.rs", lib_src));
     map.insert("src/main.rs".to_owned(), hechos_rust("src/main.rs", main_src));
     let mut cfg = config_rust(vec!["src/main.rs"], vec!["src/main.rs"]);
-    cfg.root = root.clone();
+    cfg.root = root.to_path_buf();
     let g = build(&map, &cfg);
     let muertos = muertos_por_nombre(&g);
     let _ = std::fs::remove_dir_all(&root);

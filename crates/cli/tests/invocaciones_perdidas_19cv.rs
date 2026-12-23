@@ -89,7 +89,7 @@ fn base_cli(nombre: &str, cli: &str, worker_rel: &str, worker: &str) -> Dir {
     write(&dir, "app/cli.py", cli);
     write(&dir, worker_rel, worker);
     commit(&dir, "base");
-    Dir(dir)
+    dir
 }
 
 /// Base con `antes` en el lanzador; HEAD lo reescribe a `despues`. Devuelve

@@ -7,8 +7,7 @@ use std::process::{Command, Stdio};
 
 
 fn workspace(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19cd-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     let files = [
         ("Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
         ("src/lib.rs", "pub mod dec;\npub mod app;\n"),
@@ -34,7 +33,7 @@ fn workspace(name: &str) -> Dir {
         .status()
         .unwrap();
     assert!(st.success(), "--init");
-    Dir(d)
+    d
 }
 
 #[test]

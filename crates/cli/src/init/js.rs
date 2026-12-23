@@ -1987,12 +1987,9 @@ mod tests_19n {
     //! cuando toca), corre `detect_ts` y afirma sobre el RESULTADO.
     use super::super::common::{walk, Findings, Lector};
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19n-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 
@@ -2134,12 +2131,9 @@ mod tests_19ac {
     //! por lenguaje/framework, nunca por nombre de repo, carpeta o paquete.
     use super::super::common::{walk, Findings, Lector};
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19ac-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 
@@ -2258,12 +2252,9 @@ mod tests_19aq {
     //! carpeta o paquete conocido.
     use super::super::common::{walk, Findings, Lector};
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19aq-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 

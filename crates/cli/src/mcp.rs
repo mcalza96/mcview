@@ -1338,14 +1338,7 @@ mod tests {
     /// misma regla (un archivo bajo una carpeta excluida no mueve el sello).
     #[test]
     fn tree_stamp_prunes_exclude_dirs() {
-        let root = std::env::temp_dir().join(format!(
-            "mcview-mcp-newest-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+        let root = crate::tmp_test::fixture("mcp-newest");
         std::fs::create_dir_all(root.join("src")).expect("src");
         std::fs::create_dir_all(root.join("target")).expect("target");
         let set = |rel: &str, secs: u64| {

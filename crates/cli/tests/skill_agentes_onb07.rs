@@ -67,12 +67,13 @@ fn copiar_arbol(origen: &Path, destino: &Path) {
 }
 
 fn raiz_y_proyecto(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raiz = fixture(&format!("skill-onb07-{nombre}"));
+    let guarda = fixture(&format!("skill-onb07-{nombre}"));
+    let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&proyecto).unwrap();
-    (Dir(raiz.clone()), raiz, proyecto)
+    (guarda, raiz, proyecto)
 }
 
 #[test]

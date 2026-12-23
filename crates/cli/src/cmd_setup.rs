@@ -1509,11 +1509,7 @@ mod tests {
         // La misma lista de extensiones corre en cualquier plataforma: en
         // Windows es PATHEXT (.EXE/.CMD), y acá se prueba sin depender de que
         // el test corra en Windows.
-        let base = std::env::temp_dir().join(format!(
-            "mcview-setup-enpath-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = crate::tmp_test::fixture("setup-enpath");
         std::fs::create_dir_all(&base).unwrap();
         for nombre in ["claude.exe", "codex.cmd"] {
             let ruta = base.join(nombre);
@@ -1526,7 +1522,7 @@ mod tests {
             }
         }
         let exts: Vec<String> = [".exe", ".cmd"].iter().map(|e| e.to_string()).collect();
-        let dirs = vec![base.clone()];
+        let dirs = vec![base.to_path_buf()];
         assert_eq!(
             en_path("claude", &dirs, &exts),
             Some(base.join("claude.exe"))

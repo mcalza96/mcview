@@ -17,7 +17,7 @@ mod common;
 use common::*;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -34,7 +34,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// Fixture git con un par de archivos Rust que se llaman entre sí.
-fn fixture_git(tag: &str) -> PathBuf {
+fn fixture_git(tag: &str) -> Dir {
     let dir = fixture(tag);
     write(
         &dir,

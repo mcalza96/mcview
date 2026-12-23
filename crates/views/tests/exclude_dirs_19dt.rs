@@ -3,37 +3,10 @@
 
 use mcview_facts::DirExcludes;
 use mcview_views::seams::{scan_mentions, DEFAULT_TOPE_BYTES};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 mod common;
 use common::*;
-
-struct TempRoot(PathBuf);
-
-impl TempRoot {
-    fn new(tag: &str) -> TempRoot {
-        let path = temp_base().join(format!(
-            "mcview-views-exclude-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&path).expect("temp root");
-        TempRoot(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn write(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);
@@ -45,7 +18,7 @@ fn write(root: &Path, rel: &str, body: &str) {
 
 #[test]
 fn scan_mentions_poda_nombre_con_barra_y_ruta() {
-    let root = TempRoot::new("seams");
+    let root = fixture("seams");
     write(root.path(), "docs/guia.md", "usa alfa\n");
     write(root.path(), "generado/nota.md", "usa alfa\n");
     write(root.path(), "sub/generado/nota.md", "usa alfa\n");

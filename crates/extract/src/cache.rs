@@ -1107,15 +1107,8 @@ impl Drop for DiskCache {
 mod tests {
     use super::*;
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-cache-test-{}-{tag}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+    fn temp_root(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
         std::fs::create_dir_all(&dir).expect("temp root");
         dir
     }
@@ -1625,7 +1618,7 @@ mod tests {
 
     /// Main pack with two file facts and one derived blob, already flushed.
     /// Returns `(main_root, pack_path, pack_bytes)`.
-    fn seeded_main(tag: &str) -> (PathBuf, PathBuf, Vec<u8>) {
+    fn seeded_main(tag: &str) -> (crate::tmp_test::Dir, PathBuf, Vec<u8>) {
         let main = temp_root(&format!("seed-main-{tag}"));
         let a = cache_key(b"uno", "src/a.rs");
         let b = cache_key(b"dos", "src/b.rs");

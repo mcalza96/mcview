@@ -16,15 +16,9 @@
 mod common;
 use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-gen18k-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// El toml de estos fixtures lo deriva `--init` (la raíz es el
 /// entrypoint o el bin): a mano saldría todo vivo y no habría DEAD.

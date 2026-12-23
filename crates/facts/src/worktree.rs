@@ -82,9 +82,7 @@ mod tests {
 
     #[test]
     fn a_linked_worktree_names_its_top_and_the_main_checkout() {
-        let base =
-            std::env::temp_dir().join(format!("mcview-facts-worktree-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = crate::tmp_test::fixture("facts-worktree");
         let main = base.join("main");
         std::fs::create_dir_all(&main).expect("main");
         std::fs::write(main.join("a.txt"), "a\n").expect("a.txt");

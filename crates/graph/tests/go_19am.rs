@@ -6,6 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod common;
+use common::{fixture, Dir};
+
 use mcview_facts::Config;
 use mcview_graph::build;
 
@@ -155,12 +158,8 @@ type ConPuntero struct {
 }
 "#;
 
-fn raiz() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-go-19am-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+fn raiz() -> Dir {
+    let dir = fixture("go-19am");
     let ficheros: Vec<(&str, &str)> = vec![
         ("go.mod", "module example.com/m\n\ngo 1.21\n"),
         ("cmd/app/main.go", MAIN_GO),
@@ -365,11 +364,7 @@ fn go_paquete_imports_y_vivacidad_19am() {
 /// paquete) viaja débil, como hoy.
 #[test]
 fn go_usos_sin_llamada_resuelven_por_paquete_onb02() {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-go-onb02-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fixture("go-onb02");
     let ficheros: Vec<(&str, &str)> = vec![
         ("go.mod", "module example.com/m\n\ngo 1.21\n"),
         (

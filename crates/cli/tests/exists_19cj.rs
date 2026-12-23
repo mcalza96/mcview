@@ -51,8 +51,7 @@ fn git(d: &Path, args: &[&str]) {
 
 /// A git repository with `files`, `mcview --init` and one commit.
 fn project(name: &str, files: &[(&str, &str)]) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19cj-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     for (p, t) in files {
         let path = d.join(p);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -69,7 +68,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> Dir {
     git(&d, &["init", "-q"]);
     git(&d, &["add", "-A"]);
     git(&d, &["commit", "-q", "-m", "base"]);
-    Dir(d)
+    d
 }
 
 fn rust_project(name: &str) -> Dir {

@@ -685,16 +685,8 @@ pub fn discover(name: Option<&str>, src: Option<&Path>) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    fn raiz_temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-facts-19er-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&dir).expect("temp raíz");
+    fn raiz_temp(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
         dir
     }
 

@@ -1057,3 +1057,72 @@ fn diff_tool_lists_new_edges_into_shared_symbols() {
     assert!(p["net_symbols"].is_object(), "{p}");
     assert!(p["caveat"].as_str().unwrap().contains("Typed signals"), "{p}");
 }
+
+#[test]
+fn negative_limit_is_rejected_and_zero_still_works() {
+    let guarda = common::fixture("mcp-neg-limit");
+    let dir = guarda.path().to_path_buf();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/main.py"),
+        "def main():\n    helper()\n\ndef helper():\n    return 1\n",
+    )
+    .unwrap();
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+
+    let mut srv = Server::start(&dir);
+    for (id, name, args) in [
+        (1, "mcview_map", serde_json::json!({"limit": -3})),
+        (
+            2,
+            "mcview_status",
+            serde_json::json!({"level": "ALIVE_PRODUCT", "limit": -3}),
+        ),
+        (
+            3,
+            "mcview_diff",
+            serde_json::json!({"ref": base, "limit": -3}),
+        ),
+    ] {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        });
+        let resp = srv.send(&req.to_string());
+        assert_eq!(resp["result"]["isError"], true, "{name}: {resp}");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("0 or more"),
+            "{name} error should say '0 or more': {text:?}"
+        );
+    }
+
+    let map_zero = srv.call(4, "mcview_map", serde_json::json!({"limit": 0}));
+    assert_eq!(map_zero["files"].as_array().map(Vec::len), Some(0), "{map_zero}");
+
+    let status_zero = srv.call(
+        5,
+        "mcview_status",
+        serde_json::json!({"level": "ALIVE_PRODUCT", "limit": 0}),
+    );
+    assert_eq!(
+        status_zero["symbols"].as_array().map(Vec::len),
+        Some(0),
+        "{status_zero}"
+    );
+
+    let diff_zero = srv.call(6, "mcview_diff", serde_json::json!({"ref": base, "limit": 0}));
+    assert!(diff_zero["net_symbols"].is_object(), "{diff_zero}");
+}

@@ -284,6 +284,24 @@ pub struct FnReturn {
     pub wrapped: bool,
 }
 
+/// Un alias de tipo de este archivo (T-RUST-19EP retorno): `line`/`name`
+/// localizan el símbolo `type`; `module` es su módulo definidor
+/// calificado; `target_name`/`target_path` son el tipo del lado
+/// derecho, ya sin genéricos ni referencias (`Bolsa` en
+/// `type Saco = Bolsa<i32>;`, `String` en `type Texto = String;`), con
+/// la ruta resuelta en el contexto del definidor o el nombre pelado si
+/// no resolvió. Solo viajan los alias de nivel de módulo (los asociados
+/// de un `impl`/`trait` no). Vacío en las demás filas; se omite cuando
+/// está vacío para que los dorados sin la clave lean como antes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TypeAlias {
+    pub line: u32,
+    pub name: String,
+    pub module: String,
+    pub target_name: String,
+    pub target_path: String,
+}
+
 /// Una condición `#[cfg(…)]` sobre una función (T-RUST-19AH):
 /// `line`/`name` localizan el símbolo; `cfg` es el texto interior crudo
 /// del predicado (`unix`, `windows`, `target_os = "linux"`,
@@ -514,6 +532,11 @@ pub struct FileFacts {
     /// walk. Vacío en las demás filas; se omite cuando está vacío.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fn_returns: Vec<FnReturn>,
+    /// Alias de tipo de nivel de módulo (T-RUST-19EP retorno), en orden
+    /// de walk. Vacío en las demás filas; se omite cuando está vacío
+    /// para que los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_aliases: Vec<TypeAlias>,
 }
 
 #[cfg(test)]

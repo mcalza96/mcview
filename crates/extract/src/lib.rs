@@ -129,7 +129,7 @@ fn isolated(rel: &str, f: impl FnOnce() -> Option<FileFacts> + std::panic::Unwin
         Ok(v) => v,
         Err(_) => {
             eprintln!(
-                "mcview-extract: aviso: no se pudo extraer {}, se omite",
+                "mcview-extract: warning: could not extract {}, skipped",
                 mcview_facts::display(&rel)
             );
             None

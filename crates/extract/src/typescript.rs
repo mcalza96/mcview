@@ -2009,6 +2009,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         pattern_receivers: Vec::new(),
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
+        type_aliases: Vec::new(),
     })
 }
 
@@ -2122,6 +2123,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         pattern_receivers: Vec::new(),
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
+        type_aliases: Vec::new(),
     })
 }
 

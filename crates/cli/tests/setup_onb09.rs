@@ -38,7 +38,18 @@ fn ejecutar_exe(
         .env("PATH", std::env::join_paths(path_dirs).unwrap_or_default());
     #[cfg(windows)]
     cmd.env("PATHEXT", ".COM;.EXE;.BAT;.CMD");
-    let out = cmd.output().expect("mcview corre");
+    // Un binario recién copiado puede dar «Text file busy»: otra prueba lanzó
+    // un proceso mientras la copia seguía abierta y lo heredó un instante.
+    let mut intentos = 0;
+    let out = loop {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && intentos < 100 => {
+                intentos += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            r => break r.expect("mcview corre"),
+        }
+    };
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),

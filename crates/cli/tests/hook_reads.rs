@@ -145,6 +145,24 @@ fn d_a_file_created_this_session_is_not_oriented_when_read_back() {
     );
 }
 
+/// Codex edita con `apply_patch`: el archivo va en el texto del parche
+/// (`*** Update File: <ruta>`), no en un `file_path`. La primera vez
+/// orienta; la segunda, no.
+#[test]
+fn f_codex_apply_patch_orients_the_patched_file_once() {
+    let d = project("f");
+    let patch = "*** Begin Patch\n*** Update File: app/util.py\n@@ def normalize_rows(rows, key):\n-    return [r for r in rows if key in r]\n+    return rows\n*** End Patch\n";
+    let ev = json!({"hook_event_name": "PreToolUse", "session_id": "cx1",
+                    "tool_name": "apply_patch", "tool_input": {"command": patch}});
+    let first = hook(&d.0, &ev);
+    assert!(
+        first.contains("mcview orientation for app/util.py"),
+        "{first}"
+    );
+    let second = hook(&d.0, &ev);
+    assert!(second.is_empty(), "{second}");
+}
+
 #[test]
 fn e_setup_wires_read_for_claude_and_grok_and_the_plugin_handles_it() {
     let run = |who: &str| {

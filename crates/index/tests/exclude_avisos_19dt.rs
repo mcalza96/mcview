@@ -70,8 +70,8 @@ fn poda_las_tres_formas_y_avisa_una_vez_sin_tocar_los_hechos() {
         "una entrada que no calza avisa una vez: {stderr}"
     );
     assert!(
-        stderr.contains("no calza"),
-        "el aviso dice que no calzó: {stderr}"
+        stderr.contains("warning: [exclude].dirs: \"no-existe/\" matches no folder"),
+        "el aviso dice que no calzó en inglés: {stderr}"
     );
 
     // Sin la entrada que sobra, los hechos son idénticos byte a byte.

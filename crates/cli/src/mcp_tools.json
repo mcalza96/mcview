@@ -163,7 +163,8 @@
         "limit": {
           "type": "number",
           "description": "Max rows to return.",
-          "default": 25
+          "default": 25,
+          "minimum": 0
         },
         "project": {
           "type": "string",
@@ -197,7 +198,8 @@
         "limit": {
           "type": "number",
           "description": "Max rows to return.",
-          "default": 25
+          "default": 25,
+          "minimum": 0
         },
         "project": {
           "type": "string",
@@ -302,6 +304,7 @@
         "limit": {
           "type": "integer",
           "default": 25,
+          "minimum": 0,
           "description": "Maximum lost symbols listed per entry in `alcance_perdido`; `perdidos_fuera` counts the ones the limit left out."
         },
         "project": {

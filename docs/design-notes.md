@@ -172,8 +172,8 @@ cargo run --quiet -p xtask -- .
 
 That is the command `.agent-relay/proyecto.toml` declares (T-RUST-14B). It runs the checks from
 the tree root and writes `.gate/junit.xml`. One run is `cargo test --workspace`, the remaining
-three are the Rust selfchecks in `xtask/` (`check_golden_provenance`, `check_portability`,
-`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; the JUnit
+four are the Rust selfchecks in `xtask/` (`check_golden_provenance`, `check_invisibles`,
+`check_portability`, `check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; the JUnit
 labels of the last two keep the historic `selfcheck/check_*.py` names so relay reads the same
 payload). It exits nonzero if any of them does.
 

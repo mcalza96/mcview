@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{py_slice_len};
+use super::cmd_common::{json_for_display, py_slice_len};
+use mcview_views::display::display;
 use super::cmd_seams::why_empty;
 
 /// Espejo de `views/seams.py:print_reach`.
@@ -10,7 +11,7 @@ fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64, empty: Opt
         println!("    {n:4}  {e}");
     }
     if let Some(why) = empty {
-        println!("\n  {why}");
+        println!("\n  {}", display(why));
         return;
     }
     if rows.is_empty() {
@@ -36,9 +37,16 @@ fn print_reach_rows(rows: &[mcview_views::seams::ReachRow], top: i64, empty: Opt
                     .take(3)
                     .map(|x| x.rsplit('/').next().unwrap_or(x.as_str()))
                     .collect();
-                extra = format!("   only in: {}", bases.join(", "));
+                extra = format!(
+                    "   only in: {}",
+                    bases.iter().map(|b| display(b)).collect::<Vec<_>>().join(", ")
+                );
             }
-            println!("     {:<44} {:<26}{extra}", f.literal, where_base);
+            println!(
+                "     {:<44} {:<26}{extra}",
+                display(&f.literal),
+                display(where_base)
+            );
         }
         if hits.len() > take {
             println!("     … and {} more", hits.len() - take);
@@ -113,9 +121,15 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let empty = why_empty(&ctx.pcfg.name, &facts_cfg.language, &cat);
     if args.json {
         if let Some(why) = empty {
-            eprintln!("  {why}");
+            eprintln!("  {}", display(&why));
         }
-        println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&rows).unwrap()
+            ))
+            .unwrap()
+        );
         return;
     }
     print_reach_rows(&rows, args.limit, empty.as_deref());

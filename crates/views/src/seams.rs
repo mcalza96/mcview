@@ -140,7 +140,11 @@ fn compile_patterns(cfg: &SeamsConfig) -> Vec<(regex::Regex, String)> {
         .filter_map(|p| match regex::Regex::new(&format!("^(?:{p})")) {
             Ok(rx) => Some((rx, "tool".to_string())),
             Err(e) => {
-                eprintln!("mcview: warning: `[seams] consumes_tool`: invalid pattern {p:?}, skipped: {e}");
+                eprintln!(
+                    "mcview: warning: `[seams] consumes_tool`: invalid pattern {}, skipped: {}",
+                    crate::display::display(p),
+                    crate::display::display(&e.to_string())
+                );
                 None
             }
         })

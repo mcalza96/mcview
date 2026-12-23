@@ -26,6 +26,7 @@
 //!   exclusion set is empty exactly as on a stub project.
 
 use crate::config::ProjectConfig;
+use crate::display::display;
 use crate::graph::{Graph, SymbolIndex};
 use crate::heatmap::py_sum;
 use crate::route::{invert, reachable};
@@ -220,7 +221,10 @@ fn resolve_target(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<Re
     if ids.is_empty() {
         // Python reads `d.get('class', '?')` over orient dicts that carry
         // "kind", never "class" — the '?' is the literal output. Mirrored.
-        return Err(format!("«{target}» resolved to ? with no symbols"));
+        return Err(format!(
+            "«{}» resolved to ? with no symbols",
+            display(target)
+        ));
     }
     Ok(Resolved {
         ids,
@@ -970,7 +974,8 @@ fn report_descend(
         let echo_note = match &p.already_told {
             Some(loc) if !loc.is_empty() => {
                 format!(
-                    "  ↑ already told at {loc} ({} steps)",
+                    "  ↑ already told at {} ({} steps)",
+                    display(loc),
                     p.hidden.unwrap_or(0)
                 )
             }
@@ -978,9 +983,9 @@ fn report_descend(
         };
         f.push(format!(
             "{indent}{run}{mark}{} {}   [{}]{times}{echo_note}",
-            pad_right(&p.name, 34),
-            p.loc,
-            lane(idx, cfg, &p.id)
+            pad_right(&display(&p.name), 34),
+            display(&p.loc),
+            display(&lane(idx, cfg, &p.id))
         ));
         report_descend(idx, cfg, p, depth_lvl + 1, f);
     }
@@ -988,14 +993,15 @@ fn report_descend(
         if off != 0 {
             f.push(format!(
                 "{indent}({off} calls from {} that do not llevan al target_node)",
-                n.name
+                display(&n.name)
             ));
         }
     }
     if n.pruned != 0 {
         f.push(format!(
             "{indent}… {} more calls from {}, not expanded (it descends through the heaviest)",
-            n.pruned, n.name
+            n.pruned,
+            display(&n.name)
         ));
     }
 }
@@ -1015,12 +1021,12 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         String::new()
     };
     let mut f: Vec<String> = vec![
-        format!("\n  SEQUENCE — {}", r.entry),
+        format!("\n  SEQUENCE — {}", display(&r.entry)),
         format!(
             "  {} steps (of {} before collapsing repetition)",
             r.steps, r.steps_before_collapse
         ),
-        format!("  starts at {}{}\n", r.starts_at, heaviest),
+        format!("  starts at {}{}\n", display(&r.starts_at), heaviest),
         "  the order is the WRITTEN one, not the executed one: a call inside an `if`".to_owned(),
         "  shows up anyway, and a dynamically dispatched one does not\n".to_owned(),
     ];
@@ -1030,12 +1036,13 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         // Each one is listed with the qualified form that selects it.
         f.push(format!(
             "  ⚠ «{}» names {} symbols; this walk began at the heaviest. To start at another,",
-            r.entry, r.of_candidates
+            display(&r.entry),
+            r.of_candidates
         ));
         f.push("    give it as path::symbol:".to_owned());
         f.push(String::new());
         for c in r.candidates.iter().take(8) {
-            f.push(format!("      {c}"));
+            f.push(format!("      {}", display(c)));
         }
         if r.candidates.len() > 8 {
             f.push(format!("      and {} more", r.candidates.len() - 8));
@@ -1044,10 +1051,11 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
     } else if r.of_candidates > 1 && !cfg.surfaces.is_empty() {
         // A module, file or directory in a project that declares its doors:
         // say what was chosen and how to name another start.
-        let names: Vec<&str> = cfg.surfaces.keys().map(String::as_str).collect();
+        let names: Vec<String> = cfg.surfaces.keys().map(|k| display(k)).collect();
         f.push(format!(
             "  ⚠ «{}» holds {} symbols; this walk began at the heaviest. To start at another,",
-            r.entry, r.of_candidates
+            display(&r.entry),
+            r.of_candidates
         ));
         f.push(format!(
             "    give it as path::symbol (or file:symbol), or name a declared surface: {}",
@@ -1066,7 +1074,7 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         );
         f.push(String::new());
         for c in &candidates {
-            f.push(format!("      {c}"));
+            f.push(format!("      {}", display(c)));
         }
         f.push(String::new());
         f.push(format!("    {question}"));
@@ -1075,11 +1083,11 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
     if !r.excluded.is_empty() {
         f.push(format!(
             "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
-            r.entry,
+            display(&r.entry),
             r.excluded.len()
         ));
         for c in r.excluded.iter().take(8) {
-            f.push(format!("      {c}"));
+            f.push(format!("      {}", display(c)));
         }
         if r.excluded.len() > 8 {
             f.push(format!("      and {} more", r.excluded.len() - 8));
@@ -1135,7 +1143,7 @@ pub fn mermaid(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> St
     mermaid_descend(&idx, cfg, &r.tree, &mut lanes, &mut messages);
     let mut lines: Vec<String> = vec!["sequenceDiagram".to_owned()];
     for c in &lanes {
-        lines.push(format!("  participant {} as {}", mermaid_id(c), c));
+        lines.push(format!("  participant {} as {}", mermaid_id(c), display(c)));
     }
     for (frm, to, what, repeats) in &messages {
         let arrow = if *repeats == Some(true) {
@@ -1144,9 +1152,10 @@ pub fn mermaid(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> St
             "->>"
         };
         lines.push(format!(
-            "  {}{arrow}{}: {what}",
+            "  {}{arrow}{}: {}",
             mermaid_id(frm),
-            mermaid_id(to)
+            mermaid_id(to),
+            display(what)
         ));
     }
     lines.join("\n")
@@ -1165,7 +1174,8 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
     let mut f: Vec<String> = vec![
         format!(
             "\n  REACHABLE FROM — {}   ({} entry symbol(s))",
-            r.entry, r.entries
+            display(&r.entry),
+            r.entries
         ),
         format!(
             "  {} symbols · {} edges · {:.0}% of the project",
@@ -1190,11 +1200,11 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
     if !r.excluded.is_empty() {
         f.push(format!(
             "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
-            r.entry,
+            display(&r.entry),
             r.excluded.len()
         ));
         for c in r.excluded.iter().take(8) {
-            f.push(format!("      {c}"));
+            f.push(format!("      {}", display(c)));
         }
         if r.excluded.len() > 8 {
             f.push(format!("      and {} more", r.excluded.len() - 8));
@@ -1204,11 +1214,11 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
     if r.candidates.len() > 1 {
         f.push(format!(
             "  «{}» names {} symbols; each one is chosen by:",
-            r.entry,
+            display(&r.entry),
             r.candidates.len()
         ));
         for c in r.candidates.iter().take(8) {
-            f.push(format!("      {c}"));
+            f.push(format!("      {}", display(c)));
         }
         if r.candidates.len() > 8 {
             f.push(format!("      and {} more", r.candidates.len() - 8));
@@ -1249,7 +1259,7 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
         };
         f.push(format!(
             "  {}  {:8}  {:6}{}{}",
-            pad_right(&trunc_chars(&x.line, ancho), ancho),
+            pad_right(&display(&trunc_chars(&x.line, ancho)), ancho),
             x.symbols,
             x.unambiguous,
             share,
@@ -1276,9 +1286,9 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
             };
             f.push(format!(
                 "  {} {:7.4}  {}{}",
-                pad_right(&trunc_chars(&x.name, 34), 34),
+                pad_right(&display(&trunc_chars(&x.name, 34)), 34),
                 x.visits,
-                x.loc,
+                display(&x.loc),
                 weak
             ));
         }

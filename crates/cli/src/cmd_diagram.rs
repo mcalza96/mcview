@@ -4,7 +4,7 @@
 //! drawing on the same model.
 
 use super::Ctx;
-use super::cmd_common::status_map_from;
+use super::cmd_common::{json_for_display, status_map_from};
 use mcview_views::diagram::{Diagram, EdgeKind, OmitReason};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -129,7 +129,12 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let evidencia = evidencia_repo(&raiz, &diagram, &candidatos);
     println!(
         "{}",
-        serde_json::to_string_pretty(&archify(&diagram, &title, &evidencia)).unwrap()
+        serde_json::to_string_pretty(&json_for_display(archify(
+            &diagram,
+            &title,
+            &evidencia
+        )))
+        .unwrap()
     );
     0
 }

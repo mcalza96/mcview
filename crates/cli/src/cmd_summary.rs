@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{ORDEN, glosa, round2};
+use super::cmd_common::{json_for_display, ORDEN, glosa, round2};
+use mcview_views::display::display;
 use mcview_views::duplicates::{effective_min_statements, effective_min_statements_block};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -47,18 +48,21 @@ fn print_summary(
                 None => serde_json::Value::Null,
             },
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
         return;
     }
     println!("\n{}", "=" .repeat(66));
-    println!("  MCVIEW — {name}");
+    println!("  MCVIEW — {}", display(name));
     println!("{}", "=" .repeat(66));
     println!("  {symbols} symbols · {files} files · {elapsed:.1}s");
     println!("\n  DECLARED ROOTS");
     let mut ordered: Vec<(&String, &i64)> = reasons.iter().collect();
     ordered.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     for (k, v) in ordered {
-        println!("    {k:24} {v}");
+        println!("    {:24} {v}", display(k));
     }
     if reasons.is_empty() {
         println!("    none — check [roots] in the .toml; with no roots everything looks dead");
@@ -92,7 +96,7 @@ fn print_summary(
                 let mut sorted = contra;
                 sorted.sort();
                 for sid in sorted.into_iter().take(5) {
-                    println!("        {sid}");
+                    println!("        {}", display(sid));
                 }
             }
         }
@@ -111,24 +115,27 @@ fn print_summary(
         );
         println!("    Type-1/2 (identical skeleton): {} groups", dup.type12.len());
         for g in dup.type12.iter().take(6) {
-            let mut names: Vec<&str> = g.symbols.iter().map(|s| s.name.as_str()).collect();
+            let mut names: Vec<String> = g.symbols.iter().map(|s| display(&s.name)).collect();
             names.sort();
             names.dedup();
             let joined = names.join(", ");
             let shown: String = joined.chars().take(60).collect();
             println!("      ×{}  {shown}", g.symbols.len());
             for s in g.symbols.iter().take(3) {
-                println!("            {}", s.loc());
+                println!("            {}", display(&s.loc()));
             }
         }
         println!("    Type-3 (similar shape): {} pairs", dup.type3.len());
         for p in dup.type3.iter().take(6) {
             println!(
                 "      {:.2}  ~{} tok  {} ~ {}",
-                p.jaccard, p.tokens, p.a.name, p.b.name
+                p.jaccard,
+                p.tokens,
+                display(&p.a.name),
+                display(&p.b.name)
             );
-            println!("            {}", p.a.loc());
-            println!("            {}", p.b.loc());
+            println!("            {}", display(&p.a.loc()));
+            println!("            {}", display(&p.b.loc()));
         }
     }
     println!("\n  Detail: --status <STATUS> [--limit N] [--json]\n");

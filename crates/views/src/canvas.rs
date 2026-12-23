@@ -345,10 +345,57 @@ fn warn(name: &str) -> String {
 /// delta is the key order inside `datos` (Rust serializes the struct
 /// field order, Python its dict build order; both parse to the same
 /// model, which is what the acceptance checks).
+/// El dato escapado para el lugar donde el JS lo inserta (T-SEG-01): el
+/// modelo viaja en un `<script type="application/json">`, pero la página
+/// vuelca nombres del repositorio en `innerHTML` (la ruta navegada, el
+/// tooltip, la leyenda de proyectos), donde un nombre
+/// `<img src=x onerror=…>.py` sí se ejecutaría. En un `innerHTML` de
+/// contenido, lo que ejecuta es la apertura de etiqueta: un `<` seguido
+/// de letra (o de `!`, comentario/declaración) se escribe `&lt;` y el
+/// resto queda como texto — un `&` suelto se decodifica a texto, igual
+/// que un `<` que no abre etiqueta. Escapar así cada string (claves
+/// incluidas) y escribir visible lo prohibido invisible deja el HTML
+/// inerte sin tocar el JS, y un modelo sin datos hostiles no cambia ni
+/// un byte (los datos del oráculo, con su `</x>` y su `<&>`, tampoco:
+/// ninguno abre etiqueta). Las comillas no se tocan: en el JSON ya van
+/// escapadas para el cable y en el `innerHTML` van como texto, no como
+/// atributo.
+fn escapar_para_html(texto: &str) -> String {
+    let mut out = String::with_capacity(texto.len());
+    let mut chars = texto.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' if chars.peek().is_some_and(|n| n.is_ascii_alphabetic() || *n == '!') => {
+                out.push_str("&lt;")
+            }
+            c if crate::display::is_forbidden(c) && !matches!(c, '\t' | '\n' | '\r') => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32))
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escapar_datos(valor: &mut serde_json::Value) {
+    match valor {
+        serde_json::Value::String(s) => *s = escapar_para_html(s),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(escapar_datos),
+        serde_json::Value::Object(map) => {
+            let mut nuevo = serde_json::Map::with_capacity(map.len());
+            for (k, mut v) in std::mem::take(map).into_iter() {
+                let clave = escapar_para_html(&k);
+                escapar_datos(&mut v);
+                nuevo.insert(clave, v);
+            }
+            *map = nuevo;
+        }
+        _ => {}
+    }
+}
+
 pub fn page(model: &AtlasModel) -> String {
-    let datos = serde_json::to_string(model)
-        .expect("atlas model serializes")
-        .replace("</", "<\\/");
+    let datos = serde_json::to_string(model).expect("atlas model serializes");
     page_datos(&model.project, &datos)
 }
 
@@ -356,7 +403,16 @@ pub fn page(model: &AtlasModel) -> String {
 /// decisions and workshop models are not `AtlasModel`s — Python's
 /// `canvas.page` takes the model dict as-is).
 pub fn page_datos(project: &str, datos_json: &str) -> String {
-    let datos = datos_json.replace("</", "<\\/");
+    // El mismo escape que en `page`: quien llama trae el JSON ya armado
+    // (decisions, workshop) y el destino es el mismo `innerHTML`.
+    let datos = match serde_json::from_str::<serde_json::Value>(datos_json) {
+        Ok(mut valor) => {
+            escapar_datos(&mut valor);
+            serde_json::to_string(&valor).unwrap_or_else(|_| datos_json.to_owned())
+        }
+        Err(_) => datos_json.to_owned(),
+    }
+    .replace("</", "<\\/");
     let mut nombres = BTreeMap::new();
     nombres.insert("ground".to_owned(), "bg".to_owned());
     nombres.insert("ink".to_owned(), "fg".to_owned());

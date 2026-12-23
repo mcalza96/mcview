@@ -21,7 +21,10 @@ fn isolated<T>(rel: &str, f: impl FnOnce() -> Option<T>) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(v) => v,
         Err(_) => {
-            eprintln!("mcview-extract: warning: could not read the seams of {rel}, skipped");
+            eprintln!(
+                "mcview-extract: warning: could not read the seams of {}, skipped",
+                mcview_facts::display(&rel)
+            );
             None
         }
     }

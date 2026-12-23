@@ -17,6 +17,7 @@
 //!   desconocido sale con 2 (1 con `--json`, que imprime el error), como en
 //!   `setup` y `skill`.
 
+use crate::cmd_common::json_for_display;
 use crate::cmd_setup::{detectar_actual, nombre_agente, Plan};
 use crate::cmd_skill::version;
 use serde_json::{json, Value};
@@ -163,10 +164,11 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
 /// detalle) y ninguna ruta los trae.
 fn linea(r: &Revision) -> String {
     let base = format!("{:<8} {:<13} {}", r.status, r.area, r.detail);
-    match &r.fix {
+    // Las rutas y el error del toml vienen del repo (T-SEG-01).
+    mcview_views::display_message(&match &r.fix {
         Some(fix) => format!("{base} — fix: {fix}"),
         None => base,
-    }
+    })
 }
 
 fn texto(rev: &[Revision], problemas: usize) -> String {
@@ -233,7 +235,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let rev = revisar(&plan);
     let problemas = rev.iter().filter(|r| r.status == "problem").count();
     if json {
-        println!("{}", json_salida(&rev, problemas));
+        println!("{}", json_for_display(json_salida(&rev, problemas)));
     } else {
         print!("{}", texto(&rev, problemas));
     }

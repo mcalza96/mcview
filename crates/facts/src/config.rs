@@ -17,6 +17,7 @@
 //! regex engine.
 
 use crate::exclude::DirExcludes;
+use crate::worktree::canon;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -379,6 +380,29 @@ impl Config {
             .and_then(toml::Value::as_str)
             .unwrap_or(".");
         let root = normalise(&base.join(root_raw));
+        // T-SEG-01, punto 6: un `mcview.toml` clonado no puede apuntar
+        // `root` fuera del repositorio: el índice se lee bajo `root` y su
+        // `.mcview/` se escribe ahí, así que un `../` o una ruta absoluta
+        // ajena haría leer (y escribir) fuera del árbol clonado. Se compara
+        // la ruta real (un enlace del repo que lleva fuera no pasa, y una
+        // ruta absoluta que llega al mismo árbol por un enlace sí); si
+        // alguna no existe, la escrita. Un toml fuera de todo árbol git no
+        // llegó con un clon: es de quien lo escribió y puede apuntar al
+        // proyecto donde esté.
+        if let Some(tope) = base.ancestors().find(|a| a.join(".git").exists()) {
+            let dentro = match (canon(&root), canon(tope)) {
+                (Some(real), Some(tope_real)) => real.starts_with(tope_real),
+                _ => root.starts_with(tope),
+            };
+            if !dentro {
+                return Err(format!(
+                    "{}: project.root {:?} resolves outside the repository ({})",
+                    toml_path.display(),
+                    root_raw,
+                    tope.display()
+                ));
+            }
+        }
 
         let mut ignored_dirs: BTreeSet<String> =
             DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();

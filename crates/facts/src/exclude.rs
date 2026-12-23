@@ -181,7 +181,10 @@ impl DirExcludes {
         }
         for entry in self.unmatched() {
             if announce_once(entry) {
-                eprintln!("aviso: [exclude].dirs: {entry:?} no calza con ninguna carpeta");
+                eprintln!(
+                    "aviso: [exclude].dirs: \"{}\" no calza con ninguna carpeta",
+                    crate::display::display(entry)
+                );
             }
         }
     }

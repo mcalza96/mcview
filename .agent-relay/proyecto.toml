@@ -5,6 +5,8 @@
 # check_portability y check_python_ratchet). Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
 # el JUnit se escribe siempre, también en rojo.
 gate = "cargo run --quiet -p xtask -- ."
+# T-RUST-19EJ (issue #338): selection over the touched crates plus their dependents (`{seleccion}`, expanded by the motor vía `[seleccion]` de abajo); `xtask --entrega` honra la selección aun si el diff sale de `crates/<unidad>/src/`, dice en una línea que es parcial, y la suite completa decide al merge.
+gate_entrega = "cargo run --quiet -p xtask -- . --entrega {seleccion}"
 junit = ".gate/junit.xml"
 skill_min = "0.10.0"
 # Registro determinista: el motor integra la entrega verde y abre la PR sola (agent-relay ya no usa PM).
@@ -12,6 +14,13 @@ motor = true
 # mcview no tiene interfaz web: sin esto cada merge exige `registrar-preview --sin-preview` (T-RUST-19CW).
 ui = false
 compartidos = ["Cargo.toml", "Cargo.lock"]
+
+# Selección de entrega (issue #338): el motor expande `{seleccion}` en `gate_entrega` con los crates tocados más los que dependen de ellos, leyendo cada `Cargo.toml` en el head probado.
+[seleccion]
+unidades = "crates"
+grafo = "cargo"
+por_unidad = "-p {unidad}"
+todas = "--workspace"
 
 # Recursos de Cargo (T-RUST-01, D-10): un cache de compilación compartido por
 # contenido (sccache; cada worktree conserva su propio `target/`, sin choques

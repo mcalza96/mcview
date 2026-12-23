@@ -11,14 +11,17 @@
 //! one package read files of others they do not depend on.
 //!
 //! T-RUST-19EJ adds `--entrega` (the delivery gate declared as
-//! `gate_entrega` in `.agent-relay/proyecto.toml`): the selectors are
-//! honored as given — the motor already expanded them to the touched
-//! packages and their dependents — even when the diff leaves
-//! `crates/<unidad>/src/`; the run then says in one line that the selection
-//! is partial, and the full workspace still decides at merge. Without
-//! selectors, entrega recomputes that closure from `GATE_BASE..GATE_HEAD`
-//! (a documentation-only diff runs `xtask` plus the own checks). Merge mode
-//! (no `--entrega`) is unchanged. Every run also reports per-part timings
+//! `gate_entrega` in `.agent-relay/proyecto.toml`): the motor expands
+//! `{seleccion}` (`[seleccion]` there) into the touched packages and their
+//! dependents, and entrega honors the selectors as given even when the
+//! diff leaves `crates/<unidad>/src/`; the run then says in one line that
+//! the selection is partial, and the full workspace still decides at
+//! merge. When the motor expands to `--workspace` (selection reaches
+//! every unit, the diff touches no unit, or anything is unclear),
+//! entrega recomputes that closure itself from `GATE_BASE..GATE_HEAD`
+//! instead of running everything (a documentation-only diff runs
+//! `xtask` plus the own checks). Merge mode (no `--entrega`) is
+//! unchanged. Every run also reports per-part timings
 //! on stderr at the end (compile as cargo itself measures it, each selected
 //! package, each own check); stdout's `<code> <label>` lines and the JUnit
 //! keep their shape.
@@ -1119,5 +1122,160 @@ mod tests {
         ];
         assert_eq!(veredicto(&rojo), 1, "un control rojo es rojo");
         assert_eq!(veredicto(&[("cargo-test".to_owned(), 0)]), 0);
+    }
+
+    #[test]
+    fn entrega_parsea_la_bandera_y_los_selectores() {
+        let args: Vec<String> = [".", "--entrega", "-p", "alfa", "-p", "beta"]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect();
+        let p = parse_args(&args).expect("parsea");
+        assert!(p.entrega);
+        assert_eq!(p.paquetes, ["alfa", "beta"]);
+        let sin_bandera = parse_args(&[".".to_owned()]).expect("parsea");
+        assert!(!sin_bandera.entrega);
+    }
+
+    #[test]
+    fn entrega_con_selectores_honra_aunque_salga_de_src() {
+        // T-RUST-19EJ punto 2: un cambio bajo tests/ obliga al workspace
+        // completo en el merge, pero en la entrega corren los paquetes
+        // pedidos y se dice en una línea que la selección es parcial.
+        let repo = repo();
+        let base = commit(repo.path(), &[("crates/views/tests/parity.rs", "a\n")]);
+        let head = commit(repo.path(), &[("crates/views/tests/parity.rs", "b\n")]);
+        let (a, motivo) = alcance_entrega(repo.path(), &pedido(&["mcview-views"]), Some(&base), Some(&head));
+        assert_eq!(a, sel(&["mcview-views"]));
+        assert!(
+            motivo.as_deref().is_some_and(|m| m.contains("parcial")),
+            "{motivo:?}"
+        );
+        // El modo merge, en cambio, sigue corriendo todo con ese diff.
+        assert_eq!(
+            alcance(repo.path(), &pedido(&["mcview-views"]), false, Some(&base), Some(&head)).0,
+            Alcance::Workspace
+        );
+    }
+
+    #[test]
+    fn entrega_sin_selectores_calcula_tocados_y_dependientes() {
+        let repo = repo();
+        let manifiesto = |nombre: &str, deps: &str| {
+            format!("[package]\nname = \"{nombre}\"\nversion = \"0.1.0\"\n{deps}")
+        };
+        let base = commit(
+            repo.path(),
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"crates/alfa\", \"crates/beta\", \"crates/gama\"]\n",
+                ),
+                ("crates/alfa/Cargo.toml", &manifiesto("alfa", "")),
+                (
+                    "crates/beta/Cargo.toml",
+                    &manifiesto("beta", "[dependencies]\nalfa = { path = \"../alfa\" }\n"),
+                ),
+                (
+                    "crates/gama/Cargo.toml",
+                    &manifiesto("gama", "[dependencies]\nbeta = { path = \"../beta\" }\n"),
+                ),
+                ("crates/alfa/src/lib.rs", "pub fn a() {}\n"),
+                ("crates/gama/src/lib.rs", "pub fn g() {}\n"),
+            ],
+        );
+        // Tocar alfa alcanza a beta y a gama, que dependen (en cadena) de él.
+        let head = commit(repo.path(), &[("crates/alfa/src/lib.rs", "pub fn a2() {}\n")]);
+        let (a, motivo) = alcance_entrega(repo.path(), &[], Some(&base), Some(&head));
+        assert_eq!(a, sel(&["alfa", "beta", "gama"]));
+        assert!(
+            motivo.as_deref().is_some_and(|m| m.contains("parcial")),
+            "{motivo:?}"
+        );
+        // Tocar la hoja gama no arrastra a nadie más.
+        let head2 = commit(repo.path(), &[("crates/gama/src/lib.rs", "pub fn g2() {}\n")]);
+        let (a2, _) = alcance_entrega(repo.path(), &[], Some(&head), Some(&head2));
+        assert_eq!(a2, sel(&["gama"]));
+    }
+
+    #[test]
+    fn entrega_solo_documentacion_corre_xtask() {
+        let repo = repo();
+        let base = commit(repo.path(), &[("docs/THEORY.md", "a\n")]);
+        let head = commit(repo.path(), &[("docs/THEORY.md", "b\n")]);
+        let (a, motivo) = alcance_entrega(repo.path(), &[], Some(&base), Some(&head));
+        assert_eq!(a, sel(&["xtask"]));
+        assert!(
+            motivo.as_deref().is_some_and(|m| m.contains("solo documentación")),
+            "{motivo:?}"
+        );
+    }
+
+    #[test]
+    fn entrega_cambio_de_raiz_o_sin_manifest_corre_todo() {
+        // Fail-closed: la raíz del workspace moldea todo; sin manifest
+        // legible tampoco se puede calcular el cierre.
+        let raiz = repo();
+        let base = commit(
+            raiz.path(),
+            &[
+                ("Cargo.toml", "[workspace]\nmembers = [\"crates/alfa\"]\n"),
+                ("crates/alfa/src/lib.rs", "a\n"),
+            ],
+        );
+        let head = commit(
+            raiz.path(),
+            &[("Cargo.toml", "[workspace]\nmembers = [\"crates/alfa\", \"crates/beta\"]\n")],
+        );
+        assert_eq!(
+            alcance_entrega(raiz.path(), &[], Some(&base), Some(&head)).0,
+            Alcance::Workspace
+        );
+        let pelado = repo();
+        let b2 = commit(pelado.path(), &[("crates/alfa/src/lib.rs", "a\n")]);
+        let h2 = commit(pelado.path(), &[("crates/alfa/src/lib.rs", "b\n")]);
+        assert_eq!(
+            alcance_entrega(pelado.path(), &[], Some(&b2), Some(&h2)).0,
+            Alcance::Workspace
+        );
+    }
+
+    #[test]
+    fn dependencias_de_lee_todas_las_tablas_y_el_renombrado() {
+        let texto = "\
+[dependencies]\nrenombrada = { package = \"alfa-real\", path = \"../alfa\" }\n\
+[dev-dependencies]\nbeta = \"1\"\n\
+[target.'cfg(unix)'.build-dependencies]\ngama = \"1\"\n";
+        let deps = dependencias_de(texto).expect("parsea");
+        assert!(deps.contains("alfa-real"), "{deps:?}");
+        assert!(deps.contains("beta"), "{deps:?}");
+        assert!(deps.contains("gama"), "{deps:?}");
+        assert!(!deps.contains("renombrada"), "{deps:?}");
+    }
+
+    #[test]
+    fn tiempo_de_compilacion_lee_el_finished_de_cargo() {
+        let stderr = "   Compiling alfa v0.1.0\n    Finished `test` profile [unoptimized] target(s) in 12.34s\n";
+        assert_eq!(tiempo_de_compilacion(stderr), Some(12.34));
+        assert_eq!(tiempo_de_compilacion("sin compilar\n"), None);
+    }
+
+    #[test]
+    fn correr_mide_cada_paquete_y_propaga_el_rojo() {
+        let dir = TempDir::new("xtask-correr").expect("tempdir");
+        let llamadas: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::new(Vec::new());
+        let (results, tiempos) = correr(dir.path(), &sel(&["alfa", "beta"]), |args| {
+            llamadas.borrow_mut().push(args.to_vec());
+            if args.iter().any(|a| a == "beta") {
+                (3, 0.5, Some(0.2))
+            } else {
+                (0, 0.25, Some(0.1))
+            }
+        });
+        assert_eq!(results[0], ("cargo-test".to_owned(), 3));
+        let etiquetas: Vec<&str> = tiempos.iter().map(|t| t.etiqueta.as_str()).collect();
+        assert!(etiquetas.contains(&"cargo-test -p alfa"), "{etiquetas:?}");
+        assert!(etiquetas.contains(&"cargo-test -p beta"), "{etiquetas:?}");
+        assert_eq!(llamadas.borrow().len(), 2, "un cargo por paquete, sin repetir");
     }
 }

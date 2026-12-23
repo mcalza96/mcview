@@ -340,6 +340,17 @@ pub(crate) fn quitar(dest: &Path) -> ResultadoQuitado {
     for (rel, hash) in &manifiesto {
         let p = dest.join(rel);
         let s = p.display().to_string();
+        // El manifiesto es un archivo editable: una ruta absoluta o con
+        // `..` saldría de la copia, y ahí no se borra nada.
+        if !Path::new(rel)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            r.kept
+                .push(format!("{s} (outside the skill folder; left untouched)"));
+            r.restos = true;
+            continue;
+        }
         match std::fs::read(&p) {
             Ok(bytes) if sha256_hex(&bytes) == *hash => match std::fs::remove_file(&p) {
                 Ok(()) => r.removed.push(s),
@@ -911,6 +922,32 @@ mod tests {
             destino_legado_codex(home, &EntornoAgentes::default()),
             Path::new("/home-alguien/.codex/skills/mcview")
         );
+    }
+
+    #[test]
+    fn quitar_no_sale_de_la_carpeta_de_la_skill() {
+        let raiz = temporal("quitar-fuera");
+        let dest = raiz.join("mcview");
+        instalar_forzado(&dest).unwrap();
+        let ajeno = raiz.join("ajeno.txt");
+        std::fs::write(&ajeno, "no es de mcview\n").unwrap();
+        let mut m = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dest.join(MANIFEST_FILE))
+            .unwrap();
+        let hash = sha256_hex(b"no es de mcview\n");
+        writeln!(m, "{hash}  ../ajeno.txt").unwrap();
+        drop(m);
+
+        let r = quitar(&dest);
+        assert!(ajeno.is_file(), "borró fuera de la copia: {r:?}");
+        assert!(
+            r.kept
+                .iter()
+                .any(|k| k.contains("outside the skill folder")),
+            "{r:?}"
+        );
+        let _ = std::fs::remove_dir_all(&raiz);
     }
 
     #[test]

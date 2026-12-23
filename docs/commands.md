@@ -1,0 +1,56 @@
+## What it answers
+
+| question | command | MCP tool |
+|---|---|---|
+| Set this up on a repo nobody measured yet | `--init` | — |
+| What is this area and how does it work? | `--orient <target> --flow` | `mcview_orient` |
+| What happens, and in what order? | `--sequence <target> --to <dest>` | `mcview_process` |
+| Which edges CAN the flow traverse? | `--sequence <target> --all` | `mcview_process` (`all: true`) |
+| Draw how this works, for someone who will not read the code | `--blueprint` | `mcview_blueprint` |
+| The JOURNEY as a figure, from a spec you write | `--walkthrough <spec.toml>` | — |
+| What can a request traverse, across repos? | `--route "<name>"` | `mcview_route` |
+| What waits in series before this route paints? | `--latency <route> [--depth N]` | `mcview_latency` |
+| Where did this dead finding come from — which commit orphaned it, which copy of a diverged homonym fell behind? | `--status DEAD_CANDIDATE --procedencia` · `--orient <target> --procedencia` | — |
+| Does this already exist? | `--exists <file>` | `mcview_exists` |
+| Where does the system go? | `--map` | `mcview_map` |
+| What code is unused? | `--status DEAD_CANDIDATE` | `mcview_status` |
+| Does this connection still hold? | `--locks` · `--propose <a> <b>` | `mcview_locks` |
+| How do my repositories join? | `--seams` · `--bridges` | `mcview_seams` |
+| What did this change do to the repo? | `--diff <ref>` | `mcview_diff` |
+| What do I have to restart? | `--services` | — |
+| Is this well modularized? | `--k` · `--hierarchy` · `--islands` | — |
+| What actually runs? | `--runtime` | — |
+
+Every command accepts `--json` except `--reindex`, `--version`, `--walkthrough` and `--mcp`.
+
+`--latency <route>` follows a single navigation — the proxy/middleware whose matcher covers
+the route, then the layouts down to the leaf page or route handler — and reports three
+sections over the seams declared in `[latency]`: (1) waits in series, consecutive `await`s in
+a function the chain reaches that could run in parallel, each with the link that brings it
+in; (2) repeated seams, the same seam reached more than once; (3) before the first boundary,
+waits no `loading.tsx` or `<Suspense>` covers. Client modules (`"use client"`) are listed
+apart: they run after paint. Structure, not execution: there are no timings, a conditional
+wait shows up even when it never runs, and only unambiguous edges descend.
+
+`--procedencia` is history, not verdict: it names the commit that left a
+`DEAD_CANDIDATE` orphaned (or born unused) and, per diverged homonym group,
+the last commit per variant plus which copy fell behind. On a shallow clone
+— or with no git at all — the field says why it is missing: any git failure
+degrades to `no disponible`, never to a nonzero exit.
+
+**The two surfaces are not two products.** The MCP server is started as `mcview --mcp` — the
+same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.
+So the question is never "CLI or MCP": it is which shape the answer has to take.
+
+|  | MCP (14 tools) | CLI (views with no MCP twin) |
+|---|---|---|
+| who asks | an agent, mid-task | a person, or a hook, or a script |
+| what comes back | JSON, in one call | a figure, a page, a rendered report |
+| the cost that matters | the warm query — ~0.1 s for `--orient` on this workspace, facts packed in one file (measured, see below) | the cold build — ~0.9 s for `--orient` here, paid per invocation unless the cache is used |
+
+`--walkthrough`, `--atlas`, `--workshop` and `--cross` are CLI-only because an SVG or
+an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`
+are CLI-only because they still cost seconds. The rest —`--services`,
+`--no-consumer`, `--reach`— are CLI-only for a reason that has **expired**: they were kept out
+when the build cost dominated, and they now run in 0.1–20 ms. That is a scope decision waiting
+to be made, not a measurement.

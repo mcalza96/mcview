@@ -191,9 +191,9 @@ fn lhs_names(decl: Node, src: &str) -> BTreeSet<String> {
 /// marco de un `type_switch_statement` además recuerda si su alias
 /// declara (`:=` hasta el fin del alias), para la exclusión de la
 /// declaración al resolver el candidato ya con el árbol cerrado.
-#[derive(Clone)]
 struct Marco<'a> {
     id: usize,
+    padre: Option<usize>,
     tipo: &'a str,
     rol: Option<&'static str>,
     en_left_range: bool,
@@ -215,28 +215,30 @@ struct AmbitoGo {
     params_tipo: BTreeSet<String>,
 }
 
-/// Un sitio candidato anotado al pasar por su nodo, con la pila de
-/// marcos abiertos en ese momento. La decisión de si es uso necesita
+/// Un sitio candidato anotado al pasar por su nodo, con el índice de
+/// su marco padre: la pila de ancestros se rehace desde ahí, sin una
+/// copia por nombre (en una suma de miles de términos la copia era
+/// memoria cuadrática). La decisión de si es uso necesita
 /// los ámbitos completos (un local declarado más abajo tapa igual),
 /// así que se resuelve tras el recorrido desde la pila anotada, sin
 /// volver al árbol: ni subir al padre ni búsqueda entre hermanos,
 /// que en una tabla grande hacían el tiempo cuadrático (T-ONB-02,
 /// devolución 1).
-enum Candidato<'a> {
+enum Candidato {
     Nombre {
         es_tipo: bool,
         linea: u32,
         nombre: String,
         rol: Option<&'static str>,
-        ancestros: Vec<Marco<'a>>,
+        padre: Option<usize>,
     },
     Selector {
         linea: u32,
         campo: String,
         camino: String,
         rol: Option<&'static str>,
-        ancestros: Vec<Marco<'a>>,
-        operando: Option<(String, Vec<Marco<'a>>)>,
+        padre: Option<usize>,
+        operando: Option<(String, usize)>,
     },
     Calificado {
         linea: u32,
@@ -252,7 +254,9 @@ enum Candidato<'a> {
 struct PaseGo<'a> {
     src: &'a str,
     paquete: String,
+    /// Todos los marcos del archivo, y los índices de los abiertos.
     marcos: Vec<Marco<'a>>,
+    abiertos: Vec<usize>,
     pila_ambitos: Vec<usize>,
     ambitos: BTreeMap<usize, AmbitoGo>,
     tipos: BTreeMap<usize, BTreeSet<String>>,
@@ -264,7 +268,7 @@ struct PaseGo<'a> {
     bodies: BTreeMap<(u32, String), Node<'a>>,
     alias: BTreeMap<String, String>,
     imports: BTreeMap<String, ImportBinding>,
-    candidatos: Vec<Candidato<'a>>,
+    candidatos: Vec<Candidato>,
     ifs: Vec<Node<'a>>,
 }
 
@@ -274,6 +278,7 @@ impl<'a> PaseGo<'a> {
             src,
             paquete,
             marcos: Vec::new(),
+            abiertos: Vec::new(),
             pila_ambitos: Vec::new(),
             ambitos: BTreeMap::new(),
             tipos: BTreeMap::new(),
@@ -290,8 +295,10 @@ impl<'a> PaseGo<'a> {
         }
     }
 
-    fn ancestros(&self) -> Vec<Marco<'a>> {
-        self.marcos.clone()
+    /// El marco abierto `n` niveles arriba (0 = el padre).
+    fn arriba(&self, n: usize) -> Option<&Marco<'a>> {
+        let i = self.abiertos.len().checked_sub(n + 1)?;
+        Some(&self.marcos[self.abiertos[i]])
     }
 
     fn ligar(&mut self, nombres: Vec<String>) {
@@ -320,7 +327,7 @@ impl<'a> PaseGo<'a> {
         );
         let (en_left_range, en_alias_switch) = if es_ambito {
             (false, false)
-        } else if let Some(padre) = self.marcos.last() {
+        } else if let Some(padre) = self.arriba(0) {
             (
                 padre.en_left_range
                     || (padre.tipo == "range_clause" && rol == Some("left")),
@@ -418,26 +425,11 @@ impl<'a> PaseGo<'a> {
                 // Nivel de paquete: el padre es `var`/`const` directo
                 // o a través de `var_spec_list`, y ese `var`/`const`
                 // cuelga del archivo. La pila lo dice sin subir.
-                let top = {
-                    let n = self.marcos.len();
-                    let padre = n.checked_sub(1);
-                    let arriba = match padre {
-                        Some(p) if self.marcos[p].tipo == "var_spec_list" => {
-                            p.checked_sub(1).map(|u| (u, u.checked_sub(1)))
-                        }
-                        Some(p) => p.checked_sub(1).map(|u| (p, Some(u))),
-                        None => None,
-                    };
-                    match arriba {
-                        Some((up, Some(sobre))) => {
-                            matches!(
-                                self.marcos[up].tipo,
-                                "var_declaration" | "const_declaration"
-                            ) && self.marcos[sobre].tipo == "source_file"
-                        }
-                        _ => false,
-                    }
-                };
+                let en_lista = self.arriba(0).is_some_and(|m| m.tipo == "var_spec_list");
+                let decl = usize::from(en_lista);
+                let top = self.arriba(decl).is_some_and(|m| {
+                    matches!(m.tipo, "var_declaration" | "const_declaration")
+                }) && self.arriba(decl + 1).is_some_and(|m| m.tipo == "source_file");
                 if top {
                     for (line, name) in directos {
                         self.symbols.push(SymbolFact {
@@ -519,6 +511,7 @@ impl<'a> PaseGo<'a> {
             _ => {}
         }
 
+        let padre = self.abiertos.last().copied();
         match tipo {
             "identifier" => {
                 let nombre = text(node, src).to_owned();
@@ -530,7 +523,7 @@ impl<'a> PaseGo<'a> {
                     linea: line_of(node),
                     nombre,
                     rol,
-                    ancestros: self.ancestros(),
+                    padre,
                 });
             }
             "type_identifier" => {
@@ -539,7 +532,7 @@ impl<'a> PaseGo<'a> {
                     linea: line_of(node),
                     nombre: text(node, src).to_owned(),
                     rol,
-                    ancestros: self.ancestros(),
+                    padre,
                 });
             }
             "selector_expression" => {
@@ -547,24 +540,10 @@ impl<'a> PaseGo<'a> {
                     node.child_by_field_name("operand"),
                     node.child_by_field_name("field"),
                 ) {
-                    let operando_info =
-                        if operando.kind() == "identifier" {
-                            let mut ancestros_operando = self.ancestros();
-                            ancestros_operando.push(Marco {
-                                id: node.id(),
-                                tipo,
-                                rol: Some("operand"),
-                                en_left_range: false,
-                                en_alias_switch: false,
-                                alias_switch_declara: false,
-                            });
-                            Some((
-                                text(operando, src).to_owned(),
-                                ancestros_operando,
-                            ))
-                        } else {
-                            None
-                        };
+                    // El padre del operando es este selector: su marco
+                    // se apila al final de esta entrada.
+                    let operando_info = (operando.kind() == "identifier")
+                        .then(|| (text(operando, src).to_owned(), self.marcos.len()));
                     self.candidatos.push(Candidato::Selector {
                         linea: line_of(node),
                         campo: text(campo, src).to_owned(),
@@ -574,7 +553,7 @@ impl<'a> PaseGo<'a> {
                             text(campo, src)
                         ),
                         rol,
-                        ancestros: self.ancestros(),
+                        padre,
                         operando: operando_info,
                     });
                 }
@@ -597,8 +576,10 @@ impl<'a> PaseGo<'a> {
             _ => {}
         }
 
+        self.abiertos.push(self.marcos.len());
         self.marcos.push(Marco {
             id: node.id(),
+            padre,
             tipo,
             rol,
             en_left_range,
@@ -610,7 +591,7 @@ impl<'a> PaseGo<'a> {
     /// Salida de un nodo: se cierra su marco y, si abría ámbito, el
     /// ámbito que ligaba.
     fn salir(&mut self, node: Node<'a>) {
-        self.marcos.pop();
+        self.abiertos.pop();
         if matches!(
             node.kind(),
             "function_declaration" | "method_declaration" | "func_literal"
@@ -620,11 +601,19 @@ impl<'a> PaseGo<'a> {
     }
 }
 
+/// Los ancestros desde la raíz hasta el marco `desde`, incluido.
+fn pila_hasta<'m, 'a>(marcos: &'m [Marco<'a>], desde: Option<usize>) -> Vec<&'m Marco<'a>> {
+    let mut out: Vec<&Marco> =
+        std::iter::successors(desde, |&i| marcos[i].padre).map(|i| &marcos[i]).collect();
+    out.reverse();
+    out
+}
+
 /// El campo del hijo que sigue bajo el ancestro `i` en la pila: el
 /// rol guardado en el marco de ese hijo, o el rol del propio nodo
 /// cuando el ancestro es su padre.
 fn rol_en(
-    ancestros: &[Marco],
+    ancestros: &[&Marco],
     i: usize,
     rol_nodo: Option<&'static str>,
 ) -> Option<&'static str> {
@@ -651,7 +640,7 @@ fn rol_en(
 /// declaración (`sh, err := sh()`), y el conjunto de la izquierda
 /// viaja calculado una vez por declaración en `lado_izq`.
 fn sombreado(
-    ancestros: &[Marco],
+    ancestros: &[&Marco],
     rol_nodo: Option<&'static str>,
     nombre: &str,
     es_tipo: bool,
@@ -662,7 +651,7 @@ fn sombreado(
 ) -> bool {
     let mut en_rhs_propio = false;
     for i in (0..ancestros.len()).rev() {
-        let p = &ancestros[i];
+        let p = ancestros[i];
         let rol = rol_en(ancestros, i, rol_nodo);
         if rol == Some("right")
             && matches!(p.tipo, "short_var_declaration" | "range_clause")
@@ -700,7 +689,7 @@ fn sombreado(
 /// izquierdo de `:=` y de `range`, el alias de un `switch` de tipo y
 /// la clave de campo de un literal compuesto (`T{campo: v}`).
 fn es_declaracion(
-    ancestros: &[Marco],
+    ancestros: &[&Marco],
     rol_nodo: Option<&'static str>,
 ) -> bool {
     if rol_nodo == Some("name") {
@@ -709,7 +698,7 @@ fn es_declaracion(
     if let Some(padre) = ancestros.last() {
         if padre.tipo == "literal_element" {
             if ancestros.len() >= 2 {
-                let abuelo = &ancestros[ancestros.len() - 2];
+                let abuelo = ancestros[ancestros.len() - 2];
                 if abuelo.tipo == "keyed_element" && padre.rol == Some("key") {
                     return true;
                 }
@@ -742,7 +731,7 @@ fn es_declaracion(
 /// por un ámbito que lo encierra.
 #[allow(clippy::too_many_arguments)]
 fn es_uso_de_nombre(
-    ancestros: &[Marco],
+    ancestros: &[&Marco],
     rol_nodo: Option<&'static str>,
     nombre: &str,
     es_tipo: bool,
@@ -801,9 +790,9 @@ fn es_uso_de_nombre(
 /// en T-ONB-02, punto 4.
 #[allow(clippy::too_many_arguments)]
 fn es_sitio_selector(
-    ancestros: &[Marco],
+    ancestros: &[&Marco],
     rol_nodo: Option<&'static str>,
-    operando: &Option<(String, Vec<Marco>)>,
+    operando: Option<(&str, &[&Marco])>,
     imports: &BTreeMap<String, ImportBinding>,
     scopes: &BTreeMap<usize, BTreeSet<String>>,
     tipos: &BTreeMap<usize, BTreeSet<String>>,
@@ -1212,7 +1201,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
 
     // El único recorrido del árbol, de arriba abajo con un
     // `TreeCursor`: al entrar a cada nodo el pase anota símbolos,
-    // imports, ligaduras y candidatos con su pila de marcos; al
+    // imports, ligaduras y candidatos con su marco padre; al
     // salir cierra marcos y ámbitos. Sin subir al padre ni
     // búsqueda entre hermanos por identificador (devolución 1 de
     // T-ONB-02: con tablas grandes eso era cuadrático).
@@ -1248,6 +1237,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         ambitos,
         tipos,
         lado_izq,
+        marcos,
         ..
     } = pase;
 
@@ -1301,10 +1291,10 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                 linea,
                 nombre,
                 rol,
-                ancestros,
+                padre,
             } => {
                 if es_uso_de_nombre(
-                    ancestros,
+                    &pila_hasta(&marcos, *padre),
                     *rol,
                     nombre,
                     *es_tipo,
@@ -1328,13 +1318,16 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                 campo,
                 camino,
                 rol,
-                ancestros,
+                padre,
                 operando,
             } => {
+                let del_operando = operando
+                    .as_ref()
+                    .map(|(nombre, i)| (nombre.as_str(), pila_hasta(&marcos, Some(*i))));
                 if es_sitio_selector(
-                    ancestros,
+                    &pila_hasta(&marcos, *padre),
                     *rol,
-                    operando,
+                    del_operando.as_ref().map(|(n, c)| (*n, c.as_slice())),
                     &imports,
                     &scopes,
                     &tipos,

@@ -722,3 +722,25 @@ fn go_tabla_grande_sitios_completos() {
     assert_eq!(sites_named(&facts, "K").len(), FILAS, "K completo");
     assert_eq!(facts.ref_sites.len(), 2 * FILAS + 1, "sitios totales");
 }
+
+#[test]
+fn go_suma_larga_sitios_completos() {
+    // Cada término anida la expresión un nivel más: la pila de
+    // ancestros no puede copiarse por nombre (5.000 usaban 600 MB).
+    const TERMINOS: usize = 5_000;
+    let src = format!(
+        "package grande\n\nconst K = 1\n\nvar T = K{}\n",
+        " + K".repeat(TERMINOS)
+    );
+    let facts = extract_go(&src).expect("go extrae");
+    assert_eq!(sites_named(&facts, "K").len(), TERMINOS + 1);
+}
+
+#[test]
+fn go_range_sobre_un_miembro_del_paquete_homonimo() {
+    // El lado derecho del `range` se evalúa antes de ligar `srv`: ahí
+    // `srv` es todavía el paquete importado.
+    let src = "package demo\n\nimport \"x/srv\"\n\nfunc f() {\n\tfor srv := range srv.Todos {\n\t\t_ = srv\n\t}\n}\n";
+    let facts = extract_go(src).expect("go extrae");
+    assert_eq!(sites_named(&facts, "Todos").len(), 1, "{:?}", facts.ref_sites);
+}

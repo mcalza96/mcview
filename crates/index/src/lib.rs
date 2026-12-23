@@ -1307,7 +1307,7 @@ impl Index {
                     let from = mcview_extract::cache::cache_dir(&cur.root)
                         .join(mcview_extract::cache::PACK_NAME);
                     let to_dir = mcview_extract::cache::cache_dir(&base.root);
-                    if from.is_file() && std::fs::create_dir_all(&to_dir).is_ok() {
+                    if from.is_file() && mcview_facts::create_state_dir(&to_dir).is_ok() {
                         let _ = std::fs::copy(&from, to_dir.join(mcview_extract::cache::PACK_NAME));
                     }
                 }

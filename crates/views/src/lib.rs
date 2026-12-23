@@ -67,14 +67,19 @@ pub use decisions::{
 };
 pub use config::ProjectConfig;
 pub use diagram::{
-    build as diagram_build, Diagram, DiagramEdge, DiagramNode, EdgeKind, OmitReason,
-    OmittedEdge, DEFAULT_MAX_OUTGOING, MAX_EVIDENCE,
+    build as diagram_build, build_unthresholded as diagram_build_unthresholded,
+    compare as diagram_compare, ChangeState, Diagram, DiagramDiff, DiagramEdge, DiagramNode,
+    EdgeChange, EdgeKind, OmitReason, OmittedEdge, SinceInfo, DEFAULT_MAX_OUTGOING, MAX_EVIDENCE,
 };
 pub use diagram_layout::{
-    layout as diagram_layout, LegendKind as DiagramLegendKind, LegendLine as DiagramLegendLine,
-    PlacedDiagram, PlacedEdge, PlacedNode,
+    layout as diagram_layout, layout_diff as diagram_layout_diff,
+    LegendKind as DiagramLegendKind, LegendLine as DiagramLegendLine, PlacedDiagram, PlacedEdge,
+    PlacedNode,
 };
-pub use diagram_svg::{page as diagram_page, svg as diagram_svg};
+pub use diagram_svg::{
+    page as diagram_page, page_diff as diagram_page_diff, svg as diagram_svg,
+    svg_diff as diagram_svg_diff,
+};
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
     best_twins, compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration,

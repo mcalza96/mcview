@@ -695,3 +695,59 @@ fn vacio_y_un_solo_nodo() {
     comprueba_esqueleto(&svg(&uno, "uno"), "uno");
     let _ = text_width("x", EV_FONT);
 }
+
+/// T-DIA-05: el diff dibuja la agregada en verde con `+`, la quitada
+/// en rojo punteado con `−` y la cambiada con `antes → después`;
+/// la leyenda y la descripción dicen desde cuándo y cuántos
+/// módulos quedaron fuera. Sin diff, la salida es la de siempre.
+#[test]
+fn diff_dibuja_agregada_quitada_y_modificada() {
+    use mcview_views::diagram::compare;
+    use mcview_views::diagram_layout::layout_diff;
+    use mcview_views::diagram_svg::{page_diff, svg_diff};
+    let nodos = || {
+        vec![
+            nodo("A", 30.0, 3),
+            nodo("B", 20.0, 2),
+            nodo("C", 15.0, 2),
+            nodo("D", 15.0, 2),
+            nodo("E", 10.0, 1),
+            nodo("F", 5.0, 1),
+            nodo("G", 5.0, 1),
+        ]
+    };
+    let before = Diagram {
+        nodes: nodos(),
+        edges: vec![arco("A", "D", 7), arco("B", "C", 1), arco("D", "E", 2), arco("F", "G", 1)],
+        omitted: Vec::new(),
+    };
+    let after = Diagram {
+        nodes: nodos(),
+        edges: vec![arco("A", "C", 2), arco("A", "D", 8), arco("D", "E", 2), arco("F", "G", 1)],
+        omitted: Vec::new(),
+    };
+    let diff = compare(&before, &after, None, false, "base");
+    let p = layout_diff(&diff);
+    comprueba_bloqueos(&p, "diff");
+    let s = svg_diff(&diff, "diff");
+    assert!(s.contains("class=\"edge added\""), "falta la agregada: {s}");
+    assert!(s.contains("class=\"edge removed\""), "falta la quitada: {s}");
+    assert!(s.contains("class=\"edge modified\""), "falta la cambiada: {s}");
+    assert!(s.contains(">+2<"), "falta la etiqueta +2: {s}");
+    assert!(s.contains(">−1<"), "falta la etiqueta −1: {s}");
+    assert!(s.contains(">7 → 8<"), "falta la etiqueta 7 → 8: {s}");
+    assert!(s.contains("stroke-dasharray:6 4"), "la quitada no va punteada: {s}");
+    assert!(s.contains("added since base"), "la leyenda no dice el desde: {s}");
+    assert!(s.contains("removed since base"), "la leyenda no dice el desde: {s}");
+    assert!(
+        s.contains("Not shown: 2 module(s)"),
+        "la página no dice cuántos quedaron fuera: {s}"
+    );
+    assert!(s.contains("5 module(s)"), "la descripción no cuenta lo mostrado: {s}");
+    let pagina = page_diff(&diff, "diff");
+    assert!(pagina.contains("edge added"), "la página no trae el dibujo del diff");
+    // El mismo diagrama sin diff: ninguna marca de cambio.
+    let plano = svg(&diff.diagram, "diff");
+    assert!(!plano.contains("edge added"), "sin diff no hay clases de cambio");
+    assert!(!plano.contains(">7 → 8<"), "sin diff la etiqueta es el peso de hoy");
+}

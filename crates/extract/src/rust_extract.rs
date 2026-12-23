@@ -74,7 +74,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact, TypeAlias};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -4612,6 +4612,80 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             .unwrap_or_default()
     };
 
+    // T-RUST-19EP retorno: alias de tipo de nivel de módulo y el tipo
+    // de su lado derecho ya desenvuelto (`Bolsa<i32>` → `Bolsa`, `&Bolsa`
+    // → `Bolsa`), con su ruta resuelta en el contexto del definidor.
+    // Los asociados de un `impl`/`trait` no viajan: no son el tipo de
+    // ningún receptor.
+    let mut type_aliases: Vec<TypeAlias> = Vec::new();
+    for ((&n, sym), _test) in symbol_nodes
+        .iter()
+        .zip(symbols.iter())
+        .zip(symbol_test.iter())
+    {
+        if n.kind() != "type_item" {
+            continue;
+        }
+        let Some(mut rhs) = n.child_by_field_name("type") else {
+            continue;
+        };
+        let mut asociado = false;
+        let mut cur = n;
+        while let Some(p) = parent_in(cur, &parents) {
+            if matches!(p.kind(), "impl_item" | "trait_item") {
+                asociado = true;
+                break;
+            }
+            if matches!(p.kind(), "source_file" | "mod_item") {
+                break;
+            }
+            cur = p;
+        }
+        if asociado {
+            continue;
+        }
+        loop {
+            match rhs.kind() {
+                "generic_type" | "reference_type" => {
+                    let Some(siguiente) = rhs.child_by_field_name("type") else {
+                        break;
+                    };
+                    rhs = siguiente;
+                }
+                "parenthesized_type" => {
+                    let Some(siguiente) =
+                        children_of(rhs).into_iter().find(|c| c.is_named())
+                    else {
+                        break;
+                    };
+                    rhs = siguiente;
+                }
+                _ => break,
+            }
+        }
+        let Some(segs) = path_segments(rhs, src) else {
+            continue;
+        };
+        let Some(target_name) = segs.last().cloned() else {
+            continue;
+        };
+        if target_name.is_empty() || target_name == "_" || target_name == "Self" {
+            continue;
+        }
+        let target_path = resolve_site(rhs, Some(segs));
+        type_aliases.push(TypeAlias {
+            line: sym.line,
+            name: sym.name.clone(),
+            module: sym.module.clone(),
+            target_name: target_name.clone(),
+            target_path: if target_path.is_empty() {
+                target_name
+            } else {
+                target_path
+            },
+        });
+    }
+
     // Same-file struct fields, for trait-indicated receivers through
     // `self.f.m()` / `ctx.f.m()` chains (T-RUST-04Q3 (c)).
     let sfields = struct_fields(&nodes, src);
@@ -5707,6 +5781,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         // T-RUST-19BD: receptores diferidos y retornos declarados.
         deferred_receivers,
         fn_returns,
+        type_aliases,
     })
 }
 

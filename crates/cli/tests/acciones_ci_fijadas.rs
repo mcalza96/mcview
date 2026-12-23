@@ -215,6 +215,124 @@ fn rust_toolchain_declara_estable_explicito() {
     assert!(errores.is_empty(), "\n{}", errores.join("\n"));
 }
 
+/// Nombres de paquete del workspace: los `members` del `Cargo.toml`
+/// raíz y el `name` bajo `[package]` de cada manifiesto.
+fn paquetes_del_workspace_lista() -> Vec<String> {
+    let raiz = fs::read_to_string(repo_root().join("Cargo.toml")).unwrap_or_default();
+    let mut miembros: Vec<String> = Vec::new();
+    let mut dentro = false;
+    for linea in raiz.lines() {
+        if linea.contains("members") && linea.contains('[') {
+            dentro = true;
+        }
+        if dentro {
+            for trozo in linea.split('"') {
+                // Los trozos entre comillas son los miembros; el resto de
+                // la línea (`members = [`, `]`) trae espacios o signos.
+                if !trozo.is_empty()
+                    && !trozo.contains(' ')
+                    && !trozo.contains('=')
+                    && !trozo.contains('[')
+                    && !trozo.contains(']')
+                {
+                    miembros.push(trozo.to_owned());
+                }
+            }
+            if linea.contains(']') {
+                break;
+            }
+        }
+    }
+    let mut paquetes = Vec::new();
+    for miembro in miembros {
+        let texto = fs::read_to_string(repo_root().join(miembro).join("Cargo.toml"))
+            .unwrap_or_default();
+        let mut en_package = false;
+        for linea in texto.lines() {
+            let limpia = linea.trim();
+            if limpia.starts_with('[') {
+                en_package = limpia == "[package]";
+            } else if en_package {
+                if let Some(nombre) = limpia
+                    .strip_prefix("name")
+                    .and_then(|r| r.trim_start().strip_prefix('='))
+                    .map(|r| sin_comillas(r.trim()).to_owned())
+                    .filter(|r| !r.is_empty())
+                {
+                    paquetes.push(nombre);
+                    break;
+                }
+            }
+        }
+    }
+    paquetes.sort();
+    paquetes.dedup();
+    paquetes
+}
+
+/// Los conjuntos de `-p` que siguen a cada `--entrega` en el texto dado,
+/// en orden de aparición (las dos partes de Windows de T-RUST-19EK).
+fn partes_entrega(texto: &str) -> Vec<Vec<String>> {
+    let mut partes = Vec::new();
+    for linea in texto.lines() {
+        let tokens: Vec<&str> = linea.split_whitespace().collect();
+        let Some(at) = tokens.iter().position(|t| *t == "--entrega") else {
+            continue;
+        };
+        let mut paquete = Vec::new();
+        let mut i = at + 1;
+        while i + 1 < tokens.len() {
+            if tokens[i] == "-p" {
+                paquete.push(tokens[i + 1].to_owned());
+            }
+            i += 1;
+        }
+        if !paquete.is_empty() {
+            partes.push(paquete);
+        }
+    }
+    partes
+}
+
+#[test]
+fn windows_repartido_cubre_todo_el_workspace_sin_repetir() {
+    // T-RUST-19EK: ninguna prueba deja de correr en Windows; la unión de
+    // las dos partes es el workspace entero, sin solapes ni huecos.
+    let ci = fs::read_to_string(repo_root().join(".github/workflows/ci.yml"))
+        .unwrap_or_default();
+    let partes = partes_entrega(&ci);
+    assert_eq!(partes.len(), 2, "dos partes de Windows: {partes:?}");
+    let total: usize = partes.iter().map(Vec::len).sum();
+    let mut union: Vec<String> = partes.into_iter().flatten().collect();
+    union.sort();
+    union.dedup();
+    assert_eq!(total, union.len(), "sin paquetes repetidos entre partes");
+    assert_eq!(
+        union,
+        paquetes_del_workspace_lista(),
+        "la unión de las partes es el workspace completo"
+    );
+}
+
+#[test]
+fn gate_windows_final_exige_ambas_partes_en_verde() {
+    // T-RUST-19EK Do 3: el trabajo que se sigue llamando
+    // `gate (windows-latest)` corre aunque una parte falle o se omita y
+    // sale rojo si alguna parte no terminó en `success`.
+    let ci = fs::read_to_string(repo_root().join(".github/workflows/ci.yml"))
+        .unwrap_or_default();
+    for marca in [
+        "name: gate (windows-latest)",
+        "needs: [gate-windows-a, gate-windows-b]",
+        "if: always()",
+        "PARTE_A: ${{ needs.gate-windows-a.result }}",
+        "PARTE_B: ${{ needs.gate-windows-b.result }}",
+        "[ \"$PARTE_A\" != \"success\" ] || [ \"$PARTE_B\" != \"success\" ]",
+    ] {
+        assert!(ci.contains(marca), "falta `{marca}` en ci.yml");
+    }
+}
+
 #[test]
 fn dependabot_solo_github_actions_mensual_y_agrupado() {
     let ruta = repo_root().join(".github").join("dependabot.yml");

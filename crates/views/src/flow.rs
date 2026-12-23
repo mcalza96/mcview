@@ -966,7 +966,7 @@ pub fn map_diagram(
                 &mut nodes,
                 &mut seen,
                 id.clone(),
-                format!("{:.0} refs · depends on it", m.refs),
+                format!("{:.0} refs · target depends on it", m.refs),
             );
             *edges.entry((target_id.clone(), id)).or_insert(0) += peso_refs(m.refs);
         } else {

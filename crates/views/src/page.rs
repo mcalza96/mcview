@@ -533,7 +533,7 @@ pub fn render(brief: &OrientBrief, flow: Option<BriefFlow<'_>>, comando: &str) -
                 vec![
                     format!("<b>{}</b>", e(&m.module)),
                     format!("{:.0}", m.refs),
-                    "depends on it".to_owned(),
+                    "target depends on it".to_owned(),
                 ]
             }));
             parts.push(format!(
@@ -948,7 +948,20 @@ pub fn render_sequence(
             let last = &entries[*members.last().expect("segment")];
             let items: String = members
                 .iter()
-                .map(|&i| format!("<li>{}</li>", name_html(&entries[i], true)))
+                .map(|&i| {
+                    let entry = &entries[i];
+                    let sello = sello_de(entry.node);
+                    let sello = if sello.is_empty() {
+                        sello
+                    } else {
+                        format!("{sello} ")
+                    };
+                    format!(
+                        "<li>{sello}{} <code>{}</code></li>",
+                        name_html(entry, true),
+                        e(&entry.node.loc)
+                    )
+                })
                 .collect();
             let grupo_si = members
                 .iter()

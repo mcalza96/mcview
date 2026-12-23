@@ -266,11 +266,13 @@ pub fn draw(tree: &JourneyTree, lane_of: &dyn Fn(&str) -> String) -> String {
         let relleno = if all_unseen { "var(--panel)" } else { t };
         if multi {
             let tip = format!(
-                "{}: {} consecutive steps — {} … {}",
+                "{}: {} consecutive steps — {} … {} · {} … {}",
                 lane,
                 members.len(),
                 first.name,
-                last.name
+                last.name,
+                first.loc,
+                last.loc
             );
             o.push(format!(
                 "<g class=\"grupo\" tabindex=\"0\" focusable=\"true\" aria-label=\"{}\">{}<circle cx=\"{cx}\" cy=\"{}\" r=\"{RADIO}\" fill=\"{relleno}\" stroke=\"{t}\" stroke-width=\"2\" class=\"hito\"/></g>",

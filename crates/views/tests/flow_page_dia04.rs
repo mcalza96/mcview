@@ -388,6 +388,76 @@ fn paginas_sin_espanol_visible_ni_ruta_absoluta() {
 }
 
 #[test]
+fn grupo_plegado_conserva_ubicacion_y_marca_de_cada_paso() {
+    let mut a = paso_secuencia("sa", "sint_a", "src/sint_a.rs:11");
+    a.ejecutado = Some(true);
+    let mut b = paso_secuencia("sb", "sint_b", "src/sint_b.rs:22");
+    b.ejecutado = Some(false);
+    let mut c = paso_secuencia("sc", "sint_c", "src/sint_c.rs:33");
+    c.ejecutado = Some(true);
+    let mut root = paso_secuencia("sroot", "arranca_sint", "src/sint_main.rs:1");
+    root.steps = vec![a, b, c];
+    let result = TraceResult {
+        entry: "arranca_sint".to_owned(),
+        steps_before_collapse: 3,
+        steps: 3,
+        dst: None,
+        starts_at: "src/sint_main.rs:1".to_owned(),
+        of_candidates: 1,
+        tree: root,
+        en_algun_camino: None,
+        runtime_observados: None,
+        candidates: vec![],
+        excluded: vec![],
+    };
+    let page = render_sequence(
+        &TraceOutcome::Traced(Box::new(result)),
+        "mcview --sequence arranca_sint --html",
+        &|_| "web ▸ fondo".to_owned(),
+    );
+    for loc in ["src/sint_a.rs:11", "src/sint_b.rs:22", "src/sint_c.rs:33"] {
+        assert!(page.contains(loc), "folded step loc {loc} survives on the page");
+    }
+    assert_eq!(
+        page.matches("title='seen executing'").count(),
+        2,
+        "each seen folded step keeps its mark"
+    );
+    assert_eq!(
+        page.matches("title='not observed").count(),
+        1,
+        "each unseen folded step keeps its mark"
+    );
+}
+
+#[test]
+fn depende_dice_que_el_target_depende_de_el_no_al_reves() {
+    let outcome = FlowOutcome::Traced(Box::new(resultado_demo()));
+    let depende = vec![NeighborModule {
+        module: "data layer".to_owned(),
+        refs: 2.0,
+    }];
+    let page = render(
+        &brief_demo(),
+        Some(BriefFlow {
+            flow: &outcome,
+            usan: &[],
+            depende: &depende,
+            crossings: None,
+        }),
+        "mcview --orient Demo --flow --html",
+    );
+    assert!(
+        page.contains("target depends on it"),
+        "the dependency row names the target as the one who depends"
+    );
+    assert!(
+        !page.contains(">depends on it<") && !page.contains("· depends on it"),
+        "no label says the dependency depends on the target"
+    );
+}
+
+#[test]
 fn mermaid_de_la_ruta_no_cambia_una_linea() {
     let outcome = FlowOutcome::Traced(Box::new(resultado_demo()));
     let got = mermaid_sequence(&outcome, "subsys", 9);

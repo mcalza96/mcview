@@ -490,6 +490,23 @@ impl Config {
             .any(|prefix| rel.starts_with(prefix.as_str()))
     }
 
+    /// T-RUST-19EG: `true` solo si el archivo está declarado en `dirs`
+    /// como archivo exacto (`src/main.rs`, sin barra final) y ninguna
+    /// entrada de carpeta lo cubre por prefijo. Si una carpeta también
+    /// lo cubre, manda la carpeta (todos los símbolos son raíz): las
+    /// dos lecturas conviven y la regla vieja es la conservadora.
+    pub fn is_exact_root_file(&self, rel: &str) -> bool {
+        let mut exacto = false;
+        for entry in &self.root_dirs {
+            if rel == entry.as_str() && !entry.ends_with('/') {
+                exacto = true;
+            } else if rel.starts_with(entry.as_str()) {
+                return false;
+            }
+        }
+        exacto
+    }
+
     /// `true` si el archivo es de producto ([`archivo_es_producto`]).
     pub fn is_product(&self, rel: &str) -> bool {
         archivo_es_producto(self.area_of(rel), self.is_root_dir(rel), self.is_product_dir(rel))

@@ -13,6 +13,12 @@ two entries under Changed.
 
 ### Added
 
+- `mcview --debt [--since REF] [--json]` puts the structural-debt signals in
+  one panel: identical and near duplicates, split declared lines,
+  concentration, liveness grades and product files over 1500 lines, each
+  with its three heaviest examples and the command that lists the rest.
+  `--since REF` adds before → after for each one. There is no total score,
+  on purpose. Test code is set aside, so writing a test never reads as debt.
 - `mcview update [--check] [--json]` updates the binary in place from the
   latest release: it downloads with the system `curl` (or `wget`), verifies
   the published `sha256`, and replaces the binary atomically (a Windows
@@ -127,6 +133,9 @@ two entries under Changed.
   separate count that could announce more.
 - A running MCP server notices edited, new and deleted files in every
   supported language.
+- Python: `globals()["name"]` and `globals().get("name")` with a literal name
+  count as a use of that function or class of the same file, which was listed
+  in DEAD_CANDIDATE. A computed key still resolves to nothing.
 - Rust: a variable taken from a struct or enum pattern (`match`, `if let`,
   `while let`, `let … else`) has the type its field declares, so
   `attribution.name()` counts as a use of `Attribution::name` and `--diff`
@@ -151,6 +160,14 @@ two entries under Changed.
 - The opencode plugin also orients the file a command changed when the command
   already carried a note, and orients each file again after a compaction. Print
   it again with `mcview hook --setup opencode` to get both.
+- Rust: a `main.rs` declared as an exact file in `[roots] dirs` now seeds
+  only its top-level `main` as a root, so an unused function in that file
+  is reported `DEAD_CANDIDATE` instead of silently kept alive by its file.
+  Declared folders, a declared `src/lib.rs`, `#[test]` code and `build.rs`
+  are unchanged. What the compiler or linker enters on its own
+  (`#[global_allocator]`, `#[panic_handler]`, `#[no_mangle]`,
+  `#[export_name]`, also wrapped in `#[unsafe(...)]`) and a function called
+  bare from an invoked `macro_rules!` body stay alive.
 
 ### Removed
 

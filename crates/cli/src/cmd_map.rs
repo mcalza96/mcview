@@ -54,14 +54,20 @@ fn print_map(name: &str, rows: &[FileMass], conc: &Concentration, has_modules: b
     println!("  barely goes through them. It is where entropy piles up unsignalled.\n");
 }
 
+/// Per-file mass rows and their concentration: the computation
+/// `--map` prints and `--debt` reuses, done once here.
+pub(crate) fn file_rows(index: &mut mcview_index::Index) -> (Vec<FileMass>, Concentration) {
+    let rank = index.pagerank().clone();
+    let rows = mcview_views::heatmap::by_file(index.views_graph(), &rank);
+    let conc = mcview_views::heatmap::concentration(&rows);
+    (rows, conc)
+}
+
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let index = &mut ctx.index;
-    let vgraph = index.views_graph();
     let pcfg = ctx.pcfg.clone();
-    let rank = ctx.rank.clone();
-    let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
-    let conc = mcview_views::heatmap::concentration(&rows);
+    let (rows, conc) = file_rows(index);
     if args.json {
         let out = to_json(&pcfg.name, &rows, &conc);
         println!("{}", serde_json::to_string_pretty(&out).unwrap());

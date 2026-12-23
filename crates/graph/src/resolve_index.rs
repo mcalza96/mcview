@@ -59,6 +59,9 @@ pub(crate) struct ResolveIndex {
     /// T-RUST-19EC retorno: rutas `$crate::…` del cuerpo de cada macro
     /// (vacío fuera de macros), ya arraigadas en el crate definidor.
     macro_calls: Vec<Vec<String>>,
+    /// T-RUST-19EG: llamadas peladas del cuerpo de cada macro (vacío
+    /// fuera de macros), resueltas en el sitio de invocación.
+    macro_bare: Vec<Vec<String>>,
     // `contains` sobre el nombre ligado en cada sitio: hash O(1) en vez de
     // comparar Strings en un árbol.
     locales: HashMap<SymId, HashSet<String>>,
@@ -97,6 +100,7 @@ impl ResolveIndex {
         let mut sym_name = vec![String::new(); n];
         let mut symmod = vec![None; n];
         let mut macro_calls: Vec<Vec<String>> = vec![Vec::new(); n];
+        let mut macro_bare: Vec<Vec<String>> = vec![Vec::new(); n];
         // Conjuntos prestados del grafo: las propiedades por símbolo se
         // resuelven con hash y sin clonar las claves.
         let ambient: HashSet<(&str, &str)> = g
@@ -137,6 +141,9 @@ impl ResolveIndex {
             }
             if let Some(calls) = g.macro_crate_paths.get(sid) {
                 macro_calls[i] = calls.clone();
+            }
+            if let Some(calls) = g.macro_bare_calls.get(sid) {
+                macro_bare[i] = calls.clone();
             }
             props[i] = Props {
                 ambient: ambient.contains(&(s.file.as_str(), s.name.as_str())),
@@ -194,6 +201,7 @@ impl ResolveIndex {
             sym_name,
             symmod,
             macro_calls,
+            macro_bare,
             locales,
             props,
             file_id,
@@ -281,6 +289,12 @@ impl ResolveIndex {
     /// o la fuente no era legible).
     pub(crate) fn macro_crate_paths(&self, id: SymId) -> &[String] {
         &self.macro_calls[id as usize]
+    }
+
+    /// T-RUST-19EG: llamadas peladas del cuerpo de la macro `id`
+    /// (vacío si no es macro o la fuente no era legible).
+    pub(crate) fn macro_bare_calls(&self, id: SymId) -> &[String] {
+        &self.macro_bare[id as usize]
     }
 
     /// T-RUST-19EC: el símbolo consta privado en su fuente (sin `pub`).

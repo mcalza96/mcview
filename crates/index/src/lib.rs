@@ -459,6 +459,15 @@ impl Index {
         self.facts.get_or_init(|| self.materialize_facts())
     }
 
+    /// The relpath of every collected file — the keys [`Index::facts`]
+    /// would return (same set `file_hashes` carries) — without
+    /// deserializing any facts. `--debt`'s long-file count reads the
+    /// files themselves and must not pay a full facts decode for the
+    /// list (T-RUST-19BV).
+    pub fn collected_files(&self) -> Vec<String> {
+        self.file_hashes.keys().cloned().collect()
+    }
+
     /// The indexed facts projected to the fields of `S` (T-OPT-08): on a
     /// fast-path open only the stored chunks `S::FIELDS` names are inflated
     /// per file, so the fields nobody asked for are never decoded. Once
@@ -1152,28 +1161,24 @@ impl Index {
         derived::snapshot_from(&facts, &self.cfg, &d.views, &d.rank)
     }
 
-    /// `views/diff.py:snapshot_of`: the snapshot at `ref` (a detached
-    /// git worktree, removed afterwards) or of the working tree when
-    /// `ref` is None. The current toml is copied into the worktree
+    /// Run `f` over the index of a git ref (or of the working tree when
+    /// `ref_` is None): the ref is checked out in a detached temporary
+    /// worktree that is always removed afterwards, even when opening the
+    /// index fails — the mechanism `--diff`'s snapshot and `--debt
+    /// --since`'s before-panel share, so neither leaves worktrees
+    /// behind. A ref git cannot check out fails before `f` runs, naming
+    /// git's own stderr. The current toml is copied into the worktree
     /// when the ref predates it, exactly as Python does.
-    pub fn snapshot_of(
+    pub fn with_ref_index<R>(
         repo: &Path,
         ref_: Option<&str>,
         toml_path: &Path,
-    ) -> Result<mcview_views::diff::Snapshot, String> {
+        f: impl FnOnce(&mut Index) -> R,
+    ) -> Result<R, String> {
         let Some(r) = ref_ else {
             let mut idx = Index::open(toml_path)?;
-            return Ok(idx.snapshot());
+            return Ok(f(&mut idx));
         };
-        // The base of a diff is a commit: its snapshot never changes for the
-        // same code and config, so a repeated `--diff <ref>` reads it back
-        // instead of checking the whole tree out again.
-        let memo = base_snapshot_memo(repo, r, toml_path);
-        if let Some(p) = &memo {
-            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                return Ok(snap);
-            }
-        }
         let unique = format!(
             "mcview-wt-{}-{}",
             std::process::id(),
@@ -1207,7 +1212,7 @@ impl Index {
                 .output();
             let _ = std::fs::remove_dir_all(tmp);
         };
-        let result = (|| -> Result<mcview_views::diff::Snapshot, String> {
+        let result = (|| -> Result<R, String> {
             let toml_abs = if toml_path.is_absolute() {
                 toml_path.to_path_buf()
             } else {
@@ -1246,9 +1251,34 @@ impl Index {
                 }
             }
             let mut idx = Index::open_quiet(&toml_tmp)?;
-            Ok(idx.snapshot())
+            Ok(f(&mut idx))
         })();
         cleanup(&tmp);
+        result
+    }
+
+    /// `views/diff.py:snapshot_of`: the snapshot at `ref` (a detached
+    /// git worktree, removed afterwards) or of the working tree when
+    /// `ref` is None, via [`Index::with_ref_index`].
+    pub fn snapshot_of(
+        repo: &Path,
+        ref_: Option<&str>,
+        toml_path: &Path,
+    ) -> Result<mcview_views::diff::Snapshot, String> {
+        let Some(r) = ref_ else {
+            let mut idx = Index::open(toml_path)?;
+            return Ok(idx.snapshot());
+        };
+        // The base of a diff is a commit: its snapshot never changes for the
+        // same code and config, so a repeated `--diff <ref>` reads it back
+        // instead of checking the whole tree out again.
+        let memo = base_snapshot_memo(repo, r, toml_path);
+        if let Some(p) = &memo {
+            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                return Ok(snap);
+            }
+        }
+        let result = Self::with_ref_index(repo, Some(r), toml_path, |idx| idx.snapshot());
         if let (Ok(snap), Some(p)) = (&result, &memo) {
             save_base_snapshot(p, snap);
         }

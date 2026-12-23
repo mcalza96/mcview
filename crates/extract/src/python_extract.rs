@@ -496,13 +496,13 @@ pub fn extract_python(src: &str) -> FileFacts {
 /// Métodos de `subprocess` que lanzan un proceso (T-RUST-19CV).
 const LANZAN: &[&str] = &["run", "Popen", "call", "check_call", "check_output"];
 
-fn texto<'a>(n: tree_sitter::Node<'_>, src: &'a str) -> &'a str {
+pub(crate) fn texto<'a>(n: tree_sitter::Node<'_>, src: &'a str) -> &'a str {
     &src[n.byte_range()]
 }
 
 /// Ruta punteada de una expresión (`subprocess.run`, `sys.executable`):
 /// solo nombres y atributos; cualquier otra cosa no es una ruta.
-fn ruta(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
+pub(crate) fn ruta(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
     match n.kind() {
         "identifier" => Some(texto(n, src).to_owned()),
         "attribute" => {
@@ -516,7 +516,7 @@ fn ruta(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
 
 /// Valor del literal de cadena en `n`, o `None` si no es un literal de
 /// cadena estático (un nombre, un número, una f-string con interpolación).
-fn literal(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
+pub(crate) fn literal(n: tree_sitter::Node<'_>, src: &str) -> Option<String> {
     match n.kind() {
         "string" => cadena(texto(n, src)),
         // Concatenación implícita (`"env-" "cache"`): una sola cadena.
@@ -635,7 +635,7 @@ fn desescapar(s: &str) -> String {
 
 /// Un docstring no es código: el literal que ocupa el primer enunciado de un
 /// módulo, función o clase solo documenta.
-fn es_docstring(n: tree_sitter::Node<'_>) -> bool {
+pub(crate) fn es_docstring(n: tree_sitter::Node<'_>) -> bool {
     let Some(stmt) = n.parent() else {
         return false;
     };

@@ -1,20 +1,20 @@
-//! Seams between projects, over the literals the oracle exports.
+//! Seams between projects, over the literals each one writes.
 //!
-//! Rust port of `views/seams.py` (T-RUST-05E), with the parity boundary the
-//! epic decided (M-2): this module computes over EXPORTED literals —
-//! decorator/call/string observations, the reconstructed route prefixes and,
-//! for TypeScript, the call/string observations of the text scan. Re-parsing
-//! Python sources with `ast` (route-prefix reconstruction included) stays
-//! with the extraction line (T-RUST-02/04) and is out of scope here; the
-//! oracle script under `crates/views/tests/` exports those inputs from the
-//! real Python functions, and `crates/views/tests/seams_parity.rs` checks
-//! this module against them.
+//! Rust port of `views/seams.py` (T-RUST-05E). This module never reads a
+//! source: it computes over observations (`mcview_facts::seams`) —
+//! decorators, calls, strings and the reconstructed route prefixes. In the
+//! product `mcview_extract::seams` makes them; `seams_parity.rs` checks this
+//! module against the ones exported from the Python functions.
 //!
 //! The text output is CLI presentation: `cmd_seams.rs` and `cmd_reach.rs`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+pub use mcview_facts::seams::{
+    CallObs, DecoratorObs, PyObservations, RoutePrefix, StringObs, TsCallObs, TsFileObs, TsObservations, TsStringObs,
+};
 
 pub type LiteralMap = BTreeMap<String, Vec<String>>;
 pub type SideMap = BTreeMap<String, LiteralMap>;
@@ -94,116 +94,6 @@ impl SeamsConfig {
     }
 }
 
-/// One decorator call on a function definition, as exported by the oracle.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DecoratorObs {
-    #[serde(default)]
-    pub file: String,
-    #[serde(default)]
-    pub line: u64,
-    /// The decorator name when it is a bare name (`@tool(...)`).
-    #[serde(default)]
-    pub func_name: Option<String>,
-    /// The object name when the decorator is an attribute call
-    /// (`@router.get(...)` → `router`).
-    #[serde(default)]
-    pub attr_value: Option<String>,
-    /// The `name="..."` keyword literal, if any.
-    #[serde(default)]
-    pub kwarg_name: Option<String>,
-    /// The first positional argument when it is a string literal.
-    #[serde(default)]
-    pub arg_literal: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CallObs {
-    #[serde(default)]
-    pub file: String,
-    #[serde(default)]
-    pub line: u64,
-    #[serde(default)]
-    pub attr: String,
-    #[serde(default)]
-    pub arg_literal: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StringObs {
-    #[serde(default)]
-    pub file: String,
-    #[serde(default)]
-    pub line: u64,
-    #[serde(default)]
-    pub value: String,
-}
-
-/// `(file, router variable) → full mounted prefix`, reconstructed by the
-/// oracle (`seams.route_prefixes`); in Rust it arrives as data.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RoutePrefix {
-    #[serde(default)]
-    pub file: String,
-    #[serde(default)]
-    pub var: String,
-    #[serde(default)]
-    pub prefix: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PyObservations {
-    #[serde(default)]
-    pub decorators: Vec<DecoratorObs>,
-    #[serde(default)]
-    pub calls: Vec<CallObs>,
-    #[serde(default)]
-    pub strings: Vec<StringObs>,
-    #[serde(default)]
-    pub route_prefixes: Vec<RoutePrefix>,
-    /// `seams._is_product` per file, as exported.
-    #[serde(default)]
-    pub is_product: BTreeMap<String, bool>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TsCallObs {
-    #[serde(default)]
-    pub line: u64,
-    /// Member property name (`db.table(...)` → `table`), if a member call.
-    #[serde(default)]
-    pub prop: Option<String>,
-    /// String fragments per argument child, in order (empty for non-string
-    /// children); the port takes the first literal of the first child that
-    /// yields any, exactly as `detect_ts` does.
-    #[serde(default)]
-    pub arg_child_strings: Vec<Vec<String>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TsStringObs {
-    #[serde(default)]
-    pub line: u64,
-    /// Fragments of the literal/template (one for a plain string).
-    #[serde(default)]
-    pub lits: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TsFileObs {
-    #[serde(default)]
-    pub rel: String,
-    #[serde(default)]
-    pub calls: Vec<TsCallObs>,
-    #[serde(default)]
-    pub strings: Vec<TsStringObs>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct TsObservations {
-    #[serde(default)]
-    pub files: Vec<TsFileObs>,
-}
-
 /// Everything `detect` needs about one project, in exported form.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProjectInput {
@@ -242,15 +132,17 @@ fn method_kinds(cfg: &SeamsConfig) -> BTreeMap<String, &'static str> {
 }
 
 /// Python `re.match` anchors at the start; the `regex` crate does not, so
-/// each declared pattern is anchored explicitly. An invalid pattern is a
-/// loud error here exactly as `re.compile` raises there.
+/// each declared pattern is anchored explicitly. An invalid pattern is
+/// named on stderr and matches nothing.
 fn compile_patterns(cfg: &SeamsConfig) -> Vec<(regex::Regex, String)> {
     SeamsConfig::list(&cfg.consumes_tool)
         .iter()
-        .map(|p| {
-            let rx = regex::Regex::new(&format!("^(?:{p})"))
-                .unwrap_or_else(|e| panic!("invalid consumes_tool pattern {p:?}: {e}"));
-            (rx, "tool".to_string())
+        .filter_map(|p| match regex::Regex::new(&format!("^(?:{p})")) {
+            Ok(rx) => Some((rx, "tool".to_string())),
+            Err(e) => {
+                eprintln!("mcview: warning: `[seams] consumes_tool`: invalid pattern {p:?}, skipped: {e}");
+                None
+            }
         })
         .collect()
 }
@@ -277,12 +169,10 @@ pub fn detect(input: &ProjectInput) -> Catalog {
     let metodos = method_kinds(&cfg);
     let prefijos_consumo = SeamsConfig::list(&cfg.consumes_route).to_vec();
     let patrones = compile_patterns(&cfg);
-    let prefixes: BTreeMap<(String, String), String> = input
-        .py
-        .route_prefixes
-        .iter()
-        .map(|r| ((r.file.clone(), r.var.clone()), r.prefix.clone()))
-        .collect();
+    let mut prefixes: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    for r in &input.py.route_prefixes {
+        prefixes.entry((&r.file, &r.var)).or_default().push(&r.prefix);
+    }
     let is_product = |file: &str| input.py.is_product.get(file).copied().unwrap_or(true);
 
     let mut exporta: SideMap = BTreeMap::new();
@@ -301,22 +191,21 @@ pub fn detect(input: &ProjectInput) -> Catalog {
                 }
             }
         } else if let Some(var) = &dec.attr_value {
+            // `exports_tool = ["mcp.tool"]`, the form `--init` writes.
+            let dotted = dec.attr.as_ref().map(|a| format!("{var}.{a}"));
+            if dotted.is_some_and(|d| tools.contains(d.as_str())) {
+                if let Some(tool_name) = dec.kwarg_name.as_ref().filter(|n| !n.is_empty()) {
+                    push(&mut exporta, "tool", tool_name, loc.clone());
+                }
+            }
             if route_objects.contains(var.as_str()) {
                 if let Some(path) = &dec.arg_literal {
-                    let entera = format!(
-                        "{}{}",
-                        prefixes
-                            .get(&(dec.file.clone(), var.clone()))
-                            .map(String::as_str)
-                            .unwrap_or(""),
-                        path
-                    );
-                    let lit = if entera.is_empty() {
-                        "/".to_string()
-                    } else {
-                        entera
-                    };
-                    push(&mut exporta, "path", &lit, loc);
+                    let mounts = prefixes.get(&(dec.file.as_str(), var.as_str()));
+                    for prefix in mounts.map_or(&[""][..], Vec::as_slice) {
+                        let entera = format!("{prefix}{path}");
+                        let lit = if entera.is_empty() { "/" } else { &entera };
+                        push(&mut exporta, "path", lit, loc.clone());
+                    }
                 }
             }
         }
@@ -378,6 +267,8 @@ fn path_by_convention(rel: &str, files: &[String], base: &str) -> Option<String>
     if let Some(pos) = dirs.iter().position(|d| *d == base) {
         dirs = dirs[pos + 1..].to_vec();
     }
+    // `(group)` orders files; it is not part of the URL.
+    dirs.retain(|d| !(d.starts_with('(') && d.ends_with(')')));
     if dirs.is_empty() {
         Some("/".to_string())
     } else {
@@ -385,9 +276,7 @@ fn path_by_convention(rel: &str, files: &[String], base: &str) -> Option<String>
     }
 }
 
-/// Same contract as `detect`, over the exported TS observations. Note the
-/// asymmetry kept from Python: TS consumption always counts as in product
-/// (there is no per-file product check on this side).
+/// Same contract as `detect`, over the TS observations.
 pub fn detect_ts(input: &ProjectInput) -> Catalog {
     if !input.declared() {
         return Catalog::default();
@@ -428,12 +317,16 @@ pub fn detect_ts(input: &ProjectInput) -> Catalog {
             for lit in &s.lits {
                 if !prefixes.is_empty() && prefixes.iter().any(|p| lit.starts_with(p.as_str())) {
                     push(&mut consume, "path", lit, loc.clone());
-                    en_producto.insert(("path".to_string(), lit.clone()));
+                    if !f.not_product {
+                        en_producto.insert(("path".to_string(), lit.clone()));
+                    }
                 } else {
                     for (rx, kind) in &patterns {
                         if rx.is_match(lit) {
                             push(&mut consume, kind, lit, loc.clone());
-                            en_producto.insert((kind.clone(), lit.clone()));
+                            if !f.not_product {
+                                en_producto.insert((kind.clone(), lit.clone()));
+                            }
                             break;
                         }
                     }

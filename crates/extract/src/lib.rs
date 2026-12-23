@@ -37,6 +37,7 @@ pub mod serialize;
 pub mod py_skeleton;
 pub mod python_extract;
 pub mod rust_extract;
+pub mod seams;
 pub mod typescript;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};

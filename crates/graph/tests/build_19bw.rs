@@ -18,6 +18,7 @@ fn mini_cfg() -> Config {
         plugin_entrypoints: Default::default(),
         root_dirs: vec![".".to_owned()],
         product_dirs: vec![".".to_owned()],
+        go_packages: Vec::new(),
         external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),

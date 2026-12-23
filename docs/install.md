@@ -96,8 +96,8 @@ git clone https://github.com/mcalza96/mcview
 cd mcview
 
 # build the release workspace and install the binary into ~/.local/bin
-# (override with MCVIEW_INSTALL_PREFIX). --from-source is the old behavior:
-# it verifies the install (`mcview --mcp` answers tools/list).
+# (override with MCVIEW_INSTALL_PREFIX). --from-source verifies the
+# install (`mcview --mcp` answers tools/list).
 scripts/install.sh --from-source
 
 # or install just the CLI binary from the workspace path
@@ -132,7 +132,7 @@ not overwritten without `--force`), or by copying the directory:
 | Codex | `~/.codex/skills/mcview/` | `<project>/.codex/skills/mcview/` |
 | opencode | alongside `opencode.json`, under `skills/mcview/` | `<project>/.opencode/skills/mcview/` |
 
-Fourteen tools, listed above, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
+Fourteen tools, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
 server is global, pass `projectPath`: one process serves many repositories, and without it the
 answer depends on the directory the client launched it from.
 
@@ -179,6 +179,14 @@ route_objects = ["router", "app"]
 dirs = ["entrypoints/worker.py", "entrypoints/main.py", "tests/"]
 product_dirs = ["entrypoints/worker.py", "entrypoints/main.py"]
 ```
+
+For Go, `--init` reads the `go.mod` module and declares each non-test, non-generated
+`package main` file with `func main()` — `cmd/*/main.go` included — in `dirs` and
+`product_dirs`, with its provenance in a comment, the same rule as Rust binaries (a `main`
+under an `examples/` folder stays an example). A module with no `main` is a library: instead
+of `dirs` it declares the new `[roots] go_packages` key, one entry per package folder with
+no recursion (`go_packages = [".", "doc"]`), and the exported names of those packages —
+methods included — are its public API; nothing under `internal/` is API.
 
 Checked against a config a human had written by hand for a 740-file backend, `--init` derived the
 two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could

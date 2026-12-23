@@ -3,7 +3,7 @@
 //! borde exacto (`min/max == t`) el par todavía puede llegar y se informa;
 //! un gramo menos ya no puede llegar y no se informa.
 
-use mcview_views::duplicates::{analyze, SkeletonEntry};
+use mcview_views::duplicates::{analyze, SkeletonEntry, MIN_STATEMENTS_FN};
 
 fn entry(name: &str, skeleton: &str) -> SkeletonEntry {
     SkeletonEntry {
@@ -31,6 +31,7 @@ fn borde_exacto_del_descarte_por_tamano() {
             entry("largo", largo),
         ],
         0.80,
+        MIN_STATEMENTS_FN,
         true,
     );
 

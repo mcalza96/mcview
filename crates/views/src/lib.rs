@@ -1,11 +1,10 @@
-//! `mcview-views`: view computations over the graph exported by the oracle.
+//! `mcview-views`: view computations over the exported graph.
 //!
-//! The input is the JSON shape `selfcheck/oracle_dump.py` writes
-//! (`crates/facts/tests/golden/graph.json`, T-RUST-01): this crate consumes
-//! that export and never the Python tree. The one exception is `flow`,
-//! which consumes the graph crate's `paths` helpers by their API instead
-//! of copying them (T-RUST-05C, M-2). First view here is the heatmap
-//! (`heatmap`), whose PageRank ranking feeds the later views.
+//! `mcview-index` builds the graph and hands it over as [`Graph`]: this crate
+//! never reads the project to rebuild it. The parity tests feed the same
+//! shape from `crates/facts/tests/golden/graph.json`. Logic that belongs to
+//! the graph crate (`paths`, `contracts`, `markov`, `blocks`) is used by its
+//! API, not copied.
 //!
 //! Determinism: every map that crosses the border is a `BTreeMap` and every
 //! accumulation follows the order the export already carries (symbols and
@@ -33,6 +32,7 @@ pub mod locks;
 pub mod orient;
 pub mod page;
 pub mod primitives;
+pub mod product;
 pub mod route;
 pub mod seams;
 pub mod services;
@@ -62,8 +62,9 @@ pub use config::ProjectConfig;
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
     best_twins, compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration,
-    DiffReport, DupIntroducida, EsqueletoEntry, GramEntry, HuerfanoNuevo, NewEdge, Snapshot,
-    SnapshotEdge, SnapshotSymbol, SymKey, TwinComponents, Verdict, ALTA_CONFIANZA, DEFAULT_FAN_IN,
+    DiffReport, DupIntroducida, GramEntry, HuerfanoNuevo, LostProductUse, NewEdge,
+    ProductUse, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey, TwinComponents, Verdict,
+    ALTA_CONFIANZA, DEFAULT_FAN_IN,
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
@@ -116,8 +117,7 @@ pub use orient::{
 };
 // `route::trace` lleva alias: `sequence::report` ocupa la raíz.
 pub use route::{
-    report_weave, trace as route_trace, trace_weave, RouteOutcome,
-    RouteSeam, RouteTrace, SEP as ROUTE_SEP,
+    report_weave, trace as route_trace, RouteOutcome, RouteSeam, RouteTrace, SEP as ROUTE_SEP,
 };
 pub use seams::{
     crossings, detect, detect_ts, join, reachability, scan_mentions,

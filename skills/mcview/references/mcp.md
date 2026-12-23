@@ -11,24 +11,24 @@ than one project; otherwise it works on the directory where it started.
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `mcview_orient` | `target` (required), `flow`, `twins`, `project`, `projectPath` | Card of the area: mass, cohesion, life, who uses it, dependencies, entries, guards, reach and one concrete path. It is the FIRST one you call. `twins` costs an order of magnitude: turn it on when writing. |
+| `mcview_orient` | `target` (required), `flow`, `twins`, `project`, `projectPath` | Card of the area: mass, cohesion, life, who uses it, dependencies, entries, guards, reach and one concrete path. It is the FIRST one you call. `flow: true` adds the route (how you get in, what it crosses, where it reaches). `twins` costs an order of magnitude: turn it on when writing. |
 | `mcview_process` | `target` (required; `project▸point` crosses repos), `to`, `all`, `runtime`, `depth`, `project`, `projectPath` | What happens and in what order. `to` does not prune; `all` gives the SET (incompatible with `to`); `runtime` marks what was seen; `depth` defaults to `4`. |
 | `mcview_route` | `name`, `projectPath` | The DAG holding every path between two workspace points, exact chokepoints and crossings between repos. Without `name` it lists the declared ones. |
 | `mcview_blueprint` | `project`, `projectPath` | Nodes, edges with both counts, doors and cuts, with `responsibility` empty: that field is your work. Contract: do not add a node or an edge that is not here. |
 | `mcview_map` | `limit`, `project`, `projectPath` | Mass per file. Read it with its caveat: centrality, not importance. |
-| `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). Without `level`, the summary census. |
-| `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. |
+| `mcview_status` | `level`, `limit`, `project`, `projectPath` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`), with the rows and order of `--status`. `aviso_config` appears when `mcview.toml` declares fewer roots than `--init` would detect today. Without `level`, the summary census. |
+| `mcview_locks` | `from`, `to`, `project`, `projectPath` | Declared contracts; with `from` and `to` it proposes where to place one and emits the TOML. A row with `mistyped` is badly written: it names the fields that are not text. |
 | `mcview_primitives` | `project`, `projectPath` | Functions reimplementing a primitive declared outside its canonical implementation. |
-| `mcview_seams` | `workspace`, `limit`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds shared state (same table touched without calling each other). |
+| `mcview_seams` | `workspace`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds `bridges`, the same as `--bridges --json`, with the shared state (same table touched without calling each other). |
 | `mcview_duplicates` | `target`, `all`, `project`, `projectPath` | EVERY duplicate (Type-1/2 groups and Type-3 pairs), or only the ones touching `target`. |
 | `mcview_latency` | `target` (required), `depth`, `project`, `projectPath` | Which awaits block a Next navigation: parallelisable serials, seams reached more than once, and awaits before the first boundary. Structure, not timings. |
 | `mcview_exists` | `content` (required), `path`, `lang`, `project`, `projectPath` | Does this draft already exist, by name and by shape? Pass the draft text as `content` and its future path as `path` (or `lang`). Python, TypeScript, Rust and Go. The cheapest anti-duplication question: call it before writing a new function or file. |
-| `mcview_diff` | `ref` (required), `fan_in`, `project`, `projectPath` | What a change did to the structure against a git ref; the same object as `--diff REF --json`. Call it before delivering. |
+| `mcview_diff` | `ref` (required), `fan_in`, `from`, `limit`, `project`, `projectPath` | What a change did to the structure against a git ref; the same object as `--diff REF --json`. Call it before delivering. |
 
-## Listed but not ported: use the CLI
+## Listed but not served: use the CLI
 
-`mcview_init` shows up in `tools/list`, but the Rust server answers that it
-is not ported. Use the binary: `mcview --init [--force]` proposes the
+`mcview_init` shows up in `tools/list` only to say how to start: the server
+does not write configs. Use the binary: `mcview --init [--force]` proposes the
 configuration, and you review it before believing a number.
 
 ## Shape of a call

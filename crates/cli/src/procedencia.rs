@@ -19,7 +19,8 @@
 //! Acceso a git: subproceso aislado (`git -C root …`, solo lectura:
 //! `rev-parse`, `log`, `grep`, `blame`, `show`), sin ejecutar nada del repo.
 
-use std::path::{Path, PathBuf};
+use crate::cmd_common::{git_capture, repo_of};
+use std::path::Path;
 use std::process::Command;
 
 /// Aviso visible cuando la procedencia está activa: el historial explica
@@ -27,33 +28,9 @@ use std::process::Command;
 pub(crate) const AVISO: &str =
     "nota: la procedencia explica cómo se llegó aquí, no si está mal (historia, no veredicto)";
 
-/// Corre git en `root`, solo lectura. `None` si git no existe o falla.
-fn git_en(root: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
-/// Raíz del repositorio que contiene a `root`; `None` si no hay git.
-fn toplevel(root: &Path) -> Option<PathBuf> {
-    let rel = git_en(root, &["rev-parse", "--show-toplevel"])?;
-    if rel.is_empty() {
-        return None;
-    }
-    // Con `-C` git ya devuelve la ruta absoluta del toplevel.
-    let p = PathBuf::from(&rel);
-    if p.is_absolute() {
-        Some(p)
-    } else {
-        Some(root.join(p))
-    }
-}
-
 /// `true` si el repo es shallow (historia truncada: `-S`/blame no concluyen).
 fn es_shallow(root: &Path) -> bool {
-    git_en(root, &["rev-parse", "--is-shallow-repository"])
+    git_capture(root, &["rev-parse", "--is-shallow-repository"])
         .map(|s| s == "true")
         .unwrap_or(false)
 }
@@ -68,7 +45,7 @@ pub(crate) fn nombre_corto(nombre: &str) -> &str {
 /// Menciones de la palabra exacta en una revisión (`rev:path:count` por
 /// línea; se suma la última columna). `None` si git falla.
 fn menciones(root: &Path, rev: &str, nombre: &str) -> Option<usize> {
-    let out = git_en(
+    let out = git_capture(
         root,
         &[
             "grep",
@@ -95,7 +72,7 @@ fn menciones(root: &Path, rev: &str, nombre: &str) -> Option<usize> {
 /// `true` si `h` es commit raíz (sin padres): su `h^` no existe y cuenta
 /// como 0 menciones antes, no como fallo.
 fn es_raiz(root: &Path, h: &str) -> bool {
-    git_en(root, &["rev-list", "--parents", "-n", "1", h])
+    git_capture(root, &["rev-list", "--parents", "-n", "1", h])
         .map(|s| s.split_whitespace().count() <= 1)
         .unwrap_or(false)
 }
@@ -112,7 +89,7 @@ fn ficha_commit(hash_completo: &str, fecha: &str, asunto: &str) -> serde_json::V
 /// Procedencia de un símbolo muerto: el commit más reciente cuyo cambio de
 /// conteo lo dejó así. `root` es la raíz de hechos (dentro del repo git).
 pub(crate) fn dead_procedencia(root: &Path, nombre: &str) -> serde_json::Value {
-    let Some(_top) = toplevel(root) else {
+    if repo_of(root).is_err() {
         return serde_json::json!({
             "clase": "no disponible",
             "motivo": "sin repositorio git: el historial no está disponible",
@@ -131,7 +108,7 @@ pub(crate) fn dead_procedencia(root: &Path, nombre: &str) -> serde_json::Value {
             "detalle": "nombre de menos de 4 caracteres: -S no discrimina",
         });
     }
-    let Some(log) = git_en(
+    let Some(log) = git_capture(
         root,
         &["log", "-n", "12", "--format=%H|%cs|%s", "-S", corto, "--", "."],
     ) else {
@@ -234,7 +211,7 @@ fn ultimo_commit_rango(
     fin: u32,
 ) -> Option<(i64, serde_json::Value)> {
     let rango = format!("{inicio},{fin}");
-    let out = git_en(
+    let out = git_capture(
         root,
         &["blame", "--line-porcelain", "-L", &rango, "HEAD", "--", relativo],
     )?;
@@ -270,7 +247,7 @@ fn ultimo_commit_rango(
     let (t, h, s) = if candidatos.len() > 1 {
         // `rev-list` sale newest-first: entre tiempos iguales gana el
         // primero en la historia del archivo.
-        let orden: Vec<String> = git_en(root, &["rev-list", "HEAD", "--", relativo])
+        let orden: Vec<String> = git_capture(root, &["rev-list", "HEAD", "--", relativo])
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
@@ -283,7 +260,7 @@ fn ultimo_commit_rango(
     } else {
         mejor?
     };
-    let fecha = git_en(root, &["show", "-s", "--format=%cs", &h]).unwrap_or_default();
+    let fecha = git_capture(root, &["show", "-s", "--format=%cs", &h]).unwrap_or_default();
     Some((t, ficha_commit(&h, &fecha, &s)))
 }
 
@@ -319,7 +296,7 @@ pub(crate) fn homonimo_procedencia(
     root: &Path,
     variantes: &[(String, u32)],
 ) -> serde_json::Value {
-    let Some(_top) = toplevel(root) else {
+    if repo_of(root).is_err() {
         return serde_json::json!({
             "ultimo": null,
             "copia_atrasada": [],
@@ -355,14 +332,14 @@ pub(crate) fn homonimo_procedencia(
     });
     let (_, archivo_nuevo, linea_nueva, commit_nuevo) = &toques[0];
     let h = commit_nuevo.get("commit").and_then(|c| c.as_str()).unwrap_or("");
-    let diff = git_en(root, &["show", "--format=", "-U0", h, "--", archivo_nuevo]).unwrap_or_default();
+    let diff = git_capture(root, &["show", "--format=", "-U0", h, "--", archivo_nuevo]).unwrap_or_default();
     let quitadas: std::collections::BTreeSet<String> = diff
         .lines()
         .filter(|l| l.starts_with('-') && !l.starts_with("---"))
         .map(|l| normaliza(&l[1..]))
         .filter(|l| l.len() >= 18)
         .collect();
-    let agregadas: std::collections::BTreeSet<String> = git_en(root, &["show", "--format=", "-U0", h])
+    let agregadas: std::collections::BTreeSet<String> = git_capture(root, &["show", "--format=", "-U0", h])
         .unwrap_or_default()
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))

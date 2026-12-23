@@ -224,6 +224,106 @@ fn config_al_dia_python_no_avisa() {
     assert!(v.is_array(), "stdout es el array de siempre: {out}");
 }
 
+/// AUD-12: `[exclude]` (carpetas y patrones) aparta también del aviso.
+#[test]
+fn lo_excluido_no_cuenta_para_el_aviso() {
+    let dir = fixture("excluida");
+    write_rs_crate(&dir);
+    write(&dir, "fixtures/uno/tests/t.rs", "fn t() {}\n");
+    write(&dir, "muestras/examples/e.rs", "fn main() {}\n");
+    let base = "[project]\nname = \"demo\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+                [roots]\ndirs = [\"src/main.rs\", \"build.rs\"]\n";
+    write(&dir, "mcview.toml", base);
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(
+        err.contains("mcview.toml declara 2 raíces, hoy se detectan 4"),
+        "sin `[exclude]` cuentan: {err:?}"
+    );
+    write(
+        &dir,
+        "mcview.toml",
+        &format!("{base}\n[exclude]\ndirs = [\"fixtures/\"]\npatterns = [\"^muestras/\"]\n"),
+    );
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(!err.contains(AVISO), "excluidas no cuentan: {err:?}");
+}
+
+/// AUD-12: con `root = "src"` el manifiesto vive junto al toml, no bajo la
+/// raíz. Recién generada calla; sin raíces, avisa igual que el layout plano.
+#[test]
+fn layout_src_se_detecta_desde_la_carpeta_del_toml() {
+    let dir = fixture("src-layout");
+    write_py_pkg(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::rename(dir.join("pkg"), dir.join("src/pkg")).unwrap();
+    write(&dir, "tests/test_a.py", "def test_a():\n    pass\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = fs::read_to_string(dir.join("mcview.toml")).unwrap();
+    assert!(text.contains("root = \"src\""), "{text}");
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(!err.contains(AVISO), "recién generada no avisa: {err:?}");
+
+    write(&dir, "mcview.toml", "[project]\nname = \"pkg\"\nroot = \"src\"\n");
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(
+        err.contains("mcview.toml declara 0 raíces, hoy se detectan 9"),
+        "la API pública bajo src/ cuenta: {err:?}"
+    );
+}
+
+/// AUD-23: `dirs = ["./"]` no casa con ninguna ruta. `--status` lo dice (y
+/// `mcview_status`, ver `mcp.rs`), la lista es la de una config sin `dirs` y las
+/// raíces que faltan dejan de callarse.
+#[test]
+fn dirs_punto_barra_avisa_que_no_declara_nada() {
+    let dir = fixture("punto-barra");
+    write(&dir, "a.py", "def suelta():\n    return 1\n");
+    let base = "[project]\nname = \"x\"\nroot = \".\"\n\n[roots]\n";
+    let status = ["--status", "DEAD_CANDIDATE", "--json"];
+
+    write(&dir, "mcview.toml", base);
+    let (_, sin_dirs, err) = run(&dir, &status);
+    assert!(sin_dirs.contains("suelta"), "{sin_dirs}");
+    assert!(!err.contains("no casa con ningún archivo"), "{err:?}");
+
+    let linea = "dirs = [\"./\"]\nproduct_dirs = [\"./\"]\n";
+    write(&dir, "mcview.toml", &format!("{base}{linea}"));
+    let (code, out, err) = run(&dir, &status);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, sin_dirs, "lo muerto no cambia y stdout queda intacto");
+    let aviso = "\"./\" en [roots] dirs no casa con ningún archivo y no declara ninguna raíz";
+    assert!(err.contains(aviso), "{err:?}");
+    assert!(!err.contains(AVISO), "nada que detectar aquí: {err:?}");
+
+    write(&dir, "tests/test_a.py", "def test_a():\n    pass\n");
+    let (_, _, err) = run(&dir, &status);
+    assert!(err.contains(aviso), "{err:?}");
+    assert!(
+        err.contains("mcview.toml declara 0 raíces, hoy se detectan 1"),
+        "la línea ya no tapa lo que falta: {err:?}"
+    );
+}
+
+/// AUD-23: páginas de Next en paquetes que el `package.json` raíz no nombra.
+/// `--init` no declara su carpeta: lo dice en el toml, sin `./`, y `--status`
+/// las cuenta como raíces que faltan.
+#[test]
+fn paginas_sin_carpeta_declarada_lo_dicen() {
+    let dir = fixture("sin-carpeta");
+    write(&dir, "package.json", "{\"name\": \"m\"}");
+    for web in ["w1", "w2"] {
+        write_next(&dir.join(web));
+    }
+    let (code, _, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "{err}");
+    let text = fs::read_to_string(dir.join("mcview.toml")).unwrap();
+    assert!(text.contains("none of their directories is"), "{text}");
+    assert!(!text.contains("\ndirs = "), "{text}");
+    let (_, _, err) = run(&dir, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert!(err.contains("mcview.toml declara 0 raíces, hoy se detectan 6"), "{err:?}");
+}
+
 // ── Candado T-RUST-19CM (movido de `tests/helpers_en_common.rs`) ──────────
 // Los helpers de test compartidos viven UNA sola vez, en `tests/common/mod.rs`
 // de su crate. La lista de pendientes solo se achica.
@@ -260,9 +360,6 @@ const PENDIENTES: &[&str] = &[
     "crates/cli/tests/plugin_19ar_retorno.rs",
     "crates/cli/tests/primitives.rs",
     "crates/cli/tests/signals.rs",
-    "crates/extract/tests/cache_compact.rs",
-    "crates/extract/tests/cache_parity.rs",
-    "crates/extract/tests/extract_bin.rs",
     "crates/extract/tests/python_facts.rs",
     "crates/extract/tests/rust_19w.rs",
     "crates/extract/tests/rust_facts.rs",

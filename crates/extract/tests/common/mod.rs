@@ -5,26 +5,10 @@
 
 use mcview_extract::extract_typescript;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// Ruta del binario `mcview-extract` bajo prueba: el harness deja los
-/// ejecutables de test en `target/.../out/`, así que se sube hasta encontrarlo.
-pub fn bin() -> PathBuf {
-    let exe = std::env::current_exe().expect("test executable path");
-    let mut dir: Option<&Path> = exe.parent();
-    for _ in 0..8 {
-        let Some(d) = dir else { break };
-        let cand = d.join(format!("mcview-extract{}", std::env::consts::EXE_SUFFIX));
-        if cand.is_file() {
-            return cand;
-        }
-        dir = d.parent();
-    }
-    panic!("mcview-extract binary not found above {}", exe.display());
 }
 
 pub fn sites_named<'a>(

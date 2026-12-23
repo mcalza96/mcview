@@ -170,7 +170,7 @@ fn orient_matches_oracle_for_both_targets_with_and_without_dups() {
     let names: Vec<String> = gold.value().targets.keys().cloned().collect();
     for name in names {
         let pair = gold.value().targets[&name].clone();
-        let none = orient(&g, &cfg, &rank, &g.levels, None, &std::collections::BTreeSet::new(), &name, 8)
+        let none = orient(&g, &cfg, &rank, &g.levels, None, &std::collections::BTreeSet::new(), &|_: &str, _: u32, _: &str| false, &name, 8)
             .unwrap_or_else(|e| panic!("orient({name}) errored: {e:?}"));
         let mut pair_diffs: Vec<String> = Vec::new();
         collect_diffs(
@@ -186,7 +186,7 @@ fn orient_matches_oracle_for_both_targets_with_and_without_dups() {
         }
         diffs.append(&mut pair_diffs);
 
-        let with = orient(&g, &cfg, &rank, &g.levels, Some(&dups), &std::collections::BTreeSet::new(), &name, 8)
+        let with = orient(&g, &cfg, &rank, &g.levels, Some(&dups), &std::collections::BTreeSet::new(), &|_: &str, _: u32, _: &str| false, &name, 8)
             .unwrap_or_else(|e| panic!("orient({name}, dups) errored: {e:?}"));
         let mut pair_diffs: Vec<String> = Vec::new();
         collect_diffs(
@@ -223,7 +223,7 @@ fn nonexistent_target_returns_the_same_error() {
     gold.check(|o| &mut o.nonexistent, value, "resolve error vs oracle");
 
     let rank = pagerank(&g, &cfg);
-    let err = orient(&g, &cfg, &rank, &g.levels, None, &std::collections::BTreeSet::new(), "this-target-does-not-exist-xyz", 8)
+    let err = orient(&g, &cfg, &rank, &g.levels, None, &std::collections::BTreeSet::new(), &|_: &str, _: u32, _: &str| false, "this-target-does-not-exist-xyz", 8)
         .expect_err("orient of a nonexistent target must error");
     assert!(matches!(err, OrientError::Resolve { .. }));
     let value = serde_json::to_value(&err).expect("orient error serializes");
@@ -308,8 +308,8 @@ fn orient_and_no_consumer_are_deterministic() {
     let o = orient_oracle();
     let rank = pagerank(&g, &o.value().config);
     for name in o.value().targets.keys() {
-        let a = orient(&g, &o.value().config, &rank, &g.levels, Some(&o.value().dups), &std::collections::BTreeSet::new(), name, 8);
-        let b = orient(&g, &o.value().config, &rank, &g.levels, Some(&o.value().dups), &std::collections::BTreeSet::new(), name, 8);
+        let a = orient(&g, &o.value().config, &rank, &g.levels, Some(&o.value().dups), &std::collections::BTreeSet::new(), &|_: &str, _: u32, _: &str| false, name, 8);
+        let b = orient(&g, &o.value().config, &rank, &g.levels, Some(&o.value().dups), &std::collections::BTreeSet::new(), &|_: &str, _: u32, _: &str| false, name, 8);
         assert_eq!(a, b, "orient({name}) differs between runs");
     }
     let fx = fixture_oracle();

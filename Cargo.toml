@@ -4,7 +4,7 @@ members = ["crates/facts", "crates/graph", "crates/views", "crates/extract", "cr
 
 [workspace.package]
 edition = "2021"
-version = "0.3.0"
+version = "0.3.2"
 
 # Tests and debug builds parse real code through tree-sitter (C) and other
 # dependencies; unoptimized, they made the suite about 4x slower (cargo test
@@ -12,3 +12,26 @@ version = "0.3.0"
 # own crates keep the plain dev profile, so their debug info and checks stay.
 [profile.dev.package."*"]
 opt-level = 2
+
+# T-OPT-10: optimiza el binario publicado sin tocar lógica.
+# `panic = "abort"` NO: el hook y el extractor usan `catch_unwind`.
+# Medido en esta máquina con CARGO_BUILD_JOBS=2 y sccache apagado
+# (compilación, tamaño, y CPU en frío sobre el corpus grande, mínimo de
+# 3 corridas): thin 430 s · 14.5 MB · 30.9 s; fat 394 s · 13.8 MB · 31.6 s.
+# Gana thin: la CPU es la métrica de aceptación y es la opción segura para
+# los 4 objetivos de la CI de lanzamiento; fat solo ahorra 5 % de tamaño.
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# T-OPT-15: perfil para mediciones intermedias (`cargo build --profile rapido`).
+# Hereda de release (dependencias externas incluidas, ya optimizadas), pero sin
+# LTO, con más codegen-units e incremental: recompilar tras un cambio pequeño
+# baja de ~172 s de CPU a ~8 s en esta máquina (ver el reporte del ticket). Sus
+# cifras NO se comparan con las de release ni van en la tabla final de un
+# ticket: el binario publicado sale de release.
+[profile.rapido]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 256

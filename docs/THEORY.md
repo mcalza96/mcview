@@ -31,15 +31,16 @@ the point, because the cheap version of this is an index that lies. The decisive
 editing a file, it is adding a HOMONYM somewhere else: the cached file's facts are still
 perfectly valid, yet its strong edge must degrade. A cache that keeps per-file facts survives
 this correctly by construction; a cache that keeps the *graph* cannot. The boundary is
-enforced by `_extract(src, tree)` taking no config and no project — it cannot read what it
-must not depend on — and locked by `selfcheck/check_incremental.py`, which compares a warm
-rebuild against a cold one under exactly that scenario.
+enforced by `extract_for_path(path, src)` (`crates/extract/src/lib.rs`) taking no config and no
+project — it cannot read what it must not depend on — and locked by two tests that compare a
+warm rebuild against an uncached one: `crates/index/tests/cache_parity.rs`, after editing one
+file, and `crates/cli/tests/cache_three_runs_homonyms_19f.rs`, over a tree with homonyms.
 
 ---
 
 ## 1 · Stationary distribution → mass
 
-> `--map`, `--orient`, `--diff` · `views/heatmap.py`
+> `--map`, `--orient`, `--diff` · `crates/views/src/heatmap.rs`
 
 Personalized PageRank. Damping `d = 0.85`:
 
@@ -52,6 +53,9 @@ jumps to any node — it models someone who can start browsing on any page. A pr
 **always starts at an entry point**. The personalization vector `p` is uniform over the declared
 **product roots**, which is what turns generic centrality into "how much this is used when the
 system runs".
+
+Only product files carry mass: a file in the declared `test` area, or a `[roots] dirs` entry left
+out of `product_dirs`, is not in the map, and `--orient` does not count it as a production user.
 
 Two details that matter:
 
@@ -72,7 +76,7 @@ centrality, which is exactly what it says and nothing more.
 
 ## 2 · Convergence to attractors → modules
 
-> `--k`, `--modules`, `--hierarchy`, `--islands` · `views/communities.py`
+> `--k`, `--modules`, `--hierarchy`, `--islands` · `crates/views/src/communities.rs`
 
 Markov Clustering. Two operations alternating on the same matrix:
 
@@ -129,7 +133,7 @@ construction.
 
 ## 3 · Absorbing chain → the weight of a route
 
-> `--decisions` · `graph/markov.py`
+> `--decisions` · `crates/graph/src/markov.rs`
 
 Expected visits before absorption — classically the fundamental matrix **N = (I − Q)⁻¹**.
 Computed by iterating the front instead of inverting:
@@ -163,7 +167,7 @@ probability without being one. The AST cannot tell a call inside an `if` from th
 next line, so two consecutive calls come out 50/50 **and both execute**.
 
 What *can* be proven is a fork: calls in **different branches of the same conditional**, which
-`core` records as `file:line → cond#branch`. Only `If`, `Try` and `Match` count — a `for` body
+`crates/extract` records as `file:line → cond#branch`. Only `If`, `Try` and `Match` count — a `for` body
 is repetition, not an alternative, and counting it would say the system chooses where it
 iterates.
 
@@ -176,7 +180,7 @@ pretty and false.
 
 ## Information theory: exactly one place
 
-> `--views` · `views/views.py`
+> `--views` · `crates/views/src/views.rs`
 
 Normalized mutual information between the discovered partition and the declared one:
 
@@ -209,7 +213,7 @@ than letting someone go looking for it.
 
 ## Reachability, and grades of evidence
 
-> the census, and everything downstream · `extraction/core.py`
+> the census, and everything downstream · `crates/graph/src/lib.rs` (`Graph::levels`)
 
 Liveness is not a boolean. Collapsing it overestimated liveness by a factor of eight on the
 first project measured. The chain is **fail-open**: when in doubt, alive. A false "dead" deletes
@@ -230,13 +234,14 @@ edges (6.3%)**, and one subsystem's flow reported 166 roots where there are 20.
 
 Four of the five scope rules are "do **not** suppress", because over-suppressing deletes real
 edges and kills live symbols by cascade — counting a nested `def`'s own name as a shadow killed
-38 symbols at once. It has a lock with fixtures in both languages (`selfcheck/check_reach.py`).
+38 symbols at once. It has locks in both languages (`crates/extract/tests/python_facts.rs` and
+`crates/extract/tests/ts_parity.rs`).
 
 ---
 
 ## Duplication: two algorithms, because the two callers want opposite things
 
-> the pre-write gate · `graph/index.py` — and the census · `views/duplicates.py`
+> the pre-write gate · `crates/views/src/exists.rs` — and the census · `crates/views/src/duplicates.rs`
 
 Type-1/2 clones come from an exact hash of the *anonymized* skeleton (identifiers, attributes
 and literals erased). Type-3 needs Jaccard over the skeleton's n-grams, and that is computed
@@ -285,7 +290,7 @@ At 2 it fires without buying anything: 388 pairs is more than anyone reads.
 
 ## Connection locks: removal, not domination
 
-> `--locks`, `--propose` · `graph/contracts.py`
+> `--locks`, `--propose` · `crates/graph/src/contracts.rs`
 
 Not a Markov question. One primitive:
 
@@ -319,7 +324,7 @@ without breaking anything.
 
 ## Layout: the map is computed, not drawn
 
-> `--atlas` · `views/atlas.py`
+> `--atlas` · `crates/views/src/atlas.rs`
 
 The renderer draws and decides nothing — layers and columns arrive resolved, so the same
 repository yields the same map, a diff of the map means something, and `--json` hands over
@@ -354,10 +359,10 @@ also with no callers, and worse: it ran over the COMPLETE graph, so anyone who w
 have got the inflation the two decisions above exist to avoid. Not unfinished work; work we
 already knew would come out wrong.
 
-The METHOD both encoded survives in the `mcview-repo` skill, as prose, which is where a method
-belongs. What is gone is the code that implemented it and never ran.
+The METHOD both encoded was kept as prose in the `mcview-repo` skill, itself retired since. What
+is gone is the code that implemented it and never ran.
 
 The same sweep later (2026-08-08) removed the last of that family: `resolve_sinks` and
 `bypasses` in `graph/paths.py`, the declared-sinks half that outlived `analyze` — still with
 zero callers. What every view actually consumes is `paths_to` + `discovered_guards`, and
-reach-guarantees with a real consumer live in `graph/contracts.py`.
+reach-guarantees with a real consumer live in `crates/graph/src/contracts.rs`.

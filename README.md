@@ -95,8 +95,8 @@ The implementation is a Rust workspace of six crates, in dependency order:
 
 - **`crates/facts`** — the per-file facts contract and the `mcview.toml` reader/discovery.
   Nothing else lives here, and nothing in it knows about extraction or graphs.
-- **`crates/extract`** — source text to facts, one file at a time (the `mcview-extract`
-  binary): Python, TypeScript, Rust and Go extractors behind one facts contract.
+- **`crates/extract`** — source text to facts, one file at a time: Python, TypeScript,
+  Rust and Go extractors behind one facts contract.
 - **`crates/graph`** — cross-file resolution over those facts: lexical scope, reference
   resolution with grades of evidence, the graph itself, and the PageRank/Markov machinery
   the views share.
@@ -199,7 +199,7 @@ Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cac
 
 | question | command | MCP tool |
 |---|---|---|
-| Set this up on a repo nobody measured yet | `--init` | `mcview_init` |
+| Set this up on a repo nobody measured yet | `--init` | — |
 | What is this area and how does it work? | `--orient <target> --flow` | `mcview_orient` |
 | What happens, and in what order? | `--sequence <target> --to <dest>` | `mcview_process` |
 | Which edges CAN the flow traverse? | `--sequence <target> --all` | `mcview_process` (`all: true`) |
@@ -218,7 +218,7 @@ Regenerate with `cargo run -p xtask -- latencia`; it needs the corpus in the cac
 | Is this well modularized? | `--k` · `--hierarchy` · `--islands` | — |
 | What actually runs? | `--runtime` | — |
 
-Everything accepts `--json`.
+Every command accepts `--json` except `--reindex`, `--version`, `--walkthrough` and `--mcp`.
 
 `--latency <route>` follows a single navigation — the proxy/middleware whose matcher covers
 the route, then the layouts down to the leaf page or route handler — and reports three
@@ -245,9 +245,9 @@ So the question is never "CLI or MCP": it is which shape the answer has to take.
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
 | the cost that matters | the warm query — ~0.1 s for `--orient` on this workspace, facts packed in one file (measured, see below) | the cold build — ~0.9 s for `--orient` here, paid per invocation unless the cache is used |
 
-`--walkthrough`, `--atlas --html`, `--workshop` and `--cross` are CLI-only because an SVG or
+`--walkthrough`, `--atlas`, `--workshop` and `--cross` are CLI-only because an SVG or
 an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`
-are CLI-only because they still cost seconds. The rest —`--flow`, `--services`, `--runtime`,
+are CLI-only because they still cost seconds. The rest —`--services`,
 `--no-consumer`, `--reach`— are CLI-only for a reason that has **expired**: they were kept out
 when the build cost dominated, and they now run in 0.1–20 ms. That is a scope decision waiting
 to be made, not a measurement.
@@ -344,20 +344,70 @@ So: use both, and do not cross the wires.
 
 ## Install
 
-The tool is the Rust binary pair `mcview` / `mcview-extract`. Running them
+The tool is one Rust binary, `mcview`. Running it
 needs no interpreter and no package-manager modules — the Python, TypeScript,
-Rust and Go parsers are compiled into `mcview-extract`, including for
+Rust and Go parsers are compiled into it, including for
 TypeScript projects.
 
-### From a release binary (no Rust toolchain needed)
+### One command (release binary, no Rust toolchain)
 
-Each `v*` tag publishes one `.tar.gz` per supported target with its `sha256`
-(see the [releases page](https://github.com/mcalza96/mcview/releases)):
+macOS and Linux:
 
 ```bash
-VERSION=0.2.0
-# pick your target: aarch64-apple-darwin (macOS ARM), x86_64-apple-darwin
-# (macOS Intel), x86_64-unknown-linux-gnu (Linux x86_64)
+curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex
+```
+
+Both download the latest release for this system, check its `sha256` and
+install it in `~/.local/bin` (`MCVIEW_INSTALL_PREFIX` changes the prefix;
+on Windows the folder is added to your user `PATH`). They end by printing
+the installed version, the path, whether `PATH` finds it (and the exact
+line to add if not), whether another `mcview` shadows it, and the next
+step: `mcview --init`.
+
+With the script saved on disk you can pin a version, a prefix or compile:
+
+```bash
+sh scripts/install.sh --version X.Y.Z     # a fixed release
+sh scripts/install.sh --prefix /opt/mcview  # binaries go to /opt/mcview/bin
+sh scripts/install.sh --from-source       # compile this checkout with cargo
+scripts/uninstall.sh                     # remove what it installed
+```
+
+`install.ps1` takes the same options as `-Version`, `-Prefix`, `-FromSource`.
+`install.sh` is POSIX shell and does not run on Windows: there, use
+`install.ps1`.
+
+Already installed? `mcview update` updates the binary itself to the latest
+release (downloaded with the system `curl`, `sha256` verified, replaced
+atomically; it is the only command that uses the network), and
+`mcview update --check` only reports whether an update is available.
+A binary the installer did not put there is not replaced: it says where it
+came from and how to update it. `mcview skill --setup claude|codex|opencode`
+installs the skill below from inside the binary (`--project` for the
+project folder, `--force` to overwrite a copy modified by hand), and
+`update` refreshes the skill copies it installed and ends naming what is
+left (open MCP servers to restart, copies it did not touch).
+
+### Manual download
+
+Each `v*` tag publishes one archive per supported target with its `sha256`
+(see the [releases page](https://github.com/mcalza96/mcview/releases)).
+Pick your target: `aarch64-apple-darwin` (macOS ARM), `x86_64-apple-darwin`
+(macOS Intel), `x86_64-unknown-linux-gnu` (Linux x86_64) or
+`x86_64-pc-windows-msvc` (Windows x86_64, a `.zip`).
+
+macOS and Linux:
+
+```bash
+# the latest tag, without hard-coding a version
+VERSION=$(curl -fsSL https://api.github.com/repos/mcalza96/mcview/releases/latest |
+  sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 TRIPLE=aarch64-apple-darwin
 
 curl -LO "https://github.com/mcalza96/mcview/releases/download/v${VERSION}/mcview-${VERSION}-${TRIPLE}.tar.gz"
@@ -368,15 +418,10 @@ tar -xzf "mcview-${VERSION}-${TRIPLE}.tar.gz"
 ./mcview-${VERSION}-${TRIPLE}/mcview --version   # prints the VERSION above
 ```
 
-Move the two binaries somewhere on your `PATH` (e.g. `~/.local/bin`).
-
-### Windows (x86_64)
-
-From the first release after 0.2.0, the Windows target ships as a `.zip`
-(`x86_64-pc-windows-msvc`) with its `sha256`. In PowerShell:
+Windows (x86_64), in PowerShell:
 
 ```powershell
-$Version = "X.Y.Z"   # a release that lists the Windows .zip
+$Version = (Invoke-RestMethod https://api.github.com/repos/mcalza96/mcview/releases/latest).tag_name.TrimStart('v')
 $Triple  = "x86_64-pc-windows-msvc"
 $Base    = "https://github.com/mcalza96/mcview/releases/download/v$Version"
 Invoke-WebRequest "$Base/mcview-$Version-$Triple.zip" -OutFile "mcview-$Version-$Triple.zip"
@@ -388,36 +433,31 @@ Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
 .\mcview-$Version-$Triple\mcview.exe --version   # prints $Version
 ```
 
-Put `mcview.exe` in a folder on your user `PATH`; it is self-contained (the
-extractor is compiled in). `mcview-extract.exe` is the standalone extractor,
-only needed if you call it yourself.
-`scripts/install.sh` is POSIX shell and does not run on Windows; register
-the MCP server with the full path to `mcview.exe`
-(`"command": "C:\\Users\\you\\bin\\mcview.exe", "args": ["--mcp"]`).
+Move the binary somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
+the folder you add to your user `PATH`).
 
 ### From source
 
-Building them needs a Rust toolchain (`cargo`):
+Building it needs a Rust toolchain (`cargo`):
 
 ```bash
 git clone https://github.com/mcalza96/mcview
 cd mcview
 
-# recommended: build the release workspace and install both binaries
-# into ~/.local/bin (override with MCVIEW_INSTALL_PREFIX). The script
-# verifies the install: `mcview --mcp` answers tools/list and
-# `mcview-extract` emits {} over an empty directory.
-scripts/install.sh
+# build the release workspace and install the binary into ~/.local/bin
+# (override with MCVIEW_INSTALL_PREFIX). --from-source is the old behavior:
+# it verifies the install (`mcview --mcp` answers tools/list).
+scripts/install.sh --from-source
 
 # or install just the CLI binary from the workspace path
 cargo install --path crates/cli
 
-# remove the installed Rust binaries (restores a backup install.sh made, if any)
+# remove the installed Rust binary (restores a backup install.sh made, if any)
 scripts/uninstall.sh
 ```
 
-`cargo install --path crates/cli` installs the same `mcview` binary; `scripts/install.sh`
-additionally installs `mcview-extract` and verifies the MCP tool list against the versioned
+`cargo install --path crates/cli` installs the same `mcview` binary; `scripts/install.sh --from-source`
+additionally verifies the MCP tool list against the versioned
 `crates/cli/src/mcp_tools.json`.
 
 ### As an MCP server
@@ -466,7 +506,9 @@ claim, and when an answer is too weak to stand on) plus six references (`referen
 tools, `references/instalar.md` install and per-agent MCP setup,
 `references/procesos.md` processes in order, `references/diagramas.md`
 diagrams, `references/copias-que-derivaron.md` duplicates and drifted
-copies). Install it per agent by copying the directory:
+copies). Install it per agent with `mcview skill --setup claude|codex|opencode`
+(personal, or `--project` in the current project; a copy modified by hand is
+not overwritten without `--force`), or by copying the directory:
 
 | agent | personal | project |
 |---|---|---|
@@ -513,10 +555,11 @@ Checked against a config a human had written by hand for a 740-file backend, `--
 two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
 not decide it flagged as candidates, and the whole census difference was those flagged roots.
 
-If it finds no registration decorators, no routes and no entrypoint, it says so and falls back to
-whole directories — which is the expensive mistake. On one 448-file project, declaring directories
-gave 649 roots and the flow stopped discriminating: when everything is an entrance, "how do you
-get in" has no answer.
+If it finds no registration decorators, no routes and no entrypoint, it says so and declares no
+root: until you put the files that start the project in `dirs`, code nobody calls reads as dead.
+Do not fill the gap with whole directories, which is the expensive mistake. On one 448-file
+project, declaring directories gave 649 roots and the flow stopped discriminating: when everything
+is an entrance, "how do you get in" has no answer.
 
 ### Before believing a number
 
@@ -659,7 +702,7 @@ the figure was invented. SVG always; PNG only if a converter is already on the m
 There is a third view, `--atlas`, and it is deliberately **not** shown here. It is an
 interactive 2D canvas, so putting it in this file would mean a screenshot — and the position
 of this project is that its output is text on purpose, because an image cannot be diffed and
-goes stale without saying so. Run `mcview --atlas` and open the file it writes.
+goes stale without saying so. Run `mcview --atlas > atlas.html` and open that file.
 
 ### "Alive" is not a boolean
 
@@ -787,8 +830,8 @@ Two relations that are not the same:
   in no call graph, and it is usually where the authorization surface lives.
 
 Routes are the hard case: a route is assembled across three files (`APIRouter(prefix=…)`, the
-`include_router` that mounts it, and the decorator's literal). `route_prefixes` follows that chain
-through the imports and reconstructed 158 of 158 on the reference project.
+`include_router` that mounts it, and the decorator's literal). mcview follows that chain
+through the imports and reconstructed 176 of 176 on the reference project.
 
 ---
 
@@ -871,9 +914,10 @@ mcview --reindex          # build the cache
 mcview --exists crates/cli/src/main.rs
 ```
 
-The default shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately:
-lower would catch more real duplication but fire far more often, and a gate that always shouts
-becomes invisible.
+The shape threshold (0.75 in `crates/views/src/exists.rs`) loses recall deliberately: lower would
+catch more real duplication but fire far more often, and a gate that always shouts becomes
+invisible. It is fixed: `[duplicates] jaccard_threshold` moves `--duplicates`, not this query.
+`[duplicates] exclude` and `min_statements` do apply here.
 
 ## Agent hooks: orientation before the first read or edit
 
@@ -927,10 +971,12 @@ mcview hook --setup opencode   # a plugin for ~/.config/opencode/plugin/mcview.j
 Grok also reads the hooks in `~/.claude/settings.json`, so install them in one of the two places,
 not both. Claude Code resets what was shown on the `SessionStart` that follows a compaction, so
 its setup has no `PreCompact`; Grok's compaction never fires `SessionStart`, so its setup uses
-`PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there only the edit hook
-adds context. The opencode plugin appends the orientation to the result of the read or edit
-(opencode plugin API v2); if the opencode service does not see your shell's `PATH`, set
-`MCVIEW_BIN` to the binary's path.
+`PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there the read, edit
+and shell hooks add the context. The opencode plugin appends the orientation to the result of the
+read, edit or shell command (opencode plugin API v2) and, after a compaction, orients each file
+again; it has no session start, so it adds neither the guide nor the line that names the files
+already oriented, and does not refresh the index in the background. If the opencode service does
+not see your shell's `PATH`, set `MCVIEW_BIN` to the binary's path.
 
 ---
 
@@ -938,7 +984,7 @@ adds context. The opencode plugin appends the orientation to the result of the r
 
 | decision | why |
 |---|---|
-| **One Rust binary, no interpreter on the main path** | `scripts/install.sh` / `cargo install --path crates/cli` build `mcview` (+ `mcview-extract`) from the workspace; a measured Python or TypeScript project needs no package installed for the tool to read it. Locked by `cargo test --workspace` against the frozen goldens, not by reading imports. |
+| **One Rust binary, no interpreter on the main path** | `scripts/install.sh` / `cargo install --path crates/cli` build `mcview` from the workspace; a measured Python or TypeScript project needs no package installed for the tool to read it. Locked by `cargo test --workspace` against the frozen goldens, not by reading imports. |
 | **Config lives outside the tool** | While `mcview.toml` sat inside the tool directory, extracting it carried the previous project's roots along. It now lives at the measured project's root (this repo's maps its Rust crates) and is discovered by walking up from the current directory. |
 | **Crates are the layers, one dependency direction** | `facts` is the leaf contract; `extract` and `graph` build on it, `views` on `graph`, `index` on all of them, `cli` on top. No layer reaches back up, so a defect is fixed in the step that owns it (facts, extraction or resolution), never patched into the view that showed it. |
 | **The skill travels inside** | `skills/mcview/` (one skill, in English, with its references). Shipping the engine without the manual is what lets somebody read a ranking as a conclusion. |
@@ -952,10 +998,10 @@ cargo run --quiet -p xtask -- .
 
 That is the command `.agent-relay/proyecto.toml` declares (T-RUST-14B). It runs the checks from
 the tree root and writes `.gate/junit.xml`. One run is `cargo test --workspace`, the remaining
-three are the Rust selfchecks in `xtask/` (`check_dead_names`, `check_portability`,
-`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; their JUnit
-labels keep the historic `selfcheck/check_*.py` names so relay reads the same payload), and a
-rule that no generator lives in `crates/`. It exits nonzero if any of them does.
+three are the Rust selfchecks in `xtask/` (`check_golden_provenance`, `check_portability`,
+`check_python_ratchet` — the last now demands zero versioned `.py` files, D-18; the JUnit
+labels of the last two keep the historic `selfcheck/check_*.py` names so relay reads the same
+payload). It exits nonzero if any of them does.
 
 To contribute, also run the regression corpus — real repositories pinned by
 commit, with hand-fixed truth:
@@ -969,10 +1015,22 @@ divergence, alive and dead symbols against `xtask/regresion.toml`, plus
 cold/warm/`NO_CACHE` determinism per repo. It exits 1 on any mismatch and is
 a measurement apart, not part of the gate — everything must come back green.
 
+The compiler oracle measures how many Rust calls mcview resolves, against
+`rustc`'s MIR as independent truth, over the crates pinned in
+`xtask/oraculo-rust.toml`:
+
+```bash
+cargo run -p xtask -- oraculo-rust --json target/oraculo-rust.json
+```
+
+It needs a Rust toolchain and network (the external crate is fetched to a
+temporary directory and deleted at the end) and is a measurement apart, not
+part of the gate: it only measures, it never changes call resolution.
+
 Most of the lock now lives in the Rust tests against frozen goldens (`crates/*/tests/golden/`):
 since the Python retirement (D-17, T-RUST-12C) those goldens are the specification the oracle
 produced, exercised by `cargo test` — every view, figures included, is parity-locked against
-its golden. A `crates/*/tests/gen_*.py` generator is rejected by the gate, because a second
+its golden. A versioned `.py` generator is rejected by `check_python_ratchet`, because a second
 source of truth is how a frozen spec quietly becomes a live one.
 
 Four lessons from the locks that shaped this suite still govern the Rust ones:
@@ -982,9 +1040,9 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
   once ran the whole suite green while four checks had compared nothing. The gate therefore
   treats any nonzero exit, including a check that could not measure at all, as failure.
 - **A value computed and then dropped is this codebase's favourite defect.** Nothing crashes;
-  the only signal is an effect nobody was measuring. `check_dead_names` (in `xtask/`, Rust since
-  T-RUST-14A) still guards that shape, deliberately narrow (plain assignments only) so its few
-  rows are real findings a person will read.
+  the only signal is an effect nobody was measuring. The check that guarded that shape read only
+  Python and retired with it; in Rust the plain form is a compiler warning (`unused_variables`,
+  `unused_assignments`), which the gate does not turn into a failure.
 - **Determinism is a measurement property.** The same command over the same code must give the
   same answer, byte for byte. In Rust that is bought structurally — ordered (`BTreeMap`) maps
   and canonical accumulation order in `crates/views`/`crates/graph` — because floating-point

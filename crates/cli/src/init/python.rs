@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, glob_rel, join_rel, normpath, seg_match};
+use super::common::{Findings, read, is_aux, module_file, workspace_dirs, workflow_roots, under_external, Counter, entry_file, NOT_A_ROOT, HTTP_METHODS, join_rel, normpath, seg_match, Lector};
 
 
 
@@ -235,63 +235,6 @@ fn find_py_refs(s: &str) -> Vec<String> {
                 resume = i + 3;
                 i = resume;
                 continue;
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// `\[project\.scripts\](.*?)(\n\[|\Z)` (DOTALL) y luego `=\s*"([\w.]+)(:([\w]+))?"`:
-/// el módulo punteado más la función que el script de consola llama, si la
-/// declara (`foo = "app.main:main"` → `("app.main", Some("main"))`). Sin `:` o
-/// malformada, la función es `None` y el archivo entra entero, como antes.
-pub(crate) fn pyproject_script_entries(src: &str) -> Vec<(String, Option<String>)> {
-    let Some(pos) = src.find("[project.scripts]") else {
-        return Vec::new();
-    };
-    let rest = &src[pos + "[project.scripts]".len()..];
-    let block = match rest.find("\n[") {
-        Some(e) => &rest[..e],
-        None => rest,
-    };
-    let chars: Vec<char> = block.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '=' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j].is_whitespace() {
-                j += 1;
-            }
-            if j < chars.len() && chars[j] == '"' {
-                let start = j + 1;
-                let mut k = start;
-                while k < chars.len()
-                    && (chars[k].is_ascii_alphanumeric() || chars[k] == '_' || chars[k] == '.')
-                {
-                    k += 1;
-                }
-                if k > start && k < chars.len() && chars[k] == ':' {
-                    let module: String = chars[start..k].iter().collect();
-                    let fstart = k + 1;
-                    let mut m = fstart;
-                    while m < chars.len() && (chars[m].is_ascii_alphanumeric() || chars[m] == '_') {
-                        m += 1;
-                    }
-                    let func: String = chars[fstart..m].iter().collect();
-                    if !func.is_empty() && m < chars.len() && chars[m] == '"' && !module.is_empty()
-                    {
-                        out.push((module, Some(func)));
-                        i = m + 1;
-                        continue;
-                    }
-                    out.push((module, None));
-                    i = k + 1;
-                    continue;
-                }
-                // Sin `:` no es un script de consola válido (`mod:func`): se
-                // ignora, como antes (ni archivo entero ni llamada).
             }
         }
         i += 1;
@@ -633,7 +576,12 @@ pub(crate) fn plugin_entry_candidates(src: &str) -> Vec<(String, String)> {
 
 // -------------------------------------------------------------- detect: py
 
-pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
+pub(crate) fn detect_py(
+    root: &Path,
+    py: &[String],
+    out: &mut Findings,
+    lector: &mut Lector,
+) {
     let src_root = out.src_root.clone();
     let mut bare = Counter::new();
     let mut where_: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -641,94 +589,23 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
     let mut methods = Counter::new();
     let mut proto = Counter::new();
     let mut puertas = Counter::new();
-
-    for p in py {
-        if is_aux(p, &src_root) {
-            continue;
-        }
-        let src = read(&root.join(p));
-        for name in scan_module_level_decorators(&src) {
-            if name.is_empty() {
-                continue;
-            }
-            let last = name.rsplit('.').next().unwrap_or(&name);
-            if NOT_A_ROOT.contains(&last) || NOT_A_ROOT.contains(&name.as_str()) {
-                continue;
-            }
-            if let Some(dot) = name.rfind('.') {
-                let (obj, meth) = (&name[..dot], &name[dot + 1..]);
-                if HTTP_METHODS.contains(&meth) {
-                    objs.inc(obj);
-                    methods.inc(meth);
-                    puertas.inc(p);
-                } else {
-                    proto.inc(obj);
-                }
-                continue;
-            }
-            bare.inc(&name);
-            where_.entry(name).or_default().insert(p.clone());
-        }
-    }
-
-    for (name, n) in bare.most_common() {
-        let files = where_.get(&name).map(|s| s.len()).unwrap_or(0);
-        let example = where_
-            .get(&name)
-            .and_then(|s| s.iter().next().cloned())
-            .unwrap_or_default();
-        let row = (name, n, files, example);
-        if files >= 2 {
-            out.decorators.push(row);
-        } else {
-            out.maybe_decorators.push(row);
-        }
-    }
-    out.door_candidates = Some(
-        puertas
-            .most_common()
-            .into_iter()
-            .filter(|(f, _)| !is_aux(f, &src_root))
-            .collect(),
-    );
-    out.route_methods = methods.most_common().into_iter().map(|(m, _)| m).collect();
-    out.route_objects = objs.most_common().into_iter().map(|(o, _)| o).collect();
-    out.maybe_route_objects = proto
-        .most_common()
-        .into_iter()
-        .filter(|(o, n)| !objs.contains(o) && *n >= 2)
-        .collect();
-
-    // -- lo que de verdad arranca un proceso.
-    //
-    // La raíz es LO QUE ARRANCA, no el archivo: si el bloque `__main__` (o
-    // `[project.scripts]`, o el arranque del servidor) llama a una función
-    // definida en el propio archivo, la entrada se califica (`a.py:main`) y
-    // el archivo sale de `dirs`; lo demás del archivo vive solo si esa
-    // llamada lo alcanza. Sin llamada nombrable, archivo entero como antes.
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut by_file: HashMap<String, Vec<usize>> = HashMap::new();
 
-    let pyproject = root.join("pyproject.toml");
-    if pyproject.exists() {
-        for (target, func) in pyproject_script_entries(&read(&pyproject)) {
-            let rel = format!("{}.py", target.replace('.', "/"));
-            if !root.join(&rel).exists() {
-                continue;
-            }
-            let src = read(&root.join(&rel));
-            match qualify_entrypoint(&rel, &src, func.as_deref(), "declared in [project.scripts]") {
-                Some((q, why)) => add_entrypoint(&q, &why, out, &mut seen, &mut by_file),
-                None => {
-                    add_entrypoint(
-                        &rel,
-                        "declared in [project.scripts]",
-                        out,
-                        &mut seen,
-                        &mut by_file,
-                    );
-                }
-            }
+    // En el orden del archivo y antes que nada: `entrypoints` conserva el
+    // orden de llegada, y el primero que nombra un archivo pone el porqué.
+    if let Ok(doc) = toml::from_str::<toml::Value>(&read(&root.join("pyproject.toml"))) {
+        for (_, module, func) in console_scripts(&doc) {
+            add_console_target(
+                root,
+                "",
+                &module,
+                func.as_deref(),
+                "declared in [project.scripts]",
+                out,
+                &mut seen,
+                &mut by_file,
+            );
         }
     }
 
@@ -765,53 +642,78 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         add_entrypoint(&rel, &why, out, &mut seen, &mut by_file);
     }
 
+    // Un solo recorrido y una sola lectura por archivo (T-OPT-11): los
+    // tres pases por fuente (decoradores, arranque de proceso y fábricas
+    // de plugin) comparten el mismo texto.
     for p in py {
         if is_aux(p, &src_root) {
             continue;
         }
-        let src = read(&root.join(p));
+        let src = lector.leer(p);
+        for name in scan_module_level_decorators(&src) {
+            if name.is_empty() {
+                continue;
+            }
+            let last = name.rsplit('.').next().unwrap_or(&name);
+            if NOT_A_ROOT.contains(&last) || NOT_A_ROOT.contains(&name.as_str()) {
+                continue;
+            }
+            if let Some(dot) = name.rfind('.') {
+                let (obj, meth) = (&name[..dot], &name[dot + 1..]);
+                if HTTP_METHODS.contains(&meth) {
+                    objs.inc(obj);
+                    methods.inc(meth);
+                    puertas.inc(p);
+                } else {
+                    proto.inc(obj);
+                }
+                continue;
+            }
+            bare.inc(&name);
+            where_.entry(name).or_default().insert(p.clone());
+        }
+        // -- lo que de verdad arranca un proceso.
+        //
+        // La raíz es LO QUE ARRANCA, no el archivo: si el bloque `__main__`
+        // (o `[project.scripts]`, o el arranque del servidor) llama a una
+        // función definida en el propio archivo, la entrada se califica
+        // (`a.py:main`) y el archivo sale de `dirs`; lo demás del archivo
+        // vive solo si esa llamada lo alcanza. Sin llamada nombrable,
+        // archivo entero como antes.
         let has_server = src.contains("uvicorn.run(")
             || src.contains(".run_forever(")
             || src.contains(".serve_forever(");
         let has_main =
             src.contains("__name__ == \"__main__\"") || src.contains("__name__ == '__main__'");
-        if !has_server && !has_main {
-            continue;
-        }
-        match qualify_entrypoint(p, &src, None, "declared in [project.scripts]") {
-            Some((q, why)) => {
-                add_entrypoint(&q, &why, out, &mut seen, &mut by_file);
-            }
-            None => {
-                if has_server {
-                    add_entrypoint(
-                        p,
-                        "starts a server (uvicorn.run / serve_forever)",
-                        out,
-                        &mut seen,
-                        &mut by_file,
-                    );
-                } else {
-                    add_entrypoint(
-                        p,
-                        "has an `if __name__ == \"__main__\"` block",
-                        out,
-                        &mut seen,
-                        &mut by_file,
-                    );
+        if has_server || has_main {
+            match qualify_entrypoint(p, &src, None, "declared in [project.scripts]") {
+                Some((q, why)) => {
+                    add_entrypoint(&q, &why, out, &mut seen, &mut by_file);
+                }
+                None => {
+                    if has_server {
+                        add_entrypoint(
+                            p,
+                            "starts a server (uvicorn.run / serve_forever)",
+                            out,
+                            &mut seen,
+                            &mut by_file,
+                        );
+                    } else {
+                        add_entrypoint(
+                            p,
+                            "has an `if __name__ == \"__main__\"` block",
+                            out,
+                            &mut seen,
+                            &mut by_file,
+                        );
+                    }
                 }
             }
         }
-    }
-
-    // T-RUST-19AR: fábricas de clases con base externa (posibles puntos de
-    // carga del anfitrión): sugerencia comentada en el toml, nunca raíz
-    // automática y nunca por nombre fijo.
-    for p in py {
-        if is_aux(p, &src_root) {
-            continue;
-        }
-        let src = read(&root.join(p));
+        // T-RUST-19AR: fábricas de clases con base externa (posibles
+        // puntos de carga del anfitrión): sugerencia comentada en el toml,
+        // nunca raíz automática y nunca por nombre fijo.
         for (func, clase) in plugin_entry_candidates(&src) {
             out.plugin_candidates.push((
                 format!("{p}:{func}"),
@@ -820,8 +722,54 @@ pub(crate) fn detect_py(root: &Path, py: &[String], out: &mut Findings) {
         }
     }
 
+    for (name, n) in bare.most_common() {
+        let files = where_.get(&name).map(|s| s.len()).unwrap_or(0);
+        let example = where_
+            .get(&name)
+            .and_then(|s| s.iter().next().cloned())
+            .unwrap_or_default();
+        let row = (name, n, files, example);
+        if files >= 2 {
+            out.decorators.push(row);
+        } else {
+            out.maybe_decorators.push(row);
+        }
+    }
+    out.door_candidates = Some(puertas.most_common());
+    out.route_methods = methods.most_common().into_iter().map(|(m, _)| m).collect();
+    out.route_objects = objs.most_common().into_iter().map(|(o, _)| o).collect();
+    out.maybe_route_objects = proto
+        .most_common()
+        .into_iter()
+        .filter(|(o, n)| !objs.contains(o) && *n >= 2)
+        .collect();
+
     // T-RUST-19O: la API pública de las librerías que publica el repo.
     detect_lib_entries(root, out, &mut seen, &mut by_file);
+}
+
+/// Declara lo que un `mod:func` de consola arranca en el paquete `base`
+/// (`""` = la raíz); se calla si el módulo no es un archivo del repo.
+#[allow(clippy::too_many_arguments)]
+fn add_console_target(
+    root: &Path,
+    base: &str,
+    module: &str,
+    func: Option<&str>,
+    origin: &str,
+    out: &mut Findings,
+    seen: &mut BTreeSet<String>,
+    by_file: &mut HashMap<String, Vec<usize>>,
+) {
+    let Some(rel) = module_file(&root.join(base), module) else {
+        return;
+    };
+    let rel = normpath(&join_rel(base, &rel));
+    let src = read(&root.join(&rel));
+    match qualify_entrypoint(&rel, &src, func, origin) {
+        Some((q, why)) => add_entrypoint(&q, &why, out, seen, by_file),
+        None => add_entrypoint(&rel, origin, out, seen, by_file),
+    }
 }
 
 /// Una entrada de proceso/archivo, con la regla 18I: el archivo entero nunca
@@ -845,9 +793,6 @@ fn add_entrypoint(
             out.entrypoints.push((rel.to_string(), why.to_string()));
         }
         Some(pos) => {
-            if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
-                return;
-            }
             if !qualified {
                 // El archivo entero nunca desplaza a una llamada
                 // calificada del mismo archivo.
@@ -1661,73 +1606,56 @@ fn workspace_member_dirs(root: &Path, doc: &toml::Value) -> Vec<String> {
             }
         }
     }
-    let mut dirs: Vec<String> = Vec::new();
-    for pat in patterns {
-        let mut hits = glob_rel(root, &pat);
-        hits.sort();
-        for hit in hits {
-            if root.join(&hit).is_dir()
-                && root.join(&hit).join("pyproject.toml").is_file()
-                && !dirs.contains(&hit)
-            {
-                dirs.push(hit);
-            }
-        }
-    }
-    dirs.sort();
-    dirs
+    workspace_dirs(root, &patterns, "pyproject.toml")
 }
 
-/// `mod:func` de consola: `None` si malformado; sin `:` solo vale para
-/// entry-points (los scripts exigen callable, como antes).
+/// `mod:func` de consola: `None` si el módulo está malformado; sin `:` solo
+/// vale para entry-points (los scripts exigen callable). Lo que sigue al `:`
+/// y no es un nombre suelto (`mod:func [extra]`, `mod:Clase.metodo`, válidos
+/// en Python) deja la función sin nombrar: el archivo entra entero.
 fn parse_console_target(s: &str, colon_optional: bool) -> Option<(String, Option<String>)> {
-    match s.split_once(':') {
-        Some((m, f)) => {
-            if m.is_empty()
-                || !m
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-                || f.is_empty()
-                || !f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                return None;
-            }
-            Some((m.to_string(), Some(f.to_string())))
-        }
-        None => {
-            if !colon_optional
-                || s.is_empty()
-                || !s
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-            {
-                return None;
-            }
-            Some((s.to_string(), None))
-        }
+    let (module, func) = match s.split_once(':') {
+        Some((m, f)) => (m, Some(f)),
+        None if colon_optional => (s, None),
+        None => return None,
+    };
+    if module.is_empty()
+        || !module
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return None;
     }
+    let func = func.filter(|f| {
+        !f.is_empty() && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    Some((module.to_string(), func.map(str::to_string)))
 }
 
-/// Objetivos de consola de un pyproject vía TOML: `[project.scripts]` más
-/// cada grupo de `[project.entry-points]`. (Los scripts de la raíz los sigue
-/// leyendo el escáner textual de antes, sin cambios.)
-fn toml_console_targets(doc: &toml::Value) -> Vec<(String, Option<String>, String)> {
-    let mut out = Vec::new();
-    if let Some(scripts) = doc
-        .get("project")
+/// `[project.scripts]` de un pyproject, en el orden del archivo:
+/// `(nombre, módulo, función)`.
+pub(crate) fn console_scripts(doc: &toml::Value) -> Vec<(String, String, Option<String>)> {
+    doc.get("project")
         .and_then(|p| p.get("scripts"))
         .and_then(|v| v.as_table())
-    {
-        let mut names: Vec<&String> = scripts.keys().collect();
-        names.sort();
-        for n in names {
-            if let Some(s) = scripts[n].as_str() {
-                if let Some((m, f)) = parse_console_target(s, false) {
-                    out.push((m, f, "declared in [project.scripts]".to_string()));
-                }
-            }
-        }
-    }
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, v)| {
+            let (module, func) = parse_console_target(v.as_str()?, false)?;
+            Some((name.clone(), module, func))
+        })
+        .collect()
+}
+
+/// Objetivos de consola de un pyproject: `[project.scripts]` más cada grupo
+/// de `[project.entry-points]`, por nombre.
+fn toml_console_targets(doc: &toml::Value) -> Vec<(String, Option<String>, String)> {
+    let mut scripts = console_scripts(doc);
+    scripts.sort();
+    let mut out: Vec<(String, Option<String>, String)> = scripts
+        .into_iter()
+        .map(|(_, m, f)| (m, f, "declared in [project.scripts]".to_string()))
+        .collect();
     if let Some(groups) = doc
         .get("project")
         .and_then(|p| p.get("entry-points"))
@@ -1773,9 +1701,6 @@ fn add_lib_entrypoint(
             out.entrypoints.push((rel.to_string(), why.to_string()));
         }
         Some(pos) => {
-            if pos.iter().any(|&i| out.entrypoints[i].0 == rel) {
-                return;
-            }
             if rel.contains(':') {
                 let mut v = pos.clone();
                 v.push(out.entrypoints.len());
@@ -1972,7 +1897,7 @@ pub(crate) fn detect_lib_entries(
     }
     // Pre-pase: paquetes de todas las bases, para que los imports absolutos
     // cruzados entre miembros resuelvan (`known_tops` global).
-    let mut per_base: Vec<(String, toml::Value, String, Vec<LibPkg>, Vec<String>)> = Vec::new();
+    let mut per_base: Vec<(String, toml::Value, Vec<LibPkg>, Vec<String>)> = Vec::new();
     let mut known_tops: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     for base in &bases {
@@ -1997,28 +1922,16 @@ pub(crate) fn detect_lib_entries(
                 known_tops.entry(top_name).or_insert_with(|| pkg.dir.clone());
             }
         }
-        per_base.push((base.clone(), doc, origin_base, pkgs, missing));
+        per_base.push((base.clone(), doc, pkgs, missing));
     }
-    for (base, doc, origin_base, pkgs, missing) in &per_base {
+    for (base, doc, pkgs, missing) in &per_base {
         for (module, func, origin) in toml_console_targets(&doc) {
-            if base.is_empty() && origin == "declared in [project.scripts]" {
-                // Los scripts de la raíz ya los leyó el escáner textual.
-                continue;
-            }
             let origin = if base.is_empty() {
                 origin
             } else {
                 origin.replacen("[project.", &format!("{base}/pyproject [project."), 1)
             };
-            let rel = normpath(&join_rel(base, &format!("{}.py", module.replace('.', "/"))));
-            if !root.join(&rel).is_file() {
-                continue;
-            }
-            let src = read(&root.join(&rel));
-            match qualify_entrypoint(&rel, &src, func.as_deref(), &origin) {
-                Some((q, why)) => add_entrypoint(&q, &why, out, seen, by_file),
-                None => add_entrypoint(&rel, &origin, out, seen, by_file),
-            }
+            add_console_target(root, base, &module, func.as_deref(), &origin, out, seen, by_file);
         }
         for pkg in pkgs {
             let top_name = pkg.dotted.split('.').next().unwrap_or("");

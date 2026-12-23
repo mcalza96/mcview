@@ -20,7 +20,7 @@ use mcview_golden::Golden;
 use mcview_views::{
     analyze, blake2b_hex, compare_with_fan_in, ngrams, verdict, Concentration, DiffReport,
     DuplicatesReport, FileMass, GramEntry, SkeletonEntry, Snapshot, SnapshotSymbol, SymKey,
-    Type3Pair, DEFAULT_FAN_IN, N_GRAMA,
+    Type3Pair, DEFAULT_FAN_IN, MIN_STATEMENTS_FN, N_GRAMA,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -218,7 +218,7 @@ fn analyze_matches_oracle_over_this_repo() {
     assert_eq!(f.value().config.jaccard_threshold, 0.80, "oracle threshold");
 
     let threshold = f.value().config.jaccard_threshold;
-    let mine = analyze(&f.value().entries, threshold, true);
+    let mine = analyze(&f.value().entries, threshold, MIN_STATEMENTS_FN, true);
     assert_report_eq(&mine, &mut f, |f| &mut f.expected, "repo, with blocks");
     println!(
         "repo duplicates: analizadas={} blocks={} type12={} type3={}",
@@ -234,7 +234,7 @@ fn analyze_matches_oracle_over_this_repo() {
     assert!(!mine.type12.is_empty(), "repo has exact clone groups");
     assert!(!mine.type3.is_empty(), "repo has near pairs");
 
-    let mine_nb = analyze(&f.value().entries, threshold, false);
+    let mine_nb = analyze(&f.value().entries, threshold, MIN_STATEMENTS_FN, false);
     assert_report_eq(&mine_nb, &mut f, |f| &mut f.expected_no_blocks, "repo, no blocks");
     assert_eq!(mine_nb.blocks, 0, "with_blocks=False queues no blocks");
 }
@@ -244,7 +244,7 @@ fn analyze_matches_oracle_on_the_synthetic_twins() {
     let mut f = dup_fixture();
     let threshold = f.value().config.jaccard_threshold;
 
-    let mine = analyze(&f.value().synthetic.entries, threshold, true);
+    let mine = analyze(&f.value().synthetic.entries, threshold, MIN_STATEMENTS_FN, true);
     assert_report_eq(&mine, &mut f, |f| &mut f.synthetic.expected, "synthetic, with blocks");
 
     // The declared case, spelled out: twin_a/twin_b share a skeleton
@@ -273,7 +273,7 @@ fn analyze_matches_oracle_on_the_synthetic_twins() {
         pair.jaccard
     );
 
-    let mine_nb = analyze(&f.value().synthetic.entries, threshold, false);
+    let mine_nb = analyze(&f.value().synthetic.entries, threshold, MIN_STATEMENTS_FN, false);
     assert_report_eq(&mine_nb, &mut f, |f| &mut f.synthetic.expected_no_blocks, "synthetic, no blocks");
     assert_eq!(
         mine_nb.type12.len(),
@@ -286,11 +286,11 @@ fn analyze_matches_oracle_on_the_synthetic_twins() {
 fn analyze_is_deterministic_across_two_runs() {
     let f = dup_fixture();
     let threshold = f.value().config.jaccard_threshold;
-    let a = analyze(&f.value().entries, threshold, true);
-    let b = analyze(&f.value().entries, threshold, true);
+    let a = analyze(&f.value().entries, threshold, MIN_STATEMENTS_FN, true);
+    let b = analyze(&f.value().entries, threshold, MIN_STATEMENTS_FN, true);
     assert_eq!(a, b, "two runs over the repo fixture differ");
-    let c = analyze(&f.value().synthetic.entries, threshold, true);
-    let d = analyze(&f.value().synthetic.entries, threshold, true);
+    let c = analyze(&f.value().synthetic.entries, threshold, MIN_STATEMENTS_FN, true);
+    let d = analyze(&f.value().synthetic.entries, threshold, MIN_STATEMENTS_FN, true);
     assert_eq!(c, d, "two runs over the synthetic fixture differ");
 }
 
@@ -409,8 +409,16 @@ fn compare_and_verdict_match_oracle_over_exported_snapshots() {
     let v = verdict(&mine);
     f.check(|f| &mut f.expected_verdict.label, v.label.clone(), "verdict label");
     f.check(|f| &mut f.expected_verdict.signals, v.signals.clone(), "verdict signals");
-    assert_eq!(v.label, "clean");
-    assert_eq!(v.signals, ["NET-REDUCE: 7 fewer symbols"]);
+    // T-RUST-19DM: three symbols that existed before became orphans, so the
+    // verdict is no longer `clean` even though none of them is `nuevo`.
+    assert_eq!(v.label, "review");
+    assert_eq!(
+        v.signals,
+        [
+            "3 existing symbol(s) lost every reference: _index_by_name (graph/paths.py), bypasses (graph/paths.py), resolve_sinks (graph/paths.py)",
+            "NET-REDUCE: 7 fewer symbols",
+        ]
+    );
 }
 
 #[test]
@@ -460,10 +468,10 @@ fn bare_snapshot(symbols: Vec<SnapshotSymbol>) -> Snapshot {
             archivos_80pct: None,
             total: 0,
         },
-        esqueletos: Vec::new(),
         grams: Vec::new(),
         jaccard_threshold: 0.80,
         edges: Vec::new(),
+        product_uses: Vec::new(),
     }
 }
 

@@ -5,15 +5,13 @@
 //! — collect facts from disk, convert the config for the views, resolve
 //! the graph and convert it to the views graph, read the runtime census
 //! — so a consumer embeds the index instead of re-implementing that
-//! plumbing. The CLI is now a thin shell over it; the MCP server
-//! (T-RUST-08) is the next consumer and must take the same path:
+//! plumbing. The CLI and its MCP server are thin shells over it:
 //!
 //! ```text
 //! let mut index = Index::open(Path::new("mcview.toml"))?;
-//! let brief   = index.orient("symbol")?;        // orientation brief
-//! let outcome = index.process_with("entry", &opts);  // sequence trace
-//! let dups    = index.duplicates();             // clone-report (cached)
-//! let census  = index.census();                 // levels + runtime proof
+//! let brief  = index.orient("symbol")?;  // orientation brief
+//! let dups   = index.duplicates();       // clone-report (cached)
+//! let census = index.census();           // levels + runtime proof
 //! ```
 //!
 //! Queries take `&mut self` because derivations are cached behind the
@@ -25,10 +23,10 @@
 //! [`Index::facts_hash`]) plus the index version and a fingerprint of
 //! the config:
 //!
-//! - **In memory**: the resolved graph, views graph, PageRank and —
+//! - **In memory**: the views graph, PageRank and —
 //!   once asked — the duplicates report are rebuilt only when the
 //!   facts hash changes. A repeated query with no change is a hit.
-//! - **On disk**: per-file facts through the T-RUST-10A driver cache
+//! - **On disk**: per-file facts through the T-RUST-10A cache
 //!   (`mcview_extract::cache`, shared byte shape), and the derived
 //!   views graph + PageRank (+ duplicates, once computed) as further
 //!   entries in the same packed file (T-RUST-19E), written
@@ -38,22 +36,24 @@
 //!   layers (in-memory caching still applies); every disk failure is a
 //!   miss, never an error.
 
+mod blob;
 pub mod collect;
 pub mod derived;
-mod blob;
+mod seams;
 #[cfg(test)]
 mod test_env;
-mod timings;
+pub mod timings;
 
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_facts::generated::AttrSource;
-use mcview_facts::{is_git_tree, Config, FileFacts};
+use mcview_facts::{Config, DecoratorEntry, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
 use rayon::prelude::*;
-use std::borrow::Cow;
+pub use seams::WorkspaceSeams;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -100,8 +100,8 @@ pub struct Census {
     pub observed: BTreeMap<String, i64>,
 }
 
-/// `--reindex` answer: exists-index entries, `.py` files walked and
-/// files re-extracted this run (see [`Index::reindex`]).
+/// `--reindex` answer: indexed symbols and files, and files re-extracted
+/// this run (see [`Index::reindex`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReindexReport {
     pub symbols: usize,
@@ -125,15 +125,12 @@ pub struct FlowData {
     pub services: Option<FlowServices>,
 }
 
-/// Derived state for one facts hash. `resolved` is usually absent: the
-/// derivation consumes the resolved graph into the views graph, exactly
-/// like a disk hit (which restores only the views graph).
+/// Derived state for one facts hash.
 struct Derived {
     hash: String,
     views: ViewsGraph,
     rank: BTreeMap<String, f64>,
     duplicates: Option<DuplicatesReport>,
-    resolved: Option<mcview_graph::Graph>,
 }
 
 /// Lazy facts of a fast-path open (T-RUST-19CS): the pack as loaded and
@@ -144,6 +141,48 @@ struct PendingFacts {
     keys: BTreeMap<String, String>,
 }
 
+/// A projection of one file's stored facts (T-OPT-08): a command declares
+/// the fields it reads and only those are built, both from the stored text
+/// and from already-materialized facts. `from_json` receives the compact
+/// canonical JSON of one file; unknown fields are skipped by serde, so the
+/// projection struct only names what it needs.
+pub trait FactsSubset {
+    /// What one file contributes. A command that consumes partial
+    /// [`FileFacts`] uses that type, so its readers stay unchanged.
+    type Out: Send;
+    /// Top-level fields this projection reads. On a fast-path open only
+    /// these chunks of the stored value are inflated.
+    const FIELDS: &'static [&'static str];
+    /// Projection of an in-memory file.
+    fn from_facts(f: &FileFacts) -> Self::Out;
+    /// Projection of the stored JSON text; `None` when it does not parse
+    /// (a damaged entry is a miss, never partial facts).
+    fn from_json(text: &str) -> Option<Self::Out>;
+}
+
+/// One stored facts value as the projection `S` (T-OPT-08): inflate only the
+/// chunks `S::FIELDS` names, assemble them into one small JSON object and
+/// parse that. `None` when a named chunk cannot be inflated: a damaged entry
+/// is a miss, never partial facts.
+pub(crate) fn subset_from_stored<S: FactsSubset>(stored: &[u8]) -> Option<S::Out> {
+    let mut field_json = String::from("{");
+    let mut first = true;
+    for name in S::FIELDS {
+        if let Some(text) = mcview_extract::cache::facts_field(stored, name)? {
+            if !first {
+                field_json.push(',');
+            }
+            first = false;
+            field_json.push('"');
+            field_json.push_str(name);
+            field_json.push_str("\":");
+            field_json.push_str(&text);
+        }
+    }
+    field_json.push('}');
+    S::from_json(&field_json)
+}
+
 /// The index. See the crate docs for the consumption pattern.
 pub struct Index {
     cfg: Config,
@@ -152,11 +191,10 @@ pub struct Index {
     /// the config's `Debug` otherwise. Deterministic for the same
     /// input either way; a mismatch can only miss, never hit wrong.
     config_fingerprint: String,
-    excluded: Vec<regex::Regex>,
     /// `os.walk` position per relpath at open time (see
     /// `collect::walk`): the first-appearance order the
     /// duplicates derivation breaks ties with, like Python's insertion
-    /// order. Files pushed later simply have no position.
+    /// order.
     walk_pos: BTreeMap<String, usize>,
     /// The facts, deserialized on first use (T-RUST-19CS): a fast-path
     /// open leaves this empty and `pending` describes where each file's
@@ -188,12 +226,63 @@ fn compile_excluded(cfg: &Config) -> Result<Vec<regex::Regex>, String> {
         .collect()
 }
 
+/// `true` si los hechos del archivo marcan `(line, name)` con el decorador
+/// `test` (bajo `#[test]`/`#[cfg(test)]`).
+fn has_test_decorator(
+    decorators: Option<&[DecoratorEntry]>,
+    line: u32,
+    name: &str,
+) -> bool {
+    decorators.is_some_and(|ds| {
+        ds.iter().any(|d| {
+            d.line == line && d.name == name && d.decorators.iter().any(|x| x == "test")
+        })
+    })
+}
+
+/// Respuesta perezosa a «¿este símbolo está bajo `#[test]`/`#[cfg(test)]`?».
+/// En el camino rápido decodifica solo los archivos preguntados, así un
+/// `--orient` tibio no materializa todos los hechos (T-RUST-19CS).
+pub struct TestScope<'a> {
+    index: &'a Index,
+    decoded: RefCell<BTreeMap<String, Vec<DecoratorEntry>>>,
+    noted: Cell<bool>,
+}
+
+impl TestScope<'_> {
+    pub fn is_test(&self, file: &str, line: u32, name: &str) -> bool {
+        if let Some(facts) = self.index.facts.get() {
+            return has_test_decorator(
+                facts.get(file).map(|f| f.decorators.as_slice()),
+                line,
+                name,
+            );
+        }
+        let Some(pending) = &self.index.pending else {
+            return false;
+        };
+        let mut decoded = self.decoded.borrow_mut();
+        if !decoded.contains_key(file) {
+            let Some(key) = pending.keys.get(file) else {
+                return false;
+            };
+            if !self.noted.replace(true) {
+                self.index.disk.note_live(pending.keys.values().cloned());
+            }
+            if let Some(d) = self.index.decode_pending_decorators(pending, file, key) {
+                decoded.insert(file.to_owned(), d);
+            }
+        }
+        has_test_decorator(decoded.get(file).map(|d| d.as_slice()), line, name)
+    }
+}
+
 impl Index {
     /// Open from a `mcview.toml` path: load the config, collect every
     /// file's facts (disk-cached + parallel). Derivations stay lazy
     /// until the first query.
     pub fn open(config_path: &Path) -> Result<Index, String> {
-        Index::open_tree(config_path, true)
+        Index::open_tree(config_path, true, true)
     }
 
     /// Like [`Index::open`] but the `[exclude].dirs` warning stays quiet:
@@ -201,61 +290,53 @@ impl Index {
     /// may not match only because the copy lacks git-ignored folders. The
     /// warning speaks about the user's working tree.
     fn open_quiet(config_path: &Path) -> Result<Index, String> {
-        Index::open_tree(config_path, false)
+        Index::open_tree(config_path, false, true)
     }
 
-    fn open_tree(config_path: &Path, announce_excludes: bool) -> Result<Index, String> {
+    /// `--reindex`: like [`Index::open`] but never seeds the cache from
+    /// another checkout, so the maintenance run builds this tree's own.
+    fn open_unseeded(config_path: &Path) -> Result<Index, String> {
+        Index::open_tree(config_path, true, false)
+    }
+
+    fn open_tree(
+        config_path: &Path,
+        announce_excludes: bool,
+        use_seed: bool,
+    ) -> Result<Index, String> {
         let cfg = Config::load(config_path)?;
         let fingerprint = std::fs::read(config_path)
             .map(|b| collect::sha256_hex(&b))
             .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
-        Index::build(cfg, fingerprint, None, announce_excludes)
+        Index::build(cfg, fingerprint, announce_excludes, use_seed)
     }
 
     /// Open from an already-loaded config (collects from disk).
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, None, true)
+        Index::build(cfg, fingerprint, true, true)
     }
 
     fn build(
         cfg: Config,
         config_fingerprint: String,
-        given: Option<BTreeMap<String, FileFacts>>,
         announce_excludes: bool,
+        use_seed: bool,
     ) -> Result<Index, String> {
         let excluded = compile_excluded(&cfg)?;
         // One disk-cache instance per process (T-RUST-19E-retorno-2):
         // `collect` loads the pack once through it, and the derived
         // blobs below merge over that same loaded pack — a second
         // instance would gunzip + parse the whole pack all over again.
-        let disk = DiskCache::new(&cfg.root);
+        let disk = if use_seed {
+            DiskCache::new(&cfg.root)
+        } else {
+            DiskCache::without_seed(&cfg.root)
+        };
         // One walk: wanted files (to collect), `os.walk` order and the
         // tree stamp the fast path compares (T-RUST-19CS).
         let walk = collect::walk(&cfg.root, &cfg, &excluded, announce_excludes);
         let pcfg = derived::to_project_config(&cfg);
-        if let Some(f) = given {
-            let mut fs = BTreeMap::new();
-            let mut hs = BTreeMap::new();
-            for (rel, ff) in f {
-                hs.insert(rel.clone(), collect::facts_hash(&ff));
-                fs.insert(rel, ff);
-            }
-            return Ok(Index {
-                cfg,
-                pcfg,
-                config_fingerprint,
-                excluded,
-                walk_pos: walk.walk_order,
-                facts: OnceLock::from(fs),
-                pending: None,
-                file_hashes: hs,
-                disk,
-                derived: None,
-                runtime: None,
-                generated: None,
-            });
-        }
         // Fast path (T-RUST-19CS): the tree stamp, the config and the code
         // stamp match the last full run, so nothing is read or hashed and
         // the facts stay in the pack until someone asks for them.
@@ -288,7 +369,6 @@ impl Index {
                             cfg,
                             pcfg,
                             config_fingerprint,
-                            excluded,
                             walk_pos: walk.walk_order,
                             facts: OnceLock::new(),
                             pending: Some(PendingFacts {
@@ -351,7 +431,6 @@ impl Index {
             cfg,
             pcfg,
             config_fingerprint,
-            excluded,
             walk_pos: walk.walk_order,
             facts: OnceLock::from(fs),
             pending: None,
@@ -378,6 +457,69 @@ impl Index {
     /// pays when the caller really reads facts.
     pub fn facts(&self) -> &BTreeMap<String, FileFacts> {
         self.facts.get_or_init(|| self.materialize_facts())
+    }
+
+    /// The indexed facts projected to the fields of `S` (T-OPT-08): on a
+    /// fast-path open only the stored chunks `S::FIELDS` names are inflated
+    /// per file, so the fields nobody asked for are never decoded. Once
+    /// facts are materialized this clones only the projected fields. Same
+    /// keys, same live-marking and same damaged-entry recovery as
+    /// [`Index::facts`].
+    pub fn facts_subset<S: FactsSubset + Sync>(&self) -> BTreeMap<String, S::Out> {
+        if let Some(facts) = self.facts.get() {
+            return facts
+                .iter()
+                .map(|(rel, f)| (rel.clone(), S::from_facts(f)))
+                .collect();
+        }
+        let Some(pending) = &self.pending else {
+            return BTreeMap::new();
+        };
+        self.disk.note_live(pending.keys.values().cloned());
+        pending
+            .keys
+            .par_iter()
+            .filter_map(|(rel, key)| {
+                self.decode_pending_subset::<S>(pending, rel, key)
+                    .map(|f| (rel.clone(), f))
+            })
+            .collect()
+    }
+
+    /// One pending file as the projection `S`: inflate only the stored chunks
+    /// `S::FIELDS` names, assemble them into one small JSON object and parse
+    /// that. An absent or damaged value re-extracts the file (same recovery
+    /// as [`Index::decode_pending`]).
+    fn decode_pending_subset<S: FactsSubset>(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<S::Out> {
+        let parsed = pending
+            .pack
+            .get(key)
+            .and_then(|value| subset_from_stored::<S>(value.as_bytes()));
+        parsed.or_else(|| {
+            collect::extract_one_snapped(
+                rel,
+                &self.cfg.root.join(rel),
+                &self.disk,
+                !cache_disabled(),
+                &pending.pack,
+            )
+            .map(|((f, _), _, _)| S::from_facts(&f))
+        })
+    }
+
+    /// Lazy test scope over the facts: on the fast path it decodes only the
+    /// files the caller asks about (see [`TestScope`]).
+    pub fn test_scope(&self) -> TestScope<'_> {
+        TestScope {
+            index: self,
+            decoded: RefCell::new(BTreeMap::new()),
+            noted: Cell::new(false),
+        }
     }
 
     /// Deserialize the facts of a fast-path open from the loaded pack.
@@ -425,19 +567,47 @@ impl Index {
         })
     }
 
-    /// Facts needed to build the homonym and cross-type entries of
-    /// `files`. Once facts are materialized it is all of them (the
-    /// previous behavior). On a fast-path open it decodes only the files
-    /// that can hold an entry named like one of `files`' own function
-    /// symbols: the views graph indexes every symbol by name, and a
-    /// group or copy touching `files` only contains entries with one of
-    /// those names, so it is reconstructed complete.
-    fn homonym_facts(&self, files: &BTreeSet<String>) -> Cow<'_, BTreeMap<String, FileFacts>> {
-        if let Some(facts) = self.facts.get() {
-            return Cow::Borrowed(facts);
+    /// One pending file's `decorators`, inflating only that MCF3 chunk: the
+    /// single field [`TestScope`] reads. An absent or damaged value
+    /// re-extracts the file (same recovery as [`Index::decode_pending`]).
+    fn decode_pending_decorators(
+        &self,
+        pending: &PendingFacts,
+        rel: &str,
+        key: &str,
+    ) -> Option<Vec<DecoratorEntry>> {
+        let parsed = pending.pack.get(key).and_then(|value| {
+            let text = mcview_extract::cache::facts_field(value.as_bytes(), "decorators")??;
+            serde_json::from_str::<Vec<DecoratorEntry>>(&text).ok()
+        });
+        parsed.or_else(|| {
+            collect::extract_one_snapped(
+                rel,
+                &self.cfg.root.join(rel),
+                &self.disk,
+                !cache_disabled(),
+                &pending.pack,
+            )
+            .map(|((f, _), _, _)| f.decorators)
+        })
+    }
+
+    /// The homonym and cross-type entries of `files`. Once facts are
+    /// materialized they come from all of them. On a fast-path open it
+    /// decodes only the files that can hold an entry named like one of
+    /// `files`' own function symbols: the views graph indexes every symbol
+    /// by name, and a group or copy touching `files` only contains entries
+    /// with one of those names, so it is reconstructed complete.
+    fn homonym_entries(
+        &self,
+        files: &BTreeSet<String>,
+    ) -> Vec<mcview_views::homonyms::HomonymEntry> {
+        let of_all = || derived::homonym_entries(self.facts(), &self.cfg);
+        if self.facts.get().is_some() {
+            return of_all();
         }
         let Some(pending) = &self.pending else {
-            return Cow::Borrowed(self.facts());
+            return of_all();
         };
         // The name index must describe these facts: a stale views graph
         // cannot bound the decode, so fall back to everything.
@@ -446,7 +616,7 @@ impl Index {
             .as_ref()
             .filter(|d| d.hash == self.facts_hash())
         else {
-            return Cow::Borrowed(self.facts());
+            return of_all();
         };
         let names: BTreeSet<&str> = d
             .views
@@ -455,26 +625,27 @@ impl Index {
             .filter(|s| files.contains(&s.file) && s.kind == "function")
             .map(|s| s.name.as_str())
             .collect();
-        let mut wanted = files.clone();
+        let mut wanted: BTreeSet<&str> = files.iter().map(String::as_str).collect();
         for s in &d.views.symbols {
             if names.contains(s.name.as_str()) {
-                wanted.insert(s.file.clone());
+                wanted.insert(s.file.as_str());
             }
         }
         // Same live-marking as `materialize_facts`: a partial decode must
         // not let the sweep drop the files it did not read.
         self.disk.note_live(pending.keys.values().cloned());
-        Cow::Owned(
-            pending
-                .keys
-                .iter()
-                .filter(|(rel, _)| wanted.contains(*rel))
-                .filter_map(|(rel, key)| {
-                    self.decode_pending(pending, rel, key)
-                        .map(|f| (rel.clone(), f))
-                })
-                .collect(),
-        )
+        // Per file and in path order (`keys` is sorted): each file's facts
+        // are released as soon as its entries are built.
+        let per_file: Vec<Vec<_>> = pending
+            .keys
+            .par_iter()
+            .filter(|(rel, _)| wanted.contains(rel.as_str()))
+            .filter_map(|(rel, key)| {
+                self.decode_pending(pending, rel, key)
+                    .map(|f| derived::homonym_entries_of(rel, &f, &self.cfg))
+            })
+            .collect();
+        per_file.into_iter().flatten().collect()
     }
 
     /// Archivos generados del proyecto (T-RUST-18K, área `generated`,
@@ -577,7 +748,6 @@ impl Index {
                         views,
                         rank,
                         duplicates,
-                        resolved: None,
                     });
                     return;
                 }
@@ -590,8 +760,7 @@ impl Index {
         _tb.end();
         let _tv = timings::Stage::new("to_views_graph");
         // El grafo resuelto se consume al armar las vistas: no se guarda una
-        // segunda copia completa (el MCP lo reconstruye si una ruta de locks
-        // lo necesita, igual que tras un acierto de caché en disco).
+        // segunda copia completa.
         let views = derived::to_views_graph(resolved);
         _tv.end();
         let _tp = timings::Stage::new("pagerank");
@@ -602,7 +771,6 @@ impl Index {
             views,
             rank,
             duplicates: None,
-            resolved: None,
         });
         let _ts = timings::Stage::new("save_derived");
         self.save_derived();
@@ -623,6 +791,12 @@ impl Index {
             &self.derived_key(&d.hash),
             &bytes,
         );
+    }
+
+    /// Persist the disk cache before an exit that skips destructors (the
+    /// CLI's common exit): the same save `DiskCache`'s `Drop` would do.
+    pub fn save_cache(&self) {
+        self.disk.save();
     }
 
     /// A pure result of the views graph and the config (`--hierarchy`,
@@ -662,19 +836,6 @@ impl Index {
         &self.derived.as_ref().expect("derived ensured").views
     }
 
-    /// The resolved graph, only when some path kept it. The normal
-    /// derivation consumes it into the views graph (absent, like a
-    /// disk-cache hit); the MCP rebuilds it from facts if a locks path
-    /// needs it.
-    pub fn resolved_graph(&mut self) -> Option<&mcview_graph::Graph> {
-        self.ensure_derived();
-        self.derived
-            .as_ref()
-            .expect("derived ensured")
-            .resolved
-            .as_ref()
-    }
-
     /// Personalised PageRank over the views graph (cached like the graph).
     pub fn pagerank(&mut self) -> &BTreeMap<String, f64> {
         self.ensure_derived();
@@ -694,8 +855,12 @@ impl Index {
         {
             let entries = derived::duplicate_entries(self.facts(), &self.cfg, &self.walk_pos);
             let _td = timings::Stage::new("duplicates");
-            let report =
-                mcview_views::duplicates::analyze(&entries, self.cfg.jaccard_threshold, true);
+            let report = mcview_views::duplicates::analyze(
+                &entries,
+                self.cfg.jaccard_threshold,
+                self.cfg.min_statements.max(0) as usize,
+                true,
+            );
             _td.end();
             self.derived.as_mut().expect("derived ensured").duplicates = Some(report);
             self.save_derived();
@@ -709,12 +874,17 @@ impl Index {
     }
 
     /// Desvíos de primitiva sobre los hechos indexados (T-RUST-17B):
-    /// funciones que usan un marcador crudo fuera del canónico. Sin
-    /// caché: el barrido es lineal y no toca el blob derivado.
+    /// funciones que usan un marcador crudo fuera del canónico. El
+    /// resultado es puro de los hechos y la config, así que se guarda con
+    /// [`Index::memo`] (T-OPT-08): la clave es el hash de hechos, que ya
+    /// incluye la config, y repetir el comando no recorre ni decodifica
+    /// nada.
     pub fn primitives(&mut self) -> mcview_views::primitives::PrimitivesReport {
-        let entries = derived::primitive_entries(self.facts());
-        let decls = derived::primitive_decls(&self.cfg);
-        mcview_views::primitives::analyze(&entries, &decls)
+        self.memo("primitives", "", |idx| {
+            let entries = derived::primitive_entries(idx.facts());
+            let decls = derived::primitive_decls(&idx.cfg);
+            mcview_views::primitives::analyze(&entries, &decls)
+        })
     }
 
     // -------------------------------------------------------------- queries
@@ -782,10 +952,7 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::HomonymGroup> {
-        let facts = self.homonym_facts(files);
-        let entries = derived::homonym_entries(&facts, &self.cfg);
-        let groups = mcview_views::homonyms::analyze(&entries);
-        mcview_views::homonyms::homonyms_of_target(&groups, files)
+        homonyms_in(&self.homonym_entries(files), files)
     }
 
     /// Almost-identical same-named methods of different owner types
@@ -797,12 +964,7 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
-        let facts = self.homonym_facts(files);
-        let entries = derived::homonym_entries(&facts, &self.cfg);
-        mcview_views::homonyms::cross_type_copies(&entries)
-            .into_iter()
-            .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
-            .collect()
+        cross_type_in(&self.homonym_entries(files), files)
     }
 
     /// Orientation brief for one target (the `--orient` query, without
@@ -837,6 +999,8 @@ impl Index {
         let generated = self.generated_files().clone();
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
+        let test_scope = self.test_scope();
+        let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
         let mut brief = mcview_views::orient::orient(
             &d.views,
             &self.pcfg,
@@ -844,12 +1008,34 @@ impl Index {
             &d.views.levels,
             dups.as_ref(),
             &generated,
+            &is_test,
             target,
             mcview_views::orient::DEFAULT_TOP,
-        )?;
+        )
+        .or_else(|e| {
+            // Only a target nothing in the graph answers to costs the scan.
+            let seams = self.seams_named(target);
+            if seams.is_empty() {
+                return Err(e);
+            }
+            mcview_views::orient::orient_with_seams(
+                &d.views,
+                &self.pcfg,
+                &d.rank,
+                &d.views.levels,
+                dups.as_ref(),
+                &generated,
+                &is_test,
+                target,
+                mcview_views::orient::DEFAULT_TOP,
+                &seams,
+            )
+        })?;
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
-        brief.homonyms = self.homonyms_for(&files);
-        brief.cross_type = self.cross_type_for(&files);
+        // Both sections read the same entries: build them once.
+        let entries = self.homonym_entries(&files);
+        brief.homonyms = homonyms_in(&entries, &files);
+        brief.cross_type = cross_type_in(&entries, &files);
         // T-RUST-19CD: a module or file target lists its functions with
         // their firm callers from outside; a symbol target does not.
         if brief.kind == "module" || brief.kind == "path" {
@@ -880,6 +1066,27 @@ impl Index {
             brief.public_functions = fns;
         }
         Ok(brief)
+    }
+
+    /// The seams whose literal is exactly `target`, or one of the targets of
+    /// the surface it names. Exactly: a misspelled symbol that happens to be
+    /// a piece of some route must stay unresolved.
+    fn seams_named(&self, target: &str) -> mcview_views::orient::SeamCatalog {
+        let mut wanted = vec![target.trim()];
+        if let Some(targets) = self.pcfg.surfaces.get(target.trim()) {
+            wanted.extend(targets.iter().map(|t| t.trim()));
+        }
+        let cat = self.seams_catalog();
+        [("exports", cat.exports), ("touches", cat.touches), ("consumes", cat.consumes)]
+            .into_iter()
+            .filter_map(|(side, mut kinds)| {
+                for literals in kinds.values_mut() {
+                    literals.retain(|l, _| wanted.contains(&l.as_str()));
+                }
+                kinds.retain(|_, literals| !literals.is_empty());
+                (!kinds.is_empty()).then(|| (side.to_owned(), kinds))
+            })
+            .collect()
     }
 
     /// Flow query over an already-resolved brief (`--orient --flow`):
@@ -929,18 +1136,20 @@ impl Index {
         derived::services_declared(&self.cfg)
     }
 
-    /// The project's seam catalog (see `derived::catalog_for` for the
-    /// declared empty-observations delta).
+    /// The project's seam catalog, read from its sources on every call;
+    /// empty and undeclared without `[seams]`.
     pub fn seams_catalog(&self) -> mcview_views::seams::Catalog {
-        derived::catalog_for(&self.cfg)
+        seams::catalog(self)
     }
 
     /// Snapshot for `--diff` (`views/diff.py:Snapshot`) over this
     /// index's current facts.
     pub fn snapshot(&mut self) -> mcview_views::diff::Snapshot {
         self.ensure_derived();
+        // T-OPT-08: only the fields the snapshot reads are decoded.
+        let facts = self.facts_subset::<derived::DiffSubset>();
         let d = self.derived.as_ref().expect("derived ensured");
-        derived::snapshot_from(self.facts(), &self.cfg, &d.views, &d.rank.clone())
+        derived::snapshot_from(&facts, &self.cfg, &d.views, &d.rank)
     }
 
     /// `views/diff.py:snapshot_of`: the snapshot at `ref` (a detached
@@ -1048,7 +1257,7 @@ impl Index {
 
     /// Build the workspace weave from the `mcview*.toml` files in
     /// `config_dir` (T-RUST-07C): each project is indexed on its own
-    /// and woven with its (empty-observations) seam catalog. The
+    /// and woven with its seam catalog. The
     /// principal index is not reused — the weave is its own union.
     pub fn weave_for(config_dir: &Path) -> Result<mcview_graph::weave::Weave, String> {
         let configs = mcview_graph::weave::workspace_configs(config_dir);
@@ -1057,7 +1266,7 @@ impl Index {
         for (label, path) in &configs {
             let idx = Index::open(path)?;
             let graph = mcview_graph::build(idx.facts(), idx.config());
-            let cat = derived::catalog_for(idx.config());
+            let cat = idx.seams_catalog();
             projects.insert(
                 label.clone(),
                 mcview_graph::weave::ProjectInput {
@@ -1089,8 +1298,7 @@ impl Index {
     /// The weave as `decisions::WeaveInput` (T-RUST-05I API): exported
     /// prefixed graph, one `ProjectConfig` per label, and the weave's
     /// applied seams as `RouteSeam`s. The per-label configs are the
-    /// same conversion `weave_views` composes; prefixing them is
-    /// `WeaveInput`'s own (`combined_cfg`).
+    /// same conversion `weave_views` composes, without prefixing.
     pub fn weave_input(
         weave: &mcview_graph::weave::Weave,
     ) -> mcview_views::decisions::WeaveInput {
@@ -1115,37 +1323,24 @@ impl Index {
         }
     }
 
-    fn seams_declared(cfg: &Config) -> bool {
-        matches!(&cfg.seams, toml::Value::Table(t) if !t.is_empty())
-    }
-
     /// Catalogs of every workspace project declaring `[seams]`, by
     /// project name (`mcview.py --bridges` / `--cross` inputs;
-    /// `views/seams.py:workspace_catalogs`).
-    pub fn bridges_catalogs(
-        config_dir: &Path,
-    ) -> BTreeMap<String, mcview_views::seams::Catalog> {
-        let mut out: BTreeMap<String, mcview_views::seams::Catalog> = BTreeMap::new();
-        let Ok(entries) = std::fs::read_dir(config_dir) else {
-            return out;
-        };
-        let mut paths: Vec<std::path::PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml"))
-            })
-            .collect();
-        paths.sort();
-        for path in paths {
-            let Ok(cfg) = Config::load(&path) else { continue };
-            if !Self::seams_declared(&cfg) {
+    /// `views/seams.py:workspace_catalogs`), and which ones do not declare it.
+    pub fn bridges_catalogs(config_dir: &Path) -> seams::WorkspaceSeams {
+        let mut out = seams::WorkspaceSeams::default();
+        for path in mcview_graph::weave::workspace_config_paths(config_dir) {
+            let Ok(cfg) = Config::load(&path) else {
+                continue;
+            };
+            if !seams::declared(&cfg) {
+                out.undeclared.push(cfg.name);
                 continue;
             }
-            let Ok(idx) = Index::open(&path) else { continue };
-            out.insert(cfg.name.clone(), derived::catalog_for(idx.config()));
+            let Ok(idx) = Index::open(&path) else {
+                continue;
+            };
+            out.catalogs.insert(cfg.name.clone(), idx.seams_catalog());
+            out.languages.insert(cfg.name, cfg.language);
         }
         out
     }
@@ -1158,8 +1353,8 @@ impl Index {
         config_dir: &Path,
     ) -> mcview_views::seams::Crossings {
         let own_name = self.cfg.name.clone();
-        let own = derived::catalog_for(&self.cfg);
-        let mut otros = Self::bridges_catalogs(config_dir);
+        let own = self.seams_catalog();
+        let mut otros = Self::bridges_catalogs(config_dir).catalogs;
         otros.remove(&own_name);
         mcview_views::seams::crossings(&own, files, &otros)
     }
@@ -1229,7 +1424,7 @@ impl Index {
                     root: idx.cfg.root.to_string_lossy().into_owned(),
                     cfg: pcfg,
                     module: modelo.levels.module_,
-                    catalog: derived::catalog_for(idx.config()),
+                    catalog: idx.seams_catalog(),
                 },
             );
         }
@@ -1271,102 +1466,35 @@ impl Index {
         Ok(modelo)
     }
 
-    /// `--reindex`: build/update the caches and report
-    /// `(symbols, files, reparsed)`. `reparsed` counts the `.py`
-    /// files whose extract-cache entry was missing before this run
-    /// (all of them when the cache is disabled) — the Rust cache
-    /// store, not Python's `.mcview/index.json`; the count is
-    /// cache-state in both implementations.
+    /// `--reindex`: build/update the caches and report the same symbol
+    /// and file counts as the summary. `reparsed` counts the files whose
+    /// extract-cache entry was missing before this run (all of them when
+    /// the cache is disabled).
     pub fn reindex(config_path: &Path) -> Result<ReindexReport, String> {
         let cfg = Config::load(config_path)?;
-        let excluded: Vec<regex::Regex> = cfg
-            .excluded_patterns
-            .iter()
-            .map(|p| regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}")))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut py_files: Vec<String> = Vec::new();
-        fn walk(
-            dir: &Path,
-            root: &Path,
-            excluded: &[regex::Regex],
-            excludes: &mut mcview_facts::DirExcludes,
-            out: &mut Vec<String>,
-        ) {
-            let Ok(entries) = std::fs::read_dir(dir) else { return };
-            let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                if is_dir {
-                    let rel = mcview_facts::relative_dir(root, &path);
-                    if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
-                        subdirs.push(path);
-                    }
-                } else if path.to_string_lossy().ends_with(".py") {
-                    let Ok(rel) = path.strip_prefix(root) else { continue };
-                    let rel = rel.to_string_lossy().replace('\\', "/");
-                    if excluded.iter().any(|rx| rx.is_match(&rel)) {
-                        continue;
-                    }
-                    out.push(rel);
-                }
-            }
-            for d in subdirs {
-                walk(&d, root, excluded, excludes, out);
-            }
-        }
-        let mut excludes = cfg.dir_excludes();
-        walk(&cfg.root, &cfg.root, &excluded, &mut excludes, &mut py_files);
-        excludes.warn_unmatched();
-        let disk = DiskCache::new(&cfg.root);
+        let excluded = compile_excluded(&cfg)?;
+        let files = collect::walk(&cfg.root, &cfg, &excluded, true).files;
+        let disk = DiskCache::without_seed(&cfg.root);
         let disabled = cache_disabled();
-        let mut reparsed = 0usize;
-        let mut readable: Vec<String> = Vec::new();
-        for rel in &py_files {
-            match std::fs::read(cfg.root.join(rel)) {
-                Ok(bytes) => {
-                    if disabled
-                        || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
-                    {
-                        reparsed += 1;
-                    }
-                    readable.push(rel.clone());
-                }
-                Err(_) => continue,
-            }
-        }
-        let mut idx = Index::open(config_path)?;
-        idx.views_graph();
-        idx.pagerank();
-        let symbols: usize = readable
-            .iter()
-            .filter_map(|rel| idx.facts().get(rel))
-            .map(|ff| {
-                ff.symbols
-                    .iter()
-                    .filter(|s| s.kind == "function" || s.kind == "class")
-                    .count()
+        let reparsed = files
+            .par_iter()
+            .filter(|(rel, path)| {
+                std::fs::read(path).is_ok_and(|bytes| {
+                    disabled || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
+                })
             })
-            .sum();
+            .count();
+        // Los memos de `--exists` de archivos borrados o renombrados no se
+        // limpian solos: la mantención barre el directorio; la consulta
+        // normal no paga ese listado.
+        derived::exists_memo_gc(&cfg.root);
+        let mut idx = Index::open_unseeded(config_path)?;
+        idx.pagerank();
         Ok(ReindexReport {
-            symbols,
-            files: readable.len(),
+            symbols: idx.views_graph().symbols.len(),
+            files: idx.file_hashes.len(),
             reparsed,
         })
-    }
-
-    /// Does this candidate source already exist? (the `--exists`
-    /// query, `graph/index.py:query` over a fresh `os.walk` build of
-    /// the `.py` index — no disk cache, so a stale cache can never
-    /// change the answer). The candidate is extracted as Python,
-    /// whatever the project language, like the oracle.
-    pub fn exists_query(
-        &self,
-        src: &str,
-        rel: &str,
-        lang: &str,
-    ) -> mcview_views::exists::ExistsResult {
-        derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel, lang)
     }
 
     /// The language `--exists` reads a candidate in (T-RUST-19CJ): `lang`
@@ -1401,11 +1529,10 @@ impl Index {
         }
     }
 
-    /// [`exists_query`](Self::exists_query) straight from a config path,
-    /// without opening the index: the query only reads the config and
-    /// the files on disk, never the collected facts or the pack, so
-    /// `--exists` no longer pays loading the whole cache (242 MB on a
-    /// 855-file repo). Same config and exclude-pattern errors as
+    /// Does this candidate source already exist? (the `--exists` query),
+    /// without opening the index: it reads the config, the files on disk
+    /// and its own memo, and loads the facts pack only when some file
+    /// misses the memo. Same config and exclude-pattern errors as
     /// [`open`](Self::open).
     pub fn exists_from_config(
         config_path: &Path,
@@ -1417,32 +1544,25 @@ impl Index {
         let excluded = compile_excluded(&cfg)?;
         Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
     }
-
-    /// Sequence trace from one entry (the `--sequence`/`process`
-    /// query) with default depth and no runtime marking.
-    pub fn process(&mut self, entry: &str) -> mcview_views::sequence::TraceOutcome {
-        let opts = mcview_views::sequence::TraceOptions {
-            depth: 4,
-            top: mcview_views::sequence::TOPE_POR_NIVEL,
-            dst: None,
-            obs: None,
-        };
-        self.process_with(entry, &opts)
-    }
-
-    /// Sequence trace with explicit options (runtime marking included
-    /// when the caller passes `obs` — see [`Index::runtime`]).
-    pub fn process_with(
-        &mut self,
-        entry: &str,
-        opts: &mcview_views::sequence::TraceOptions,
-    ) -> mcview_views::sequence::TraceOutcome {
-        self.ensure_derived();
-        let d = self.derived.as_ref().expect("derived ensured");
-        mcview_views::sequence::trace_with(&d.views, &self.pcfg, &d.rank, entry, opts)
-    }
 }
 
+fn homonyms_in(
+    entries: &[mcview_views::homonyms::HomonymEntry],
+    files: &BTreeSet<String>,
+) -> Vec<mcview_views::homonyms::HomonymGroup> {
+    let groups = mcview_views::homonyms::analyze(entries);
+    mcview_views::homonyms::homonyms_of_target(&groups, files)
+}
+
+fn cross_type_in(
+    entries: &[mcview_views::homonyms::HomonymEntry],
+    files: &BTreeSet<String>,
+) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
+    mcview_views::homonyms::cross_type_copies(entries)
+        .into_iter()
+        .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
+        .collect()
+}
 
 /// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,
 /// keyed by the resolved commit, the code that derives it (extractor and
@@ -1489,7 +1609,9 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let Ok(bytes) = serde_json::to_vec(snap) else { return };
+    let Ok(bytes) = serde_json::to_vec(snap) else {
+        return;
+    };
     let tmp = dir.join(format!(".tmp-{}", std::process::id()));
     if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -1612,6 +1734,215 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A projection that keeps only one top-level field: the test's stand-in
+    /// for a command that asks for what it uses.
+    #[derive(serde::Deserialize)]
+    struct SoloSimbolos {
+        #[serde(default)]
+        symbols: Vec<mcview_facts::SymbolFact>,
+    }
+
+    impl FactsSubset for SoloSimbolos {
+        type Out = Vec<mcview_facts::SymbolFact>;
+        const FIELDS: &'static [&'static str] = &["symbols"];
+        fn from_facts(f: &FileFacts) -> Self::Out {
+            f.symbols.clone()
+        }
+        fn from_json(text: &str) -> Option<Self::Out> {
+            serde_json::from_str::<SoloSimbolos>(text)
+                .ok()
+                .map(|s| s.symbols)
+        }
+    }
+
+    #[test]
+    fn facts_subset_equals_the_projection_of_all_facts() {
+        // The subset path (fast open, fields inflated on demand) must equal
+        // projecting the fully materialized facts, file by file.
+        let root = temp_root("subset");
+        let toml = write_project(&root);
+        let full: BTreeMap<String, FileFacts> = {
+            let idx = Index::open(&toml).expect("open");
+            idx.facts().clone()
+        };
+        let idx = Index::open(&toml).expect("fast open");
+        let subset = idx.facts_subset::<SoloSimbolos>();
+        assert_eq!(subset.len(), full.len());
+        for (rel, symbols) in &subset {
+            assert_eq!(symbols, &full[rel].symbols, "{rel}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project with methods, an inline test module and attribute reads:
+    /// the three shapes `DiffSubset` must carry (method owners for the
+    /// product-use filter, `test` decorators and non-lexical ref sites).
+    fn write_diff_project(root: &Path) -> PathBuf {
+        std::fs::write(
+            root.join("src/caja.rs"),
+            "pub struct Caja {\n    pub valor: i64,\n}\n\n\
+             impl Caja {\n    \
+                 pub fn nuevo() -> Self {\n        Self { valor: 1 }\n    }\n\n    \
+                 pub fn lee(&self) -> i64 {\n        self.valor\n    }\n\n    \
+                 pub fn doble(&self) -> i64 {\n        self.lee() * 2\n    }\n}\n",
+        )
+        .expect("write caja.rs");
+        std::fs::write(
+            root.join("src/uso.rs"),
+            "use crate::caja::Caja;\n\n\
+             pub fn usa(c: &Caja) -> i64 {\n    c.doble() + c.valor\n}\n\n\
+             #[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    \
+             fn prueba() {\n        let c = Caja::nuevo();\n        let a = usa(&c);\n        \
+             let b = c.doble();\n        let d = c.lee();\n        assert_eq!(a, 4);\n        \
+             assert_eq!(b, 2);\n        assert_eq!(d, 1);\n    }\n}\n",
+        )
+        .expect("write uso.rs");
+        std::fs::write(root.join("src/lib.rs"), "pub mod caja;\npub mod uso;\n")
+            .expect("write lib.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-test\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n",
+        )
+        .expect("write toml");
+        toml
+    }
+
+    #[test]
+    fn diff_snapshot_from_the_fast_path_equals_the_one_from_all_facts() {
+        // T-OPT-08: the fast open inflates only DiffSubset's fields; the
+        // snapshot built from them must be identical to the one built from
+        // the fully materialized facts, `product_uses` included.
+        // `MCVIEW_EXTRACT_NO_CACHE` is process-wide: hold the lock so no
+        // parallel test disables the cache under these opens.
+        let _env = crate::test_env::lock();
+        let root = temp_root("diff-subset");
+        let toml = write_diff_project(&root);
+        let full = {
+            let mut idx = Index::open(&toml).expect("open");
+            let _ = idx.facts(); // materialized route: DiffSubset::from_facts
+            idx.snapshot()
+        };
+        let fast = {
+            let mut idx = Index::open(&toml).expect("fast open");
+            let snap = idx.snapshot();
+            #[cfg(unix)]
+            assert!(
+                idx.facts.get().is_none(),
+                "el snapshot tibio no materializa todos los hechos"
+            );
+            snap
+        };
+        assert_eq!(fast, full);
+        assert!(
+            !full.product_uses.is_empty(),
+            "el fixture debe producir usos de producto: {:?}",
+            full.product_uses
+        );
+        assert!(
+            full.grams.iter().any(|g| g.test),
+            "el fixture debe tener un test en línea"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_scope_from_the_fast_path_equals_the_one_from_all_facts() {
+        // T-RUST-19DF: TestScope answers per file. On the fast path it
+        // decodes single files itself (`decode_pending`), so it must read
+        // the MCF3 chunks exactly like the fully materialized facts do.
+        // `MCVIEW_EXTRACT_NO_CACHE` is process-wide: hold the lock so no
+        // parallel test disables the cache under these opens.
+        let _env = crate::test_env::lock();
+        let root = temp_root("test-scope");
+        let toml = write_diff_project(&root);
+        let (symbols, full): (Vec<(String, u32, String)>, Vec<bool>) = {
+            let idx = Index::open(&toml).expect("open");
+            let symbols: Vec<(String, u32, String)> = idx
+                .facts()
+                .iter()
+                .flat_map(|(rel, f)| {
+                    f.symbols
+                        .iter()
+                        .map(move |s| (rel.clone(), s.line, s.name.clone()))
+                })
+                .collect();
+            let scope = idx.test_scope();
+            let full = symbols
+                .iter()
+                .map(|(file, line, name)| scope.is_test(file, *line, name))
+                .collect();
+            (symbols, full)
+        };
+        assert!(
+            symbols.len() > 3 && full.iter().any(|&t| t),
+            "el fixture debe traer símbolos y un test en línea: {symbols:?}"
+        );
+        let fast = Index::open(&toml).expect("fast open");
+        let scope = fast.test_scope();
+        for ((file, line, name), want) in symbols.iter().zip(&full) {
+            assert_eq!(scope.is_test(file, *line, name), *want, "{file}:{line} {name}");
+        }
+        #[cfg(unix)]
+        assert!(
+            fast.facts.get().is_none(),
+            "test_scope tibio no materializa todos los hechos"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn primitives_memo_matches_the_current_facts_after_comment_and_literal_edits() {
+        // The memo key is the facts hash: a comment-only edit changes the
+        // file bytes but not the facts (hit), a literal edit changes the
+        // facts (miss). Both must answer exactly like a direct run over the
+        // current facts (no environment juggling: the comparison is the
+        // un-memoized computation itself).
+        let root = temp_root("memo");
+        std::fs::write(
+            root.join("src/a.rs"),
+            "pub fn lanza() { let _ = std::process::Command::new(\"kill\"); }\n",
+        )
+        .expect("write a.rs");
+        let toml = root.join("mcview.toml");
+        std::fs::write(
+            &toml,
+            "[project]\nname = \"idx-test\"\nlanguage = \"rust\"\n\n\
+             [roots]\ndirs = [\"src\"]\nproduct_dirs = [\"src\"]\n\n\
+             [primitives.proceso]\ncanonical = \"std::process::Command::new\"\n\
+             raw = [\"Command::new(\\\"kill\\\")\"]\n",
+        )
+        .expect("write toml");
+        let memo_vs_direct = |toml: &Path| {
+            let mut idx = Index::open(toml).expect("open");
+            let memoizado = idx.primitives();
+            let directo = {
+                let entries = derived::primitive_entries(idx.facts());
+                let decls = derived::primitive_decls(&idx.cfg);
+                mcview_views::primitives::analyze(&entries, &decls)
+            };
+            assert_eq!(memoizado, directo);
+            directo.deviations.len()
+        };
+        // Warm the memo: the raw marker with its literal is one deviation.
+        assert_eq!(memo_vs_direct(&toml), 1);
+        // Comment only: same facts, the memo still answers the same.
+        let mut src = std::fs::read_to_string(root.join("src/a.rs")).expect("read");
+        src.push_str("// solo un comentario\n");
+        std::fs::write(root.join("src/a.rs"), &src).expect("write");
+        assert_eq!(memo_vs_direct(&toml), 1);
+        // Literal only: the facts move, so the memo must not serve the old
+        // answer (the marker no longer matches).
+        std::fs::write(
+            root.join("src/a.rs"),
+            src.replace("\"kill\"", "\"term\""),
+        )
+        .expect("write");
+        assert_eq!(memo_vs_direct(&toml), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn disk_derived_cache_hit_is_stable_across_opens() {
         let root = temp_root("disk");
@@ -1635,6 +1966,8 @@ mod tests {
     fn old_index_blob_is_discarded_and_v3_written() {
         // Candado (b): un pack con `index-v2-*` se lee sin error, el viejo
         // se descarta y queda `index-v3-*`.
+        // El candado de entorno: otro test puede tener NO_CACHE puesto.
+        let _env = crate::test_env::lock();
         let root = temp_root("old-blob");
         let toml = write_project(&root);
         let cache = DiskCache::new(&root);
@@ -1830,9 +2163,8 @@ mod tests {
     fn homonimo_metodos_tipos_distintos_no_agrupa() {
         let root = temp_root("ah-duenos");
         dos_lados(&root, "idx-ah-duenos", "rust");
-        let metodo = |tipo: &str, cuerpo: &str| {
-            format!("pub struct {tipo};\nimpl {tipo} {{\n{cuerpo}}}\n")
-        };
+        let metodo =
+            |tipo: &str, cuerpo: &str| format!("pub struct {tipo};\nimpl {tipo} {{\n{cuerpo}}}\n");
         std::fs::write(
             root.join("lado_a/a.rs"),
             metodo(

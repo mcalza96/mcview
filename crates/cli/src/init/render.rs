@@ -111,23 +111,99 @@ fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// El `.toml` propuesto, con la procedencia de cada raíz al lado. Gemelo de
-/// `bootstrap.py:render` (con el bloque Rust del 04I).
+/// Lo que `render` escribe en `dirs` y `product_dirs`. El resumen de `--init`
+/// cuenta esto mismo: con una cuenta aparte anunciaba otra cosa. Vacío si no
+/// hay ninguna raíz que declarar.
+#[derive(Default)]
+pub(crate) struct Declaradas {
+    pub dirs: Vec<String>,
+    pub product: Vec<String>,
+    /// Cuántas de `dirs` son tests.
+    pub tests: usize,
+}
+
+pub(crate) fn declaradas(f: &Findings) -> Declaradas {
+    // Páginas de Next cuyo paquete no declara directorio de convención ni
+    // entradas: con solo los tests en `dirs`, los tests serían las únicas
+    // raíces.
+    let sin_carpeta = f.convention_roots.as_ref().is_some_and(|v| !v.is_empty())
+        && f.entrypoints.is_empty()
+        && f.convention_dirs.is_empty();
+    if sin_carpeta || !has_real_root(f) {
+        return Declaradas::default();
+    }
+    // Los ARCHIVOS entrypoint, no su directorio padre — TODOS, no solo 10:
+    // en un monorepo (openship, 47) truncar dejaba raíces fuera de `dirs`.
+    // Las entradas calificadas (`a.py:main`) NO van a `dirs`: el archivo
+    // entero como raíz es justo lo que impide discriminar (T-RUST-18I); su
+    // llamada va a `[surfaces]`, que siembra ese solo símbolo como raíz.
+    let mut dirs: Vec<String> = f
+        .entrypoints
+        .iter()
+        .filter(|(rel, _)| !rel.contains(':'))
+        .map(|(rel, _)| f.in_config(rel))
+        .collect();
+    if !f.rust_bins.is_empty() {
+        let mut rebuilt: Vec<String> = f.rust_bins.iter().map(|(rel, _)| f.in_config(rel)).collect();
+        rebuilt.extend(dirs);
+        dirs = rebuilt;
+    }
+    let mut product = dirs.clone();
+    if !f.rust_libs.is_empty() {
+        dirs.extend(f.rust_libs.iter().map(|(rel, _)| f.in_config(rel)));
+    }
+    // T-RUST-19Y: ejemplos y archivos de test sueltos son raíces (van a
+    // `dirs`) pero no producto. Los duplicados se evitan como en el resto.
+    for t in &f.example_dirs {
+        let dir = format!("{t}/");
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    let sin_tests = dirs.len();
+    for t in &f.test_files {
+        let rel = f.in_config(t);
+        if !dirs.contains(&rel) {
+            dirs.push(rel);
+        }
+    }
+    for t in &f.test_dirs {
+        if !dirs.contains(&format!("{t}/")) {
+            dirs.push(format!("{t}/"));
+        }
+    }
+    let tests = dirs.len() - sin_tests;
+    for (d, _) in &f.rust_extra_dirs {
+        let dir = f.in_config(d);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    // Convención del framework (M-466): los directorios que el framework
+    // carga por nombre son raíces y son producto. Sin ellos, `dirs` solo
+    // llevaría las entradas de `package.json` y las páginas quedarían DEAD.
+    for (d, _) in &f.convention_dirs {
+        let dir = f.in_config(d);
+        let dir = if dir.ends_with('/') {
+            dir
+        } else {
+            format!("{dir}/")
+        };
+        if !dirs.contains(&dir) {
+            dirs.push(dir.clone());
+        }
+        if !product.contains(&dir) {
+            product.push(dir);
+        }
+    }
+    Declaradas { dirs, product, tests }
+}
+
+/// El `.toml` propuesto, con la procedencia de cada raíz al lado.
 pub fn render(root: &Path, f: &Findings) -> String {
     let name = project_name(root);
     let src_root = &f.src_root;
-    let pref = if src_root == "." {
-        String::new()
-    } else {
-        format!("{}/", src_root.trim_end_matches('/'))
-    };
-    let in_config = |rel: &str| -> String {
-        if !pref.is_empty() && rel.starts_with(&pref) {
-            rel[pref.len()..].to_string()
-        } else {
-            rel.to_string()
-        }
-    };
+    let in_config = |rel: &str| f.in_config(rel);
     let door_label = |rel: &str| -> String {
         let in_cfg = in_config(rel);
         let dirname = match in_cfg.rfind('/') {
@@ -188,9 +264,13 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push("# findings: no DEAD_CANDIDATE, no homonyms, no cross-type copies.".into());
         l.push("# Delete a line to count that folder as your own code again.".into());
         for (dir, why) in &f.external {
-            l.push(format!("#   {dir} — {why}"));
+            l.push(format!("#   {} — {why}", in_config(dir)));
         }
-        let ps: Vec<String> = f.external.iter().map(|(d, _)| format!("\"{d}\"")).collect();
+        let ps: Vec<String> = f
+            .external
+            .iter()
+            .map(|(d, _)| format!("\"{}\"", in_config(d)))
+            .collect();
         l.push(format!("external = [{}]", ps.join(", ")));
     }
 
@@ -277,67 +357,7 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
 
-    // Los ARCHIVOS entrypoint, no su directorio padre — TODOS, no solo 10:
-    // en un monorepo (openship, 47) truncar dejaba raíces fuera de `dirs`.
-    // Las entradas calificadas (`a.py:main`) NO van a `dirs`: el archivo
-    // entero como raíz es justo lo que impide discriminar (T-RUST-18I); su
-    // llamada va a `[surfaces]`, que siembra ese solo símbolo como raíz.
-    let mut dirs: Vec<String> = f
-        .entrypoints
-        .iter()
-        .filter(|(rel, _)| !rel.contains(':'))
-        .map(|(rel, _)| in_config(rel))
-        .collect();
-    if !f.rust_bins.is_empty() {
-        let mut rebuilt: Vec<String> = f.rust_bins.iter().map(|(rel, _)| in_config(rel)).collect();
-        rebuilt.extend(dirs);
-        dirs = rebuilt;
-    }
-    let mut product: Vec<String> = dirs.clone();
-    if !f.rust_libs.is_empty() {
-        dirs.extend(f.rust_libs.iter().map(|(rel, _)| in_config(rel)));
-    }
-    // T-RUST-19Y: ejemplos y archivos de test sueltos son raíces (van a
-    // `dirs`) pero no producto. Los duplicados se evitan como en el resto.
-    for t in &f.example_dirs {
-        let dir = format!("{t}/");
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    for t in &f.test_files {
-        let rel = in_config(t);
-        if !dirs.contains(&rel) {
-            dirs.push(rel);
-        }
-    }
-    for t in &f.test_dirs {
-        if !dirs.contains(&format!("{t}/")) {
-            dirs.push(format!("{t}/"));
-        }
-    }
-    for (d, _) in &f.rust_extra_dirs {
-        if !dirs.contains(d) {
-            dirs.push(d.clone());
-        }
-    }
-    // Convención del framework (M-466): los directorios que el framework
-    // carga por nombre son raíces y son producto. Sin ellos, `dirs` solo
-    // llevaría las entradas de `package.json` y las páginas quedarían DEAD.
-    for (d, _) in &f.convention_dirs {
-        let dir = in_config(d);
-        let dir = if dir.ends_with('/') {
-            dir
-        } else {
-            format!("{dir}/")
-        };
-        if !dirs.contains(&dir) {
-            dirs.push(dir.clone());
-        }
-        if !product.contains(&dir) {
-            product.push(dir);
-        }
-    }
+    let Declaradas { dirs, product, .. } = declaradas(f);
 
     if let Some(conv) = &f.convention_roots {
         l.push("#".into());
@@ -345,19 +365,24 @@ pub fn render(root: &Path, f: &Findings) -> String {
             "# {} files are loaded BY NAME by the framework",
             conv.len()
         ));
-        l.push(
-            "#   (page/layout/route/loading/error/not-found/…). They are roots and they are product, and they"
-                .into(),
-        );
-        l.push(
-            "#   are found by convention: each framework directory below declares one, so"
-                .into(),
-        );
-        l.push(
-            "#   that what only it touches is not read as dead, and it is product so it is"
-                .into(),
-        );
-        l.push("#   not read as tests.".into());
+        if f.convention_dirs.is_empty() {
+            l.push("#   (page/layout/route/loading/error/not-found/…), but none of their directories is".into());
+            l.push("#   declared here: add the ones this project serves to `dirs` and `product_dirs`.".into());
+        } else {
+            l.push(
+                "#   (page/layout/route/loading/error/not-found/…). They are roots and they are product, and they"
+                    .into(),
+            );
+            l.push(
+                "#   are found by convention: each framework directory below declares one, so"
+                    .into(),
+            );
+            l.push(
+                "#   that what only it touches is not read as dead, and it is product so it is"
+                    .into(),
+            );
+            l.push("#   not read as tests.".into());
+        }
         for (rel, why) in f.convention_dirs.iter().take(10) {
             l.push(format!("#   {} — {why}", in_config(rel)));
         }
@@ -366,15 +391,6 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 "#   … and {} more framework directories, all listed in `dirs` and `product_dirs` below",
                 f.convention_dirs.len() - 10
             ));
-        }
-        // Con workspaces (`apps/*`, `packages/*`) las entradas declaradas
-        // YA están en `dirs`: pisarlas con `["./"]` borraba las 47 raíces y
-        // el candado «nada de fallback en un workspace» lo prohíbe. Solo sin
-        // entrypoints ni directorios de convención (Next.js puro sin
-        // dependencias declaradas) `dirs` sigue siendo todo el repo.
-        if f.entrypoints.is_empty() && f.convention_dirs.is_empty() {
-            dirs = vec!["./".to_string()];
-            product = dirs.clone();
         }
     }
 
@@ -386,23 +402,15 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push(
-            "#   entrypoint. Falling back to whole directories, which is the EXPENSIVE mistake —"
+            "#   entrypoint. NO ROOT IS DECLARED (`dirs` are path prefixes"
                 .into(),
         );
         l.push(
-            "#   measured on a 448-file project it gave 649 roots and the flow stopped saying"
+            "#   relative to `root`), so code nobody calls will read as dead. Find what really"
                 .into(),
         );
-        l.push(
-            "#   anything, because when everything is an entrance there is no 'how do you get in'."
-                .into(),
-        );
-        l.push(
-            "#   Find what really starts this project and replace this line. See the `mcview` skill (skills/mcview, references/instalar.md)."
-                .into(),
-        );
-        dirs = vec!["./".to_string()];
-        product = dirs.clone();
+        l.push("#   starts this project and declare those files here, e.g.".into());
+        l.push("#   dirs = [\"path/to/main_file\"]. See the `mcview` skill (skills/mcview, references/instalar.md).".into());
     }
 
     if !dirs.is_empty() {
@@ -844,14 +852,17 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
             map.insert("go_module".into(), json!(f.go_module));
         }
     } else if f.language == "typescript" {
-        if let Some(conv) = &f.convention_roots {
-            if !conv.is_empty() {
-                map.insert("convention_roots".into(), json!(conv));
-                map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
-                if let Some(doors) = &f.door_candidates {
-                    map.insert("door_candidates".into(), pairs(doors));
-                }
-            }
+        let conv = f.convention_roots.as_deref().unwrap_or_default();
+        if !conv.is_empty() {
+            map.insert("convention_roots".into(), json!(conv));
+        }
+        // Sin archivos de convención (react-router, astro, sveltekit) el
+        // toml declara igual estas carpetas.
+        if !conv.is_empty() || !f.convention_dirs.is_empty() {
+            map.insert("convention_dirs".into(), pairs_s(&f.convention_dirs));
+        }
+        if let (false, Some(doors)) = (conv.is_empty(), &f.door_candidates) {
+            map.insert("door_candidates".into(), pairs(doors));
         }
     } else if let Some(doors) = &f.door_candidates {
         map.insert("door_candidates".into(), pairs(doors));
@@ -859,13 +870,10 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
     if !f.latency_sinks.is_empty() {
         map.insert("latency_sinks".into(), pairs_s(&f.latency_sinks));
     }
-    // T-RUST-19AR: solo cuando el camino Python detectó algo o el toml
-    // previo declaró algo (como el resto de claves por camino).
+    // T-RUST-19AR: solo cuando el camino Python detectó algo (como el resto
+    // de claves por camino).
     if !f.plugin_candidates.is_empty() {
         map.insert("plugin_candidates".into(), pairs_s(&f.plugin_candidates));
-    }
-    if !f.plugin_entrypoints.is_empty() {
-        map.insert("plugin_entrypoints".into(), json!(f.plugin_entrypoints));
     }
     serde_json::Value::Object(map)
 }

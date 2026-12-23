@@ -49,12 +49,12 @@
 //! statement shapes with names and literals erased, `None` without a
 //! body), the same transport the TypeScript and Rust rows share
 //! (T-RUST-04S); the consumer applies its own minimum-statements rule.
-//! Branches mark `if`/`for` constructs `cond#i` in walk order, the Rust
+//! Branches mark the arms of every `if` with `<if line>#si|no`, the Rust
 //! row's shape.
 
 use crate::children_of;
 use mcview_facts::{
-    BranchMark, CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
+    CfgCond, FileFacts, ImportBinding, LocaleScope, MethodOwner, RefSite,
     SkeletonEntry, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,17 +62,6 @@ use tree_sitter::Node;
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
-}
-
-/// Preorder walk, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
 }
 
 fn line_of(node: Node) -> u32 {
@@ -124,18 +113,8 @@ fn receiver_owner(recv: Node, src: &str) -> String {
     t.rsplit('.').next().unwrap_or("").trim().to_owned()
 }
 
-/// Declared names of one `parameter_declaration` (possibly several:
-/// `a, b int`): the named `identifier` children.
-fn param_names(decl: Node, src: &str) -> Vec<(u32, String)> {
-    (0..decl.child_count())
-        .filter_map(|i| decl.child(i))
-        .filter(|c| c.kind() == "identifier")
-        .map(|c| (line_of(c), text(c, src).to_owned()))
-        .collect()
-}
-
 /// Direct `identifier` children of a node (one `var a, b int`, one
-/// `x, y := …` left-hand side).
+/// `a, b int` parameter, one `x, y := …` left-hand side).
 fn direct_idents(node: Node, src: &str) -> Vec<(u32, String)> {
     (0..node.child_count())
         .filter_map(|i| node.child(i))
@@ -162,7 +141,7 @@ fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
             "parameter_list" => {
                 for c in children_of(n) {
                     if c.kind() == "parameter_declaration" {
-                        out.extend(param_names(c, src));
+                        out.extend(direct_idents(c, src));
                     }
                 }
             }
@@ -176,7 +155,7 @@ fn bound_names(func: Node, src: &str) -> BTreeSet<(u32, String)> {
             }
             "range_clause" => {
                 if let Some(left) = n.child_by_field_name("left") {
-                    for w in walk(left) {
+                    for w in crate::walk_nodes(left) {
                         if w.kind() == "identifier" {
                             out.insert((line_of(w), text(w, src).to_owned()));
                         }
@@ -339,41 +318,44 @@ fn go_file_conds(rel: &str) -> Vec<String> {
 
 /// Tokens de una expresión `//go:build` (`&&`, `||`, `!`, paréntesis,
 /// identificadores con `.` como `go1.21`). Basura ⇒ sin tokens (la
-/// expresión no demuestra nada).
+/// expresión no demuestra nada). Recorre caracteres completos
+/// (T-RUST-19DU): cortar por byte en medio de uno de varios bytes
+/// paniquea.
 fn go_build_tokens(src: &str) -> Vec<String> {
     let mut toks = Vec::new();
-    let b = src.as_bytes();
     let mut i = 0;
-    while i < b.len() {
-        let c = b[i] as char;
-        if c.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        if c == '&' && b.get(i + 1) == Some(&b'&') {
+    while i < src.len() {
+        let rest = &src[i..];
+        if rest.starts_with("&&") {
             toks.push("&&".to_owned());
             i += 2;
             continue;
         }
-        if c == '|' && b.get(i + 1) == Some(&b'|') {
+        if rest.starts_with("||") {
             toks.push("||".to_owned());
             i += 2;
             continue;
         }
-        if c == '!' || c == '(' || c == ')' {
-            toks.push(c.to_string());
-            i += 1;
+        let c = rest.chars().next().expect("rest no vacío");
+        if c.is_whitespace() {
+            i += c.len_utf8();
             continue;
         }
-        let mut j = i;
-        while j < b.len() && ((b[j] as char).is_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
-            j += 1;
+        if c == '!' || c == '(' || c == ')' {
+            toks.push(c.to_string());
+            i += c.len_utf8();
+            continue;
         }
-        if j == i {
+        let fin = rest
+            .char_indices()
+            .find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '.'))
+            .map(|(off, _)| off)
+            .unwrap_or(rest.len());
+        if fin == 0 {
             return Vec::new();
         }
-        toks.push(src[i..j].to_owned());
-        i = j;
+        toks.push(rest[..fin].to_owned());
+        i += fin;
     }
     toks
 }
@@ -463,44 +445,15 @@ fn go_build_expr(src: &str) -> Option<String> {
     Some(out)
 }
 
-/// Una línea `// +build` como predicado `cfg`: espacios en AND,
-/// comas en OR. Un término desconocido en un grupo OR anula la
-/// línea entera (el grupo podría cubrirlo todo); una línea vacía
-/// tampoco demuestra nada.
+/// Una línea `// +build` como predicado `cfg`: el espacio es OR y la
+/// coma es AND, así que se lee como su `//go:build` equivalente. Un
+/// término vacío (`linux,`) está mal escrito y no demuestra nada.
 fn go_plus_line(line: &str) -> Option<String> {
-    let mut groups: Vec<String> = Vec::new();
-    for g in line.split_whitespace() {
-        let mut opts: Vec<String> = Vec::new();
-        for t in g.split(',') {
-            let t = t.trim();
-            if t.is_empty() {
-                return None;
-            }
-            let (neg, base) = match t.strip_prefix('!') {
-                Some(b) => (true, b),
-                None => (false, t),
-            };
-            let Some(p) = go_build_term(base) else {
-                return None;
-            };
-            opts.push(if neg { format!("not({p})") } else { p });
-        }
-        if opts.is_empty() {
-            return None;
-        }
-        groups.push(if opts.len() == 1 {
-            opts.into_iter().next().expect("uno")
-        } else {
-            format!("any({})", opts.join(", "))
-        });
-    }
-    if groups.is_empty() {
+    let groups: Vec<&str> = line.split_whitespace().collect();
+    if groups.iter().any(|g| g.split(',').any(str::is_empty)) {
         return None;
     }
-    if groups.len() == 1 {
-        return Some(groups.into_iter().next().expect("uno"));
-    }
-    Some(format!("all({})", groups.join(", ")))
+    go_build_expr(&groups.join(" || ").replace(',', " && "))
 }
 
 /// Las condiciones de plataforma del encabezado del archivo
@@ -586,7 +539,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         return Some(FileFacts::default());
     };
     let root = tree.root_node();
-    let nodes = walk(root);
+    let nodes = crate::walk_nodes(root);
     let package = package_of(root, src);
 
     // Symbols: functions, methods (+owner), types, package-level
@@ -831,19 +784,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         }
     }
 
-    // Branches: one `cond#i` per `if`/`for` in walk order, by line.
-    let mut cond = 0usize;
-    let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
-    for &n in &nodes {
-        if matches!(n.kind(), "if_statement" | "for_statement") {
-            branches_map.insert(line_of(n), format!("cond#{cond}"));
-            cond += 1;
-        }
-    }
-    let branches: Vec<BranchMark> = branches_map
-        .into_iter()
-        .map(|(line, mark)| BranchMark { line, mark })
-        .collect();
+    let branches = crate::if_branches(&nodes, "if_statement");
 
     // Skeletons, one per function symbol in walk order.
     let skeletons: Vec<SkeletonEntry> = symbols
@@ -904,5 +845,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         waits: Vec::new(),
         suspense: Vec::new(),
         directive: String::new(),
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     })
 }

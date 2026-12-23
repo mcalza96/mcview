@@ -25,9 +25,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::arnes::{self, copiar_arbol, corre, lista_toml, texto_toml, traer};
 use crate::util;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const AYUDA: &str = "\
 uso: cargo run -p xtask -- corpus <manifiesto.toml> [--mcview-bin <bin>]\n\
@@ -37,7 +37,7 @@ Sale 0 aunque la precisión sea 0 (es medición, no gate); repo inaccesible\n\
 da error claro por stderr y salida distinta de 0, sin métricas.\n\
 \n\
   <manifiesto.toml> | --manifiesto <ruta>  manifiesto TOML con [[repos]]\n\
-  --mcview-bin <bin>  binario mcview (default: $MCVIEW_BIN o `mcview` en PATH)";
+  --mcview-bin <bin>  binario mcview (default: $MCVIEW_BIN o target/release/mcview, compilado si falta)";
 
 /// `num/den` con dos decimales, o `n/a` si no hay denominador.
 fn fmt(num: usize, den: usize) -> String {
@@ -45,32 +45,6 @@ fn fmt(num: usize, den: usize) -> String {
         return "n/a".to_owned();
     }
     format!("{:.2}", num as f64 / den as f64)
-}
-
-fn lista_toml(v: &toml::Value, repo: &str, clave: &str) -> Result<Vec<String>, String> {
-    let arr = match v.get(clave) {
-        None => return Ok(Vec::new()),
-        Some(a) => a.as_array().ok_or_else(|| {
-            format!("repo '{repo}': '{clave}' debe ser lista de textos")
-        })?,
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for x in arr {
-        match x.as_str() {
-            Some(s) => out.push(s.to_owned()),
-            None => {
-                return Err(format!("repo '{repo}': '{clave}' debe ser lista de textos"));
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn texto_toml(v: &toml::Value, clave: &str, defecto: &str) -> String {
-    v.get(clave)
-        .and_then(toml::Value::as_str)
-        .unwrap_or(defecto)
-        .to_owned()
 }
 
 fn arr(xs: &[String]) -> String {
@@ -149,20 +123,8 @@ fn nombres_dups(salida: &serde_json::Value) -> BTreeSet<String> {
     nombres
 }
 
-fn git_en(tmp: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
-        .arg("-C")
-        .arg(tmp)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| format!("no se pudo lanzar git: {e}"))
-}
-
 /// Trae el árbol del repo a `tmp`: copia recursiva para `origen_local`,
-/// `init + fetch --depth 1 + checkout` de un solo commit para `repo`
-/// (mismo observable que un clon superficial en dir temporal). Nunca
-/// compila ni ejecuta el código traído.
+/// [`arnes::traer`] de un solo commit para `repo`.
 fn obtener(nombre: &str, r: &toml::Value, base: &Path, tmp: &Path) -> Result<(), String> {
     let tiene_repo = r.get("repo").is_some();
     let tiene_local = r.get("origen_local").is_some();
@@ -182,99 +144,12 @@ fn obtener(nombre: &str, r: &toml::Value, base: &Path, tmp: &Path) -> Result<(),
     }
     let repo = texto_toml(r, "repo", "");
     let commit = texto_toml(r, "commit", "HEAD");
-    if !git_en(tmp, &["init", "-q"])
-        .map(|s| s.status.success())
-        .unwrap_or(false)
-    {
-        return Err(format!("repo '{nombre}': no se pudo iniciar el dir temporal"));
-    }
-    if !git_en(tmp, &["remote", "add", "origin", &repo])
-        .map(|s| s.status.success())
-        .unwrap_or(false)
-    {
-        return Err(format!("no se pudo clonar '{repo}': remote inválido"));
-    }
-    let traida = git_en(tmp, &["fetch", "--depth", "1", "origin", &commit])?;
-    if !traida.status.success() {
-        let detalle = String::from_utf8_lossy(&traida.stderr);
-        let primera = detalle.lines().next().unwrap_or("").trim();
-        let detalle = if primera.is_empty() { "fetch falló" } else { primera };
-        return Err(format!("no se pudo clonar '{repo}': {detalle}"));
-    }
-    if !git_en(tmp, &["checkout", "-q", "--detach", "FETCH_HEAD"])
-        .map(|s| s.status.success())
-        .unwrap_or(false)
-    {
-        return Err(format!("no se pudo clonar '{repo}': checkout falló"));
-    }
-    Ok(())
-}
-
-fn copiar_arbol(src: &Path, dst: &Path) -> std::io::Result<()> {
-    for entrada in std::fs::read_dir(src)? {
-        let entrada = entrada?;
-        let destino = dst.join(entrada.file_name());
-        let tipo = entrada.file_type()?;
-        if tipo.is_dir() {
-            std::fs::create_dir_all(&destino)?;
-            copiar_arbol(&entrada.path(), &destino)?;
-        } else if tipo.is_file() {
-            std::fs::copy(entrada.path(), destino)?;
-        }
-    }
-    Ok(())
-}
-
-static CONTADOR_TMP: AtomicU64 = AtomicU64::new(0);
-
-/// Dir temporal exclusivo bajo el dir temporal del sistema; se borra con
-/// `borrar_tmp`.
-fn dir_temporal() -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    for _ in 0..100 {
-        let n = CONTADOR_TMP.fetch_add(1, Ordering::Relaxed);
-        let ruta = std::env::temp_dir().join(format!(
-            "corpus-dead-{}-{nanos}-{n}",
-            std::process::id()
-        ));
-        match std::fs::create_dir(&ruta) {
-            Ok(()) => return Ok(ruta),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("no se pudo crear {}: {e}", ruta.display())),
-        }
-    }
-    Err("no se pudo crear un dir temporal exclusivo".to_owned())
-}
-
-/// Arma el `Command` para el binario de mcview en `tmp`: fija
-/// `RAYON_NUM_THREADS` al valor del entorno o al defecto (2) para no
-/// saturar la máquina compartida. Un valor explícito siempre manda.
-fn comando_mcview(bin: &str, tmp: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(bin);
-    cmd.args(args).current_dir(tmp);
-    util::aplica_hilos(&mut cmd, "RAYON_NUM_THREADS");
-    cmd
+    traer(&repo, &commit, tmp)
 }
 
 /// Corre el binario de mcview en `tmp` y devuelve su stdout como JSON.
 fn corre_mcview(bin: &str, tmp: &Path, args: &[&str]) -> Result<serde_json::Value, String> {
-    let salida = comando_mcview(bin, tmp, args)
-        .output()
-        .map_err(|e| format!("mcview falló: no se pudo lanzar {bin}: {e}"))?;
-    if !salida.status.success() {
-        let detalle = String::from_utf8_lossy(&salida.stderr);
-        let ultima = detalle.lines().last().unwrap_or("").trim();
-        let detalle = if ultima.is_empty() {
-            format!("exit {}", salida.status.code().unwrap_or(-1))
-        } else {
-            ultima.to_owned()
-        };
-        return Err(format!("mcview falló: {detalle}"));
-    }
-    let texto = String::from_utf8_lossy(&salida.stdout).into_owned();
+    let texto = corre(bin, tmp, args, false)?;
     serde_json::from_str(&texto).map_err(|e| format!("mcview devolvió JSON ilegible: {e}"))
 }
 
@@ -300,7 +175,7 @@ fn medir_uno(
     bin: &str,
     out: &mut dyn Write,
 ) -> Result<Totales, String> {
-    let tmp = dir_temporal()?;
+    let tmp = util::dir_temporal("corpus-dead")?;
     let res = medir_uno_en(nombre, r, base, bin, &tmp, out);
     let _ = std::fs::remove_dir_all(&tmp);
     res
@@ -365,54 +240,6 @@ fn medir_uno_en(
         ),
     );
     Ok(Totales { hall: hall.len(), cand: n, reales: m })
-}
-
-fn bin_en_path(nombre: &str) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let cand = dir.join(nombre);
-        if es_ejecutable(&cand) {
-            return Some(cand.to_string_lossy().into_owned());
-        }
-    }
-    None
-}
-
-fn es_ejecutable(ruta: &Path) -> bool {
-    if !ruta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(ruta)
-            .map(|m| m.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-/// Resuelve el binario de mcview: flag > `$MCVIEW_BIN` > `mcview` en PATH.
-fn resuelve_bin(flag: Option<&str>) -> Result<String, String> {
-    let elegido = flag
-        .map(str::to_owned)
-        .or_else(|| std::env::var("MCVIEW_BIN").ok().filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| "mcview".to_owned());
-    if elegido.contains('/') {
-        if es_ejecutable(Path::new(&elegido)) {
-            return Ok(elegido);
-        }
-        return Err(format!("error: binario mcview no ejecutable: {elegido}"));
-    }
-    if let Some(ruta) = bin_en_path(&elegido) {
-        return Ok(ruta);
-    }
-    Err(format!(
-        "error: binario mcview no encontrado: {elegido} (MCVIEW_BIN o --mcview-bin)"
-    ))
 }
 
 /// Punto de entrada del subcomando: `corpus <args>`; devuelve el exit code.
@@ -485,13 +312,6 @@ pub fn run_io(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 
         linea(err, format_args!("error: se necesita git"));
         return 2;
     }
-    let bin = match resuelve_bin(bin_flag.as_deref()) {
-        Ok(b) => b,
-        Err(e) => {
-            linea(err, format_args!("{e}"));
-            return 2;
-        }
-    };
     let texto = match std::fs::read_to_string(&manifiesto) {
         Ok(t) => t,
         Err(e) => {
@@ -517,10 +337,27 @@ pub fn run_io(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
+    // Después de leer el manifiesto: resolver puede compilar en release, y no
+    // vale la pena si no hay nada que medir.
+    let bin = match arnes::resuelve_bin(bin_flag.as_deref()) {
+        Ok(b) => b,
+        Err(e) => {
+            linea(err, format_args!("{e}"));
+            return 2;
+        }
+    };
+    if !arnes::es_ejecutable(Path::new(&bin.ruta)) {
+        linea(
+            err,
+            format_args!("error: binario mcview no ejecutable: {} (de {})", bin.ruta, bin.origen),
+        );
+        return 2;
+    }
+    linea(out, format_args!("{bin}"));
     let (mut tot_h, mut tot_n, mut tot_m) = (0, 0, 0);
     for r in repos {
         let nombre = texto_toml(r, "nombre", "?");
-        match medir_uno(&nombre, r, &base, &bin, out) {
+        match medir_uno(&nombre, r, &base, &bin.ruta, out) {
             Ok(t) => {
                 tot_h += t.hall;
                 tot_n += t.cand;
@@ -650,40 +487,32 @@ mod tests {
         assert_eq!(codigo, 1);
     }
 
-    fn valor_env(cmd: &Command, nombre: &str) -> Option<String> {
-        cmd.get_envs()
-            .find(|(k, _)| *k == nombre)
-            .and_then(|(_, v)| v)
-            .map(|v| v.to_string_lossy().into_owned())
-    }
-
+    /// La medición dice qué binario usó (AUD-21).
+    #[cfg(unix)]
     #[test]
-    fn hijo_sin_rayon_en_entorno_recibe_dos() {
-        let _candado = util::candado_env();
-        let guardado = std::env::var("RAYON_NUM_THREADS").ok();
-        std::env::remove_var("RAYON_NUM_THREADS");
-        let cmd = comando_mcview("mcview", Path::new("/tmp"), &["--version"]);
-        let (hilos, origen) = util::hilos_hijo("RAYON_NUM_THREADS");
-        assert_eq!(valor_env(&cmd, "RAYON_NUM_THREADS").as_deref(), Some("2"));
-        assert_eq!((hilos.as_str(), origen), ("2", "por defecto"));
-        match guardado {
-            Some(v) => std::env::set_var("RAYON_NUM_THREADS", v),
-            None => std::env::remove_var("RAYON_NUM_THREADS"),
-        }
-    }
-
-    #[test]
-    fn hijo_con_rayon_en_entorno_respeta_valor() {
-        let _candado = util::candado_env();
-        let guardado = std::env::var("RAYON_NUM_THREADS").ok();
-        std::env::set_var("RAYON_NUM_THREADS", "6");
-        let cmd = comando_mcview("mcview", Path::new("/tmp"), &["--version"]);
-        let (hilos, origen) = util::hilos_hijo("RAYON_NUM_THREADS");
-        assert_eq!(valor_env(&cmd, "RAYON_NUM_THREADS").as_deref(), Some("6"));
-        assert_eq!((hilos.as_str(), origen), ("6", "del entorno"));
-        match guardado {
-            Some(v) => std::env::set_var("RAYON_NUM_THREADS", v),
-            None => std::env::remove_var("RAYON_NUM_THREADS"),
-        }
+    fn la_salida_nombra_el_binario_medido() {
+        use std::os::unix::fs::PermissionsExt;
+        let td = util::TempDir::new("corpus-binario").unwrap();
+        let falso = td.path().join("falso-mcview");
+        std::fs::write(&falso, "#!/bin/sh\necho '[]'\n").unwrap();
+        std::fs::set_permissions(&falso, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(td.path().join("arbol")).unwrap();
+        let man = td.path().join("m.toml");
+        std::fs::write(
+            &man,
+            "[[repos]]\nnombre = \"x\"\norigen_local = \"arbol\"\nroots = [\"src/\"]\n",
+        )
+        .unwrap();
+        let args = [
+            man.to_string_lossy().into_owned(),
+            "--mcview-bin".to_owned(),
+            falso.to_string_lossy().into_owned(),
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let codigo = run_io(&args, &mut out, &mut err);
+        assert_eq!(codigo, 0, "{}", String::from_utf8_lossy(&err));
+        let out = String::from_utf8(out).unwrap();
+        let esperado = format!("binario: {} (--mcview-bin)", falso.display());
+        assert_eq!(out.lines().next(), Some(esperado.as_str()), "{out}");
     }
 }

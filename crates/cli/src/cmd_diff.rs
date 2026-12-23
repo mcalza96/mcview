@@ -1,17 +1,37 @@
 use super::Args;
-use super::cmd_common::{py_float, git_capture};
-use std::path::Path;
+use super::cmd_common::{
+    config_dir_abs, git_bytes, nul_names, py_float, py_slice_len, repo_of, RepoPaths,
+};
 use mcview_index::Index;
+use mcview_views::diff::{
+    levels, AlcancePerdido, SimboloAlcancePerdido, Snapshot, SnapshotSymbol, SymKey,
+};
+use mcview_views::graph::{Graph, Symbol};
+use mcview_views::sequence::{ReachOutcome, TraceOptions};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Lo que el alcance de `--from` no promete (T-RUST-19EA): el alcance es
+/// firme y dentro de un proceso; un subcomando que dejó de invocarse lo
+/// cubre `invocaciones_perdidas`.
+pub(crate) const CAVEAT_ALCANCE: &str = "Firm reach inside one process only: it does not cross processes; a subcommand that stopped being invoked is covered by `invocaciones_perdidas`. Symbols with the same name in one file count as one, and a symbol that is gone from its file counts as moved, not lost, when HEAD reaches a new one with its name.";
 
 pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
-    let repo = match git_capture(&["rev-parse", "--show-toplevel"]) {
-        Some(r) => r,
-        None => {
-            eprintln!("git rev-parse failed");
+    let repo = match repo_of(&config_dir_abs(cfg_path)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
             std::process::exit(1);
         }
     };
-    let (d, v) = match compute(Path::new(&repo), cfg_path, reference, args.fan_in) {
+    let (d, v) = match compute(
+        &repo,
+        cfg_path,
+        reference,
+        args.fan_in,
+        &args.diff_from,
+        args.limit,
+    ) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -20,7 +40,7 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     };
     if args.json {
         let mut out = to_json(&d, &v);
-        match changed_symbols(Path::new(&repo), cfg_path, reference) {
+        match changed_symbols(&repo, cfg_path, reference) {
             Ok(cs) => {
                 if let serde_json::Value::Object(m) = &mut out {
                     m.insert("changed_symbols".to_owned(), serde_json::Value::Array(cs));
@@ -43,6 +63,40 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     }
     if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges) {
         println!("\n{section}");
+    }
+    if !d.invocaciones_perdidas.is_empty() {
+        println!("\n  SUBCOMANDOS DEL PROYECTO SIN INVOCACIÓN");
+        for p in &d.invocaciones_perdidas {
+            println!("    {}  ← {}", p.palabras.join(" "), p.evidencia.join(", "));
+        }
+        println!(
+            "    (solo llamadas del AST en Python y Rust: scripts de shell, comandos armados en texto y otros lenguajes no se ven; \
+             tampoco un subcomando que el CLI declara sin literal (clap derive, una función decorada) ni `from subprocess import run`; \
+             una lista sin ninguna opción pasada a un auxiliar y las palabras sueltas como argumentos de un auxiliar tampoco)"
+        );
+    }
+    for a in &d.alcance_perdido {
+        println!("\n  REACH LOST FROM {}", a.entrada);
+        if let Some(e) = &a.error {
+            println!("    {e}");
+        } else {
+            if !a.existe_en_head {
+                println!(
+                    "    {} does not exist in HEAD: this is what it reached at the ref",
+                    a.entrada
+                );
+            }
+            if a.perdidos.is_empty() && a.perdidos_fuera == 0 {
+                println!("    nothing");
+            }
+            for p in &a.perdidos {
+                println!("    {}  {}  [{}]", p.symbol, p.path, p.nivel);
+            }
+            if a.perdidos_fuera > 0 {
+                println!("    and {} more (--limit)", a.perdidos_fuera);
+            }
+        }
+        println!("    ({})", a.caveat);
     }
     println!("\n  net symbols per area:");
     for (k, n) in &d.net_symbols {
@@ -109,12 +163,242 @@ pub(crate) fn compute(
     cfg_path: &str,
     reference: &str,
     fan_in: usize,
+    froms: &[String],
+    limit: i64,
 ) -> Result<(mcview_views::diff::DiffReport, mcview_views::diff::Verdict), String> {
     let before = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))?;
     let after = Index::snapshot_of(repo, None, Path::new(cfg_path))?;
-    let d = mcview_views::diff::compare_with_fan_in(&before, &after, fan_in);
+    let mut d = mcview_views::diff::compare_with_fan_in(&before, &after, fan_in);
+    // T-RUST-19CV: el escaneo de invocaciones lee el repositorio (git), no las
+    // instantáneas; el veredicto se calcula después de llenarlo.
+    d.invocaciones_perdidas = crate::invocaciones::perdidas(repo, cfg_path, reference)?;
+    // T-RUST-19EA: sin `--from` no se corre ningún alcance (salida y costo
+    // de hoy); con entradas, el alcance sale de los dos snapshots ya
+    // construidos arriba.
+    if !froms.is_empty() {
+        d.alcance_perdido = alcance_perdido(&before, &after, cfg_path, froms, limit)?;
+    }
     let v = mcview_views::diff::verdict(&d);
     Ok((d, v))
+}
+
+/// El grafo de vistas de un snapshot: un símbolo por clave del diff
+/// (`file`, `name`), las aristas firmes del snapshot como recorrido y la
+/// línea menor de cada extremo según las aristas. Es lo que `--sequence
+/// <entrada> --all` recorre en cada lado sin volver a analizar el repo: la
+/// identidad ya viene colapsada a la del diff, así que un símbolo que
+/// cambió de línea es el mismo en los dos lados.
+fn grafo(snapshot: &Snapshot) -> Graph {
+    fn minima(m: &mut BTreeMap<(String, String), u32>, key: (String, String), line: u32) {
+        let e = m.entry(key).or_insert(line.max(1));
+        *e = (*e).min(line.max(1));
+    }
+    let mut linea: BTreeMap<(String, String), u32> = BTreeMap::new();
+    for e in &snapshot.edges {
+        minima(
+            &mut linea,
+            (e.origin_file.clone(), e.origin_name.clone()),
+            e.origin_line,
+        );
+        minima(
+            &mut linea,
+            (e.target_file.clone(), e.target_name.clone()),
+            e.target_line,
+        );
+    }
+    let mut id_of: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut symbols: Vec<Symbol> = Vec::new();
+    for s in &snapshot.symbols {
+        let key = (s.file.clone(), s.name.clone());
+        if id_of.contains_key(&key) {
+            continue;
+        }
+        let line = linea.get(&key).copied().unwrap_or(1);
+        let id = format!("{}:{}:{}", s.file, line, s.name);
+        id_of.insert(key, id.clone());
+        symbols.push(Symbol {
+            id,
+            name: s.name.clone(),
+            kind: "function".to_owned(),
+            file: s.file.clone(),
+            line,
+            end: line,
+        });
+    }
+    let mut strong: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut call_order: BTreeMap<String, BTreeSet<(u32, String)>> = BTreeMap::new();
+    for e in &snapshot.edges {
+        let (Some(o), Some(t)) = (
+            id_of.get(&(e.origin_file.clone(), e.origin_name.clone())),
+            id_of.get(&(e.target_file.clone(), e.target_name.clone())),
+        ) else {
+            continue;
+        };
+        strong.entry(o.clone()).or_default().insert(t.clone());
+        call_order
+            .entry(o.clone())
+            .or_default()
+            .insert((e.origin_line.max(1), t.clone()));
+    }
+    let strong_edges: BTreeMap<String, Vec<String>> = strong
+        .into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect();
+    let call_order: BTreeMap<String, Vec<(u32, String)>> = call_order
+        .into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect();
+    let mut levels: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (nombre, claves) in [
+        ("DEAD_CANDIDATE", &snapshot.dead),
+        ("ALIVE_PRODUCT_WEAK", &snapshot.weak),
+        ("ALIVE_NOT_PRODUCT", &snapshot.alive_not_product),
+    ] {
+        let ids: Vec<String> = claves
+            .iter()
+            .filter_map(|k| id_of.get(&(k.file.clone(), k.name.clone())).cloned())
+            .collect();
+        if !ids.is_empty() {
+            levels.insert(nombre.to_owned(), ids);
+        }
+    }
+    Graph {
+        symbols,
+        edges: strong_edges.clone(),
+        strong_edges,
+        call_order,
+        levels,
+        ..Graph::default()
+    }
+}
+
+/// El alcance firme de cada entrada en la base y en HEAD
+/// (`cmd_sequence::alcanzar`, el de `--sequence <entrada> --all`), restado
+/// por la identidad del diff: lo que la base alcanzaba y HEAD ya no, con
+/// su nivel en HEAD. La base es el commit completo (su snapshot), no los
+/// archivos de HEAD.
+fn alcance_perdido(
+    before: &Snapshot,
+    after: &Snapshot,
+    cfg_path: &str,
+    froms: &[String],
+    limit: i64,
+) -> Result<Vec<AlcancePerdido>, String> {
+    let idx = Index::open(Path::new(cfg_path))?;
+    let cfg = idx.project_config().clone();
+    let grafo_antes = grafo(before);
+    let grafo_despues = grafo(after);
+    let rank_antes = mcview_views::heatmap::pagerank(&grafo_antes, &cfg);
+    let rank_despues = mcview_views::heatmap::pagerank(&grafo_despues, &cfg);
+    let opts = TraceOptions::new();
+    let clave = |s: &SnapshotSymbol| SymKey {
+        file: s.file.clone(),
+        name: s.name.clone(),
+    };
+    let claves_de = |g: &Graph, ids: &[String]| -> BTreeSet<SymKey> {
+        let por_id: BTreeMap<&str, &Symbol> =
+            g.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+        ids.iter()
+            .filter_map(|id| por_id.get(id.as_str()))
+            .map(|s| SymKey {
+                file: s.file.clone(),
+                name: s.name.clone(),
+            })
+            .collect()
+    };
+    let en_base: BTreeSet<SymKey> = before.symbols.iter().map(clave).collect();
+    let en_head: BTreeSet<SymKey> = after.symbols.iter().map(clave).collect();
+    let niveles = levels(after);
+
+    let mut out = Vec::new();
+    for entrada in froms {
+        // Una función de entrada no es alcance perdido: su ausencia en HEAD se
+        // dice con `existe_en_head`. Si la entrada es un archivo, lo que se
+        // borró de él sí se lista.
+        let entrada_claves: BTreeSet<SymKey> =
+            mcview_views::sequence::resolve(&grafo_antes, &cfg, entrada)
+                .map(|ids| {
+                    let v: Vec<String> = ids.into_iter().collect();
+                    claves_de(&grafo_antes, &v)
+                })
+                .unwrap_or_default();
+        let head_existe =
+            mcview_views::sequence::resolve(&grafo_despues, &cfg, entrada).is_ok();
+        let base = crate::cmd_sequence::alcanzar(
+            &grafo_antes,
+            &cfg,
+            &rank_antes,
+            entrada,
+            None,
+            &opts,
+            false,
+        );
+        let base_ids = match base {
+            ReachOutcome::Reached(r) => r.reachable_ids,
+            ReachOutcome::Error(e) => {
+                out.push(AlcancePerdido {
+                    entrada: entrada.clone(),
+                    error: Some(e),
+                    existe_en_head: head_existe,
+                    perdidos: Vec::new(),
+                    perdidos_fuera: 0,
+                    caveat: CAVEAT_ALCANCE.to_owned(),
+                });
+                continue;
+            }
+        };
+        let head = crate::cmd_sequence::alcanzar(
+            &grafo_despues,
+            &cfg,
+            &rank_despues,
+            entrada,
+            None,
+            &opts,
+            false,
+        );
+        let head_claves = match head {
+            ReachOutcome::Reached(r) => claves_de(&grafo_despues, &r.reachable_ids),
+            ReachOutcome::Error(_) => BTreeSet::new(),
+        };
+        let mut perdidas: Vec<SymKey> = claves_de(&grafo_antes, &base_ids)
+            .difference(&head_claves)
+            .filter(|k| entrada_claves.len() > 1 || !entrada_claves.contains(*k))
+            .cloned()
+            .collect();
+        // Cambiar de archivo no es perder alcance: los que ya no están en
+        // HEAD se cuentan por nombre contra los nuevos que HEAD alcanza.
+        let por_nombre = |claves: &mut dyn Iterator<Item = &SymKey>| {
+            let mut n: BTreeMap<String, usize> = BTreeMap::new();
+            claves.for_each(|k| *n.entry(k.name.clone()).or_default() += 1);
+            n
+        };
+        let idas = por_nombre(&mut perdidas.iter().filter(|k| !en_head.contains(*k)));
+        let nuevas = por_nombre(&mut head_claves.iter().filter(|k| !en_base.contains(*k)));
+        perdidas.retain(|k| {
+            en_head.contains(k) || idas[&k.name] > nuevas.get(&k.name).copied().unwrap_or(0)
+        });
+        perdidas.sort();
+        let total = perdidas.len();
+        let mostrados = py_slice_len(total, limit);
+        let perdidos: Vec<SimboloAlcancePerdido> = perdidas
+            .iter()
+            .take(mostrados)
+            .map(|k| SimboloAlcancePerdido {
+                symbol: k.name.clone(),
+                path: k.file.clone(),
+                nivel: niveles.get(k).copied().unwrap_or("gone").to_owned(),
+            })
+            .collect();
+        out.push(AlcancePerdido {
+            entrada: entrada.clone(),
+            error: None,
+            existe_en_head: head_existe,
+            perdidos_fuera: total - mostrados,
+            perdidos,
+            caveat: CAVEAT_ALCANCE.to_owned(),
+        });
+    }
+    Ok(out)
 }
 
 /// The `--diff --json` object.
@@ -136,6 +420,10 @@ pub(crate) fn to_json(
     out.insert(
         "perdieron_produccion".to_owned(),
         serde_json::to_value(&d.perdieron_produccion).unwrap(),
+    );
+    out.insert(
+        "lost_last_product_use".to_owned(),
+        serde_json::to_value(&d.lost_last_product_use).unwrap(),
     );
     out.insert(
         "new_edges".to_owned(),
@@ -160,6 +448,16 @@ pub(crate) fn to_json(
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
     out.insert("movidas".to_owned(), serde_json::json!(d.movidas));
+    out.insert(
+        "invocaciones_perdidas".to_owned(),
+        serde_json::to_value(&d.invocaciones_perdidas).unwrap(),
+    );
+    if !d.alcance_perdido.is_empty() {
+        out.insert(
+            "alcance_perdido".to_owned(),
+            serde_json::to_value(&d.alcance_perdido).unwrap(),
+        );
+    }
     serde_json::Value::Object(out)
 }
 
@@ -177,58 +475,23 @@ pub(crate) fn changed_symbols(
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut idx = Index::open(Path::new(cfg_path))?;
     let root = idx.config().root.clone();
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let prefix = canon(&root)
-        .strip_prefix(canon(repo))
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    let git = |args: &[&str]| -> Result<Vec<u8>, String> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .output()
-            .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
-        if !out.status.success() {
-            return Err(format!(
-                "git {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        Ok(out.stdout)
-    };
-    let scope = if prefix.as_os_str().is_empty() {
-        ".".to_owned()
-    } else {
-        prefix.to_string_lossy().into_owned()
-    };
-    // Repo-relative path → project-relative path (the graph's `file`).
-    let rel = |p: &str| -> Option<String> {
-        Path::new(p)
-            .strip_prefix(&prefix)
-            .ok()
-            .map(|r| r.to_string_lossy().replace('\\', "/"))
-    };
-    let names = |raw: Vec<u8>| -> Vec<String> {
-        raw.split(|b| *b == 0)
-            .filter(|s| !s.is_empty())
-            .map(|s| String::from_utf8_lossy(s).into_owned())
-            .collect()
-    };
-    let modified = names(git(&["diff", "-z", "--name-only", "--diff-filter=M", reference, "--", &scope])?);
+    let rutas = RepoPaths::new(&root, repo);
+    let git = |args: &[&str]| git_bytes(repo, args);
+    let scope = rutas.scope.clone();
+    let modified =
+        nul_names(git(&["diff", "-z", "--name-only", "--diff-filter=M", reference, "--", &scope])?);
     // Every file the change touches, new and untracked ones included: a
     // caller there is part of the change, not outside it.
-    let mut touched: std::collections::BTreeSet<String> = names(git(&[
+    let mut touched: std::collections::BTreeSet<String> = nul_names(git(&[
         "diff", "-z", "--name-only", "--diff-filter=AMR", reference, "--", &scope,
     ])?)
     .iter()
-    .filter_map(|p| rel(p))
+    .filter_map(|p| rutas.rel(p))
     .collect();
     touched.extend(
-        names(git(&["ls-files", "-z", "--others", "--exclude-standard", "--", &scope])?)
+        nul_names(git(&["ls-files", "-z", "--others", "--exclude-standard", "--", &scope])?)
             .iter()
-            .filter_map(|p| rel(p)),
+            .filter_map(|p| rutas.rel(p)),
     );
 
     let graph = idx.views_graph().clone();
@@ -236,7 +499,7 @@ pub(crate) fn changed_symbols(
     let outside = mcview_views::orient::firm_callers_from_outside(&graph, &touched);
     let mut out = Vec::new();
     for repo_path in &modified {
-        let Some(file) = rel(repo_path) else { continue };
+        let Some(file) = rutas.rel(repo_path) else { continue };
         let Ok(before_raw) = git(&["show", &format!("{reference}:{repo_path}")]) else {
             continue;
         };

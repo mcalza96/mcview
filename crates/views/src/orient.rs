@@ -27,8 +27,12 @@
 //! (`BTreeMap`) where Python lists it in toml order; the exact/prefix
 //! resolution that consumes it is unaffected.
 
+use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
+use crate::heatmap::py_sum;
+use crate::product::es_producto;
+use mcview_facts::split_surface_target;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,40 +43,6 @@ pub const FRIO: f64 = 1e-12;
 pub const COHESION_MINIMA: f64 = 0.15;
 /// Default number of rows kept per section (`orient`'s `top`).
 pub const DEFAULT_TOP: usize = 8;
-
-/// CPython's built-in `sum()` for floats (≥3.12): Neumaier compensated
-/// summation. Mirrors `heatmap::py_sum`; duplicated here so this module
-/// only touches its own file.
-fn py_sum(items: impl Iterator<Item = f64>) -> f64 {
-    let mut sum = 0.0f64;
-    let mut compensated = 0.0f64;
-    for x in items {
-        let t = sum + x;
-        if sum.abs() >= x.abs() {
-            compensated += (sum - t) + x;
-        } else {
-            compensated += (x - t) + sum;
-        }
-        sum = t;
-    }
-    sum + compensated
-}
-
-/// Python's `round(x, ndigits)`: round-half-even on the decimal value.
-fn py_round(x: f64, ndigits: i32) -> f64 {
-    let factor = 10f64.powi(ndigits);
-    (x * factor).round_ties_even() / factor
-}
-
-/// `"cli.py:main"` → `("cli.py", "main")`; `"_handle_text"` → `("", "_handle_text")`.
-/// Twin of `extraction/config.py:split_surface_target` (`rsplit(":", 1)`,
-/// including the empty-file case).
-pub fn split_surface_target(target: &str) -> (String, String) {
-    match target.rsplit_once(':') {
-        Some((file, symbol)) if !file.is_empty() => (file.to_owned(), symbol.to_owned()),
-        _ => (String::new(), target.to_owned()),
-    }
-}
 
 /// One seam hit: where a literal appears, on which side and of which kind.
 /// Mirror of a `seams.search` tuple `(side, kind, locs)`.
@@ -113,6 +83,58 @@ pub fn seam_search(catalog: &SeamCatalog, literal: &str) -> Vec<SeamHit> {
     out
 }
 
+/// Una definición concreta de un nombre: dónde vive y si es producto.
+/// `qualified_choices` es la forma que la elige como target
+/// (`path::symbol` o `path:line`, T-RUST-19DL).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolChoice {
+    pub file: String,
+    pub name: String,
+    pub line: u32,
+    /// `false` = código externo declarado (`external = [...]`): se lee
+    /// para resolver, pero no es producto.
+    pub product: bool,
+}
+
+impl SymbolChoice {
+    /// La forma corta `path::symbol`. Solo elige una definición si el nombre
+    /// no se repite en el archivo: para un grupo usa `qualified_choices`.
+    pub fn qualified(&self) -> String {
+        format!("{}::{}", self.file, self.name)
+    }
+}
+
+/// Las formas calificadas de un grupo de definiciones, cada una distinta de
+/// las demás y resolviendo a UNA sola: `path::symbol` cuando el par
+/// (archivo, nombre) es único en el grafo, `path:line` cuando dos homónimas
+/// comparten archivo (T-RUST-19DL). Una definición que ninguna de las dos
+/// formas puede distinguir de otra no se lista dos veces.
+pub fn qualified_choices(graph: &Graph, choices: &[SymbolChoice]) -> Vec<String> {
+    let mut homonyms: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for s in &graph.symbols {
+        *homonyms
+            .entry((s.file.as_str(), s.name.as_str()))
+            .or_default() += 1;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for c in choices {
+        let repeated = homonyms
+            .get(&(c.file.as_str(), c.name.as_str()))
+            .copied()
+            .unwrap_or(0)
+            > 1;
+        let qualified = if repeated {
+            format!("{}:{}", c.file, c.line)
+        } else {
+            c.qualified()
+        };
+        if !out.contains(&qualified) {
+            out.push(qualified);
+        }
+    }
+    out
+}
+
 /// A resolved target: an area (files), optionally pinned to exact symbols
 /// (a surface door is usually a handler, not a file) or to a seam literal.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +146,13 @@ pub struct ResolvedTarget {
     pub symbol_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seam: Option<Vec<SeamHit>>,
+    /// Las definiciones que la resolución conservó (producto si hay
+    /// producto), en orden de grafo. Vacío para módulo, ruta y costura.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<SymbolChoice>,
+    /// Definiciones externas que se dejaron fuera porque había producto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<SymbolChoice>,
 }
 
 /// The unresolved-target error: declared modules named, coincidencias
@@ -178,7 +207,80 @@ fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> ResolvedTarget {
         files: files.into_iter().collect(),
         symbol_ids: None,
         seam: None,
+        choices: Vec::new(),
+        excluded: Vec::new(),
     }
+}
+
+/// El selector de un target calificado: `ruta::símbolo` o `ruta:línea`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QualifiedTarget<'a> {
+    Symbol { path: &'a str, symbol: &'a str },
+    Line { path: &'a str, line: u32 },
+}
+
+/// Parsea `ruta::símbolo` (doble dos puntos) o `ruta:línea` (un entero).
+/// `Tipo::método` sin archivo no resuelve en el paso calificado: la ruta no
+/// existe y el target sigue su curso como nombre. `file:símbolo` de un solo
+/// dos puntos no entra aquí (paso 0.5).
+pub fn parse_qualified_target(target: &str) -> Option<QualifiedTarget<'_>> {
+    let t = target.trim().trim_end_matches('/');
+    if let Some((path, symbol)) = t.rsplit_once("::") {
+        if !path.is_empty() && !symbol.is_empty() {
+            return Some(QualifiedTarget::Symbol { path, symbol });
+        }
+    }
+    let (path, selector) = t.rsplit_once(':')?;
+    if path.is_empty() || selector.is_empty() || !selector.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(QualifiedTarget::Line {
+        path,
+        line: selector.parse().ok()?,
+    })
+}
+
+/// Los símbolos de la ruta que el selector elige: por nombre, o por línea
+/// (el span que la contiene, el más ajustado). Orden de grafo.
+fn select_qualified<'g>(
+    graph: &'g Graph,
+    q: &QualifiedTarget<'_>,
+) -> Vec<&'g crate::graph::Symbol> {
+    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).to_owned();
+    match q {
+        QualifiedTarget::Symbol { path, symbol } => {
+            let path = norm(path);
+            graph
+                .symbols
+                .iter()
+                .filter(|s| s.file == path && s.name == *symbol)
+                .collect()
+        }
+        QualifiedTarget::Line { path, line } => {
+            let path = norm(path);
+            let mut inside: Vec<&crate::graph::Symbol> = graph
+                .symbols
+                .iter()
+                .filter(|s| s.file == path && s.line <= *line && *line <= s.end)
+                .collect();
+            if let Some(min) = inside.iter().map(|s| s.end.saturating_sub(s.line)).min() {
+                inside.retain(|s| s.end.saturating_sub(s.line) == min);
+            }
+            inside
+        }
+    }
+}
+
+/// Los ids de las definiciones que `choices` describe: el mismo par
+/// (archivo, nombre) sobre el grafo. Un solo criterio para
+/// `--sequence` y el paso de surfaces de `orient`.
+pub(crate) fn ids_of_choices(graph: &Graph, choices: &[SymbolChoice]) -> BTreeSet<String> {
+    graph
+        .symbols
+        .iter()
+        .filter(|s| choices.iter().any(|c| c.file == s.file && c.name == s.name))
+        .map(|s| s.id.clone())
+        .collect()
 }
 
 /// `views/orient.py:resolve` against an empty seam catalog (see the
@@ -188,9 +290,10 @@ pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutco
 }
 
 /// `views/orient.py:resolve`: a declared module, a path, or a symbol name,
-/// tried in that order — surfaces first, then `file:symbol`, module
-/// (exact, then prefix), path, symbol name, seam literal. Nothing is
-/// guessed: if nothing resolves, the candidates come back in the error.
+/// tried in that order — surfaces first, then `ruta::símbolo`/`ruta:línea`,
+/// `file:symbol`, module (exact, then prefix), path, symbol name, seam
+/// literal. Nothing is guessed: if nothing resolves, the candidates come
+/// back in the error.
 pub fn resolve_with_seams(
     graph: &Graph,
     cfg: &ProjectConfig,
@@ -218,6 +321,9 @@ pub fn resolve_with_seams(
                     archivos.extend(d.files.iter().cloned());
                     match d.symbol_ids {
                         Some(ids) => exactos.extend(ids),
+                        None if !d.choices.is_empty() => {
+                            exactos.extend(ids_of_choices(graph, &d.choices))
+                        }
                         None => exactos.extend(
                             graph
                                 .symbols
@@ -241,6 +347,8 @@ pub fn resolve_with_seams(
                 files: files.into_iter().collect(),
                 symbol_ids: Some(exactos.into_iter().collect()),
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
         if !archivos.is_empty() {
@@ -250,9 +358,40 @@ pub fn resolve_with_seams(
                 files: archivos.into_iter().collect(),
                 symbol_ids: None,
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
         // Declared but nothing under it resolved: fall through, as Python.
+    }
+
+    // 0.4 — `ruta::símbolo` / `ruta:línea`: la ruta elige la definición,
+    // sea producto o externa (T-RUST-19DL). Un `Tipo::método` sin archivo
+    // no matchea y sigue su curso como nombre.
+    if let Some(q) = parse_qualified_target(obj) {
+        let selected = select_qualified(graph, &q);
+        if !selected.is_empty() {
+            let ids: BTreeSet<String> = selected.iter().map(|s| s.id.clone()).collect();
+            let files: BTreeSet<String> = selected.iter().map(|s| s.file.clone()).collect();
+            let choices: Vec<SymbolChoice> = selected
+                .iter()
+                .map(|s| SymbolChoice {
+                    file: s.file.clone(),
+                    name: s.name.clone(),
+                    line: s.line,
+                    product: !cfg.is_external(&s.file),
+                })
+                .collect();
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "symbol".to_owned(),
+                name: obj.to_owned(),
+                files: files.into_iter().collect(),
+                symbol_ids: Some(ids.into_iter().collect()),
+                seam: None,
+                choices,
+                excluded: Vec::new(),
+            });
+        }
     }
 
     // 0.5 — `file.py:symbol`, a first-class target form.
@@ -276,6 +415,8 @@ pub fn resolve_with_seams(
                 files: files.into_iter().collect(),
                 symbol_ids: Some(ids.into_iter().collect()),
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
     }
@@ -308,6 +449,8 @@ pub fn resolve_with_seams(
                 files: all,
                 symbol_ids: None,
                 seam: None,
+                choices: Vec::new(),
+                excluded: Vec::new(),
             });
         }
     }
@@ -325,23 +468,46 @@ pub fn resolve_with_seams(
             files: path_files,
             symbol_ids: None,
             seam: None,
+            choices: Vec::new(),
+            excluded: Vec::new(),
         });
     }
 
-    // 3 — symbol name: it orients on the file where it lives.
-    let name_files: BTreeSet<String> = graph
-        .symbols
-        .iter()
-        .filter(|s| s.name == obj)
-        .map(|s| s.file.clone())
-        .collect();
-    if !name_files.is_empty() {
+    // 3 — symbol name: it orients on the file where it lives. A name
+    // defined in product and in declared external code starts from the
+    // product one; the external definitions are named, not mixed in
+    // (T-RUST-19DL). With several product definitions, all stay.
+    let named: Vec<&crate::graph::Symbol> =
+        graph.symbols.iter().filter(|s| s.name == obj).collect();
+    if !named.is_empty() {
+        let mut kept: Vec<&crate::graph::Symbol> = Vec::new();
+        let mut left_out: Vec<&crate::graph::Symbol> = Vec::new();
+        for s in &named {
+            if cfg.is_external(&s.file) {
+                left_out.push(s);
+            } else {
+                kept.push(s);
+            }
+        }
+        if kept.is_empty() {
+            kept = left_out;
+            left_out = Vec::new();
+        }
+        let choice = |s: &crate::graph::Symbol| SymbolChoice {
+            file: s.file.clone(),
+            name: s.name.clone(),
+            line: s.line,
+            product: !cfg.is_external(&s.file),
+        };
+        let name_files: BTreeSet<String> = kept.iter().map(|s| s.file.clone()).collect();
         return ResolveOutcome::Target(ResolvedTarget {
             kind: "symbol".to_owned(),
             name: obj.to_owned(),
             files: name_files.into_iter().collect(),
             symbol_ids: None,
             seam: None,
+            choices: kept.iter().map(|s| choice(s)).collect(),
+            excluded: left_out.iter().map(|s| choice(s)).collect(),
         });
     }
 
@@ -359,6 +525,8 @@ pub fn resolve_with_seams(
             files: files.into_iter().collect(),
             symbol_ids: None,
             seam: Some(findings),
+            choices: Vec::new(),
+            excluded: Vec::new(),
         });
     }
 
@@ -385,6 +553,144 @@ pub struct Neighbors {
     pub outgoing: Vec<NeighborRow>,
     pub incoming_ambiguous: usize,
     pub outgoing_ambiguous: usize,
+    /// Every incoming file with at least one firm reference, before the
+    /// `top` cap (T-RUST-19DF), mapped to the origin symbols that reference
+    /// the target firmly. A file linked only ambiguously is not here; it is
+    /// in `incoming_ambiguous`. The origins keep the production tally
+    /// honest: a test symbol inside a `src/` file does not make its file
+    /// production. Internal plumbing of `orient`, kept out of the
+    /// serialized shape.
+    #[serde(skip)]
+    pub firm_incoming: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// `true` if `origin -> target` is firm evidence: a strong edge or a
+/// strong module reference. The same rule separates firm neighbor rows
+/// from ambiguous ones (T-RUST-19BO) and counts `firm_users`
+/// (T-RUST-19DF).
+fn firme(graph: &Graph, origin: &str, target: &str) -> bool {
+    graph
+        .strong_edges
+        .get(origin)
+        .is_some_and(|ts| ts.iter().any(|t| t == target))
+        || graph
+            .strong_module_refs
+            .get(origin)
+            .is_some_and(|ts| ts.iter().any(|t| t == target))
+}
+
+/// `true` si la referencia firme desde `origin` a alguno de `targets` es de
+/// producto. `origin` puede ser un símbolo (arista fuerte) o un archivo
+/// (referencia de módulo: el origen es el archivo, no un símbolo).
+///
+/// Un archivo de producto cuenta salvo que TODOS sus usos del objetivo
+/// vengan de símbolos bajo `#[test]`/`#[cfg(test)]`: un `use`/`import` cuyo
+/// único uso es un test no convierte al archivo en producción (src/solo.rs
+/// del fixture Rust). Sin usos de símbolo (llamada a nivel de módulo) el
+/// archivo habla por sí mismo.
+fn origen_es_producto<F>(
+    graph: &Graph,
+    index: &BTreeMap<&str, &crate::graph::Symbol>,
+    cfg: &ProjectConfig,
+    origin: &str,
+    targets: &BTreeSet<String>,
+    test_sym: &F,
+) -> bool
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    if let Some(s) = index.get(origin) {
+        return es_producto(cfg, s, test_sym);
+    }
+    if !cfg.is_product(origin) {
+        return false;
+    }
+    let mut usos = false;
+    for (o, destinations) in &graph.strong_edges {
+        let Some(so) = index.get(o.as_str()) else {
+            continue;
+        };
+        if so.file.as_str() != origin || !destinations.iter().any(|d| targets.contains(d)) {
+            continue;
+        }
+        usos = true;
+        if !test_sym(&so.file, so.line, &so.name) {
+            return true;
+        }
+    }
+    !usos
+}
+
+/// Files that firmly reference any of `targets` from another symbol, and
+/// how many of them have at least one reference from a product origin.
+/// The target's own file counts (a helper beside the symbol is a user);
+/// a symbol calling itself (recursion) does not. When a name lives in
+/// several files `targets` holds every id of it, so their users add up once
+/// per file. A firm module reference (its origin is the file) counts too,
+/// for a file and a symbol target alike.
+fn firm_users_of_symbols<F>(
+    graph: &Graph,
+    targets: &BTreeSet<String>,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+) -> (usize, usize)
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut users: BTreeSet<&str> = BTreeSet::new();
+    let mut production: BTreeSet<&str> = BTreeSet::new();
+    for (origin, destinations) in &graph.strong_edges {
+        let Some(so) = index.get(origin.as_str()) else {
+            continue;
+        };
+        for destination in destinations {
+            if destination == origin || !targets.contains(destination) {
+                continue;
+            }
+            users.insert(so.file.as_str());
+            if es_producto(cfg, so, test_sym) {
+                production.insert(so.file.as_str());
+            }
+        }
+    }
+    for (origin, destinations) in &graph.strong_module_refs {
+        if !destinations.iter().any(|d| targets.contains(d)) {
+            continue;
+        }
+        users.insert(origin.as_str());
+        if origen_es_producto(graph, &index, cfg, origin, targets, test_sym) {
+            production.insert(origin.as_str());
+        }
+    }
+    (users.len(), production.len())
+}
+
+/// The file/module tally over `neighbors`: same incoming files, with a file
+/// in production only when one of its firm references comes from a product
+/// origin (a product symbol, or a product file for a module reference).
+fn firm_users_of_files<F>(
+    graph: &Graph,
+    v: &Neighbors,
+    index: &BTreeMap<&str, &crate::graph::Symbol>,
+    targets: &BTreeSet<String>,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+) -> (usize, usize)
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let production = v
+        .firm_incoming
+        .values()
+        .filter(|origins| {
+            origins.iter().any(|id| {
+                origen_es_producto(graph, index, cfg, id, targets, test_sym)
+            })
+        })
+        .count();
+    (v.firm_incoming.len(), production)
 }
 
 /// Who enters the target and where it exits to, aggregated per file,
@@ -410,6 +716,7 @@ pub fn neighbors(
     let mut seen_out: Vec<String> = Vec::new();
     let mut incoming: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut outgoing: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    let mut firm_incoming: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for w in &graph.weights {
         let origin = w.origin.as_str();
@@ -419,16 +726,7 @@ pub fn neighbors(
         if o_dentro == d_inside {
             continue; // interno, o ajeno al target
         }
-        let unambiguous = graph
-            .strong_edges
-            .get(origin)
-            .map(|ts| ts.iter().any(|t| t == target_node))
-            .unwrap_or(false)
-            || graph
-                .strong_module_refs
-                .get(origin)
-                .map(|ts| ts.iter().any(|t| t == target_node))
-                .unwrap_or(false);
+        let unambiguous = firme(graph, origin, target_node);
         let (side, seen) = if d_inside {
             (&mut incoming, &mut seen_in)
         } else {
@@ -436,12 +734,18 @@ pub fn neighbors(
         };
         let other = file_of(if d_inside { origin } else { target_node });
         let e = side.entry(other.clone()).or_insert_with(|| {
-            seen.push(other);
+            seen.push(other.clone());
             (0.0, 0.0)
         });
         e.0 += w.weight;
         if unambiguous {
             e.1 += w.weight;
+            if d_inside {
+                firm_incoming
+                    .entry(other.clone())
+                    .or_default()
+                    .insert(origin.to_owned());
+            }
         }
     }
 
@@ -479,6 +783,7 @@ pub fn neighbors(
         outgoing: outbound,
         incoming_ambiguous: ent_amb,
         outgoing_ambiguous: sal_amb,
+        firm_incoming,
     }
 }
 
@@ -698,12 +1003,6 @@ pub struct PublicFunction {
 /// owner→item, …) and that falls inside `src`'s definition. A dispatch edge
 /// carries the impl's line, not a call in the trait method: it is not a
 /// caller (T-RUST-19DI).
-pub fn call_site(graph: &Graph, src: &str, dst: &str) -> Option<u32> {
-    call_site_with(graph, &graph.index(), src, dst)
-}
-
-/// `call_site` with the `id -> symbol` index already built, for callers that
-/// query it in a loop.
 pub fn call_site_with(
     graph: &Graph,
     idx: &crate::graph::SymbolIndex,
@@ -799,6 +1098,17 @@ pub struct OrientBrief {
     pub seam: Option<Vec<SeamHit>>,
     pub files: Vec<String>,
     pub symbols: usize,
+    /// Files that firmly use the target (T-RUST-19DF): the number that
+    /// answers "is any product use left?". For a file or module target,
+    /// distinct files outside it. For a symbol target, distinct files with a
+    /// firm reference to that symbol from another symbol (its own file
+    /// counts; recursion does not). Weak-only homonyms never count.
+    pub firm_users: usize,
+    /// The same users, but only files with at least one firm reference from
+    /// a product origin: a product symbol ([`es_producto`]), or a product
+    /// file when the reference is a module reference (one whose only uses of
+    /// the target are inline tests does not count).
+    pub firm_users_production: usize,
     pub mass_pct: f64,
     pub cohesion: f64,
     pub transversal_declarado: bool,
@@ -831,6 +1141,14 @@ pub struct OrientBrief {
     /// symbol target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_functions: Vec<PublicFunction>,
+    /// T-RUST-19DL: con varias definiciones del mismo nombre, cada una con
+    /// la forma calificada que la elige (`ruta::símbolo`). Vacío con una.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
+    /// T-RUST-19DL: definiciones externas (`external = [...]`) que quedaron
+    /// fuera porque el nombre también existe en producto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<String>,
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -838,17 +1156,50 @@ pub struct OrientBrief {
 /// recompute. An unresolved target returns `resolve`'s error untouched.
 /// `generated` (T-RUST-18K) es el conjunto de archivos generados: las filas
 /// de duplicados con todas sus copias ahí van al final marcadas.
-pub fn orient(
+///
+/// `test_sym` answers `(archivo, línea, nombre)` for the symbols under
+/// `#[test]`/`#[cfg(test)]`: what keeps an inline test in a `src/` file from
+/// counting as production (T-RUST-19DF). A caller without facts passes
+/// `|_, _, _| false`; one on the fast path can decode only the files asked.
+#[allow(clippy::too_many_arguments)]
+pub fn orient<F>(
     graph: &Graph,
     cfg: &ProjectConfig,
     rank: &BTreeMap<String, f64>,
     levels: &BTreeMap<String, Vec<String>>,
     dups: Option<&Duplicates>,
     generated: &BTreeSet<String>,
+    test_sym: &F,
     target: &str,
     top: usize,
-) -> Result<OrientBrief, OrientError> {
-    let target_node = match resolve(graph, cfg, target) {
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    orient_with_seams(
+        graph, cfg, rank, levels, dups, generated, test_sym, target, top,
+        &SeamCatalog::new(),
+    )
+}
+
+/// [`orient`], where the target may also be a literal of `seams`.
+#[allow(clippy::too_many_arguments)]
+pub fn orient_with_seams<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    levels: &BTreeMap<String, Vec<String>>,
+    dups: Option<&Duplicates>,
+    generated: &BTreeSet<String>,
+    test_sym: &F,
+    target: &str,
+    top: usize,
+    seams: &SeamCatalog,
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let target_node = match resolve_with_seams(graph, cfg, target, seams) {
         ResolveOutcome::Error(e) => {
             return Err(OrientError::Resolve {
                 error: e.error,
@@ -866,7 +1217,7 @@ pub fn orient(
         .filter(|s| files.contains(&s.file))
         .map(|s| s.id.clone())
         .collect();
-    if inside.is_empty() {
+    if inside.is_empty() && target_node.seam.is_none() {
         return Err(OrientError::Message {
             error: format!("{} has no analyzable symbols", target_node.name),
         });
@@ -927,7 +1278,27 @@ pub fn orient(
     });
     calientes.truncate(top);
 
+    // Un objetivo símbolo (por nombre o `archivo:símbolo`) cuenta referencias
+    // a ESE símbolo; un archivo o módulo sigue contando archivos de afuera.
+    let target_symbols: Option<BTreeSet<String>> = (target_node.kind == "symbol").then(|| {
+        target_node
+            .symbol_ids
+            .as_ref()
+            .map(|ids| ids.iter().cloned().collect())
+            .unwrap_or_else(|| {
+                graph
+                    .symbols
+                    .iter()
+                    .filter(|s| s.name == target_node.name)
+                    .map(|s| s.id.clone())
+                    .collect()
+            })
+    });
     let v = neighbors(graph, &inside, &files, &file_mass);
+    let (firm_users, firm_users_production) = match &target_symbols {
+        Some(ids) => firm_users_of_symbols(graph, ids, cfg, test_sym),
+        None => firm_users_of_files(graph, &v, &index, &inside, cfg, test_sym),
+    };
 
     Ok(OrientBrief {
         target: target_node.name.clone(),
@@ -935,6 +1306,8 @@ pub fn orient(
         seam: target_node.seam.clone(),
         files: files.iter().cloned().collect(),
         symbols: inside.len(),
+        firm_users,
+        firm_users_production,
         mass_pct: 100.0 * target_mass,
         cohesion: py_round(cohesion(graph, &inside), 3),
         transversal_declarado: cfg.crosscutting_modules.contains(&target_node.name),
@@ -958,5 +1331,13 @@ pub fn orient(
         // Filled by the caller, like the homonyms: `orient` keeps the
         // oracle's keys.
         public_functions: Vec::new(),
+        // T-RUST-19DL: la elección entre definiciones homónimas viaja al
+        // brief; vacía (y omitida del JSON) cuando hay una sola.
+        candidates: if target_node.choices.len() > 1 {
+            qualified_choices(graph, &target_node.choices)
+        } else {
+            Vec::new()
+        },
+        excluded: qualified_choices(graph, &target_node.excluded),
     })
 }

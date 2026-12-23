@@ -20,7 +20,6 @@
 //! La comparación de marcas es insensible a mayúsculas; `head` recibe
 //! como máximo las 5 primeras líneas del archivo.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Líneas de cabecera que se miran (las primeras [`HEAD_LINES`]).
@@ -302,24 +301,6 @@ pub fn load_gitattributes(root: &Path) -> AttrRules {
     }
 }
 
-/// Archivos generados entre `rels` (rutas relativas a `root`): ruta
-/// conocida (T-RUST-18U), cabecera o `.gitattributes`. Lee como máximo
-/// las primeras líneas de cada archivo.
-pub fn scan(root: &Path, rels: &[String]) -> BTreeSet<String> {
-    scan_with(
-        root,
-        rels,
-        &DEFAULT_GENERATED_DIRS
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>(),
-        &DEFAULT_GENERATED_FILES
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>(),
-    )
-}
-
 /// The first [`HEAD_LINES`] lines of a file, raw, each with its `\n`:
 /// all the header check reads. Reading the whole file only to look at its
 /// top was a full extra pass over the repo on every run. `\n` is ASCII and
@@ -338,25 +319,6 @@ fn head_bytes(path: &Path) -> Option<Vec<u8>> {
         }
     }
     Some(out)
-}
-
-/// Como [`scan`], con listas explícitas (las que trae la config, que ya
-/// incluyen los defectos): la ruta conocida no lee el disco, la cabecera
-/// y `.gitattributes` sí.
-pub fn scan_with<D: AsRef<str>, F: AsRef<str>>(
-    root: &Path,
-    rels: &[String],
-    dirs: &[D],
-    files: &[F],
-) -> BTreeSet<String> {
-    let attrs = load_gitattributes(root);
-    let mut out = BTreeSet::new();
-    for rel in rels {
-        if is_generated_with(root, rel, &attrs, dirs, files) {
-            out.insert(rel.clone());
-        }
-    }
-    out
 }
 
 /// Un archivo es generado por ruta conocida (T-RUST-18U), por cabecera
@@ -386,6 +348,15 @@ pub fn is_generated_with<D: AsRef<str>, F: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Los de `rels` que son generados, con los atributos de `dir`.
+    fn generados<'a, D: AsRef<str>>(dir: &Path, rels: &[&'a str], dirs: &[D]) -> Vec<&'a str> {
+        let attrs = load_gitattributes(dir);
+        rels.iter()
+            .copied()
+            .filter(|rel| is_generated_with(dir, rel, &attrs, dirs, DEFAULT_GENERATED_FILES))
+            .collect()
+    }
 
     #[test]
     fn la_cabecera_se_lee_sin_leer_el_archivo_entero() {
@@ -516,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_une_cabecera_y_atributos() {
+    fn se_unen_cabecera_y_atributos() {
         let dir = std::env::temp_dir().join(format!("mcview-gen18k-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("gen")).unwrap();
@@ -524,14 +495,9 @@ mod tests {
         std::fs::write(dir.join("gen/b.rs"), "fn b() {}\n").unwrap();
         std::fs::write(dir.join("mano.rs"), "fn m() {}\n").unwrap();
         std::fs::write(dir.join(".gitattributes"), "gen/b.rs linguist-generated\n").unwrap();
-        let rels = vec![
-            "gen/a.rs".to_string(),
-            "gen/b.rs".to_string(),
-            "mano.rs".to_string(),
-        ];
         assert_eq!(
-            scan(&dir, &rels),
-            BTreeSet::from(["gen/a.rs".to_string(), "gen/b.rs".to_string()])
+            generados(&dir, &["gen/a.rs", "gen/b.rs", "mano.rs"], DEFAULT_GENERATED_DIRS),
+            ["gen/a.rs", "gen/b.rs"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -553,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_with_suma_ruta_a_cabecera_y_atributos() {
+    fn la_ruta_se_suma_a_cabecera_y_atributos() {
         // T-RUST-18U: la ruta conocida se suma, no reemplaza: cabecera
         // y `.gitattributes` siguen marcando, y las listas explícitas
         // (las de la config) amplían los defectos.
@@ -568,31 +534,16 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("extra-gen/a.ts"), "export const a = 1;\n").unwrap();
         std::fs::write(dir.join("mano.ts"), "export const m = 1;\n").unwrap();
-        let rels = vec![
-            "app/.react-router/types/x.ts".to_string(),
-            "extra-gen/a.ts".to_string(),
-            "mano.ts".to_string(),
-        ];
-        let dirs: Vec<String> = DEFAULT_GENERATED_DIRS
-            .iter()
-            .map(|s| s.to_string())
-            .chain(std::iter::once("extra-gen".to_string()))
-            .collect();
-        let files: Vec<String> = DEFAULT_GENERATED_FILES
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let rels = ["app/.react-router/types/x.ts", "extra-gen/a.ts", "mano.ts"];
+        let dirs = [DEFAULT_GENERATED_DIRS, &["extra-gen"]].concat();
         assert_eq!(
-            scan_with(&dir, &rels, &dirs, &files),
-            BTreeSet::from([
-                "app/.react-router/types/x.ts".to_string(),
-                "extra-gen/a.ts".to_string(),
-            ])
+            generados(&dir, &rels, &dirs),
+            ["app/.react-router/types/x.ts", "extra-gen/a.ts"]
         );
         // Con solo los defectos, el extra a mano queda fuera.
         assert_eq!(
-            scan(&dir, &rels),
-            BTreeSet::from(["app/.react-router/types/x.ts".to_string()])
+            generados(&dir, &rels, DEFAULT_GENERATED_DIRS),
+            ["app/.react-router/types/x.ts"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

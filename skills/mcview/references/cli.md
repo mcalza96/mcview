@@ -4,12 +4,18 @@ Source: the output of `mcview -h` (package `mcview-cli`). Every flag listed
 here exists; if you need one that is not here, do not invent it: run
 `mcview -h` and check.
 
+A modifier the chosen command does not read is a usage error (exit 2) that
+says where it is read. A target that does not resolve also exits 2, with the
+message on stderr; with `--json` the error object goes to stdout. Two commands
+exit 0 there, so read `error`: `--duplicates TARGET --json` and
+`--sequence 'project▸target' --json`.
+
 ## Output and project selection
 
 | Flag | What for |
 |---|---|
-| `--json` | JSON answer in every view that accepts it. |
-| `--config PATH` | Pins the configuration file (otherwise discovered walking up). |
+| `--json` | JSON answer in every command except `--mcp`, `--version`, `--reindex` and `--walkthrough`. |
+| `--config PATH` | Pins the configuration file (otherwise discovered walking up). `--diff` and `--views` read the git repository that file sits in. Not with `--mcp`: there each call takes `projectPath` and `project`. |
 | `--project NAME` | Picks the project (`mcview.<name>.toml`) in a workspace. |
 | `--mcp` | Serves the MCP over stdio (JSON-RPC: `initialize`, `tools/list`, `tools/call`). |
 | `--init [--force]` | Proposes an `mcview.toml` from what the project already declares; `--force` rewrites an existing one. |
@@ -20,8 +26,8 @@ here exists; if you need one that is not here, do not invent it: run
 |---|---|
 | `--map` | Mass per file: where the system goes. |
 | `--status STATUS [--limit N] [--procedencia]` | Symbols in one liveness grade (`ALIVE_PRODUCT`, `ALIVE_PRODUCT_WEAK`, `ALIVE_NOT_PRODUCT`, `ALIVE_BY_NESTING`, `DEAD_CANDIDATE`). `--procedencia` adds git history (opt-in, with cost). |
-| `--risk` | Death candidates, from safest to riskiest. |
-| `--no-duplicates` | Skips the duplicate analysis of the base view. |
+| `--risk` | Death candidates, from safest to riskiest. With `--json`, `--limit N` caps the rows. |
+| `--no-duplicates` | Skips the duplicate analysis of the summary (`mcview` with no command), the only one that pays for it. |
 | `--duplicates [TARGET] [--all]` | Every duplicate in the project, or only the ones touching TARGET. `--all` is accepted and narrows nothing further. |
 
 ## Orientation
@@ -32,8 +38,8 @@ here exists; if you need one that is not here, do not invent it: run
 | `--no-twins` | Fast census card, without the structural-twins section (does it already exist?). |
 | `--flow [--cross]` | Adds the route: how to enter, what it crosses first, what it reaches. `--cross` adds the other projects. |
 | `--procedencia` | With `--orient`: git history of the card (opt-in, with cost). |
-| `--html` | Self-contained page instead of text. |
-| `--mermaid [sequence\|map]` | The sequence of the route, or the neighbourhood of working lines. |
+| `--html` | With `--flow`: self-contained page instead of text. |
+| `--mermaid [sequence\|map]` | With `--flow`: the sequence of the route, or the neighbourhood of working lines. |
 
 ## Sequence (what happens and in what order)
 
@@ -53,11 +59,11 @@ here exists; if you need one that is not here, do not invent it: run
 
 | Flag | What for |
 |---|---|
-| `--locks` | Contracts declared in the `.toml`. |
+| `--locks` | Contracts declared in the `.toml`. Exits 1 if one is BROKEN or badly written (`src`, `dst` or the guarantee is not text). |
 | `--propose FROM TO` | Proposes where a lock is worth placing and emits the TOML block. |
 | `--views [--weights W]` | Every community view with its weights. |
 | `--k` | Natural k (Newman modularity). |
-| `--islands` | Which file to split and where. |
+| `--islands` | Which file to split and, for the first one, where. |
 | `--hierarchy` | Split (cohesion) / merge (delta Q). |
 | `--modules [--inflation F]` | Declared working lines against discovered ones (MCL). |
 
@@ -66,22 +72,23 @@ here exists; if you need one that is not here, do not invent it: run
 | Flag | What for |
 |---|---|
 | `--blueprint` | Nodes, edges with both counts, doors and cuts: the skeleton of a conceptual diagram. |
-| `--seams` | The literals joining this project to others. |
+| `--seams` | The literals joining this project to others, from what `[seams]` declares (keys in `procesos.md`). Python and TypeScript; in another language it says it does not detect them. |
 | `--bridges` | How the workspace projects join. |
 | `--route NAME` | What a message crosses between two workspace points (declared route). |
-| `--services [--no-consumer]` | What runs in each process (what to restart). |
+| `--services` | What runs in each process (what to restart). |
+| `--no-consumer` | What is computed and only watched or relayed, never read by a decision (needs `[consumption]`). |
 | `--primitives` | Functions reimplementing a declared primitive. |
-| `--reach` | Forward reach. |
+| `--reach [--limit N]` | Which exported names nobody writes, or only docs and tests do. |
 | `--atlas [--workshop\|--from SURFACE]` | Interactive map; `--from` narrows it to one door, `--workshop` to the whole workshop. |
 
 ## Change, check and the rest
 
 | Flag | What for |
 |---|---|
-| `--diff REF [--fan-in N]` | What a change did to the repo, against a git ref. `--fan-in N` lists a new edge only when its destination already had N firm callers in the base (default `5`). |
-| `--exists FILE [--lang ID]` | Does this already exist, by name and by shape? The anti-duplication question, the cheapest one. Python, TypeScript, Rust and Go; `--lang` when the extension does not say which. |
+| `--diff REF [--fan-in N] [--from ENTRY]... [--limit N]` | What a change did to the repo, against a git ref. `perdieron_produccion` asks whether a symbol is still reachable from a product root (its liveness grade); `lost_last_product_use` asks whether product code still calls it directly, so it also names a symbol that was already unreachable in the base and lost its last caller. `invocaciones_perdidas` lists the subcommands of this project that had a production invocation in the base and none in HEAD, with the `file:line` of each lost invocation in the base; only AST calls in Python and Rust are read, so shell scripts, commands built as text and other languages are not seen. A subcommand the CLI declares without a literal (a clap derive variant, a decorated function) leaves no literal in HEAD, and `from subprocess import run` is not followed, so neither is seen. `--fan-in N` lists a new edge only when its destination already had N firm callers in the base (default `5`). `--from ENTRY` (repeatable) adds `alcance_perdido`: the symbols that entry reached at the ref and no longer reaches, each with its liveness in HEAD, even when another caller keeps it alive; `--limit N` caps the list (default `25`) and `perdidos_fuera` says how many it left out. |
+| `--exists FILE [--lang ID]` | Does this already exist, by name and by shape? The anti-duplication question, the cheapest one. Files under `[duplicates] exclude` are not searched; the shape threshold is a fixed 0.75, which `jaccard_threshold` does not move. Python, TypeScript, Rust and Go; `--lang` when the extension does not say which. |
 | `--reindex` | Rebuilds the cache. |
-| `--check-dead --root DIR [--symbols LIST\|--json-stdin] [--git]` | Checks death candidates in one pass, classifying each match (`code`, `str`, `doc`, `hom`). `--git` dates each symbol. |
+| `--check-dead --root DIR [--symbols LIST\|--json-stdin] [--git]` | Checks death candidates in one pass, classifying each match (`code`, `str`, `doc`, `hom`). The text lists up to three matches per symbol. `--git` dates each symbol with the oldest commit that names it, in the repository of `--root`; it walks the whole history once per symbol. |
 | `--walkthrough SPEC [--png FILE]` | Declared walkthrough; `--png` dumps it to an image. |
 | `--latency RUTA [--depth N]` | Which awaits block a Next navigation and from where. |
 
@@ -91,3 +98,10 @@ here exists; if you need one that is not here, do not invent it: run
 |---|---|
 | `mcview hook` | Reads a harness event as JSON on stdin and answers with the orientation for it: a guide at session start, a reminder after a compaction, who uses a file on its first read or edit. Fail-open: it never blocks a tool. |
 | `mcview hook --setup claude\|grok\|opencode` | Prints the hook configuration for that harness, to merge by hand. |
+
+## Update and install the skill
+
+| Command | What for |
+|---|---|
+| `mcview update [--check] [--json]` | Updates the binary itself to the latest release: downloads it (with the system `curl`), verifies its `sha256` and replaces `mcview` atomically. It is the only command that uses the network. `--check` only reports whether an update is available; up to date (or newer than the release) exits 0. A binary the installer did not put there (cargo, a package manager, a local build newer than the release) is not replaced: it says where it came from and how to update it. At the end it refreshes the skill copies it installed and nobody modified, and names what is left: open MCP servers to restart, and skill copies it did not touch. `--json` prints one object for `update` and for `update --check`. |
+| `mcview skill --setup claude\|codex\|opencode [--project] [--force] [--json]` | Writes the skill that travels inside the binary (with its version noted) into that agent's folder: personal by default (`~/.claude/skills/mcview`, `~/.codex/skills/mcview`, `~/.config/opencode/skills/mcview`), or the project's with `--project` (`<project>/.claude/skills/mcview`, `<project>/.codex/skills/mcview`, `<project>/.opencode/skills/mcview`). A copy modified by hand is not overwritten without `--force`. |

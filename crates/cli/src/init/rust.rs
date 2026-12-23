@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, join_rel, normpath, under_external, WalkDir, glob_rel};
+use super::common::{Findings, join_rel, normpath, under_external, WalkDir, glob_rel, workspace_dirs, cargo_path_deps, read};
 
 
 
@@ -12,12 +12,10 @@ pub struct RustRootCounts {
     pub libs: usize,
     pub extra_dirs: usize,
     pub tests: usize,
-    pub product: usize,
-    pub test: usize,
 }
 
-/// Raíces Rust declaradas, producto vs test (M-441): conteos de entradas
-/// DECLARADAS, no de símbolos expandidos.
+/// Lo que se encontró en Rust, por clase (M-441): conteos de entradas, no de
+/// símbolos expandidos.
 pub fn rust_root_counts(f: &Findings) -> RustRootCounts {
     RustRootCounts {
         crates: f.rust_crates.len(),
@@ -25,8 +23,6 @@ pub fn rust_root_counts(f: &Findings) -> RustRootCounts {
         libs: f.rust_libs.len(),
         extra_dirs: f.rust_extra_dirs.len(),
         tests: f.test_dirs.len(),
-        product: f.rust_bins.len() + f.rust_libs.len() + f.rust_extra_dirs.len(),
-        test: f.test_dirs.len(),
     }
 }
 
@@ -110,20 +106,11 @@ pub(crate) fn rust_crates(root: &Path, walked: &[WalkDir]) -> Vec<String> {
         if members.is_empty() {
             members = str_array(&ws, "default-members");
         }
-        for g in members {
-            let mut hits = glob_rel(root, &g);
-            hits.sort();
-            for hit in hits {
-                if root.join(&hit).is_dir()
-                    && root.join(&hit).join("Cargo.toml").is_file()
-                    && !excluded.contains(&hit)
-                    && !crates.contains(&hit)
-                {
-                    crates.push(hit);
-                }
+        for hit in workspace_dirs(root, &members, "Cargo.toml") {
+            if !excluded.contains(&hit) && !crates.contains(&hit) {
+                crates.push(hit);
             }
         }
-        crates.sort();
         return crates;
     }
 
@@ -199,34 +186,11 @@ fn build_script_of(root: &Path, crate_dir: &str, manifest_rel: &str) -> Option<S
 }
 
 fn path_dep_dirs(root: &Path, manifest_rel: &str, crate_dir: &str) -> Vec<String> {
-    let t = parse_toml(&root.join(manifest_rel));
-    let mut out = Vec::new();
-    fn visit(v: &toml::Value, crate_dir: &str, root: &Path, out: &mut Vec<String>) {
-        match v {
-            toml::Value::Table(t) => {
-                for (k, val) in t {
-                    if k == "path" {
-                        if let toml::Value::String(s) = val {
-                            let rel = normpath(&join_rel(crate_dir, s));
-                            if root.join(&rel).is_dir() {
-                                out.push(rel);
-                            }
-                            continue;
-                        }
-                    }
-                    visit(val, crate_dir, root, out);
-                }
-            }
-            toml::Value::Array(a) => {
-                for item in a {
-                    visit(item, crate_dir, root, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    visit(&toml::Value::Table(t), crate_dir, root, &mut out);
-    out
+    cargo_path_deps(&read(&root.join(manifest_rel)))
+        .iter()
+        .map(|p| normpath(&join_rel(crate_dir, p)))
+        .filter(|rel| root.join(rel).is_dir())
+        .collect()
 }
 
 pub(crate) fn detect_rs(root: &Path, walked: &[WalkDir], out: &mut Findings) {

@@ -224,7 +224,7 @@ function path(){
   stack.forEach((p, i) => parts.push('<b data-i="'+i+'">' + (p.label||p.parent) + '</b>'));
   r.innerHTML = parts.join(' <span>›</span> ') +
     ' <span>· ' + nodes.length + ' nodes · ' + edges.length + ' conexiones</span>';
-  r.querySereaderAll('b').forEach(b => b.onclick = () => {
+  r.querySelectorAll('b').forEach(b => b.onclick = () => {
     const i = +b.dataset.i;
     stack = stack.slice(0, i + 1);
     view = i < 0 ? {level:'module', parent:null} : stack[i].view;
@@ -293,7 +293,8 @@ document.getElementById('leyenda').innerHTML = projects.length
   : Object.entries(COLOR).filter(([k]) => k)
       .map(([k,v]) => '<div><i style="background:'+v+'"></i>'+k+'</div>').join('');
 if (projects.length) document.getElementById('nota').innerHTML =
-  '<b>Three repositories in one map.</b> The dashed lines are SEAMS: a literal ' +
+  '<b>' + (projects.length === 1 ? '1 repository' : projects.length + ' repositories') +
+  ' in one map.</b> The dashed lines are SEAMS: a literal ' +
   '—a route, a tool name— that one project writes and another serves. They are not ' +
   'calls, and no call graph crosses them.';
 

@@ -27,6 +27,16 @@ struct Props {
     es_module: bool,
     exportado: bool,
     top_level: bool,
+    /// T-RUST-19EC: símbolo definido por `macro_rules!` según su línea de
+    /// declaración en la fuente (`Graph::macros`); el kind público sigue
+    /// siendo `function`.
+    es_macro: bool,
+    /// T-RUST-19EC retorno: el estado macro se conoce (fuente legible al
+    /// construir); sin esto «no macro» no recorta (fail-open).
+    macro_conocido: bool,
+    /// T-RUST-19EC: símbolo que en su fuente no lleva `pub` (solo cuando
+    /// la fuente era legible al construir el grafo; ver `Graph::privados`).
+    privado: bool,
 }
 
 #[derive(Debug)]
@@ -46,6 +56,9 @@ pub(crate) struct ResolveIndex {
     sym_file_id: Vec<SymId>,
     sym_name: Vec<String>,
     symmod: Vec<Option<String>>,
+    /// T-RUST-19EC retorno: rutas `$crate::…` del cuerpo de cada macro
+    /// (vacío fuera de macros), ya arraigadas en el crate definidor.
+    macro_calls: Vec<Vec<String>>,
     // `contains` sobre el nombre ligado en cada sitio: hash O(1) en vez de
     // comparar Strings en un árbol.
     locales: HashMap<SymId, HashSet<String>>,
@@ -83,6 +96,7 @@ impl ResolveIndex {
         let mut sym_file_id = vec![0; n];
         let mut sym_name = vec![String::new(); n];
         let mut symmod = vec![None; n];
+        let mut macro_calls: Vec<Vec<String>> = vec![Vec::new(); n];
         // Conjuntos prestados del grafo: las propiedades por símbolo se
         // resuelven con hash y sin clonar las claves.
         let ambient: HashSet<(&str, &str)> = g
@@ -121,6 +135,9 @@ impl ResolveIndex {
             if let Some(m) = g.symmod.get(sid) {
                 symmod[i] = Some(m.clone());
             }
+            if let Some(calls) = g.macro_crate_paths.get(sid) {
+                macro_calls[i] = calls.clone();
+            }
             props[i] = Props {
                 ambient: ambient.contains(&(s.file.as_str(), s.name.as_str())),
                 es_module: es_modules.contains(s.file.as_str()),
@@ -128,6 +145,9 @@ impl ResolveIndex {
                     .get(&s.file)
                     .is_some_and(|set| set.contains(&s.name)),
                 top_level: top[i],
+                es_macro: s.kind == "macro" || g.macros.contains(sid),
+                macro_conocido: s.kind == "macro" || g.fuente_legible.contains(sid),
+                privado: g.privados.contains(sid),
             };
         }
         let by_file = g
@@ -173,6 +193,7 @@ impl ResolveIndex {
             sym_file_id,
             sym_name,
             symmod,
+            macro_calls,
             locales,
             props,
             file_id,
@@ -242,6 +263,29 @@ impl ResolveIndex {
 
     pub(crate) fn top_level(&self, id: SymId) -> bool {
         self.props[id as usize].top_level
+    }
+
+    /// T-RUST-19EC: el símbolo es una macro (`macro_rules!`).
+    pub(crate) fn es_macro(&self, id: SymId) -> bool {
+        self.props[id as usize].es_macro
+    }
+
+    /// T-RUST-19EC retorno: `true` si la fuente del símbolo era legible y
+    /// por tanto «no es macro» es un dato firme.
+    pub(crate) fn macro_conocido(&self, id: SymId) -> bool {
+        self.props[id as usize].macro_conocido
+    }
+
+    /// T-RUST-19EC retorno: rutas `$crate::…` escritas en el cuerpo de la
+    /// macro `id`, arraigadas en su crate definidor (vacío si no es macro
+    /// o la fuente no era legible).
+    pub(crate) fn macro_crate_paths(&self, id: SymId) -> &[String] {
+        &self.macro_calls[id as usize]
+    }
+
+    /// T-RUST-19EC: el símbolo consta privado en su fuente (sin `pub`).
+    pub(crate) fn es_privado(&self, id: SymId) -> bool {
+        self.props[id as usize].privado
     }
 
     /// `true` cuando `(arch, name)` es exportado del archivo, con el

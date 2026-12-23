@@ -136,9 +136,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let census = ctx.census.clone();
     let proven = ctx.proven.clone();
     let window = ctx.window;
-    let dup_report = ctx.dup_report.clone();
+    let dup_report = (!args.no_duplicates).then(|| ctx.index.duplicates().clone());
     let nfiles = ctx.nfiles;
-    let elapsed = ctx.elapsed;
+    let elapsed = ctx.t0.elapsed().as_secs_f64();
 print_summary(
     &pcfg.name,
     census.symbols,

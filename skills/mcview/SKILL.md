@@ -37,6 +37,7 @@ apart).
 | before writing a new function or file | `mcview --exists FILE` (`--lang ID` when the extension does not say) and the full `--orient` (twins) | does it already exist, by name or by shape |
 | before extending an entry point | `mcview --sequence ENTRY --all` | everything the entry reaches, with firm and ambiguous counts |
 | before delivering | `mcview --diff REF` | what the change did to the structure |
+| installing or updating | `mcview skill --setup claude\|codex\|opencode` and `mcview update [--check]` | the skill of this binary in the agent's folder, and the binary itself at the latest release (`references/instalar.md`) |
 
 If `mcview hook` is wired (`mcview hook --setup claude|grok|opencode`), the
 session start and the post-compaction reminder arrive on their own, and every
@@ -55,7 +56,7 @@ The five questions and the command that answers each, one line each:
    literal (table, RPC, route, tool name). If it does not resolve, the command
    lists the modules instead of guessing.
 2. **A process, in order**:
-   `mcview --sequence TARGET [--to DEST] [--all] [--runtime] [--decisions]`
+   `mcview --sequence TARGET [--to DEST [--decisions] | --all] [--runtime]`
    · MCP `mcview_process`. Without `--to` the narrative prunes by mass and
    says so; with `--to` nothing on the way to the destination is pruned.
    `--all` answers the other question: the full SET the entry reaches.

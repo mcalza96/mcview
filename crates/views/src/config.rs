@@ -25,6 +25,11 @@ pub struct ProjectConfig {
     pub root_dirs: Vec<String>,
     #[serde(default)]
     pub product_dirs: Vec<String>,
+    /// `[project] external` (or top-level): directories of copied code
+    /// (vendor). They are read to resolve calls but are not product, so a
+    /// bare name prefers its product definition (T-RUST-19DL).
+    #[serde(default)]
+    pub external_dirs: Vec<String>,
     #[serde(default)]
     pub modules: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -111,9 +116,23 @@ impl ProjectConfig {
         self.product_dirs.iter().any(|prefix| rel.starts_with(prefix.as_str()))
     }
 
-    /// `views/heatmap.py:_is_product`: a declared root directory that is
-    /// not product (tests, loose scripts) stays OUT of the map.
+    /// `config.py:is_external`: a copied-code directory, matched by path
+    /// component (`vendor/` does not match `vendored/`), declared with or
+    /// without its trailing slash.
+    pub fn is_external(&self, rel: &str) -> bool {
+        self.external_dirs.iter().any(|d| {
+            let p = d.trim_end_matches('/');
+            !p.is_empty() && (rel == p || rel.starts_with(&format!("{p}/")))
+        })
+    }
+
+    /// `true` when the file is product; the rule itself lives in
+    /// [`mcview_facts::archivo_es_producto`], shared with the graph.
     pub fn is_product(&self, rel: &str) -> bool {
-        !(self.is_root_dir(rel) && !self.is_product_dir(rel))
+        mcview_facts::archivo_es_producto(
+            self.area_of(rel),
+            self.is_root_dir(rel),
+            self.is_product_dir(rel),
+        )
     }
 }

@@ -5,6 +5,13 @@ use std::collections::BTreeSet;
 /// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
 /// composición (`orient`) vive en `mcview-views`; aquí solo el formato.
 fn print_orient(r: &mcview_views::orient::OrientBrief) {
+    // T-RUST-19DF: la pregunta más repetida de las lentes, contestada
+    // arriba: cuántos archivos usan el objetivo con evidencia firme y
+    // cuántos de ellos no son tests.
+    println!(
+        "firm users: {} ({} in production)",
+        r.firm_users, r.firm_users_production
+    );
     println!("\n  ORIENTATION — {}   ({})", r.target, r.kind);
     if let Some(seam) = &r.seam {
         if !seam.is_empty() {
@@ -26,6 +33,34 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         r.symbols,
         r.mass_pct
     );
+    if !r.excluded.is_empty() {
+        println!(
+            "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
+            r.target,
+            r.excluded.len()
+        );
+        for c in r.excluded.iter().take(8) {
+            println!("      {c}");
+        }
+        if r.excluded.len() > 8 {
+            println!("      and {} more", r.excluded.len() - 8);
+        }
+        println!();
+    }
+    if r.candidates.len() > 1 {
+        println!(
+            "  «{}» names {} symbols; each one is chosen by:",
+            r.target,
+            r.candidates.len()
+        );
+        for c in r.candidates.iter().take(8) {
+            println!("      {c}");
+        }
+        if r.candidates.len() > 8 {
+            println!("      and {} more", r.candidates.len() - 8);
+        }
+        println!();
+    }
     let mut note = String::new();
     if r.cohesion < mcview_views::orient::COHESION_MINIMA {
         note = if r.transversal_declarado {
@@ -299,8 +334,9 @@ fn print_flow_rows(
 /// El dict `flow` de `mcview.py` como JSON: claves del trace, luego
 /// `usan`/`depende`/`target` y, si hay servicios, `services`/
 /// `compartidos`/`files_total` (en ese orden de inserción, como Python).
-/// `crossings` sale: solo existe con `--cross`, fuera de este recorte.
-fn flow_json(
+/// `crossings` solo está con `--cross`, y completo: los de `outcome` son los
+/// del diagrama, sin archivos.
+pub(crate) fn flow_json(
     outcome: &mcview_views::flow::FlowOutcome,
     target: &str,
     usan: &[mcview_views::flow::NeighborModule],
@@ -344,6 +380,23 @@ fn flow_json(
         );
     }
     serde_json::Value::Object(obj)
+}
+
+/// Cuelga los cruces de `--cross` de la ruta: es de donde los lee el diagrama.
+fn draw_crossings(
+    outcome: &mut mcview_views::flow::FlowOutcome,
+    c: &mcview_views::seams::Crossings,
+) {
+    use mcview_views::flow::{FlowCrossing, FlowCrossings, FlowOutcome};
+    let FlowOutcome::Traced(r) = outcome else {
+        return;
+    };
+    let brief = |xs: &[mcview_views::seams::Crossing]| {
+        xs.iter()
+            .map(|x| FlowCrossing { project: x.project.clone(), literal: x.literal.clone() })
+            .collect()
+    };
+    r.crossings = FlowCrossings { entra: brief(&c.entra), sale: brief(&c.sale) };
 }
 
 /// Espejo de `views/seams.py:print_crossings`.
@@ -489,7 +542,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             // --flow: la ruta del target (T-RUST-05C) con vecinos por
             // línea de trabajo y servicios, derivada por el índice;
             // aquí solo se presenta.
-            let flow_data: Option<mcview_index::FlowData> = if args.flow {
+            let mut flow_data: Option<mcview_index::FlowData> = if args.flow {
                 Some(index.flow_for(&brief))
             } else {
                 None
@@ -507,6 +560,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
                 } else {
                     None
                 };
+            if let (Some(cr), Some(fd)) = (&crossings, &mut flow_data) {
+                draw_crossings(&mut fd.outcome, cr);
+            }
             if args.html {
                 if let Some(fd) = &flow_data {
                     let files_set: BTreeSet<String> =

@@ -13,9 +13,9 @@ directorio no mueve ningún golden.
   - Nota: `check_portability` prohíbe versionar un `.toml` con
     `[project].root` dentro del árbol; por eso este archivo se llama
     `corpus.toml` y no declara `root`.
-- `git_log.txt`: el extracto de historial que `views.evolution_view`
-  consume, registrado con el mismo comando que documenta
-  `crates/views/tests/numeric_parity.rs`:
+- El extracto de historial que `views.evolution_view` consume no está
+  aquí: es `crates/views/tests/golden/numeric/git_log.txt`, registrado con
+  el mismo comando que documenta `crates/views/tests/numeric_parity.rs`:
   `git -C <repo> log -400 --name-only --pretty=format:%H -- <repo-abspath>`
   (con `cfg.root == repo`, el prefijo nunca coincide: la semántica
   registrada queda intacta y ninguna ruta absoluta se versiona en el
@@ -45,7 +45,7 @@ $ grep -v '^root = "\."$' mcview.toml \
     > selfcheck/oracle/corpus/corpus.toml
 $ REPO="$(pwd)"
 $ git -C "$REPO" log -400 --name-only --pretty=format:%H -- "$REPO" \
-    > selfcheck/oracle/corpus/git_log.txt
+    > crates/views/tests/golden/numeric/git_log.txt
 $ python3 selfcheck/oracle_dump.py   # regenera todos los goldens in place
 ```
 

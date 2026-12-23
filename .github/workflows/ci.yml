@@ -26,6 +26,9 @@ jobs:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # el control de goldens compara contra origin/main, y un checkout de un solo commit no la crea
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # walkthrough_parity measures the PNG branch with the real converter,
@@ -44,10 +47,19 @@ jobs:
           fi
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
-      # Los binarios que recibe el usuario, ejecutados en cada sistema
-      # (en Windows, los .exe): versión, MCP, extractor y --map.
-      - name: smoke test of the binaries
+      # El binario que recibe el usuario, ejecutado en cada sistema (en
+      # Windows, el .exe): versión, MCP y --map.
+      - name: smoke test of the binary
         shell: bash
         run: |
-          cargo build --quiet -p mcview-cli -p mcview-extract
+          cargo build --quiet -p mcview-cli
           sh scripts/humo.sh target/debug
+      # T-RUST-19DO: cada instalador contra una release falsa local, sin red.
+      - name: install.sh (release falsa)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sh scripts/tests/install_test.sh
+      - name: install.ps1 (release falsa)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tests/install_test.ps1

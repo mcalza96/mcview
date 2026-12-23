@@ -10,17 +10,14 @@
 //! de ahí, no del árbol vivo: un cambio en un `.py` fuera del corpus no
 //! mueve este test. T-RUST-12C: el corpus se mudó a `tests/corpus/` de este
 //! crate cuando se borró el oráculo (`selfcheck/oracle/`).
-//!
-//! The same comparison as a standalone counter lives in
-//! `examples/parity.rs` (`cargo run -p mcview-extract --example parity`).
 
 mod common;
 use common::*;
 
-use mcview_extract::extract_file;
+use mcview_extract::extract_for_path;
 use mcview_facts::FileFacts;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn counts(f: &FileFacts) -> [usize; 6] {
     [
@@ -52,10 +49,10 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
         // al extractor), nunca la extensión del archivo local.
         let src = std::fs::read_to_string(corpus.join(format!("{file}.txt")))
             .unwrap_or_else(|e| panic!("read corpus file {file}: {e}"));
-        let got = extract_file(Path::new(file), &src)
+        let got = extract_for_path(file, &src)
             .unwrap_or_else(|| panic!("{file}: .py must dispatch"));
         // Determinism: a second run over the same text is identical.
-        let again = extract_file(Path::new(file), &src).expect("dispatch again");
+        let again = extract_for_path(file, &src).expect("dispatch again");
         assert_eq!(got, again, "{file}: extraction is not deterministic");
 
         for i in 0..6 {

@@ -1,8 +1,7 @@
-//! Métodos de los tipos builtin, computados desde el intérprete Python 3.14.9
-//! (mismo cálculo que `BUILTIN_METHODS` en `extraction/core.py`: `dir` de
-//! str/bytes/dict/list/set/frozenset/tuple/int/float/bool sin dunder).
-//! El test de paridad contra el oráculo (`tests/parity.rs`) verifica esta
-//! lista contra la que exporta el Python vivo.
+//! Métodos de los tipos builtin de Python 3.14.9: `dir` de
+//! str/bytes/dict/list/set/frozenset/tuple/int/float/bool sin dunder.
+//! `tests/parity.rs` compara esta lista con la congelada en
+//! `crates/facts/tests/golden/ast.json`.
 
 pub const BUILTIN_METHODS: &[&str] = &[
     "add", "append", "as_integer_ratio", "bit_count", "bit_length", "capitalize",

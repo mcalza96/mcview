@@ -7,12 +7,12 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "A declared module, a file/directory path, a symbol name, or a seam literal (a table, an RPC, a route, a tool name)."
+          "description": "A declared module, a file/directory path, a symbol name (`path::symbol` or `path:line` pins one definition), or a seam literal (a table, an RPC, a route, a tool name)."
         },
         "flow": {
           "type": "boolean",
-          "default": true,
-          "description": "Include the route: how you get in, what it crosses, where it reaches. Turn off for a faster census-only brief."
+          "default": false,
+          "description": "Include the route: how you get in, what it crosses, where it reaches. Off by default: turn it on for the route, leave it off for a faster census-only brief."
         },
         "twins": {
           "type": "boolean",
@@ -41,7 +41,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entry point: a symbol name, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories."
+          "description": "Entry point: a symbol name, `path::symbol` or `path:line` to pin one definition, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories («project▸file:symbol» for one exact symbol there)."
         },
         "to": {
           "type": "string",
@@ -265,11 +265,6 @@
           "type": "boolean",
           "default": false
         },
-        "limit": {
-          "type": "number",
-          "description": "Max rows to return.",
-          "default": 25
-        },
         "project": {
           "type": "string",
           "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
@@ -297,6 +292,18 @@
           "default": 5,
           "description": "`new_edges` lists the firm edges the change adds into a symbol that already had at least this many firm callers in the base."
         },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entries whose firm reach is compared between `ref` and HEAD (repeatable `--from` in the CLI). For each entry, `alcance_perdido` lists the symbols it reached at `ref` and no longer reaches, with their HEAD liveness level; an entry gone from HEAD says so and still lists what it reached. Firm reach only: it does not cross processes."
+        },
+        "limit": {
+          "type": "integer",
+          "default": 25,
+          "description": "Maximum lost symbols listed per entry in `alcance_perdido`; `perdidos_fuera` counts the ones the limit left out."
+        },
         "project": {
           "type": "string",
           "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
@@ -313,24 +320,10 @@
   },
   {
     "name": "mcview_init",
-    "description": "Derive a starter mcview.toml from what the project ALREADY declares: [project.scripts], the Dockerfile CMD, the decorators that register into a dispatch dict, the single uvicorn.run. Call it when another tool says there is no config. It PROPOSES with the provenance of every root written next to it — the human reviews before believing numbers. It never overwrites an existing config unless force=true.",
+    "description": "Not served here: run `mcview --init` in the repository when another tool says there is no config. It derives a starter mcview.toml from what the project already declares, with the provenance of every root written next to it, for a human to review before believing numbers.",
     "inputSchema": {
       "type": "object",
-      "properties": {
-        "projectPath": {
-          "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
-        },
-        "write": {
-          "type": "boolean",
-          "default": false,
-          "description": "Write mcview.toml. With false it only returns what it would derive, which is the safe default for an agent."
-        },
-        "force": {
-          "type": "boolean",
-          "default": false
-        }
-      },
+      "properties": {},
       "required": []
     }
   },

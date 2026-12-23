@@ -32,7 +32,6 @@ fn snap(
         "alive_not_product": keys(not_product),
         "rows": [],
         "conc": {"archivos_50pct": null, "archivos_80pct": null, "total": 0},
-        "esqueletos": [],
         "grams": [],
         "jaccard_threshold": 0.8,
     }))

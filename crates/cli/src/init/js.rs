@@ -1,52 +1,13 @@
 use std::collections::{BTreeSet};
 use std::path::{Path};
-use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, glob_rel};
+use mcview_extract::typescript::{
+    ASTRO_ROUTE_DECORATOR, ASTRO_VERBS, REACT_ROUTER_ROOT_DECORATOR, REACT_ROUTER_ROOT_EXPORTS,
+};
+use super::common::{Findings, read, is_aux, workflow_roots, under_external, join_rel, normpath, basename_posix, WalkDir, workspace_dirs, Lector, cabecera_generada};
 
 
 
 
-
-/// `"(?:main|module|bin)"\s*:\s*"([^"]+)"` con finditer (package.json).
-fn package_json_entrypoints(src: &str) -> Vec<String> {
-    let chars: Vec<char> = src.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '"' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '"' {
-                j += 1;
-            }
-            let key: String = chars[i + 1..j].iter().collect();
-            if ["main", "module", "bin"].contains(&key.as_str()) && j < chars.len() {
-                let mut k = j + 1;
-                while k < chars.len() && chars[k].is_whitespace() {
-                    k += 1;
-                }
-                if k < chars.len() && chars[k] == ':' {
-                    k += 1;
-                    while k < chars.len() && chars[k].is_whitespace() {
-                        k += 1;
-                    }
-                    if k < chars.len() && chars[k] == '"' {
-                        let start = k + 1;
-                        let mut m = start;
-                        while m < chars.len() && chars[m] != '"' {
-                            m += 1;
-                        }
-                        if m > start {
-                            out.push(chars[start..m].iter().collect());
-                            i = m + 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    out
-}
 
 // -------------------------------------------------------------- detect: ts
 
@@ -92,7 +53,7 @@ fn is_next_door_file(rel: &str) -> bool {
     stem == "page" || stem == "route"
 }
 
-pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lector: &mut Lector) {
     let mut conv: Vec<String> = Vec::new();
     for d in walked {
         for f in &d.files {
@@ -136,43 +97,21 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
                 .collect(),
         );
         out.notes.push(format!(
-            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, and `ts.py` already declares them: nothing to write here",
+            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, declared below",
             conv.len()
         ));
         out.convention_roots = Some(conv);
     }
     detect_next_special_roots(root, walked, out);
-    detect_server_actions(root, walked, out);
+    detect_server_actions(root, walked, out, lector);
     detect_astro_endpoints(root, walked, out);
     detect_react_router_routes(root, walked, out);
     detect_react_router_root(root, walked, out);
-    let pkg = root.join("package.json");
-    if pkg.exists() {
-        for entry in package_json_entrypoints(&read(&pkg)) {
-            // Solo archivos reales: un `main` que apunta a `dist/` (salida
-            // de build) o a un archivo que no existe no es una raíz
-            // (retorno 18H: con convención ya no se pisa con `./` y el
-            // fantasma quedaría en `dirs`).
-            if root.join(&entry).is_file() {
-                out.entrypoints
-                    .push((entry, "declared in package.json".to_string()));
-            }
-        }
-    }
-    // Paquetes del workspace (T-RUST-18H): cada package.json declara sus
-    // propias entradas (`exports`, además de `main`/`module`/`bin`). Sin
-    // esto, un monorepo como runonweb (19 entradas en
-    // `packages/runonweb`) no propone ninguna raíz y cae al fallback caro.
-    // La raíz keeps su escáner literal (paridad con el oráculo); los
-    // paquetes del workspace exigen que el archivo exista.
-    let legacy: BTreeSet<String> = package_json_entrypoints(&read(&pkg))
-        .into_iter()
-        .map(|s| {
-            s.strip_prefix("./")
-                .unwrap_or(&s)
-                .to_string()
-        })
-        .collect();
+    // Entradas declaradas en cada package.json (T-RUST-18H), la raíz y los
+    // paquetes del workspace: sin las de los paquetes, un monorepo como
+    // runonweb (19 entradas en `packages/runonweb`) no propone ninguna raíz
+    // y cae al fallback caro. Solo archivos reales: un `main` que apunta a
+    // `dist/` (salida de build) no es una raíz.
     let extra_pkg = out.js_extra_pkg.clone();
     for pkg_dir in js_package_dirs_extra(root, extra_pkg.as_deref()) {
         let manifest = if pkg_dir.is_empty() {
@@ -180,9 +119,6 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         } else {
             root.join(&pkg_dir).join("package.json")
         };
-        // La raíz ya aportó `main`/`module`/`bin` por el escáner literal
-        // (paridad con el oráculo); aquí solo suma sus `exports`, si tiene.
-        let skip_legacy = manifest == pkg;
         let Ok(src) = std::fs::read_to_string(&manifest) else {
             continue;
         };
@@ -193,10 +129,6 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings) {
         };
         let mut seen_here: BTreeSet<String> = BTreeSet::new();
         for target in js_package_entry_targets(&src) {
-            // En la raíz el escáner literal ya aportó main/module/bin.
-            if skip_legacy && legacy.contains(&target) {
-                continue;
-            }
             let rel = normpath(&join_rel(&pkg_dir, &target));
             if rel.starts_with("..") || rel == "." {
                 continue;
@@ -572,10 +504,15 @@ fn has_use_server_directive(stripped: &str) -> bool {
     false
 }
 
-fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
+fn detect_server_actions(
+    root: &Path,
+    walked: &[WalkDir],
+    out: &mut Findings,
+    lector: &mut Lector,
+) {
     const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
     let src_root = out.src_root.clone();
-    let mut hits: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
     for d in walked {
         for f in &d.files {
             let lower = f.to_ascii_lowercase();
@@ -592,12 +529,10 @@ fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             if is_aux(&rel, &src_root) {
                 continue;
             }
-            let stripped = strip_ts_comments(&read(&root.join(&rel)));
-            if has_use_server_directive(&stripped) {
-                hits.push(rel);
-            }
+            files.push(rel);
         }
     }
+    let mut hits = leer_buscando_use_server(root, &files, lector);
     hits.sort();
     for rel in hits {
         if !out.entrypoints.iter().any(|(e, _)| e == &rel) {
@@ -608,6 +543,61 @@ fn detect_server_actions(root: &Path, walked: &[WalkDir], out: &mut Findings) {
             ));
         }
     }
+}
+
+/// Lee `files` en paralelo y devuelve las rutas con la directiva
+/// `'use server'`. Cada archivo se lee una vez: el mismo texto alimenta al
+/// detector de generados (`lector`) y al de server actions. El orden de
+/// `files` se conserva al anotar en el lector; el resultado se ordena donde
+/// se usa, como antes.
+fn leer_buscando_use_server(root: &Path, files: &[String], lector: &mut Lector) -> Vec<String> {
+    // Cuatro hilos bastan: más solo agregan contención de malloc y syscalls
+    // sobre archivos pequeños (medido: 4 hilos es el mínimo reloj y el
+    // mismo CPU que 1; 8 y 12 suben el CPU del proceso).
+    let n = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4)
+        .min(files.len().max(1));
+    let tam = files.len().div_ceil(n).max(1);
+    let mut hits: Vec<String> = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for grupo in files.chunks(tam) {
+            handles.push(s.spawn(move || {
+                let mut hits: Vec<String> = Vec::new();
+                let mut leidos: Vec<(String, bool)> = Vec::new();
+                for rel in grupo {
+                    let Ok(src) = std::fs::read_to_string(root.join(rel)) else {
+                        continue;
+                    };
+                    leidos.push((rel.clone(), cabecera_generada(&src)));
+                    // La directiva exige el texto tal cual: sin "use server"
+                    // en el fuente, el stripper (que copia el archivo entero)
+                    // no puede cambiar el veredicto.
+                    if !src.contains("use server") {
+                        continue;
+                    }
+                    if has_use_server_directive(&strip_ts_comments(&src)) {
+                        hits.push(rel.clone());
+                    }
+                }
+                (hits, leidos)
+            }));
+        }
+        for h in handles {
+            match h.join() {
+                Ok((h_hits, h_leidos)) => {
+                    hits.extend(h_hits);
+                    for (rel, generado) in h_leidos {
+                        lector.registrar(&rel, generado);
+                    }
+                }
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+    });
+    hits
 }
 
 // ------------------------------------------------- detect: js workspaces
@@ -647,20 +637,10 @@ pub(crate) fn js_package_dirs(root: &Path) -> Vec<String> {
     if let Ok(src) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
         patterns.extend(pnpm_workspace_patterns(&src));
     }
-    let mut dirs: Vec<String> = vec![String::new()];
-    for pat in patterns {
-        let mut hits = glob_rel(root, &pat);
-        hits.sort();
-        for hit in hits {
-            if root.join(&hit).is_dir()
-                && root.join(&hit).join("package.json").is_file()
-                && !dirs.contains(&hit)
-            {
-                dirs.push(hit);
-            }
-        }
+    let mut dirs = workspace_dirs(root, &patterns, "package.json");
+    if !dirs.contains(&String::new()) {
+        dirs.insert(0, String::new());
     }
-    dirs.sort();
     dirs
 }
 
@@ -855,7 +835,8 @@ fn js_package_declared_entries(pkg_src: &str) -> Vec<(String, String)> {
 /// `bin` (string o mapa nombre→ruta) y cada string bajo `exports` (sea
 /// ruta directa o mapa de condiciones `types`/`import`/`default`).
 /// Rutas relativas al directorio del paquete, con `./` inicial quitado.
-/// Solo código JS/TS: fuera quedan `package.json` (patrón
+/// Un `bin` es un ejecutable por definición y vale con cualquier extensión
+/// o sin ella; del resto, solo código JS/TS: fuera quedan `package.json` (patrón
 /// `"./package.json": "./package.json"`), `.css` y `.d.ts` — existen en el
 /// árbol pero no son raíces del grafo (openship: `packages/ui` exporta
 /// `globals.css`, `packages/openship` expone su manifiesto).
@@ -870,7 +851,7 @@ fn js_package_entry_targets(pkg_src: &str) -> Vec<String> {
     }
     js_package_declared_entries(pkg_src)
         .into_iter()
-        .filter(|(s, _)| code_ext_ok(s))
+        .filter(|(s, origin)| origin.starts_with("package.json bin") || code_ext_ok(s))
         .map(|(s, _)| s)
         .collect()
 }
@@ -1551,11 +1532,6 @@ fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(Str
 
 // ------------------------------------------------- detect: astro endpoints
 
-/// Astro endpoint verbs (T-RUST-18B): `src/pages/**/*.ts` files exporting one
-/// of these are HTTP endpoints — Astro calls them by name and location,
-/// exactly like a page.
-const ASTRO_VERBS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "ALL"];
-
 /// `export const GET` / `export [async] function GET` with a word boundary
 /// after the verb (so `GETTER` does not count).
 fn has_exported_verb(src: &str, verb: &str) -> bool {
@@ -1630,7 +1606,7 @@ fn detect_astro_endpoints(root: &Path, walked: &[WalkDir], out: &mut Findings) {
     }
     let example = files.iter().next().cloned().unwrap_or_default();
     out.decorators
-        .push(("astro_route".to_string(), uses, files.len(), example));
+        .push((ASTRO_ROUTE_DECORATOR.to_string(), uses, files.len(), example));
     out.notes.push(format!(
         "{} Astro endpoint file(s) under pages/ export HTTP verbs (GET/POST/…) — rooted as product via the `astro_route` decorator below",
         files.len()
@@ -1861,23 +1837,6 @@ fn detect_react_router_routes(root: &Path, walked: &[WalkDir], out: &mut Finding
 
 // ------------------------------------------------- detect: react-router root.tsx
 
-/// Exports de framework que React Router v7 llama por nombre y ubicación
-/// en `app/root.tsx` (T-RUST-18Z). Espejo de
-/// `REACT_ROUTER_ROOT_EXPORTS` en `crates/extract/src/typescript.rs`: el
-/// extractor emite sobre ellos el decorador de abajo y aquí se declara.
-const RR_ROOT_NAMED: &[&str] = &[
-    "Layout",
-    "ErrorBoundary",
-    "meta",
-    "links",
-    "loader",
-    "HydrateFallback",
-];
-
-/// Nombre del decorador que el extractor emite sobre esos exports.
-/// Declarado en `[roots] decorators`, los enraíza como producto.
-const RR_ROOT_DECORATOR: &str = "react_router_root";
-
 /// Si `rel` es el `root.tsx` de React Router (`app/root.tsx` a cualquier
 /// profundidad): el basename decide y el padre debe ser `app`.
 fn is_rr_root_rel(rel: &str) -> bool {
@@ -1914,7 +1873,7 @@ fn rr_root_exports(stripped: &str) -> Vec<String> {
     };
     // 1) `export const NOMBRE` / `export [async] function NOMBRE`, con
     // frontera de palabra tras el nombre (`LayoutX` no es `Layout`).
-    for name in RR_ROOT_NAMED {
+    for name in REACT_ROUTER_ROOT_EXPORTS {
         for prefix in [
             "export const ",
             "export let ",
@@ -1962,7 +1921,7 @@ fn rr_root_exports(stripped: &str) -> Vec<String> {
                         } else {
                             (toks[0], None)
                         };
-                        if RR_ROOT_NAMED.contains(&local) {
+                        if REACT_ROUTER_ROOT_EXPORTS.contains(&local) {
                             push(local);
                         }
                         if alias == Some("default") {
@@ -2014,7 +1973,7 @@ fn detect_react_router_root(root: &Path, walked: &[WalkDir], out: &mut Findings)
     }
     let example = files.iter().next().cloned().unwrap_or_default();
     out.decorators
-        .push((RR_ROOT_DECORATOR.to_string(), uses, files.len(), example));
+        .push((REACT_ROUTER_ROOT_DECORATOR.to_string(), uses, files.len(), example));
     out.notes.push(format!(
         "{} root.tsx file(s) export React Router framework names (Layout/ErrorBoundary/…) — rooted as product via the `react_router_root` decorator below",
         files.len()
@@ -2026,7 +1985,7 @@ mod tests_19n {
     //! Candados de T-RUST-19N (librería TS compilada → fuentes): árboles
     //! sintéticos, sin red. Cada uno arma un `package.json` (+ `tsconfig`
     //! cuando toca), corre `detect_ts` y afirma sobre el RESULTADO.
-    use super::super::common::{walk, Findings};
+    use super::super::common::{walk, Findings, Lector};
     use super::*;
     use std::path::PathBuf;
 
@@ -2046,7 +2005,7 @@ mod tests_19n {
     fn detect(dir: &Path) -> Findings {
         let walked = walk(dir);
         let mut out = Findings::default();
-        detect_ts(dir, &walked, &mut out);
+        detect_ts(dir, &walked, &mut out, &mut Lector::new(dir, None));
         out
     }
 
@@ -2173,7 +2132,7 @@ mod tests_19ac {
     //! Candados de T-RUST-19AC (entrada general de librería TS + `next`
     //! cercano para middleware): árboles sintéticos, sin red. Regla general
     //! por lenguaje/framework, nunca por nombre de repo, carpeta o paquete.
-    use super::super::common::{walk, Findings};
+    use super::super::common::{walk, Findings, Lector};
     use super::*;
     use std::path::PathBuf;
 
@@ -2193,7 +2152,7 @@ mod tests_19ac {
     fn detect(dir: &Path) -> Findings {
         let walked = walk(dir);
         let mut out = Findings::default();
-        detect_ts(dir, &walked, &mut out);
+        detect_ts(dir, &walked, &mut out, &mut Lector::new(dir, None));
         out
     }
 
@@ -2297,7 +2256,7 @@ mod tests_19aq {
     //! framework declarado y en su sitio): árboles sintéticos, sin red.
     //! Regla general por framework y ubicación, nunca por nombre de repo,
     //! carpeta o paquete conocido.
-    use super::super::common::{walk, Findings};
+    use super::super::common::{walk, Findings, Lector};
     use super::*;
     use std::path::PathBuf;
 
@@ -2317,7 +2276,7 @@ mod tests_19aq {
     fn detect(dir: &Path) -> Findings {
         let walked = walk(dir);
         let mut out = Findings::default();
-        detect_ts(dir, &walked, &mut out);
+        detect_ts(dir, &walked, &mut out, &mut Lector::new(dir, None));
         out
     }
 

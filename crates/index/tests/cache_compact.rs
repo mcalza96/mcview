@@ -1,8 +1,8 @@
 //! T-RUST-19E locks: the packed cache (`pack.frm`) + closing sweep.
 //!
-//! All four tests drive only surface that exists on main too (the
-//! `mcview-extract` binary, `DiskCache::new/get/put`, `cache_key`,
-//! `cache_dir`) plus the filesystem. On main every one fails by assertion:
+//! All four tests drive only surface that exists on main too
+//! (`Index::open`, `DiskCache::new/get/put`, `cache_key`, `cache_dir`)
+//! plus the filesystem. On main every one fails by assertion:
 //! main never writes a pack, never deletes stale entries, and its
 //! thread-shared tmp file tears under concurrent writers.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod common;
-use common::*;
+use common::hechos_y_avisos;
 
 fn temp_project(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -25,6 +25,7 @@ fn temp_project(tag: &str) -> PathBuf {
     for (rel, body) in [
         ("src/a.rs", "pub fn alfa() {}\n"),
         ("src/b.rs", "pub fn beta() {}\n"),
+        ("mcview.toml", "[project]\nname = \"t\"\nlanguage = \"rust\"\n"),
     ] {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdirs");
@@ -33,39 +34,27 @@ fn temp_project(tag: &str) -> PathBuf {
     dir
 }
 
-fn run(root: &Path, envs: &[(&str, &str)]) -> Vec<u8> {
-    let out = Command::new(bin())
-        .arg(root)
-        .envs(envs.iter().copied())
-        .output()
-        .expect("run mcview-extract");
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "mcview-extract fails: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out.stdout
+fn facts(root: &Path, envs: &[(&str, &str)]) -> Vec<u8> {
+    hechos_y_avisos(root, envs).0
 }
 
 fn pack_path(root: &Path) -> PathBuf {
     cache_dir(root).join(mcview_extract::cache::PACK_NAME)
 }
 
-/// Keys inside the pack, via `python3` (gzip+framing live outside the
+/// Keys inside the pack, via `python3` (the framing lives outside the
 /// crate's API on purpose: the test pins the on-disk contract, not a
-/// helper). Understands the binary frame (`MCVPACK1`, retorno-2) and the
-/// legacy 19E JSON object.
+/// helper).
 fn pack_keys(root: &Path) -> Vec<String> {
     let out = Command::new("python3")
         .arg("-c")
-        .arg("import gzip,json,struct,sys\ndata=open(sys.argv[1],'rb').read()\nraw=data\ntry:\n raw=gzip.decompress(data)\nexcept Exception:\n pass\nmagic=b'MCVPACK1'\nks=[]\nif raw[:8]==magic:\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n ks=list(json.loads(raw).keys())\nprint('\\n'.join(sorted(ks)))")
+        .arg("import struct,sys\nraw=open(sys.argv[1],'rb').read()\nks=[]\nif raw[:8]==b'MCVPACK1':\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n sys.exit('not a pack frame')\nprint('\\n'.join(sorted(ks)))")
         .arg(pack_path(root))
         .output()
         .expect("run python3");
     assert!(
         out.status.success(),
-        "pack must gunzip and parse as a JSON object: {}",
+        "the pack must parse as a frame: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8_lossy(&out.stdout);
@@ -204,14 +193,14 @@ fn concurrent_puts_keep_cache_legible() {
 #[test]
 fn no_cache_run_leaves_pack_untouched() {
     let root = temp_project("nocache");
-    let warm = run(&root, &[]);
+    let warm = facts(&root, &[]);
     let pack = pack_path(&root);
     assert!(pack.is_file(), "an enabled run writes the pack");
     let before = std::fs::read(&pack).expect("read pack");
 
     std::fs::write(root.join("src/b.rs"), "pub fn beta2() {}\n").expect("edit one file");
-    let uncached = run(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
-    let oracle = run(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
+    let uncached = facts(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
+    let oracle = facts(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
     assert_eq!(uncached, oracle, "disabled runs are deterministic");
     assert_ne!(uncached, warm, "a disabled run re-extracts, it never reads stale cache");
     assert_eq!(
@@ -240,64 +229,54 @@ fn no_cache_run_leaves_pack_untouched() {
 #[test]
 fn corrupt_pack_is_discarded_and_regenerated() {
     let root = temp_project("corrupt");
-    let oracle = run(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
-    assert_eq!(run(&root, &[]), oracle, "warm cached == uncached oracle");
+    let oracle = facts(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
+    assert_eq!(facts(&root, &[]), oracle, "warm cached == uncached oracle");
 
-    std::fs::write(pack_path(&root), b"this is not gzip, just garbage bytes {{{")
+    std::fs::write(pack_path(&root), b"this is not a pack, just garbage bytes {{{")
         .expect("plant garbage pack");
-    let after = run(&root, &[]);
+    let after = facts(&root, &[]);
     assert_eq!(after, oracle, "a corrupt pack must fall back to extraction");
     // …and the run heals the pack (this assertion is red on main: the
     // garbage file is still there, it never parses).
     let keys = pack_keys(&root);
     assert_eq!(keys, live_keys(&root), "regenerated pack holds exactly the live keys");
-    assert_eq!(run(&root, &[]), oracle, "warm again after healing");
+    assert_eq!(facts(&root, &[]), oracle, "warm again after healing");
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// T0 + aceptación 1: after two versions back to back, zero entries from
-/// the old one survive — neither legacy per-file entries from another
-/// extractor build nor keys for files that no longer exist. On main the
-/// planted files sit untouched, so "no legacy entries remain" fails.
+/// T0 + aceptación 1: the sweep leaves neither temp files of a killed run
+/// nor keys for files that no longer exist.
 #[test]
-fn sweep_drops_old_version_and_orphan_entries() {
+fn sweep_drops_temp_leftovers_and_orphan_entries() {
     let root = temp_project("sweep");
-    let _ = run(&root, &[]);
+    let _ = facts(&root, &[]);
     assert!(pack_path(&root).is_file(), "an enabled run writes the pack");
 
-    // Simulate "another extractor version": legacy per-file entries whose
-    // middle segment is a foreign code hash, plus one for changed content.
+    // What a run killed before its rename leaves behind…
     let dir = cache_dir(&root);
-    let foreign = format!(
-        "{}-{}-{}",
-        "0".repeat(64),
-        "f".repeat(64),
-        "abcdef0123456789"
-    );
-    std::fs::write(dir.join(format!("{foreign}.json")), "{\"stale\": true}")
-        .expect("plant foreign legacy entry");
+    std::fs::write(dir.join(".tmp-pack-0"), "half a pack").expect("plant temp leftover");
     // …and an orphan inside the current build: a file that exists now…
     std::fs::write(root.join("src/ghost.rs"), "pub fn fantasma() {}\n").expect("add ghost");
-    let _ = run(&root, &[]);
+    let _ = facts(&root, &[]);
     assert!(
         pack_keys(&root).len() == live_keys(&root).len(),
         "pack tracks the live set while the ghost exists"
     );
     // …then vanishes before the next run.
     std::fs::remove_file(root.join("src/ghost.rs")).expect("delete ghost");
-    let out = run(&root, &[]);
-    let oracle = run(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
+    let out = facts(&root, &[]);
+    let oracle = facts(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
     assert_eq!(out, oracle, "output stays oracle-clean through the sweep");
 
     let leftovers: Vec<String> = std::fs::read_dir(&dir)
         .expect("cache dir")
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".json"))
+        .filter(|n| n.starts_with(".tmp-"))
         .collect();
     assert!(
         leftovers.is_empty(),
-        "no legacy per-file entries survive the sweep: {leftovers:?}"
+        "no temp leftovers survive the sweep: {leftovers:?}"
     );
     assert_eq!(
         pack_keys(&root),

@@ -145,7 +145,25 @@ fn ruta_con_punto_y_barra_invertida_se_normaliza() {
     );
 }
 
-/// `--reindex` tiene su propio recorrido: también obedece `[exclude].dirs`.
+/// `[exclude].patterns` saca los archivos cuya ruta calza (búsqueda, como
+/// `re.search`).
+#[test]
+fn patterns_saca_los_archivos_que_calzan() {
+    let root = TempRoot::new("patterns");
+    proyecto_formas(root.path());
+    let cfg = Config {
+        excluded_patterns: vec!["rc/a".to_owned()],
+        ..cfg_con_dirs(root.path(), &["target/", "crates/"])
+    };
+    let idx = Index::from_config(cfg).expect("index opens");
+    assert_eq!(
+        idx.facts().keys().collect::<Vec<_>>(),
+        vec!["modulo/basura/b.py"],
+        "src/a.py sale por el patrón; el resto queda"
+    );
+}
+
+/// `--reindex` también obedece `[exclude].dirs`.
 #[test]
 fn reindex_obedece_las_mismas_reglas() {
     let root = TempRoot::new("reindex");
@@ -166,4 +184,36 @@ fn reindex_obedece_las_mismas_reglas() {
         report.symbols, 1,
         "solo alfa: {report:?} (basura vive en target/)"
     );
+}
+
+/// `--reindex` cuenta lo mismo que el resumen, en cualquier lenguaje, y
+/// `reparsed` baja a cero cuando nada cambió.
+#[test]
+fn reindex_cuenta_los_archivos_de_todos_los_lenguajes() {
+    for (language, file, body) in [
+        ("python", "src/a.py", "class C:\n    def m(self):\n        return 1\n"),
+        ("rust", "src/lib.rs", "pub struct S;\npub fn f() -> S {\n    S\n}\n"),
+        ("go", "a.go", "package a\n\nfunc A() int { return 1 }\n"),
+        ("typescript", "src/a.ts", "export function a() { return 1 }\n"),
+    ] {
+        let root = TempRoot::new(&format!("reindex-{language}"));
+        write(root.path(), file, body);
+        write(root.path(), "notas.txt", "nada\n");
+        let toml = root.path().join("mcview.toml");
+        std::fs::write(
+            &toml,
+            format!("[project]\nname = \"r\"\nlanguage = \"{language}\"\n"),
+        )
+        .expect("toml");
+        let report = Index::reindex(&toml).expect("reindex");
+        let census = Index::open(&toml).expect("index opens").census();
+        assert!(report.symbols > 0, "{language}: {report:?}");
+        assert_eq!(
+            (report.symbols, report.files, report.reparsed),
+            (census.symbols, 1, 1),
+            "{language}"
+        );
+        let again = Index::reindex(&toml).expect("reindex");
+        assert_eq!((again.symbols, again.files, again.reparsed), (census.symbols, 1, 0), "{language}");
+    }
 }

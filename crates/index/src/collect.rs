@@ -1,6 +1,6 @@
 //! Fact collection: the walk + per-file extraction the CLI used to do
 //! inline (T-RUST-10B moves it here verbatim, plus the 10A disk cache and
-//! parallel extraction the `mcview-extract` driver already had).
+//! parallel extraction).
 //!
 //! Semantics preserved from the old `collect_facts` in `crates/cli`:
 //! ignored dirs prune the walk, `wanted` filters by extension per language,
@@ -10,12 +10,13 @@
 //!
 //! What is new is *where the facts come from*: through the 10A per-file
 //! disk cache (`mcview_extract::cache`, keyed by content hash + extractor
-//! version + path tag, packed into one gzip file since T-RUST-19E), written in the driver's canonical JSON shape
-//! (`mcview_extract::facts_json`) so an entry written here is byte-identical
-//! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
-//! the disk layer (the parity oracle), exactly as in the driver.
+//! version + path tag, packed into one file since T-RUST-19E), written in the canonical JSON shape
+//! (`mcview_extract::facts_json`). `MCVIEW_EXTRACT_NO_CACHE=1` disables
+//! the disk layer (the parity oracle).
 
-use mcview_extract::cache::{cache_disabled, facts_bytes, facts_text, DiskCache, Value};
+use mcview_extract::cache::{
+    cache_disabled, facts_hash_hex, facts_identity_hash, facts_text, DiskCache, Value,
+};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::generated::AttrSource;
 use mcview_facts::{is_git_tree, Config, FileFacts};
@@ -143,7 +144,9 @@ pub(crate) fn walk(
             }
         }
         for path in names {
-            let Ok(r) = path.strip_prefix(root) else { continue };
+            let Ok(r) = path.strip_prefix(root) else {
+                continue;
+            };
             let rel = r.to_string_lossy().replace('\\', "/");
             seq.push(rel.clone());
             if !wanted(&rel, &cfg.language) {
@@ -309,7 +312,9 @@ pub(crate) fn extract_one_snapped(
             }
             if let Some(text) = facts_text(hit) {
                 if let Ok(facts) = serde_json::from_slice::<FileFacts>(text.as_bytes()) {
-                    return Some(((facts, sha256_hex(hit)), Some(k.clone()), Some(k.clone())));
+                    if let Some(hash) = facts_identity_hash(hit) {
+                        return Some(((facts, hash), Some(k.clone()), Some(k.clone())));
+                    }
                 }
             }
             // Corrupt/drifted entry: fall through and re-extract over it.
@@ -321,8 +326,14 @@ pub(crate) fn extract_one_snapped(
             let stored = serde_json::to_string(&facts_json(&facts))
                 .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
             let hash = match &key {
-                Some(k) => sha256_hex(&disk.put_precompacted(k, &stored)),
-                None => sha256_hex(&facts_bytes(&stored)),
+                Some(k) => {
+                    let stored_bytes = disk.put_precompacted(k, &stored);
+                    // The stored header carries the canonical hash: no need
+                    // to decode the value again to name it.
+                    facts_identity_hash(&stored_bytes)
+                        .unwrap_or_else(|| facts_hash_hex(&stored))
+                }
+                None => facts_hash_hex(&stored),
             };
             Some(((facts, hash), key, None))
         }
@@ -333,16 +344,6 @@ pub(crate) fn extract_one_snapped(
             None
         }
     }
-}
-
-/// Hash of one file's facts in canonical (driver) JSON shape, compacted and
-/// then compressed exactly as the pack stores it (T-RUST-19BC): the hash is
-/// the sha256 of the stored bytes, so pushed facts hash like collected ones
-/// (cold: just encoded; warm: read back from the pack).
-pub(crate) fn facts_hash(facts: &FileFacts) -> String {
-    let text = serde_json::to_string(&facts_json(facts))
-        .unwrap_or_else(|e| panic!("facts always serialize: {e}"));
-    sha256_hex(&facts_bytes(&text))
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

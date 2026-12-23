@@ -217,21 +217,6 @@ impl<T> Golden<T> {
     }
 }
 
-impl<T: Serialize + PartialEq + Clone + Debug> Golden<T> {
-    /// Compare the whole golden at once (`assert_eq!` on the parsed value).
-    pub fn check_all(&mut self, actual: &T, label: &str) {
-        if self.value == *actual {
-            return;
-        }
-        if bless() {
-            self.value = actual.clone();
-            self.dirty = true;
-            return;
-        }
-        assert_eq!(self.value, *actual, "{label} (golden {})", self.path.display());
-    }
-}
-
 impl Golden<serde_json::Value> {
     /// Compare `actual` against the JSON node at `pointer` (RFC 6901, e.g.
     /// "/route_real/main/trace"): bless rewrites just that node, so the

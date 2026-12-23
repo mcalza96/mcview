@@ -1,9 +1,8 @@
 # agent-relay en mcview (inicializado 2026-12-12 por el PO; patrón mínimo de MEC_OP).
 #
 # Gate estricto de 12 (D-5 + D-8 + D-10, OK del dueño vía PO): el crate `xtask`
-# corre `cargo test --workspace`, los tres selfchecks portados a Rust
-# (check_dead_names, check_portability y check_python_ratchet) y la regla
-# no-crate-generators. Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
+# corre `cargo test --workspace` y los tres selfchecks (check_golden_provenance,
+# check_portability y check_python_ratchet). Cualquier exit ≠ 0, incluido 2, es fallo (sale 1);
 # el JUnit se escribe siempre, también en rojo.
 gate = "cargo run --quiet -p xtask -- ."
 junit = ".gate/junit.xml"
@@ -12,7 +11,7 @@ skill_min = "0.10.0"
 motor = true
 # mcview no tiene interfaz web: sin esto cada merge exige `registrar-preview --sin-preview` (T-RUST-19CW).
 ui = false
-compartidos = ["pyproject.toml", "Cargo.toml", "Cargo.lock"]
+compartidos = ["Cargo.toml", "Cargo.lock"]
 
 # Recursos de Cargo (T-RUST-01, D-10): un cache de compilación compartido por
 # contenido (sccache; cada worktree conserva su propio `target/`, sin choques
@@ -22,7 +21,7 @@ compartidos = ["pyproject.toml", "Cargo.toml", "Cargo.lock"]
 build_dirs = ["target"]
 
 [resources.cache]
-dir = "~/.cache/agent-relay/mcview/build-cache"
+# `dir` es de cada máquina: va en `[resources.cache]` de `.agent-relay/local.toml`.
 requires = "sccache"
 env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}" }
 
@@ -31,7 +30,7 @@ commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "c
 
 [firma]
 # Los selfchecks son el gate y el arnés de paridad de la migración: tocarlos exige firma.
-zonas = [".agent-relay/**", "selfcheck/**", "pyproject.toml", ".github/workflows/**"]
+zonas = [".agent-relay/**", "selfcheck/**", ".github/workflows/**"]
 
 # Harness y modelo de cada rol (dev) NO van aquí: dependen de la cuota y
 # las cuentas de cada máquina. Se declaran en `.agent-relay/local.toml`

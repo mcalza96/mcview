@@ -3,9 +3,12 @@
 //! map is fixed by the ticket and lives here, as extractor data:
 //!
 //! * `function_item` / `function_signature_item` (free functions, `impl`
-//!   methods, trait method declarations, `extern` signatures) and
-//!   `macro_definition` (`macro_rules!` definitions, invocable by name) → `function`,
+//!   methods, trait method declarations, `extern` signatures) → `function`,
 //!   plain name, unqualified by the impl type;
+//! * `macro_definition` (`macro_rules!` definitions, invocable by name) →
+//!   `function` too (the public kind map is stable; the graph tells a
+//!   `macro_rules!` from a `fn` by reading the declaration line, and only
+//!   then does a macro invocation resolve solely to macros);
 //! * `struct_item` / `enum_item` / `trait_item` / `type_item` (type alias
 //!   and associated types) / `union_item` → `type`;
 //! * `const_item` / `static_item` → `type` (the ticket's map, verbatim).
@@ -33,8 +36,8 @@
 //! receiver indicates (T-RUST-04Q2 T2: `self` in `impl Trait` / `trait`,
 //! a generic- or `dyn Trait`-typed parameter) carry the trait-qualified
 //! path, consumed like any path. Type annotations and `impl` headers are
-//! not sites under this map. Branches mark conditional constructs
-//! (`if`/`while`, `else if` is its own nested `if`) `cond#i` in walk order.
+//! not sites under this map. Branches mark the arms of every `if` with the
+//! Python row's `<if line>#si|no` (see `if_branches` in `lib.rs`).
 //! Attributes (`#[attr]`) on an item become that symbol's `decorators`
 //! (last path segment, without `#![]`); only non-empty entries are emitted.
 //! Symbols and sites inside a `#[cfg(test)]` scope additionally carry the
@@ -70,23 +73,12 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, CfgCond, DeclField, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, PatternReceiver, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
-}
-
-/// Preorder walk, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
 }
 
 fn line_of(node: Node) -> u32 {
@@ -259,6 +251,113 @@ fn own_bound(fn_node: Node, src: &str) -> BTreeSet<String> {
         stack.extend(children_of(n));
     }
     out
+}
+
+/// Names bound by one pattern, `pattern_names` plus the shorthand struct
+/// fields (`Punto { x, .. }` binds `x`): `pattern_names` only recurses
+/// into a `field_pattern`'s `pattern` child, and the shorthand form has
+/// none —its `name` child is the binding itself.
+fn pattern_bound_names(node: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    pattern_names(node, src, &mut out);
+    for sub in crate::walk_nodes(node) {
+        if sub.kind() == "shorthand_field_identifier" {
+            let t = text(sub, src);
+            if !t.is_empty() {
+                out.insert(t.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19EF: names bound by one closure's parameters. `|x|` leaves the
+/// pattern loose under `closure_parameters`; `|x: T|` wraps it in a
+/// `parameter` whose `pattern` field holds it. Both go through
+/// `pattern_bound_names`, so tuples and struct patterns bind their
+/// fields too.
+fn closure_bound_names(clo: Node, src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let Some(params) = clo
+        .child_by_field_name("parameters")
+        .or_else(|| children_of(clo).into_iter().find(|c| c.kind() == "closure_parameters"))
+    else {
+        return out;
+    };
+    for c in children_of(params) {
+        if !c.is_named() {
+            continue;
+        }
+        if c.kind() == "parameter" {
+            if let Some(pat) = c.child_by_field_name("pattern") {
+                out.extend(pattern_bound_names(pat, src));
+            }
+        } else {
+            out.extend(pattern_bound_names(c, src));
+        }
+    }
+    out
+}
+
+/// T-RUST-19EF: whether the bare `name` at `node` is a variable bound by
+/// an enclosing closure —its parameter, or a `let` inside the closure
+/// (keyed by the enclosing block node id, from the let's end byte to the
+/// block's end)— instead of a use of the homonymous symbol. The climb
+/// stops at a `function_item`: a nested function's names are its own, and
+/// it never captures the closure's variables. Computed once per closure
+/// and per let block (see the call site) and reused by every site.
+fn closure_shadowed(
+    node: Node,
+    name: &str,
+    parents: &HashMap<usize, Node>,
+    closure_bound: &HashMap<usize, BTreeSet<String>>,
+    let_bound: &HashMap<usize, BTreeMap<String, usize>>,
+) -> bool {
+    if closure_bound.is_empty() && let_bound.is_empty() {
+        return false;
+    }
+    let pos = node.start_byte();
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        match p.kind() {
+            "function_item" => break,
+            "closure_expression" => {
+                if closure_bound
+                    .get(&p.id())
+                    .is_some_and(|s| s.contains(name))
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        if matches!(p.kind(), "block" | "closure_expression") {
+            if let Some(by_name) = let_bound.get(&p.id()) {
+                if by_name.get(name).is_some_and(|&lo| pos >= lo) {
+                    return true;
+                }
+            }
+        }
+        cur = p;
+    }
+    false
+}
+
+/// Whether a call's function is a bare identifier (through turbofish and
+/// parentheses), as opposed to a path (`x::m()`) or a method (`y.x()`),
+/// which keep counting even when a closure binds the name (19EF Do 4).
+fn bare_callee(node: Node) -> bool {
+    match node.kind() {
+        "identifier" => true,
+        "generic_function" => node
+            .child_by_field_name("function")
+            .is_some_and(bare_callee),
+        "parenthesized_expression" => children_of(node)
+            .into_iter()
+            .find(|c| c.is_named())
+            .is_some_and(bare_callee),
+        _ => false,
+    }
 }
 
 /// The bare name a call refers to: identifier callee as written,
@@ -535,7 +634,7 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
     let Some(tp) = fn_node.child_by_field_name("type_parameters") else {
         return out;
     };
-    for tpn in walk(tp) {
+    for tpn in crate::walk_nodes(tp) {
         if tpn.kind() != "type_parameter" {
             continue;
         }
@@ -546,7 +645,7 @@ fn generic_bounds(fn_node: Node, src: &str) -> BTreeMap<String, Vec<String>> {
         if pname.is_empty() {
             continue;
         }
-        for b in walk(tpn) {
+        for b in crate::walk_nodes(tpn) {
             if b.kind() != "trait_bounds" {
                 continue;
             }
@@ -574,7 +673,7 @@ fn type_trait_of(
     src: &str,
     bounds: &BTreeMap<String, Vec<String>>,
 ) -> Option<Vec<String>> {
-    for t in walk(ty) {
+    for t in crate::walk_nodes(ty) {
         if t.kind() == "dynamic_type" {
             if let Some(tr) = t
                 .child_by_field_name("trait")
@@ -594,7 +693,7 @@ fn type_trait_of(
         }
     }
     if !bounds.is_empty() {
-        for t in walk(ty) {
+        for t in crate::walk_nodes(ty) {
             if t.kind() == "type_identifier" {
                 if let Some(segs) = bounds.get(text(t, src)) {
                     return Some(segs.clone());
@@ -667,7 +766,7 @@ fn type_use_site<'a>(
         // código lo usara. Los parámetros (`<W>`) siguen cubiertos por el
         // recorte de rol `name` y por `generic_params`.
         if let Some(tp) = p.child_by_field_name("type_parameters") {
-            for t in walk(tp) {
+            for t in crate::walk_nodes(tp) {
                 if t.kind() == "type_parameter" {
                     if let Some(nm) = t.child_by_field_name("name") {
                         generic_params.insert(text(nm, src).to_owned());
@@ -731,7 +830,7 @@ fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
         let sname = text(name_node, src).to_owned();
         out.names.insert(sname.clone());
         let bounds = generic_bounds(n, src);
-        for d in walk(n) {
+        for d in crate::walk_nodes(n) {
             if d.kind() != "field_declaration" {
                 continue;
             }
@@ -754,7 +853,7 @@ fn struct_fields<'a>(nodes: &[Node<'a>], src: &str) -> StructFields<'a> {
 /// The same-file struct a type node names: first type segment (in walk
 /// order) that a `struct_item` in this file defines.
 fn struct_name_of_type(ty: Node, src: &str, names: &BTreeSet<String>) -> Option<String> {
-    for t in walk(ty) {
+    for t in crate::walk_nodes(ty) {
         if matches!(t.kind(), "type_identifier" | "scoped_type_identifier") {
             if let Some(segs) = path_segments(t, src) {
                 if let Some(last) = segs.last() {
@@ -800,7 +899,7 @@ fn enclosing_impl_type<'a>(
     while let Some(p) = parent_in(cur, parents) {
         if p.kind() == "impl_item" {
             let ty = p.child_by_field_name("type")?;
-            for t in walk(ty) {
+            for t in crate::walk_nodes(ty) {
                 if t.kind() == "type_identifier" {
                     return Some(text(t, src).to_owned());
                 }
@@ -842,7 +941,6 @@ fn unwrap_receiver<'a>(mut v: Node<'a>, src: &str) -> Option<(Node<'a>, Vec<Stri
             }
             "parenthesized_expression"
             | "reference_expression"
-            | "dereference_expression"
             | "unary_expression" => {
                 v = transparent_base(v, src)?;
             }
@@ -1305,7 +1403,7 @@ fn receiver_local_type(
 fn transparent_base<'a>(mut v: Node<'a>, src: &str) -> Option<Node<'a>> {
     loop {
         match v.kind() {
-            "parenthesized_expression" | "reference_expression" | "dereference_expression" => {
+            "parenthesized_expression" | "reference_expression" => {
                 v = children_of(v).into_iter().find(|c| c.is_named())?;
             }
             "unary_expression" => {
@@ -1339,26 +1437,579 @@ fn receiver_self_type(call: Node, src: &str, parents: &HashMap<usize, Node>) -> 
     enclosing_impl_type(call, src, parents)
 }
 
+/// T-RUST-19EB: declaración de un `struct` o de una variante de `enum`
+/// de ESTE archivo: nombre, módulo definidor, variante (`None` en un
+/// struct), campos nombrados y de tupla con su nodo de tipo, y los
+/// parámetros genéricos propios. Es la misma materia que
+/// [`struct_fields`], extendida a variantes y a la posición en tuplas.
+struct TypeDecl<'a> {
+    name: String,
+    module: Vec<String>,
+    variant: Option<String>,
+    named: Vec<(String, Node<'a>)>,
+    tuple: Vec<Node<'a>>,
+    generics: BTreeSet<String>,
+}
+
+fn generic_param_names(item: Node, src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(tp) = item.child_by_field_name("type_parameters") {
+        for t in crate::walk_nodes(tp) {
+            if t.kind() == "type_parameter" {
+                if let Some(nm) = t.child_by_field_name("name") {
+                    let n = text(nm, src);
+                    if !n.is_empty() {
+                        out.insert(n.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn collect_type_decls<'a>(
+    nodes: &[Node<'a>],
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    file_base: &[String],
+) -> Vec<TypeDecl<'a>> {
+    let mut out = Vec::new();
+    for &n in nodes {
+        if !matches!(n.kind(), "struct_item" | "enum_item") {
+            continue;
+        }
+        let Some(name_node) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let tname = text(name_node, src).to_owned();
+        if tname.is_empty() {
+            continue;
+        }
+        let mut module = file_base.to_vec();
+        module.extend(inline_mods(n, src, parents));
+        let generics = generic_param_names(n, src);
+        let fields_of = |body: Node<'a>| -> (Vec<(String, Node<'a>)>, Vec<Node<'a>>) {
+            let mut named = Vec::new();
+            let mut tuple = Vec::new();
+            match body.kind() {
+                "field_declaration_list" => {
+                    for d in children_of(body) {
+                        if d.kind() != "field_declaration" {
+                            continue;
+                        }
+                        if let (Some(f), Some(ty)) = (
+                            d.child_by_field_name("name"),
+                            d.child_by_field_name("type"),
+                        ) {
+                            named.push((text(f, src).to_owned(), ty));
+                        }
+                    }
+                }
+                "ordered_field_declaration_list" => {
+                    for c in children_of(body) {
+                        if c.is_named() {
+                            tuple.push(c);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            (named, tuple)
+        };
+        if n.kind() == "struct_item" {
+            if let Some(body) = n.child_by_field_name("body") {
+                let (named, tuple) = fields_of(body);
+                out.push(TypeDecl {
+                    name: tname,
+                    module,
+                    variant: None,
+                    named,
+                    tuple,
+                    generics,
+                });
+            }
+        } else if let Some(body) = n.child_by_field_name("body") {
+            for v in children_of(body) {
+                if v.kind() != "enum_variant" {
+                    continue;
+                }
+                let Some(vname) = v.child_by_field_name("name") else {
+                    continue;
+                };
+                let (named, tuple) = match v.child_by_field_name("body") {
+                    Some(b) => fields_of(b),
+                    None => (Vec::new(), Vec::new()),
+                };
+                out.push(TypeDecl {
+                    name: tname.clone(),
+                    module: module.clone(),
+                    variant: Some(text(vname, src).to_owned()),
+                    named,
+                    tuple,
+                    generics: generics.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19EB: lo que un patrón con tipo ya resuelto aporta a su
+/// variable: el nombre del tipo declarado, o el receptor diferido para
+/// el grafo cuando la declaración vive en otro archivo.
+#[derive(Clone)]
+enum BindTy {
+    Typed(String),
+    Deferred(PatTemplate),
+}
+
+/// T-RUST-19EB: el patrón diferido de un campo (sin la llamada: línea,
+/// método y receptor los pone el sitio).
+#[derive(Clone)]
+struct PatTemplate {
+    owner: String,
+    owner_path: String,
+    variant: String,
+    field: String,
+    index: Option<u32>,
+}
+
+/// T-RUST-19EB: una ligadura de la función con su rango visible en
+/// bytes. `pos` es el byte de la ligadura; `[lo, hi]` el alcance donde
+/// vale (el brazo, el bloque siguiente al `let`, el cuerpo del `while`).
+struct ScopedBinding {
+    name: String,
+    pos: usize,
+    lo: usize,
+    hi: usize,
+    ty: Option<BindTy>,
+}
+
+/// T-RUST-19EB: los tipos de una función: el mapa histórico de 19CO
+/// (`env`, una ligadura indudable por nombre) más las ligaduras con
+/// alcance para los nombres que salen de un patrón de campo, donde la
+/// sombra y el brazo mandan por posición y no por conteo global.
+struct FnTypes {
+    env: BTreeMap<String, String>,
+    scoped: Vec<ScopedBinding>,
+    pattern_names: BTreeSet<String>,
+}
+
+enum ScopedLookup {
+    NotPattern,
+    Untyped,
+    Typed(String),
+    Deferred(PatTemplate),
+}
+
+/// La variable ligada directamente por un subpatrón (`x`, `mut x`,
+/// `ref x`, `at @ _`, campo abreviado). Los subpatrones compuestos no
+/// ligan aquí: sus nombres quedan sin tipo, como hoy.
+fn binding_name(node: Node, src: &str) -> Option<(String, usize)> {
+    match node.kind() {
+        "identifier" | "shorthand_field_identifier" => {
+            let t = text(node, src);
+            (!t.is_empty()).then(|| (t.to_owned(), node.start_byte()))
+        }
+        "mut_pattern" | "ref_pattern" | "captured_pattern" => children_of(node)
+            .into_iter()
+            .filter(|c| c.is_named())
+            .find_map(|c| binding_name(c, src)),
+        _ => None,
+    }
+}
+
+/// Ruta calificada de un tipo escrito en `segs` desde el módulo del
+/// llamante: por `use`, por definición en este archivo, o por la
+/// resolución de rutas de siempre. `None` si no resuelve a nada propio.
+fn qualified_type_segs(
+    segs: &[String],
+    caller: &[String],
+    own_crate: Option<&str>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    mod_decls: &BTreeSet<String>,
+    same_file: &BTreeSet<String>,
+) -> Option<Vec<String>> {
+    if segs.len() == 1 {
+        if let Some(mapped) = use_map.get(&segs[0]) {
+            return resolve_path(caller, own_crate, use_map, mod_decls, mapped);
+        }
+        if same_file.contains(&segs[0]) {
+            let mut out = caller.to_vec();
+            out.push(segs[0].clone());
+            return Some(out);
+        }
+        return None;
+    }
+    if matches!(segs.first().map(String::as_str), Some("std" | "core" | "alloc")) {
+        return None;
+    }
+    resolve_path(caller, own_crate, use_map, mod_decls, segs)
+}
+
+/// T-RUST-19EB: cómo resuelve la cabeza de un patrón de struct o de
+/// variante: contra una declaración de este archivo, o diferida al
+/// grafo con la ruta del tipo (`use`, módulo o nombre pelado). Lo
+/// externo, lo genérico sin declarar y lo ambiguo no resuelven.
+enum HeadKind {
+    Decl(usize),
+    Deferred(String),
+}
+
+struct HeadInfo {
+    type_name: String,
+    variant: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_pattern_head<'a>(
+    segs_in: &[String],
+    tuple: bool,
+    pat: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    caller: &[String],
+    decls: &[TypeDecl],
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+) -> Option<(HeadKind, HeadInfo)> {
+    let mut segs = segs_in.to_vec();
+    // `Self::Red` / `Self { .. }`: el tipo es el del `impl` envolvente.
+    if segs.len() >= 2 && segs[segs.len() - 2] == "Self" {
+        let impl_ty = enclosing_impl_type(pat, src, parents)?;
+        let n = segs.len();
+        segs[n - 2] = impl_ty;
+    } else if segs.len() == 1 && segs[0] == "Self" {
+        segs[0] = enclosing_impl_type(pat, src, parents)?;
+    }
+    // (tipo, segmentos del tipo, variante, desnudo)
+    let classify = |s: &[String]| -> Option<(String, Vec<String>, Option<String>, bool)> {
+        if s.len() >= 2 && (starts_upper(&s[s.len() - 2]) || s[s.len() - 2] == "Self") {
+            Some((
+                s[s.len() - 2].clone(),
+                s[..s.len() - 1].to_vec(),
+                Some(s[s.len() - 1].clone()),
+                false,
+            ))
+        } else if tuple {
+            Some((s.last()?.clone(), s.to_vec(), None, true))
+        } else {
+            Some((s.last()?.clone(), s.to_vec(), None, s.len() == 1))
+        }
+    };
+    let (mut type_name, mut type_segs, mut variant, mut bare) = classify(&segs)?;
+    // Una variante o un struct importado por su nombre pelado
+    // (`use crate::tipos::Verdict::Red;`): la ruta del `use` clasifica.
+    if bare {
+        if let Some(mapped) = use_map.get(&type_name).cloned() {
+            if let Some((tn, ts, var, _)) = classify(&mapped) {
+                type_name = tn;
+                type_segs = ts;
+                variant = var;
+                bare = false;
+            }
+        }
+    }
+    let matches_decl = |d: &TypeDecl| -> bool {
+        if tuple {
+            // T-RUST-19EB Do 2: solo variantes de tupla de un enum.
+            if bare {
+                d.variant.as_deref() == Some(type_name.as_str())
+            } else {
+                d.name == type_name && d.variant == variant
+            }
+        } else if bare {
+            (d.name == type_name && d.variant.is_none())
+                || d.variant.as_deref() == Some(type_name.as_str())
+        } else if variant.is_some() {
+            d.name == type_name && d.variant == variant
+        } else {
+            d.name == type_name && d.variant.is_none()
+        }
+    };
+    let cand: Vec<usize> = decls
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| matches_decl(d))
+        .map(|(i, _)| i)
+        .collect();
+    let qualified = qualified_type_segs(type_segs.as_slice(), caller, own_crate, use_map, mod_decls, same_file);
+    if let Some(q) = &qualified {
+        if let Some((qname, qmod)) = q.split_last() {
+            let hit: Vec<usize> = cand
+                .iter()
+                .copied()
+                .filter(|&i| decls[i].name == *qname && decls[i].module.as_slice() == qmod)
+                .collect();
+            if hit.len() == 1 {
+                return Some((
+                    HeadKind::Decl(hit[0]),
+                    HeadInfo {
+                        type_name,
+                        variant,
+                    },
+                ));
+            }
+            if hit.len() > 1 {
+                return None;
+            }
+        }
+    }
+    if qualified.is_none() && cand.len() == 1 {
+        return Some((
+            HeadKind::Decl(cand[0]),
+            HeadInfo {
+                type_name,
+                variant,
+            },
+        ));
+    }
+    // Diferido: nunca para un enum externo ni un tipo de la prelude sin
+    // `use` ni definición que lo traiga.
+    if matches!(
+        type_segs.first().map(String::as_str),
+        Some("std" | "core" | "alloc")
+    ) {
+        return None;
+    }
+    if PRELUDE_TYPES.contains(&type_name.as_str())
+        && !same_file.contains(&type_name)
+        && !use_map.contains_key(&type_name)
+    {
+        return None;
+    }
+    let mut owner_path = qualified;
+    if owner_path.is_none() && variant.is_some() {
+        // `Verdict::Red` sin `use` que sustituya: la ruta escrita menos
+        // la variante; el grafo exige declaración única por ese nombre.
+        if let Some(mut f) = resolve_path(caller, own_crate, use_map, mod_decls, &segs) {
+            if f.len() >= 2 {
+                f.pop();
+                owner_path = Some(f);
+            }
+        }
+    }
+    let owner_path = owner_path?;
+    Some((
+        HeadKind::Deferred(owner_path.join("::")),
+        HeadInfo {
+            type_name,
+            variant,
+        },
+    ))
+}
+
+/// Una ligadura directa de un patrón de campo, con su tipo si se pudo.
+struct PatBind {
+    name: String,
+    pos: usize,
+    ty: Option<BindTy>,
+}
+
+/// T-RUST-19EB: las variables ligadas directamente por los campos de un
+/// `struct_pattern`/`tuple_struct_pattern` y el tipo declarado de cada
+/// campo. Los subpatrones anidados y las alternativas (`|`) no tipan:
+/// quedan para el recorrido de nombres de siempre, sin tipo.
+#[allow(clippy::too_many_arguments)]
+fn pattern_field_bindings<'a>(
+    pat_in: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    file_base: &[String],
+    decls: &[TypeDecl],
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+) -> Vec<PatBind> {
+    let mut pat = pat_in;
+    if pat.kind() == "match_pattern" {
+        let mut found = None;
+        for c in children_of(pat) {
+            if !c.is_named() && c.kind() == "if" {
+                break;
+            }
+            if c.is_named() {
+                found = Some(c);
+                break;
+            }
+        }
+        let Some(f) = found else { return Vec::new() };
+        pat = f;
+    }
+    if !matches!(pat.kind(), "struct_pattern" | "tuple_struct_pattern") {
+        return Vec::new();
+    }
+    let tuple = pat.kind() == "tuple_struct_pattern";
+    let Some(head) = pat.child_by_field_name("type") else {
+        return Vec::new();
+    };
+    let Some(segs) = path_segments(head, src) else {
+        return Vec::new();
+    };
+    let mut caller = file_base.to_vec();
+    caller.extend(inline_mods(pat, src, parents));
+    let Some((kind, info)) = resolve_pattern_head(
+        &segs,
+        tuple,
+        pat,
+        src,
+        parents,
+        &caller,
+        decls,
+        same_file,
+        use_map,
+        own_crate,
+        mod_decls,
+    ) else {
+        return Vec::new();
+    };
+    let template = |owner_path: &str, variant: &str, field: &str, index: Option<u32>| BindTy::Deferred(PatTemplate {
+        owner: info.type_name.clone(),
+        owner_path: owner_path.to_owned(),
+        variant: variant.to_owned(),
+        field: field.to_owned(),
+        index,
+    });
+    let mut out = Vec::new();
+    if tuple {
+        let mut pos = 0usize;
+        for c in children_of(pat) {
+            if c == head || matches!(c.kind(), "(" | ")" | ",") {
+                continue;
+            }
+            let cur = pos;
+            pos += 1;
+            let Some((name, bpos)) = binding_name(c, src) else {
+                continue;
+            };
+            let ty = match &kind {
+                HeadKind::Decl(i) => decls[*i]
+                    .tuple
+                    .get(cur)
+                    .and_then(|ty| {
+                        typed_name_of(*ty, src, &decls[*i].generics, same_file, use_map, own_crate)
+                    })
+                    .map(BindTy::Typed),
+                HeadKind::Deferred(p) => Some(template(
+                    p,
+                    info.variant.as_deref().unwrap_or(""),
+                    "",
+                    Some(cur as u32),
+                )),
+            };
+            out.push(PatBind {
+                name,
+                pos: bpos,
+                ty,
+            });
+        }
+    } else {
+        for fp in children_of(pat) {
+            if fp.kind() != "field_pattern" {
+                continue;
+            }
+            let Some(name_node) = fp.child_by_field_name("name") else {
+                continue;
+            };
+            let (field, bind) = if name_node.kind() == "shorthand_field_identifier" {
+                (text(name_node, src).to_owned(), Some(name_node))
+            } else {
+                (
+                    text(name_node, src).to_owned(),
+                    fp.child_by_field_name("pattern"),
+                )
+            };
+            let Some(bind) = bind else { continue };
+            let Some((name, bpos)) = binding_name(bind, src) else {
+                continue;
+            };
+            let ty = match &kind {
+                HeadKind::Decl(i) => decls[*i]
+                    .named
+                    .iter()
+                    .find(|(fname, _)| *fname == field)
+                    .and_then(|(_, ty)| {
+                        typed_name_of(*ty, src, &decls[*i].generics, same_file, use_map, own_crate)
+                    })
+                    .map(BindTy::Typed),
+                HeadKind::Deferred(p) => Some(template(
+                    p,
+                    info.variant.as_deref().unwrap_or(""),
+                    &field,
+                    None,
+                )),
+            };
+            out.push(PatBind {
+                name,
+                pos: bpos,
+                ty,
+            });
+        }
+    }
+    out
+}
+
+/// T-RUST-19EB: el receptor de `x.m()` contra las ligaduras con alcance
+/// de la función. Solo manda para un nombre que sale de un patrón de
+/// campo; el resto sigue con el mapa de 19CO.
+fn scoped_receiver(call: Node, src: &str, ft: &FnTypes) -> (Option<String>, ScopedLookup) {
+    let Some(func) = call.child_by_field_name("function") else {
+        return (None, ScopedLookup::NotPattern);
+    };
+    if func.kind() != "field_expression" {
+        return (None, ScopedLookup::NotPattern);
+    }
+    let Some(v) = func.child_by_field_name("value").and_then(|v| transparent_base(v, src)) else {
+        return (None, ScopedLookup::NotPattern);
+    };
+    if v.kind() != "identifier" {
+        return (None, ScopedLookup::NotPattern);
+    }
+    let name = text(v, src).to_owned();
+    if !ft.pattern_names.contains(&name) {
+        return (Some(name), ScopedLookup::NotPattern);
+    }
+    let at = call.start_byte();
+    let best = ft
+        .scoped
+        .iter()
+        .filter(|b| b.name == name && b.pos < at && b.lo <= at && at <= b.hi)
+        .min_by_key(|b| (b.hi - b.lo, std::cmp::Reverse(b.pos)));
+    let lookup = match best.and_then(|b| b.ty.clone()) {
+        Some(BindTy::Typed(t)) => ScopedLookup::Typed(t),
+        Some(BindTy::Deferred(t)) => ScopedLookup::Deferred(t),
+        None => ScopedLookup::Untyped,
+    };
+    (Some(name), lookup)
+}
+
 /// T-RUST-19CO: tipo de cada local/parámetro de una función, solo cuando es
 /// indudable: una única ligadura del nombre con tipo conocido (anotación,
 /// parámetro `x: T`/`&T`/`&mut T`, o constructor/llamada libre cuyo retorno
 /// declara el archivo) y ninguna reasignación, sombra ni ligadura de patrón
 /// que lo pise. Lo que no se sabe queda fuera, igual que hoy.
 #[allow(clippy::too_many_arguments)]
-fn local_type_env(
-    fn_node: Node,
+fn local_type_env<'a>(
+    fn_node: Node<'a>,
     src: &str,
     same_file: &BTreeSet<String>,
     use_map: &BTreeMap<String, Vec<String>>,
     own_crate: Option<&str>,
     free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
     method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
-    parents: &HashMap<usize, Node>,
+    parents: &HashMap<usize, Node<'a>>,
     // Nombres que la función liga en cualquier punto (parámetros, lets,
     // patrones): un local así sombrea a la función libre homónima. El
     // llamante ya lo recorrió una vez por función y lo reusa.
     bound_here: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
+    decls: &[TypeDecl<'a>],
+    file_base: &[String],
+    mod_decls: &BTreeSet<String>,
+) -> FnTypes {
     let generics: BTreeSet<String> = generic_bounds(fn_node, src).into_keys().collect();
     // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
     // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
@@ -1378,6 +2029,70 @@ fn local_type_env(
             bind(events, name, None);
         }
     };
+    // T-RUST-19EB: las mismas ligaduras con alcance visible, para los
+    // nombres que salen de un patrón de campo (el mapa de arriba sigue
+    // descartando todo nombre con más de un evento, patrón incluido).
+    let mut scoped: Vec<ScopedBinding> = Vec::new();
+    let mut pattern_names_set: BTreeSet<String> = BTreeSet::new();
+    let block_end = |node: Node| -> usize {
+        let mut cur = node;
+        while let Some(p) = parent_in(cur, parents) {
+            if p.kind() == "block" {
+                return p.end_byte();
+            }
+            cur = p;
+        }
+        fn_node.end_byte()
+    };
+    let push_scoped = |scoped: &mut Vec<ScopedBinding>,
+                       pattern_names_set: &mut BTreeSet<String>,
+                       pat: Node,
+                       lo: usize,
+                       hi: usize,
+                       extract: bool,
+                       src: &str,
+                       parents: &HashMap<usize, Node<'a>>,
+                       file_base: &[String],
+                       decls: &[TypeDecl<'a>],
+                       same_file: &BTreeSet<String>,
+                       use_map: &BTreeMap<String, Vec<String>>,
+                       own_crate: Option<&str>,
+                       mod_decls: &BTreeSet<String>| {
+        let binds = if extract {
+            pattern_field_bindings(
+                pat, src, parents, file_base, decls, same_file, use_map, own_crate, mod_decls,
+            )
+        } else {
+            Vec::new()
+        };
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for b in &binds {
+            seen.insert(b.name.clone());
+            if b.ty.is_some() {
+                pattern_names_set.insert(b.name.clone());
+            }
+            scoped.push(ScopedBinding {
+                name: b.name.clone(),
+                pos: b.pos,
+                lo,
+                hi,
+                ty: b.ty.clone(),
+            });
+        }
+        let mut names = BTreeSet::new();
+        pattern_names(pat, src, &mut names);
+        for name in names {
+            if !seen.contains(&name) {
+                scoped.push(ScopedBinding {
+                    name,
+                    pos: pat.start_byte(),
+                    lo,
+                    hi,
+                    ty: None,
+                });
+            }
+        }
+    };
     let params = fn_node.child_by_field_name("parameters");
     if let Some(params) = params {
         for p in children_of(params) {
@@ -1392,8 +2107,32 @@ fn local_type_env(
             };
             if pat.kind() == "identifier" {
                 let t = typed_name_of(ty, src, &generics, same_file, use_map, own_crate);
-                bind(&mut events, text(pat, src).to_owned(), t);
+                let nm = text(pat, src).to_owned();
+                scoped.push(ScopedBinding {
+                    name: nm.clone(),
+                    pos: pat.start_byte(),
+                    lo: fn_node.start_byte(),
+                    hi: fn_node.end_byte(),
+                    ty: t.clone().map(BindTy::Typed),
+                });
+                bind(&mut events, nm, t);
             } else {
+                push_scoped(
+                    &mut scoped,
+                    &mut pattern_names_set,
+                    pat,
+                    fn_node.start_byte(),
+                    fn_node.end_byte(),
+                    false,
+                    src,
+                    parents,
+                    file_base,
+                    decls,
+                    same_file,
+                    use_map,
+                    own_crate,
+                    mod_decls,
+                );
                 bind_pattern(&mut events, pat);
             }
         }
@@ -1407,8 +2146,59 @@ fn local_type_env(
                 // del cuerpo deja de ser la de afuera (Do 3: closures no se tipan).
                 if parent_in(n, parents).map(|p| p.kind()) == Some("closure_parameters") {
                     if let Some(pat) = n.child_by_field_name("pattern") {
+                        let mut clo = n;
+                        while let Some(p) = parent_in(clo, parents) {
+                            if p.kind() == "closure_expression" {
+                                clo = p;
+                                break;
+                            }
+                            clo = p;
+                        }
+                        push_scoped(
+                            &mut scoped,
+                            &mut pattern_names_set,
+                            pat,
+                            clo.start_byte(),
+                            clo.end_byte(),
+                            false,
+                            src,
+                            parents,
+                            file_base,
+                            decls,
+                            same_file,
+                            use_map,
+                            own_crate,
+                            mod_decls,
+                        );
                         bind_pattern(&mut events, pat);
                     }
+                }
+            }
+            // `|x| …` sin tipo: la gramática deja el patrón suelto, sin
+            // `parameter`, y también liga su nombre dentro de la clausura.
+            "closure_parameters" => {
+                let clo = parent_in(n, parents).unwrap_or(n);
+                for pat in children_of(n) {
+                    if !pat.is_named() || pat.kind() == "parameter" {
+                        continue;
+                    }
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        clo.start_byte(),
+                        clo.end_byte(),
+                        false,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
+                    bind_pattern(&mut events, pat);
                 }
             }
             "let_declaration" => {
@@ -1416,7 +2206,27 @@ fn local_type_env(
                     continue;
                 };
                 if pat.kind() != "identifier" {
+                    // Incluye el `let … else`: la variable vale desde el
+                    // fin del `let` hasta el fin del bloque envolvente.
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        n.end_byte(),
+                        block_end(n),
+                        true,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
                     bind_pattern(&mut events, pat);
+                    // El valor también se recorre: puede traer un `match`.
+                    stack.extend(children_of(n));
                     continue;
                 }
                 let ty = if let Some(ty) = n.child_by_field_name("type") {
@@ -1429,16 +2239,101 @@ fn local_type_env(
                 } else {
                     None
                 };
-                bind(&mut events, text(pat, src).to_owned(), ty);
+                let nm = text(pat, src).to_owned();
+                scoped.push(ScopedBinding {
+                    name: nm.clone(),
+                    pos: pat.start_byte(),
+                    lo: n.end_byte(),
+                    hi: block_end(n),
+                    ty: ty.clone().map(BindTy::Typed),
+                });
+                bind(&mut events, nm, ty);
             }
-            "let_condition" | "for_expression" | "match_arm" => {
+            "let_condition" => {
                 if let Some(pat) = n.child_by_field_name("pattern") {
+                    // `if let` vale en la consecuencia; `while let`, en el cuerpo.
+                    let scope = parent_in(n, parents).and_then(|p| {
+                        p.child_by_field_name("consequence")
+                            .or_else(|| p.child_by_field_name("body"))
+                    });
+                    let (lo, hi) = scope
+                        .map(|s| (s.start_byte(), s.end_byte()))
+                        .unwrap_or((n.start_byte(), fn_node.end_byte()));
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        lo,
+                        hi,
+                        true,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
+                    bind_pattern(&mut events, pat);
+                }
+            }
+            "for_expression" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    let (lo, hi) = n
+                        .child_by_field_name("body")
+                        .map(|s| (s.start_byte(), s.end_byte()))
+                        .unwrap_or((n.start_byte(), fn_node.end_byte()));
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        lo,
+                        hi,
+                        false,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
+                    bind_pattern(&mut events, pat);
+                }
+            }
+            "match_arm" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        n.start_byte(),
+                        n.end_byte(),
+                        true,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
                     bind_pattern(&mut events, pat);
                 }
             }
             "assignment_expression" | "compound_assignment_expr" => {
                 if let Some(left) = n.child_by_field_name("left") {
                     if left.kind() == "identifier" {
+                        scoped.push(ScopedBinding {
+                            name: text(left, src).to_owned(),
+                            pos: left.start_byte(),
+                            lo: n.start_byte(),
+                            hi: block_end(n),
+                            ty: None,
+                        });
                         bind(&mut events, text(left, src).to_owned(), None);
                     }
                 }
@@ -1447,13 +2342,18 @@ fn local_type_env(
         }
         stack.extend(children_of(n));
     }
-    events
+    let env = events
         .into_iter()
         .filter_map(|(name, evs)| match evs.as_slice() {
             [Some(t)] => Some((name, t.clone())),
             _ => None,
         })
-        .collect()
+        .collect();
+    FnTypes {
+        env,
+        scoped,
+        pattern_names: pattern_names_set,
+    }
 }
 
 /// Rust keywords and boolean literals: never value uses inside macro token
@@ -1721,11 +2621,7 @@ fn use_argument(node: Node) -> Option<Node> {
         return Some(arg);
     }
     children_of(node).into_iter().find(|c| {
-        c.is_named()
-            && !matches!(
-                c.kind(),
-                "visibility_modifier" | "use" | "attribute_item" | "comment"
-            )
+        c.is_named() && !matches!(c.kind(), "visibility_modifier" | "use" | "attribute_item")
     })
 }
 
@@ -1911,7 +2807,7 @@ fn preceding_attr_items(node: Node) -> Vec<Node> {
     while let Some(sib) = cur.prev_sibling() {
         match sib.kind() {
             "attribute_item" => items.push(sib),
-            "comment" => {}
+            "line_comment" | "block_comment" => {}
             _ => break,
         }
         cur = sib;
@@ -1920,9 +2816,9 @@ fn preceding_attr_items(node: Node) -> Vec<Node> {
     items
 }
 
-/// Whether `attr` is `#[cfg(test)]` (any shape mentioning `test`): the
-/// head must be `cfg`, so `#[cfg(feature = "x")]` never matches, and the
-/// token tree must mention `test`.
+/// Whether `attr` is a `cfg` whose predicate asks for `test`: the token, at
+/// any depth, not under a `not(…)`. `#[cfg(not(test))]` is product code and
+/// `#[cfg(feature = "test")]` names a feature.
 fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
     let mut inner = None;
     for c in children_of(attr) {
@@ -1935,18 +2831,37 @@ fn is_cfg_test_attr(attr: Node, src: &str) -> bool {
         return false;
     };
     let mut head_ok = false;
-    let mut test_mentioned = false;
+    let mut asks_test = false;
     for c in children_of(inner) {
         if !c.is_named() {
             continue;
         }
         if c.kind() == "identifier" && text(c, src) == "cfg" {
             head_ok = true;
-        } else if c.kind() == "token_tree" && text(c, src).contains("test") {
-            test_mentioned = true;
+        } else if c.kind() == "token_tree" {
+            asks_test = predicate_asks_test(c, src, false);
         }
     }
-    head_ok && test_mentioned
+    head_ok && asks_test
+}
+
+fn predicate_asks_test(tree: Node, src: &str, negated: bool) -> bool {
+    let mut head = "";
+    for c in children_of(tree) {
+        match c.kind() {
+            "identifier" => {
+                head = text(c, src);
+                if head == "test" && !negated {
+                    return true;
+                }
+            }
+            "token_tree" if predicate_asks_test(c, src, negated != (head == "not")) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `node` itself carries `#[cfg(test)]` on its preceding attrs.
@@ -2402,49 +3317,29 @@ fn attr_string_refs(token_text: &str, claves: &[&str]) -> Vec<(String, Vec<Strin
     out
 }
 
-/// `(name, segments)` referenciados por un `attribute_item`
-/// `#[serde(...)]`: `None` cuando el atributo no es `serde` o no trae
-/// token tree. La cabeza puede venir calificada (`last_segment` la
-/// normaliza); el token tree trae los pares `clave = "ruta"`.
-fn serde_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
-    let attr = children_of(node)
-        .into_iter()
-        .find(|c| c.is_named() && c.kind() == "attribute")?;
-    let head = children_of(attr).into_iter().find(|c| c.is_named())?;
-    if last_segment(text(head, src)) != "serde" {
-        return None;
-    }
-    let token = children_of(attr)
-        .into_iter()
-        .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(attr_string_refs(text(token, src), SERDE_REF_KEYS))
-}
-
 /// Claves de clap cuyo string nombra una función (T-RUST-19M): solo
-/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`). Comparte
-/// el escáner `attr_string_refs` con serde (misma forma y mismo veto).
+/// `value_parser = "ruta"` (`#[arg(value_parser = "valida")]`).
 const CLAP_REF_KEYS: &[&str] = &["value_parser"];
 
-/// `(name, segments)` referenciados por un `attribute_item` de clap
-/// (`#[arg(...)]`, `#[command(...)]`, `#[Parser(...)]`, `#[Args(...)]`):
-/// `None` cuando la cabeza no es clap o no trae token tree. La cabeza se
-/// normaliza con `last_segment`; el token tree trae `value_parser = "ruta"`.
-fn clap_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
+/// `(name, segments)` que un `attribute_item` de serde o de clap nombra en
+/// pares `clave = "ruta"`: `None` cuando la cabeza (que puede venir
+/// calificada: `last_segment` la normaliza) es otra o no trae token tree.
+fn string_attr_sites(node: Node, src: &str) -> Option<Vec<(String, Vec<String>)>> {
     let attr = children_of(node)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "attribute")?;
     let head = children_of(attr).into_iter().find(|c| c.is_named())?;
-    let head_name = last_segment(text(head, src));
-    if !matches!(
-        head_name.as_str(),
-        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap"
-    ) {
-        return None;
-    }
+    let claves = match last_segment(text(head, src)).as_str() {
+        "serde" => SERDE_REF_KEYS,
+        "arg" | "command" | "Parser" | "Args" | "Subcommand" | "ValueEnum" | "clap" => {
+            CLAP_REF_KEYS
+        }
+        _ => return None,
+    };
     let token = children_of(attr)
         .into_iter()
         .find(|c| c.is_named() && c.kind() == "token_tree")?;
-    Some(attr_string_refs(text(token, src), CLAP_REF_KEYS))
+    Some(attr_string_refs(text(token, src), claves))
 }
 
 /// Paths en posición de valor dentro de un token tree de atributo
@@ -2757,16 +3652,11 @@ fn in_test_scope(node: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
         if !c.is_named() {
             continue;
         }
-        if c.kind() == "attribute_item" {
-            if is_cfg_test_attr(c, src) {
-                return true;
-            }
-            continue;
+        match c.kind() {
+            "inner_attribute_item" if is_cfg_test_attr(c, src) => return true,
+            "inner_attribute_item" | "line_comment" | "block_comment" => {}
+            _ => break,
         }
-        if c.kind() == "comment" {
-            continue;
-        }
-        break;
     }
     false
 }
@@ -2798,7 +3688,7 @@ fn code_children(node: Node) -> Vec<Node> {
     children_of(node)
         .into_iter()
         .filter(|c| {
-            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment" | "comment")
+            c.is_named() && !matches!(c.kind(), "line_comment" | "block_comment")
         })
         .collect()
 }
@@ -3076,7 +3966,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         if name.is_empty() {
             continue;
         }
-        for sub in walk(n) {
+        for sub in crate::walk_nodes(n) {
             if sub.kind() != "macro_rule" {
                 continue;
             }
@@ -3229,7 +4119,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         if n.kind() != "use_declaration" {
             continue;
         }
-        for sub in walk(n) {
+        for sub in crate::walk_nodes(n) {
             if sub.kind() != "use_as_clause" {
                 continue;
             }
@@ -3246,19 +4136,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         }
     }
 
-    // Branches: one `cond#i` per `if`/`while` in walk order, by line.
-    let mut cond = 0usize;
-    let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
-    for &n in &nodes {
-        if matches!(n.kind(), "if_expression" | "while_expression") {
-            branches_map.insert(line_of(n), format!("cond#{cond}"));
-            cond += 1;
-        }
-    }
-    let branches: Vec<BranchMark> = branches_map
-        .into_iter()
-        .map(|(line, mark)| BranchMark { line, mark })
-        .collect();
+    let branches = crate::if_branches(&nodes, "if_expression");
 
     // One site's resolved qualified path: the caller module is the file
     // base plus the inline `mod`s enclosing the site; a bare name binds
@@ -3298,6 +4176,46 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // `self.f.m()` / `ctx.f.m()` chains (T-RUST-04Q3 (c)).
     let sfields = struct_fields(&nodes, src);
 
+    // T-RUST-19EB: declaraciones de structs/variantes de este archivo y
+    // su exportación para el grafo. Solo viajan los campos cuyo tipo
+    // simple es del proyecto y no genérico (el mismo criterio de
+    // `typed_name_of`); el tipo «de tupla» de un struct no viaja (Do 2
+    // solo cubre variantes de tupla de un enum).
+    let type_decls = collect_type_decls(&nodes, src, &parents, &file_base);
+    let mut decl_fields: Vec<DeclField> = Vec::new();
+    for d in &type_decls {
+        let variant = d.variant.clone().unwrap_or_default();
+        let exporta = |ty: Node, decl_fields: &mut Vec<DeclField>, field: String, index: Option<u32>| {
+            if let Some(tname) =
+                typed_name_of(ty, src, &d.generics, &same_file, &use_map, own_crate.as_deref())
+            {
+                let type_path = simple_type_segs(ty, src)
+                    .and_then(|s| {
+                        let p = resolve_site(ty, Some(s));
+                        (!p.is_empty()).then_some(p)
+                    })
+                    .unwrap_or_else(|| tname.clone());
+                decl_fields.push(DeclField {
+                    owner: d.name.clone(),
+                    module: d.module.join("::"),
+                    variant: variant.clone(),
+                    field,
+                    index,
+                    type_name: tname,
+                    type_path,
+                });
+            }
+        };
+        for (fname, ty) in &d.named {
+            exporta(*ty, &mut decl_fields, fname.clone(), None);
+        }
+        if d.variant.is_some() {
+            for (i, ty) in d.tuple.iter().enumerate() {
+                exporta(*ty, &mut decl_fields, String::new(), Some(i as u32));
+            }
+        }
+    }
+
     // T-RUST-19CO: retornos declarados por las firmas del archivo (libres y
     // con dueño) y el tipo de cada local/parámetro por función. Una sola
     // pasada por función; el bucle de sitios solo consulta.
@@ -3316,7 +4234,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             None => free_returns.entry(fname).or_default().push(rk),
         }
     }
-    let mut fn_types: HashMap<usize, BTreeMap<String, String>> = HashMap::new();
+    let mut fn_types: HashMap<usize, FnTypes> = HashMap::new();
     for &n in &function_nodes {
         let env = local_type_env(
             n,
@@ -3328,8 +4246,74 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             &method_returns,
             &parents,
             &fn_bound[&n.id()],
+            &type_decls,
+            &file_base,
+            &mod_decls,
         );
         fn_types.insert(n.id(), env);
+    }
+
+    // T-RUST-19EF: lo ligado por cada clausura, calculado una vez aquí y
+    // reusado por cada sitio de abajo. Los parámetros de cada clausura y,
+    // por bloque, los `let` que viven dentro de una clausura (desde el
+    // fin del `let` hasta el fin de su bloque). El grafo recorta los
+    // locales por función (`locales`): meter ahí estos nombres taparía
+    // usos reales fuera de la clausura, así que se resuelve aquí, donde
+    // se ve la clausura. Los `let` de la función no entran: ya los
+    // recorta `locales` como hoy.
+    let mut closure_bound: HashMap<usize, BTreeSet<String>> = HashMap::new();
+    for &n in &nodes {
+        if n.kind() == "closure_expression" {
+            let bound = closure_bound_names(n, src);
+            if !bound.is_empty() {
+                closure_bound.insert(n.id(), bound);
+            }
+        }
+    }
+    let mut closure_let_bound: HashMap<usize, BTreeMap<String, usize>> = HashMap::new();
+    for &n in &nodes {
+        if n.kind() != "let_declaration" {
+            continue;
+        }
+        // Solo los `let` dentro de una clausura, sin cruzar una fn.
+        let mut cur = n;
+        let mut scope: Option<Node> = None;
+        let mut in_closure = false;
+        while let Some(p) = parent_in(cur, &parents) {
+            match p.kind() {
+                "function_item" => break,
+                "closure_expression" => {
+                    in_closure = true;
+                    if scope.is_none() {
+                        scope = Some(p);
+                    }
+                    break;
+                }
+                "block" => {
+                    if scope.is_none() {
+                        scope = Some(p);
+                    }
+                }
+                _ => {}
+            }
+            cur = p;
+        }
+        if !in_closure {
+            continue;
+        }
+        let Some(scope) = scope else { continue };
+        let Some(pat) = n.child_by_field_name("pattern") else {
+            continue;
+        };
+        let names = pattern_bound_names(pat, src);
+        let lo = n.end_byte();
+        let by_name = closure_let_bound.entry(scope.id()).or_default();
+        for name in names {
+            let entry = by_name.entry(name).or_insert(lo);
+            if lo < *entry {
+                *entry = lo;
+            }
+        }
     }
 
     // Reference sites: calls and named-type constructions (with their
@@ -3340,6 +4324,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // ANOTHER file of the crate, in walk order (same-file invocations
     // travel as firm `ref_sites` above and are never recorded here).
     let mut usos_macro: Vec<MacroUse> = Vec::new();
+    // T-RUST-19EB: métodos sobre variables de patrón cuyo campo se
+    // declara en otro archivo; el grafo los resuelve contra
+    // `decl_fields` de todo el crate.
+    let mut pattern_receivers: Vec<PatternReceiver> = Vec::new();
     // `local_bindings` por función, calculado en el primer sitio que lo pide
     // y reusado por el resto de los sitios de esa misma función.
     let mut local_bindings_memo: HashMap<usize, LocalBindings> = HashMap::new();
@@ -3351,7 +4339,22 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let mut segs = func.and_then(|f| call_path_segments(f, src));
                 let written_path = segs.is_some();
                 if let Some(name) = name {
-                    if !name.is_empty() && !under_non_use(n, &non_use) {
+                    // T-RUST-19EF: llamar por el nombre pelado a la variable
+                    // que la clausura liga (`|x| x()`) no es uso del símbolo
+                    // homónimo. Una ruta (`x::m()`) o un método (`y.x()`)
+                    // sí siguen contando (Do 4): solo se salta el pelado.
+                    let callee_es_variable = func.is_some_and(bare_callee)
+                        && closure_shadowed(
+                            n,
+                            &name,
+                            &parents,
+                            &closure_bound,
+                            &closure_let_bound,
+                        );
+                    if !name.is_empty()
+                        && !callee_es_variable
+                        && !under_non_use(n, &non_use)
+                    {
                         // T-RUST-04Q2 T2: a method call through the trait
                         // the receiver indicates (`self` in `impl Trait` /
                         // `trait`, a generic- or `dyn Trait`-typed
@@ -3378,10 +4381,41 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 segs = Some(vec![t, name.clone()]);
                             }
                         }
+                        // T-RUST-19EB: una variable salida de un patrón de
+                        // campo vale solo en su brazo y se sombrea por
+                        // alcance; si su declaración vive en otro archivo
+                        // el sitio deja el receptor diferido para el grafo.
                         if segs.is_none() {
                             if let Some(fnode) = enclosing_fn(n, &parents) {
-                                if let Some(env) = fn_types.get(&fnode.id()) {
-                                    if let Some(t) = receiver_local_type(n, src, env) {
+                                if let Some(ft) = fn_types.get(&fnode.id()) {
+                                    let (recv, lookup) = scoped_receiver(n, src, ft);
+                                    match lookup {
+                                        ScopedLookup::Typed(t) => {
+                                            segs = Some(vec![t, name.clone()]);
+                                        }
+                                        ScopedLookup::Deferred(tpl) => {
+                                            if let Some(receiver) = recv {
+                                                pattern_receivers.push(PatternReceiver {
+                                                    line: line_of(n),
+                                                    method: name.clone(),
+                                                    receiver,
+                                                    owner: tpl.owner,
+                                                    owner_path: tpl.owner_path,
+                                                    variant: tpl.variant,
+                                                    field: tpl.field,
+                                                    index: tpl.index,
+                                                });
+                                            }
+                                        }
+                                        ScopedLookup::NotPattern | ScopedLookup::Untyped => {}
+                                    }
+                                }
+                            }
+                        }
+                        if segs.is_none() {
+                            if let Some(fnode) = enclosing_fn(n, &parents) {
+                                if let Some(ft) = fn_types.get(&fnode.id()) {
+                                    if let Some(t) = receiver_local_type(n, src, &ft.env) {
                                         segs = Some(vec![t, name.clone()]);
                                     }
                                 }
@@ -3679,19 +4713,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 // T-RUST-19M: `#[arg(value_parser = "f")]` de clap nombra
                 // igual una función; misma forma y mismo veto.
                 if !under_non_use(n, &non_use) {
-                    if let Some(refs) = serde_attr_sites(n, src) {
-                        for (name, segs) in refs {
-                            let path = resolve_site(n, Some(segs));
-                            ref_sites.push(RefSite {
-                                line: line_of(n),
-                                name,
-                                fuerza: 1.0,
-                                lexico: true,
-                                path,
-                            });
-                        }
-                    }
-                    if let Some(refs) = clap_attr_sites(n, src) {
+                    if let Some(refs) = string_attr_sites(n, src) {
                         for (name, segs) in refs {
                             let path = resolve_site(n, Some(segs));
                             ref_sites.push(RefSite {
@@ -3793,25 +4815,47 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     .is_some_and(|p| role_field(p, top) == Some("pattern"));
                 if is_head {
                     if let Some((name, segs)) = expr_use_site(n, src, &parents, &non_use) {
-                        let segs = segs.or_else(|| Some(vec![name.clone()]));
-                        let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
-                        let path = resolve_site(n, segs);
-                        ref_sites.push(RefSite {
-                            line: line_of(n),
-                            name,
-                            fuerza: 1.0,
-                            lexico: true,
-                            path,
-                        });
-                        if let Some((qname, qsegs)) = qualifier {
-                            let qpath = resolve_site(n, Some(qsegs));
+                        // T-RUST-19EF: un identificador pelado (`x`, `x.campo`,
+                        // `x.m()` como receptor, `f(x)`) cuyo nombre liga la
+                        // clausura envolvente —parámetro o `let` interior— es
+                        // la variable, no un uso del símbolo homónimo; eso
+                        // incluye el propio identificador que liga (`|x|`).
+                        // Una ruta escrita (`x::m`, `Tipo::x`, más de un
+                        // segmento) sigue contando aunque la clausura ligue
+                        // el primer segmento (Do 4).
+                        let pelado = match &segs {
+                            None => true,
+                            Some(s) => s.len() <= 1,
+                        };
+                        let variable_ligada = pelado
+                            && closure_shadowed(
+                                n,
+                                &name,
+                                &parents,
+                                &closure_bound,
+                                &closure_let_bound,
+                            );
+                        if !variable_ligada {
+                            let segs = segs.or_else(|| Some(vec![name.clone()]));
+                            let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
+                            let path = resolve_site(n, segs);
                             ref_sites.push(RefSite {
                                 line: line_of(n),
-                                name: qname,
+                                name,
                                 fuerza: 1.0,
                                 lexico: true,
-                                path: qpath,
+                                path,
                             });
+                            if let Some((qname, qsegs)) = qualifier {
+                                let qpath = resolve_site(n, Some(qsegs));
+                                ref_sites.push(RefSite {
+                                    line: line_of(n),
+                                    name: qname,
+                                    fuerza: 1.0,
+                                    lexico: true,
+                                    path: qpath,
+                                });
+                            }
                         }
                     } else if in_pattern && !under_non_use(n, &non_use) {
                         if let Some(segs) = path_segments(top, src) {
@@ -3960,6 +5004,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         waits: Vec::new(),
         suspense: Vec::new(),
         directive: String::new(),
+        // T-RUST-19EB: campos declarados y receptores de patrón diferidos.
+        decl_fields,
+        pattern_receivers,
     })
 }
 
@@ -4178,7 +5225,7 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
     };
     let diff = changed_lines(before, after);
     let mut out = Vec::new();
-    for n in walk(tree.root_node()) {
+    for n in crate::walk_nodes(tree.root_node()) {
         match n.kind() {
             "match_expression" => {
                 let Some(body) = n.child_by_field_name("body") else { continue };
@@ -4200,16 +5247,11 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
                     if touched {
                         continue;
                     }
-                    let mut label = arm
+                    // `match_pattern` trae la guarda: `x if cond`.
+                    let label = arm
                         .child_by_field_name("pattern")
                         .map(|p| norm(text(p, after)))
                         .unwrap_or_default();
-                    // The guard is a sibling `match_guard` in this grammar,
-                    // not a field: `if cond` travels with the pattern.
-                    if let Some(g) = children_of(*arm).into_iter().find(|c| c.kind() == "match_guard") {
-                        label.push(' ');
-                        label.push_str(&norm(text(g, after)));
-                    }
                     out.push(UntouchedArm {
                         line: line_of(*arm),
                         arm: label,
@@ -4269,4 +5311,878 @@ pub fn untouched_arms(before: &str, after: &str) -> Vec<UntouchedArm> {
         }
     }
     out
+}
+
+// ------------------------------------------------------------- invocaciones
+
+/// Un enlace `let`/`const`/`static` de un nombre a una expresión, con su
+/// ámbito y su posición: vale el último antes del uso.
+struct Enlace<'a> {
+    scope: Option<Node<'a>>,
+    name: String,
+    at: usize,
+    value: Node<'a>,
+}
+
+/// Ámbito de una expresión Rust: la función o closure que la contiene;
+/// `None` en el módulo (ahí viven los `const`/`static`).
+fn scope_de(n: Node<'_>) -> Option<Node<'_>> {
+    let mut cur = n.parent();
+    while let Some(x) = cur {
+        if matches!(x.kind(), "function_item" | "closure_expression") {
+            return Some(x);
+        }
+        cur = x.parent();
+    }
+    None
+}
+
+fn enlaces<'a>(root: Node<'a>, src: &str) -> Vec<Enlace<'a>> {
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        let (nombre, valor) = match n.kind() {
+            "let_declaration" => {
+                let (Some(p), Some(v)) = (
+                    n.child_by_field_name("pattern"),
+                    n.child_by_field_name("value"),
+                ) else {
+                    continue;
+                };
+                // `let mut c`: el patrón ya es el identificador; un patrón
+                // compuesto (`let (a, b)`) no liga un nombre solo.
+                if p.kind() != "identifier" {
+                    continue;
+                }
+                (p, v)
+            }
+            "const_item" | "static_item" => {
+                let (Some(p), Some(v)) = (
+                    n.child_by_field_name("name"),
+                    n.child_by_field_name("value"),
+                ) else {
+                    continue;
+                };
+                (p, v)
+            }
+            _ => continue,
+        };
+        out.push(Enlace {
+            scope: scope_de(n),
+            name: text(nombre, src).to_owned(),
+            at: n.start_byte(),
+            value: valor,
+        });
+    }
+    out
+}
+
+/// El último enlace de `name` antes de `at` en el mismo ámbito (o en el
+/// módulo, donde viven los `const`).
+fn enlace_antes<'n, 'e>(
+    enlaces: &'e [Enlace<'n>],
+    name: &str,
+    at: usize,
+    scope: Option<Node<'n>>,
+) -> Option<&'e Enlace<'n>> {
+    enlaces
+        .iter()
+        .filter(|e| e.name == name && e.at < at && (e.scope == scope || e.scope.is_none()))
+        .max_by_key(|e| (e.scope == scope, e.at))
+}
+
+/// Prefijo literal de un arreglo y si trae alguna opción (`-…`): un arreglo
+/// de argumentos de comando casi siempre la trae, una tabla de subcomandos
+/// no. Los comentarios no son elementos.
+fn arreglo_literal(n: Node, src: &str) -> (Vec<String>, bool) {
+    let mut palabras = Vec::new();
+    let mut flag = false;
+    let mut cortado = false;
+    for c in crate::invocaciones::named_children(n) {
+        if c.is_extra() {
+            continue;
+        }
+        let Some(w) = literal_rust(c, src) else {
+            cortado = true;
+            continue;
+        };
+        if w.starts_with('-') {
+            flag = true;
+            cortado = true;
+        } else if !cortado {
+            palabras.push(w);
+        }
+    }
+    (palabras, flag)
+}
+
+/// Las palabras de un arreglo, siguiendo `&[...]`, `vec![...]` y variables
+/// ligadas a un arreglo, y si trae alguna opción.
+fn palabras_arreglo<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    at: usize,
+    vistos: &mut BTreeSet<usize>,
+) -> Option<(Vec<String>, bool)> {
+    match n.kind() {
+        "array_expression" => Some(arreglo_literal(n, src)),
+        "macro_invocation" => {
+            // `vec![...]`: el arreglo construido por la macro.
+            let m = n.child_by_field_name("macro")?;
+            if text(m, src) != "vec" {
+                return None;
+            }
+            let tt = crate::invocaciones::named_children(n)
+                .into_iter()
+                .find(|c| c.kind() == "token_tree")?;
+            Some(arreglo_literal(tt, src))
+        }
+        "reference_expression" | "parenthesized_expression" => {
+            let inner = n
+                .child_by_field_name("value")
+                .or_else(|| n.named_child(0))?;
+            palabras_arreglo(inner, src, enlaces, at, vistos)
+        }
+        "identifier" => {
+            let e = enlace_antes(enlaces, text(n, src), at, scope_de(n))?;
+            if !vistos.insert(e.at) {
+                return None;
+            }
+            palabras_arreglo(e.value, src, enlaces, e.at, vistos)
+        }
+        _ => None,
+    }
+}
+
+/// Un `Command` evaluado: el binario, si es literal, y las palabras que su
+/// cadena de métodos agrega.
+#[derive(Default)]
+struct Comando {
+    binario: Option<String>,
+    palabras: Vec<String>,
+}
+
+/// Una llamada `c.arg(…)`/`c.args(…)` sobre una variable, con su ámbito y su
+/// posición: un `Command` armado por partes.
+struct Mutacion<'a> {
+    scope: Option<Node<'a>>,
+    name: String,
+    at: usize,
+    call: Node<'a>,
+}
+
+/// Las mutaciones `var.arg(…)`/`var.args(…)` del archivo, en orden.
+fn mutaciones<'a>(root: Node<'a>, src: &str) -> Vec<Mutacion<'a>> {
+    let mut out = Vec::new();
+    for n in crate::walk_nodes(root) {
+        if n.kind() != "call_expression" {
+            continue;
+        }
+        let Some(func) = n.child_by_field_name("function") else {
+            continue;
+        };
+        if func.kind() != "field_expression" {
+            continue;
+        }
+        let Some(val) = func.child_by_field_name("value") else {
+            continue;
+        };
+        if val.kind() != "identifier" {
+            continue;
+        }
+        let campo = func
+            .child_by_field_name("field")
+            .map(|f| text(f, src))
+            .unwrap_or("");
+        if !matches!(campo, "arg" | "args") {
+            continue;
+        }
+        out.push(Mutacion {
+            scope: scope_de(n),
+            name: text(val, src).to_owned(),
+            at: val.start_byte(),
+            call: n,
+        });
+    }
+    out
+}
+
+/// Suma a `c` lo que una mutación previa de la misma variable agregó.
+fn suma_mutacion<'n>(
+    c: &mut Comando,
+    call: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    vistos: &mut BTreeSet<usize>,
+) {
+    let Some(func) = call.child_by_field_name("function") else {
+        return;
+    };
+    let campo = func
+        .child_by_field_name("field")
+        .map(|f| text(f, src))
+        .unwrap_or("");
+    match campo {
+        "arg" => {
+            if let Some(w) = primer_argumento(call).and_then(|a| literal_rust(a, src)) {
+                if !w.starts_with('-') {
+                    c.palabras.push(w);
+                }
+            }
+        }
+        "args" => {
+            if let Some(a) = primer_argumento(call) {
+                if let Some((ws, _)) = palabras_arreglo(a, src, enlaces, call.start_byte(), vistos) {
+                    c.palabras.extend(ws);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn es_command_new(func: Node, src: &str) -> bool {
+    if func.kind() != "scoped_identifier" {
+        return false;
+    }
+    let Some(name) = func.child_by_field_name("name") else {
+        return false;
+    };
+    text(name, src) == "new"
+        && func
+            .child_by_field_name("path")
+            .is_some_and(|p| last_segment(text(p, src)) == "Command")
+}
+
+/// Evalúa una expresión como comando: `Command::new(…)` más toda su cadena de
+/// métodos. Los métodos que no son `arg`/`args` (`env`, `current_dir`,
+/// `status`, …) conservan lo acumulado en vez de cortar la cadena.
+fn comando<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    muts: &[Mutacion<'n>],
+    vistos: &mut BTreeSet<usize>,
+) -> Option<Comando> {
+    match n.kind() {
+        "call_expression" => {
+            let func = n.child_by_field_name("function")?;
+            if func.kind() == "field_expression" {
+                let mut c = comando(func.child_by_field_name("value")?, src, enlaces, muts, vistos)?;
+                let field = func
+                    .child_by_field_name("field")
+                    .map(|f| text(f, src))
+                    .unwrap_or("");
+                match field {
+                    "arg" => {
+                        let Some(w) = primer_argumento(n).and_then(|a| literal_rust(a, src))
+                        else {
+                            return Some(c);
+                        };
+                        if w.starts_with('-') {
+                            return Some(c);
+                        }
+                        c.palabras.push(w);
+                    }
+                    "args" => {
+                        if let Some(a) = primer_argumento(n) {
+                            if let Some((ws, _)) =
+                                palabras_arreglo(a, src, enlaces, n.start_byte(), vistos)
+                            {
+                                c.palabras.extend(ws);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Some(c)
+            } else if es_command_new(func, src) {
+                Some(Comando {
+                    binario: primer_argumento(n).and_then(|a| literal_rust(a, src)),
+                    palabras: Vec::new(),
+                })
+            } else {
+                None
+            }
+        }
+        "identifier" => {
+            let name = text(n, src);
+            let e = enlace_antes(enlaces, name, n.start_byte(), scope_de(n))?;
+            if !vistos.insert(e.at) {
+                return None;
+            }
+            let mut c = comando(e.value, src, enlaces, muts, vistos)?;
+            // El `Command` se arma por partes: `c.arg("config"); c.arg("limpiar");`
+            // ya sumó lo anterior cuando se evalúa cada sentencia. Solo las
+            // mutaciones de este mismo enlace, antes de reasignar la variable.
+            let fin = enlaces
+                .iter()
+                .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+                .map(|x| x.at)
+                .min()
+                .unwrap_or(usize::MAX);
+            for m in muts.iter().filter(|m| {
+                m.name == name
+                    && m.scope == e.scope
+                    && m.at > e.at
+                    && m.at < fin
+                    && m.at < n.start_byte()
+            }) {
+                suma_mutacion(&mut c, m.call, src, enlaces, vistos);
+            }
+            Some(c)
+        }
+        "parenthesized_expression" => comando(n.named_child(0)?, src, enlaces, muts, vistos),
+        _ => None,
+    }
+}
+
+/// ¿`n` es el valor de un método de una cadena? Solo se procesa el extremo
+/// exterior de cada cadena: evaluarla desde ahí ya la recorre entera.
+fn es_eslabon(n: Node) -> bool {
+    let Some(fe) = n.parent() else {
+        return false;
+    };
+    if fe.kind() != "field_expression" || fe.child_by_field_name("value") != Some(n) {
+        return false;
+    }
+    fe.parent()
+        .is_some_and(|c| c.kind() == "call_expression" && c.child_by_field_name("function") == Some(fe))
+}
+
+/// La raíz de una cadena de métodos: `c` en `c.env(…).arg(…)`.
+fn raiz_de_cadena(mut n: Node) -> Option<Node> {
+    loop {
+        match n.kind() {
+            "identifier" => return Some(n),
+            "parenthesized_expression" => n = n.named_child(0)?,
+            "call_expression" => n = n.child_by_field_name("function")?,
+            "field_expression" => n = n.child_by_field_name("value")?,
+            _ => return None,
+        }
+    }
+}
+
+/// Palabras que una cadena de métodos sobre una variable agrega por encima de
+/// ella, en el orden del comando: `c.env(…).arg("x")` → `["x"]`.
+fn palabras_de_cadena<'n>(
+    n: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    vistos: &mut BTreeSet<usize>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = n;
+    loop {
+        match cur.kind() {
+            "parenthesized_expression" => {
+                let Some(inner) = cur.named_child(0) else {
+                    break;
+                };
+                cur = inner;
+            }
+            "call_expression" => {
+                let Some(func) = cur.child_by_field_name("function") else {
+                    break;
+                };
+                if func.kind() != "field_expression" {
+                    break;
+                }
+                let campo = func
+                    .child_by_field_name("field")
+                    .map(|f| text(f, src))
+                    .unwrap_or("");
+                match campo {
+                    "arg" => {
+                        if let Some(w) = primer_argumento(cur).and_then(|a| literal_rust(a, src)) {
+                            if !w.starts_with('-') {
+                                out.push(w);
+                            }
+                        }
+                    }
+                    "args" => {
+                        if let Some(a) = primer_argumento(cur) {
+                            if let Some((ws, _)) =
+                                palabras_arreglo(a, src, enlaces, cur.start_byte(), vistos)
+                            {
+                                out.extend(ws);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                let Some(value) = func.child_by_field_name("value") else {
+                    break;
+                };
+                cur = value;
+            }
+            _ => break,
+        }
+    }
+    out.reverse();
+    out
+}
+
+/// Un `Command` ligado a una variable es una sola invocación: las palabras de
+/// su inicializador y de todas sus sentencias, con la línea del primer
+/// `arg`/`args` que agrega palabras (o la del inicializador). Devuelve también
+/// los nodos que el recorrido general ya no debe contar por separado.
+fn por_partes<'n>(
+    root: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    muts: &[Mutacion<'n>],
+    tree: &tree_sitter::Tree,
+) -> (Vec<crate::invocaciones::Lanzamiento>, BTreeSet<usize>) {
+    use crate::invocaciones::Lanzamiento;
+    let mut out = Vec::new();
+    let mut saltar = BTreeSet::new();
+    let llamadas: Vec<Node> = crate::walk_nodes(root)
+        .into_iter()
+        .filter(|n| n.kind() == "call_expression" && !es_eslabon(*n))
+        .collect();
+    for e in enlaces {
+        let fin = enlaces
+            .iter()
+            .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+            .map(|x| x.at)
+            .min()
+            .unwrap_or(usize::MAX);
+        let propias: Vec<&Mutacion> = muts
+            .iter()
+            .filter(|m| m.name == e.name && m.scope == e.scope && m.at > e.at && m.at < fin)
+            .collect();
+        if propias.is_empty() {
+            continue;
+        }
+        let Some(mut c) = comando(e.value, src, enlaces, &[], &mut BTreeSet::new()) else {
+            continue;
+        };
+        // Sentencias sueltas y cadenas sobre la variable suman por posición
+        // en el archivo (T-RUST-19EA): `c.env(…).arg("config")` antes de
+        // `c.arg("limpiar")` da `config limpiar`, no al revés. Cada evento es
+        // (posición, orden de hallazgo, palabras, línea, es_cadena).
+        let mut eventos: Vec<(usize, usize, Vec<String>, u32, bool)> = Vec::new();
+        for m in &propias {
+            let mut tmp = Comando {
+                binario: None,
+                palabras: Vec::new(),
+            };
+            suma_mutacion(&mut tmp, m.call, src, enlaces, &mut BTreeSet::new());
+            eventos.push((m.at, eventos.len(), tmp.palabras, line_of(m.call), false));
+        }
+        for n in &llamadas {
+            let Some(raiz) = raiz_de_cadena(*n) else {
+                continue;
+            };
+            if raiz.kind() != "identifier"
+                || text(raiz, src) != e.name
+                || scope_de(*n) != e.scope
+                || enlace_antes(enlaces, &e.name, raiz.start_byte(), e.scope).map(|x| x.at)
+                    != Some(e.at)
+            {
+                continue;
+            }
+            saltar.insert(n.start_byte());
+            let directa = n
+                .child_by_field_name("function")
+                .and_then(|f| f.child_by_field_name("value"))
+                .is_some_and(|v| v.kind() == "identifier");
+            if directa {
+                continue;
+            }
+            eventos.push((
+                n.start_byte(),
+                eventos.len(),
+                palabras_de_cadena(*n, src, enlaces, &mut BTreeSet::new()),
+                line_of(*n),
+                true,
+            ));
+        }
+        eventos.sort_by_key(|(at, orden, ..)| (*at, *orden));
+        let mut linea = None;
+        for (_, _, palabras, linea_evento, es_cadena) in eventos {
+            for w in palabras {
+                // Una cadena no repite una palabra ya sumada; una sentencia
+                // suelta suma siempre, como hasta ahora.
+                if es_cadena && c.palabras.contains(&w) {
+                    continue;
+                }
+                if linea.is_none() {
+                    linea = Some(linea_evento);
+                }
+                c.palabras.push(w);
+            }
+        }
+        if c.palabras.is_empty() {
+            continue;
+        }
+        saltar.insert(e.value.start_byte());
+        out.push(Lanzamiento {
+            line: linea.unwrap_or_else(|| line_of(e.value)),
+            binario: c.binario,
+            palabras: c.palabras,
+            test: en_test_rust(e.value, src, tree),
+        });
+    }
+    (out, saltar)
+}
+
+/// ¿El identificador llega como argumento de una llamada, sin pasar por otra
+/// cosa? `aux(&exe, &args)` sí; `args[0]`, `tabla[args]` o `x == args` no.
+fn es_argumento(mut n: Node) -> bool {
+    while let Some(p) = n.parent() {
+        match p.kind() {
+            "arguments" => return true,
+            "reference_expression" | "parenthesized_expression" => n = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Palabras que sobreviven como argumento de una llamada, no como tabla ni
+/// comparación: `let args = ["motor", "run", …]; aux(&exe, &args);` es un
+/// lanzamiento movido a un auxiliar, no una pérdida. Solo da holgura a HEAD:
+/// el llamador las usa para descartar avisos, nunca para crearlos.
+fn indirectas<'n>(
+    root: Node<'n>,
+    src: &str,
+    enlaces: &[Enlace<'n>],
+    tree: &tree_sitter::Tree,
+) -> Vec<crate::invocaciones::Lanzamiento> {
+    let mut out = Vec::new();
+    let all = crate::walk_nodes(root);
+    // Posiciones donde cada nombre llega como argumento de una llamada, en
+    // orden: cada enlace pregunta por la primera después de él.
+    let mut usos: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for &n in &all {
+        if n.kind() == "identifier" && es_argumento(n) {
+            usos.entry(text(n, src).to_owned())
+                .or_default()
+                .push(n.start_byte());
+        }
+    }
+    for e in enlaces {
+        let mut vistos = BTreeSet::new();
+        let Some((palabras, flag)) = palabras_arreglo(e.value, src, enlaces, e.at, &mut vistos)
+        else {
+            continue;
+        };
+        // Sin una opción no parece un arreglo de argumentos: una tabla de
+        // subcomandos o de configuración no da holgura.
+        if palabras.is_empty() || !flag {
+            continue;
+        }
+        let fin = enlaces
+            .iter()
+            .filter(|x| x.name == e.name && x.at > e.at && x.scope == e.scope)
+            .map(|x| x.at)
+            .min()
+            .unwrap_or(usize::MAX);
+        let usado = usos.get(&e.name).is_some_and(|v| {
+            let i = v.partition_point(|p| *p <= e.at);
+            v.get(i).is_some_and(|p| *p < fin)
+        });
+        if usado {
+            out.push(crate::invocaciones::Lanzamiento {
+                line: line_of(e.value),
+                binario: None,
+                palabras,
+                test: en_test_rust(e.value, src, tree),
+            });
+        }
+    }
+    out
+}
+
+/// T-RUST-19CV: invocaciones `Command::new(…)` con su cadena de métodos
+/// (`.arg(…)`/`.args(…)`, también a través de una variable) y literales de
+/// cadena del archivo, leídos del AST.
+pub fn invocaciones(src: &str) -> crate::invocaciones::Lanzamientos {
+    use crate::invocaciones::{Lanzamiento, Lanzamientos, Literal};
+    let mut out = Lanzamientos::default();
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return out;
+    }
+    let Some(tree) = parser.parse(src, None) else {
+        return out;
+    };
+    let root = tree.root_node();
+    let all = crate::walk_nodes(root);
+    let enlaces = enlaces(root, src);
+    let muts = mutaciones(root, src);
+    let (partes, saltar) = por_partes(root, src, &enlaces, &muts, &tree);
+    // Tramos de las invocaciones: un literal dentro de una no es un literal
+    // aparte (`--diff` pregunta por literales que no sean otra invocación).
+    let mut tramos: Vec<(usize, usize)> = Vec::new();
+    for &n in &all {
+        if n.kind() != "call_expression" || es_eslabon(n) {
+            continue;
+        }
+        if saltar.contains(&n.start_byte()) {
+            tramos.push((n.start_position().row, n.end_position().row));
+            continue;
+        }
+        let mut vistos = BTreeSet::new();
+        let Some(c) = comando(n, src, &enlaces, &muts, &mut vistos) else {
+            continue;
+        };
+        if c.palabras.is_empty() {
+            continue;
+        }
+        tramos.push((n.start_position().row, n.end_position().row));
+        out.invocaciones.push(Lanzamiento {
+            line: line_of(n),
+            binario: c.binario,
+            palabras: c.palabras,
+            test: en_test_rust(n, src, &tree),
+        });
+    }
+    out.invocaciones.extend(partes);
+    out.indirectas = indirectas(root, src, &enlaces, &tree);
+    for &n in &all {
+        if n.kind() != "string_literal" && n.kind() != "raw_string_literal" {
+            continue;
+        }
+        if en_atributo_o_macro(n) {
+            continue;
+        }
+        if tramos
+            .iter()
+            .any(|(a, b)| n.start_position().row >= *a && n.end_position().row <= *b)
+        {
+            continue;
+        }
+        let Some(value) = string_value(text(n, src)) else {
+            continue;
+        };
+        out.literales.push(Literal {
+            line: line_of(n),
+            value,
+            test: en_test_rust(n, src, &tree),
+        });
+    }
+    out.invocaciones
+        .sort_by(|a, b| (a.line, &a.palabras).cmp(&(b.line, &b.palabras)));
+    out.indirectas
+        .sort_by(|a, b| (a.line, &a.palabras).cmp(&(b.line, &b.palabras)));
+    out.literales
+        .sort_by(|a, b| (a.line, &a.value).cmp(&(b.line, &b.value)));
+    out
+}
+
+/// El primer argumento de una llamada.
+fn primer_argumento(call: Node) -> Option<Node> {
+    call.child_by_field_name("arguments")?.named_child(0)
+}
+
+/// Valor del literal de cadena en `n`, o `None` si no lo es.
+fn literal_rust(n: Node, src: &str) -> Option<String> {
+    match n.kind() {
+        "string_literal" | "raw_string_literal" => string_value(text(n, src)),
+        _ => None,
+    }
+}
+
+/// ¿El literal vive en un atributo (`#[doc = "..."]`) o en el token tree de
+/// una macro? No es código propio: no cuenta como literal.
+fn en_atributo_o_macro(mut n: Node) -> bool {
+    while let Some(p) = n.parent() {
+        if p.kind() == "attribute_item" {
+            return true;
+        }
+        if p.kind() == "token_tree" && p.parent().is_some_and(|g| g.kind() == "macro_invocation") {
+            return true;
+        }
+        n = p;
+    }
+    false
+}
+
+/// Test scope de una invocación: el archivo/módulo (`in_test_scope`), o
+/// `#[test]`/`#[cfg(test)]` en cualquier ítem que la contenga.
+fn en_test_rust(n: Node, src: &str, tree: &tree_sitter::Tree) -> bool {
+    if in_test_scope(n, src, tree) {
+        return true;
+    }
+    let mut cur = n;
+    while let Some(p) = cur.parent() {
+        if matches!(p.kind(), "function_item" | "mod_item" | "impl_item")
+            && (has_cfg_test(p, src) || preceding_attributes(p, src).iter().any(|a| a == "test"))
+        {
+            return true;
+        }
+        cur = p;
+    }
+    false
+}
+
+#[cfg(test)]
+mod invocaciones_tests {
+    use super::invocaciones;
+
+    #[test]
+    fn command_new_con_cadena_de_args() {
+        let l = invocaciones(
+            "fn f() {\n    Command::new(\"relay\").arg(\"config\").arg(\"env-cache\").args([\"--json\", &d]);\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        let i = &l.invocaciones[0];
+        assert_eq!(i.binario.as_deref(), Some("relay"));
+        assert_eq!(i.palabras, ["config", "env-cache"]);
+        assert_eq!(i.line, 2);
+        assert!(!i.test);
+        assert!(!l.literales.iter().any(|x| x.value == "env-cache"), "{l:?}");
+    }
+
+    #[test]
+    fn binario_en_variable() {
+        let l = invocaciones("fn f(bin: &str) {\n    Command::new(bin).arg(\"limpiar\");\n}\n");
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].binario, None);
+        assert_eq!(l.invocaciones[0].palabras, ["limpiar"]);
+    }
+
+    #[test]
+    fn sin_palabras_no_hay_invocacion() {
+        let l = invocaciones("fn f() {\n    Command::new(\"relay\");\n    Command::new(\"relay\").arg(\"--json\");\n}\n");
+        assert!(l.invocaciones.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn otro_command_no_cuenta_si_no_es_command_new() {
+        let l = invocaciones("fn f() {\n    Command::from(\"relay\").arg(\"config\");\n}\n");
+        assert!(l.invocaciones.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn literales_fuera_de_invocaciones_y_de_atributos() {
+        let l = invocaciones(
+            "#[doc = \"env-cache\"]\nfn f() {\n    let x = \"env-cache\";\n    println!(\"env-cache\");\n    Command::new(\"relay\").arg(\"env-cache\");\n}\n",
+        );
+        let vals: Vec<&str> = l.literales.iter().map(|x| x.value.as_str()).collect();
+        assert_eq!(vals, ["env-cache"], "{l:?}");
+    }
+
+    #[test]
+    fn test_por_cfg_test_o_test() {
+        let under_cfg = invocaciones("#[cfg(test)]\nmod t {\n    fn f() { Command::new(\"relay\").arg(\"x\"); }\n}\n");
+        assert!(under_cfg.invocaciones[0].test, "{under_cfg:?}");
+        let under_test = invocaciones("#[test]\nfn t() { Command::new(\"relay\").arg(\"x\"); }\n");
+        assert!(under_test.invocaciones[0].test, "{under_test:?}");
+    }
+
+    #[test]
+    fn metodos_que_no_son_arg_no_cortan_la_cadena() {
+        for src in [
+            "fn f() { Command::new(b).env(\"A\", \"1\").args([\"config\", \"limpiar\"]).status(); }\n",
+            "fn f() { Command::new(b).current_dir(\"/\").args([\"config\", \"limpiar\"]).status(); }\n",
+        ] {
+            let l = invocaciones(src);
+            assert_eq!(l.invocaciones.len(), 1, "{src}: {l:?}");
+            assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{src}: {l:?}");
+        }
+    }
+
+    #[test]
+    fn args_con_referencia_y_comentarios() {
+        let l = invocaciones(
+            "fn f() { Command::new(b).args(&[\"config\", // c\n \"limpiar\"]); }\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn command_en_variable_sigue_sumando_palabras() {
+        let l = invocaciones(
+            "fn f() {\n    let mut c = Command::new(b);\n    c.args([\"config\", \"limpiar\"]);\n}\n",
+        );
+        assert!(
+            l.invocaciones
+                .iter()
+                .any(|i| i.palabras == ["config", "limpiar"]),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn el_arreglo_pasado_a_un_auxiliar_deja_holgura() {
+        // El caso real: los argumentos se mueven a un arreglo y se pasan a
+        // una función auxiliar que hace el `Command::new(...).args(...)`.
+        let l = invocaciones(
+            "fn f() {\n    let args = [\"motor\", \"run\", \"--casa\", casa];\n    reemplazar(&exe, &args);\n}\n",
+        );
+        assert!(
+            l.indirectas.iter().any(|i| i.palabras == ["motor", "run"]),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn una_tabla_o_un_match_no_deja_holgura() {
+        // El CLI que recibe el subcomando también nombra las palabras: eso no
+        // es un lanzamiento y no debe callar el aviso.
+        for src in [
+            "fn f(x: &[&str]) { match x { [\"config\", \"limpiar\"] => {}, _ => {} }; }\n",
+            "fn f() { let tabla = [\"config\", \"limpiar\"]; if tabla == args { return; } }\n",
+            "fn f() { let tabla = [\"config\", \"limpiar\"]; registra(&tabla); }\n",
+            "const SUBS: &[&str] = &[\"config\", \"limpiar\"];\n",
+        ] {
+            let l = invocaciones(src);
+            assert!(l.indirectas.is_empty(), "{src}: {l:?}");
+        }
+    }
+
+    #[test]
+    fn el_command_armado_por_partes_suma_todas_las_palabras() {
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
+
+    #[test]
+    fn el_command_por_partes_con_if_y_dos_enlaces() {
+        let l = invocaciones(
+            "fn f(b: &str, x: bool) {\n    let mut c = Command::new(b);\n    c.arg(\"config\");\n    if x {\n        c.arg(\"limpiar\");\n    }\n    c.status();\n    let mut c = Command::new(b);\n    c.arg(\"otro\");\n}\n",
+        );
+        let mut palabras: Vec<Vec<String>> =
+            l.invocaciones.iter().map(|i| i.palabras.clone()).collect();
+        palabras.sort();
+        assert_eq!(palabras, [vec!["config", "limpiar"], vec!["otro"]], "{l:?}");
+    }
+
+    #[test]
+    fn el_command_por_partes_suma_por_posicion_en_el_archivo() {
+        // T-RUST-19EA: una cadena sobre la variable suma donde aparece, no
+        // después de todas las sentencias sueltas.
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.env(\"A\", \"1\").arg(\"config\");\n    c.arg(\"limpiar\");\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+
+        // Quitar de verdad `limpiar` deja solo `config`.
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.env(\"A\", \"1\").arg(\"config\");\n    c.arg(\"otro\");\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "otro"], "{l:?}");
+    }
+
+    #[test]
+    fn args_con_vec_es_un_arreglo() {
+        let l = invocaciones(
+            "fn f(b: &str) {\n    Command::new(b).args(vec![\"config\", \"limpiar\"]);\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+    }
 }

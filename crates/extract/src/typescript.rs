@@ -18,12 +18,10 @@
 //!   top-level statements via `ts.py:_shape`), so `duplicates::analyze`
 //!   has shapes to queue (T-RUST-18L).
 //!
-//! Two fields are empty by construction on this side, exactly as in the
-//! oracle export: `alias` (the Python TS path never builds one; imports
-//! surface as ordinary identifier sites) and `branches`/`decorators`
-//! (`TSProject` computes neither). `blocks` is likewise empty: the
-//! oracle's `TSProject` overrides `skeleton` but not `blocks`, so
-//! `core.blocks` finds no Python def and yields `[]` for every TS file.
+//! `branches` is empty by construction, exactly as in the oracle export
+//! (`TSProject` computes none). `blocks` is likewise empty: the oracle's
+//! `TSProject` overrides `skeleton` but not `blocks`, so `core.blocks`
+//! finds no Python def and yields `[]` for every TS file.
 
 use crate::children_of;
 use mcview_facts::{
@@ -223,16 +221,6 @@ fn declared_name(node: Node, src: &str) -> Option<String> {
 }
 
 /// `ts.py:_walk`: preorder, children left to right.
-fn walk<'a>(root: Node<'a>) -> Vec<Node<'a>> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        stack.extend(children_of(n).into_iter().rev());
-    }
-    out
-}
-
 /// `ts.py:_is_functional`.
 fn is_functional(node: Node, src: &str) -> bool {
     let Some(v) = node.child_by_field_name("value") else {
@@ -467,8 +455,7 @@ fn rangos_augmentacion(nodes: &[Node]) -> Vec<(usize, usize)> {
 /// T-RUST-19C: los enlaces de valor de una cláusula de import (`import D`,
 /// `import {a, b as c}`): `local` → (`importado`, `especificador`). El
 /// namespace (`* as m`) enlaza el objeto módulo, no valores, y `import "x"`
-/// no trae cláusula: ninguno anota. Compartido por `importes_estaticos`
-/// (T-RUST-19B, solo specs no relativos) e `importes_valor` (todos).
+/// no trae cláusula: ninguno anota.
 fn enlaces_de_import(
     clause: Node,
     src: &str,
@@ -517,14 +504,18 @@ fn enlaces_de_import(
     }
 }
 
-/// T-RUST-19B: `local` → (`importado`, `especificador`) para los imports
-/// estáticos con especificador NO relativo (`@/…`, `react`, …). Solo esa
-/// forma se anota: los relativos (`./`, `../`) siguen como hoy — el dorado
-/// de paridad TS solo cubre relativos y la verdad etiquetada no se toca.
-/// Cada entrada es derivable del propio archivo (el especificador crudo);
-/// la resolución contra `paths`/`baseUrl` vive en el grafo, que sí ve la
-/// config y los demás archivos.
-fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
+/// `local` → (`importado`, `especificador`) para los imports estáticos de
+/// valor. Con `relativos` van todos (T-RUST-19C: `import {p} from "./x"`
+/// enlaza `p` con la `p` de `./x`, y el grafo resuelve el spec contra el
+/// archivo en vez de ensanchar al pase global por nombre); sin ellos, solo
+/// los no relativos (T-RUST-19B: `@/…`, `react`), los que llevan `path` y
+/// `alias`. La resolución contra `paths`/`baseUrl` vive en el grafo, que sí
+/// ve la config y los demás archivos.
+fn importes_valor(
+    nodes: &[Node],
+    src: &str,
+    relativos: bool,
+) -> BTreeMap<String, (String, String)> {
     let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
     for &n in nodes {
         if n.kind() != "import_statement" {
@@ -541,39 +532,7 @@ fn importes_estaticos(nodes: &[Node], src: &str) -> BTreeMap<String, (String, St
         else {
             continue;
         };
-        if spec.starts_with("./") || spec.starts_with("../") || spec.is_empty() {
-            continue;
-        }
-        let Some(clause) = clausula_import(n) else {
-            continue;
-        };
-        enlaces_de_import(clause, src, &spec, &mut mapa);
-    }
-    mapa
-}
-
-/// T-RUST-19C: `local` → (`importado`, `especificador`) para TODOS los
-/// imports estáticos de valor, relativos incluidos (`import {p} from
-/// "./x"` enlaza `p` con la `p` de `./x`). El grafo resuelve el spec
-/// contra el archivo (relativo léxico, resto por tsconfig) en vez de
-/// ensanchar al pase global por nombre.
-fn importes_valor(nodes: &[Node], src: &str) -> BTreeMap<String, (String, String)> {
-    let mut mapa: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for &n in nodes {
-        if n.kind() != "import_statement" {
-            continue;
-        }
-        // T-RUST-19AG: el `import type` no enlaza valores (ver arriba).
-        if es_import_tipo(n) {
-            continue;
-        }
-        let Some(spec) = n
-            .child_by_field_name("source")
-            .and_then(|s| string_value(s, src))
-        else {
-            continue;
-        };
-        if spec.is_empty() {
+        if spec.is_empty() || (!relativos && (spec.starts_with("./") || spec.starts_with("../"))) {
             continue;
         }
         let Some(clause) = clausula_import(n) else {
@@ -1240,7 +1199,7 @@ fn hijas_paralelo(llamada: Node, src: &str) -> Vec<String> {
 fn literales_de(operando: Node, src: &str) -> Vec<String> {
     let mut vistos = BTreeSet::new();
     let mut out = Vec::new();
-    for n in walk(operando) {
+    for n in crate::walk_nodes(operando) {
         // La plantilla se lee una vez (su prefijo); sus fragmentos no
         // cuentan por separado y la fuente de `import()` tampoco.
         if n.kind() == "template_string" {
@@ -1312,7 +1271,7 @@ fn es_ligado(n: Node) -> bool {
 fn usos_de(raiz: Node, src: &str) -> Vec<String> {
     let mut vistos = BTreeSet::new();
     let mut out = Vec::new();
-    for n in walk(raiz) {
+    for n in crate::walk_nodes(raiz) {
         let lee = n.kind() == "shorthand_property_identifier"
             || (n.kind() == "identifier" && !es_ligado(n));
         if lee {
@@ -1356,29 +1315,6 @@ fn defines_de(await_n: Node, src: &str) -> Vec<String> {
     Vec::new()
 }
 
-/// T-RUST-19H: `(condicional, en_bucle)` — si algún ancestro entre el
-/// `await` y el cuerpo (sin incluirlo) es `if_statement` / bucle
-/// (`for`, `for-in`, `while`, `do`).
-fn marcas_control(await_n: Node, cuerpo: Node) -> (bool, bool) {
-    let mut cond = false;
-    let mut bucle = false;
-    let mut cur = await_n;
-    while let Some(p) = cur.parent() {
-        if p == cuerpo {
-            break;
-        }
-        match p.kind() {
-            "if_statement" => cond = true,
-            "for_statement" | "for_in_statement" | "while_statement" | "do_statement" => {
-                bucle = true;
-            }
-            _ => {}
-        }
-        cur = p;
-    }
-    (cond, bucle)
-}
-
 /// T-RUST-19H: pasos de `await` del cuerpo, en orden de aparición, sin
 /// entrar a funciones anidadas (sus esperas son de su propio símbolo o
 /// de ninguno). El `await` anidado en el operando de otro
@@ -1399,7 +1335,7 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
         pila.extend(children_of(n).into_iter().rev());
     }
     espera.sort_by_key(|n| (n.start_position().row, n.start_position().column));
-    let mut pasos: Vec<AwaitStep> = espera
+    espera
         .iter()
         .map(|&a| {
             let linea = (a.start_position().row + 1) as u32;
@@ -1425,7 +1361,6 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                     Vec::new(),
                 ),
             };
-            let (condicional, en_bucle) = marcas_control(a, cuerpo);
             // T-RUST-19J: literales del operando completo (incluye la
             // cadena intermedia `supabase.from("t").select(…)`).
             let literales = operando.map(|o| literales_de(o, src)).unwrap_or_default();
@@ -1434,21 +1369,11 @@ fn pasos_await(cuerpo: Node, src: &str) -> Vec<AwaitStep> {
                 callee,
                 defines: defines_de(a, src),
                 uses: usos,
-                depends: false, // se marca abajo, con los previos a la vista
-                conditional: condicional,
-                in_loop: en_bucle,
                 parallel: hijas,
                 literals: literales,
             }
         })
-        .collect();
-    // `depends`: el paso N depende cuando lee lo definido por un previo.
-    let mut definidas: BTreeSet<String> = BTreeSet::new();
-    for p in &mut pasos {
-        p.depends = p.uses.iter().any(|u| definidas.contains(u));
-        definidas.extend(p.defines.iter().cloned());
-    }
-    pasos
+        .collect()
 }
 
 /// T-RUST-19H: esperas por función (`kind == "function"` con al menos un
@@ -1521,7 +1446,7 @@ fn limites_suspense(candidatos: &[Node], src: &str) -> Vec<SuspenseBoundary> {
         }
         let mut hijos: Vec<String> = Vec::new();
         if !auto {
-            for d in walk(n) {
+            for d in crate::walk_nodes(n) {
                 if d == n || d == apertura {
                     continue;
                 }
@@ -1594,7 +1519,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     parser.set_language(&language).ok()?;
     let tree = parser.parse(src, None)?;
     let root = tree.root_node();
-    let nodes = walk(root);
+    let nodes = crate::walk_nodes(root);
     // T-OPT-01: una búsqueda de augmentación por archivo, no por nodo.
     let augmentacion = rangos_augmentacion(&nodes);
     let mut decorators: Vec<DecoratorEntry> = Vec::new();
@@ -1648,7 +1573,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             kind: kind.to_owned(),
             line,
             end,
-            // T-RUST-04Q: only the Rust row resolves modules.
             module: String::new(),
         });
     }
@@ -1708,7 +1632,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         .filter(|s| s.kind == "type")
         .map(|s| s.name.clone())
         .collect();
-    let mut valor_importado = importes_valor(&nodes, src);
+    let mut valor_importado = importes_valor(&nodes, src, true);
     let mut especs_sombra: BTreeMap<String, String> = BTreeMap::new();
     valor_importado.retain(|local, (_, spec)| {
         if tipos_locales.contains(local) {
@@ -1722,7 +1646,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // especificador crudo viaja en `path` (lo resuelve el grafo contra el
     // tsconfig) y el renombre/default en `alias` (el nombre importado, no
     // el local, es el que se busca en el archivo destino).
-    let estaticos = importes_estaticos(&nodes, src);
+    let estaticos = importes_valor(&nodes, src, false);
     // T-RUST-19AG: enlaces solo-tipo (`import type …`): el espacio de
     // tipos del archivo. Los sitios en posición de tipo llevan su spec en
     // `path` (relativo o bare, como el de valor); los de valor nunca.
@@ -1771,7 +1695,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             name: text(node, src).to_owned(),
             fuerza,
             lexico,
-            // T-RUST-04Q: only the Rust row resolves paths.
             path: String::new(),
         });
     };
@@ -1866,7 +1789,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                 name: v,
                                 fuerza: ATTRIBUTE_WEIGHT,
                                 lexico: false,
-                                // T-RUST-04Q: only the Rust row resolves paths.
                                 path: String::new(),
                             });
                         }
@@ -2037,7 +1959,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
-        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
@@ -2046,6 +1967,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: directriz,
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     })
 }
 
@@ -2065,6 +1988,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut symbols = Vec::new();
     let mut locales = Vec::new();
     let mut ref_sites = Vec::new();
+    let mut alias: BTreeMap<String, String> = BTreeMap::new();
     let mut modulo = false;
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
@@ -2079,6 +2003,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             continue;
         };
         modulo = modulo || facts.is_module;
+        for (local, importado) in std::mem::take(&mut facts.alias) {
+            alias.entry(local).or_insert(importado);
+        }
         for (local, enlace) in std::mem::take(&mut facts.imports) {
             importes.entry(local).or_insert(enlace);
         }
@@ -2129,7 +2056,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     Some(FileFacts {
         symbols,
         locales,
-        alias: BTreeMap::new(),
+        alias,
         branches: Vec::new(),
         ref_sites,
         decorators: Vec::new(),
@@ -2143,7 +2070,6 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
-        // T-RUST-19AH: solo la fila Rust registra dueño y condiciones cfg.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
@@ -2152,12 +2078,14 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: String::new(),
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     })
 }
 
 /// TypeScript islands of an `.astro` source: `(code, base)` where
 /// `file_line = chunk_line + base` (chunk lines are 1-based).
-fn astro_chunks(src: &str) -> Vec<(String, u32)> {
+pub(crate) fn astro_chunks(src: &str) -> Vec<(String, u32)> {
     // Byte offset where each 1-based line starts.
     let mut starts: Vec<usize> = vec![0];
     for (i, b) in src.bytes().enumerate() {

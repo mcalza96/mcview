@@ -23,6 +23,8 @@
 //! - **Short.** At most [`CAP`] characters, always with the caveat.
 
 use crate::card::CARD;
+use mcview_extract::cache::PACK_NAME;
+use mcview_facts::worktree::{canon, worktree_tops};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -53,10 +55,6 @@ const DEFAULT_CACHE_GRACE_SECS: u64 = 600;
 
 /// At most one background refresh of an index per this many seconds.
 const REFRESH_EVERY_SECS: u64 = 120;
-
-/// The index's packed cache file (`mcview_extract::cache::PACK_NAME`): its
-/// size and modification time say whether the index changed.
-const PACK_FILE: &str = "pack.frm";
 
 const CAVEAT: &str = "Caveat: structure computed from today's AST, not execution; \
 mass is structural centrality, not importance; DEAD_CANDIDATE is a hypothesis, never a deletion order.";
@@ -228,7 +226,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             state.prune();
             state.since();
             if let Some(ix) = &index {
-                prune_dir(&orient_cache_dir(&ix.root));
+                prune_dir(&orient_cache_dir(&ix.root), |_| true);
                 refresh_in_background(ix);
             }
             let text = if let Some(ix) = &index {
@@ -253,7 +251,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             let index = index.as_ref()?;
             let text = before_edit(&input, &cwd, &root, index, &state)
                 .or_else(|| before_read(&input, &cwd, &root, index, &state))
-                .or_else(|| before_shell(&input, &cwd, &cfg_path, &root, index, &state))?;
+                .or_else(|| before_shell(&input, &cwd, &cfg_path, &root, &state))?;
             Some(context_reply("PreToolUse", &text))
         }
         "PostToolUse" | "postToolUse" => {
@@ -298,6 +296,10 @@ impl Index {
     }
 }
 
+fn has_cache(root: &Path) -> bool {
+    root.join(".mcview").join("cache").is_dir()
+}
+
 /// Whether two files hold the same text, line endings aside: with
 /// `core.autocrlf` a worktree checks out CRLF while the main checkout's copy
 /// may be LF, and that is not a change.
@@ -317,59 +319,6 @@ fn same_text(a: &Path, b: &Path) -> bool {
         Some(out)
     };
     matches!((norm(a), norm(b)), (Some(x), Some(y)) if x == y)
-}
-
-/// `std::fs::canonicalize` without Windows' verbatim prefix: `\\?\D:\x`
-/// comes back as `D:\x` (and `\\?\UNC\s\x` as `\\s\x`). A verbatim
-/// path is refused as a child process's working directory, and it never
-/// matches the plain paths an agent's event carries.
-fn canon(p: &Path) -> Option<PathBuf> {
-    let c = std::fs::canonicalize(p).ok()?;
-    Some(PathBuf::from(plain_path(&c.to_string_lossy())))
-}
-
-fn plain_path(s: &str) -> String {
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        s.to_owned()
-    }
-}
-
-fn has_cache(root: &Path) -> bool {
-    root.join(".mcview").join("cache").is_dir()
-}
-
-/// For a linked git worktree: its top folder and the main checkout's, both
-/// canonical. `None` outside git or in the main checkout itself.
-fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let out = Command::new("git")
-        .args(["rev-parse", "--show-toplevel", "--git-common-dir"])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    let mut lines = text.lines();
-    let top = canon(Path::new(lines.next()?.trim()))?;
-    let common = Path::new(lines.next()?.trim());
-    let common = if common.is_absolute() {
-        common.to_path_buf()
-    } else {
-        dir.join(common)
-    };
-    let common = canon(&common)?;
-    if common.file_name()? != ".git" {
-        return None;
-    }
-    let main_top = common.parent()?.to_path_buf();
-    (main_top != top).then_some((top, main_top))
 }
 
 fn context_reply(event: &str, text: &str) -> String {
@@ -546,7 +495,6 @@ fn before_shell(
     cwd: &Path,
     cfg_path: &Path,
     root: &Path,
-    _index: &Index,
     state: &State,
 ) -> Option<String> {
     let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
@@ -555,31 +503,28 @@ fn before_shell(
     }
     let command = input["tool_input"]["command"].as_str().filter(|c| !c.is_empty())?;
     let repos = shell_repos(command, cwd, cfg_path, root);
-    let budget = budget();
+    // Every target is walked even after the one to orient is found: the
+    // files the command creates must be on record before `after_shell` runs.
+    let mut first = None;
     for (eff_cwd, target) in shell_write_targets(command, cwd) {
         let abs = absolute_under(&eff_cwd, &target);
-        let Some((cfg, repo)) = repos
+        let Some((cfg, repo, rel)) = repos
             .iter()
-            .find(|(_, r)| relative_to(r, &abs).is_some())
+            .find_map(|(cfg, r)| Some((cfg, r, relative_to(r, &abs)?)))
         else {
             continue;
         };
-        let Some(rel) = relative_to(repo, &abs) else {
-            continue;
-        };
-        if !abs.is_file() {
-            state.mark_created(&seen_key(repo, &rel));
-            continue;
-        }
         let key = seen_key(repo, &rel);
-        if state.seen(&key) {
-            continue;
+        if !abs.is_file() {
+            state.mark_created(&key);
+        } else if first.is_none() && !state.seen(&key) {
+            first = Some((cfg, repo, rel, abs, key));
         }
-        let index = Index::locate(cfg, repo)?;
-        state.mark(&key);
-        return orient_file(&index, &rel, &abs, None, budget, state);
     }
-    None
+    let (cfg, repo, rel, abs, key) = first?;
+    let index = Index::locate(cfg, repo)?;
+    state.mark(&key);
+    orient_file(&index, &rel, &abs, None, budget(), state)
 }
 
 /// Repositories a shell command may write into: the hook's `cwd` plus every
@@ -1052,7 +997,7 @@ fn index_state(index: &Index) -> String {
         "{}|{}|{}",
         env!("CARGO_PKG_VERSION"),
         stamp(&index.cfg),
-        stamp(&index.root.join(".mcview").join("cache").join(PACK_FILE))
+        stamp(&index.root.join(".mcview").join("cache").join(PACK_NAME))
     )
 }
 
@@ -1083,8 +1028,9 @@ fn refresh_in_background(index: &Index) {
         .spawn();
 }
 
-/// Removes files older than [`STALE_SECS`] from `dir`.
-fn prune_dir(dir: &Path) {
+/// Removes the files of `dir` that are older than [`STALE_SECS`] and that
+/// `wanted` accepts.
+fn prune_dir(dir: &Path, wanted: impl Fn(&Path) -> bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1096,7 +1042,7 @@ fn prune_dir(dir: &Path) {
             .ok()
             .and_then(|t| now.duration_since(t).ok())
             .is_some_and(|age| age.as_secs() > STALE_SECS);
-        if old && e.path().is_file() {
+        if old && e.path().is_file() && wanted(&e.path()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -1114,9 +1060,9 @@ fn seen_key(root: &Path, rel: &str) -> String {
 /// session's repository and in every repository a path of the command
 /// points into (`cd /path/to/worktree && sed ...`: the `cd` never reaches
 /// the hook's `cwd`). The most recently changed file that this session has
-/// not seen, and that changed after the session started, gets its
-/// orientation; one per command keeps the reply short, and the rest come
-/// with the next commands.
+/// neither seen nor created (the Write tool, a redirection), and that
+/// changed after the session started, gets its orientation; one per command
+/// keeps the reply short, and the rest come with the next commands.
 fn after_shell(
     input: &Value,
     cwd: &Path,
@@ -1130,22 +1076,12 @@ fn after_shell(
     }
     let since = state.since();
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
-    let mut repos: Vec<(PathBuf, PathBuf)> = vec![(cfg_path.to_path_buf(), root.to_path_buf())];
-    for dir in command_dirs(command, cwd) {
-        let Some(cfg) = mcview_facts::discover(None, Some(&dir)) else {
-            continue;
-        };
-        let Ok(c) = mcview_facts::Config::load(&cfg) else {
-            continue;
-        };
-        if repos.iter().all(|(_, r)| *r != c.root) && repos.len() < 4 {
-            repos.push((cfg, c.root));
-        }
-    }
+    let repos = shell_repos(command, cwd, cfg_path, root);
     let mut fresh: Vec<(std::time::SystemTime, usize, String)> = Vec::new();
     for (i, (_, repo)) in repos.iter().enumerate() {
         for rel in changed_files(repo) {
-            if rel.starts_with(".mcview/") || state.seen(&seen_key(repo, &rel)) {
+            let key = seen_key(repo, &rel);
+            if rel.starts_with(".mcview/") || state.seen(&key) || state.created(&key) {
                 continue;
             }
             let Some(t) = std::fs::metadata(repo.join(&rel))
@@ -1631,10 +1567,7 @@ impl State {
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .unwrap_or_else(|| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
+                let now = now_secs();
                 let _ = std::fs::create_dir_all(&self.dir);
                 let _ = std::fs::write(&self.since_file, now.to_string());
                 now
@@ -1658,26 +1591,13 @@ impl State {
         let _ = std::fs::remove_file(&self.file);
     }
 
+    /// Drops the state of old sessions; `refresh.stamp` lives here too and
+    /// stays.
     fn prune(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return;
-        };
-        let now = std::time::SystemTime::now();
-        for e in entries.flatten() {
-            let old = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| now.duration_since(t).ok())
-                .is_some_and(|age| age.as_secs() > STALE_SECS);
-            if old
-                && e.path()
-                    .extension()
-                    .is_some_and(|x| x == "seen" || x == "since" || x == "caveat" || x == "created")
-            {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
+        prune_dir(&self.dir, |p| {
+            p.extension()
+                .is_some_and(|x| x == "seen" || x == "since" || x == "caveat" || x == "created")
+        });
     }
 }
 
@@ -1739,8 +1659,8 @@ fn setup(target: Option<&str>) -> i32 {
             println!(
                 "# Save as ~/.grok/hooks/mcview.json. Skip it if the Claude Code hooks are\n\
                  # already in ~/.claude/settings.json: Grok reads that file too.\n\
-                 # Grok's SessionStart shows text to you, not to the model, so only the\n\
-                 # edit hook adds context there.\n{}",
+                 # Grok's SessionStart shows text to you, not to the model, so there the\n\
+                 # read, edit and shell hooks add the context.\n{}",
                 serde_json::to_string_pretty(&cfg).unwrap()
             );
             0
@@ -1762,6 +1682,7 @@ fn setup(target: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mcview_facts::worktree::plain_path;
 
     #[test]
     fn fit_keeps_required_lines_and_the_caveat_within_the_cap() {

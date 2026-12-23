@@ -1,6 +1,7 @@
-use std::collections::{HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use mcview_facts::DEFAULT_IGNORED;
+use mcview_views::signals::{es_archivo_de_test, DIRS_TEST};
 
 
 
@@ -43,8 +44,6 @@ pub(crate) const HTTP_METHODS: &[&str] = &[
     "websocket",
     "add_api_route",
 ];
-
-pub(crate) const TEST_DIRS: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "e2e"];
 
 /// Directorios de ejemplos (T-RUST-19Y): `examples/` y sus alias
 /// `example/` y `samples/`, a cualquier profundidad. Ya no van en
@@ -140,14 +139,27 @@ pub struct Findings {
     pub external: Vec<(String, String)>,
 }
 
+impl Findings {
+    /// Ruta del proyecto → ruta relativa a `[project] root`, que es como el
+    /// lector del toml compara todas las suyas. Lo de fuera queda igual.
+    pub(crate) fn in_config(&self, rel: &str) -> String {
+        if self.src_root == "." {
+            return rel.to_string();
+        }
+        let base = self.src_root.trim_end_matches('/');
+        rel.strip_prefix(base)
+            .and_then(|r| r.strip_prefix('/'))
+            .unwrap_or(rel)
+            .to_string()
+    }
+}
+
 /// Una definición, compartida por el fallback de `render` y el resumen: cada
 /// copia que olvidaba un finder (`rust_bins`) le decía a un proyecto con
 /// raíces reales que no había encontrado nada.
 ///
 /// T-RUST-19Y: los directorios de test y de ejemplos y los archivos de test
-/// sueltos también son raíces reales: sin esto, el fallback a `./` los
-/// borraba de `dirs` y los marcaba como producto, que es justo la
-/// clasificación que el ticket quita.
+/// sueltos también son raíces reales: sin esto no llegarían a `dirs`.
 pub fn has_real_root(f: &Findings) -> bool {
     !f.decorators.is_empty()
         || !f.route_methods.is_empty()
@@ -166,47 +178,124 @@ pub(crate) fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+// ------------------------------------------- T-OPT-11: una lectura por fuente
+
+/// Lee las fuentes del árbol una vez y, sobre ese mismo texto, resuelve el
+/// detector de generados: `--init` ya no reabre cada archivo para mirar su
+/// cabecera. Con el conjunto de generados ya resuelto (el índice de
+/// `--status`), no rastrea nada y solo lee.
+pub(crate) struct Lector {
+    root: PathBuf,
+    /// Fuentes en las que se buscan generados; `None` cuando el conjunto de
+    /// generados ya viene dado.
+    fuentes: Option<HashSet<String>>,
+    leidos: HashSet<String>,
+    generados: BTreeSet<String>,
+}
+
+impl Lector {
+    pub(crate) fn new(root: &Path, fuentes: Option<Vec<String>>) -> Lector {
+        Lector {
+            root: root.to_path_buf(),
+            fuentes: fuentes.map(|f| f.into_iter().collect()),
+            leidos: HashSet::new(),
+            generados: BTreeSet::new(),
+        }
+    }
+
+    /// Contenido del archivo (vacío si no se pudo leer), como [`read`].
+    /// Si es fuente y se leyó entero, anota el veredicto de su cabecera.
+    pub(crate) fn leer(&mut self, rel: &str) -> String {
+        match std::fs::read_to_string(self.root.join(rel)) {
+            Ok(texto) => {
+                let generado = cabecera_generada(&texto);
+                self.registrar(rel, generado);
+                texto
+            }
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Anota una lectura hecha fuera del lector (p. ej. en paralelo): solo
+    /// cuenta si el archivo es fuente y se leyó entero.
+    pub(crate) fn registrar(&mut self, rel: &str, generado: bool) {
+        let Some(fuentes) = &self.fuentes else { return };
+        if !fuentes.contains(rel) {
+            return;
+        }
+        self.leidos.insert(rel.to_string());
+        if generado {
+            self.generados.insert(rel.to_string());
+        }
+    }
+
+    /// El conjunto de generados completo, igual que `is_generated_with`: lo ya
+    /// visto al leer, más ruta/atributos para cada fuente, y la cabecera de
+    /// las que ningún detector leyó.
+    pub(crate) fn fin(self) -> BTreeSet<String> {
+        let Some(fuentes) = self.fuentes else {
+            return BTreeSet::new();
+        };
+        use mcview_facts::generated::{
+            is_generated_with, load_gitattributes, path_is_generated, DEFAULT_GENERATED_DIRS,
+            DEFAULT_GENERATED_FILES,
+        };
+        let attrs = load_gitattributes(&self.root);
+        let mut out = self.generados;
+        for rel in fuentes {
+            if out.contains(&rel) {
+                continue;
+            }
+            if self.leidos.contains(&rel) {
+                if path_is_generated(
+                    &rel,
+                    DEFAULT_GENERATED_DIRS,
+                    DEFAULT_GENERATED_FILES,
+                ) || attrs.veredicto(&rel) == Some(true)
+                {
+                    out.insert(rel);
+                }
+            } else if is_generated_with(
+                &self.root,
+                &rel,
+                &attrs,
+                DEFAULT_GENERATED_DIRS,
+                DEFAULT_GENERATED_FILES,
+            ) {
+                out.insert(rel);
+            }
+        }
+        out
+    }
+}
+
+/// Si la cabecera de un texto leído entero trae una marca de generado: las
+/// primeras `HEAD_LINES` líneas, como las arma `is_generated_with`.
+pub(crate) fn cabecera_generada(texto: &str) -> bool {
+    let cabecera: String = texto
+        .lines()
+        .take(mcview_facts::generated::HEAD_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    mcview_facts::generated::head_is_generated(&cabecera)
+}
+
 /// Un `scripts/` DENTRO de la raíz de código (p. ej. `src/scripts/` con
 /// `root = "src"`) es producto, no tooling (T-RUST-18C): en isbetter.ai ese
 /// directorio lleva el 57% de la masa. Solo el componente `scripts` se exime,
-/// y solo bajo `src_root`; el resto de `AUX_DIRS`, los `TEST_DIRS` y `scratch`
+/// y solo bajo `src_root`; el resto de `AUX_DIRS`, los `DIRS_TEST` y `scratch`
 /// se marcan igual dentro que fuera de la raíz.
 pub(crate) fn under_src_root(rel: &str, src_root: &str) -> bool {
     src_root != "." && (rel == src_root || rel.starts_with(&format!("{src_root}/")))
 }
 
-/// Un archivo de test por su nombre (T-RUST-19Y, punto 1): `test_*.py`,
-/// `*_test.py`, `conftest.py` en Python; `*.test.ts`, `*.spec.ts` (y sus
-/// variantes `.tsx`) en TypeScript; `*_test.go` en Go. Vale a cualquier
-/// profundidad, también bajo carpetas ocultas como `.github/`.
-pub(crate) fn is_test_file(rel: &str) -> bool {
-    let base = basename_posix(rel);
-    if base == "conftest.py" {
-        return true;
-    }
-    if base.ends_with(".py") {
-        let stem = &base[..base.len() - 3];
-        return stem.starts_with("test_") || stem.ends_with("_test");
-    }
-    if base.ends_with(".go") {
-        let stem = &base[..base.len() - 3];
-        return stem.ends_with("_test");
-    }
-    for ext in [".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"] {
-        if base.ends_with(ext) {
-            return true;
-        }
-    }
-    false
-}
-
 pub(crate) fn is_aux(rel: &str, src_root: &str) -> bool {
-    if is_test_file(rel) {
+    if es_archivo_de_test(rel) {
         return true;
     }
     let under = under_src_root(rel, src_root);
     rel.split('/').any(|p| {
-        TEST_DIRS.contains(&p)
+        DIRS_TEST.contains(&p)
             || EXAMPLE_DIRS.contains(&p)
             || p.starts_with("scratch")
             || (AUX_DIRS.contains(&p) && !(under && p == "scripts"))
@@ -297,9 +386,11 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
                     format!("{rel}/{fname}")
                 };
                 subdirs.push((entry.path(), child_rel, fname));
-            } else if entry.path().is_dir() {
+            } else if ft.map_or(true, |t| t.is_symlink()) && entry.path().is_dir() {
                 // Enlace simbólico a directorio: `os.walk` lo lista en
-                // dirnames pero no desciende (followlinks=False).
+                // dirnames pero no desciende (followlinks=False). Solo un
+                // enlace (o un tipo desconocido) puede ser directorio: un
+                // archivo regular se ahorra el `stat` (T-OPT-11).
                 continue;
             } else {
                 files.push(fname);
@@ -411,7 +502,7 @@ fn es_hija_directa(parent: &str, rel: &str) -> bool {
 /// Valores `path = "..."` de un `Cargo.toml` (T-RUST-19AS): la forma en que
 /// el proyecto usa código ajeno como dependencia por ruta (también dentro
 /// de `[patch]`). Solo la clave exacta `path` con cadena.
-fn cargo_path_deps(texto: &str) -> Vec<String> {
+pub(crate) fn cargo_path_deps(texto: &str) -> Vec<String> {
     let doc: toml::Value = match toml::from_str(texto) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
@@ -648,6 +739,19 @@ pub(crate) fn glob_rel(root: &Path, pattern: &str) -> Vec<String> {
     cur
 }
 
+/// Miembros de un workspace: las carpetas que calzan con algún patrón y
+/// traen `manifiesto`. Ordenadas y sin repetir.
+pub(crate) fn workspace_dirs(root: &Path, patrones: &[String], manifiesto: &str) -> Vec<String> {
+    let mut dirs: Vec<String> = patrones
+        .iter()
+        .flat_map(|p| glob_rel(root, p))
+        .filter(|d| root.join(d).join(manifiesto).is_file())
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 // --------------------------------------------- detect: workflow scripts
 //
 // T-RUST-19Y, punto 3: scripts que invoca CI. Se lee
@@ -857,9 +961,10 @@ fn repo_file(root: &Path, tok: &str) -> Option<String> {
     root.join(clean).is_file().then(|| clean.to_string())
 }
 
-/// `python -m paquete.mod` → `paquete/mod.py` si existe en el repo
+/// Módulo punteado (`python -m paquete.mod`, `[project.scripts]`) →
+/// `paquete/mod.py` si existe en el repo
 /// (también bajo `src/`/`app`/… si el layout lo usa).
-fn module_file(root: &Path, tok: &str) -> Option<String> {
+pub(crate) fn module_file(root: &Path, tok: &str) -> Option<String> {
     let m = tok.trim_matches(|c| c == '\'' || c == '"').trim_end_matches(':');
     if m.is_empty() || m.starts_with('-') || m.contains('/') || m.contains("..") {
         return None;

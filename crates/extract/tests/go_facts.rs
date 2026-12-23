@@ -1,6 +1,6 @@
 //! Go extraction (T-RUST-19AL): the ticket's synthetic locks.
 
-use mcview_extract::{extract_file, extract_go, extract_go_for_path, language_for_path};
+use mcview_extract::{extract_for_path, extract_go, extract_go_for_path, language_for_path};
 use std::path::Path;
 
 const METODOS: &str = r#"package server
@@ -139,7 +139,7 @@ fn go_irrompible_no_aborta() {
     // Candado (c): un archivo que no parsea no aborta la corrida.
     let facts = extract_go("package broken\nfunc (\n").expect("siempre Some");
     assert!(facts.symbols.is_empty(), "sin símbolos, sin pánico");
-    let via_path = extract_file(Path::new("roto.go"), "package broken\nfunc (\n")
+    let via_path = extract_for_path("roto.go", "package broken\nfunc (\n")
         .expect("la fila go despacha");
     assert!(via_path.symbols.is_empty());
 }
@@ -339,4 +339,72 @@ fn go_sufijo_y_tag_se_suman() {
         "sufijo + tag: {:?}",
         facts.cfg_conds
     );
+}
+
+// T-RUST-19DU: un `//go:build` con texto no ASCII no puede cortar `&str`
+// por byte. Cada relleno mide distinto (ñ 2 bytes, → 3, 😀 4). Una letra
+// es una palabra desconocida: en conjunción se ignora y `linux` queda.
+// Un símbolo es basura: no hay tokens y la expresión no demuestra nada.
+#[test]
+fn go_build_no_ascii_no_panica_19du() {
+    for (relleno, esperado) in [
+        ("ñ", vec!["target_os = \"linux\"".to_owned()]),
+        ("→", vec![]),
+        ("😀", vec![]),
+    ] {
+        let src = format!(
+            "//go:build linux && {relleno}\n\npackage red\n\nfunc dial() string {{\n\treturn \"tcp\"\n}}\n"
+        );
+        let facts = extract_go(&src).expect("go extrae");
+        assert_eq!(cfgs_de(&facts, "dial"), esperado, "{relleno}");
+    }
+}
+
+#[test]
+fn go_build_vieja_equivale_a_la_nueva() {
+    // AUD-14: en `// +build` el espacio es OR y la coma es AND; cada línea da
+    // las mismas condiciones que su `//go:build` equivalente.
+    for (vieja, nueva, esperado) in [
+        ("linux,cgo", "linux && cgo", vec!["target_os = \"linux\""]),
+        ("linux cgo", "linux || cgo", vec![]),
+        (
+            "linux,amd64 darwin,!cgo",
+            "(linux && amd64) || (darwin && !cgo)",
+            vec!["any(all(target_os = \"linux\", target_arch = \"amd64\"), target_os = \"darwin\")"],
+        ),
+        ("linux,", "", vec![]),
+    ] {
+        let conds = |tag: String| {
+            let src = format!("{tag}\n\npackage red\n\nfunc dial() string {{\n\treturn \"tcp\"\n}}\n");
+            cfgs_de(&extract_go(&src).expect("go extrae"), "dial")
+        };
+        assert_eq!(conds(format!("// +build {vieja}")), esperado, "+build {vieja}");
+        assert_eq!(conds(format!("//go:build {nueva}")), esperado, "go:build {nueva}");
+    }
+}
+
+#[test]
+fn go_branches_nombran_el_if_y_su_brazo() {
+    // AUD-14: `<línea del if>#si|no` sobre las líneas de cada brazo, como la
+    // fila Python; dos `if` independientes no comparten condicional y el
+    // `for` no es una bifurcación.
+    let src = "package p\n\nfunc f() {\n\tif a() {\n\t\tb()\n\t} else if c() {\n\t\td()\n\t} else {\n\t\te()\n\t}\n\tif g() {\n\t\th()\n\t}\n\tfor i() {\n\t\tj()\n\t}\n}\n";
+    let marcas: Vec<(u32, String)> = extract_go(src)
+        .expect("go extrae")
+        .branches
+        .into_iter()
+        .map(|b| (b.line, b.mark))
+        .collect();
+    let want: Vec<(u32, String)> = [
+        (5, "4#si"),
+        (6, "4#no"),
+        (7, "6#si"),
+        (8, "4#no"),
+        (9, "6#no"),
+        (10, "4#no"),
+        (12, "11#si"),
+    ]
+    .map(|(l, m)| (l, m.to_owned()))
+    .to_vec();
+    assert_eq!(marcas, want);
 }

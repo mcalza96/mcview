@@ -15,14 +15,15 @@ exista.
 1,2 MB de base64 en cada página generada. La página lo descomprime con `DecompressionStream`,
 que es una API del navegador — no agrega ninguna dependencia.
 
-**Cadena de degradación**, en orden: incrustado → CDN (navegador sin `DecompressionStream`) →
-el diagrama como texto legible dentro de su `<pre>` (sin red). Nunca un hueco en blanco.
+**Si no puede dibujar** (navegador sin `DecompressionStream`, o la descompresión falla), el
+diagrama queda como texto legible dentro de su `<pre>`. La página no pide nada a la red.
 
 **Para actualizarlo:**
 
 ```bash
-curl -sL https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js | gzip -9 > mcview/vendor/mermaid.min.js.gz
+curl -sL https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js | gzip -9 > vendor/mermaid.min.js.gz
 ```
 
-Y actualizar la versión de arriba. `pagina.py` no la lee: sólo lee el archivo, así que un
-olvido acá no rompe nada — pero deja el dato mal, que es peor de lo que parece.
+Desde la raíz del repositorio. Y actualizar la versión de arriba: `crates/views/src/page.rs`
+incrusta el archivo al compilar y no lee este texto, así que un olvido acá no rompe nada — pero
+deja el dato mal, que es peor de lo que parece.

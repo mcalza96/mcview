@@ -46,8 +46,7 @@ pub const DARK: [(&str, &str); 14] = [
 ];
 
 /// Census liveness levels in Python's `STATUS` insertion order.
-pub const STATUS: [(&str, &str); 7] = [
-    ("ALIVE_PROVEN", "#22c55e"),
+pub const STATUS: [(&str, &str); 6] = [
     ("ALIVE_PRODUCT", "#38bdf8"),
     ("ALIVE_PRODUCT_WEAK", "#a78bfa"),
     ("ALIVE_NOT_PRODUCT", "#facc15"),

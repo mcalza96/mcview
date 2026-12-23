@@ -8,8 +8,8 @@
 //! pair differs, the shared `if` block matches across the two `procesa_*`
 //! functions, and a bodyless trait declaration carries a null skeleton.
 
-use mcview_extract::extract_file;
-use std::path::{Path, PathBuf};
+use mcview_extract::extract_for_path;
+use std::path::PathBuf;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/rust_dup_fixture")
@@ -19,7 +19,7 @@ fn facts_json(rel: &str) -> serde_json::Value {
     let src =
         std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("missing {rel}: {e}"));
     let facts =
-        extract_file(Path::new(rel), &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"));
+        extract_for_path(rel, &src).unwrap_or_else(|| panic!("{rel}: registry gives no facts"));
     serde_json::to_value(&facts).expect("facts serialize to JSON")
 }
 

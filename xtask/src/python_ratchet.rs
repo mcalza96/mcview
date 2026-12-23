@@ -2,13 +2,11 @@
 //! `.py` files in the repo. The set resolves from the git index
 //! (`git ls-files`), never the live tree, and there is no exempt path:
 //! test data lives on disk as `.py.txt`, so every `.py` the index holds
-//! is a violation. The ceiling in `selfcheck/python_ceiling.txt` must
-//! itself be 0 — raising it back is a red gate, not a migration tool.
+//! is a violation. The ceiling is fixed here, with nothing to configure:
+//! the migration that lowered it step by step is over.
 
 use crate::util;
 use std::path::Path;
-
-const CEILING_REL: &str = "selfcheck/python_ceiling.txt";
 
 /// Every `.py` in the index, sorted. No exclusions (D-18).
 fn archivos_py(root: &Path) -> Result<Vec<String>, String> {
@@ -17,16 +15,7 @@ fn archivos_py(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-fn veredicto(n_archivos: usize, techo: usize) -> (i32, Vec<String>) {
-    if techo != 0 {
-        return (
-            1,
-            vec![format!(
-                "✗ el techo en {CEILING_REL} debe ser 0 (D-18: cero \
-                 archivos `.py` versionados); es {techo}."
-            )],
-        );
-    }
+fn veredicto(n_archivos: usize) -> (i32, Vec<String>) {
     if n_archivos > 0 {
         return (
             1,
@@ -100,7 +89,7 @@ fn candados_inner() -> Result<Vec<String>, String> {
     }
 
     // 2. Any versioned `.py` over ceiling 0 is red.
-    let (codigo, _) = veredicto(archivos.len(), 0);
+    let (codigo, _) = veredicto(archivos.len());
     if codigo != 1 {
         fallos.push(format!(
             "candado 2: con {} archivos y techo 0 el veredicto no fue rojo",
@@ -108,12 +97,9 @@ fn candados_inner() -> Result<Vec<String>, String> {
         ));
     }
 
-    // 3. Zero files is green; a nonzero ceiling is red by itself.
-    if veredicto(0, 0).0 != 0 {
+    // 3. Zero files is green.
+    if veredicto(0).0 != 0 {
         fallos.push("candado 3: con 0 archivos y techo 0 el veredicto no fue verde".to_owned());
-    }
-    if veredicto(0, 3).0 == 0 {
-        fallos.push("candado 3b: un techo distinto de 0 no fue rojo".to_owned());
     }
     Ok(fallos)
 }
@@ -125,7 +111,7 @@ fn candados() -> Vec<String> {
     }
 }
 
-/// `(exit_code, stdout_lines)` — the gate discards the lines.
+/// `(exit_code, stdout_lines)` — the gate prints the lines when it fails.
 pub fn check(root: &Path) -> (i32, Vec<String>) {
     let fallos_candados = candados();
     let mut lines: Vec<String> = fallos_candados.iter().map(|f| format!("  ✗ {f}")).collect();
@@ -136,23 +122,6 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
         ));
         return (2, lines);
     }
-    let techo = match std::fs::read_to_string(root.join(CEILING_REL)) {
-        Ok(text) => match text.trim().parse::<usize>() {
-            Ok(n) => n,
-            Err(e) => {
-                lines.push(format!(
-                    "  ✗ no se pudo leer el techo en selfcheck/python_ceiling.txt: {e}"
-                ));
-                return (2, lines);
-            }
-        },
-        Err(e) => {
-            lines.push(format!(
-                "  ✗ no se pudo leer el techo en selfcheck/python_ceiling.txt: {e}"
-            ));
-            return (2, lines);
-        }
-    };
     let archivos = match archivos_py(root) {
         Ok(a) => a,
         Err(e) => {
@@ -160,7 +129,7 @@ pub fn check(root: &Path) -> (i32, Vec<String>) {
             return (2, lines);
         }
     };
-    let (codigo, verdict_lines) = veredicto(archivos.len(), techo);
+    let (codigo, verdict_lines) = veredicto(archivos.len());
     lines.extend(verdict_lines);
     if codigo == 1 && !archivos.is_empty() {
         for rel in &archivos {
@@ -182,10 +151,8 @@ mod tests {
 
     #[test]
     fn veredicto_techo_cero() {
-        assert_eq!(super::veredicto(0, 0).0, 0);
-        assert_eq!(super::veredicto(1, 0).0, 1);
-        assert_eq!(super::veredicto(5, 0).0, 1);
-        assert_ne!(super::veredicto(0, 3).0, 0, "el techo debe ser 0");
-        assert_ne!(super::veredicto(3, 3).0, 0, "subir el techo no es vía");
+        assert_eq!(super::veredicto(0).0, 0);
+        assert_eq!(super::veredicto(1).0, 1);
+        assert_eq!(super::veredicto(5).0, 1);
     }
 }

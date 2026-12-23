@@ -1,6 +1,6 @@
 # .agent-relay
 
-Este proyecto usa **agent-relay** (skill `scrum-kanban-agents`, versión mínima `0.10.0`).
+Este proyecto usa **agent-relay** (skill `agent-relay`, versión mínima `0.10.0`).
 
 Antes de tocar nada:
 

@@ -5,9 +5,10 @@
 ## Entrega
 
 **One-shot devs, strictly.** Each dev session receives exactly one task: one ticket part or
-   one return. It writes the report, registers it with `entregar`, and stops (the
-   board row is derived; it does not edit it). It does not accept a second task, a follow-up
-   question, or a «while you're at it».
+   one return. It completes the report in place (the launcher creates it
+   first; `entregar` recreates it when missing), registers it with
+   `entregar`, and stops (the board row is derived; it does not edit it). It does not
+   accept a second task, a follow-up question, or a «while you're at it».
    - Questions for the dev go into the next task's prompt, in a new session.
    - The supervisor checks this in the runtime's records: a session with more than one prompt is a process failure,
      and it is recorded.

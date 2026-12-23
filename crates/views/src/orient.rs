@@ -31,7 +31,7 @@ use crate::atlas::py_round;
 use crate::config::ProjectConfig;
 use crate::graph::Graph;
 use crate::heatmap::py_sum;
-use crate::product::{archivo_es_producto, es_producto};
+use crate::product::es_producto;
 use mcview_facts::split_surface_target;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -602,7 +602,7 @@ where
     if let Some(s) = index.get(origin) {
         return es_producto(cfg, s, test_sym);
     }
-    if !archivo_es_producto(cfg, origin) {
+    if !cfg.is_product(origin) {
         return false;
     }
     let mut usos = false;

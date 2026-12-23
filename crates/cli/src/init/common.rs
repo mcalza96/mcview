@@ -159,9 +159,7 @@ impl Findings {
 /// raíces reales que no había encontrado nada.
 ///
 /// T-RUST-19Y: los directorios de test y de ejemplos y los archivos de test
-/// sueltos también son raíces reales: sin esto, el fallback a `./` los
-/// borraba de `dirs` y los marcaba como producto, que es justo la
-/// clasificación que el ticket quita.
+/// sueltos también son raíces reales: sin esto no llegarían a `dirs`.
 pub fn has_real_root(f: &Findings) -> bool {
     !f.decorators.is_empty()
         || !f.route_methods.is_empty()

@@ -12,6 +12,6 @@ pub mod facts;
 pub mod generated;
 pub mod seams;
 
-pub use config::{absolute, discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
+pub use config::{absolute, archivo_es_producto, discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
 pub use exclude::{relative_dir, DirExcludes, DirRule};
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, DecoratorEntry, FileFacts, FunctionWaits, ImplMethod, ImportBinding, LocaleScope, MacroUse, MethodOwner, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact};

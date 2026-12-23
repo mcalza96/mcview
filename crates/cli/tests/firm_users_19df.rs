@@ -208,3 +208,37 @@ fn a_module_level_typescript_use_is_production_for_file_and_symbol() {
     assert_eq!(counts(&d, "target"), (2, 2), "symbol target");
     assert_eq!(counts(&d, "otra"), (0, 0));
 }
+
+/// AUD-25: la masa y los usuarios de producción usan la misma regla de
+/// «producto». Un archivo del área `test` no pesa en el mapa aunque no sea
+/// raíz (`pruebas/`) o cuelgue de `product_dirs` (`src/pruebas/`).
+#[test]
+fn el_area_test_no_tiene_masa_ni_cuenta_como_usuario_de_produccion() {
+    let d = Dir(fixture("area-test-masa"));
+    write(&d.0, "src/core.py", "def util():\n    return 1\n");
+    write(&d.0, "src/app.py", "from src.core import util\n\ndef main():\n    return util()\n");
+    for f in ["pruebas/caso.py", "src/pruebas/caso.py"] {
+        write(&d.0, f, "from src.core import util\n\ndef revisa():\n    return util()\n");
+    }
+    let mapa = |areas: &str| -> Vec<String> {
+        let toml = format!(
+            "[project]\nname = \"g\"\nroot = \".\"\n[roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n{areas}"
+        );
+        write(&d.0, "mcview.toml", &toml);
+        let de = |v: &serde_json::Value| -> Vec<String> {
+            let filas = v["files"].as_array().unwrap_or_else(|| panic!("{v}"));
+            let mut fs: Vec<String> =
+                filas.iter().map(|f| f["file"].as_str().unwrap().to_owned()).collect();
+            fs.sort();
+            fs
+        };
+        let cli = de(&json(&d.0, &["--map"]));
+        assert_eq!(cli, de(&mcp(&d.0, "mcview_map", serde_json::json!({}))));
+        cli
+    };
+    let todos = ["pruebas/caso.py", "src/app.py", "src/core.py", "src/pruebas/caso.py"];
+    assert_eq!(mapa(""), todos);
+    assert_eq!(counts(&d.0, "src/core.py:util"), (3, 3));
+    assert_eq!(mapa("[areas]\ntest = [\"pruebas/\", \"src/pruebas/\"]\n"), ["src/app.py", "src/core.py"]);
+    assert_eq!(counts(&d.0, "src/core.py:util"), (3, 1));
+}

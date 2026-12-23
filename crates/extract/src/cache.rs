@@ -1452,10 +1452,11 @@ mod tests {
             Some("{\"d\":true}")
         );
         assert_eq!(facts_field(&packed, "z"), Some(None), "ausente no es daño");
-        assert_eq!(
-            facts_identity_hash(&packed).as_deref(),
-            Some(facts_hash_hex(text).as_str())
-        );
+        let want: String = Sha256::digest(format!("mcview-facts-v3\0{text}"))
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(facts_identity_hash(&packed).as_deref(), Some(want.as_str()));
         // Truncado: miss en el campo y en el texto completo.
         assert_eq!(facts_field(&packed[..packed.len() - 1], "a"), None);
         assert_eq!(facts_text(&packed[..packed.len() - 1]), None);

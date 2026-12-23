@@ -138,7 +138,6 @@ fn blueprint_report_is_byte_identical() {
 }
 
 #[test]
-#[test]
 fn blueprint_grouping_fallback_is_reported() {
     // No [modules] declared: nodes are directories and the model says so.
     let g: Graph = serde_json::from_value(serde_json::json!({

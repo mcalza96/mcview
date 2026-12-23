@@ -255,7 +255,6 @@ impl Recurso for Bridge {
 }
 
 #[test]
-#[test]
 fn synthetic_mentions_and_reachability_match_oracle() {
     let mut g = synthetic();
     let cats = catalogs(&mut g);

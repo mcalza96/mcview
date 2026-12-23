@@ -820,17 +820,6 @@ impl Index {
         // it, so the pack stays bounded.
         self.disk
             .put_unique_by_prefix_bytes("index-v", &self.derived_key(&d.hash), &bytes);
-        // The sibling call-sites entry rides along only when the rows are
-        // actually loaded; an unloaded save must not clobber it with the
-        // empty placeholder a disk-loaded graph carries.
-        if d.call_sites_loaded {
-            let sites = blob::encode_call_sites(&d.views.call_sites);
-            self.disk.put_unique_by_prefix_bytes(
-                "index-calls",
-                &self.call_sites_key(&d.hash),
-                &sites,
-            );
-        }
     }
 
     /// Persist the disk cache before an exit that skips destructors (the
@@ -881,33 +870,34 @@ impl Index {
     /// The recorded call sites, loaded on first ask from the sibling
     /// disk entry (or rebuilt from the graph when that entry is missing
     /// or damaged — a miss, never partial rows). Only `--calls` and the
-    /// `mcview_calls` MCP tool call this.
+    /// `mcview_calls` MCP tool call this, and only here is that entry
+    /// written: ordinary commands neither read it nor grow the pack.
     pub fn call_sites(&mut self) -> &BTreeMap<String, Vec<ViewsCallSite>> {
         self.ensure_derived();
-        if !self
-            .derived
-            .as_ref()
-            .expect("derived ensured")
-            .call_sites_loaded
-        {
-            let hash = self.derived.as_ref().expect("derived ensured").hash.clone();
-            let desde_disco = if cache_disabled() {
-                None
-            } else {
-                self.disk
-                    .get_bytes(&self.call_sites_key(&hash))
-                    .and_then(|b| blob::decode_call_sites(&b))
-            };
-            let sitios = match desde_disco {
-                Some(s) => s,
-                None => {
-                    derived::to_views_graph(mcview_graph::build(self.facts(), &self.cfg)).call_sites
-                }
-            };
+        let d = self.derived.as_ref().expect("derived ensured");
+        let key = self.call_sites_key(&d.hash);
+        let cargados = d.call_sites_loaded;
+        let en_disco = if cache_disabled() {
+            None
+        } else {
+            self.disk
+                .get_bytes(&key)
+                .and_then(|b| blob::decode_call_sites(&b))
+        };
+        let falta = en_disco.is_none() && !cache_disabled();
+        if !cargados {
+            let sitios = en_disco.unwrap_or_else(|| {
+                derived::to_views_graph(mcview_graph::build(self.facts(), &self.cfg)).call_sites
+            });
             let d = self.derived.as_mut().expect("derived ensured");
             d.views.call_sites = sitios;
             d.call_sites_loaded = true;
-            self.save_derived();
+        }
+        if falta {
+            let d = self.derived.as_ref().expect("derived ensured");
+            let bytes = blob::encode_call_sites(&d.views.call_sites);
+            self.disk
+                .put_unique_by_prefix_bytes("index-calls", &key, &bytes);
         }
         &self
             .derived

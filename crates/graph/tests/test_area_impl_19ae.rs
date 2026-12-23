@@ -29,6 +29,7 @@ fn config(producto: Vec<String>) -> Config {
         plugin_entrypoints: Default::default(),
         root_dirs: Vec::new(),
         product_dirs: producto,
+        go_packages: Vec::new(),
         external_dirs: Vec::new(),
         excluded_patterns: Vec::new(),
         ignored_dirs: BTreeSet::new(),

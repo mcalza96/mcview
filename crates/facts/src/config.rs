@@ -98,6 +98,13 @@ pub struct Config {
     pub plugin_entrypoints: BTreeSet<String>,
     pub root_dirs: Vec<String>,
     pub product_dirs: Vec<String>,
+    /// `[roots] go_packages = [".", "doc"]` (T-ONB-01): carpetas de
+    /// paquete Go de una biblioteca (módulo sin ningún `main`) cuyos
+    /// nombres exportados son la API pública y cuentan como producto.
+    /// Cada entrada es UNA carpeta de paquete, sin recursión: un archivo
+    /// cuenta solo si vive directamente en la carpeta declarada. Lo que
+    /// está bajo `internal/` nunca es API, aunque se declare.
+    pub go_packages: Vec<String>,
     /// Código externo (vendorizado, T-RUST-19AS): carpetas `vendor/`,
     /// `vendored/`, `third_party/`/`third-party/` con señal de origen
     /// ajeno, declaradas por `--init` como `external = [...]` arriba.
@@ -162,6 +169,7 @@ impl Default for Config {
             plugin_entrypoints: BTreeSet::new(),
             root_dirs: Vec::new(),
             product_dirs: Vec::new(),
+            go_packages: Vec::new(),
             external_dirs: Vec::new(),
             excluded_patterns: Vec::new(),
             ignored_dirs: BTreeSet::new(),
@@ -400,6 +408,7 @@ impl Config {
             plugin_entrypoints: string_set(roots.and_then(|r| r.get("plugin_entrypoints"))),
             root_dirs: strings(roots.and_then(|r| r.get("dirs"))),
             product_dirs: strings(roots.and_then(|r| r.get("product_dirs"))),
+            go_packages: strings(roots.and_then(|r| r.get("go_packages"))),
             // T-RUST-19AS: `external = [...]` vive en `[project]` (donde
             // lo escribe `--init`) o a nivel top-level, nunca bajo otra
             // cabecera (TOML la absorbería en esa tabla). Se aceptan ambas
@@ -488,6 +497,23 @@ impl Config {
         self.product_dirs
             .iter()
             .any(|prefix| rel.starts_with(prefix.as_str()))
+    }
+
+    /// T-ONB-01: `true` solo si el archivo vive DIRECTAMENTE en una
+    /// carpeta declarada en `[roots] go_packages` (sin recursión: la
+    /// carpeta del paquete, no sus subcarpetas). La raíz del módulo se
+    /// declara `"."` (o `""`/`"./"`): casa con los archivos sin carpeta.
+    pub fn is_go_package_dir(&self, rel: &str) -> bool {
+        let dir = rel
+            .rsplit_once('/')
+            .map(|(d, _)| d)
+            .unwrap_or_default();
+        self.go_packages.iter().any(|entry| {
+            let entry = entry.trim_end_matches('/');
+            let entry = entry.strip_prefix("./").unwrap_or(entry);
+            let entry = if entry == "." { "" } else { entry };
+            entry == dir
+        })
     }
 
     /// T-RUST-19EG: `true` solo si el archivo está declarado en `dirs`

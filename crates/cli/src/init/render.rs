@@ -148,6 +148,15 @@ pub(crate) fn declaradas(f: &Findings) -> Declaradas {
         rebuilt.extend(dirs);
         dirs = rebuilt;
     }
+    // T-ONB-01: los `package main` con `func main()` son producto, como
+    // los bins de Rust: van a `dirs` y quedan en `product` (la primera
+    // copia de `dirs` de abajo).
+    for (rel, _) in &f.go_bins {
+        let rel = f.in_config(rel);
+        if !dirs.contains(&rel) {
+            dirs.push(rel);
+        }
+    }
     let mut product = dirs.clone();
     if !f.rust_libs.is_empty() {
         dirs.extend(f.rust_libs.iter().map(|(rel, _)| f.in_config(rel)));
@@ -197,6 +206,14 @@ pub(crate) fn declaradas(f: &Findings) -> Declaradas {
         }
     }
     Declaradas { dirs, product, tests }
+}
+
+/// T-ONB-01 (punto 5): hay raíces declaradas pero ninguna de producto
+/// (solo tests —o ejemplos—) y tampoco paquetes Go de biblioteca que
+/// productizar. El resumen de `--init` y el archivo avisan lo mismo.
+pub(crate) fn solo_raices_sin_producto(f: &Findings) -> bool {
+    let d = declaradas(f);
+    !d.dirs.is_empty() && d.product.is_empty() && f.go_packages.is_empty()
 }
 
 /// El `.toml` propuesto, con la procedencia de cada raíz al lado.
@@ -357,6 +374,14 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
 
+    if !f.go_bins.is_empty() {
+        l.push("# Go binaries that start a process: each `package main` file with".into());
+        l.push("# `func main()` (cmd/*/main.go included). Files, not directories — the same rule.".into());
+        for (rel, why) in &f.go_bins {
+            l.push(format!("#   {} — {why}", in_config(rel)));
+        }
+    }
+
     let Declaradas { dirs, product, .. } = declaradas(f);
 
     if let Some(conv) = &f.convention_roots {
@@ -413,6 +438,25 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push("#   dirs = [\"path/to/main_file\"]. See the `mcview` skill (skills/mcview, references/instalar.md).".into());
     }
 
+    if solo_raices_sin_producto(f) {
+        l.push("".into());
+        l.push(
+            "# ⚠ ONLY TEST ROOTS WERE FOUND: every root above is a test (or an example),"
+                .into(),
+        );
+        l.push(
+            "#   and none of them is product. The census will not serve until you declare"
+                .into(),
+        );
+        l.push(
+            "#   where this project starts: declare those files as roots and as product"
+                .into(),
+        );
+        l.push(
+            "#   (or, for a Go library, the package folders in `go_packages` below).".into(),
+        );
+    }
+
     if !dirs.is_empty() {
         let ds: Vec<String> = dirs.iter().map(|d| format!("\"{d}\"")).collect();
         l.push(format!("dirs = [{}]", ds.join(", ")));
@@ -425,6 +469,24 @@ pub fn render(root: &Path, f: &Findings) -> String {
         l.push("# and the paths fill up with tests and bury the real system.".into());
         let ps: Vec<String> = product.iter().map(|d| format!("\"{d}\"")).collect();
         l.push(format!("product_dirs = [{}]", ps.join(", ")));
+    }
+
+    if !f.go_packages.is_empty() {
+        l.push(
+            "# Go library packages: this module has no `main`, so it is a library and".into(),
+        );
+        l.push("# its API is the exported names of these packages. One entry per package".into());
+        l.push("# folder, declared here and NOT in `dirs`: no recursion (a subfolder is".into());
+        l.push("# not covered), and nothing under `internal/` is API.".into());
+        for (dir, why) in &f.go_packages {
+            l.push(format!("#   {} — {why}", in_config(dir)));
+        }
+        let ps: Vec<String> = f
+            .go_packages
+            .iter()
+            .map(|(d, _)| format!("\"{}\"", in_config(d)))
+            .collect();
+        l.push(format!("go_packages = [{}]", ps.join(", ")));
     }
 
     if !f.plugin_entrypoints.is_empty() {
@@ -851,6 +913,8 @@ pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {
         if !f.go_module.is_empty() {
             map.insert("go_module".into(), json!(f.go_module));
         }
+        map.insert("go_bins".into(), pairs_s(&f.go_bins));
+        map.insert("go_packages".into(), pairs_s(&f.go_packages));
     } else if f.language == "typescript" {
         let conv = f.convention_roots.as_deref().unwrap_or_default();
         if !conv.is_empty() {

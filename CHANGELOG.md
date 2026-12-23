@@ -27,6 +27,12 @@ two entries under Changed.
 - `--init` recognizes more test files by name, such as `*_test.ts`,
   `*_tests.py` and `*-test.py`. A config written by an earlier version may
   now get the out-of-date warning.
+- `--init` no longer writes `dirs = ["./"]` when it finds no root: that line
+  matches no file. It says that no root is declared and how to declare one.
+  `--status` and `mcview_status` warn about a config that already has it.
+- `--locks`: a `src`, `dst` or guarantee that is not text gives EMPTY and exit
+  1, and names the contract and the field.
+- `mcview_orient` returns `flow` only when it is asked for.
 - `--status`: a TypeScript or JavaScript file such as `install-test.ts` is no
   longer taken for a test by its name, so its symbols can carry the
   `chequeo` signal.
@@ -60,6 +66,12 @@ two entries under Changed.
   `--sequence` and `--route`. `--decisions` also accepts `project▸name` and
   `project▸door`.
 - `--sequence --html` shows the `×N` of repeated steps, as the text does.
+- The `--init` summary counts the roots it writes to `mcview.toml`; it kept a
+  separate count that could announce more.
+- A running MCP server notices edited, new and deleted files in every
+  supported language.
+- `mcview_locks`, `mcview_orient` and `mcview_status` give the same answers as
+  the terminal, and `mcview_route` and `project▸door` work in a workspace.
 
 ## [0.3.2] - 2026-12-22
 

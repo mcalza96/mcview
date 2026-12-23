@@ -8,7 +8,7 @@
 //! Cada fila se mide tres veces y se publica la mediana por columna; una
 //! corrida previa sin medir calienta cachés y páginas. El análisis en frío
 //! (la primera corrida, en una copia sin `.mcview`) se repite tres veces
-//! borrando `.mcview` entre corridas. La fila tras editar agrega una línea
+//! borrando `.mcview` entre corridas. Las filas tras editar agregan una función
 //! al archivo mayor de la copia antes de cada corrida medida. El tamaño de
 //! `.mcview/cache/` se suma al final, con todo ya medido. El tamaño de cada
 //! repo (archivos y líneas) sale del propio índice de mcview, así que la
@@ -49,7 +49,7 @@ en la caché (`regresion --preparar`) y el clon de ripgrep en su commit.\n\
 
 /// Etiquetas en el orden de la tabla del ticket (y del README). El análisis
 /// en frío va último aunque sea la primera corrida: es una fila más.
-const ORDEN: [&str; 18] = [
+const ORDEN: [&str; 20] = [
     "`--json` (summary)",
     "`--map`",
     "`--orient`",
@@ -66,12 +66,21 @@ const ORDEN: [&str; 18] = [
     "`--islands`",
     "`--hierarchy`",
     "`--k`",
-    "`--json` (after editing one file)",
+    "`--json` (after adding a function)",
+    "`--k` (after adding a function)",
+    "`--hierarchy` (after adding a function)",
     "cold analysis (first run)",
 ];
 
 const ETIQUETA_FRIO: &str = "cold analysis (first run)";
-const ETIQUETA_EDICION: &str = "`--json` (after editing one file)";
+/// Las filas que editan un archivo antes de cada corrida. `--k` y
+/// `--hierarchy` guardan su resultado y cualquier edición lo invalida: sus
+/// filas tibias miden la lectura de lo guardado, y estas, el cálculo.
+const FILAS_EDICION: [(&str, &str); 3] = [
+    ("`--json` (after adding a function)", "--json"),
+    ("`--k` (after adding a function)", "--k"),
+    ("`--hierarchy` (after adding a function)", "--hierarchy"),
+];
 const ETIQUETA_CACHE: &str = "`.mcview/cache/` size";
 
 /// ripgrep: el repo mediano de la tabla (T-RUST-19AZ), fijado por commit
@@ -415,7 +424,7 @@ fn filas_objetivo(objetivo: &str) -> Vec<(&'static str, Vec<&str>)> {
 
 /// Mide un sitio: primero el análisis en frío (tres veces sin `.mcview`),
 /// después los comandos fijos, los que necesitan el archivo objetivo y la
-/// corrida tras editar ese archivo. Cada fila publica la mediana de tres
+/// corridas tras editar ese archivo. Cada fila publica la mediana de tres
 /// corridas medidas. Al final se suma `.mcview/cache/`.
 fn mide_sitio(nombre: &str, dir: &Path, bin: &str) -> Result<Sitio, String> {
     eprintln!("midiendo {nombre}...");
@@ -438,8 +447,16 @@ fn mide_sitio(nombre: &str, dir: &Path, bin: &str) -> Result<Sitio, String> {
     }
 
     let ruta_objetivo = dir.join(&objetivo);
-    let tras_editar = mide_tres(dir, bin, ETIQUETA_EDICION, &json, move || edita_una_linea(&ruta_objetivo));
-    medidas.insert(ETIQUETA_EDICION, tras_editar);
+    let mut ediciones = 0;
+    for (etiqueta, modo) in FILAS_EDICION {
+        let args = [modo.to_owned()];
+        let tras_editar =
+            mide_tres(dir, bin, etiqueta, &args, || {
+                ediciones += 1;
+                agrega_funcion(&ruta_objetivo, ediciones)
+            });
+        medidas.insert(etiqueta, tras_editar);
+    }
 
     let cache_bytes = tamano_cache(&dir.join(".mcview").join("cache"));
 
@@ -523,18 +540,33 @@ fn mediana_medidas(recogidas: Vec<Medida>) -> Medida {
     }
 }
 
-/// La edición de la fila tras editar: una línea en blanco al archivo mayor
-/// de la copia. Vale en cualquier lenguaje y cambia contenido y fecha, que
-/// es lo que la caché de mcview mira para reparsear.
-fn edita_una_linea(ruta: &Path) -> Result<(), String> {
+/// La edición de las filas tras editar: una función nueva, con nombre
+/// distinto en cada corrida, al final del archivo mayor de la copia. Una
+/// línea en blanco no sirve: los símbolos quedan iguales, mcview reusa el
+/// grafo guardado y la fila mediría varias veces menos que una edición real.
+fn agrega_funcion(ruta: &Path, n: u32) -> Result<(), String> {
     use std::io::Write;
-    let mut archivo = std::fs::OpenOptions::new()
+    let ext = ruta.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let codigo = funcion_nueva(ext, n)
+        .ok_or_else(|| format!("no sé agregar una función a un archivo .{ext}"))?;
+    std::fs::OpenOptions::new()
         .append(true)
         .open(ruta)
-        .map_err(|e| format!("no se pudo editar {}: {e}", ruta.display()))?;
-    archivo
-        .write_all(b"\n")
+        .and_then(|mut archivo| archivo.write_all(codigo.as_bytes()))
         .map_err(|e| format!("no se pudo editar {}: {e}", ruta.display()))
+}
+
+/// Una función mínima en el lenguaje de la extensión.
+fn funcion_nueva(ext: &str, n: u32) -> Option<String> {
+    Some(match ext {
+        "rs" => format!("\npub fn latencia_edicion_{n}() -> u32 {{\n    {n}\n}}\n"),
+        "ts" | "tsx" | "js" | "jsx" => {
+            format!("\nexport function latenciaEdicion{n}() {{\n  return {n};\n}}\n")
+        }
+        "py" => format!("\n\ndef latencia_edicion_{n}():\n    return {n}\n"),
+        "go" => format!("\nfunc latenciaEdicion{n}() int {{\n\treturn {n}\n}}\n"),
+        _ => return None,
+    })
 }
 
 /// Bytes totales de los archivos bajo `dir` (la caché `.mcview/cache/` de la
@@ -703,7 +735,7 @@ fn maquina(raiz: &Path) -> Maquina {
             std::env::consts::ARCH
         ));
     }
-    let (hilos_valor, hilos_origen) = util::hilos_hijo("RAYON_NUM_THREADS");
+    let (hilos, _) = util::hilos_hijo("RAYON_NUM_THREADS");
     Maquina {
         fecha: fecha_hoy(),
         procesador,
@@ -711,7 +743,7 @@ fn maquina(raiz: &Path) -> Maquina {
         ram_gb,
         sistema: sistema_partes.join(", "),
         commit: cabeza_git(raiz).unwrap_or_else(|| "unknown".to_owned()),
-        hilos: format!("{hilos_valor} ({hilos_origen})"),
+        hilos,
         carga: std::fs::read_to_string("/proc/loadavg")
             .ok()
             .as_deref()
@@ -933,6 +965,22 @@ mod tests {
         std::fs::write(sub.join("b.bin"), vec![0u8; 250]).unwrap();
         assert_eq!(tamano_cache(td.path()), 350);
         assert_eq!(tamano_cache(&td.path().join("no-existe")), 0);
+    }
+
+    /// Cada edición deja un símbolo nuevo en los lenguajes que se miden.
+    #[test]
+    fn la_edicion_agrega_un_simbolo_nuevo() {
+        let td = util::TempDir::new("latencia-edicion").unwrap();
+        for ext in ["rs", "ts", "py", "go"] {
+            let ruta = td.path().join(format!("a.{ext}"));
+            std::fs::write(&ruta, "").unwrap();
+            agrega_funcion(&ruta, 1).unwrap();
+            agrega_funcion(&ruta, 2).unwrap();
+            let texto = std::fs::read_to_string(&ruta).unwrap().to_lowercase();
+            assert!(texto.contains("edicion1") || texto.contains("edicion_1"), "{ext}: {texto}");
+            assert!(texto.contains("edicion2") || texto.contains("edicion_2"), "{ext}: {texto}");
+        }
+        assert!(funcion_nueva("md", 1).is_none());
     }
 
     #[test]

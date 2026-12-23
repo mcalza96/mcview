@@ -1169,7 +1169,7 @@ mod tests {
             &[
                 (
                     "Cargo.toml",
-                    "[workspace]\nmembers = [\"crates/alfa\", \"crates/beta\", \"crates/gama\"]\n",
+                    "[workspace]\nmembers = [\"crates/alfa\", \"crates/beta\", \"crates/gama\", \"crates/delta\"]\n",
                 ),
                 ("crates/alfa/Cargo.toml", &manifiesto("alfa", "")),
                 (
@@ -1180,6 +1180,9 @@ mod tests {
                     "crates/gama/Cargo.toml",
                     &manifiesto("gama", "[dependencies]\nbeta = { path = \"../beta\" }\n"),
                 ),
+                // delta no depende de nadie: el cierre de alfa no es todo el
+                // workspace (si lo fuera, correría la completa, como el motor).
+                ("crates/delta/Cargo.toml", &manifiesto("delta", "")),
                 ("crates/alfa/src/lib.rs", "pub fn a() {}\n"),
                 ("crates/gama/src/lib.rs", "pub fn g() {}\n"),
             ],

@@ -56,9 +56,29 @@ pub fn is_git_tree(dir: &Path) -> bool {
 /// `.gitignore` con `*` si no lo hay: git ignora el estado local sin que
 /// se toque el `.gitignore` del usuario (T-ONB-03). `.mcview` se poda al
 /// caminar el árbol, así que ese archivo no entra en ninguna huella.
+///
+/// T-RUST-19ER: si la raíz del proyecto (el padre de `.mcview`) ya no
+/// existe, no crea nada y devuelve `NotFound`. Un proyecto borrado con
+/// el índice abierto no debe resucitar como carpeta fantasma con
+/// `.mcview/...` adentro cuando algo guarda al cerrar. Si la raíz
+/// existe y falta `.mcview`, se crea como siempre. Esta es la única
+/// regla: todo el que escribe bajo `.mcview` pasa por aquí.
 pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
+    let mcview = dir
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == ".mcview"));
+    if let Some(root) = mcview.and_then(|m| m.parent()) {
+        // Una raíz vacía es un `.mcview` relativo: su padre es el cwd,
+        // que existe por definición del proceso.
+        if !root.as_os_str().is_empty() && !root.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("la raíz del proyecto ya no existe: {}", root.display()),
+            ));
+        }
+    }
     std::fs::create_dir_all(dir)?;
-    if let Some(mcview) = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == ".mcview")) {
+    if let Some(mcview) = mcview {
         let path = mcview.join(".gitignore");
         // Sin él todavía: `create_new` nunca pisa el que ya esté.
         if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
@@ -659,4 +679,52 @@ pub fn discover(name: Option<&str>, src: Option<&Path>) -> Option<PathBuf> {
         current = dir.parent();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raiz_temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mcview-facts-19er-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp raíz");
+        dir
+    }
+
+    #[test]
+    fn create_state_dir_no_resucita_una_raiz_borrada() {
+        // T-RUST-19ER: la raíz ya no existe ⇒ no se crea ninguna carpeta.
+        let root = raiz_temp("borrada");
+        let dir = root.join(".mcview").join("cache");
+        std::fs::remove_dir_all(&root).expect("borrar la raíz");
+        let err = create_state_dir(&dir);
+        assert!(
+            err.is_err(),
+            "sin raíz no hay estado que crear: {err:?}"
+        );
+        assert!(!root.exists(), "la raíz borrada no resucita: {}", root.display());
+    }
+
+    #[test]
+    fn create_state_dir_crea_mcview_cuando_la_raiz_existe() {
+        // T-RUST-19ER: raíz presente sin `.mcview` ⇒ se crea como siempre,
+        // con su `.gitignore` de estado.
+        let root = raiz_temp("presente");
+        let dir = root.join(".mcview").join("cache");
+        create_state_dir(&dir).expect("crear estado");
+        assert!(dir.is_dir(), "la carpeta de estado existe");
+        let gitignore = root.join(".mcview").join(".gitignore");
+        assert_eq!(
+            std::fs::read_to_string(&gitignore).expect(".gitignore de estado"),
+            "*\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

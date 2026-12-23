@@ -138,7 +138,19 @@ fn correr(exe: &Path, home: &Path, cwd: &Path, base: Option<&Path>, args: &[&str
             cmd.env_remove("MCVIEW_RELEASE_BASE");
         }
     }
-    let out = cmd.output().expect("mcview corre");
+    // Otra prueba que lanza un proceso mientras esta copiaba el binario puede
+    // heredar un instante el archivo abierto para escritura: Linux responde
+    // ETXTBSY. Se reintenta solo ese error.
+    let mut intentos = 0;
+    let out = loop {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && intentos < 100 => {
+                intentos += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            otro => break otro.expect("mcview corre"),
+        }
+    };
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),

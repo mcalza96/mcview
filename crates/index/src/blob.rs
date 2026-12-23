@@ -22,12 +22,12 @@
 //! trailing byte yields `None` (the caller rebuilds and overwrites).
 
 use mcview_views::duplicates::DuplicatesReport;
-use mcview_views::graph::{Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
+use mcview_views::graph::{CallSite, Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Version of the blob's meaning. A different one is a miss (the key
 /// carries the index version too, so old blobs are never even looked up).
-pub(crate) const VERSION: u32 = 4;
+pub(crate) const VERSION: u32 = 5;
 
 const MAGIC: &[u8; 4] = b"MCIX";
 
@@ -340,6 +340,20 @@ pub(crate) fn encode(
         seen.insert(k);
         seen.extend(vs.iter().map(|(_, s)| s.as_str()));
     }
+    // T-RUST-19BE: call_sites (v5) — owners, site names, resolutions,
+    // receiver types and every destination reach the string table too.
+    for (k, rows) in &views.call_sites {
+        seen.insert(k);
+        for r in rows {
+            seen.extend([
+                r.name.as_str(),
+                r.resolution.as_str(),
+                r.receiver_type.as_deref().unwrap_or(""),
+            ]);
+            seen.extend(r.targets.iter().map(String::as_str));
+            seen.extend(r.weak_targets.iter().map(String::as_str));
+        }
+    }
     for (k, v) in &views.branches {
         seen.extend([k.as_str(), v.as_str()]);
     }
@@ -434,6 +448,35 @@ pub(crate) fn encode(
     write_call_order(&mut w, &views.call_order, &t);
     // synthetic_call_order: same shape (T-RUST-19DI).
     write_call_order(&mut w, &views.synthetic_call_order, &t);
+
+    // call_sites (T-RUST-19BE, v5): owner, then per row line, name,
+    // resolution, optional receiver, strong flag and both target lists
+    // as string indices. Row order is the call order — preserved.
+    w.uvar(views.call_sites.len() as u64);
+    for (owner, rows) in &views.call_sites {
+        w.uvar(t.ix(owner) as u64);
+        w.uvar(rows.len() as u64);
+        for r in rows {
+            w.uvar(r.line as u64);
+            w.uvar(t.ix(&r.name) as u64);
+            w.uvar(t.ix(&r.resolution) as u64);
+            match &r.receiver_type {
+                Some(rt) => {
+                    w.u8(1);
+                    w.uvar(t.ix(rt) as u64);
+                }
+                None => w.u8(0),
+            }
+            w.u8(if r.strong { 1 } else { 0 });
+            w.list(&r.targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
+            w.list(
+                &r.weak_targets
+                    .iter()
+                    .map(|s| t.ix(s))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
 
     // branches: key delta + value index (map order is sorted).
     w.uvar(views.branches.len() as u64);
@@ -668,6 +711,58 @@ pub(crate) fn decode(
     let call_order = read_call_order(&mut r, &strings)?;
     let synthetic_call_order = read_call_order(&mut r, &strings)?;
 
+    // call_sites (v5): mirrors the writer above, strict like the rest.
+    let mut call_sites = BTreeMap::new();
+    {
+        let n_owners = usize::try_from(r.uvar()?).ok()?;
+        if n_owners > r.remaining() {
+            return None;
+        }
+        for _ in 0..n_owners {
+            let owner = own(u32::try_from(r.uvar()?).ok()?)?;
+            let n_rows = usize::try_from(r.uvar()?).ok()?;
+            if n_rows > r.remaining() {
+                return None;
+            }
+            let mut rows = Vec::with_capacity(n_rows);
+            for _ in 0..n_rows {
+                let line = u32::try_from(r.uvar()?).ok()?;
+                let name = own(u32::try_from(r.uvar()?).ok()?)?;
+                let resolution = own(u32::try_from(r.uvar()?).ok()?)?;
+                let receiver_type = match r.u8()? {
+                    0 => None,
+                    1 => Some(own(u32::try_from(r.uvar()?).ok()?)?),
+                    _ => return None,
+                };
+                let strong = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                let targets = r
+                    .list()?
+                    .iter()
+                    .map(|&i| own(i))
+                    .collect::<Option<Vec<_>>>()?;
+                let weak_targets = r
+                    .list()?
+                    .iter()
+                    .map(|&i| own(i))
+                    .collect::<Option<Vec<_>>>()?;
+                rows.push(CallSite {
+                    line,
+                    name,
+                    resolution,
+                    receiver_type,
+                    strong,
+                    targets,
+                    weak_targets,
+                });
+            }
+            call_sites.insert(owner, rows);
+        }
+    }
+
     let mut branches = BTreeMap::new();
     let n = usize::try_from(r.uvar()?).ok()?;
     if n > r.remaining() {
@@ -772,6 +867,7 @@ pub(crate) fn decode(
         weights,
         call_order,
         synthetic_call_order,
+        call_sites,
         branches,
         module_refs: map_from_packed(module_refs, &strings)?,
         strong_module_refs,
@@ -843,6 +939,29 @@ mod tests {
             ],
             call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
             synthetic_call_order: BTreeMap::from([(main.clone(), vec![(3u32, a.clone())])]),
+            call_sites: BTreeMap::from([(
+                main.clone(),
+                vec![
+                    CallSite {
+                        line: 3,
+                        name: "dup".to_owned(),
+                        resolution: "annotation".to_owned(),
+                        receiver_type: Some("Store".to_owned()),
+                        strong: true,
+                        targets: vec![a.clone()],
+                        weak_targets: Vec::new(),
+                    },
+                    CallSite {
+                        line: 4,
+                        name: "dup".to_owned(),
+                        resolution: "by-name-only".to_owned(),
+                        receiver_type: None,
+                        strong: false,
+                        targets: vec![a.clone(), b.clone()],
+                        weak_targets: Vec::new(),
+                    },
+                ],
+            )]),
             branches: BTreeMap::from([(main.clone(), "else".to_owned())]),
             module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
             strong_module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
@@ -886,6 +1005,7 @@ mod tests {
             && x.strong_edges == y.strong_edges
             && x.call_order == y.call_order
             && x.synthetic_call_order == y.synthetic_call_order
+            && x.call_sites == y.call_sites
             && x.branches == y.branches
             && x.module_refs == y.module_refs
             && x.strong_module_refs == y.strong_module_refs

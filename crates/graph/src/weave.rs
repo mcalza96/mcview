@@ -286,6 +286,28 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
                     .collect(),
             );
         }
+        // T-RUST-19BE: los sitios viajan prefijados con su proyecto.
+        for (o, sitios) in &g.call_sites {
+            graph.call_sites.insert(
+                format!("{pre}{o}"),
+                sitios
+                    .iter()
+                    .map(|s| crate::CallSite {
+                        line: s.line,
+                        name: s.name.clone(),
+                        resolution: s.resolution.clone(),
+                        receiver_type: s.receiver_type.clone(),
+                        strong: s.strong,
+                        targets: s.targets.iter().map(|d| format!("{pre}{d}")).collect(),
+                        weak_targets: s
+                            .weak_targets
+                            .iter()
+                            .map(|d| format!("{pre}{d}"))
+                            .collect(),
+                    })
+                    .collect(),
+            );
+        }
         for (k, v) in &g.branches {
             graph.branches.insert(format!("{pre}{k}"), v.clone());
         }

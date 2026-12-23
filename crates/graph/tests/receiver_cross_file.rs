@@ -68,6 +68,7 @@ fn site_receptor(line: u32, name: &str) -> RefSite {
         fuerza: 1.0,
         lexico: false,
         path: String::new(),
+        origin: String::new(),
     }
 }
 

@@ -26,6 +26,7 @@ fn refsite(line: u32, name: &str, fuerza: f64, lexico: bool) -> RefSite {
         lexico,
         // T-RUST-04Q: only the Rust row resolves paths.
         path: String::new(),
+        origin: String::new(),
     }
 }
 

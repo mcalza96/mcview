@@ -338,6 +338,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     fuerza: 1.0,
                     lexico: true,
                     path: String::new(),
+                    origin: String::new(),
                 });
             }
             continue;
@@ -359,6 +360,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     fuerza,
                     lexico,
                     path: String::new(),
+                    origin: String::new(),
                 });
             }
         }
@@ -382,6 +384,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     fuerza: 1.0,
                     lexico: true,
                     path: String::new(),
+                    origin: String::new(),
                 });
             }
         }
@@ -755,6 +758,7 @@ fn referencias_globals(
             fuerza: 1.0,
             lexico: true,
             path: mcview_facts::PY_GLOBALS_REF_PATH.to_owned(),
+            origin: String::new(),
         });
     }
     out

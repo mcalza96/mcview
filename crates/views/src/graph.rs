@@ -41,6 +41,26 @@ pub struct Weight {
     pub weight: f64,
 }
 
+/// One call site with its resolution (T-RUST-19BE): mirror of
+/// `mcview_graph::CallSite`. `resolution` is the English label recorded
+/// where the graph decided (`qualified-path`, `trait`, `self`,
+/// `annotation`, `constructor`, `return`, `field`, `by-name-only`,
+/// `unresolved`); `targets` are the chosen destinations and
+/// `weak_targets` the extra weak evidence of the same site.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CallSite {
+    pub line: u32,
+    pub name: String,
+    pub resolution: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiver_type: Option<String>,
+    pub strong: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weak_targets: Vec<String>,
+}
+
 /// One entry of the exported PageRank ranking (`{"id": …, "mass": …}`),
 /// in the oracle's descending-mass order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +86,12 @@ pub struct Graph {
     /// Default keeps the oracle goldens and old snapshots readable.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub synthetic_call_order: BTreeMap<String, Vec<(u32, String)>>,
+    /// Mirror of `mcview_graph::Graph::call_sites` (T-RUST-19BE): per-site
+    /// resolution rows for `--calls`. Default keeps oracle goldens and
+    /// old snapshots readable, and it is skipped when empty so existing
+    /// exports do not change shape.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub call_sites: BTreeMap<String, Vec<CallSite>>,
     pub branches: BTreeMap<String, String>,
     pub module_refs: BTreeMap<String, Vec<String>>,
     pub strong_module_refs: BTreeMap<String, Vec<String>>,

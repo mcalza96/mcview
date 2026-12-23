@@ -15,6 +15,7 @@ mod modo;
 mod procedencia;
 mod cmd_atlas;
 mod cmd_blueprint;
+mod cmd_calls;
 mod cmd_common;
 mod cmd_debt;
 mod cmd_diff;
@@ -61,6 +62,8 @@ struct Args {
     pub(crate) orient: Option<String>,
     pub(crate) no_twins: bool,
     pub(crate) sequence: Option<String>,
+    /// `--calls FUNC` (T-RUST-19BE): per-call-site resolution listing.
+    pub(crate) calls: Option<String>,
     pub(crate) depth: i64,
     pub(crate) to: Option<String>,
     pub(crate) todas: bool,
@@ -142,7 +145,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode [--project] [--force] [--json] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--debt [--since REF]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode [--project] [--force] [--json] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--debt [--since REF]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--calls FUNC] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -196,6 +199,7 @@ fn parse_args() -> Args {
             "--orient" => a.orient = Some(next_value("--orient")),
             "--no-twins" => a.no_twins = true,
             "--sequence" => a.sequence = Some(next_value("--sequence")),
+            "--calls" => a.calls = Some(next_value("--calls")),
             "--depth" => {
                 let v = next_value("--depth");
                 a.depth = v
@@ -599,6 +603,10 @@ fn run_modes(ctx: &mut Ctx, modo: Modo) {
         }
         Modo::Sequence => {
             let code = cmd_sequence::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Calls => {
+            let code = cmd_calls::run(ctx);
             finish(ctx, code);
         }
         Modo::Route => cmd_route::run(ctx),

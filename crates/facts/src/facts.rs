@@ -71,6 +71,17 @@ pub struct RefSite {
     pub lexico: bool,
     #[serde(default)]
     pub path: String,
+    /// T-RUST-19BE: procedencia del receptor que el extractor ya usó al
+    /// sintetizar `path` para una llamada por receptor: `annotation`
+    /// (tipo escrito en parámetro o `let`), `constructor` (`T::f(..)` que
+    /// devuelve `Self`/`T`, o literal de struct), `return` (función libre
+    /// o método con retorno declarado), `self`, `trait` (borde `dyn`,
+    /// genérico acotado o `impl Trait`) o `field` (campo de patrón
+    /// tipado en este archivo). `""` en todo lo demás (ruta escrita,
+    /// nombre pelado, otros lenguajes): el grafo decide ahí. Se omite si
+    /// está vacío para que los hechos existentes lean igual.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
 }
 
 /// Decorator names for one def/class. Sorted by `(line, name)`; the inner

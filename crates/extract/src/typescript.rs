@@ -1696,6 +1696,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             fuerza,
             lexico,
             path: String::new(),
+            origin: String::new(),
         });
     };
     // T-RUST-19B: como `add`, pero el sitio de un nombre importado por un
@@ -1719,6 +1720,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             fuerza,
             lexico,
             path,
+            origin: String::new(),
         });
     };
     // T-RUST-19AG: como `add_estatico`, pero por el espacio de tipos: el
@@ -1747,6 +1749,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             fuerza,
             lexico,
             path,
+            origin: String::new(),
         });
     };
     for &n in &nodes {
@@ -1790,6 +1793,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                 fuerza: ATTRIBUTE_WEIGHT,
                                 lexico: false,
                                 path: String::new(),
+                                origin: String::new(),
                             });
                         }
                     }
@@ -1822,6 +1826,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                 fuerza: 1.0,
                                 lexico: false,
                                 path: spec.clone(),
+                                origin: String::new(),
                             });
                         }
                     }
@@ -1859,6 +1864,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         fuerza: 1.0,
                         lexico: true,
                         path: lit.clone(),
+                        origin: String::new(),
                     });
                     // …and the simply-destructured names count as uses of the
                     // module's named exports. Non-lexical: the names ARE bound
@@ -1880,6 +1886,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                     fuerza: 1.0,
                                     lexico: false,
                                     path: lit.clone(),
+                                    origin: String::new(),
                                 });
                             }
                         }

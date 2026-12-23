@@ -73,6 +73,7 @@ fn mapa() -> BTreeMap<String, FileFacts> {
             fuerza: 1.0,
             lexico: true,
             path: String::new(),
+            origin: String::new(),
         }],
         ..Default::default()
     };

@@ -27,6 +27,7 @@ fn site(line: u32, name: &str, path: &str, lexico: bool) -> RefSite {
         fuerza: 1.0,
         lexico,
         path: path.to_owned(),
+        origin: String::new(),
     }
 }
 

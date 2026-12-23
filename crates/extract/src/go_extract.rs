@@ -727,6 +727,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                     fuerza: 1.0,
                     lexico: true,
                     path: String::new(),
+                    origin: String::new(),
                 });
             }
             "selector_expression" => {
@@ -742,6 +743,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                     fuerza: 0.25,
                     lexico: false,
                     path: format!("{}.{}", text(operand, src), text(field, src)),
+                    origin: String::new(),
                 });
             }
             _ => {}
@@ -761,6 +763,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                             fuerza: 1.0,
                             lexico: true,
                             path: String::new(),
+                            origin: String::new(),
                         });
                     }
                     "selector_expression" => {
@@ -776,6 +779,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                             fuerza: 0.25,
                             lexico: false,
                             path: format!("{}.{}", text(operand, src), text(field, src)),
+                            origin: String::new(),
                         });
                     }
                     _ => {}

@@ -13,6 +13,7 @@
 
 pub mod atlas;
 pub mod blueprint;
+pub mod calls;
 pub mod canvas;
 pub mod decisions;
 pub mod communities;
@@ -52,6 +53,7 @@ pub use blueprint::{
     build as blueprint_build, report as blueprint_report, Blueprint, BlueprintCut,
     BlueprintEdge, BlueprintNode, Door, CAVEATS,
 };
+pub use calls::{calls_for, CallRow, CallsReport, CAVEAT as CALLS_CAVEAT, MAX_TARGETS as CALLS_MAX_TARGETS};
 pub use canvas::page as canvas_page;
 pub use decisions::{
     build as decisions_build, report as decisions_report, DecisionBranch, DecisionEdge,

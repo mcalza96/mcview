@@ -1,10 +1,30 @@
 //! Mutaciones de resolución hacia `EdgeStore` internado (T-RUST-19BW).
 
-use crate::edge_store::EdgeStore;
+use crate::edge_store::{CallSiteRow, EdgeStore};
 use crate::intern::SymId;
 use crate::resolve_index::ResolveIndex;
 use crate::Graph;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Contexto del sitio que la resolución está decidiendo (T-RUST-19BE):
+/// lo pone quien decide (`refer_rust` y pares) justo antes de emitir, y
+/// `emit_symbol_edges` lo consume al registrar el sitio. Así la
+/// procedencia nace en el punto de decisión, no se reconstruye después.
+pub(crate) struct SiteCtx {
+    pub name: String,
+    pub resolution: String,
+    pub receiver_type: Option<String>,
+}
+
+/// Foto del sitio al entrar a resolverlo: si al salir no hay fila nueva
+/// para `(owner, line, name)`, el sitio no llevó arista y se registra
+/// igual, marcado sin destino (nada se omite en silencio).
+pub(crate) struct SiteSnap {
+    owner: Option<SymId>,
+    line: i64,
+    name: String,
+    before: usize,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct RootAccum {
@@ -35,9 +55,75 @@ pub(crate) struct BuildOut<'a> {
     pub es: &'a mut EdgeStore,
     pub roots: &'a mut RootAccum,
     pub idx: &'a ResolveIndex,
+    pub site: Option<SiteCtx>,
 }
 
 impl BuildOut<'_> {
+    /// Abre el sitio `(line, name)` para la foto de entrada/salida.
+    pub(crate) fn snap_site(&self, owner: Option<SymId>, line: i64, name: &str) -> SiteSnap {
+        let before = owner
+            .and_then(|o| self.es.call_sites.get(&o))
+            .map(|rows| {
+                rows.iter()
+                    .filter(|r| r.line == line && r.name == name)
+                    .count()
+            })
+            .unwrap_or(0);
+        SiteSnap {
+            owner,
+            line,
+            name: name.to_owned(),
+            before,
+        }
+    }
+
+    /// Cierra el sitio: si ninguna emisión registró fila para él, deja
+    /// una marcada sin destino con la procedencia de respaldo dada.
+    pub(crate) fn finish_site(
+        &mut self,
+        snap: SiteSnap,
+        resolution: &str,
+        receiver_type: Option<String>,
+    ) {
+        self.site = None;
+        let Some(owner) = snap.owner else { return };
+        let now = self
+            .es
+            .call_sites
+            .get(&owner)
+            .map(|rows| {
+                rows.iter()
+                    .filter(|r| r.line == snap.line && r.name == snap.name)
+                    .count()
+            })
+            .unwrap_or(0);
+        if now == snap.before {
+            self.es.call_sites.entry(owner).or_default().push(CallSiteRow {
+                line: snap.line,
+                name: snap.name,
+                resolution: resolution.to_owned(),
+                receiver_type,
+                strong: false,
+                chosen: Vec::new(),
+                extra: Vec::new(),
+            });
+        }
+    }
+
+    /// Pone la procedencia que la decisión en curso va a emitir.
+    pub(crate) fn begin_site(
+        &mut self,
+        name: &str,
+        resolution: &str,
+        receiver_type: Option<String>,
+    ) {
+        self.site = Some(SiteCtx {
+            name: name.to_owned(),
+            resolution: resolution.to_owned(),
+            receiver_type,
+        });
+    }
+
     fn sid_str(&self, id: SymId) -> String {
         self.idx.intern.resolve(id).to_owned()
     }
@@ -100,8 +186,27 @@ impl BuildOut<'_> {
                         .or_default()
                         .push((line, chosen[0]));
                 }
+                // T-RUST-19BE: el sitio queda registrado con la
+                // procedencia que la decisión puso en `site`. Sin
+                // contexto (emisiones internas sin sitio) no hay fila.
+                if let Some(ctx) = self.site.take() {
+                    self.es
+                        .call_sites
+                        .entry(src)
+                        .or_default()
+                        .push(CallSiteRow {
+                            line,
+                            name: ctx.name,
+                            resolution: ctx.resolution,
+                            receiver_type: ctx.receiver_type,
+                            strong: unambiguous && !metodo_nativo,
+                            chosen: chosen.to_vec(),
+                            extra: extra.to_vec(),
+                        });
+                }
             }
             None => {
+                self.site = None;
                 let rel_id = self.idx.file_sym(rel);
                 self.es
                     .module_refs
@@ -140,6 +245,8 @@ impl BuildOut<'_> {
         destinos: &[SymId],
     ) {
         if destinos.is_empty() {
+            // Sin destinos no hay fila ni contexto que heredar (19BE).
+            self.site = None;
             return;
         }
         let cuota = fuerza / destinos.len() as f64;

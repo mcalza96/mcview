@@ -100,6 +100,7 @@ pub fn site(line: u32, name: &str, path: &str) -> RefSite {
         fuerza: 1.0,
         lexico: true,
         path: path.to_owned(),
+        origin: String::new(),
     }
 }
 

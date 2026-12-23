@@ -213,6 +213,7 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
             lexico: true,
             // T-RUST-04Q: only the Rust row resolves paths.
             path: String::new(),
+            origin: String::new(),
         }),
         "inline type used as return annotation still references Inner"
     );
@@ -224,6 +225,7 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
             lexico: false,
             // T-RUST-04Q: only the Rust row resolves paths.
             path: String::new(),
+            origin: String::new(),
         }),
         "attribute site inner(x).v"
     );

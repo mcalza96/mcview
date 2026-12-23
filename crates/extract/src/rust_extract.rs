@@ -1393,7 +1393,7 @@ fn initializer_type(
     free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
     method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
     bound_here: &BTreeSet<String>,
-) -> Option<String> {
+) -> Option<(String, &'static str)> {
     let mut unwrapped = false;
     let mut v = value;
     loop {
@@ -1444,8 +1444,8 @@ fn initializer_type(
                 return None;
             }
             match agreed_return(method_returns.get(&(tname.clone(), fname))?)? {
-                ReturnKind::Direct(t) if t == tname => Some(tname),
-                ReturnKind::Wrapped(t) if unwrapped && t == tname => Some(tname),
+                ReturnKind::Direct(t) if t == tname => Some((tname, "constructor")),
+                ReturnKind::Wrapped(t) if unwrapped && t == tname => Some((tname, "constructor")),
                 _ => None,
             }
         }
@@ -1457,9 +1457,9 @@ fn initializer_type(
                 return None;
             }
             match agreed_return(free_returns.get(&fname)?)? {
-                ReturnKind::Direct(t) => (!generics.contains(&t)).then_some(t),
+                ReturnKind::Direct(t) => (!generics.contains(&t)).then_some((t, "return")),
                 ReturnKind::Wrapped(t) if unwrapped => {
-                    (!generics.contains(&t)).then_some(t)
+                    (!generics.contains(&t)).then_some((t, "return"))
                 }
                 _ => None,
             }
@@ -1476,7 +1476,8 @@ fn receiver_local_type(
     call: Node,
     src: &str,
     env: &BTreeMap<String, String>,
-) -> Option<String> {
+    env_origin: &BTreeMap<String, &'static str>,
+) -> Option<(String, &'static str)> {
     let func = call.child_by_field_name("function")?;
     if func.kind() != "field_expression" {
         return None;
@@ -1485,7 +1486,9 @@ fn receiver_local_type(
     if v.kind() != "identifier" {
         return None;
     }
-    env.get(text(v, src)).cloned()
+    let name = text(v, src);
+    let ty = env.get(name)?.clone();
+    Some((ty, env_origin.get(name).copied().unwrap_or("annotation")))
 }
 
 /// T-RUST-19DK: la base de un receptor a través de paréntesis, referencias y
@@ -1652,7 +1655,10 @@ fn collect_type_decls<'a>(
 /// el grafo cuando la declaración vive en otro archivo.
 #[derive(Clone)]
 enum BindTy {
-    Typed(String),
+    /// Tipo conocido y por dónde se supo (T-RUST-19BE): `annotation`,
+    /// `constructor`, `return` o `field` — la misma etiqueta que el sitio
+    /// de la llamada lleva en `RefSite::origin`.
+    Typed(String, &'static str),
     Deferred(PatTemplate),
     /// T-RUST-19BD: la cadena diferida de un `let` cuyo inicializador
     /// nombra un tipo de otro archivo (constructor, retorno libre o de
@@ -1748,6 +1754,9 @@ struct ScopedBinding {
 /// sombra y el brazo mandan por posición y no por conteo global.
 struct FnTypes {
     env: BTreeMap<String, String>,
+    /// T-RUST-19BE: procedencia del tipo de `env`, misma clave
+    /// (`annotation`/`constructor`/`return`).
+    env_origin: BTreeMap<String, &'static str>,
     scoped: Vec<ScopedBinding>,
     pattern_names: BTreeSet<String>,
 }
@@ -1755,7 +1764,7 @@ struct FnTypes {
 enum ScopedLookup {
     NotPattern,
     Untyped,
-    Typed(String),
+    Typed(String, &'static str),
     Deferred(PatTemplate),
     Chain,
 }
@@ -2060,7 +2069,7 @@ fn pattern_field_bindings<'a>(
                             mod_decls,
                         )
                     })
-                    .map(|(n, p)| (Some(BindTy::Typed(n)), Some(p)))
+                    .map(|(n, p)| (Some(BindTy::Typed(n, "field")), Some(p)))
                     .unwrap_or((None, None)),
                 HeadKind::Deferred(p) => (
                     Some(template(
@@ -2116,7 +2125,7 @@ fn pattern_field_bindings<'a>(
                             mod_decls,
                         )
                     })
-                    .map(|(n, p)| (Some(BindTy::Typed(n)), Some(p)))
+                    .map(|(n, p)| (Some(BindTy::Typed(n, "field")), Some(p)))
                     .unwrap_or((None, None)),
                 HeadKind::Deferred(p) => (
                     Some(template(p, info.variant.as_deref().unwrap_or(""), &field, None)),
@@ -2157,7 +2166,7 @@ fn scoped_receiver(call: Node, src: &str, ft: &FnTypes) -> (Option<String>, Scop
     let at = call.start_byte();
     let best = best_binding(&ft.scoped, &name, at);
     let lookup = match best.and_then(|b| b.ty.clone()) {
-        Some(BindTy::Typed(t)) => ScopedLookup::Typed(t),
+        Some(BindTy::Typed(t, o)) => ScopedLookup::Typed(t, o),
         Some(BindTy::Deferred(t)) => ScopedLookup::Deferred(t),
         Some(BindTy::Chain(_)) => ScopedLookup::Chain,
         None => ScopedLookup::Untyped,
@@ -2234,7 +2243,7 @@ fn receiver_chain_steps<'a>(
             let b = best_binding(scoped, &name, expr.start_byte())?;
             match &b.ty {
                 Some(BindTy::Chain(steps)) => Some(steps.clone()),
-                Some(BindTy::Typed(t)) => Some(vec![ChainStep::Root {
+                Some(BindTy::Typed(t, _)) => Some(vec![ChainStep::Root {
                     name: t.clone(),
                     path: b.ty_path.clone().unwrap_or_else(|| t.clone()),
                 }]),
@@ -2503,15 +2512,16 @@ fn local_type_env<'a>(
     // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
     // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
     // sobrevive el nombre con UN evento y de tipo conocido.
-    let mut events: BTreeMap<String, Vec<Option<String>>> = BTreeMap::new();
-    let bind = |events: &mut BTreeMap<String, Vec<Option<String>>>,
+    let mut events: BTreeMap<String, Vec<Option<(String, &'static str)>>> = BTreeMap::new();
+    let bind = |events: &mut BTreeMap<String, Vec<Option<(String, &'static str)>>>,
                 name: String,
-                ty: Option<String>| {
+                ty: Option<(String, &'static str)>| {
         if !name.is_empty() {
             events.entry(name).or_default().push(ty);
         }
     };
-    let bind_pattern = |events: &mut BTreeMap<String, Vec<Option<String>>>, pat: Node| {
+    let bind_pattern =
+        |events: &mut BTreeMap<String, Vec<Option<(String, &'static str)>>>, pat: Node| {
         let mut names = BTreeSet::new();
         pattern_names(pat, src, &mut names);
         for name in names {
@@ -2613,10 +2623,10 @@ fn local_type_env<'a>(
                     pos: pat.start_byte(),
                     lo: fn_node.start_byte(),
                     hi: fn_node.end_byte(),
-                    ty: t.as_ref().map(|(n, _)| BindTy::Typed(n.clone())),
+                    ty: t.as_ref().map(|(n, _)| BindTy::Typed(n.clone(), "annotation")),
                     ty_path: t.as_ref().map(|(_, p)| p.clone()),
                 });
-                bind(&mut events, nm, t.map(|(n, _)| n));
+                bind(&mut events, nm, t.map(|(n, _)| (n, "annotation")));
             } else {
                 push_scoped(
                     &mut scoped,
@@ -2738,8 +2748,11 @@ fn local_type_env<'a>(
                 // ligadura viaja diferida y el grafo la completa. El
                 // evento del mapa histórico sigue `None` en ese caso: el
                 // sombreado múltiple no gana el mapa, gana la posición.
-                let (bind_ty, ty_path, event_ty): (Option<BindTy>, Option<String>, Option<String>) =
-                    if let Some(ty) = n.child_by_field_name("type") {
+                let (bind_ty, ty_path, event_ty): (
+                    Option<BindTy>,
+                    Option<String>,
+                    Option<(String, &'static str)>,
+                ) = if let Some(ty) = n.child_by_field_name("type") {
                         match typed_name_and_path(
                             ty,
                             src,
@@ -2750,9 +2763,11 @@ fn local_type_env<'a>(
                             &caller_fn,
                             mod_decls,
                         ) {
-                            Some((tn, tp)) => {
-                                (Some(BindTy::Typed(tn.clone())), Some(tp), Some(tn))
-                            }
+                            Some((tn, tp)) => (
+                                Some(BindTy::Typed(tn.clone(), "annotation")),
+                                Some(tp),
+                                Some((tn, "annotation")),
+                            ),
                             None => (None, None, None),
                         }
                     } else if let Some(v) = n.child_by_field_name("value") {
@@ -2760,7 +2775,7 @@ fn local_type_env<'a>(
                             v, src, fn_node, parents, &generics, same_file, use_map, own_crate,
                             free_returns, method_returns, &bound_here,
                         ) {
-                            Some(t) => {
+                            Some((t, o)) => {
                                 let tp = qualified_type_segs(
                                     std::slice::from_ref(&t),
                                     &caller_fn,
@@ -2771,7 +2786,11 @@ fn local_type_env<'a>(
                                 )
                                 .map(|p| p.join("::"))
                                 .unwrap_or_else(|| t.clone());
-                                (Some(BindTy::Typed(t.clone())), Some(tp), Some(t))
+                                (
+                                    Some(BindTy::Typed(t.clone(), o)),
+                                    Some(tp),
+                                    Some((t, o)),
+                                )
                             }
                             None => match initializer_chain(
                                 v,
@@ -2899,15 +2918,17 @@ fn local_type_env<'a>(
         }
         stack.extend(children_of(n).into_iter().rev());
     }
-    let env = events
-        .into_iter()
-        .filter_map(|(name, evs)| match evs.as_slice() {
-            [Some(t)] => Some((name, t.clone())),
-            _ => None,
-        })
-        .collect();
+    let mut env = BTreeMap::new();
+    let mut env_origin = BTreeMap::new();
+    for (name, evs) in &events {
+        if let [Some((t, o))] = evs.as_slice() {
+            env.insert(name.clone(), t.clone());
+            env_origin.insert(name.clone(), *o);
+        }
+    }
     FnTypes {
         env,
+        env_origin,
         scoped,
         pattern_names: pattern_names_set,
     }
@@ -4926,9 +4947,14 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // del `impl` que contiene la llamada, no del trait):
                         // el grafo lo despacha aunque el `impl` que define
                         // `m` esté en otro archivo del crate.
+                        // T-RUST-19BE: procedencia del receptor si el
+                        // extractor sintetiza la ruta desde él; viaja en
+                        // el sitio para que el grafo no la reconstruya.
+                        let mut origin = String::new();
                         if segs.is_none() {
                             if let Some(t) = receiver_self_type(n, src, &parents) {
                                 segs = Some(vec![t, name.clone()]);
+                                origin = "self".to_owned();
                             }
                         }
                         // T-RUST-19EB: una variable salida de un patrón de
@@ -4940,8 +4966,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 if let Some(ft) = fn_types.get(&fnode.id()) {
                                     let (recv, lookup) = scoped_receiver(n, src, ft);
                                     match lookup {
-                                        ScopedLookup::Typed(t) => {
+                                        ScopedLookup::Typed(t, o) => {
                                             segs = Some(vec![t, name.clone()]);
+                                            origin = o.to_owned();
                                         }
                                         ScopedLookup::Deferred(tpl) => {
                                             if let Some(receiver) = recv {
@@ -4966,8 +4993,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         if segs.is_none() {
                             if let Some(fnode) = enclosing_fn(n, &parents) {
                                 if let Some(ft) = fn_types.get(&fnode.id()) {
-                                    if let Some(t) = receiver_local_type(n, src, &ft.env) {
+                                    if let Some((t, o)) =
+                                        receiver_local_type(n, src, &ft.env, &ft.env_origin)
+                                    {
                                         segs = Some(vec![t, name.clone()]);
+                                        origin = o.to_owned();
                                     }
                                 }
                             }
@@ -4983,6 +5013,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 let mut full = tr;
                                 full.push(name.clone());
                                 segs = Some(full);
+                                origin = "trait".to_owned();
                             }
                         }
                         // T-RUST-19BD: lo que queda es un tipo declarado
@@ -5043,6 +5074,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             fuerza: 1.0,
                             lexico,
                             path,
+                            origin,
                         });
                         if let Some((qname, qsegs)) = qualifier {
                             let qpath = resolve_site(n, Some(qsegs));
@@ -5052,6 +5084,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 fuerza: 1.0,
                                 lexico: true,
                                 path: qpath,
+                                origin: String::new(),
                             });
                         }
                     }
@@ -5072,6 +5105,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             fuerza: 1.0,
                             lexico: true,
                             path,
+                            origin: String::new(),
                         });
                         if let Some((qname, qsegs)) = qualifier {
                             let qpath = resolve_site(n, Some(qsegs));
@@ -5081,6 +5115,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 fuerza: 1.0,
                                 lexico: true,
                                 path: qpath,
+                                origin: String::new(),
                             });
                         }
                     }
@@ -5101,6 +5136,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             fuerza: 1.0,
                             lexico: true,
                             path,
+                            origin: String::new(),
                         });
                     }
                 }
@@ -5153,6 +5189,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                         fuerza: 1.0,
                                         lexico: true,
                                         path,
+                                        origin: String::new(),
                                     });
                                     // T-RUST-19AE (a): the invoked macro's
                                     // body paths count as use at the
@@ -5177,6 +5214,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                                     fuerza: 1.0,
                                                     lexico: true,
                                                     path,
+                                                    origin: String::new(),
                                                 });
                                                 if let Some((qname, qsegs)) =
                                                     qualifier
@@ -5191,6 +5229,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                                         fuerza: 1.0,
                                                         lexico: true,
                                                         path: qpath,
+                                                        origin: String::new(),
                                                     });
                                                 }
                                             }
@@ -5214,6 +5253,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                                     fuerza: 1.0,
                                                     lexico: true,
                                                     path,
+                                                    origin: String::new(),
                                                 });
                                             }
                                         }
@@ -5260,6 +5300,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                     fuerza: 1.0,
                                     lexico: true,
                                     path: p.join("::"),
+                                    origin: String::new(),
                                 });
                             }
                         }
@@ -5281,6 +5322,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             fuerza: 0.25,
                             lexico: true,
                             path,
+                            origin: String::new(),
                         });
                     }
                     // T-RUST-04Q4: las capturas `{ident}` dentro de un
@@ -5301,6 +5343,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             fuerza: 0.25,
                             lexico: true,
                             path,
+                            origin: String::new(),
                         });
                     }
                 }
@@ -5324,6 +5367,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 fuerza: 1.0,
                                 lexico: true,
                                 path,
+                                origin: String::new(),
                             });
                         }
                     }
@@ -5353,6 +5397,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 fuerza: 1.0,
                                 lexico: true,
                                 path,
+                                origin: String::new(),
                             });
                             if let Some((qname, qsegs)) = qualifier {
                                 let qpath = resolve_site(n, Some(qsegs));
@@ -5362,6 +5407,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                     fuerza: 1.0,
                                     lexico: true,
                                     path: qpath,
+                                    origin: String::new(),
                                 });
                             }
                         }
@@ -5382,6 +5428,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         fuerza: 1.0,
                         lexico: true,
                         path,
+                        origin: String::new(),
                     });
                     if let Some((qname, qsegs)) = qualifier {
                         let qpath = resolve_site(n, Some(qsegs));
@@ -5391,6 +5438,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             fuerza: 1.0,
                             lexico: true,
                             path: qpath,
+                            origin: String::new(),
                         });
                     }
                 }
@@ -5447,6 +5495,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 fuerza: 1.0,
                                 lexico: true,
                                 path,
+                                origin: String::new(),
                             });
                             if let Some((qname, qsegs)) = qualifier {
                                 let qpath = resolve_site(n, Some(qsegs));
@@ -5456,6 +5505,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                     fuerza: 1.0,
                                     lexico: true,
                                     path: qpath,
+                                    origin: String::new(),
                                 });
                             }
                         }
@@ -5469,6 +5519,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                     fuerza: 1.0,
                                     lexico: true,
                                     path: qpath,
+                                    origin: String::new(),
                                 });
                             }
                         }

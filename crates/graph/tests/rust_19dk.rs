@@ -26,6 +26,7 @@ fn receptor(line: u32, name: &str, path: &str) -> RefSite {
         fuerza: 1.0,
         lexico: false,
         path: path.to_owned(),
+        origin: String::new(),
     }
 }
 

@@ -5,7 +5,7 @@
 mod common;
 use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn slash(p: &Path) -> String {
     p.display()
@@ -15,7 +15,7 @@ fn slash(p: &Path) -> String {
 }
 
 /// Raíz git simulada: una carpeta `.git/` basta (sin invocar a git).
-fn repo_git(tag: &str) -> PathBuf {
+fn repo_git(tag: &str) -> Dir {
     let root = fixture(tag);
     fs::create_dir_all(root.join(".git")).unwrap();
     root

@@ -8,7 +8,7 @@
 mod common;
 use common::*;
 
-fn workspace(name: &str) -> std::path::PathBuf {
+fn workspace(name: &str) -> Dir {
     let d = fixture(&format!("19dk-{name}"));
     let files = [
         (
@@ -43,7 +43,7 @@ fn workspace(name: &str) -> std::path::PathBuf {
 /// Devolución ronda 1: `a::T` no define `shared_m` (llega por Deref a
 /// `Inner`), `b::T` sí. El sitio de `a::T::run_a` no puede quedar firme en el
 /// homónimo de `b`.
-fn deref_fixture(name: &str) -> std::path::PathBuf {
+fn deref_fixture(name: &str) -> Dir {
     let d = fixture(&format!("19dk-{name}"));
     let files = [
         (

@@ -7,15 +7,9 @@
 mod common;
 use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-init-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn toml(dir: &Path) -> String {
     fs::read_to_string(dir.join("mcview.toml")).unwrap()

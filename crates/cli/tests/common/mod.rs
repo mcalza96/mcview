@@ -9,6 +9,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("cli-{name}"))
+}
+
 pub fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_mcview"))
 }
@@ -17,13 +26,6 @@ pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-pub struct Dir(pub PathBuf);
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 pub fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let out = Command::new(bin())
@@ -68,31 +70,7 @@ pub fn mcp(dir: &Path, tool: &str, args: Value) -> Value {
     serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
-/// Base de los temporales de test, fuera de cualquier proyecto: bajo el
-/// arnés de relay `TMPDIR` cae dentro del worktree y un caso que espera
-/// «sin config» o «sin git» encontraría el proyecto que lo contiene.
-pub fn temp_base() -> PathBuf {
-    let base = std::env::temp_dir();
-    let dentro_de_proyecto = base
-        .ancestors()
-        .any(|p| p.join("mcview.toml").is_file() || p.join(".git").exists());
-    if cfg!(unix) && dentro_de_proyecto {
-        PathBuf::from("/tmp")
-    } else {
-        base
-    }
-}
 
-/// A fresh directory on every call: two tests of one binary run at the
-/// same time in one process, so the name alone is not unique.
-pub fn fixture(name: &str) -> PathBuf {
-    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = temp_base().join(format!("mcview-cli-{name}-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 pub fn write(dir: &Path, rel: &str, content: &str) {
     let path = dir.join(rel);

@@ -50,7 +50,7 @@ fn homonimos(dir: &Path, archivo: &str) -> Vec<String> {
 /// Dos versiones de una función en Python, `v2` con `cola` al final, y
 /// relleno para que los nombres compartidos sean raros.
 fn versiones_python(nombre: &str, cuerpo_v2: &str) -> Dir {
-    let d = Dir(fixture(nombre));
+    let d = fixture(nombre);
     declara(&d.0, "python", "");
     let cuerpo: String = PASOS.iter().map(|p| format!("    {p}(g)\n")).collect();
     write(&d.0, "src/v1.py", &format!("def v1(g):\n{cuerpo}"));
@@ -89,7 +89,7 @@ fn una_funcion_python_que_cambia_una_sentencia_no_es_copia() {
 
 #[test]
 fn exists_respeta_la_exclusion_de_duplicados() {
-    let d = Dir(fixture("exists-exclude"));
+    let d = fixture("exists-exclude");
     let f = |n: &str| format!("def {n}(a, b):\n    c = a + b\n    d = c * a\n    e = d - b\n    return e\n");
     write(&d.0, "src/vivo.py", &f("vivo"));
     write(&d.0, "aparte/copia.py", &f("copia"));
@@ -104,7 +104,7 @@ fn exists_respeta_la_exclusion_de_duplicados() {
 
 #[test]
 fn el_umbral_de_parecido_de_exists_es_fijo() {
-    let d = Dir(fixture("exists-umbral"));
+    let d = fixture("exists-umbral");
     let f = |n: &str, extra: &str| {
         let filas: String = (0..14).map(|i| format!("    v{i} = a[{i}] + b.c{i}(a, b)\n")).collect();
         format!("def {n}(a, b):\n{filas}{extra}    return a\n")
@@ -122,7 +122,7 @@ fn el_umbral_de_parecido_de_exists_es_fijo() {
 
 #[test]
 fn el_area_test_no_forma_homonimos_se_llame_como_se_llame_el_archivo() {
-    let d = Dir(fixture("homonimos-area"));
+    let d = fixture("homonimos-area");
     write(&d.0, "pruebas/a.ts", "export function prepara_lote(x) { const a = x + 1; return a; }\n");
     write(&d.0, "pruebas/b.ts", "export function prepara_lote(x) { if (x) { return 2; } return x * 3; }\n");
     declara(&d.0, "typescript", "");
@@ -133,7 +133,7 @@ fn el_area_test_no_forma_homonimos_se_llame_como_se_llame_el_archivo() {
 
 #[test]
 fn lo_que_esta_bajo_cfg_test_no_forma_homonimos() {
-    let d = Dir(fixture("homonimos-cfg"));
+    let d = fixture("homonimos-cfg");
     write(&d.0, "Cargo.toml", "[package]\nname = \"g\"\nversion = \"0.1.0\"\n");
     write(&d.0, "src/lib.rs", "mod a;\nmod b;\n");
     let ayuda = |cuerpo: &str| format!("fn prepara_lote(x: u32) -> u32 {{ {cuerpo} }}\nfn cierra_lote(x: u32) -> u32 {{ {cuerpo} }}\n");

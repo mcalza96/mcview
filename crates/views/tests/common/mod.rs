@@ -7,24 +7,19 @@ use mcview_views::duplicates::DupSymbol;
 use mcview_views::Graph;
 use std::path::PathBuf;
 
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("views-{name}"))
+}
+
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Base de los temporales de test, fuera de cualquier proyecto: bajo el
-/// arnés de relay `TMPDIR` cae dentro del worktree y un caso que espera
-/// «sin git» encontraría el repositorio que lo contiene.
-pub fn temp_base() -> PathBuf {
-    let base = std::env::temp_dir();
-    let dentro_de_proyecto = base
-        .ancestors()
-        .any(|p| p.join("mcview.toml").is_file() || p.join(".git").exists());
-    if cfg!(unix) && dentro_de_proyecto {
-        PathBuf::from("/tmp")
-    } else {
-        base
-    }
-}
 
 pub fn exact_floats(text: &str, key: &str) -> Vec<f64> {
     let pat = format!("\"{key}\": ");
@@ -70,3 +65,5 @@ pub fn graph() -> Graph {
     }
     g
 }
+
+

@@ -45,7 +45,7 @@ fn workspace(name: &str) -> Dir {
         "use fx::dec::decide;\n\n#[test]\nfn t() {\n    assert!(decide(3));\n}\n",
     );
     init(&d);
-    Dir(d)
+    d
 }
 
 fn init(d: &Path) {
@@ -214,7 +214,7 @@ fn a_module_level_typescript_use_is_production_for_file_and_symbol() {
 /// raíz (`pruebas/`) o cuelgue de `product_dirs` (`src/pruebas/`).
 #[test]
 fn el_area_test_no_tiene_masa_ni_cuenta_como_usuario_de_produccion() {
-    let d = Dir(fixture("area-test-masa"));
+    let d = fixture("area-test-masa");
     write(&d.0, "src/core.py", "def util():\n    return 1\n");
     write(&d.0, "src/app.py", "from src.core import util\n\ndef main():\n    return util()\n");
     for f in ["pruebas/caso.py", "src/pruebas/caso.py"] {

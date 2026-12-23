@@ -6,6 +6,11 @@
 //! file is written back only when something actually changed (so a bless run
 //! over unchanged output leaves `git status` clean). Without the variable the
 //! helper asserts exactly like the `assert_eq!` it replaces.
+//!
+//! Also home of `tmp_test`: the one shared temp-dir guard every
+//! crate's tests reach (T-RUST-19ES rework round 2).
+
+pub mod tmp_test;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;

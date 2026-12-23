@@ -35,7 +35,7 @@ fn proyecto_onb04(dir: &Path) {
 
 #[test]
 fn ruta_desde_la_raiz_resuelve_en_orient_sequence_duplicates_y_mcp() {
-    let dir = Dir(fixture("ruta-raiz"));
+    let dir = fixture("ruta-raiz");
     proyecto_onb04(&dir.0);
 
     let (code, out, err) = run(&dir.0, &["--orient", "src/paquete/modulo.py", "--no-twins"]);
@@ -90,7 +90,7 @@ fn ruta_desde_la_raiz_resuelve_en_orient_sequence_duplicates_y_mcp() {
 
 #[test]
 fn ejecutar_desde_una_subcarpeta_resuelve_relativo_al_cwd_y_a_la_raiz() {
-    let dir = Dir(fixture("ruta-subcarpeta"));
+    let dir = fixture("ruta-subcarpeta");
     proyecto_onb04(&dir.0);
     let sub = dir.0.join("src/paquete");
 
@@ -106,7 +106,7 @@ fn ejecutar_desde_una_subcarpeta_resuelve_relativo_al_cwd_y_a_la_raiz() {
 
 #[test]
 fn ruta_absoluta_bajo_root_resuelve_y_fuera_de_root_no() {
-    let dir = Dir(fixture("ruta-absoluta"));
+    let dir = fixture("ruta-absoluta");
     proyecto_onb04(&dir.0);
 
     let adentro = dir.0.join("src/paquete/modulo.py");
@@ -130,7 +130,7 @@ fn ruta_absoluta_bajo_root_resuelve_y_fuera_de_root_no() {
 
 #[test]
 fn separador_invertido_en_la_ruta_tambien_resuelve() {
-    let dir = Dir(fixture("ruta-backslash"));
+    let dir = fixture("ruta-backslash");
     proyecto_onb04(&dir.0);
     let target = "src/paquete/modulo.py".replace('/', "\\");
     let (code, out, err) = run(&dir.0, &["--orient", &target, "--no-twins"]);
@@ -140,7 +140,7 @@ fn separador_invertido_en_la_ruta_tambien_resuelve() {
 
 #[test]
 fn la_lectura_actual_gana_sobre_la_traduccion() {
-    let dir = Dir(fixture("ruta-actual-gana"));
+    let dir = fixture("ruta-actual-gana");
     proyecto_onb04(&dir.0);
 
     // `paquete/modulo.py` ya resuelve como ruta del índice; la copia que
@@ -157,7 +157,7 @@ fn la_lectura_actual_gana_sobre_la_traduccion() {
 
 #[test]
 fn al_no_resolver_la_primera_linea_queda_y_se_sugiere_el_nombre_parecido() {
-    let dir = Dir(fixture("ruta-sugerencia"));
+    let dir = fixture("ruta-sugerencia");
     proyecto_onb04(&dir.0);
 
     let (code, _out, err) = run(&dir.0, &["--orient", "funcion_alfa", "--no-twins"]);
@@ -200,7 +200,7 @@ fn al_no_resolver_la_primera_linea_queda_y_se_sugiere_el_nombre_parecido() {
 // Un nombre corto está a dos letras de casi cualquier otro: no se sugiere.
 #[test]
 fn un_nombre_corto_sin_parecido_no_sugiere_nada() {
-    let dir = Dir(fixture("ruta-corto"));
+    let dir = fixture("ruta-corto");
     proyecto_onb04(&dir.0);
     write(&dir.0, "src/paquete/corto.py", "def abc():\n    return 1\n");
 

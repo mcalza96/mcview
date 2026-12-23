@@ -72,10 +72,8 @@ console.log(JSON.stringify({ comando, repetida, compactada: await leer("3") }));
 
 #[test]
 fn el_plugin_pregunta_tras_cada_comando_y_olvida_al_compactar() {
-    let d = std::env::temp_dir().join(format!("mcview-plugin-oc-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture("plugin-oc");
     std::fs::create_dir_all(d.join("app")).unwrap();
-    let d = Dir(d);
     std::fs::write(d.0.join("app/util.py"), "def filas(rows):\n    return list(rows)\n").unwrap();
     std::fs::write(
         d.0.join("app/main.py"),

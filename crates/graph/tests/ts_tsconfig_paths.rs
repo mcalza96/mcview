@@ -13,7 +13,7 @@ mod common;
 use common::*;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::Path;
 
 use mcview_facts::Config;
 use mcview_graph::build;
@@ -29,9 +29,8 @@ const TSCONFIG_ARROBA_SRC: &str =
 const TSCONFIG_BASEURL_SRC: &str =
     "{\"compilerOptions\": {\"baseUrl\": \"src\", \"paths\": {\"@/*\": [\"*\"]}}}";
 
-fn arbol(nom: &str, ficheros: Vec<(&str, &str)>) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-19b-{nom}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn arbol(nom: &str, ficheros: Vec<(&str, &str)>) -> Dir {
+    let dir = fixture(nom);
     for (rel, contenido) in ficheros {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().expect("rel con padre")).expect("mkdir");
@@ -40,10 +39,10 @@ fn arbol(nom: &str, ficheros: Vec<(&str, &str)>) -> PathBuf {
     dir
 }
 
-fn config(dir: &PathBuf, surfaces: Vec<(&str, Vec<String>)>) -> Config {
+fn config(dir: &Path, surfaces: Vec<(&str, Vec<String>)>) -> Config {
     Config {
         name: "fixture".to_owned(),
-        root: dir.clone(),
+        root: dir.to_path_buf(),
         language: "typescript".to_owned(),
         root_decorators: BTreeSet::new(),
         route_methods: BTreeSet::new(),

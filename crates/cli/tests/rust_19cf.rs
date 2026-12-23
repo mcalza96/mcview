@@ -12,8 +12,7 @@ use std::process::{Command, Stdio};
 
 
 fn project(name: &str, files: &[(&str, &str)]) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19cf-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     let mut all = vec![
         (
             "Cargo.toml",
@@ -38,7 +37,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> Dir {
         .status()
         .unwrap();
     assert!(st.success(), "--init");
-    Dir(d)
+    d
 }
 
 /// Files listed as users of `target` with firm evidence.

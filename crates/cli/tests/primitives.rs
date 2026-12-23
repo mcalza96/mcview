@@ -11,12 +11,10 @@ use common::*;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-fn fixture(name: &str, with_primitives: bool) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-prim-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture(name: &str, with_primitives: bool) -> Dir {
+    let dir = common::fixture(&format!("prim-{name}"));
     fs::create_dir_all(dir.join("src")).unwrap();
     let mut toml = "[project]\nname = \"prim\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
          [roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n\n\
@@ -217,9 +215,8 @@ fn mcp_primitives_lista_desvio_sin_canonico() {
 /// Fixture de T-RUST-19BS: marcadores con ruta (`libc::kill`,
 /// `Connection::open`, `Command::new("kill")`) frente a llamadas libres,
 /// importadas y a método. Cada archivo aísla una forma.
-fn fixture_marcadores(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-prim-19bs-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture_marcadores(name: &str) -> Dir {
+    let dir = common::fixture(&format!("prim-19bs-{name}"));
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("mcview.toml"),

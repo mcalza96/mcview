@@ -13,6 +13,8 @@ mod invocaciones;
 mod mcp;
 mod modo;
 mod procedencia;
+#[cfg(test)]
+mod tmp_test;
 mod cmd_atlas;
 mod cmd_blueprint;
 mod cmd_calls;

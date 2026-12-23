@@ -175,9 +175,8 @@ fn medir_uno(
     bin: &str,
     out: &mut dyn Write,
 ) -> Result<Totales, String> {
-    let tmp = util::dir_temporal("corpus-dead")?;
-    let res = medir_uno_en(nombre, r, base, bin, &tmp, out);
-    let _ = std::fs::remove_dir_all(&tmp);
+    let tmp = util::TempDir::new("corpus-dead")?;
+    let res = medir_uno_en(nombre, r, base, bin, tmp.path(), out);
     res
 }
 
@@ -465,9 +464,8 @@ mod tests {
 
     #[test]
     fn manifiesto_sin_repos_falla_claro() {
-        let dir = std::env::temp_dir().join(format!("corpus-vacio-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let guarda = util::TempDir::new("corpus-vacio").unwrap();
+        let dir = guarda.path();
         std::fs::write(dir.join("vacio.toml"), "# sin repos\n").unwrap();
         // Binario falso solo para pasar la resolución (el manifiesto falla antes de usarlo).
         let falso = dir.join("falso-mcview");

@@ -90,14 +90,13 @@ fn plant_marker(main: &Path, rel: &str, content: &str, marker: &str) {
 
 /// Main checkout warmed by this binary, with linked worktrees on demand.
 struct Repo {
-    base: PathBuf,
+    base: Dir,
     main: PathBuf,
 }
 
 impl Repo {
     fn new(name: &str) -> Repo {
-        let base = temp_base().join(format!("mcview-semilla-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = fixture(name);
         let main = base.join("main");
         std::fs::create_dir_all(&main).unwrap();
         std::fs::write(main.join("mcview.toml"), CONFIG).unwrap();
@@ -143,12 +142,6 @@ impl Repo {
             "el worktree nuevo no trae paquete"
         );
         wt
-    }
-}
-
-impl Drop for Repo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 

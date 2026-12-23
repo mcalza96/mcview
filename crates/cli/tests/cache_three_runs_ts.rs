@@ -17,12 +17,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn fixture() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-cli-19e-retorno-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture() -> Dir {
+    let dir = common::fixture("19e-retorno");
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(
         dir.join("mcview.toml"),

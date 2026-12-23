@@ -19,9 +19,8 @@
 //!    con su gemelo `pub`, que sí las recibe).
 
 mod common;
-use common::config;
+use common::{config, Dir, fixture};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use mcview_extract::extract_rust_for_path;
 use mcview_facts::FileFacts;
@@ -30,9 +29,8 @@ use mcview_graph::{build, Graph};
 /// Escribe un workspace temporal y devuelve (dir, grafo). `superficie` es
 /// el `bin`→objetivo de la config (p. ej. `crates/app19ec/src/main.rs:
 /// arrancar`).
-fn workspace(nombre: &str, files: &[(&str, &str)], superficie: (&str, &str)) -> (PathBuf, Graph) {
-    let d = std::env::temp_dir().join(format!("mcview-19ec-{nombre}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+fn workspace(nombre: &str, files: &[(&str, &str)], superficie: (&str, &str)) -> (Dir, Graph) {
+    let d = fixture(nombre);
     for (p, t) in files {
         let path = d.join(p);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -47,7 +45,7 @@ fn workspace(nombre: &str, files: &[(&str, &str)], superficie: (&str, &str)) -> 
         }
     }
     let mut cfg = config(vec![(superficie.0, vec![superficie.1.to_owned()])]);
-    cfg.root = d.clone();
+    cfg.root = d.to_path_buf();
     cfg.language = "rust".to_owned();
     let g = build(&map, &cfg);
     (d, g)

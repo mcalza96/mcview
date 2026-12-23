@@ -2,7 +2,7 @@
 name = "mcview-golden"
 version.workspace = true
 edition.workspace = true
-description = "Shared golden compare/bless helpers for mcview's parity tests (T-RUST-19BZ)"
+description = "Shared golden compare/bless helpers for mcview's parity tests (T-RUST-19BZ) and the shared temp-dir guard (T-RUST-19ES)"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }

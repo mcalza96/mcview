@@ -80,7 +80,7 @@ fn proyecto_hostil(nombre: &str) -> Dir {
         let (code, out, err) = run(&dir, args);
         assert_eq!(code, 0, "{args:?}:\nstdout: {out}\nstderr: {err}");
     }
-    Dir(dir)
+    dir
 }
 
 #[cfg(unix)]
@@ -256,7 +256,7 @@ fn proyecto_html(nombre: &str) -> Dir {
         let (code, out, err) = run(&dir, args);
         assert_eq!(code, 0, "{args:?}:\nstdout: {out}\nstderr: {err}");
     }
-    Dir(dir)
+    dir
 }
 
 #[cfg(unix)]

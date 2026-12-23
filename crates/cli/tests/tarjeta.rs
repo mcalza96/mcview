@@ -11,7 +11,7 @@ use common::*;
 use serde_json::Value;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// La única copia versionada de la tarjeta: la sección de la skill.
@@ -22,9 +22,8 @@ fn veces(texto: &str, aguja: &str) -> usize {
 }
 
 /// Un proyecto mínimo con config e índice para que `hook` llegue a la guía.
-fn proyecto(nombre: &str) -> PathBuf {
-    let d = temp_base().join(format!("mcview-tarjeta-{nombre}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
+fn proyecto(nombre: &str) -> Dir {
+    let d = fixture(nombre);
     fs::create_dir_all(d.join(".mcview/cache")).unwrap();
     fs::create_dir_all(d.join(".mcview/hooks")).unwrap();
     // El sello reciente evita que el hook lance un `--reindex` de fondo.
@@ -191,9 +190,8 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// El proyecto donde se corren los comandos: un símbolo con un llamador, un
 /// archivo que existe y git con un commit en `main` (lo pide `--diff main`).
-fn proyecto_comandos() -> PathBuf {
-    let d = temp_base().join(format!("mcview-tarjeta-comandos-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
+fn proyecto_comandos() -> Dir {
+    let d = fixture("tarjeta-comandos");
     fs::create_dir_all(d.join("app")).unwrap();
     fs::write(
         d.join("mcview.toml"),

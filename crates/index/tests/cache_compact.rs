@@ -11,17 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod common;
-use common::hechos_y_avisos;
+use common::{fixture, Dir, hechos_y_avisos};
 
-fn temp_project(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-cache-compact-{}-{tag}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
+fn temp_project(tag: &str) -> Dir {
+    let dir = fixture(tag);
     for (rel, body) in [
         ("src/a.rs", "pub fn alfa() {}\n"),
         ("src/b.rs", "pub fn beta() {}\n"),

@@ -4,7 +4,7 @@
 mod common;
 use common::*;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -20,7 +20,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// A committed fixture: the base every test diffs against.
-fn base(name: &str, files: &[(&str, &str)]) -> PathBuf {
+fn base(name: &str, files: &[(&str, &str)]) -> Dir {
     let d = fixture(name);
     write(&d, "Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
     for (p, t) in files {

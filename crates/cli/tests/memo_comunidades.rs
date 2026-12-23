@@ -38,8 +38,7 @@ fn modulo(nombre: &str, n: usize, otro: &str) -> String {
 
 #[test]
 fn communities_memo_answers_as_without_cache_and_invalidates() {
-    let dir = std::env::temp_dir().join(format!("mcview-memo-com-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = fixture("memo-com");
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(dir.join("mcview.toml"), "language = \"python\"\n").unwrap();
     fs::write(dir.join("app/alfa.py"), modulo("alfa", 6, "beta")).unwrap();

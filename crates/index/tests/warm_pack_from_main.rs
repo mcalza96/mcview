@@ -14,18 +14,12 @@ use mcview_extract::cache::{cache_key, compact_value, DiskCache};
 use mcview_extract::{extract_for_path, facts_json};
 use mcview_facts::SymbolFact;
 use mcview_index::Index;
-use std::path::PathBuf;
 
-fn temp_root(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-index-warm-{}-{tag}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    std::fs::create_dir_all(&dir).expect("temp root");
+mod common;
+use common::{fixture, Dir};
+
+fn temp_root(tag: &str) -> Dir {
+    let dir = fixture(tag);
     dir
 }
 

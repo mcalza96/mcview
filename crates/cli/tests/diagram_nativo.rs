@@ -7,7 +7,7 @@ mod common;
 use common::*;
 
 fn monta_cadena(nombre: &str) -> Dir {
-    let dir = Dir(fixture(nombre));
+    let dir = fixture(nombre);
     write(
         &dir.0,
         "mcview.toml",

@@ -458,19 +458,14 @@ fn reexport_ciclo_no_cuelga_y_no_revive() {
 // cuenta como uso de `Sk` desde la raíz (`Sk` vivo y de producto).
 #[test]
 fn reexport_default_convenio_con_alias_cuenta_como_uso_desde_raiz() {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-19c-ret2-convenio-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir tmp");
+    let dir = fixture("19c-ret2-convenio");
     std::fs::write(
         dir.join("tsconfig.json"),
         "{\"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": [\"./*\"]}}}",
     )
     .expect("write tsconfig");
     let mut cfg = config(Vec::new());
-    cfg.root = dir.clone();
+    cfg.root = dir.to_path_buf();
     let g = build(
         &hechos(vec![
             (

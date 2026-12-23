@@ -7,16 +7,16 @@
 
 use mcview_golden::{assert_bytes, bless, write_if_changed, Golden};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
+
+mod common;
+use common::{fixture, Dir};
 
 static ENV: Mutex<()> = Mutex::new(());
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-golden-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    dir
+fn temp_dir(tag: &str) -> Dir {
+    fixture(tag)
 }
 
 fn seed(path: &Path, bytes: &[u8]) {

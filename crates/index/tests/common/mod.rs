@@ -2,6 +2,7 @@
 //! entorno (`MCVIEW_EXTRACT_NO_CACHE`, `RAYON_NUM_THREADS`), una corrida
 //! tibia de verdad (otro proceso) o leer el stderr. El hijo es el mismo
 //! ejecutable de test, filtrado a [`proceso_hijo`].
+#![allow(dead_code)]
 
 use mcview_extract::facts_json;
 use mcview_index::Index;
@@ -26,6 +27,15 @@ fn proceso_hijo() {
     std::fs::write(salida, text).expect("write facts");
 }
 
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("index-{name}"))
+}
+
 /// Los hechos por archivo que deja `Index::open` sobre `root/mcview.toml`
 /// (JSON `ruta → hechos`) y el stderr de esa corrida.
 pub fn hechos_y_avisos(root: &Path, envs: &[(&str, &str)]) -> (Vec<u8>, String) {
@@ -45,3 +55,5 @@ pub fn hechos_y_avisos(root: &Path, envs: &[(&str, &str)]) -> (Vec<u8>, String) 
     let _ = std::fs::remove_file(&salida);
     (facts, err)
 }
+
+

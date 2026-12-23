@@ -808,16 +808,8 @@ pub(crate) fn quitar_hooks(id: &str, dest: &Path) -> ResultadoHooks {
 mod tests {
     use super::*;
 
-    fn temporal(nombre: &str) -> PathBuf {
-        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-setup-hooks-{nombre}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temporal(nombre: &str) -> crate::tmp_test::Dir {
+        crate::tmp_test::fixture(&format!("setup-hooks-{nombre}"))
     }
 
     /// El JSON ajeno con el que se prueba que la fusión no toca lo suyo.

@@ -19,12 +19,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-19v-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Mini-Next: 3 archivos que el framework carga por convención.
 fn write_next(dir: &Path) {
@@ -346,18 +340,13 @@ const HELPERS: &[&str] = &[
 /// Archivos que todavía definen un helper de la lista fuera de `common/`.
 /// Solo puede achicarse: si un archivo ya no viola la regla, se borra de aquí.
 const PENDIENTES: &[&str] = &[
-    "crates/cli/tests/aviso_convencion.rs",
     "crates/cli/tests/cache_three_runs_homonyms_19f.rs",
     "crates/cli/tests/cache_three_runs_ts.rs",
-    "crates/cli/tests/diff_new_edges.rs",
-    "crates/cli/tests/generated.rs",
     "crates/cli/tests/hook_grok.rs",
     "crates/cli/tests/hook_shell.rs",
-    "crates/cli/tests/init.rs",
     "crates/cli/tests/latency.rs",
     "crates/cli/tests/mcp.rs",
     "crates/cli/tests/parity.rs",
-    "crates/cli/tests/plugin_19ar_retorno.rs",
     "crates/cli/tests/primitives.rs",
     "crates/cli/tests/signals.rs",
     "crates/extract/tests/python_facts.rs",

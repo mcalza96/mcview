@@ -34,7 +34,7 @@ fn workspace(name: &str) -> Dir {
          def aparte(x):\n    return x\n",
     );
     write(&d, "two/s.py", "def servir(x):\n    return x\n");
-    Dir(d)
+    d
 }
 
 #[test]

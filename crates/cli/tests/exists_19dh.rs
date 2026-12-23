@@ -144,7 +144,7 @@ fn git(d: &Path, args: &[&str]) {
 
 /// A Rust project with the real function indexed, `--init` and one commit.
 fn proyecto(nombre: &str) -> Dir {
-    let d = Dir(fixture(nombre));
+    let d = fixture(nombre);
     write(
         &d.0,
         "Cargo.toml",

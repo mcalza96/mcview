@@ -16,15 +16,11 @@ mod common;
 use common::*;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-fn fixture() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-cli-19f-homonyms-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture() -> Dir {
+    let dir = common::fixture("19f-homonyms");
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(
         dir.join("mcview.toml"),

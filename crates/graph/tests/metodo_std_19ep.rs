@@ -17,8 +17,8 @@ use std::path::PathBuf;
 /// (`aa` define el método propio, `bb` llama): el grafo se construye
 /// con el `RsCtx` real, que lee los `Cargo.toml` del disco.
 fn construir(nombre: &str, a_src: &str, b_src: &str) -> Graph {
-    let root = std::env::temp_dir().join(format!("mcview-19ep-{nombre}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let guarda = fixture(&format!("19ep-{nombre}"));
+    let root = guarda.path().to_path_buf();
     let mut map: BTreeMap<String, FileFacts> = BTreeMap::new();
     for (dir, src) in [("aa", a_src), ("bb", b_src)] {
         let src_dir = root.join("crates").join(dir).join("src");
@@ -36,15 +36,14 @@ fn construir(nombre: &str, a_src: &str, b_src: &str) -> Graph {
     cfg.language = "rust".to_owned();
     cfg.root = root.clone();
     let g = build(&map, &cfg);
-    let _ = std::fs::remove_dir_all(&root);
     g
 }
 
 /// Un solo crate (`aa`) con varios archivos en disco: el alias de tipo
 /// puede vivir en `tipos.rs` y usarse desde `uso.rs`, como en el ticket.
 fn construir_un_crate(nombre: &str, ficheros: &[(&str, &str)]) -> Graph {
-    let root = std::env::temp_dir().join(format!("mcview-19ep-{nombre}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let guarda = fixture(&format!("19ep-un-{nombre}"));
+    let root = guarda.path().to_path_buf();
     let crate_dir = root.join("crates").join("aa");
     std::fs::create_dir_all(crate_dir.join("src")).expect("fixture src/");
     std::fs::write(
@@ -65,7 +64,6 @@ fn construir_un_crate(nombre: &str, ficheros: &[(&str, &str)]) -> Graph {
     cfg.language = "rust".to_owned();
     cfg.root = root.clone();
     let g = build(&map, &cfg);
-    let _ = std::fs::remove_dir_all(&root);
     g
 }
 

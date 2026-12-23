@@ -31,7 +31,7 @@ fn cadenas(n: usize) -> String {
 
 #[test]
 fn islands_dice_donde_cortar() {
-    let dir = Dir(fixture("islas"));
+    let dir = fixture("islas");
     write(&dir.0, "mcview.toml", "language = \"python\"\n");
     write(&dir.0, "app/varias.py", &cadenas(4));
     let (code, out, err) = run(&dir.0, &["--islands"]);
@@ -60,7 +60,7 @@ fn repo_con_historia(dir: &Path) {
 
 #[test]
 fn diff_y_views_miran_el_repositorio_de_la_configuracion() {
-    let base = Dir(fixture("repo-config"));
+    let base = fixture("repo-config");
     let (repo, fuera) = (base.0.join("repo"), base.0.join("fuera"));
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(&fuera).unwrap();
@@ -85,7 +85,7 @@ fn diff_y_views_miran_el_repositorio_de_la_configuracion() {
 
 #[test]
 fn sin_repositorio_se_nombra_el_directorio_de_la_configuracion() {
-    let dir = Dir(fixture("sin-repo"));
+    let dir = fixture("sin-repo");
     write(&dir.0, "mcview.toml", "language = \"python\"\n");
     write(&dir.0, "a.py", "def a():\n    return 1\n");
     for args in [&["--diff", "HEAD"][..], &["--views"]] {
@@ -98,7 +98,7 @@ fn sin_repositorio_se_nombra_el_directorio_de_la_configuracion() {
 
 #[test]
 fn check_dead_ensena_la_evidencia_de_cada_veredicto() {
-    let dir = Dir(fixture("evidencia"));
+    let dir = fixture("evidencia");
     write(&dir.0, "a.py", "def viva():\n    pass\n\ndef muerta():\n    pass\n\nviva()\n");
     write(&dir.0, "b.py", "s = \"en_texto\"\n");
     write(&dir.0, "leeme.md", "habla de citada\n");
@@ -114,7 +114,7 @@ fn check_dead_ensena_la_evidencia_de_cada_veredicto() {
 
 #[test]
 fn check_dead_git_da_el_primer_commit_del_repositorio_de_root() {
-    let base = Dir(fixture("nacio"));
+    let base = fixture("nacio");
     let (repo, fuera) = (base.0.join("repo"), base.0.join("fuera"));
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(&fuera).unwrap();
@@ -141,7 +141,7 @@ fn check_dead_git_da_el_primer_commit_del_repositorio_de_root() {
 
 #[test]
 fn check_dead_git_fecha_cada_simbolo_en_el_texto() {
-    let dir = Dir(fixture("fecha"));
+    let dir = fixture("fecha");
     write(&dir.0, "a.py", "def muerta():\n    pass\n");
     git(&dir.0, &["init", "-q"]);
     git(&dir.0, &["add", "."]);
@@ -165,7 +165,7 @@ fn check_dead_git_fecha_cada_simbolo_en_el_texto() {
 
 #[test]
 fn la_vista_evolutiva_cuenta_los_archivos_de_cualquier_lenguaje() {
-    let dir = Dir(fixture("evolutiva"));
+    let dir = fixture("evolutiva");
     git(&dir.0, &["init", "-q"]);
     write(&dir.0, "mcview.toml", "[project]\nname = \"p\"\nlanguage = \"rust\"\n");
     // Juntos en un commit que además toca un archivo fuera del índice.
@@ -188,7 +188,7 @@ fn proyecto_sin_camino(dir: &Path) {
 
 #[test]
 fn un_objetivo_que_no_resuelve_sale_2_por_stderr() {
-    let dir = Dir(fixture("no-resuelve"));
+    let dir = fixture("no-resuelve");
     proyecto_sin_camino(&dir.0);
     for args in [
         &["--duplicates", "nada"][..],
@@ -213,7 +213,7 @@ fn un_objetivo_que_no_resuelve_sale_2_por_stderr() {
 
 #[test]
 fn con_json_un_objetivo_que_no_resuelve_conserva_la_forma_y_sale_2() {
-    let dir = Dir(fixture("no-resuelve-json"));
+    let dir = fixture("no-resuelve-json");
     proyecto_sin_camino(&dir.0);
     for (args, claves) in [
         (&["--propose", "nada", "entrada", "--json"][..], &["error"][..]),
@@ -236,7 +236,7 @@ fn con_json_un_objetivo_que_no_resuelve_conserva_la_forma_y_sale_2() {
 
 #[test]
 fn dos_extremos_que_resuelven_sin_camino_siguen_siendo_una_respuesta() {
-    let dir = Dir(fixture("sin-camino"));
+    let dir = fixture("sin-camino");
     proyecto_sin_camino(&dir.0);
     for args in [
         &["--propose", "entrada", "suelta"][..],
@@ -255,7 +255,7 @@ fn dos_extremos_que_resuelven_sin_camino_siguen_siendo_una_respuesta() {
 
 #[test]
 fn solo_el_resumen_paga_los_duplicados() {
-    let dir = Dir(fixture("duplicados"));
+    let dir = fixture("duplicados");
     proyecto_sin_camino(&dir.0);
     let calcula = |args: &[&str]| {
         let out = Command::new(bin())
@@ -283,7 +283,7 @@ fn solo_el_resumen_paga_los_duplicados() {
 
 #[test]
 fn un_modificador_que_el_modo_no_lee_es_error_de_uso() {
-    let dir = Dir(fixture("modificadores"));
+    let dir = fixture("modificadores");
     proyecto_sin_camino(&dir.0);
     for (args, flag) in [
         (&["--workshop"][..], "--workshop"),
@@ -336,7 +336,7 @@ fn un_modificador_que_el_modo_no_lee_es_error_de_uso() {
 
 #[test]
 fn los_modificadores_que_el_modo_lee_pasan() {
-    let dir = Dir(fixture("modificadores-ok"));
+    let dir = fixture("modificadores-ok");
     proyecto_sin_camino(&dir.0);
     write(&dir.0, "mcview.toml", "[surfaces]\npuerta = \"entrada\"\n");
     for args in [
@@ -364,7 +364,7 @@ fn los_modificadores_que_el_modo_lee_pasan() {
 
 #[test]
 fn un_limite_negativo_es_error_de_uso() {
-    let dir = Dir(fixture("limite"));
+    let dir = fixture("limite");
     proyecto_sin_camino(&dir.0);
     for modo in [&["--risk", "--json"][..], &["--status", "DEAD_CANDIDATE"], &["--reach"]] {
         let (code, out, err) = run(&dir.0, &[modo, &["--limit", "-1"]].concat());
@@ -376,7 +376,7 @@ fn un_limite_negativo_es_error_de_uso() {
 
 #[test]
 fn con_seams_declarado_se_ve_la_costura_y_no_se_culpa_a_la_declaracion() {
-    let dir = Dir(fixture("costuras"));
+    let dir = fixture("costuras");
     write(&dir.0, "a.py", "def tool(name):\n    pass\n\n@tool(name=\"buscar\")\ndef buscar():\n    pass\n");
     let sin = "[project]\nname = \"p\"\n";
     let con = format!("{sin}\n[seams]\nexports_tool = [\"tool\"]\n");

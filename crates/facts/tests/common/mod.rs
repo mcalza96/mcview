@@ -5,6 +5,15 @@
 
 use std::path::{Component, PathBuf};
 
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("facts-{name}"))
+}
+
 /// Raíz del repo, normalizada igual que el `root` que resuelve el lector
 /// de config: `crates/facts/../..` se colapsa sin tocar el disco.
 pub fn repo_root() -> PathBuf {
@@ -20,3 +29,5 @@ pub fn repo_root() -> PathBuf {
     }
     out
 }
+
+

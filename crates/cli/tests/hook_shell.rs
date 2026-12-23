@@ -27,8 +27,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn project(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-hooksh-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     std::fs::create_dir_all(d.join("app")).unwrap();
     std::fs::write(
         d.join("app/util.py"),
@@ -46,7 +45,7 @@ fn project(name: &str) -> Dir {
     git(&d, &["add", "-A"]);
     git(&d, &["commit", "-q", "-m", "base"]);
     run(&d, &bin(), &["--reindex"]);
-    Dir(d)
+    d
 }
 
 fn pre_bash(dir: &Path, command: &str) -> String {

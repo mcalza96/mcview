@@ -73,12 +73,13 @@ fn json_de(s: &str) -> serde_json::Value {
 /// Raíz temporal con HOME y proyecto; el proyecto es una raíz git mínima
 /// (carpeta `.git`), sin `mcview.toml` salvo que el caso lo escriba.
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raiz = fixture(&format!("setup-onb08-{nombre}"));
+    let guarda = fixture(&format!("setup-onb08-{nombre}"));
+    let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(proyecto.join(".git")).unwrap();
-    (Dir(raiz.clone()), raiz, proyecto)
+    (guarda, raiz, proyecto)
 }
 
 fn area(plan: &serde_json::Value, nombre: &str) -> Option<serde_json::Value> {
@@ -218,7 +219,6 @@ fn fuera_de_proyecto_no_hay_paso_de_proyecto() {
     fs::create_dir_all(&cwd).unwrap();
     let binfake = raiz.join("bin");
     agente_falso(&binfake, "claude");
-    let _guarda = Dir(raiz.clone());
 
     let (code, out, err) =
         ejecutar(&raiz, &cwd, &["setup", "--json", "--dry-run"], &[binfake.clone()]);

@@ -2,9 +2,8 @@
 //! Everything resolves the file set from `git ls-files`
 //! (the index, not the live tree), as the Python checks did.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `git ls-files -z [-- <pattern>]` in `root`; paths as listed by git.
 pub fn ls_files(root: &Path, pattern: Option<&str>) -> Result<Vec<String>, String> {
@@ -49,48 +48,23 @@ pub fn git_run(root: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-static CONTADOR_TMP: AtomicU64 = AtomicU64::new(0);
+/// La guarda de temporales vive una sola vez en `mcview_golden::tmp_test`
+/// (T-RUST-19ES rework ronda 2): este `TempDir` solo la envuelve con la
+/// API de siempre (`new` exclusivo + `path`); al caer, cae la guarda
+/// interna y borra.
+pub use mcview_golden::tmp_test::conservar_temporales;
 
-/// Crea una carpeta nueva bajo el dir temporal del sistema y devuelve su
-/// ruta; quien llama la borra. El contador la distingue dentro del proceso
-/// (la hora no basta: dos hilos pueden leer la misma) y `create_dir`
-/// rechaza una que ya exista, así que nunca se comparte.
-pub fn dir_temporal(prefijo: &str) -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    for _ in 0..100 {
-        let n = CONTADOR_TMP.fetch_add(1, Ordering::Relaxed);
-        let ruta =
-            std::env::temp_dir().join(format!("{prefijo}-{}-{nanos}-{n}", std::process::id()));
-        match std::fs::create_dir(&ruta) {
-            Ok(()) => return Ok(ruta),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("no se pudo crear {}: {e}", ruta.display())),
-        }
-    }
-    Err("no se pudo crear un dir temporal exclusivo".to_owned())
-}
-
-/// A disposable directory under the system temp dir, removed on drop.
 pub struct TempDir {
-    path: PathBuf,
+    inner: mcview_golden::tmp_test::Dir,
 }
 
 impl TempDir {
     pub fn new(prefix: &str) -> Result<TempDir, String> {
-        dir_temporal(prefix).map(|path| TempDir { path })
+        mcview_golden::tmp_test::Dir::new(prefix).map(|inner| TempDir { inner })
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
+        self.inner.path()
     }
 }
 
@@ -172,4 +146,5 @@ mod tests {
         assert_eq!(rutas.len(), HILOS * POR_HILO, "hay carpetas compartidas");
         assert!(rutas.iter().all(|r| r.is_dir()));
     }
+
 }

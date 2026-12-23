@@ -611,11 +611,16 @@ fn dia_json(placed: &PlacedDiagram) -> String {
             .legend
             .iter()
             .map(|l| DiaLegendJson {
+                // The canvas only ever receives a plain `layout` (never
+                // a `--since` diff placement), so the change kinds
+                // T-DIA-05 added to `LegendKind` cannot occur here; the
+                // wildcard keeps this match exhaustive — and renders
+                // their text as a note — whichever base this merges on.
                 kind: match l.kind {
                     LegendKind::Uses => "uses",
                     LegendKind::Implements => "implements",
                     LegendKind::Backward => "backward",
-                    LegendKind::Note => "note",
+                    _ => "note",
                 },
                 first: l.first,
                 text: figure::escape(&l.text),

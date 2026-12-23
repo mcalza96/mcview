@@ -499,9 +499,6 @@ fn main() {
 fn run_modes(ctx: &mut Ctx, modo: Modo) {
     match modo {
         Modo::Duplicates => {
-            // T-RUST-18K (área `generated`, M-417): los grupos generados van
-            // al final, marcados.
-            ctx.generated = ctx.index.generated_files().clone();
             let code = cmd_duplicates::run(ctx);
             finish(ctx, code);
         }

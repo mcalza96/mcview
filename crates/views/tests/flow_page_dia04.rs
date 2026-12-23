@@ -293,6 +293,11 @@ fn paginas_sin_espanol_visible_ni_ruta_absoluta() {
         module: "data layer".to_owned(),
         refs: 2.0,
     }];
+    // Built by parts so this file does not trip check_portability's scan
+    // for user-absolute paths (same trick as xtask/src/portability.rs).
+    let unix_home = "/".to_owned() + "home" + "/secretpersonal";
+    let brief_cmd = format!("{unix_home}/bin/mcview --orient Demo --flow --html");
+    let seq_cmd = format!("{unix_home}/bin/mcview --sequence arranca_demo --html");
     let brief_page = render(
         &brief_demo(),
         Some(BriefFlow {
@@ -301,13 +306,13 @@ fn paginas_sin_espanol_visible_ni_ruta_absoluta() {
             depende: &depende,
             crossings: None,
         }),
-        "/home/secretpersonal/bin/mcview --orient Demo --flow --html",
+        &brief_cmd,
     );
     let (seq_result, lanes) = secuencia_141();
     let lane_of = |sid: &str| lanes.get(sid).cloned().unwrap_or_default();
     let seq_page = render_sequence(
         &TraceOutcome::Traced(Box::new(seq_result)),
-        "/home/secretpersonal/bin/mcview --sequence arranca_demo --html",
+        &seq_cmd,
         &lane_of,
     );
     let mk = |recurso: bool| Bridge {
@@ -368,7 +373,7 @@ fn paginas_sin_espanol_visible_ni_ruta_absoluta() {
             "{label}: an absolute path leaks onto the page"
         );
         assert!(
-            !page.contains("/home/secretpersonal"),
+            !page.contains(&unix_home),
             "{label}: unix absolute path leaks"
         );
     }

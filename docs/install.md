@@ -31,7 +31,8 @@ sh scripts/install.sh --from-source       # compile this checkout with cargo
 scripts/uninstall.sh                     # remove what it installed
 ```
 
-`install.ps1` takes the same options as `-Version`, `-Prefix`, `-FromSource`.
+`install.ps1` takes the same options as `-Version`, `-Prefix`, `-FromSource`,
+and `scripts/uninstall.ps1` takes `-Prefix`.
 `install.sh` is POSIX shell and does not run on Windows: there, use
 `install.ps1`.
 
@@ -59,6 +60,14 @@ last step. The `--hooks` option of `mcview setup` (since 0.5.0) also
 installs the Claude Code and Codex hooks. `mcview doctor` (since 0.5.0)
 only reads and says what is missing, one line per check, with the command
 that fixes it.
+
+To undo it, run `mcview setup --remove` (since 0.5.0) in the project: it
+shows the plan, asks once and removes the skill copies, the MCP
+registrations, the hooks, the `PATH` block and the project's index. It
+edits the current files, so your later changes stay; it leaves and names
+whatever you modified by hand, and keeps `mcview.toml` and your runtime
+censuses. Then `scripts/uninstall.sh`, or `scripts/uninstall.ps1` on
+Windows, removes the binary: in that order, because `--remove` needs it.
 
 ---
 

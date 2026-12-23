@@ -1,4 +1,5 @@
-//! `mcview setup [--yes] [--dry-run] [--json] [--hooks]` (T-ONB-08/09/11): detecta el
+//! `mcview setup [--yes] [--dry-run] [--json] [--hooks]` (T-ONB-08/09/11;
+//! `--remove` vive en `cmd_setup_remove`, T-ONB-12): detecta el
 //! proyecto, los agentes instalados, si `mcview` está en el `PATH` y qué está
 //! ya hecho, muestra el plan y —con una sola pregunta `Apply? [Y/n]`, o sin
 //! ella con `--yes`— lo aplica: escribe el `mcview.toml` del proyecto, instala
@@ -50,7 +51,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path]\n\
+const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove]\n\
      detect the project, the installed agents and whether mcview is on PATH,\n\
      show the plan and apply it after one confirmation (Apply? [Y/n]);\n\
      --yes applies without asking; --dry-run shows the plan and exits 0;\n\
@@ -58,7 +59,11 @@ const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] 
      --hooks also installs the agents' hooks, merged into each agent's config\n\
      with a backup (Codex hooks must be approved with /hooks); without it,\n\
      hooks are not included;\n\
-     --no-path skips adding this binary's directory to your shell profile.\n\
+     --no-path skips adding this binary's directory to your shell profile;\n\
+     --remove removes only what setup added (the skill copies, the mcview MCP\n\
+     server, the mcview hook entries, the PATH block and the .mcview index),\n\
+     keeping mcview.toml, the backups and your own changes; it cannot be\n\
+     combined with --hooks or --no-path.\n\
      without a terminal and without --yes it shows the plan and exits 2.";
 
 /// El nombre para mostrar de cada agente (el id es el del ejecutable).
@@ -84,8 +89,8 @@ pub(crate) struct Proyecto {
 /// `~/.codex/skills/mcview`): Codex la sigue leyendo, así que si convive con
 /// la vigente la skill aparece dos veces.
 pub(crate) struct Legado {
-    dest: PathBuf,
-    intacta: bool,
+    pub(crate) dest: PathBuf,
+    pub(crate) intacta: bool,
 }
 
 /// El estado del registro MCP `mcview` de un agente, tal como se alcanzó a
@@ -195,7 +200,7 @@ fn decidir(terminal: bool, dry_run: bool, yes: bool, json: bool) -> Destino {
 
 /// La respuesta a la única pregunta (`Apply? [Y/n]`): vacío, `y` o `yes`
 /// (sin distinción de mayúsculas) aplican; cualquier otra cosa, no.
-fn confirmar(respuesta: &str) -> bool {
+pub(crate) fn confirmar(respuesta: &str) -> bool {
     matches!(
         respuesta.trim().to_ascii_lowercase().as_str(),
         "" | "y" | "yes"
@@ -286,7 +291,7 @@ fn nombra_ruta(texto: &str, exe: &Path) -> bool {
 /// Corre `programa` con `args` y devuelve `(éxito, stdout+stderr)`. En
 /// Windows un agente npm suele ser un `.cmd`, que `CreateProcess` no ejecuta
 /// directo: si el arranque falla, se reintenta vía `cmd /c`.
-fn correr(programa: &Path, args: &[&str]) -> Result<(bool, String), String> {
+pub(crate) fn correr(programa: &Path, args: &[&str]) -> Result<(bool, String), String> {
     #[cfg(windows)]
     let intentar = |cmd: &mut Command| -> Result<(bool, String), String> {
         match cmd.output() {
@@ -350,6 +355,36 @@ fn args_registro(id: &str, exe: &Path) -> Vec<String> {
             .map(|s| s.to_string())
             .collect(),
     }
+}
+
+/// Los argumentos con los que cada agente quita su registro `mcview`
+/// (`setup --remove`, T-ONB-12): el espejo de `args_registro`, con el
+/// comando del propio agente y solo el servidor `mcview`. Claude lleva
+/// `-s user` y opencode `--global`, como al registrar.
+pub(crate) fn args_quitar_mcp(id: &str) -> Vec<String> {
+    match id {
+        "claude" => vec!["mcp", "remove", "-s", "user", "mcview"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        "opencode" => vec!["mcp", "remove", "--global", "mcview"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        _ => vec!["mcp", "remove", "mcview"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
+/// El comando para quitar el registro `mcview` de `id`, listo para
+/// copiar: lo que se nombra cuando el agente no está o el comando falla
+/// (`setup --remove` sigue con el resto).
+pub(crate) fn comando_quitar_mcp(id: &str) -> String {
+    let mut partes: Vec<String> = vec![id.to_owned()];
+    partes.extend(args_quitar_mcp(id));
+    partes.join(" ")
 }
 
 /// El bloque listo para pegar a mano cuando el registro automático no se
@@ -468,7 +503,7 @@ fn comando_opencode(doc: &Value) -> Option<Option<String>> {
 }
 
 /// El estado del registro MCP de opencode, leyendo su config sin tocarla.
-fn estado_opencode(
+pub(crate) fn estado_opencode(
     home: &Path,
     entorno: &EntornoAgentes,
     exe: &Path,
@@ -1169,24 +1204,24 @@ fn json_plan(plan: &Plan, dry_run: bool, yes: bool, terminal: bool) -> Value {
 }
 
 /// Un paso aplicado (o ya hecho, o no aplicable) y su detalle.
-struct PasoResultado {
-    area: String,
-    estado: &'static str,
-    detalle: String,
+pub(crate) struct PasoResultado {
+    pub(crate) area: String,
+    pub(crate) estado: &'static str,
+    pub(crate) detalle: String,
 }
 
 /// Lo que la aplicación produjo: resultados por paso, las raíces del
 /// proyecto, la primera respuesta (símbolos, alcanzables desde producto,
 /// candidatos muertos) y los avisos que la aplicación agregó.
-struct SalidaAplicar {
-    resultados: Vec<PasoResultado>,
-    raices: Vec<String>,
-    primera: Option<(u64, u64, u64)>,
-    warnings: Vec<String>,
+pub(crate) struct SalidaAplicar {
+    pub(crate) resultados: Vec<PasoResultado>,
+    pub(crate) raices: Vec<String>,
+    pub(crate) primera: Option<(u64, u64, u64)>,
+    pub(crate) warnings: Vec<String>,
 }
 
 impl SalidaAplicar {
-    fn fallos(&self) -> usize {
+    pub(crate) fn fallos(&self) -> usize {
         self.resultados.iter().filter(|r| r.estado == "failed").count()
     }
 }
@@ -1684,7 +1719,7 @@ fn nada_que_hacer(plan: &Plan) -> bool {
     })
 }
 
-fn texto_resultado(salida: &SalidaAplicar) -> String {
+pub(crate) fn texto_resultado(salida: &SalidaAplicar) -> String {
     let mut s = String::from("\n  Result\n");
     for r in &salida.resultados {
         // El detalle del proyecto lleva la ruta y el error de su toml, que
@@ -1774,6 +1809,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let mut json = false;
     let mut hooks = false;
     let mut no_path = false;
+    let mut remove = false;
     for a in args {
         match a.as_str() {
             "--yes" => yes = true,
@@ -1781,12 +1817,26 @@ pub(crate) fn run(args: &[String]) -> i32 {
             "--json" => json = true,
             "--hooks" => hooks = true,
             "--no-path" => no_path = true,
+            "--remove" => remove = true,
             "-h" | "--help" => {
                 println!("{AYUDA}");
                 return 0;
             }
             otro => return json_error(&format!("unrecognized arguments: {otro}"), json),
         }
+    }
+
+    // `--remove` (T-ONB-12): deshacer solo lo que `setup` puso, con el
+    // mismo plan/pregunta/salidas; no se combina con `--hooks` ni con
+    // `--no-path` (quitar no filtra por lo que se pidió al instalar).
+    if remove {
+        if hooks || no_path {
+            return json_error(
+                "--remove cannot be combined with --hooks or --no-path",
+                json,
+            );
+        }
+        return crate::cmd_setup_remove::run(yes, dry_run, json);
     }
 
     let plan = detectar_actual(true, hooks, no_path);

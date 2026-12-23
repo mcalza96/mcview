@@ -412,7 +412,7 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
     // `from`: una entrada o varias (T-RUST-19EA), como `--from` repetible.
     let mut froms: Vec<String> = Vec::new();
     match args.get("from") {
-        None => {}
+        None | Some(Value::Null) => {}
         Some(Value::String(s)) => froms.push(s.clone()),
         Some(Value::Array(items)) => {
             for item in items {

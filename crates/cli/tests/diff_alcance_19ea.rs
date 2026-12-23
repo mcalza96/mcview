@@ -132,9 +132,45 @@ fn una_entrada_que_deja_de_llamar_lista_lo_perdido_con_su_nivel() {
     // La salida humana también lo dice.
     let (code, out, err) = run(&dir.0, &["--diff", "HEAD", "--from", "arranque"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("ALCANCE PERDIDO"), "{out}");
+    assert!(out.contains("REACH LOST FROM arranque"), "{out}");
     assert!(out.contains("helper"), "{out}");
     assert!(out.contains("ALIVE_PRODUCT"), "{out}");
+}
+
+#[test]
+fn cambiar_de_archivo_no_es_alcance_perdido() {
+    let dir = repo("alcance-movido-19ea");
+    let sin_extra = BASE.replace("fn extra() {}\n\n", "");
+    let movida = format!("mod aparte;\n\n{}", sin_extra.replace("    extra();", "    aparte::extra();"));
+    write(&dir.0, "src/main.rs", &movida);
+    write(&dir.0, "src/aparte.rs", "pub fn extra() {}\n");
+    git(&dir.0, &["add", "."]);
+    let v = diff_json(&dir.0, &["--from", "arranque"]);
+    assert!(perdidos_de(&v, "arranque").is_empty(), "{v}");
+
+    // Movida y además sin llamar: sí se perdió.
+    write(&dir.0, "src/main.rs", &movida.replace("    aparte::extra();\n", ""));
+    let v = diff_json(&dir.0, &["--from", "arranque"]);
+    assert_eq!(
+        perdidos_de(&v, "arranque"),
+        [("extra".to_owned(), "src/main.rs".to_owned(), "gone".to_owned())],
+        "{v}"
+    );
+}
+
+#[test]
+fn entrada_archivo_lista_lo_que_se_borro_de_el() {
+    let dir = repo("alcance-archivo-19ea");
+    let sin_extra = BASE
+        .replace("fn extra() {}\n\n", "")
+        .replace("    extra();\n", "");
+    write(&dir.0, "src/main.rs", &sin_extra);
+    let v = diff_json(&dir.0, &["--from", "src/main.rs"]);
+    assert_eq!(
+        perdidos_de(&v, "src/main.rs"),
+        [("extra".to_owned(), "src/main.rs".to_owned(), "gone".to_owned())],
+        "{v}"
+    );
 }
 
 #[test]
@@ -172,7 +208,7 @@ fn entrada_borrada_lo_dice_y_lista_lo_que_alcanzaba() {
     let (code, out, err) = run(&dir.0, &["--diff", "HEAD", "--from", "arranque"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("arranque"), "{out}");
-    assert!(out.contains("HEAD"), "{out}");
+    assert!(out.contains("does not exist in HEAD"), "{out}");
 }
 
 #[test]

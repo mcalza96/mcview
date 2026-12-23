@@ -494,7 +494,7 @@ const DEAD_CANDIDATE: &str = "DEAD_CANDIDATE";
 
 /// The liveness grade of every symbol of a snapshot. `DEAD_CANDIDATE` wins
 /// over the weaker grades, so a symbol listed in two sets reads as dead.
-fn levels(s: &Snapshot) -> BTreeMap<SymKey, &'static str> {
+pub fn levels(s: &Snapshot) -> BTreeMap<SymKey, &'static str> {
     let dead: BTreeSet<&SymKey> = s.dead.iter().collect();
     let weak: BTreeSet<&SymKey> = s.weak.iter().collect();
     let not_product: BTreeSet<&SymKey> = s.alive_not_product.iter().collect();

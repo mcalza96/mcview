@@ -3,7 +3,9 @@ use super::cmd_common::{
     config_dir_abs, git_bytes, nul_names, py_float, py_slice_len, repo_of, RepoPaths,
 };
 use mcview_index::Index;
-use mcview_views::diff::{AlcancePerdido, SimboloAlcancePerdido, Snapshot, SymKey};
+use mcview_views::diff::{
+    levels, AlcancePerdido, SimboloAlcancePerdido, Snapshot, SnapshotSymbol, SymKey,
+};
 use mcview_views::graph::{Graph, Symbol};
 use mcview_views::sequence::{ReachOutcome, TraceOptions};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +14,7 @@ use std::path::Path;
 /// Lo que el alcance de `--from` no promete (T-RUST-19EA): el alcance es
 /// firme y dentro de un proceso; un subcomando que dejó de invocarse lo
 /// cubre `invocaciones_perdidas`.
-pub(crate) const CAVEAT_ALCANCE: &str = "Firm reach inside one process only: it does not cross processes; a subcommand that stopped being invoked is covered by `invocaciones_perdidas`.";
+pub(crate) const CAVEAT_ALCANCE: &str = "Firm reach inside one process only: it does not cross processes; a subcommand that stopped being invoked is covered by `invocaciones_perdidas`. Symbols with the same name in one file count as one, and a symbol that is gone from its file counts as moved, not lost, when HEAD reaches a new one with its name.";
 
 pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     let repo = match repo_of(&config_dir_abs(cfg_path)) {
@@ -74,24 +76,24 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
         );
     }
     for a in &d.alcance_perdido {
-        println!("\n  ALCANCE PERDIDO DESDE «{}»", a.entrada);
+        println!("\n  REACH LOST FROM {}", a.entrada);
         if let Some(e) = &a.error {
             println!("    {e}");
         } else {
             if !a.existe_en_head {
                 println!(
-                    "    «{}» no existe en HEAD: se lista lo que alcanzaba en la base",
+                    "    {} does not exist in HEAD: this is what it reached at the ref",
                     a.entrada
                 );
             }
             if a.perdidos.is_empty() && a.perdidos_fuera == 0 {
-                println!("    nada");
+                println!("    nothing");
             }
             for p in &a.perdidos {
                 println!("    {}  {}  [{}]", p.symbol, p.path, p.nivel);
             }
             if a.perdidos_fuera > 0 {
-                println!("    y {} más fuera por el límite (--limit)", a.perdidos_fuera);
+                println!("    and {} more (--limit)", a.perdidos_fuera);
             }
         }
         println!("    ({})", a.caveat);
@@ -270,29 +272,6 @@ fn grafo(snapshot: &Snapshot) -> Graph {
     }
 }
 
-/// Nivel de vida de una clave en HEAD, con la precedencia de
-/// `views::diff::levels`; `"gone"` si el símbolo ya no existe allí.
-fn nivel_en_head(
-    key: &SymKey,
-    muertos: &BTreeSet<&SymKey>,
-    debiles: &BTreeSet<&SymKey>,
-    no_producto: &BTreeSet<&SymKey>,
-    presentes: &BTreeSet<(String, String)>,
-) -> String {
-    if !presentes.contains(&(key.file.clone(), key.name.clone())) {
-        return "gone".to_owned();
-    }
-    if muertos.contains(key) {
-        "DEAD_CANDIDATE".to_owned()
-    } else if debiles.contains(key) {
-        "ALIVE_PRODUCT_WEAK".to_owned()
-    } else if no_producto.contains(key) {
-        "ALIVE_NOT_PRODUCT".to_owned()
-    } else {
-        "ALIVE_PRODUCT".to_owned()
-    }
-}
-
 /// El alcance firme de cada entrada en la base y en HEAD
 /// (`cmd_sequence::alcanzar`, el de `--sequence <entrada> --all`), restado
 /// por la identidad del diff: lo que la base alcanzaba y HEAD ya no, con
@@ -312,6 +291,10 @@ fn alcance_perdido(
     let rank_antes = mcview_views::heatmap::pagerank(&grafo_antes, &cfg);
     let rank_despues = mcview_views::heatmap::pagerank(&grafo_despues, &cfg);
     let opts = TraceOptions::new();
+    let clave = |s: &SnapshotSymbol| SymKey {
+        file: s.file.clone(),
+        name: s.name.clone(),
+    };
     let claves_de = |g: &Graph, ids: &[String]| -> BTreeSet<SymKey> {
         let por_id: BTreeMap<&str, &Symbol> =
             g.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -323,19 +306,15 @@ fn alcance_perdido(
             })
             .collect()
     };
-    let presentes: BTreeSet<(String, String)> = after
-        .symbols
-        .iter()
-        .map(|s| (s.file.clone(), s.name.clone()))
-        .collect();
-    let muertos: BTreeSet<&SymKey> = after.dead.iter().collect();
-    let debiles: BTreeSet<&SymKey> = after.weak.iter().collect();
-    let no_producto: BTreeSet<&SymKey> = after.alive_not_product.iter().collect();
+    let en_base: BTreeSet<SymKey> = before.symbols.iter().map(clave).collect();
+    let en_head: BTreeSet<SymKey> = after.symbols.iter().map(clave).collect();
+    let niveles = levels(after);
 
     let mut out = Vec::new();
     for entrada in froms {
-        // La entrada misma no es alcance perdido: su ausencia en HEAD se
-        // dice con `existe_en_head`.
+        // Una función de entrada no es alcance perdido: su ausencia en HEAD se
+        // dice con `existe_en_head`. Si la entrada es un archivo, lo que se
+        // borró de él sí se lista.
         let entrada_claves: BTreeSet<SymKey> =
             mcview_views::sequence::resolve(&grafo_antes, &cfg, entrada)
                 .map(|ids| {
@@ -383,9 +362,21 @@ fn alcance_perdido(
         };
         let mut perdidas: Vec<SymKey> = claves_de(&grafo_antes, &base_ids)
             .difference(&head_claves)
-            .filter(|k| !entrada_claves.contains(*k))
+            .filter(|k| entrada_claves.len() > 1 || !entrada_claves.contains(*k))
             .cloned()
             .collect();
+        // Cambiar de archivo no es perder alcance: los que ya no están en
+        // HEAD se cuentan por nombre contra los nuevos que HEAD alcanza.
+        let por_nombre = |claves: &mut dyn Iterator<Item = &SymKey>| {
+            let mut n: BTreeMap<String, usize> = BTreeMap::new();
+            claves.for_each(|k| *n.entry(k.name.clone()).or_default() += 1);
+            n
+        };
+        let idas = por_nombre(&mut perdidas.iter().filter(|k| !en_head.contains(*k)));
+        let nuevas = por_nombre(&mut head_claves.iter().filter(|k| !en_base.contains(*k)));
+        perdidas.retain(|k| {
+            en_head.contains(k) || idas[&k.name] > nuevas.get(&k.name).copied().unwrap_or(0)
+        });
         perdidas.sort();
         let total = perdidas.len();
         let mostrados = py_slice_len(total, limit);
@@ -395,7 +386,7 @@ fn alcance_perdido(
             .map(|k| SimboloAlcancePerdido {
                 symbol: k.name.clone(),
                 path: k.file.clone(),
-                nivel: nivel_en_head(k, &muertos, &debiles, &no_producto, &presentes),
+                nivel: niveles.get(k).copied().unwrap_or("gone").to_owned(),
             })
             .collect();
         out.push(AlcancePerdido {

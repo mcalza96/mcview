@@ -1,0 +1,58 @@
+# T-SEG-03: a separate workflow, never the gate job, so it cannot
+# block the gate. With `pull_request_target` GitHub reads this file from
+# the base branch (`main`), so a pull request cannot change the control
+# that reviews it. Nothing is downloaded from the pull request and no
+# code from it runs: the step only asks the API which files changed.
+# The owner is the repository owner; their pull requests stay green and
+# silent, like any pull request without sensitive files.
+name: Archivos sensibles
+
+on:
+  pull_request_target:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  sensibles:
+    name: archivos sensibles
+    runs-on: ubuntu-latest
+    steps:
+      - name: listar cambios en archivos sensibles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO_FULL: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          autor="${PR_AUTHOR,,}"
+          dueno="${REPO_OWNER,,}"
+          if [ "$autor" = "$dueno" ]; then
+            exit 0
+          fi
+          archivos="$(gh api "repos/${REPO_FULL}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          sensibles=""
+          while IFS= read -r archivo; do
+            case "$archivo" in
+              AGENTS.md|CLAUDE.md|Cargo.lock|crates/cli/src/hook_opencode.js)
+                sensibles="${sensibles}${archivo}"$'\n' ;;
+              .claude/*|.opencode/*|.agent-relay/*|.github/*|.cargo/*|scripts/*|xtask/*|skills/*)
+                sensibles="${sensibles}${archivo}"$'\n' ;;
+              build.rs|*/build.rs|Cargo.toml|*/Cargo.toml)
+                sensibles="${sensibles}${archivo}"$'\n' ;;
+            esac
+          done <<< "$archivos"
+          if [ -z "$sensibles" ]; then
+            exit 0
+          fi
+          printf '%s\n' "Cambios en archivos sensibles (author: ${PR_AUTHOR}):" >&2
+          printf '%s' "$sensibles" >&2
+          while IFS= read -r archivo; do
+            if [ -n "$archivo" ]; then
+              printf '::error::Archivo sensible modificado: %s\n' "$archivo"
+            fi
+          done <<< "$sensibles"
+          exit 1

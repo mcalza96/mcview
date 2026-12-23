@@ -468,8 +468,12 @@ pub(crate) fn asegurar_en_perfil(
 mod tests {
     use super::*;
 
+    fn hogar() -> PathBuf {
+        PathBuf::from("hogar")
+    }
+
     fn dir() -> PathBuf {
-        PathBuf::from("/home/u/.local/bin")
+        hogar().join(".local").join("bin")
     }
 
     #[test]
@@ -488,39 +492,41 @@ mod tests {
 
     #[test]
     fn cada_shell_tiene_su_perfil() {
-        let hogar = Path::new("/home/u");
-        let xdg = Path::new("/home/u/.config");
+        let hogar = hogar();
+        let xdg = hogar.join(".config");
+        let config_fish = xdg.join("fish").join("config.fish");
         assert_eq!(
-            perfil_para(Shell::Bash, hogar, None, false),
-            PathBuf::from("/home/u/.bashrc")
+            perfil_para(Shell::Bash, &hogar, None, false),
+            hogar.join(".bashrc")
         );
         assert_eq!(
-            perfil_para(Shell::Bash, hogar, None, true),
-            PathBuf::from("/home/u/.bash_profile")
+            perfil_para(Shell::Bash, &hogar, None, true),
+            hogar.join(".bash_profile")
         );
         assert_eq!(
-            perfil_para(Shell::Zsh, hogar, None, false),
-            PathBuf::from("/home/u/.zshrc")
+            perfil_para(Shell::Zsh, &hogar, None, false),
+            hogar.join(".zshrc")
         );
         assert_eq!(
-            perfil_para(Shell::Zsh, hogar, None, true),
-            PathBuf::from("/home/u/.zshrc")
+            perfil_para(Shell::Zsh, &hogar, None, true),
+            hogar.join(".zshrc")
         );
         assert_eq!(
-            perfil_para(Shell::Fish, hogar, Some(xdg), false),
-            PathBuf::from("/home/u/.config/fish/config.fish")
+            perfil_para(Shell::Fish, &hogar, Some(&xdg), false),
+            config_fish
         );
         assert_eq!(
-            perfil_para(Shell::Fish, hogar, None, false),
-            PathBuf::from("/home/u/.config/fish/config.fish")
+            perfil_para(Shell::Fish, &hogar, None, false),
+            config_fish
+        );
+        let xdg_especial = PathBuf::from("xdg");
+        assert_eq!(
+            perfil_para(Shell::Fish, &hogar, Some(&xdg_especial), false),
+            xdg_especial.join("fish").join("config.fish")
         );
         assert_eq!(
-            perfil_para(Shell::Fish, hogar, Some(Path::new("/xdg")), false),
-            PathBuf::from("/xdg/fish/config.fish")
-        );
-        assert_eq!(
-            perfil_para(Shell::Posix, hogar, None, true),
-            PathBuf::from("/home/u/.profile")
+            perfil_para(Shell::Posix, &hogar, None, true),
+            hogar.join(".profile")
         );
     }
 
@@ -614,7 +620,8 @@ mod tests {
     #[test]
     fn una_linea_a_mano_que_ya_agrega_el_directorio_no_se_duplica() {
         let d = dir();
-        let hogar = Path::new("/home/u");
+        let hogar_buf = hogar();
+        let hogar = hogar_buf.as_path();
         for linea in [
             format!("export PATH=\"{}:$PATH\"\n", d.display()),
             "export PATH=\"$HOME/.local/bin:$PATH\"\n".to_owned(),
@@ -650,13 +657,19 @@ mod tests {
 
     #[test]
     fn la_copia_previa_es_el_nombre_mas_mcview_bak() {
+        let hogar = hogar();
+        let zshrc = hogar.join(".zshrc");
         assert_eq!(
-            ruta_backup(Path::new("/home/u/.zshrc")),
-            PathBuf::from("/home/u/.zshrc.mcview-bak")
+            ruta_backup(&zshrc),
+            hogar.join(".zshrc.mcview-bak")
         );
+        let config_fish = hogar.join(".config").join("fish").join("config.fish");
         assert_eq!(
-            ruta_backup(Path::new("/home/u/.config/fish/config.fish")),
-            PathBuf::from("/home/u/.config/fish/config.fish.mcview-bak")
+            ruta_backup(&config_fish),
+            hogar
+                .join(".config")
+                .join("fish")
+                .join("config.fish.mcview-bak")
         );
     }
 

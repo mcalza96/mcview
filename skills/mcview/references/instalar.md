@@ -1,9 +1,9 @@
 # Install, configure, register, verify
 
-The tool is the Rust binary pair `mcview` / `mcview-extract`. Building them
-needs a Rust toolchain (`cargo`); running them needs no interpreter and no
+The tool is one Rust binary, `mcview`. Building it
+needs a Rust toolchain (`cargo`); running it needs no interpreter and no
 package-manager modules: the Python, TypeScript, Rust and Go parsers are
-compiled into `mcview`, including for TypeScript projects.
+compiled into it, including for TypeScript projects.
 
 ## One command (no Rust toolchain)
 
@@ -81,10 +81,8 @@ Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
 .\mcview-$Version-$Triple\mcview.exe --version   # prints $Version
 ```
 
-Move the binaries somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
-the folder you add to your user `PATH`). `mcview.exe` is self-contained (the
-extractor is compiled in); `mcview-extract` is the standalone extractor
-for Rust files, only needed if you call it yourself.
+Move the binary somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
+the folder you add to your user `PATH`).
 
 ## From source
 
@@ -92,10 +90,9 @@ for Rust files, only needed if you call it yourself.
 git clone https://github.com/mcalza96/mcview
 cd mcview
 
-# build the release workspace and install both binaries into ~/.local/bin
+# build the release workspace and install the binary into ~/.local/bin
 # (override with MCVIEW_INSTALL_PREFIX). MCVIEW_FROM_SOURCE=1 verifies the
-# install: `mcview --mcp` answers tools/list and `mcview-extract` emits {}
-# over an empty directory.
+# install: `mcview --mcp` answers tools/list.
 MCVIEW_FROM_SOURCE=1 scripts/install.sh
 
 # or build just the CLI and copy it into ~/.local/bin
@@ -103,13 +100,13 @@ cargo build -r -p mcview-cli
 mkdir -p "$HOME/.local/bin"
 install -m 755 target/release/mcview "$HOME/.local/bin/mcview"
 
-# remove the installed Rust binaries (restores a backup install.sh made, if any)
+# remove the installed Rust binary (restores a backup install.sh made, if any)
 scripts/uninstall.sh
 ```
 
 `cargo build -p mcview-cli` produces the same `mcview` binary;
-`MCVIEW_FROM_SOURCE=1 scripts/install.sh` additionally installs
-`mcview-extract` and verifies the MCP tool list against the versioned
+`MCVIEW_FROM_SOURCE=1 scripts/install.sh` additionally
+verifies the MCP tool list against the versioned
 `crates/cli/src/mcp_tools.json`.
 
 ## The config: `mcview --init`

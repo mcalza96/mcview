@@ -95,8 +95,8 @@ The implementation is a Rust workspace of six crates, in dependency order:
 
 - **`crates/facts`** — the per-file facts contract and the `mcview.toml` reader/discovery.
   Nothing else lives here, and nothing in it knows about extraction or graphs.
-- **`crates/extract`** — source text to facts, one file at a time (the `mcview-extract`
-  binary): Python, TypeScript, Rust and Go extractors behind one facts contract.
+- **`crates/extract`** — source text to facts, one file at a time: Python, TypeScript,
+  Rust and Go extractors behind one facts contract.
 - **`crates/graph`** — cross-file resolution over those facts: lexical scope, reference
   resolution with grades of evidence, the graph itself, and the PageRank/Markov machinery
   the views share.
@@ -344,9 +344,9 @@ So: use both, and do not cross the wires.
 
 ## Install
 
-The tool is the Rust binary pair `mcview` / `mcview-extract`. Running them
+The tool is one Rust binary, `mcview`. Running it
 needs no interpreter and no package-manager modules — the Python, TypeScript,
-Rust and Go parsers are compiled into `mcview-extract`, including for
+Rust and Go parsers are compiled into it, including for
 TypeScript projects.
 
 ### One command (release binary, no Rust toolchain)
@@ -422,34 +422,31 @@ Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
 .\mcview-$Version-$Triple\mcview.exe --version   # prints $Version
 ```
 
-Move the binaries somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
-the folder you add to your user `PATH`). `mcview.exe` is self-contained (the
-extractor is compiled in); `mcview-extract` is the standalone extractor,
-only needed if you call it yourself.
+Move the binary somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
+the folder you add to your user `PATH`).
 
 ### From source
 
-Building them needs a Rust toolchain (`cargo`):
+Building it needs a Rust toolchain (`cargo`):
 
 ```bash
 git clone https://github.com/mcalza96/mcview
 cd mcview
 
-# build the release workspace and install both binaries into ~/.local/bin
+# build the release workspace and install the binary into ~/.local/bin
 # (override with MCVIEW_INSTALL_PREFIX). --from-source is the old behavior:
-# it verifies the install (`mcview --mcp` answers tools/list and
-# `mcview-extract` emits {} over an empty directory).
+# it verifies the install (`mcview --mcp` answers tools/list).
 scripts/install.sh --from-source
 
 # or install just the CLI binary from the workspace path
 cargo install --path crates/cli
 
-# remove the installed Rust binaries (restores a backup install.sh made, if any)
+# remove the installed Rust binary (restores a backup install.sh made, if any)
 scripts/uninstall.sh
 ```
 
 `cargo install --path crates/cli` installs the same `mcview` binary; `scripts/install.sh --from-source`
-additionally installs `mcview-extract` and verifies the MCP tool list against the versioned
+additionally verifies the MCP tool list against the versioned
 `crates/cli/src/mcp_tools.json`.
 
 ### As an MCP server
@@ -974,7 +971,7 @@ not see your shell's `PATH`, set `MCVIEW_BIN` to the binary's path.
 
 | decision | why |
 |---|---|
-| **One Rust binary, no interpreter on the main path** | `scripts/install.sh` / `cargo install --path crates/cli` build `mcview` (+ `mcview-extract`) from the workspace; a measured Python or TypeScript project needs no package installed for the tool to read it. Locked by `cargo test --workspace` against the frozen goldens, not by reading imports. |
+| **One Rust binary, no interpreter on the main path** | `scripts/install.sh` / `cargo install --path crates/cli` build `mcview` from the workspace; a measured Python or TypeScript project needs no package installed for the tool to read it. Locked by `cargo test --workspace` against the frozen goldens, not by reading imports. |
 | **Config lives outside the tool** | While `mcview.toml` sat inside the tool directory, extracting it carried the previous project's roots along. It now lives at the measured project's root (this repo's maps its Rust crates) and is discovered by walking up from the current directory. |
 | **Crates are the layers, one dependency direction** | `facts` is the leaf contract; `extract` and `graph` build on it, `views` on `graph`, `index` on all of them, `cli` on top. No layer reaches back up, so a defect is fixed in the step that owns it (facts, extraction or resolution), never patched into the view that showed it. |
 | **The skill travels inside** | `skills/mcview/` (one skill, in English, with its references). Shipping the engine without the manual is what lets somebody read a ranking as a conclusion. |

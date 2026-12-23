@@ -15,12 +15,6 @@ use mcview_facts::seams::{
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Language, Node, Parser, Tree};
 
-/// The languages this module reads. A project in any other one can declare
-/// `[seams]`, and nothing will be found in it.
-pub fn detects(language: &str) -> bool {
-    matches!(language, "python" | "typescript")
-}
-
 /// Runs one file's scan behind the same barrier as its facts: a file that
 /// breaks the scan is named and left out.
 fn isolated<T>(rel: &str, f: impl FnOnce() -> Option<T>) -> Option<T> {

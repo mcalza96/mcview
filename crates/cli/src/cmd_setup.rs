@@ -46,7 +46,7 @@ const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json]\n\
      without a terminal and without --yes it shows the plan and exits 2.";
 
 /// El nombre para mostrar de cada agente (el id es el del ejecutable).
-fn nombre_agente(id: &str) -> &'static str {
+pub(crate) fn nombre_agente(id: &str) -> &'static str {
     match id {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -58,16 +58,16 @@ fn nombre_agente(id: &str) -> &'static str {
 
 /// Un proyecto detectado: dónde está, si ya tiene `mcview.toml` y qué
 /// manifiestos declara en su raíz.
-struct Proyecto {
-    root: PathBuf,
-    configured: bool,
-    languages: Vec<&'static str>,
+pub(crate) struct Proyecto {
+    pub(crate) root: PathBuf,
+    pub(crate) configured: bool,
+    pub(crate) languages: Vec<&'static str>,
 }
 
 /// La copia vieja de Codex (`$CODEX_HOME/skills/mcview`, defecto
 /// `~/.codex/skills/mcview`): Codex la sigue leyendo, así que si convive con
 /// la vigente la skill aparece dos veces.
-struct Legado {
+pub(crate) struct Legado {
     dest: PathBuf,
     intacta: bool,
 }
@@ -75,14 +75,15 @@ struct Legado {
 /// El estado del registro MCP `mcview` de un agente, tal como se alcanzó a
 /// comprobar sin escribir nada.
 #[derive(Clone)]
-enum McpEstado {
+pub(crate) enum McpEstado {
     /// Ya registrado y apuntando a este binario.
     Registrado,
     /// Sin registro (la comprobación respondió que no existe).
     Ausente,
     /// Registrado, pero apuntando a otro comando.
     Otro(String),
-    /// La consulta a la CLI del agente falló o no respondió con un registro:
+    /// No se sabe: la consulta a la CLI del agente falló, no respondió con un
+    /// registro o no se pidió (`doctor`):
     /// al aplicar se intenta registrar igual.
     ConsultaFallida,
     /// La config del agente existe pero no se puede interpretar como JSON:
@@ -105,35 +106,35 @@ impl McpEstado {
 /// Un agente detectado y el estado de su copia personal de la skill:
 /// `absent`, `intact` (calza con su manifiesto), `present` (hay copia, no
 /// verificada intacta) o `unknown` (sin HOME no hay destino que mirar).
-struct AgenteDet {
-    id: &'static str,
-    found: bool,
-    path: Option<PathBuf>,
-    skill_dest: Option<PathBuf>,
-    skill: &'static str,
-    skill_version: Option<String>,
-    mcp: McpEstado,
-    legacy: Option<Legado>,
+pub(crate) struct AgenteDet {
+    pub(crate) id: &'static str,
+    pub(crate) found: bool,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) skill_dest: Option<PathBuf>,
+    pub(crate) skill: &'static str,
+    pub(crate) skill_version: Option<String>,
+    pub(crate) mcp: McpEstado,
+    pub(crate) legacy: Option<Legado>,
 }
 
 /// Un paso del plan.
-struct Paso {
-    area: String,
-    action: String,
-    done: bool,
+pub(crate) struct Paso {
+    pub(crate) area: String,
+    pub(crate) action: String,
+    pub(crate) done: bool,
 }
 
-struct Plan {
-    project: Option<Proyecto>,
+pub(crate) struct Plan {
+    pub(crate) project: Option<Proyecto>,
     /// La raíz candidata era el propio HOME: fuera del plan, con aviso.
-    hogar: Option<PathBuf>,
-    agents: Vec<AgenteDet>,
-    mcview_on_path: bool,
-    mcview_path: Option<PathBuf>,
-    exe: PathBuf,
-    exe_dir: PathBuf,
-    steps: Vec<Paso>,
-    warnings: Vec<String>,
+    pub(crate) hogar: Option<PathBuf>,
+    pub(crate) agents: Vec<AgenteDet>,
+    pub(crate) mcview_on_path: bool,
+    pub(crate) mcview_path: Option<PathBuf>,
+    pub(crate) exe: PathBuf,
+    pub(crate) exe_dir: PathBuf,
+    pub(crate) steps: Vec<Paso>,
+    pub(crate) warnings: Vec<String>,
 }
 
 /// Lo que hay que hacer: mostrar el plan y salir con un código (y la nota de
@@ -562,7 +563,8 @@ fn proyecto_en(root: PathBuf) -> Proyecto {
 
 /// Detecta proyecto, agentes, `PATH` y qué está ya hecho, y arma los pasos
 /// (y avisos) del plan. Solo lee: ningún directorio se crea ni se modifica.
-/// La única ejecución es la consulta del registro MCP de cada agente.
+/// La única ejecución es la consulta del registro MCP de cada agente, y solo
+/// con `consultar_mcp`: sin ella el registro queda sin verificar.
 fn detectar(
     cwd: &Path,
     home: Option<&Path>,
@@ -570,6 +572,7 @@ fn detectar(
     path_dirs: &[PathBuf],
     extensiones: &[String],
     exe: &Path,
+    consultar_mcp: bool,
 ) -> Plan {
     let candidata = raiz_candidata(cwd);
     let en_home = match (&candidata, home) {
@@ -606,6 +609,7 @@ fn detectar(
             let skill_version = dest.as_ref().and_then(|d| version_en(d));
             let mcp = match &found {
                 None => McpEstado::Ausente,
+                Some(_) if !consultar_mcp => McpEstado::ConsultaFallida,
                 Some(_) if *id == "opencode" => match home {
                     Some(h) => estado_opencode(h, entorno, exe, mcview_path.as_deref()),
                     None => McpEstado::ConsultaFallida,
@@ -777,6 +781,32 @@ fn detectar(
         steps,
         warnings,
     }
+}
+
+/// La detección de `setup` armada desde el entorno del proceso: cwd, HOME,
+/// variables de cada agente, `PATH`/`PATHEXT` y este ejecutable. La comparte
+/// `doctor` (T-ONB-13) para no detectar dos veces lo mismo de dos maneras.
+/// Solo lee: ningún directorio se crea ni se modifica. Con `consultar_mcp`
+/// además pregunta a la CLI de cada agente por su registro MCP; `doctor` no
+/// lo pide porque promete no ejecutar a nadie.
+pub(crate) fn detectar_actual(consultar_mcp: bool) -> Plan {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let home = home_dir();
+    let entorno = EntornoAgentes::desde_entorno();
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|v| std::env::split_paths(&v).collect())
+        .unwrap_or_default();
+    let extensiones = extensiones_path();
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mcview"));
+    detectar(
+        &cwd,
+        home.as_deref(),
+        &entorno,
+        &path_dirs,
+        &extensiones,
+        &exe,
+        consultar_mcp,
+    )
 }
 
 /// El texto del plan: lo encontrado, los pasos y los avisos. La nota de
@@ -1319,22 +1349,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let home = home_dir();
-    let entorno = EntornoAgentes::desde_entorno();
-    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|v| std::env::split_paths(&v).collect())
-        .unwrap_or_default();
-    let extensiones = extensiones_path();
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mcview"));
-    let plan = detectar(
-        &cwd,
-        home.as_deref(),
-        &entorno,
-        &path_dirs,
-        &extensiones,
-        &exe,
-    );
+    let plan = detectar_actual(true);
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
     match decidir(terminal, dry_run, yes, json) {

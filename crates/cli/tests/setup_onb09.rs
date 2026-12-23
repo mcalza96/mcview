@@ -576,3 +576,33 @@ fn codex_con_copia_vieja_intacta_no_sugiere_borrar_ambas() {
     assert!(out.contains("Delete the old folder"), "{out}");
     assert!(!out.contains("--remove codex"), "{out}");
 }
+
+/// `doctor` comparte la detección con `setup`, pero no ejecuta a ningún
+/// agente: la consulta del registro MCP es solo de `setup`.
+#[test]
+fn doctor_no_ejecuta_a_los_agentes_y_setup_si() {
+    let (_guarda, raiz, proyecto) = escenario("doctor-no-ejecuta");
+    let binfake = raiz.join("bin");
+    fs::create_dir_all(&binfake).unwrap();
+    let marca = raiz.join("ejecutado");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ruta = binfake.join("claude");
+        fs::write(&ruta, format!("#!/bin/sh\necho x > \"{}\"\n", marca.display())).unwrap();
+        fs::set_permissions(&ruta, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    fs::write(
+        binfake.join("claude.cmd"),
+        format!("@echo off\r\necho x > \"{}\"\r\n", marca.display()),
+    )
+    .unwrap();
+    let dirs = vec![binfake, bin_real()];
+
+    let (_code, out, err) = ejecutar(&raiz, &proyecto, &["doctor"], &dirs);
+    assert!(out.contains("Claude Code"), "lo detecta: {out} {err}");
+    assert!(!marca.exists(), "doctor ejecutó al agente: {out}");
+    ejecutar(&raiz, &proyecto, &["setup", "--dry-run"], &dirs);
+    assert!(marca.exists(), "setup sí consulta");
+}

@@ -18,6 +18,7 @@ mod cmd_blueprint;
 mod cmd_common;
 mod cmd_debt;
 mod cmd_diagram;
+mod cmd_doctor;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
@@ -206,6 +207,7 @@ Agents:
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
   mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it)
+  mcview doctor [--json]   read-only checks reusing setup detection: one line per check, with the command that fixes it; exits 1 when there are problems
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
   mcview update [--check] [--json]    update mcview itself; the only command that uses the network
@@ -213,7 +215,7 @@ Agents:
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json]\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json] | mcview doctor [--json]\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");
@@ -240,12 +242,12 @@ const KNOWN: &[&str] = &[
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
     "--atlas", "--diagram", "--archify", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
     "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
-    "--json-stdin", "--git", "--help", "hook", "skill", "setup", "update",
+    "--json-stdin", "--git", "--help", "hook", "skill", "setup", "doctor", "update",
 ];
 
 /// La parecida más cercana a lo escrito, si la distancia la vuelve
-/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `doctor`
-/// no tiene parecida y no se inventa ninguna.
+/// creíble: `init` -> `--init`, `--orientt` -> `--orient`,
+/// `doctoor` -> `doctor`.
 fn suggestion(other: &str) -> Option<&'static str> {
     let raw = other.split('=').next().unwrap_or(other);
     let buscado = raw.trim_start_matches('-');
@@ -517,6 +519,11 @@ fn main() {
         // una confirmación (o con --yes); no abre el índice para decidir.
         if raw.first().map(String::as_str) == Some("setup") {
             std::process::exit(cmd_setup::run(&raw[1..]));
+        }
+        // T-ONB-13: `doctor` solo lee (misma detección que `setup`); no
+        // abre el índice ni escribe nada.
+        if raw.first().map(String::as_str) == Some("doctor") {
+            std::process::exit(cmd_doctor::run(&raw[1..]));
         }
     }
     let args = parse_args();

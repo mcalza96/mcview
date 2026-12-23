@@ -75,9 +75,9 @@ pub use diff::{
 };
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
-    analyze, blake2b, blake2b_hex, grupo_es_espejo, ngrams, statement_count,
-    DuplicatesReport, SkeletonBlock, SkeletonEntry, Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK,
-    MIN_STATEMENTS_FN, N_GRAMA,
+    analyze, blake2b, blake2b_hex, effective_min_statements, effective_min_statements_block,
+    grupo_es_espejo, ngrams, statement_count, DuplicatesReport, SkeletonBlock, SkeletonEntry,
+    Type12Group, Type3Pair, MIN_STATEMENTS_BLOCK, MIN_STATEMENTS_FN, N_GRAMA,
 };
 pub use exists::{
     jaccard as exists_jaccard, query as exists_query, signature_of, ExistsResult, IndexEntry,

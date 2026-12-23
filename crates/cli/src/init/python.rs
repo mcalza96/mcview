@@ -761,7 +761,7 @@ fn add_console_target(
     seen: &mut BTreeSet<String>,
     by_file: &mut HashMap<String, Vec<usize>>,
 ) {
-    let Some(rel) = module_file(&root.join(base), module) else {
+    let Some(rel) = module_file(&root.join(base), module, "__init__.py") else {
         return;
     };
     let rel = normpath(&join_rel(base, &rel));

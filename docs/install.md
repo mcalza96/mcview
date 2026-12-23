@@ -36,10 +36,11 @@ and `scripts/uninstall.ps1` takes `-Prefix`.
 `install.sh` is POSIX shell and does not run on Windows: there, use
 `install.ps1`.
 
-Already installed? `mcview update` updates the binary itself to the latest
-release (downloaded with the system `curl`, `sha256` verified, replaced
-atomically; it is the only command that uses the network), and
-`mcview update --check` only reports whether an update is available.
+Already installed? `mcview update` (since 0.4.0) updates the binary itself
+to the latest release (downloaded with the system `curl`, `sha256`
+verified, replaced atomically; it is the only command that uses the
+network), and `mcview update --check` (since 0.4.0) only reports whether
+an update is available.
 A binary the installer did not put there is not replaced: it says where it
 came from and how to update it. `mcview skill --setup claude|codex|opencode|grok`
 installs the skill below from inside the binary (`--project` for the
@@ -177,8 +178,17 @@ detects today.
 Each `v*` tag publishes one archive per supported target with its `sha256`
 (see the [releases page](https://github.com/mcalza96/mcview/releases)).
 Pick your target: `aarch64-apple-darwin` (macOS ARM), `x86_64-apple-darwin`
-(macOS Intel), `x86_64-unknown-linux-gnu` (Linux x86_64) or
-`x86_64-pc-windows-msvc` (Windows x86_64, a `.zip`).
+(macOS Intel), `x86_64-unknown-linux-gnu` (Linux x86_64 with glibc; the name
+is unchanged, so installations from earlier releases keep updating to it),
+`x86_64-unknown-linux-musl` (since 0.6.0) (Linux x86_64 with musl, such as
+Alpine), `aarch64-unknown-linux-musl` (since 0.6.0) (Linux ARM64; it also runs
+on glibc ARM systems) or `x86_64-pc-windows-msvc` (Windows x86_64, a `.zip`).
+
+The installer and `mcview update` choose the same file on the same machine
+(since 0.6.0): on Linux x86_64 with glibc, the gnu binary; on Linux x86_64
+with musl, and on Linux ARM64, the musl binary. Musl measured more than 10%
+slower than glibc on glibc x86_64 (T-ONB-15), so the gnu binary is kept
+where glibc works.
 
 macOS and Linux:
 

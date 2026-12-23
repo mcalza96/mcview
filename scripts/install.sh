@@ -29,7 +29,7 @@ VERSION=${MCVIEW_VERSION:-}
 TARGET=${MCVIEW_TARGET:-}
 PREFIX_ARG=
 FROM_SOURCE=${MCVIEW_FROM_SOURCE:-0}
-SUPPORTED_TARGETS="aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc"
+SUPPORTED_TARGETS="aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc"
 
 log() { echo "mcview-install: $*"; }
 err() { echo "mcview-install: $*" >&2; }
@@ -123,6 +123,27 @@ sha256_of() {
   fi
 }
 
+# Does this Linux use musl as its libc? Same check as `es_musl` in
+# crates/cli/src/cmd_update.rs. libc.musl-* is Alpine's own name. Any
+# other musl system only has the ld-musl-* loader, which a glibc system
+# can also have (Debian's `musl` package), so there the glibc loader
+# decides. MCVIEW_TEST_ROOT: another root, for the tests.
+linux_musl() {
+  _root=${MCVIEW_TEST_ROOT:-}
+  for _libc in "$_root"/lib/libc.musl-* "$_root"/usr/lib/libc.musl-*; do
+    [ -e "$_libc" ] && return 0
+  done
+  [ -e "$_root/lib64/ld-linux-x86-64.so.2" ] && return 1
+  for _libc in "$_root"/lib/ld-musl-* "$_root"/usr/lib/ld-musl-*; do
+    [ -e "$_libc" ] && return 0
+  done
+  return 1
+}
+
+# Keep this table in sync with objetivo_para in
+# crates/cli/src/cmd_update.rs (a test fails if they drift): musl
+# measured more than 10% slower than glibc (T-ONB-15), so glibc
+# x86_64 keeps the gnu binary and musl is for musl systems and ARM64.
 detect_target() {
   if [ -n "$TARGET" ]; then
     echo "$TARGET"
@@ -133,7 +154,9 @@ detect_target() {
   case $_os/$_arch in
     Darwin/arm64|Darwin/aarch64) echo aarch64-apple-darwin ;;
     Darwin/x86_64) echo x86_64-apple-darwin ;;
-    Linux/x86_64|Linux/amd64) echo x86_64-unknown-linux-gnu ;;
+    Linux/x86_64|Linux/amd64)
+      if linux_musl; then echo x86_64-unknown-linux-musl; else echo x86_64-unknown-linux-gnu; fi ;;
+    Linux/arm64|Linux/aarch64) echo aarch64-unknown-linux-musl ;;
     *) return 1 ;;
   esac
 }

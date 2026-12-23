@@ -37,6 +37,9 @@ curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/instal
 cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and updates your PATH
 ```
 
+Linux on ARM64 and musl systems such as Alpine have their own binaries (since 0.6.0);
+the installer and `mcview update` pick the right one.
+
 On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.
 If your terminal does not find `mcview` yet, run the full path that the installer prints at the end.
 Options, manual download, building from source and first-run setup in full:

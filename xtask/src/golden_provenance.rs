@@ -141,7 +141,7 @@ mod tests {
         assert!(es_golden("crates/facts/tests/golden/graph.json"));
         assert!(es_golden("crates/views/tests/golden/diff/duplicates.json"));
         assert!(!es_golden("crates/views/tests/golden/README.md"));
-        assert!(!es_golden("crates/views/tests/atlas_parity.rs"));
+        assert!(!es_golden("crates/views/tests/it/atlas_parity.rs"));
         assert!(!es_golden("crates/golden/src/lib.rs"));
         assert!(!es_golden("docs/golden/atlas.json"));
     }

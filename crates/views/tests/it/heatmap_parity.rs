@@ -1,7 +1,7 @@
 //! Parity tests for the heatmap against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test heatmap_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it heatmap_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! The exported `graph.json` (live walk order) is the reference for the
@@ -17,8 +17,7 @@
 //! 1-ulp input difference (PageRank still lands ~1e-15 relative, as the
 //! tolerance test shows either way).
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::Golden;
 use mcview_views::{
     by_file, by_module, concentration, deletion_risk, pagerank, Concentration, DeletionRisk,

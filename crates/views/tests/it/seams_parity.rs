@@ -1,7 +1,7 @@
 //! Parity tests for `seams` against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test seams_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it seams_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Byte-stability is checked by running it twice and diffing the sha256
@@ -23,8 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/seams")

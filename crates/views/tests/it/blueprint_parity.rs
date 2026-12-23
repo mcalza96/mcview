@@ -1,11 +1,10 @@
 //! Parity tests for the blueprint against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test blueprint_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it blueprint_parity`; todo cambio se
 //! revisa en el diff del PR.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::Golden;
 use mcview_views::{
     blueprint_build, blueprint_report, pagerank, Blueprint, Graph, ProjectConfig,

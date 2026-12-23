@@ -374,26 +374,21 @@ const PENDIENTES: &[&str] = &[
     "crates/graph/tests/ts_tsconfig_paths.rs",
     "crates/graph/tests/ts_wildcard_19ac.rs",
     "crates/index/tests/nested_git.rs",
-    "crates/views/tests/diff_parity.rs",
-    "crates/views/tests/generated_18k.rs",
-    "crates/views/tests/heatmap_parity.rs",
-    "crates/views/tests/orient_consumption_parity.rs",
-    "crates/views/tests/rust_19bo.rs",
-    "crates/views/tests/services_route_locks_parity.rs",
+    "crates/views/tests/it/diff_parity.rs",
+    "crates/views/tests/it/generated_18k.rs",
+    "crates/views/tests/it/heatmap_parity.rs",
+    "crates/views/tests/it/orient_consumption_parity.rs",
+    "crates/views/tests/it/rust_19bo.rs",
+    "crates/views/tests/it/services_route_locks_parity.rs",
 ];
 
 /// Los `tests/*.rs` de cada crate (los de `tests/common/` no entran).
+/// Los crates que enlazan sus pruebas en un solo programa las guardan en
+/// `tests/it/*.rs` (views desde T-RUST-19ET): ese nivel también entra.
 fn test_files(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut crates: Vec<PathBuf> = fs::read_dir(root.join("crates"))
-        .expect("crates/")
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    crates.sort();
-    for crate_dir in crates {
-        let Ok(entries) = fs::read_dir(crate_dir.join("tests")) else {
-            continue;
+    fn rs_de(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
         };
         let mut files: Vec<PathBuf> = entries
             .flatten()
@@ -402,6 +397,17 @@ fn test_files(root: &Path) -> Vec<PathBuf> {
             .collect();
         files.sort();
         out.extend(files);
+    }
+    let mut out = Vec::new();
+    let mut crates: Vec<PathBuf> = fs::read_dir(root.join("crates"))
+        .expect("crates/")
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    crates.sort();
+    for crate_dir in crates {
+        rs_de(&crate_dir.join("tests"), &mut out);
+        rs_de(&crate_dir.join("tests/it"), &mut out);
     }
     out
 }

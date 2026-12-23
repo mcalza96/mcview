@@ -1,7 +1,7 @@
 //! Parity tests for `decisions` and `workshop` against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test composed_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it composed_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Workshop is the one declared exception: node/edge list order

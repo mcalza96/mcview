@@ -6,11 +6,10 @@
 //! runs targets rows.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test flow_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it flow_parity`; todo cambio se
 //! revisa en el diff del PR.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::Golden;
 use mcview_views::flow::{mermaid, mermaid_sequence, trace};
 use mcview_views::{

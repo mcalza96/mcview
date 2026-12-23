@@ -6,8 +6,7 @@
 //! se marcan (`espejo: true`) y van al final del reporte, sin esconderse:
 //! el total no cambia.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_views::duplicates::{analyze, grupo_es_espejo, SkeletonEntry, MIN_STATEMENTS_FN};
 
 

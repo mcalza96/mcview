@@ -1,8 +1,7 @@
 //! MCL: los valores por defecto, la parada temprana y la matriz de partida
 //! compartida entre inflaciones.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_views::communities::{adjacency, cluster, cluster_with, mcl_on, mcl_on_all, mcl_on_run, mcl_on_with, nodes_of, ClusterOptions};
 use mcview_views::graph::Graph;
 use mcview_views::{CsrMatrix, ProjectConfig};

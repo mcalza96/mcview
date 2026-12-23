@@ -15,7 +15,7 @@ directorio no mueve ningún golden.
     `corpus.toml` y no declara `root`.
 - El extracto de historial que `views.evolution_view` consume no está
   aquí: es `crates/views/tests/golden/numeric/git_log.txt`, registrado con
-  el mismo comando que documenta `crates/views/tests/numeric_parity.rs`:
+  el mismo comando que documenta `crates/views/tests/it/numeric_parity.rs`:
   `git -C <repo> log -400 --name-only --pretty=format:%H -- <repo-abspath>`
   (con `cfg.root == repo`, el prefijo nunca coincide: la semántica
   registrada queda intacta y ninguna ruta absoluta se versiona en el

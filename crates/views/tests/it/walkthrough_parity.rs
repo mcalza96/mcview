@@ -2,7 +2,7 @@
 //! `to_png`) against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test walkthrough_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it walkthrough_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Byte parity is exact for `draw` (same fields, same wrap, same
@@ -20,8 +20,7 @@ use mcview_views::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-mod common;
-use common::fixture;
+use crate::common::fixture;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

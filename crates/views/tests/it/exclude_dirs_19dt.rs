@@ -5,8 +5,7 @@ use mcview_facts::DirExcludes;
 use mcview_views::seams::{scan_mentions, DEFAULT_TOPE_BYTES};
 use std::path::Path;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 fn write(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);

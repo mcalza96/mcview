@@ -52,7 +52,7 @@ struct GoldenGraph {
     reasons: BTreeMap<String, i64>,
     roots_by_reason: BTreeMap<String, Vec<String>>,
     levels: BTreeMap<String, Vec<String>>,
-    /// No se compara aquí (`views/tests/heatmap_parity.rs`): viaja para que
+    /// No se compara aquí (`views/tests/it/heatmap_parity.rs`): viaja para que
     /// `MCVIEW_BLESS=1` no lo borre del archivo.
     pagerank: Vec<GoldenPagerank>,
 }

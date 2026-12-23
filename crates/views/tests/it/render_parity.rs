@@ -2,7 +2,7 @@
 //! `journey`) against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test render_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it render_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Byte parity is exact for tokens, figure and journey. Canvas compares

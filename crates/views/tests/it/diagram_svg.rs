@@ -6,7 +6,6 @@
 //! the page names no network and two runs are byte-identical, (g) a
 //! name with `<`, `&` and quotes comes out escaped.
 
-mod common;
 
 use mcview_views::diagram::{Diagram, DiagramEdge, DiagramNode, EdgeKind, OmitReason, OmittedEdge};
 use mcview_views::diagram_layout::{

@@ -2299,6 +2299,76 @@ fn init_go_main_y_cmd_son_producto_y_ejemplos_y_generados_no() {
 }
 
 #[test]
+fn init_go_cabeceras_bloque_ignore_y_testdata_no_son_producto() {
+    // T-ONB-01 retorno ronda 1: una licencia /* */ no esconde el
+    // `package main`; un archivo tras `//go:build ignore` no se
+    // compila y no es producto; `testdata/` tampoco, ni bin ni paquete.
+    let dir = fixture("go-cabeceras");
+    write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(
+        &dir,
+        "arranque.go",
+        "/* Copyright de ejemplo.\n   Segunda línea de la licencia. */\npackage main\n\nfunc main() {}\n",
+    );
+    write(
+        &dir,
+        "taller.go",
+        "//go:build ignore\n\npackage main\n\nfunc main() {}\n",
+    );
+    write(
+        &dir,
+        "datos/testdata/semilla.go",
+        "package main\n\nfunc main() {}\n",
+    );
+    write(
+        &dir,
+        "paso/abandonado.go",
+        "// +build ignore\n\npackage main\n\nfunc main() {}\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(prod.contains("\"arranque.go\""), "la licencia /* */ no esconde el bin: {prod}");
+    assert!(!prod.contains("taller.go"), "el ignore no es producto: {prod}");
+    assert!(!prod.contains("semilla.go"), "testdata no es producto: {prod}");
+    assert!(!prod.contains("abandonado.go"), "el +build ignore no es producto: {prod}");
+
+    // Sin ningún bin real, la biblioteca tampoco cuenta lo excluido.
+    let dir = fixture("go-cabeceras-lib");
+    write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(
+        &dir,
+        "visible.go",
+        "/* Aviso legal. */\npackage visible\n\nfunc Vista() {}\n",
+    );
+    write(
+        &dir,
+        "extra/aviso.go",
+        "/* Aviso legal.\n   Dos líneas. */\npackage aviso\n\nfunc Avisar() {}\n",
+    );
+    write(
+        &dir,
+        "semillas/testdata/lector.go",
+        "package lector\n\nfunc Leer() {}\n",
+    );
+    write(
+        &dir,
+        "taller/fabrica.go",
+        "//go:build ignore\n\npackage fabrica\n\nfunc Hacer() {}\n",
+    );
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let paquetes = line_starting(&text, "go_packages = ");
+    assert_eq!(paquetes, "go_packages = [\".\", \"extra\"]", "paquetes reales:\n{text}");
+    assert!(!paquetes.contains("testdata"), "testdata fuera: {paquetes}");
+    assert!(!paquetes.contains("taller"), "el ignore fuera: {paquetes}");
+}
+
+#[test]
 fn init_go_biblioteca_sin_main_declara_go_packages_sin_internal() {
     // T-ONB-01 punto 4: sin ningún `main`, el módulo es una biblioteca y
     // sus paquetes (fuera de `internal/`) van a `[roots] go_packages`,

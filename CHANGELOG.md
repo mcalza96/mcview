@@ -85,6 +85,8 @@ When you upgrade:
   and `python -m package` in workflows.
 - The duplicates header shows the minimum number of statements that was
   really applied.
+- The MCP tools `mcview_map`, `mcview_status` and `mcview_diff` reject a
+  negative limit instead of accepting it.
 - mcview no longer recreates the folder of a project that was deleted while
   it was running.
 - Three warnings that were still in Spanish are in English.

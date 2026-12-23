@@ -143,6 +143,50 @@ pub struct MethodOwner {
     pub owner: String,
 }
 
+/// Un campo declarado de un `struct` o de una variante de `enum`
+/// (T-RUST-19EB): `owner` es el tipo definidor (`Verdict`, `Punto`),
+/// `module` su módulo definidor calificado (el de su símbolo, `""` si el
+/// extractor no conocía el archivo), `variant` la variante (`"Red"`) o
+/// `""` en un struct, `field` el campo nombrado o `""` en una variante de
+/// tupla con `index` en su posición. `type_name`/`type_path` son el tipo
+/// declarado simple del campo (el último segmento y la ruta resuelta en
+/// el contexto del definidor, o el nombre pelado si no resolvió). Solo
+/// viajan los campos cuyo tipo simple es del proyecto y no genérico; se
+/// omite cuando está vacío para que los dorados sin la clave lean como
+/// antes y el round-trip sea byte-idéntico.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeclField {
+    pub owner: String,
+    pub module: String,
+    pub variant: String,
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<u32>,
+    pub type_name: String,
+    pub type_path: String,
+}
+
+/// Un método llamado sobre una variable salida de un patrón cuyo tipo
+/// declarado no se ve en este archivo (T-RUST-19EB): `line`/`method`/
+/// `receiver` localizan la llamada; `owner`/`owner_path` nombran el tipo
+/// del patrón (el último segmento y su ruta calificada si resolvió por
+/// `use`/módulo, o el nombre pelado), `variant` la variante o `""`, y
+/// `field`/`index` el campo nombrado o la posición en una tupla. El
+/// grafo resuelve el tipo del campo contra `DeclField` de todo el crate;
+/// sin declaración única no hay arista firme. Vacío en las demás filas;
+/// se omite cuando está vacío.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PatternReceiver {
+    pub line: u32,
+    pub method: String,
+    pub receiver: String,
+    pub owner: String,
+    pub owner_path: String,
+    pub variant: String,
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<u32>,
+}
 /// Una condición `#[cfg(…)]` sobre una función (T-RUST-19AH):
 /// `line`/`name` localizan el símbolo; `cfg` es el texto interior crudo
 /// del predicado (`unix`, `windows`, `target_os = "linux"`,
@@ -354,6 +398,16 @@ pub struct FileFacts {
     /// walk. Vacío en las demás filas; se omite cuando está vacío.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cfg_conds: Vec<CfgCond>,
+    /// Campos declarados de structs/variantes de este archivo
+    /// (T-RUST-19EB), en orden de walk. Vacío en las demás filas; se omite
+    /// cuando está vacío para que los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decl_fields: Vec<DeclField>,
+    /// Métodos sobre variables de patrón tipadas en otro archivo
+    /// (T-RUST-19EB), en orden de walk. Vacío en las demás filas; se omite
+    /// cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pattern_receivers: Vec<PatternReceiver>,
 }
 
 #[cfg(test)]

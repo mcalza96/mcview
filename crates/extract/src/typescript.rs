@@ -1967,6 +1967,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: directriz,
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     })
 }
 
@@ -2076,6 +2078,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: String::new(),
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     })
 }
 

@@ -72,12 +72,7 @@ impl BuildOut<'_> {
     ) -> SiteSnap {
         let before = owner
             .and_then(|o| self.es.call_sites.get(&o))
-            .map(|rows| {
-                rows.iter()
-                    .filter(|r| r.line == line && r.name == name)
-                    .count()
-            })
-            .unwrap_or(0);
+            .map_or(0, Vec::len);
         let local = lexico
             && owner
                 .and_then(|o| self.idx.locales(o))
@@ -101,17 +96,14 @@ impl BuildOut<'_> {
     ) {
         self.site = None;
         let Some(owner) = snap.owner else { return };
-        let now = self
-            .es
-            .call_sites
-            .get(&owner)
-            .map(|rows| {
-                rows.iter()
-                    .filter(|r| r.line == snap.line && r.name == snap.name)
-                    .count()
-            })
-            .unwrap_or(0);
-        if now == snap.before && !snap.local {
+        // Solo las filas nuevas: recorrer todas las del dueño en cada sitio
+        // sería cuadrático en funciones con miles de llamadas.
+        let registrado = self.es.call_sites.get(&owner).is_some_and(|rows| {
+            rows[snap.before..]
+                .iter()
+                .any(|r| r.line == snap.line && r.name == snap.name)
+        });
+        if !registrado && !snap.local {
             self.es.call_sites.entry(owner).or_default().push(CallSiteRow {
                 line: snap.line,
                 name: snap.name,

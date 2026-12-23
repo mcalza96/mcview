@@ -127,8 +127,8 @@ fn rust_without_any_bin_or_lib_warns_and_falls_back() {
         out.contains("nothing real was found"),
         "la advertencia SÍ sale en fallback real: {out}"
     );
-    let dirs = line_starting(&toml(&dir), "dirs = ");
-    assert_eq!(dirs, "dirs = [\"./\"]", "fallback a directorios");
+    let text = toml(&dir);
+    assert!(!text.contains("\ndirs = "), "sin raíces no se escribe `dirs`: {text}");
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn python_tree_proposes_python_unchanged() {
         !text.contains("language ="),
         "python es el default, sin línea:\n{text}"
     );
-    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+    assert!(!text.contains("\ndirs = "), "sin raíces no se escribe `dirs`: {text}");
 }
 
 /// AUD-23: sin entradas, ni el resumen ni el toml dicen que «todo es raíz»:
@@ -483,7 +483,7 @@ fn convention_without_framework_is_not_a_root() {
         "sin entradas reales avisa el fallback: {out}"
     );
     let text = toml(&dir);
-    assert_eq!(line_starting(&text, "dirs = "), "dirs = [\"./\"]");
+    assert!(!text.contains("\ndirs = "), "sin raíces no se escribe `dirs`: {text}");
 }
 
 #[test]
@@ -1804,7 +1804,9 @@ fn init_script_without_workflow_nor_example_stays_dead() {
     assert_eq!(code, 0, "init sale 0: {out}");
     let text = toml(&dir);
     assert!(
-        !line_starting(&text, "dirs = ").contains("herramienta.py"),
+        !text
+            .lines()
+            .any(|l| l.starts_with("dirs = ") && l.contains("herramienta.py")),
         "el script suelto no es raíz: {text}"
     );
 

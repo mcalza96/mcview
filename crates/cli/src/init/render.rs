@@ -357,7 +357,7 @@ pub fn render(root: &Path, f: &Findings) -> String {
         }
     }
 
-    let Declaradas { mut dirs, mut product, .. } = declaradas(f);
+    let Declaradas { dirs, product, .. } = declaradas(f);
 
     if let Some(conv) = &f.convention_roots {
         l.push("#".into());
@@ -402,7 +402,7 @@ pub fn render(root: &Path, f: &Findings) -> String {
                 .into(),
         );
         l.push(
-            "#   entrypoint. NO ROOT IS DECLARED (`./` matches no file: `dirs` are path prefixes"
+            "#   entrypoint. NO ROOT IS DECLARED (`dirs` are path prefixes"
                 .into(),
         );
         l.push(
@@ -411,10 +411,6 @@ pub fn render(root: &Path, f: &Findings) -> String {
         );
         l.push("#   starts this project and declare those files here, e.g.".into());
         l.push("#   dirs = [\"path/to/main_file\"]. See the `mcview` skill (skills/mcview, references/instalar.md).".into());
-        if f.convention_dirs.is_empty() {
-            dirs = vec!["./".to_string()];
-            product = dirs.clone();
-        }
     }
 
     if !dirs.is_empty() {

@@ -23,6 +23,7 @@
 //! - **Short.** At most [`CAP`] characters, always with the caveat.
 
 use crate::card::CARD;
+use mcview_extract::cache::PACK_NAME;
 use mcview_facts::worktree::{canon, worktree_tops};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -54,10 +55,6 @@ const DEFAULT_CACHE_GRACE_SECS: u64 = 600;
 
 /// At most one background refresh of an index per this many seconds.
 const REFRESH_EVERY_SECS: u64 = 120;
-
-/// The index's packed cache file (`mcview_extract::cache::PACK_NAME`): its
-/// size and modification time say whether the index changed.
-const PACK_FILE: &str = "pack.frm";
 
 const CAVEAT: &str = "Caveat: structure computed from today's AST, not execution; \
 mass is structural centrality, not importance; DEAD_CANDIDATE is a hypothesis, never a deletion order.";
@@ -229,7 +226,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             state.prune();
             state.since();
             if let Some(ix) = &index {
-                prune_dir(&orient_cache_dir(&ix.root));
+                prune_dir(&orient_cache_dir(&ix.root), |_| true);
                 refresh_in_background(ix);
             }
             let text = if let Some(ix) = &index {
@@ -254,7 +251,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             let index = index.as_ref()?;
             let text = before_edit(&input, &cwd, &root, index, &state)
                 .or_else(|| before_read(&input, &cwd, &root, index, &state))
-                .or_else(|| before_shell(&input, &cwd, &cfg_path, &root, index, &state))?;
+                .or_else(|| before_shell(&input, &cwd, &cfg_path, &root, &state))?;
             Some(context_reply("PreToolUse", &text))
         }
         "PostToolUse" | "postToolUse" => {
@@ -498,7 +495,6 @@ fn before_shell(
     cwd: &Path,
     cfg_path: &Path,
     root: &Path,
-    _index: &Index,
     state: &State,
 ) -> Option<String> {
     let tool = input["tool_name"].as_str()?.to_ascii_lowercase();
@@ -1001,7 +997,7 @@ fn index_state(index: &Index) -> String {
         "{}|{}|{}",
         env!("CARGO_PKG_VERSION"),
         stamp(&index.cfg),
-        stamp(&index.root.join(".mcview").join("cache").join(PACK_FILE))
+        stamp(&index.root.join(".mcview").join("cache").join(PACK_NAME))
     )
 }
 
@@ -1032,8 +1028,9 @@ fn refresh_in_background(index: &Index) {
         .spawn();
 }
 
-/// Removes files older than [`STALE_SECS`] from `dir`.
-fn prune_dir(dir: &Path) {
+/// Removes the files of `dir` that are older than [`STALE_SECS`] and that
+/// `wanted` accepts.
+fn prune_dir(dir: &Path, wanted: impl Fn(&Path) -> bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1045,7 +1042,7 @@ fn prune_dir(dir: &Path) {
             .ok()
             .and_then(|t| now.duration_since(t).ok())
             .is_some_and(|age| age.as_secs() > STALE_SECS);
-        if old && e.path().is_file() {
+        if old && e.path().is_file() && wanted(&e.path()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -1079,18 +1076,7 @@ fn after_shell(
     }
     let since = state.since();
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
-    let mut repos: Vec<(PathBuf, PathBuf)> = vec![(cfg_path.to_path_buf(), root.to_path_buf())];
-    for dir in command_dirs(command, cwd) {
-        let Some(cfg) = mcview_facts::discover(None, Some(&dir)) else {
-            continue;
-        };
-        let Ok(c) = mcview_facts::Config::load(&cfg) else {
-            continue;
-        };
-        if repos.iter().all(|(_, r)| *r != c.root) && repos.len() < 4 {
-            repos.push((cfg, c.root));
-        }
-    }
+    let repos = shell_repos(command, cwd, cfg_path, root);
     let mut fresh: Vec<(std::time::SystemTime, usize, String)> = Vec::new();
     for (i, (_, repo)) in repos.iter().enumerate() {
         for rel in changed_files(repo) {
@@ -1581,10 +1567,7 @@ impl State {
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .unwrap_or_else(|| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
+                let now = now_secs();
                 let _ = std::fs::create_dir_all(&self.dir);
                 let _ = std::fs::write(&self.since_file, now.to_string());
                 now
@@ -1608,26 +1591,13 @@ impl State {
         let _ = std::fs::remove_file(&self.file);
     }
 
+    /// Drops the state of old sessions; `refresh.stamp` lives here too and
+    /// stays.
     fn prune(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return;
-        };
-        let now = std::time::SystemTime::now();
-        for e in entries.flatten() {
-            let old = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| now.duration_since(t).ok())
-                .is_some_and(|age| age.as_secs() > STALE_SECS);
-            if old
-                && e.path()
-                    .extension()
-                    .is_some_and(|x| x == "seen" || x == "since" || x == "caveat" || x == "created")
-            {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
+        prune_dir(&self.dir, |p| {
+            p.extension()
+                .is_some_and(|x| x == "seen" || x == "since" || x == "caveat" || x == "created")
+        });
     }
 }
 

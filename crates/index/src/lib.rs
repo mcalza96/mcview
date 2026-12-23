@@ -1649,6 +1649,11 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
+    // La ruta vive en `<root>/.mcview/diff-base/`: `.mcview/` lleva su
+    // `.gitignore` (T-ONB-03).
+    if let Some(root) = dir.parent().and_then(|mcview| mcview.parent()) {
+        mcview_facts::ensure_mcview_gitignore(root);
+    }
     let Ok(bytes) = serde_json::to_vec(snap) else {
         return;
     };

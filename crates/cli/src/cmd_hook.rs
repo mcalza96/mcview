@@ -952,6 +952,7 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
     // The view may have refreshed the index: the state is read again.
     let entry = json!({"rel": rel, "state": index_state(index), "at": now, "view": view});
     let _ = std::fs::create_dir_all(&dir);
+    mcview_facts::ensure_mcview_gitignore(&index.root);
     let tmp = dir.join(format!(".tmp-{}-{:016x}", std::process::id(), key_hash(rel)));
     if std::fs::write(&tmp, entry.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, &file);
@@ -1015,6 +1016,7 @@ fn refresh_in_background(index: &Index) {
         return;
     }
     let _ = std::fs::create_dir_all(&dir);
+    mcview_facts::ensure_mcview_gitignore(&index.root);
     let _ = std::fs::write(&stamp, now_secs().to_string());
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -1538,7 +1540,16 @@ impl State {
 
     fn orientation_shown(&self) {
         let _ = std::fs::create_dir_all(&self.dir);
+        self.ensure_gitignore();
         let _ = std::fs::write(&self.caveat_file, "");
+    }
+
+    /// `<root>/.mcview/hooks/` recién creada: `.mcview/` lleva su
+    /// `.gitignore` (T-ONB-03).
+    fn ensure_gitignore(&self) {
+        if let Some(root) = self.dir.parent().and_then(|mcview| mcview.parent()) {
+            mcview_facts::ensure_mcview_gitignore(root);
+        }
     }
 
     fn seen(&self, rel: &str) -> bool {
@@ -1569,6 +1580,7 @@ impl State {
             .unwrap_or_else(|| {
                 let now = now_secs();
                 let _ = std::fs::create_dir_all(&self.dir);
+                self.ensure_gitignore();
                 let _ = std::fs::write(&self.since_file, now.to_string());
                 now
             });
@@ -1612,6 +1624,15 @@ fn listed(file: &Path, rel: &str) -> bool {
 fn append_line(file: &Path, rel: &str) {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
+        // Estado de sesión bajo `<root>/.mcview/hooks/`: `.mcview/`
+        // lleva su `.gitignore` al crearse (T-ONB-03).
+        if let Some(mcview) = dir.parent() {
+            if mcview.file_name().is_some_and(|n| n == ".mcview") {
+                if let Some(root) = mcview.parent() {
+                    mcview_facts::ensure_mcview_gitignore(root);
+                }
+            }
+        }
     }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)

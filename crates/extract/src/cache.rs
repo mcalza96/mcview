@@ -1002,6 +1002,11 @@ impl DiskCache {
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
         }
+        // `<dir>` es `<root>/.mcview/cache`: al crear `.mcview/`, su
+        // `.gitignore` con `*` va dentro (T-ONB-03).
+        if let Some(root) = self.dir.parent().and_then(|mcview| mcview.parent()) {
+            mcview_facts::ensure_mcview_gitignore(root);
+        }
         let tmp = self.dir.join(format!(".tmp-pack-{}", std::process::id()));
         if std::fs::write(&tmp, &raw).is_ok() {
             let _ = std::fs::rename(&tmp, self.pack_path());

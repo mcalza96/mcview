@@ -572,6 +572,69 @@ fn classify_rel(dir_rel: &str, src_root: &str) -> String {
 // -------------------------------------------------------------- detect: py
 
 // --------------------------------------------------------------------- CLI
+
+/// Ruta para mostrar: con `/`, sin el prefijo extendido de Windows.
+fn ruta_para_mostrar(p: &Path) -> String {
+    p.display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+}
+
+/// T-ONB-03: `--init` en una subcarpeta de un repo git que tiene arriba
+/// un `mcview.toml` o un manifiesto (Cargo/go.mod/pyproject/setup.py/
+/// package.json) escribe donde se pidió, pero avisa dónde está la raíz
+/// del repo y con qué comando configurarla. Un paquete de un monorepo
+/// es un uso legítimo: avisa, no falla. Sin repo git arriba no hay aviso:
+/// la búsqueda se detiene en la raíz del repo y no mira más allá de ella.
+fn aviso_raiz_superior(root: &Path) -> Option<String> {
+    const MARCAS: &[&str] = &[
+        "mcview.toml",
+        "Cargo.toml",
+        "go.mod",
+        "pyproject.toml",
+        "setup.py",
+        "package.json",
+    ];
+    let cwd = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    // La propia carpeta es la raíz del repo: no hay «arriba» que avisar.
+    if cwd.join(".git").exists() {
+        return None;
+    }
+    let mut marca: Option<&str> = None;
+    let mut carpeta_marca: Option<PathBuf> = None;
+    let mut raiz_git: Option<PathBuf> = None;
+    for anc in cwd.ancestors().skip(1) {
+        if marca.is_none() {
+            for nombre in MARCAS {
+                if anc.join(nombre).is_file() {
+                    marca = Some(nombre);
+                    carpeta_marca = Some(anc.to_path_buf());
+                    break;
+                }
+            }
+        }
+        if anc.join(".git").exists() {
+            raiz_git = Some(anc.to_path_buf());
+            break;
+        }
+    }
+    let (raiz_git, marca, carpeta_marca) = (raiz_git?, marca?, carpeta_marca?);
+    let raiz = ruta_para_mostrar(&raiz_git);
+    // Con un `mcview.toml` ya en la raíz, configurarla pide `--force`.
+    let force = if raiz_git.join("mcview.toml").is_file() {
+        " --force"
+    } else {
+        ""
+    };
+    Some(format!(
+        "you are in a subdirectory of the git repository rooted at {raiz}.\n    \
+         {marca} already exists above you at {}; this mcview.toml was written here as asked.\n    \
+         To configure the repository root instead, run: cd {raiz} && mcview --init{force}",
+        ruta_para_mostrar(&carpeta_marca)
+    ))
+}
+
 pub fn run(json: bool, force: bool) -> i32 {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut findings = detect(&root, None, None);
@@ -581,6 +644,18 @@ pub fn run(json: bool, force: bool) -> i32 {
             serde_json::to_string_pretty(&findings_json(&findings)).unwrap()
         );
         return 0;
+    }
+    // T-ONB-03: sin ningún archivo de un lenguaje soportado no se escribe
+    // nada (ni con `--force`): una config vacía diría «0 files» para
+    // siempre. Con `--json` la forma se conserva tal cual, arriba.
+    if findings.n_py + findings.n_ts + findings.n_rs + findings.n_go == 0 {
+        eprintln!(
+            "  no supported source files found under {}: mcview reads Python (.py), \
+             TypeScript (.ts/.tsx), Rust (.rs) and Go (.go). Nothing was written; \
+             add a source file in one of those languages and run mcview --init again.",
+            ruta_para_mostrar(&root)
+        );
+        return 1;
     }
     let target = root.join("mcview.toml");
     if target.exists() && !force {
@@ -628,6 +703,10 @@ pub fn run(json: bool, force: bool) -> i32 {
         return 1;
     }
     println!("\n  wrote {}", target.display());
+    // T-ONB-03: en una subcarpeta, el aviso de la raíz va con el resumen.
+    if let Some(aviso) = aviso_raiz_superior(&root) {
+        println!("\n  ⚠ {aviso}");
+    }
     if findings.language == "rust" {
         let rc = rust_root_counts(&findings);
         println!(

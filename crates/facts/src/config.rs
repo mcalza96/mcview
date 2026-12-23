@@ -51,6 +51,23 @@ pub fn is_git_tree(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
+/// `.mcview/` es estado local: al crearla, deja dentro un `.gitignore`
+/// con `*` (si no existe) para que git ignore su contenido sin tocar el
+/// `.gitignore` del usuario. El llamador crea la carpeta primero; un
+/// `.gitignore` ya presente —propio o del usuario— no se toca. El archivo
+/// no entra en la huella del árbol (`.mcview` se poda al caminar), así
+/// que no cuenta como caché ni invalida la existente.
+pub fn ensure_mcview_gitignore(root: &Path) {
+    let path = root.join(".mcview").join(".gitignore");
+    if path.exists() {
+        return;
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        let _ = f.write_all(b"*\n");
+    }
+}
+
 /// One declared primitive (T-RUST-17B, etapa 1 de D-19): the canonical
 /// implementation plus the raw markers reimplementations use. A marker is
 /// either a call path (`nix::sys::signal::kill`) or a call path with its

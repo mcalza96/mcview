@@ -11,8 +11,8 @@
 //! one deflated chunk per field, see [`facts_bytes`]; a reader inflates only
 //! the fields it asks for, and the canonical identity bytes behind the
 //! per-file hash did not change). The readers expand it back to the same
-//! text, so the driver re-pretties on a hit and `collect` parses to facts
-//! exactly as before. A pack that is not this frame is a miss.
+//! text, which `collect` parses to facts exactly as before. A pack that is
+//! not this frame is a miss.
 //!
 //! The relpath discriminator is not optional: the Rust extractor is
 //! path-aware (T-RUST-04Q resolves `super::`/`crate::` against the file's
@@ -24,8 +24,7 @@
 //! so old entries miss without any manual version bump. Entries written
 //! under the old manual `-vN-` scheme never match the new key shape and are
 //! ignored by construction. A hit needs no re-extract: `collect` parses
-//! the (minified) text to facts, and the driver re-pretties it before
-//! splicing — cached and uncached output stay byte-identical.
+//! the (minified) text to facts — cached and uncached facts stay identical.
 //!
 //! Every run ends with a sweep (`flush`): only the keys this run actually
 //! saw (hits + fresh puts) are written back. Entries from another
@@ -34,7 +33,7 @@
 //! costs bytes. The sweep never leaves the cache worse than a miss: the
 //! pack is written to a temp file and renamed over the old one in the same
 //! directory (readers only ever see a whole old or whole new pack), and
-//! every failure anywhere is a miss — the driver falls back to extracting.
+//! every failure anywhere is a miss — `collect` falls back to extracting.
 //!
 //! Invariants:
 //! - The key covers the exact bytes and the extractor's code hash, so a
@@ -44,7 +43,7 @@
 //!   so a concurrent or killed run never leaves a torn entry behind; a
 //!   torn pack would only ever be a miss anyway, never wrong facts.
 //! - Every failure is a miss: unreadable cache, unwritable dir, corrupt
-//!   entry — the driver falls back to extracting. The cache can only make
+//!   entry — `collect` falls back to extracting. The cache can only make
 //!   a run slower, never wrong.
 //! - `MCVIEW_EXTRACT_NO_CACHE=1` disables it entirely (the parity oracle
 //!   the bench and tests compare against). While disabled nothing is
@@ -586,9 +585,8 @@ struct State {
     /// slow path (re-read) always applies then.
     loaded_stat: Option<(u128, u64)>,
     /// Set by any `get`/`put`: the instance actually observed keys. A
-    /// `flush` from an instance that observed nothing (empty walk: the
-    /// driver over a tree with no `.rs`, a language filter matching
-    /// nothing) writes nothing — it saw a subset it cannot judge, and
+    /// `flush` from an instance that observed nothing (empty walk: a
+    /// language filter matching nothing) writes nothing — it saw a subset it cannot judge, and
     /// sweeping would wipe another view's keys.
     touched: bool,
     /// Set by `put`/`put_unique_by_prefix_bytes` only: this instance added
@@ -717,7 +715,7 @@ impl DiskCache {
     }
 
     /// The entry for `key`, shared not copied, marking it live. One choke
-    /// point for the four readers below: exactly one lock and one
+    /// point for the readers below: exactly one lock and one
     /// reference-count bump, never a copy of the value.
     fn lookup(&self, key: &str) -> Option<Value> {
         let mut state = self.state.lock().ok()?;
@@ -743,19 +741,8 @@ impl DiskCache {
         }
     }
 
-    /// Scoped read for hot paths (`collect`): the facts text with NO copy of
-    /// the stored value at all — the `Arc` keeps the bytes alive while the
-    /// caller expands and parses outside the lock. Marks live exactly like
-    /// [`get`](Self::get). `None` for a binary entry that is not facts or
-    /// when the lock is poisoned.
-    pub fn get_arc(&self, key: &str) -> Option<Arc<str>> {
-        match self.lookup(key)? {
-            Value::Text(s) => Some(s),
-            Value::Bytes(b) => facts_text(&b).map(Arc::from),
-        }
-    }
-
-    /// Same zero-copy read for a derived blob: binary entries come back as
+    /// Zero-copy read for a derived blob: the `Arc` keeps the bytes alive
+    /// while the caller decodes outside the lock. Binary entries come back as
     /// stored; a text entry (a v2 blob written by an older build) is
     /// returned as its UTF-8 bytes. Marks live exactly like [`get`](Self::get).
     pub fn get_bytes(&self, key: &str) -> Option<Arc<[u8]>> {
@@ -908,7 +895,7 @@ impl DiskCache {
     /// walk, no puts) with no stale keys and no concurrent change writes
     /// nothing at all — a warm run leaves the pack byte-identical.
     /// Only valid for instances that observed the whole wanted set this
-    /// run (the driver, `collect`): a partial instance must never sweep.
+    /// run (`collect`): a partial instance must never sweep.
     /// Every failure is swallowed — the cache only ever costs time.
     pub fn flush(&self) {
         let merged = match self.state.lock() {
@@ -1389,7 +1376,7 @@ mod tests {
 
     #[test]
     fn empty_walk_flush_changes_nothing() {
-        // Walk vacío (driver sobre un árbol sin `.rs`): la instancia no
+        // Walk vacío (árbol sin archivos del lenguaje): la instancia no
         // observó nada y el flush no juzga nada — ni escribe ni barre.
         let root = temp_root("empty");
         let seed = DiskCache::new(&root);

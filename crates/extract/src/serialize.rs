@@ -1,7 +1,5 @@
-//! Canonical `FileFacts` JSON shape shared by the bridge binary and
-//! the index crate (T-RUST-10B): the on-disk facts cache stores this
-//! exact text, so driver output stays byte-identical whether an entry
-//! was written by `mcview-extract` or by `mcview-index`.
+//! Canonical `FileFacts` JSON shape (T-RUST-10B): the on-disk facts cache
+//! stores this exact text and the per-file hash is computed over it.
 
 use serde_json::{json, Map, Value};
 

@@ -1,6 +1,6 @@
 //! Fact collection: the walk + per-file extraction the CLI used to do
 //! inline (T-RUST-10B moves it here verbatim, plus the 10A disk cache and
-//! parallel extraction the `mcview-extract` driver already had).
+//! parallel extraction).
 //!
 //! Semantics preserved from the old `collect_facts` in `crates/cli`:
 //! ignored dirs prune the walk, `wanted` filters by extension per language,
@@ -10,10 +10,9 @@
 //!
 //! What is new is *where the facts come from*: through the 10A per-file
 //! disk cache (`mcview_extract::cache`, keyed by content hash + extractor
-//! version + path tag, packed into one file since T-RUST-19E), written in the driver's canonical JSON shape
-//! (`mcview_extract::facts_json`) so an entry written here is byte-identical
-//! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
-//! the disk layer (the parity oracle), exactly as in the driver.
+//! version + path tag, packed into one file since T-RUST-19E), written in the canonical JSON shape
+//! (`mcview_extract::facts_json`). `MCVIEW_EXTRACT_NO_CACHE=1` disables
+//! the disk layer (the parity oracle).
 
 use mcview_extract::cache::{
     cache_disabled, facts_identity, facts_identity_hash, facts_text, DiskCache, Value,

@@ -201,7 +201,6 @@ dependencies = [
  "flate2",
  "mcview-facts",
  "rayon",
- "regex",
  "serde_json",
  "sha2",
  "tree-sitter",

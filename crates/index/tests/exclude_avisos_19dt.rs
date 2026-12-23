@@ -1,14 +1,12 @@
-//! T-RUST-19DT: el binario `mcview-extract` poda `[exclude].dirs` con las
-//! mismas reglas que el índice (nombre simple, nombre con barra final, ruta),
-//! avisa por stderr de la entrada que no calza y no cambia stdout ni el
-//! código de salida.
+//! T-RUST-19DT: el índice poda `[exclude].dirs` en sus tres formas a la vez
+//! (nombre simple, nombre con barra final, ruta), avisa por stderr de la
+//! entrada que no calza y el aviso no cambia los hechos.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 mod common;
-use common::*;
+use common::hechos_y_avisos;
 
 struct TempRoot(PathBuf);
 
@@ -19,7 +17,7 @@ impl TempRoot {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let path = std::env::temp_dir().join(format!(
-            "mcview-extract-exclude-{tag}-{}-{nanos}",
+            "mcview-index-exclude-{tag}-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&path).expect("temp root");
@@ -45,23 +43,9 @@ fn write(root: &Path, rel: &str, body: &str) {
     std::fs::write(&path, body).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }
 
-/// (código, stdout, stderr) del binario sobre `root` con la config dada.
-fn correr_binario(root: &Path, config: &Path) -> (i32, Vec<u8>, String) {
-    let out = Command::new(bin())
-        .arg(root)
-        .arg(config)
-        .output()
-        .expect("run mcview-extract");
-    (
-        out.status.code().unwrap_or(-1),
-        out.stdout,
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn keys(stdout: &[u8]) -> Vec<String> {
+fn keys(facts: &[u8]) -> Vec<String> {
     let map: BTreeMap<String, serde_json::Value> =
-        serde_json::from_slice(stdout).expect("stdout es un mapa JSON");
+        serde_json::from_slice(facts).expect("los hechos son un mapa JSON");
     map.keys().cloned().collect()
 }
 
@@ -87,21 +71,20 @@ fn proyecto_formas(root: &Path) {
 }
 
 #[test]
-fn poda_las_tres_formas_y_avisa_una_vez_sin_tocar_stdout() {
+fn poda_las_tres_formas_y_avisa_una_vez_sin_tocar_los_hechos() {
     let root = TempRoot::new("formas");
     proyecto_formas(root.path());
     let config = root.path().join("mcview.toml");
     std::fs::write(
         &config,
-        "[project]\nname = \"t\"\nroot = \".\"\n\n\
+        "[project]\nname = \"t\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
          [exclude]\ndirs = [\"basura\", \"generado/\", \"crates/views/tests/golden/\", \"no-existe/\"]\n",
     )
     .expect("config");
 
-    let (code, stdout, stderr) = correr_binario(root.path(), &config);
-    assert_eq!(code, 0, "exit 0 (stderr: {stderr})");
+    let (facts, stderr) = hechos_y_avisos(root.path(), &[]);
     assert_eq!(
-        keys(&stdout),
+        keys(&facts),
         vec![
             "otro/crates/views/tests/golden/h.rs".to_owned(),
             "src/a.rs".to_owned(),
@@ -118,14 +101,13 @@ fn poda_las_tres_formas_y_avisa_una_vez_sin_tocar_stdout() {
         "el aviso dice que no calzó: {stderr}"
     );
 
-    // Sin la entrada que sobra, stdout es idéntico byte a byte.
+    // Sin la entrada que sobra, los hechos son idénticos byte a byte.
     std::fs::write(
         &config,
-        "[project]\nname = \"t\"\nroot = \".\"\n\n\
+        "[project]\nname = \"t\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
          [exclude]\ndirs = [\"basura\", \"generado/\", \"crates/views/tests/golden/\"]\n",
     )
     .expect("config sin sobrantes");
-    let (code2, stdout2, stderr2) = correr_binario(root.path(), &config);
-    assert_eq!(code2, 0, "exit 0 (stderr: {stderr2})");
-    assert_eq!(stdout, stdout2, "el aviso no cambia stdout");
+    let (facts2, _) = hechos_y_avisos(root.path(), &[]);
+    assert_eq!(facts, facts2, "el aviso no cambia los hechos");
 }

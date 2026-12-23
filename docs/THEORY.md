@@ -33,7 +33,7 @@ perfectly valid, yet its strong edge must degrade. A cache that keeps per-file f
 this correctly by construction; a cache that keeps the *graph* cannot. The boundary is
 enforced by `extract_for_path(path, src)` (`crates/extract/src/lib.rs`) taking no config and no
 project — it cannot read what it must not depend on — and locked by two tests that compare a
-warm rebuild against an uncached one: `crates/extract/tests/cache_parity.rs`, after editing one
+warm rebuild against an uncached one: `crates/index/tests/cache_parity.rs`, after editing one
 file, and `crates/cli/tests/cache_three_runs_homonyms_19f.rs`, over a tree with homonyms.
 
 ---

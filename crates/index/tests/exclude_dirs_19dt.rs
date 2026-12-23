@@ -145,6 +145,24 @@ fn ruta_con_punto_y_barra_invertida_se_normaliza() {
     );
 }
 
+/// `[exclude].patterns` saca los archivos cuya ruta calza (búsqueda, como
+/// `re.search`).
+#[test]
+fn patterns_saca_los_archivos_que_calzan() {
+    let root = TempRoot::new("patterns");
+    proyecto_formas(root.path());
+    let cfg = Config {
+        excluded_patterns: vec!["rc/a".to_owned()],
+        ..cfg_con_dirs(root.path(), &["target/", "crates/"])
+    };
+    let idx = Index::from_config(cfg).expect("index opens");
+    assert_eq!(
+        idx.facts().keys().collect::<Vec<_>>(),
+        vec!["modulo/basura/b.py"],
+        "src/a.py sale por el patrón; el resto queda"
+    );
+}
+
 /// `--reindex` también obedece `[exclude].dirs`.
 #[test]
 fn reindex_obedece_las_mismas_reglas() {

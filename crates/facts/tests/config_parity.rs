@@ -49,7 +49,6 @@ fn repo_mcview_toml_is_the_rust_map() {
         cfg.root_dirs,
         vec![
             "crates/cli/src/main.rs",
-            "crates/extract/src/main.rs",
             "xtask/src/main.rs",
             "crates/cli/tests/",
             "crates/extract/tests/",
@@ -63,10 +62,7 @@ fn repo_mcview_toml_is_the_rust_map() {
     );
     assert_eq!(
         cfg.product_dirs,
-        vec![
-            "crates/cli/src/main.rs",
-            "crates/extract/src/main.rs"
-        ]
+        vec!["crates/cli/src/main.rs"]
     );
     // T-RUST-16A: fixtures con código muerto a propósito, fuera del
     // análisis del repo (sus tests corren sobre otra raíz).

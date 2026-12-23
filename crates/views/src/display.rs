@@ -6,4 +6,4 @@
 //! módulo la re-exporta: `crate::display::display` sigue siendo el camino
 //! dentro de views. Ver allí la regla completa.
 
-pub use mcview_facts::display::{display, display_json_value, is_forbidden, DISPLAY_MAX};
+pub use mcview_facts::display::{display, display_json_value, display_message, is_forbidden, DISPLAY_MAX};

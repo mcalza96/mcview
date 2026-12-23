@@ -27,9 +27,9 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
         }
         if let Some(e) = error {
             if unresolved {
-                eprintln!("\n  {}\n", display(e));
+                eprintln!("\n  {}\n", mcview_views::display_message(e));
             } else {
-                println!("\n  {}\n", display(e));
+                println!("\n  {}\n", mcview_views::display_message(e));
             }
             return code;
         }

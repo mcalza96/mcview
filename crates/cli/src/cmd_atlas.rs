@@ -1,6 +1,5 @@
 use super::Ctx;
 use super::cmd_common::{config_dir_abs, json_for_display, status_map_from};
-use mcview_views::display::display;
 use std::collections::BTreeSet;
 use mcview_index::Index;
 
@@ -16,7 +15,7 @@ if args.atlas && args.workshop {
     let modelo = match Index::workshop_for(&config_dir_abs(&cfg_path)) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("{}", display(&e));
+            eprintln!("{}", mcview_views::display_message(&e));
             std::process::exit(1);
         }
     };
@@ -56,7 +55,7 @@ if args.atlas {
     if let Some(surface) = &args.origin {
         let sr = mcview_views::atlas::from_surface(vgraph, &pcfg, surface);
         if let Some(err) = sr.error {
-            eprintln!("  {}", display(&err));
+            eprintln!("  {}", mcview_views::display_message(&err));
             std::process::exit(1);
         }
         roots = sr.entries;

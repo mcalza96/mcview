@@ -92,6 +92,14 @@ pub fn display(text: &str) -> String {
     cortar(text, false)
 }
 
+/// La misma regla para un mensaje que escribe mcview y que lleva nombres
+/// del repositorio adentro («ambiguous between: …»): escapa igual, pero no
+/// corta, porque el corte se llevaría justo los candidatos o la pista que
+/// hacen útil el error.
+pub fn display_message(text: &str) -> String {
+    escape_visible(text, false)
+}
+
 /// La misma regla para un valor JSON que no es una identidad reusable:
 /// escapa visible lo que el JSON no escapa solo (ver
 /// [`forbidden_in_json`]). Sin corte: un valor JSON es dato para el
@@ -137,6 +145,14 @@ mod tests {
         assert_eq!(fuera.chars().count(), 240 + "…[cut 60 chars]…".chars().count());
         assert!(fuera.contains("[cut 60 chars]"), "{fuera}");
         assert_eq!(display(&"a".repeat(240)), "a".repeat(240));
+    }
+
+    #[test]
+    fn un_mensaje_largo_se_escapa_y_no_se_corta() {
+        let nombres = "a.py, ".repeat(100);
+        let msg = format!("ambiguous between: {nombres}x\ny\u{200b}.py");
+        let fuera = display_message(&msg);
+        assert_eq!(fuera, format!("ambiguous between: {nombres}x\\ny\\u{{200b}}.py"));
     }
 
     #[test]

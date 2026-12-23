@@ -598,7 +598,7 @@ fn pad_right(s: &str, width: usize) -> String {
 /// `decisions.report`: the model as text, byte for byte.
 pub fn report(outcome: &DecisionsOutcome) -> String {
     let m = match outcome {
-        DecisionsOutcome::Error(e) => return format!("\n  {}\n", display(e)),
+        DecisionsOutcome::Error(e) => return format!("\n  {}\n", crate::display_message(e)),
         DecisionsOutcome::Model(m) => m,
     };
     let mut f: Vec<String> = vec![

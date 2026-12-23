@@ -3,7 +3,8 @@ use super::cmd_common::{json_for_display, print_orient_error};
 use mcview_views::display::display;
 use mcview_index::Index;
 use mcview_views::duplicates::{
-    for_files, group_is_generated, sort_generated_last, DuplicatesReport,
+    effective_min_statements, effective_min_statements_block, for_files, group_is_generated,
+    sort_generated_last, DuplicatesReport,
 };
 use mcview_views::orient::{resolve, ResolveError, ResolveOutcome};
 use std::collections::BTreeSet;
@@ -93,6 +94,11 @@ fn print_duplicates(
         Some(t) => println!("\n  DUPLICATES — {} (target: {})", display(name), display(t)),
         None => println!("\n  DUPLICATES — {}", display(name)),
     }
+    // T-RUST-19EM (#323): el encabezado dice el mínimo que se aplicó de
+    // verdad (el declarado manda solo sobre el piso de `analyze`).
+    let min_statements = effective_min_statements(min_statements.max(0) as usize);
+    let min_statements_block =
+        effective_min_statements_block(min_statements_block.max(0) as usize);
     println!(
         "  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
          {} nested blocks with ≥{})",

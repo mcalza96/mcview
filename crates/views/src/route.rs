@@ -176,7 +176,7 @@ fn pad_right(s: &str, width: usize) -> String {
 /// from the weave's graph.
 pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) -> String {
     let r = match outcome {
-        RouteOutcome::Error(e) => return format!("\n  {}\n", display(e)),
+        RouteOutcome::Error(e) => return format!("\n  {}\n", crate::display_message(e)),
         RouteOutcome::Trace(r) => r,
     };
     let name_of = |sid: &str| {

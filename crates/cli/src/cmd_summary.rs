@@ -1,6 +1,7 @@
 use super::Ctx;
 use super::cmd_common::{json_for_display, ORDEN, glosa, round2};
 use mcview_views::display::display;
+use mcview_views::duplicates::{effective_min_statements, effective_min_statements_block};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -103,6 +104,10 @@ fn print_summary(
         println!("\n  RUNTIME: no census — the candidates are NOT deletable yet");
     }
     if let Some(dup) = dup {
+        // T-RUST-19EM (#323): el mismo mínimo efectivo que `--duplicates`.
+        let min_statements = effective_min_statements(min_statements.max(0) as usize);
+        let min_statements_block =
+            effective_min_statements_block(min_statements_block.max(0) as usize);
         println!(
             "\n  REDUNDANCY ({} fingerprints: functions (≥{} statements, or identical in ≥3 files) + \
              {} nested blocks with ≥{})",

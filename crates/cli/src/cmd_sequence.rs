@@ -234,7 +234,7 @@ if args.sequence.is_some() && args.decisions {
                     .unwrap()
                 );
             } else {
-                eprintln!("\n  {}\n", display(e));
+                eprintln!("\n  {}\n", mcview_views::display_message(e));
             }
             return 2;
         }
@@ -339,7 +339,7 @@ if let Some(entry) = args.sequence.clone() {
             println!("{}", reach_json(&outcome, args.full));
             return codigo_json(error, &entry);
         } else if let Some(e) = error {
-            eprintln!("\n  {}\n", display(e));
+            eprintln!("\n  {}\n", mcview_views::display_message(e));
             return 2;
         } else {
             println!(
@@ -367,7 +367,7 @@ if let Some(entry) = args.sequence.clone() {
         return codigo_json(error, &entry);
     }
     if let Some(e) = error {
-        eprintln!("\n  {}\n", display(e));
+        eprintln!("\n  {}\n", mcview_views::display_message(e));
         return 2;
     }
     if args.html {

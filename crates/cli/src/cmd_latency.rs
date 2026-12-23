@@ -11,7 +11,6 @@
 
 use super::Ctx;
 use super::cmd_common::json_for_display;
-use mcview_views::display::display;
 use mcview_views::latency as lat;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -727,7 +726,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let facts = ctx.index.facts_subset::<LatencyFacts>();
     match latency_payload(&root, &facts, &sinks, &vgraph, &input, depth) {
         Err(e) => {
-            eprintln!("mcview: {}", display(&e));
+            eprintln!("mcview: {}", mcview_views::display_message(&e));
             std::process::exit(1);
         }
         Ok(informe) => {

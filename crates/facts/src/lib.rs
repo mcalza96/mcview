@@ -18,7 +18,7 @@ pub mod worktree;
 pub use config::{absolute, archivo_es_producto, create_state_dir, discover, is_git_tree, latency_sinks_of, split_surface_target, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
 pub use exclude::{relative_dir, DirExcludes, DirRule};
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, FunctionWaits, ImplMethod, ImportBinding, LocaleScope, MacroUse, MethodOwner, PatternReceiver, PY_GLOBALS_REF_PATH, ReceiverStep, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact};
-pub use display::{display, display_json_value, is_forbidden, DISPLAY_MAX};
+pub use display::{display, display_json_value, display_message, is_forbidden, DISPLAY_MAX};
 pub use macro_calls::{blank_strings_and_comments, is_macro_noise, macro_bare_calls};
 
 /// Levenshtein distance over chars, for the "did you mean" suggestions.

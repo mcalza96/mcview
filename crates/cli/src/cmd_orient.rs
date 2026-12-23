@@ -250,7 +250,7 @@ fn print_flow_rows(
     use mcview_views::flow::FlowOutcome;
     let r = match outcome {
         FlowOutcome::Error(e) => {
-            println!("\n  ── FLOW ── {}", display(e));
+            println!("\n  ── FLOW ── {}", mcview_views::display_message(e));
             println!();
             return;
         }
@@ -515,7 +515,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     .unwrap()
                 );
             } else {
-                println!("\n  {}\n", display(&error));
+                println!("\n  {}\n", mcview_views::display_message(&error));
             }
             return;
         }

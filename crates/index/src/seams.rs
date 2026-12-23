@@ -40,7 +40,7 @@ pub(crate) fn catalog(index: &Index) -> Catalog {
             eprintln!(
                 "mcview: warning: {}: `[seams]` cannot be read, so no seam is detected: {}",
                 mcview_facts::display(&cfg.name),
-                mcview_facts::display(&e.to_string())
+                mcview_facts::display_message(&e.to_string())
             );
             return Catalog { declarado: true, ..Catalog::default() };
         }

@@ -1,4 +1,5 @@
 use super::Ctx;
+use super::cmd_common::json_for_display;
 use std::collections::BTreeMap;
 
 pub(crate) fn run(ctx: &mut Ctx) {
@@ -16,7 +17,13 @@ pub(crate) fn run(ctx: &mut Ctx) {
         if args.runtime { Some(&obsmap) } else { None },
     );
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&bp).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&bp).unwrap()
+            ))
+            .unwrap()
+        );
     } else {
         println!("{}", mcview_views::blueprint::report(&bp));
     }

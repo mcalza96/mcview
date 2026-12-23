@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{print_no_modules, py_float};
+use super::cmd_common::{json_for_display, print_no_modules, py_float};
+use mcview_views::display::display;
 use mcview_index::Index;
 use mcview_views::config::ProjectConfig;
 
@@ -50,13 +51,20 @@ pub(crate) fn run(ctx: &mut Ctx) {
             "contrast": c,
             "grupos": describes,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
         return;
     }
     if pcfg.modules.is_empty() {
         print_no_modules();
     }
-    println!("\n  LINES OF WORK — {}   (inflation {})", pcfg.name, py_float(args.inflation));
+    println!(
+        "\n  LINES OF WORK — {}   (inflation {})",
+        display(&pcfg.name),
+        py_float(args.inflation)
+    );
     println!("  declared by you vs discovered by the walker\n");
     println!(
         "  {:26} {:>7} {:>5} {:>6} {:>11}",
@@ -67,7 +75,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
         if f.symbols < 12 {
             continue;
         }
-        let module: String = f.module.chars().take(26).collect();
+        let module: String = display(&f.module.chars().take(26).collect::<String>());
         println!(
             "  {:26} {:6.2}% {:5} {:5.0}% {:11.0}",
             module,
@@ -81,7 +89,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     if !c.partidos.is_empty() {
         println!("\n  SPLIT — the name hides more than one thing:");
         for x in &c.partidos {
-            let module: String = x.module.chars().take(28).collect();
+            let module: String = display(&x.module.chars().take(28).collect::<String>());
             println!(
                 "    {:28} {:4} sym across {:2} groups · {:.0}% in the largest",
                 module, x.symbols, x.grupos, x.concentration * 100.0
@@ -97,7 +105,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
                 .modules
                 .iter()
                 .take(3)
-                .map(|m| m.chars().take(22).collect())
+                .map(|m| display(&m.chars().take(22).collect::<String>()))
                 .collect();
             println!("    {}", mods.join(" + "));
         }
@@ -113,7 +121,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             .declarados
             .iter()
             .take(2)
-            .map(|(m, n)| format!("{m}({n})"))
+            .map(|(m, n)| format!("{}({n})", display(m)))
             .collect();
         let purity = d
             .declarados
@@ -126,7 +134,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
         );
         println!("         {}", dec.join(", "));
         if let Some((top, _)) = d.top_files.first() {
-            println!("         {top}");
+            println!("         {}", display(top));
         }
     }
     println!();

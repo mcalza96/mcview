@@ -13,7 +13,7 @@
 use mcview_facts::{absolute, discover, is_git_tree, Config as FactsConfig, DirExcludes};
 use mcview_index::Index;
 use mcview_views::graph::Graph as ViewsGraph;
-use crate::cmd_common::{estados_validos, ORDEN};
+use crate::cmd_common::{estados_validos, json_for_display, ORDEN};
 use mcview_views::orient::{qualified_choices, SymbolChoice};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -1147,7 +1147,12 @@ fn text_result(payload: &Value) -> Value {
             ("type", Value::String("text".to_owned())),
             (
                 "text",
-                Value::String(serde_json::to_string_pretty(payload).unwrap_or_default()),
+                // T-SEG-01: lo que lee el agente por MCP lleva la misma
+                // regla que el `--json` de la CLI (ver `json_for_display`).
+                Value::String(
+                    serde_json::to_string_pretty(&json_for_display(payload.clone()))
+                        .unwrap_or_default(),
+                ),
             ),
         ])]),
     )])
@@ -1265,7 +1270,9 @@ pub fn serve() -> i32 {
                         ])
                     }
                     Err(CallErr::Fail(first_line)) => {
-                        let text = format!("{first_line}\n");
+                        // Texto plano (no JSON): un nombre del repo en el
+                        // error no puede abrir su propia línea (T-SEG-01).
+                        let text = format!("{}\n", mcview_views::display_message(&first_line));
                         obj(vec![
                             ("jsonrpc", Value::String("2.0".to_owned())),
                             ("id", id_v),

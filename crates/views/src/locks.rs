@@ -239,9 +239,42 @@ pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
     Value::Object(out)
 }
 
+/// Escape for a TOML basic string (T-SEG-01): a repo name with a quote, a
+/// newline or an invisible character must not break out of the quoted
+/// value in a snippet meant to be pasted into `mcview.toml`. TOML's own
+/// escapes keep the pasted value byte-identical to the name.
+fn escapar_toml(texto: &str) -> String {
+    let mut out = String::with_capacity(texto.len());
+    for c in texto.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if crate::display::is_forbidden(c) => {
+                let cp = c as u32;
+                if cp <= 0xffff {
+                    out.push_str(&format!("\\u{cp:04X}"));
+                } else {
+                    out.push_str(&format!("\\U{cp:08X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn toml_block(src: &str, dst: &str, kind: &str, guarantee: &str) -> String {
     // Python `f'{kind:12s}'`: pad the kind to 12 columns.
     let padded = format!("{kind:<12}");
+    let (src, dst, kind, guarantee) = (
+        escapar_toml(src),
+        escapar_toml(dst),
+        escapar_toml(kind),
+        escapar_toml(guarantee),
+    );
     format!(
         "[[locks]]\nname = \"{src} → {dst} {kind} {guarantee}\"\nsrc  = \"{src}\"\ndst  = \"{dst}\"\n{padded} = \"{guarantee}\"\n"
     )

@@ -1,11 +1,13 @@
 use super::Args;
 use super::cmd_common::{
-    config_dir_abs, git_bytes, nul_names, py_float, py_slice_len, repo_of, RepoPaths,
+    config_dir_abs, git_bytes, json_for_display, nul_names, py_float, py_slice_len, repo_of,
+    RepoPaths,
 };
 use mcview_index::Index;
 use mcview_views::diff::{
     levels, AlcancePerdido, SimboloAlcancePerdido, Snapshot, SnapshotSymbol, SymKey,
 };
+use mcview_views::display::display;
 use mcview_views::graph::{Graph, Symbol};
 use mcview_views::sequence::{ReachOutcome, TraceOptions};
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,12 +53,15 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
                 std::process::exit(1);
             }
         }
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
         return;
     }
-    println!("\n  DIFF vs {reference} — {}\n", v.label.to_uppercase());
+    println!("\n  DIFF vs {} — {}\n", display(reference), v.label.to_uppercase());
     for s in &v.signals {
-        println!("    · {s}");
+        println!("    · {}", display(s));
     }
     if v.signals.is_empty() {
         println!("    no signals");
@@ -67,7 +72,11 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     if !d.invocaciones_perdidas.is_empty() {
         println!("\n  SUBCOMANDOS DEL PROYECTO SIN INVOCACIÓN");
         for p in &d.invocaciones_perdidas {
-            println!("    {}  ← {}", p.palabras.join(" "), p.evidencia.join(", "));
+            println!(
+                "    {}  ← {}",
+                display(&p.palabras.join(" ")),
+                p.evidencia.iter().map(|e| display(e)).collect::<Vec<_>>().join(", ")
+            );
         }
         println!(
             "    (solo llamadas del AST en Python y Rust: scripts de shell, comandos armados en texto y otros lenguajes no se ven; \
@@ -76,32 +85,32 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
         );
     }
     for a in &d.alcance_perdido {
-        println!("\n  REACH LOST FROM {}", a.entrada);
+        println!("\n  REACH LOST FROM {}", display(&a.entrada));
         if let Some(e) = &a.error {
-            println!("    {e}");
+            println!("    {}", display(e));
         } else {
             if !a.existe_en_head {
                 println!(
                     "    {} does not exist in HEAD: this is what it reached at the ref",
-                    a.entrada
+                    display(&a.entrada)
                 );
             }
             if a.perdidos.is_empty() && a.perdidos_fuera == 0 {
                 println!("    nothing");
             }
             for p in &a.perdidos {
-                println!("    {}  {}  [{}]", p.symbol, p.path, p.nivel);
+                println!("    {}  {}  [{}]", display(&p.symbol), display(&p.path), display(&p.nivel));
             }
             if a.perdidos_fuera > 0 {
                 println!("    and {} more (--limit)", a.perdidos_fuera);
             }
         }
-        println!("    ({})", a.caveat);
+        println!("    ({})", display(&a.caveat));
     }
     println!("\n  net symbols per area:");
     for (k, n) in &d.net_symbols {
         if *n != 0 {
-            println!("    {k:16} {n:+}");
+            println!("    {:16} {n:+}", display(k));
         }
     }
     println!(
@@ -133,20 +142,20 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
         let calls = if c.shared_calls.is_empty() {
             "-".to_owned()
         } else {
-            c.shared_calls.join(", ")
+            c.shared_calls.iter().map(|s| display(s)).collect::<Vec<_>>().join(", ")
         };
         let fields = if c.shared_fields.is_empty() {
             "-".to_owned()
         } else {
-            c.shared_fields.join(", ")
+            c.shared_fields.iter().map(|s| display(s)).collect::<Vec<_>>().join(", ")
         };
         println!(
             "\n    ⚠ structural twin {:.2} {clase}: {}  {}  [{}]  twin {}  shape {:.2}  stmts {}/{}  calls {calls}  fields {fields}",
             h.confidence,
-            h.name,
-            h.file,
-            h.area,
-            h.twin,
+            display(&h.name),
+            display(&h.file),
+            display(&h.area),
+            display(&h.twin),
             c.shape,
             c.statements,
             c.twin_statements

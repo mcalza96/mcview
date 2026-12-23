@@ -1,5 +1,5 @@
 use super::Ctx;
-use super::cmd_common::{config_dir_abs, status_map_from, weave_obs};
+use super::cmd_common::{config_dir_abs, json_for_display, status_map_from, weave_obs};
 use mcview_graph::weave::config_label;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -7,6 +7,7 @@ use std::path::Path;
 use mcview_index::Index;
 use mcview_views::config::ProjectConfig;
 use mcview_views::graph::Graph;
+use mcview_views::display::display;
 use mcview_views::route::RouteOutcome;
 use mcview_views::sequence::{
     collect_ids, reach_all, reach_all_resolved, trace_with, trace_with_resolved, ReachOutcome,
@@ -17,7 +18,8 @@ use mcview_views::sequence::{
 pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> String {
     match outcome {
         TraceOutcome::Error(e) => {
-            serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+            serde_json::to_string_pretty(&json_for_display(serde_json::json!({"error": e})))
+                .unwrap()
         }
         TraceOutcome::Traced(r) => {
             let mut v = serde_json::to_value(r).unwrap();
@@ -41,7 +43,7 @@ pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> Stri
                     }
                 }
             }
-            serde_json::to_string_pretty(&v).unwrap()
+            serde_json::to_string_pretty(&json_for_display(v)).unwrap()
         }
     }
 }
@@ -51,7 +53,8 @@ pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> Stri
 pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: bool) -> String {
     match outcome {
         ReachOutcome::Error(e) => {
-            serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+            serde_json::to_string_pretty(&json_for_display(serde_json::json!({"error": e})))
+                .unwrap()
         }
         ReachOutcome::Reached(r) => {
             let mut v = serde_json::to_value(r).unwrap();
@@ -71,7 +74,7 @@ pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: b
                     );
                 }
             }
-            serde_json::to_string_pretty(&v).unwrap()
+            serde_json::to_string_pretty(&json_for_display(v)).unwrap()
         }
     }
 }
@@ -225,10 +228,13 @@ if args.sequence.is_some() && args.decisions {
             if args.json {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": e})
+                    ))
+                    .unwrap()
                 );
             } else {
-                eprintln!("\n  {e}\n");
+                eprintln!("\n  {}\n", mcview_views::display_message(e));
             }
             return 2;
         }
@@ -238,11 +244,20 @@ if args.sequence.is_some() && args.decisions {
             mcview_views::decisions::DecisionsOutcome::Error(e) => {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": e})
+                    ))
+                    .unwrap()
                 );
             }
             mcview_views::decisions::DecisionsOutcome::Model(m) => {
-                println!("{}", serde_json::to_string_pretty(m).unwrap());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::to_value(m).unwrap()
+                    ))
+                    .unwrap()
+                );
             }
         }
     } else if args.html {
@@ -324,7 +339,7 @@ if let Some(entry) = args.sequence.clone() {
             println!("{}", reach_json(&outcome, args.full));
             return codigo_json(error, &entry);
         } else if let Some(e) = error {
-            eprintln!("\n  {e}\n");
+            eprintln!("\n  {}\n", mcview_views::display_message(e));
             return 2;
         } else {
             println!(
@@ -336,7 +351,7 @@ if let Some(entry) = args.sequence.clone() {
             {
                 println!("  ── EVERY REACHED SYMBOL ({}) ──", r.reachable_ids.len());
                 for id in &r.reachable_ids {
-                    println!("  {id}");
+                    println!("  {}", display(id));
                 }
             }
         }
@@ -352,7 +367,7 @@ if let Some(entry) = args.sequence.clone() {
         return codigo_json(error, &entry);
     }
     if let Some(e) = error {
-        eprintln!("\n  {e}\n");
+        eprintln!("\n  {}\n", mcview_views::display_message(e));
         return 2;
     }
     if args.html {

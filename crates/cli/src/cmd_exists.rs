@@ -1,4 +1,5 @@
-use super::cmd_common::{py_float};
+use super::cmd_common::{json_for_display, py_float};
+use mcview_views::display::display;
 use mcview_index::Index;
 
 /// `mcview.py --exists`: lee el candidato (o stdin con `-`), consulta el
@@ -43,11 +44,12 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         }
     };
     if json {
-        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        let v = json_for_display(serde_json::to_value(&r).unwrap());
+        println!("{}", serde_json::to_string_pretty(&v).unwrap());
         return;
     }
     if r.new == 0 {
-        println!("  no {lang} functions or classes found in {rel}: nothing to compare");
+        println!("  no {lang} functions or classes found in {}: nothing to compare", display(&rel));
         return;
     }
     if r.by_shape.is_empty() && r.by_name.is_empty() {
@@ -60,30 +62,32 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         match c.signal.as_str() {
             "calls" => println!(
                 "  ⚠ {}: shares calls/fields with {} (overlap {})",
-                c.name,
-                c.already_in,
+                display(&c.name),
+                display(&c.already_in),
                 py_float(c.overlap)
             ),
             "both" => println!(
                 "  ⚠ {}: {} shape (jaccard {}) and shares calls/fields with {}",
-                c.name,
-                c.kind,
+                display(&c.name),
+                display(&c.kind),
                 py_float(c.jaccard),
-                c.already_in
+                display(&c.already_in)
             ),
             _ => println!(
                 "  ⚠ {}: {} shape (jaccard {}) to {}",
-                c.name,
-                c.kind,
+                display(&c.name),
+                display(&c.kind),
                 py_float(c.jaccard),
-                c.already_in
+                display(&c.already_in)
             ),
         }
     }
     for c in &r.by_name {
         println!(
             "  · {}: there is already a {} with that name in {}",
-            c.name, c.kind, c.already_in
+            display(&c.name),
+            display(&c.kind),
+            display(&c.already_in)
         );
     }
 }

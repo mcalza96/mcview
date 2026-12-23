@@ -1,4 +1,6 @@
 use super::Ctx;
+use super::cmd_common::json_for_display;
+use mcview_views::display::display;
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -8,10 +10,16 @@ pub(crate) fn run(ctx: &mut Ctx) {
         mcview_views::communities::islands(ix.views_graph(), &pcfg)
     });
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&r).unwrap()
+            ))
+            .unwrap()
+        );
         return;
     }
-    println!("\n  ISLANDS — {}", pcfg.name);
+    println!("\n  ISLANDS — {}", display(&pcfg.name));
     println!("  size is NOT a splitting criterion; fragmentation is\n");
     println!(
         "  {:44} {:>5} {:>5} {:>6} {:>6}",
@@ -19,7 +27,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     );
     println!("  {}", "-".repeat(76));
     for f in r.iter().take(16) {
-        let file: String = f.file.chars().take(44).collect();
+        let file: String = display(&f.file.chars().take(44).collect::<String>());
         println!(
             "  {:44} {:5} {:5.2} {:4.0}% {:6}   {}",
             file, f.symbols, f.cohesion, f.mayor_pct * 100.0, f.islands, f.verdict
@@ -27,9 +35,9 @@ pub(crate) fn run(ctx: &mut Ctx) {
     }
     let a_div = r.iter().find(|f| f.verdict.starts_with("SPLIT"));
     if let Some(f) = a_div {
-        println!("\n  Where to cut {} — each island is a file:", f.file);
+        println!("\n  Where to cut {} — each island is a file:", display(&f.file));
         for c in f.cortes.iter().take(6) {
-            let names: Vec<&str> = c.iter().take(6).map(String::as_str).collect();
+            let names: Vec<String> = c.iter().take(6).map(|n| display(n)).collect();
             println!("    [{:2}] {}", c.len(), names.join(", "));
         }
     }

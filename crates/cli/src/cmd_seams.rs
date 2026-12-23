@@ -1,5 +1,7 @@
 use super::Ctx;
+use super::cmd_common::json_for_display;
 use mcview_index::WorkspaceSeams;
+use mcview_views::display::display;
 use mcview_views::seams::{Bridge, Catalog};
 
 /// Por qué un catálogo declarado salió vacío: el lenguaje no se lee, o la
@@ -67,11 +69,14 @@ pub(crate) fn catalog_json(cat: &Catalog) -> serde_json::Value {
 /// Espejo de `views/seams.py:print_rows` (rama declarada).
 fn print_seams(name: &str, cat: &Catalog) {
     if !cat.declarado {
-        println!("\n  {name}: no `[seams]` in the .toml — nothing declared to detect.");
+        println!(
+            "\n  {}: no `[seams]` in the .toml — nothing declared to detect.",
+            display(name)
+        );
         println!("  It is optional: without it the rest of the tool works the same.\n");
         return;
     }
-    println!("\n  COSTURAS — {name}");
+    println!("\n  COSTURAS — {}", display(name));
     println!("  the literals through which this project joins others\n");
     for (side, glosa) in [
         ("exports", "what others can ask it for"),
@@ -88,11 +93,11 @@ fn print_seams(name: &str, cat: &Catalog) {
         }
         println!("  ── {} ── {glosa}", side.to_uppercase());
         for (kind, entries) in mapping {
-            println!("    {kind}: {} distintos", entries.len());
+            println!("    {}: {} distintos", display(kind), entries.len());
             let mut ordered: Vec<(&String, &Vec<String>)> = entries.iter().collect();
             ordered.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
             for (lit, locs) in ordered.into_iter().take(12) {
-                let shown: String = lit.chars().take(58).collect();
+                let shown: String = display(&lit.chars().take(58).collect::<String>());
                 println!("      {:3}×  {shown}", locs.len());
             }
         }
@@ -106,13 +111,16 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let empty = why_empty(name, &ctx.facts_cfg.language, &cat);
     if ctx.args.json {
         if let Some(why) = empty {
-            eprintln!("  {why}");
+            eprintln!("  {}", display(&why));
         }
-        println!("{}", serde_json::to_string_pretty(&catalog_json(&cat)).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(catalog_json(&cat))).unwrap()
+        );
         return;
     }
     match empty {
-        Some(why) => println!("\n  {why}\n"),
+        Some(why) => println!("\n  {}\n", display(&why)),
         None => print_seams(name, &cat),
     }
 }

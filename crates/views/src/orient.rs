@@ -29,6 +29,7 @@
 
 use crate::atlas::py_round;
 use crate::config::ProjectConfig;
+use crate::display::display;
 use crate::graph::Graph;
 use crate::heatmap::py_sum;
 use crate::product::es_producto;
@@ -703,10 +704,11 @@ fn resolve_inner(
         }
     }
 
-    let mut error = format!("did not resolve: {target}");
+    let mut error = format!("did not resolve: {}", display(target));
     let similares = similar_names(graph, cfg, obj);
     if !similares.is_empty() {
-        error.push_str(&format!("\n  did you mean: {}", similares.join(", ")));
+        let nombres: Vec<String> = similares.iter().map(|s| display(s)).collect();
+        error.push_str(&format!("\n  did you mean: {}", nombres.join(", ")));
     }
     ResolveOutcome::Error(ResolveError {
         error,
@@ -1397,7 +1399,10 @@ where
         .collect();
     if inside.is_empty() && target_node.seam.is_none() {
         return Err(OrientError::Message {
-            error: format!("{} has no analyzable symbols", target_node.name),
+            error: format!(
+                "{} has no analyzable symbols",
+                display(&target_node.name)
+            ),
         });
     }
 

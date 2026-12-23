@@ -1,4 +1,5 @@
 use super::Ctx;
+use mcview_views::display_message;
 
 /// `--calls FUNC` (T-RUST-19BE): where each call of a function goes and
 /// how the graph resolved it, in appearance order. The rows are the
@@ -18,7 +19,7 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
                     serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
                 );
             } else {
-                eprintln!("{e}");
+                eprintln!("{}", display_message(&e));
             }
             2
         }
@@ -28,7 +29,7 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
             } else {
                 println!(
                     "calls of {} ({} calls, {} by-name-only)",
-                    r.target,
+                    display_message(&r.target),
                     r.calls.len(),
                     r.by_name_only_count
                 );
@@ -49,10 +50,13 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
                         Some(t) => format!(" (receiver: {t})"),
                         None => String::new(),
                     };
-                    println!(
-                        "  {}: {} -> {} [{}]{strong}{receiver}",
+                    // Names come from the analyzed repository: escaped, so none
+                    // of them can open a line of its own (T-SEG-01).
+                    let row = format!(
+                        "{}: {} -> {} [{}]{strong}{receiver}",
                         c.line, c.name, dest, c.resolution
                     );
+                    println!("  {}", display_message(&row));
                 }
                 println!("\n{}", r.caveat);
             }

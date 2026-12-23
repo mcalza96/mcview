@@ -28,6 +28,24 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).expect("write file");
 }
 
+/// Whether `text` DEFINES `symbol`, not merely calls it: `fn symbol(` or
+/// `fn symbol<`. A plain `symbol(...)` call is not a definition.
+fn defines_symbol(text: &str, symbol: &str) -> bool {
+    text.contains(&format!("fn {symbol}(")) || text.contains(&format!("fn {symbol}<"))
+}
+
+#[test]
+fn surface_must_define_the_symbol_not_just_call_it() {
+    let calls_only = "fn main() {\n    helper();\n    other::helper(1);\n}\n";
+    assert!(defines_symbol(calls_only, "main"), "main sí se define");
+    assert!(
+        !defines_symbol(calls_only, "helper"),
+        "una llamada a helper no cuenta como definición"
+    );
+    assert!(defines_symbol("fn helper(x: u8) {}\n", "helper"));
+    assert!(defines_symbol("fn helper<T>(x: T) {}\n", "helper"));
+}
+
 #[test]
 fn repo_mcview_toml_is_the_rust_map() {
     // T-RUST-13A: el `mcview.toml` del repo es el mapa único de los crates
@@ -93,7 +111,7 @@ fn repo_mcview_toml_is_the_rust_map() {
             let text = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("superficie {nombre}: {file}: {e}"));
             assert!(
-                text.contains(&format!("fn {symbol}")) || text.contains(&format!("{symbol}(")),
+                defines_symbol(&text, &symbol),
                 "superficie {nombre}: {file} no define {symbol}"
             );
         }

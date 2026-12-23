@@ -1,7 +1,7 @@
 //! Computed and governing nothing — who reads a symbol, and what for.
 //!
-//! Rust mirror of `views/consumption.py` minus `print_rows` (CLI
-//! presentation, T-RUST-07). `DEAD_CANDIDATE` answers "does anybody
+//! Rust mirror of `views/consumption.py`; the text output lives in the
+//! CLI. `DEAD_CANDIDATE` answers "does anybody
 //! reference this?"; this view answers the neighbouring question: a
 //! value can be referenced, carry mass, and still govern nothing when
 //! every external reader only watches it (observability) or relays it

@@ -433,7 +433,8 @@ impl CsrMatrix {
     /// `self @ other`, parallel over rows. Each output row accumulates in
     /// ascending `k` order into a dense accumulator, so the result is
     /// bit-identical for any pool size.
-    pub fn matmat(&self, other: &CsrMatrix) -> CsrMatrix {
+    #[cfg(test)]
+    pub(crate) fn matmat(&self, other: &CsrMatrix) -> CsrMatrix {
         self.matmat_post_rows(other, |_, _| {})
     }
 

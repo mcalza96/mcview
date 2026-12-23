@@ -8,7 +8,7 @@
 
 mod common;
 use common::*;
-use mcview_views::duplicates::{analyze, grupo_es_espejo, SkeletonEntry};
+use mcview_views::duplicates::{analyze, grupo_es_espejo, SkeletonEntry, MIN_STATEMENTS_FN};
 
 
 fn entry(name: &str, file: &str, skeleton: &str) -> SkeletonEntry {
@@ -54,6 +54,7 @@ fn analyze_marca_y_manda_espejos_al_final_sin_esconder() {
             entry("next_x_async", "c.rs", "Alfa|Beta|Gamma|Delta"),
         ],
         0.80,
+        MIN_STATEMENTS_FN,
         false,
     );
     assert_eq!(rep.type12.len(), 3, "nada se esconde: {:?}", rep.type12);
@@ -91,7 +92,7 @@ fn scrapling_ocho_grupos_espejo_quedan_al_final() {
         entradas.push(entry(a, "scraping/links.py", &esq));
         entradas.push(entry(b, "scraping/links.py", &esq));
     }
-    let rep = analyze(&entradas, 0.80, false);
+    let rep = analyze(&entradas, 0.80, MIN_STATEMENTS_FN, false);
     assert_eq!(rep.type12.len(), 10, "8 espejos + 2 lisos, nada se esconde");
     assert_eq!(rep.total(), 10);
     assert!(rep.type12[..2].iter().all(|g| !g.espejo), "lisos primero");
@@ -132,6 +133,7 @@ fn par_casi_espejo_se_marca_y_va_al_final() {
             entry("previous_page", "z.rs", &espejo_b),
         ],
         0.80,
+        MIN_STATEMENTS_FN,
         false,
     );
     assert_eq!(rep.type3.len(), 2, "dos pares casi: {:?}", rep.type3);

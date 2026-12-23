@@ -36,10 +36,11 @@ and `scripts/uninstall.ps1` takes `-Prefix`.
 `install.sh` is POSIX shell and does not run on Windows: there, use
 `install.ps1`.
 
-Already installed? `mcview update` updates the binary itself to the latest
-release (downloaded with the system `curl`, `sha256` verified, replaced
-atomically; it is the only command that uses the network), and
-`mcview update --check` only reports whether an update is available.
+Already installed? `mcview update` (since 0.4.0) updates the binary itself
+to the latest release (downloaded with the system `curl`, `sha256`
+verified, replaced atomically; it is the only command that uses the
+network), and `mcview update --check` (since 0.4.0) only reports whether
+an update is available.
 A binary the installer did not put there is not replaced: it says where it
 came from and how to update it. `mcview skill --setup claude|codex|opencode|grok`
 installs the skill below from inside the binary (`--project` for the

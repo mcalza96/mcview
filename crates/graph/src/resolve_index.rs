@@ -27,6 +27,11 @@ struct Props {
     es_module: bool,
     exportado: bool,
     top_level: bool,
+    /// T-RUST-19EC: símbolo definido por `macro_rules!` (kind `macro`).
+    es_macro: bool,
+    /// T-RUST-19EC: símbolo que en su fuente no lleva `pub` (solo cuando
+    /// la fuente era legible al construir el grafo; ver `Graph::privados`).
+    privado: bool,
 }
 
 #[derive(Debug)]
@@ -128,6 +133,8 @@ impl ResolveIndex {
                     .get(&s.file)
                     .is_some_and(|set| set.contains(&s.name)),
                 top_level: top[i],
+                es_macro: s.kind == "macro",
+                privado: g.privados.contains(sid),
             };
         }
         let by_file = g
@@ -242,6 +249,16 @@ impl ResolveIndex {
 
     pub(crate) fn top_level(&self, id: SymId) -> bool {
         self.props[id as usize].top_level
+    }
+
+    /// T-RUST-19EC: el símbolo es una macro (`macro_rules!`).
+    pub(crate) fn es_macro(&self, id: SymId) -> bool {
+        self.props[id as usize].es_macro
+    }
+
+    /// T-RUST-19EC: el símbolo consta privado en su fuente (sin `pub`).
+    pub(crate) fn es_privado(&self, id: SymId) -> bool {
+        self.props[id as usize].privado
     }
 
     /// `true` cuando `(arch, name)` es exportado del archivo, con el

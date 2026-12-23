@@ -31,7 +31,8 @@ When you upgrade:
   concentration, liveness grades and product files over 1500 lines, each
   with its three heaviest examples and the command that lists the rest.
   `--since REF` adds before → after for each one. There is no total score,
-  on purpose. Test code is set aside, so writing a test never reads as debt.
+  on purpose. Test code is set aside in the liveness grades; repeated tests
+  still show under duplicates.
 - `mcview update [--check] [--json]` updates the binary in place from the
   latest release: it downloads with the system `curl` (or `wget`), verifies
   the published `sha256`, and replaces the binary atomically (a Windows

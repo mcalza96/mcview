@@ -109,12 +109,23 @@ an older installer is retired the same way `install.sh` retires it; one
 whose origin cannot be proven is left and named.
 
 ```bash
-mcview skill --setup claude      # personal: ~/.claude/skills/mcview/
-mcview skill --setup codex       # personal: ~/.codex/skills/mcview/
+mcview skill --setup claude      # personal: $CLAUDE_CONFIG_DIR/skills/mcview/ (default ~/.claude/skills/mcview/)
+mcview skill --setup codex       # personal: ~/.agents/skills/mcview/
+mcview skill --setup grok        # personal: $GROK_HOME/skills/mcview/ (default ~/.grok/skills/mcview/)
 mcview skill --setup opencode --project
                                  # <project>/.opencode/skills/mcview/
 mcview skill --setup claude --force   # overwrite a copy modified by hand
+mcview skill --remove codex      # delete only manifest-intact files; names the rest
 ```
+
+Personal folders honor their variables: `CLAUDE_CONFIG_DIR` (claude),
+`XDG_CONFIG_HOME` (opencode: `$XDG_CONFIG_HOME/opencode/skills/mcview/`) and
+`GROK_HOME` (grok). Codex installs to the current `~/.agents/skills/`; it
+still reads a copy in the deprecated `$CODEX_HOME/skills/mcview/` (default
+`~/.codex/skills/mcview/`), so `update` still refreshes an intact copy there
+and `--remove codex` removes it too when intact. `--remove` never deletes a
+file the manifest does not vouch for: modified by hand, added by hand, or in
+a copy with no manifest (then nothing is deleted) — it names each one left.
 
 The skill is written from inside the binary, with the version noted in
 `.mcview-version` inside the copy. `update` refreshes the copies it

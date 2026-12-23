@@ -28,7 +28,7 @@ Done looks like `is up to date`. If it reports an update available, propose
 ## 2. The skill, in this agent
 
 ```bash
-mcview skill --setup claude   # or codex | opencode
+mcview skill --setup claude   # or codex | opencode | grok
 ```
 
 Done looks like the path of the copy it wrote (personal folder by default;

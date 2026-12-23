@@ -277,7 +277,9 @@ fn limpia_remoto(raw: &str) -> Option<(String, bool)> {
         return None;
     }
     let (authority, path) = rest.split_once('/')?;
-    if authority.is_empty() || !ruta_remoto_valida(path) {
+    // An `@` after the first `/` means a password with an unescaped slash:
+    // the "host" would be the user and part of the password.
+    if authority.is_empty() || path.contains('@') || !ruta_remoto_valida(path) {
         return None;
     }
     let (authority_out, host) = match authority.rsplit_once('@') {
@@ -645,6 +647,8 @@ mod tests {
             "https://",
             "github.com:example/demo.git",
             "https://github.com/",
+            "https://usuario:cla/ve@github.com/example/demo.git",
+            "https://usuario:cla#ve@github.com/example/demo.git",
         ] {
             assert_eq!(limpia_remoto(raw), None, "{raw}");
         }

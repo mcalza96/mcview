@@ -191,6 +191,25 @@ fn proyecto_configurado_y_skill_instalada_salen_como_hechos() {
 }
 
 #[test]
+fn en_un_monorepo_manda_el_mcview_toml_mas_cercano() {
+    let (_guarda, raiz, repo) = escenario("monorepo");
+    write(&repo, "apps/web/mcview.toml", "[project]\nroot = \".\"\n");
+    let web = repo.join("apps").join("web");
+    fs::create_dir_all(web.join("src")).unwrap();
+
+    let (code, out, err) = ejecutar(
+        &raiz,
+        &web.join("src"),
+        &["setup", "--json", "--dry-run"],
+        &[],
+    );
+    assert_eq!(code, 0, "{err}");
+    let v = json_de(&out);
+    assert_eq!(v["project"]["root"], web.display().to_string(), "{v}");
+    assert_eq!(v["project"]["configured"], true, "{v}");
+}
+
+#[test]
 fn fuera_de_proyecto_no_hay_paso_de_proyecto() {
     let raiz = fixture("setup-onb08-fuera");
     fs::create_dir_all(raiz.join("home")).unwrap();

@@ -87,8 +87,8 @@ const CASOS: &[(&[&str], Option<&str>)] = &[
     (&["init"], Some("--init")),
     (&["--orientt", "x"], Some("--orient")),
     (&["--statu", "DEAD_CANDIDATE"], Some("--status")),
-    // T-ONB-08: `setup` ya es subcomando (dejó de ser desconocido); su
-    // comportamiento lo cubre tests/setup_onb08.rs.
+    // T-ONB-08: ocupa el lugar de `setup`, que ya es un subcomando.
+    (&["wizard"], None),
     (&["doctor"], None),
 ];
 

@@ -3,8 +3,8 @@
 //! está ya hecho (config del proyecto, copia de la skill), y muestra el
 //! plan. En esta parte nada se escribe: aplicar el plan es la parte 2.
 //!
-//! - Proyecto: la raíz git (ancestro con `.git`) o, sin git, el ancestro con
-//!   `mcview.toml`. Fuera de proyecto no hay paso de proyecto.
+//! - Proyecto: el ancestro más cercano con `mcview.toml` o, si no hay, la
+//!   raíz git (ancestro con `.git`). Fuera de proyecto no hay paso de proyecto.
 //! - Agentes: se busca el ejecutable en el `PATH` (en Windows, con las
 //!   extensiones de `PATHEXT`: un agente npm suele ser `.exe`/`.cmd`). No se
 //!   ejecuta ningún agente para detectar: la presencia en el `PATH` basta.
@@ -141,15 +141,16 @@ fn extensiones_path() -> Vec<String> {
     vec![String::new()]
 }
 
-/// El proyecto de `cwd`: la raíz git manda; sin git, el ancestro con
-/// `mcview.toml`. Los lenguajes salen de los manifiestos de la raíz, sin
+/// El proyecto de `cwd`: el ancestro más cercano con `mcview.toml`, que es el
+/// que usan los demás comandos (en un monorepo puede estar bajo la raíz git);
+/// si no hay, la raíz git. Los lenguajes salen de los manifiestos de la raíz, sin
 /// recorrer el árbol (eso es `--init`).
 fn detectar_proyecto(cwd: &Path) -> Option<Proyecto> {
-    let git = cwd.ancestors().find(|a| a.join(".git").exists());
     let con_toml = cwd
         .ancestors()
         .find(|a| a.join("mcview.toml").is_file());
-    let root = git.or(con_toml)?.to_path_buf();
+    let git = cwd.ancestors().find(|a| a.join(".git").exists());
+    let root = con_toml.or(git)?.to_path_buf();
     let configured = root.join("mcview.toml").is_file();
     let mut languages: Vec<&'static str> = Vec::new();
     let mut ver = |marcador: &str, etiqueta: &'static str| {

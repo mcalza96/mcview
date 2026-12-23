@@ -1492,8 +1492,10 @@ fn detect_compiled_entries(root: &Path, walked: &[WalkDir], out: &mut Findings) 
 /// `devDependencies` o `peerDependencies`), su directorio de convención si
 /// existe en el árbol. Next usa el App Router (`app/`, `src/app/`) y el Pages
 /// Router (`pages/`, `src/pages/`); react-router `app/routes`; astro
-/// `src/pages`; sveltekit `src/routes`. Solo directorios reales, ordenados
-/// para un `--init` determinista.
+/// `src/pages`; sveltekit `src/routes`; react-email su carpeta de
+/// plantillas (`emails/`, o la de `--dir` en `email dev`/`email export`,
+/// T-RUST-19EQ A). Solo directorios reales, ordenados para un `--init`
+/// determinista.
 pub(crate) fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
     js_framework_convention_dirs_extra(root, None)
 }
@@ -1506,6 +1508,52 @@ pub(crate) fn js_framework_convention_dirs_extra(
     extra_pkg: Option<&str>,
 ) -> Vec<(String, String)> {
     js_framework_convention_dirs_in(root, &js_package_dirs_extra(root, extra_pkg))
+}
+
+/// Carpetas de plantillas de react-email de un manifiesto (T-RUST-19EQ,
+/// causa A): el valor de `--dir` de todo script que corre `email dev` o
+/// `email export` (formas `--dir valor` y `--dir=valor`, comillas fuera);
+/// sin ningún `--dir`, la convención por defecto `emails`. Un valor
+/// vacío, absoluto o que es otro flag no nombra carpeta del paquete.
+fn react_email_template_dirs(manifest: &serde_json::Value) -> Vec<String> {
+    fn limpio(v: &str) -> Option<String> {
+        let v = v.trim().trim_matches(['"', '\'']);
+        let v = v.strip_prefix("./").unwrap_or(v).trim_end_matches('/');
+        if v.is_empty() || v.starts_with('/') || v.starts_with('-') {
+            return None;
+        }
+        Some(v.to_string())
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(scripts) = manifest.get("scripts").and_then(|s| s.as_object()) {
+        for script in scripts.values().filter_map(|v| v.as_str()) {
+            let toks: Vec<&str> = script.split_whitespace().collect();
+            let es_email = toks.windows(2).any(|w| {
+                w[0].rsplit('/').next() == Some("email") && matches!(w[1], "dev" | "export")
+            });
+            if !es_email {
+                continue;
+            }
+            for (i, t) in toks.iter().enumerate() {
+                let v = if *t == "--dir" {
+                    toks.get(i + 1).copied()
+                } else if let Some(v) = t.strip_prefix("--dir=") {
+                    Some(v)
+                } else {
+                    None
+                };
+                if let Some(v) = v.and_then(limpio) {
+                    if !out.contains(&v) {
+                        out.push(v);
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push("emails".to_string());
+    }
+    out
 }
 
 fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(String, String)> {
@@ -1532,6 +1580,20 @@ fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(Str
             if js_has_dep(&manifest, dep) {
                 cands.extend(subs.iter().map(|d| (*d, *dep)));
             }
+        }
+        // T-RUST-19EQ (A): react-email carga por convención la carpeta de
+        // plantillas del paquete que la declara como dependencia
+        // (`emails/`, o la de `--dir` en `email dev`/`email export`): va
+        // por el mismo mecanismo de directorios de convención, declarada
+        // producto. Sin la dependencia, una carpeta `emails/` no significa
+        // nada y no se declara.
+        let email_dirs: Vec<String> = if js_has_dep(&manifest, "react-email") {
+            react_email_template_dirs(&manifest)
+        } else {
+            Vec::new()
+        };
+        for sub in &email_dirs {
+            cands.push((sub.as_str(), "react-email"));
         }
         for (sub, fw) in cands {
             let rel = normpath(&join_rel(&pkg_dir, sub));

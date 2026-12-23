@@ -22,6 +22,7 @@ mod cmd_common;
 mod cmd_debt;
 mod cmd_diagram;
 mod cmd_doctor;
+mod cmd_doctor_mcp;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;

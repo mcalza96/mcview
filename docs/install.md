@@ -60,7 +60,8 @@ your shell profile; `mcview setup --no-path` (since 0.5.0) skips that
 last step. The `--hooks` option of `mcview setup` (since 0.5.0) also
 installs the Claude Code and Codex hooks. `mcview doctor` (since 0.5.0)
 only reads and says what is missing, one line per check, with the command
-that fixes it.
+that fixes it, the MCP registration of Claude Code, Codex and opencode
+included (since 0.6.0).
 
 To undo it, run `mcview setup --remove` (since 0.5.0) in the project: it
 shows the plan, asks once and removes the skill copies, the MCP

@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Musl measured more than 10% slower than glibc on glibc x86_64, so the
   gnu binary — same file name as before — is kept where glibc works.
 
+### Fixed
+
+- `mcview doctor` checks the MCP registration of Claude Code, Codex and
+  opencode, and reports one that is missing or runs another program. It reads
+  their configuration files and still runs no agent.
+
 ## [0.5.0] - 2026-12-23
 
 One command, `mcview setup`, now gets a machine and a repository ready.

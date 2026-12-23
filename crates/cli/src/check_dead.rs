@@ -5,7 +5,8 @@
 //! `doc`), so the verdict rests on what each match IS, not on how many a
 //! grep found, and the text and `--json` outputs show up to three of them.
 
-use crate::cmd_common::{git_capture, repo_of};
+use crate::cmd_common::{git_capture, json_for_display, repo_of};
+use mcview_views::display::display;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -618,7 +619,10 @@ pub fn run(
         );
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::Value::Object(top)).unwrap()
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::Value::Object(top)
+            ))
+            .unwrap()
         );
         return 0;
     }
@@ -630,17 +634,19 @@ pub fn run(
     );
     println!("  {}", "-".repeat(78));
     for r in &rows {
-        let short: String = r.name.chars().take(32).collect();
+        let short: String = display(&r.name.chars().take(32).collect::<String>());
         println!(
             "  {:32} {:4} {:4} {:4} {:4}  {}",
-            short, r.codigo_externo, r.string, r.doc, r.homonimo, r.verdict
+            short, r.codigo_externo, r.string, r.doc, r.homonimo, display(r.verdict)
         );
         for e in &r.evidencia {
-            println!("       ↳ {e}");
+            println!("       ↳ {}", display(e));
         }
         if let Some(Ok(_)) = &repo {
             match &r.nacio_en {
-                Some((date, commit)) => println!("       born {date} in {commit}"),
+                Some((date, commit)) => {
+                    println!("       born {} in {}", display(date), display(commit))
+                }
                 None => println!("       born: no commit names it"),
             }
         }
@@ -648,7 +654,7 @@ pub fn run(
     if !dinamicos.is_empty() {
         println!("\n  ⚠ dynamic import near these names:");
         for d in dinamicos.iter().take(8) {
-            println!("       {d}");
+            println!("       {}", display(d));
         }
     }
     let n = rows

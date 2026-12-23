@@ -1248,7 +1248,9 @@ pub fn serve() -> i32 {
                         ])
                     }
                     Err(CallErr::Fail(first_line)) => {
-                        let text = format!("{first_line}\n");
+                        // Texto plano (no JSON): un nombre del repo en el
+                        // error no puede abrir su propia línea (T-SEG-01).
+                        let text = format!("{}\n", mcview_views::display::display(&first_line));
                         obj(vec![
                             ("jsonrpc", Value::String("2.0".to_owned())),
                             ("id", id_v),

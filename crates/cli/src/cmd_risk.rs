@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{py_slice_len};
+use super::cmd_common::{json_for_display, py_slice_len};
+use mcview_views::display::display;
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -17,7 +18,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
         let take = py_slice_len(rows.len(), args.limit);
         println!(
             "{}",
-            serde_json::to_string_pretty(&rows[..take]).unwrap()
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&rows[..take]).unwrap()
+            ))
+            .unwrap()
         );
         return;
     }
@@ -45,7 +49,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     );
     println!("  from SAFEST to RISKIEST. It does not change the verdict, it changes the order.\n");
     println!("  {:46} {:>7} {:>6} {:>7}", "file", "dead", "%file", "risk");
-    let trunc = |s: &str| -> String { s.chars().take(46).collect() };
+    let trunc = |s: &str| -> String { display(&s.chars().take(46).collect::<String>()) };
     for r in res.iter().take(12) {
         println!(
             "  {:46} {:7} {:5.0}% {:7.3}",

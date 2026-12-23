@@ -18,6 +18,7 @@
 
 use crate::atlas::py_round;
 use crate::config::ProjectConfig;
+use crate::display::display;
 use crate::graph::Graph;
 use crate::heatmap::py_sum;
 use serde::{Deserialize, Serialize};
@@ -370,7 +371,7 @@ pub fn build(
         .collect();
     let mut warnings: Vec<String> = Vec::new();
     if !fallen.is_empty() {
-        let shown: Vec<&str> = fallen.iter().take(6).map(|s| s.as_str()).collect();
+        let shown: Vec<String> = fallen.iter().take(6).map(|s| display(s)).collect();
         warnings.push(format!(
             "{} of {} nodes are DIRECTORIES, not declared lines of work ({}{}). \
              They are folders that no `[modules]` entry covers. \
@@ -451,7 +452,7 @@ fn trunc_pad(s: &str, n: usize, width: usize) -> String {
 /// The text report, byte-identical to `views/blueprint.py:report`.
 pub fn report(r: &Blueprint) -> String {
     let mut f: Vec<String> = vec![
-        format!("\n  BLUEPRINT — {}", r.project),
+        format!("\n  BLUEPRINT — {}", display(&r.project)),
         format!(
             "  {} nodes · {} edges · {} doors · {} cuts    (grouping: {})\n",
             r.nodes.len(),
@@ -485,11 +486,11 @@ pub fn report(r: &Blueprint) -> String {
             .unwrap_or("— to be named");
         f.push(format!(
             "  {}  {:5} {:6.2}% {:5}   {}{}",
-            trunc_pad(&n.id, ancho, ancho),
+            trunc_pad(&display(&n.id), ancho, ancho),
             n.symbols,
             n.mass_pct,
             n.cold,
-            resp,
+            display(resp),
             mark
         ));
     }
@@ -501,8 +502,8 @@ pub fn report(r: &Blueprint) -> String {
     for e in r.edges.iter().take(15) {
         f.push(format!(
             "  {} → {} {:5} · {}",
-            trunc_pad(&e.origin, 24, 24),
-            trunc_pad(&e.target, 24, 24),
+            trunc_pad(&display(&e.origin), 24, 24),
+            trunc_pad(&display(&e.target), 24, 24),
             e.refs,
             e.unambiguous
         ));
@@ -514,19 +515,14 @@ pub fn report(r: &Blueprint) -> String {
     if !r.doors.is_empty() {
         f.push("\n  DOORS".to_owned());
         for d in &r.doors {
-            let entra = d
-                .enters
-                .iter()
-                .take(4)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ");
+            let entra: Vec<String> = d.enters.iter().take(4).map(|x| display(x)).collect();
+            let entra = entra.join(", ");
             let entra = if entra.is_empty() {
-                "(resolves to nothing)"
+                "(resolves to nothing)".to_owned()
             } else {
-                &entra
+                entra
             };
-            f.push(format!("  {} → {}", trunc_pad(&d.id, 24, 24), entra));
+            f.push(format!("  {} → {}", trunc_pad(&display(&d.id), 24, 24), entra));
         }
     }
     if !r.cuts.is_empty() {
@@ -538,7 +534,7 @@ pub fn report(r: &Blueprint) -> String {
                     .filter(|s| !s.is_empty())
                     .or_else(|| c.id.clone());
             let shown = at_or_id.as_deref().unwrap_or("None");
-            f.push(format!("  {}: {}", c.kind, shown));
+            f.push(format!("  {}: {}", display(&c.kind), display(shown)));
         }
     }
     f.push("\n  --json gives the whole thing, with per-edge evidence and the caveats.".to_owned());

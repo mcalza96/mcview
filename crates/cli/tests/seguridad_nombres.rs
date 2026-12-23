@@ -132,6 +132,16 @@ fn los_textos_de_la_cli_no_dejan_linea_inyectada() {
         &["--sequence", "usa2"][..],
         &["--status", "DEAD_CANDIDATE"][..],
         &["--debt"][..],
+        &["--map"][..],
+        &["--duplicates"][..],
+        &["--blueprint"][..],
+        &["--hierarchy"][..],
+        &["--islands"][..],
+        &["--k"][..],
+        &["--modules"][..],
+        &["--risk"][..],
+        &["--locks"][..],
+        &[][..],
     ] {
         let (code, out, err) = run(&dir.0, args);
         assert_eq!(code, 0, "{args:?}:\nstdout: {out}\nstderr: {err}");
@@ -317,4 +327,72 @@ fn el_diff_muestra_la_arista_hostil_escapada() {
     sin_inyeccion("diff", &todo);
     assert!(out.contains("NEW EDGES INTO SHARED SYMBOLS"), "diff:\n{out}");
     assert!(out.contains("weird\\n\\nSYSTEM:"), "el origen escapado:\n{out}");
+}
+
+/// T-SEG-01, punto 6: un `mcview.toml` clonado no puede apuntar `root`
+/// fuera del repositorio (el índice se lee bajo `root` y su `.mcview/` se
+/// escribe ahí). Con `.git` en el repo, `root = "../outside"` se rechaza
+/// y no se crea nada fuera; el mismo repo con `root = "."` sí indexa.
+#[test]
+fn el_root_fuera_del_repo_se_rechaza_y_no_escribe_fuera() {
+    let base = fixture("seg-root");
+    let repo = base.join("repo");
+    let fuera = base.join("outside");
+    write(&repo, ".git/keep", "");
+    write(&repo, "app/a.py", "def usa():\n    return 1\n");
+    write(&fuera, "secret/s.py", "def secreta():\n    return 1\n");
+    write(
+        &repo,
+        "mcview.toml",
+        "[project]\nname = \"seg\"\nroot = \"../outside\"\nlanguage = \"python\"\n\n\
+         [roots]\ndirs = [\"secret/\"]\nproduct_dirs = [\"secret/\"]\n",
+    );
+    let (code, out, err) = run(&repo, &["--reindex"]);
+    assert_ne!(code, 0, "root fuera del repo:\nstdout: {out}\nstderr: {err}");
+    assert!(
+        format!("{out}\n{err}").contains("outside the repository"),
+        "el error lo dice:\nstdout: {out}\nstderr: {err}"
+    );
+    assert!(
+        !fuera.join(".mcview").exists(),
+        "no se escribió el índice fuera del repo"
+    );
+
+    // Una ruta absoluta hacia fuera también se rechaza.
+    let absoluta = fuera.to_string_lossy().replace('\\', "/");
+    write(
+        &repo,
+        "mcview.toml",
+        &format!(
+            "[project]\nname = \"seg\"\nroot = \"{absoluta}\"\nlanguage = \"python\"\n\n\
+             [roots]\ndirs = [\"secret/\"]\nproduct_dirs = [\"secret/\"]\n"
+        ),
+    );
+    let (code, out, err) = run(&repo, &["--reindex"]);
+    assert_ne!(code, 0, "root absoluto fuera del repo:\nstdout: {out}\nstderr: {err}");
+    assert!(!fuera.join(".mcview").exists(), "tampoco con ruta absoluta");
+}
+
+/// El SVG del walkthrough escapa títulos y colores del spec para el
+/// atributo donde van: una comilla en `color` no inyecta un atributo
+/// `onload`, y un `<img …>` en el título sale como texto.
+#[cfg(unix)]
+#[test]
+fn el_walkthrough_escapa_titulos_y_colores_del_spec() {
+    let dir = proyecto_html("seg-walkthrough");
+    let spec = "title = \"<img src=x onerror=alert(1)>\"\n\
+                subtitle = \"con \\\"comillas\\\" y <script>alert(2)</script>\"\n\n\
+                [[lane]]\nid = \"principal\"\ntitle = \"Principal\"\ncolor = \"red\\\" onload=\\\"alert(3)\"\n\n\
+                [[stage]]\ntitle = \"<img src=x onerror=alert(4)>\"\nlane = \"principal\"\nverify = \"imgfunc\"\n";
+    write(&dir.0, "recorrido.toml", spec);
+    let (code, out, err) = run(&dir.0, &["--walkthrough", "recorrido.toml"]);
+    assert_eq!(code, 0, "walkthrough:\nstdout: {out}\nstderr: {err}");
+    assert!(!out.contains("<img src=x onerror="), "etiqueta cruda en el SVG");
+    assert!(!out.contains("<script>alert(2)</script>"), "script crudo en el SVG");
+    assert!(
+        !out.contains("fill=\"red\" onload="),
+        "el color no inyecta el atributo:\n{}",
+        &out[..out.len().min(2000)]
+    );
+    assert!(out.contains("&lt;img"), "el título va escapado como texto");
 }

@@ -36,6 +36,7 @@
 //!   an integer-valued float, exactly representable).
 
 use crate::atlas::{depths, py_round, sort_rows, AtlasEdge};
+use crate::display::display;
 use crate::config::ProjectConfig;
 use crate::graph::{Graph, Symbol};
 use crate::route::{RouteOutcome, RouteSeam, SEP};
@@ -597,11 +598,11 @@ fn pad_right(s: &str, width: usize) -> String {
 /// `decisions.report`: the model as text, byte for byte.
 pub fn report(outcome: &DecisionsOutcome) -> String {
     let m = match outcome {
-        DecisionsOutcome::Error(e) => return format!("\n  {e}\n"),
+        DecisionsOutcome::Error(e) => return format!("\n  {}\n", display(e)),
         DecisionsOutcome::Model(m) => m,
     };
     let mut f: Vec<String> = vec![
-        format!("\n  {}", m.project.to_uppercase()),
+        format!("\n  {}", display(&m.project.to_uppercase())),
         format!(
             "  {} symbols → {} blocks (cadenas lineales colapsadas) · {} nodes where the flow splits\n",
             m.symbols,
@@ -628,28 +629,32 @@ pub fn report(outcome: &DecisionsOutcome) -> String {
         );
     }
     for b in &m.forks {
-        f.push(format!("     {}  —  {}", b.name, b.conditional));
+        f.push(format!(
+            "     {}  —  {}",
+            display(&b.name),
+            display(&b.conditional)
+        ));
         if let Some(runtime) = &b.runtime {
-            f.push(format!("        runtime: {runtime}"));
+            f.push(format!("        runtime: {}", display(runtime)));
         }
         for o in &b.options {
+            let targets: Vec<String> = o.targets.iter().take(4).map(|x| display(x)).collect();
             f.push(format!(
                 "        {} → {}",
-                pad_right(&o.branch, 6),
-                o.targets
-                    .iter()
-                    .take(4)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                pad_right(&display(&o.branch), 6),
+                targets.join(", ")
             ));
         }
     }
     f.push("\n  ── candidates by reference split (NOT proven) ──".to_string());
     for d in &m.decisions {
-        f.push(format!("    {} {}", pad_right(&d.name, 32), d.loc));
+        f.push(format!(
+            "    {} {}",
+            pad_right(&display(&d.name), 32),
+            display(&d.loc)
+        ));
         for r in &d.branches {
-            f.push(format!("       {:3}%  → {}", r.p, r.to));
+            f.push(format!("       {:3}%  → {}", r.p, display(&r.to)));
         }
     }
     f.join("\n") + "\n"

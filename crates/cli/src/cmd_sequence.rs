@@ -18,7 +18,8 @@ use mcview_views::sequence::{
 pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> String {
     match outcome {
         TraceOutcome::Error(e) => {
-            serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+            serde_json::to_string_pretty(&json_for_display(serde_json::json!({"error": e})))
+                .unwrap()
         }
         TraceOutcome::Traced(r) => {
             let mut v = serde_json::to_value(r).unwrap();
@@ -52,7 +53,8 @@ pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> Stri
 pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: bool) -> String {
     match outcome {
         ReachOutcome::Error(e) => {
-            serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+            serde_json::to_string_pretty(&json_for_display(serde_json::json!({"error": e})))
+                .unwrap()
         }
         ReachOutcome::Reached(r) => {
             let mut v = serde_json::to_value(r).unwrap();
@@ -226,10 +228,13 @@ if args.sequence.is_some() && args.decisions {
             if args.json {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": e})
+                    ))
+                    .unwrap()
                 );
             } else {
-                eprintln!("\n  {e}\n");
+                eprintln!("\n  {}\n", display(e));
             }
             return 2;
         }
@@ -239,11 +244,20 @@ if args.sequence.is_some() && args.decisions {
             mcview_views::decisions::DecisionsOutcome::Error(e) => {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({"error": e})).unwrap()
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": e})
+                    ))
+                    .unwrap()
                 );
             }
             mcview_views::decisions::DecisionsOutcome::Model(m) => {
-                println!("{}", serde_json::to_string_pretty(m).unwrap());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::to_value(m).unwrap()
+                    ))
+                    .unwrap()
+                );
             }
         }
     } else if args.html {
@@ -325,7 +339,7 @@ if let Some(entry) = args.sequence.clone() {
             println!("{}", reach_json(&outcome, args.full));
             return codigo_json(error, &entry);
         } else if let Some(e) = error {
-            eprintln!("\n  {e}\n");
+            eprintln!("\n  {}\n", display(e));
             return 2;
         } else {
             println!(
@@ -353,7 +367,7 @@ if let Some(entry) = args.sequence.clone() {
         return codigo_json(error, &entry);
     }
     if let Some(e) = error {
-        eprintln!("\n  {e}\n");
+        eprintln!("\n  {}\n", display(e));
         return 2;
     }
     if args.html {

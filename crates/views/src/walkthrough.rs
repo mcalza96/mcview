@@ -136,13 +136,20 @@ pub fn verify(
     for st in &spec.stage {
         let title = st.title.as_deref().unwrap_or("?");
         match st.verify.as_deref().filter(|t| !t.is_empty()) {
-            None => failures.push(format!("stage «{title}»: no `verify` — it cannot be checked")),
+            None => failures.push(format!(
+                "stage «{}»: no `verify` — it cannot be checked",
+                crate::display::display(title)
+            )),
             Some(target) => {
                 let (ids, err) = resolve(target);
                 if err.is_some() || ids.is_empty() {
-                    let mut msg = format!("stage «{title}»: «{target}» does not resolve");
+                    let mut msg = format!(
+                        "stage «{}»: «{}» does not resolve",
+                        crate::display::display(title),
+                        crate::display::display(target)
+                    );
                     if let Some(e) = err {
-                        msg.push_str(&format!(" — {e}"));
+                        msg.push_str(&format!(" — {}", crate::display::display(&e)));
                     }
                     failures.push(msg);
                 }
@@ -154,8 +161,9 @@ pub fn verify(
         if !lanes.contains(st.lane.as_str()) {
             let title = st.title.as_deref().unwrap_or("?");
             failures.push(format!(
-                "stage «{title}»: lane «{}» not declared",
-                st.lane
+                "stage «{}»: lane «{}» not declared",
+                crate::display::display(title),
+                crate::display::display(&st.lane)
             ));
         }
     }
@@ -163,7 +171,8 @@ pub fn verify(
         let after = c.after.as_deref().unwrap_or("None");
         if c.after.as_deref().is_none_or(|a| !lanes.contains(a)) {
             failures.push(format!(
-                "cut after «{after}»: that lane is not declared"
+                "cut after «{}»: that lane is not declared",
+                crate::display::display(after)
             ));
         }
     }
@@ -382,7 +391,8 @@ pub fn draw(
         let (y0, height) = (p.y, p.height);
         let tint = lane.color.as_deref().unwrap_or(tok("ground"));
         o.push(format!(
-            "<rect x=\"{MARGIN}\" y=\"{y0}\" width=\"{usable}\" height=\"{height}\" rx=\"14\" fill=\"{tint}\" stroke=\"{}\"/>",
+            "<rect x=\"{MARGIN}\" y=\"{y0}\" width=\"{usable}\" height=\"{height}\" rx=\"14\" fill=\"{}\" stroke=\"{}\"/>",
+            figure::escape(tint),
             tok("rule"),
         ));
         let nombre = lane.title.as_deref().unwrap_or(&lane.id).to_uppercase();
@@ -403,7 +413,7 @@ pub fn draw(
                 o.push(format!(
                     "<rect x=\"{x}\" y=\"{yy}\" width=\"{BOX_W}\" height=\"{h}\" rx=\"10\" fill=\"{}\" stroke=\"{}\"/>",
                     tok("panel"),
-                    st.color.as_deref().unwrap_or(tok("rule")),
+                    figure::escape(st.color.as_deref().unwrap_or(tok("rule"))),
                 ));
                 o.push(format!(
                     "<text x=\"{}\" y=\"{}\" font-size=\"14\" font-weight=\"700\" fill=\"{}\">{}</text>",

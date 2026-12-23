@@ -379,6 +379,23 @@ impl Config {
             .and_then(toml::Value::as_str)
             .unwrap_or(".");
         let root = normalise(&base.join(root_raw));
+        // T-SEG-01, punto 6: un `mcview.toml` clonado no puede apuntar
+        // `root` fuera del repositorio: el índice se lee bajo `root` y su
+        // `.mcview/` se escribe ahí, así que un `../` o una ruta absoluta
+        // ajena haría leer (y escribir) fuera del árbol clonado. Con árbol
+        // git, el tope es su raíz; sin él, la carpeta del toml.
+        let tope = base
+            .ancestors()
+            .find(|a| a.join(".git").exists())
+            .unwrap_or(&base);
+        if !root.starts_with(tope) {
+            return Err(format!(
+                "{}: project.root {:?} resolves outside the repository ({})",
+                toml_path.display(),
+                root_raw,
+                tope.display()
+            ));
+        }
 
         let mut ignored_dirs: BTreeSet<String> =
             DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();

@@ -62,6 +62,13 @@ const JSON_IDENTITY_KEYS: &[&str] = &[
     "where",
     "where_",
     "already_in",
+    "src",
+    "from",
+    "to",
+    "literal",
+    "literales",
+    "route",
+    "surface",
 ];
 
 fn json_escape_value(value: &mut serde_json::Value, raw: bool) {

@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{config_dir_abs, status_map_from};
+use super::cmd_common::{config_dir_abs, json_for_display, status_map_from};
+use mcview_views::display::display;
 use std::collections::BTreeSet;
 use mcview_index::Index;
 
@@ -15,12 +16,15 @@ if args.atlas && args.workshop {
     let modelo = match Index::workshop_for(&config_dir_abs(&cfg_path)) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("{}", display(&e));
             std::process::exit(1);
         }
     };
     if args.json {
-        println!("{}", serde_json::to_string(&modelo).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string(&json_for_display(modelo.clone())).unwrap()
+        );
         return;
     }
     let title = modelo
@@ -52,7 +56,7 @@ if args.atlas {
     if let Some(surface) = &args.origin {
         let sr = mcview_views::atlas::from_surface(vgraph, &pcfg, surface);
         if let Some(err) = sr.error {
-            eprintln!("  {err}");
+            eprintln!("  {}", display(&err));
             std::process::exit(1);
         }
         roots = sr.entries;
@@ -77,7 +81,7 @@ if args.atlas {
         );
     }
     if args.json {
-        println!("{}", serde_json::to_string(&v).unwrap());
+        println!("{}", serde_json::to_string(&json_for_display(v.clone())).unwrap());
         return;
     }
     let datos = serde_json::to_string(&v).unwrap();

@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{py_repr, config_dir_abs, status_map_from};
+use super::cmd_common::{json_for_display, py_repr, config_dir_abs, status_map_from};
+use mcview_views::display::display;
 use std::collections::BTreeSet;
 use mcview_index::Index;
 
@@ -46,7 +47,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
     if !ws.exists() {
         eprintln!(
             "  {} is missing — that is where [[routes]] are declared",
-            ws.display()
+            display(&ws.display().to_string())
         );
         std::process::exit(1);
     }
@@ -69,7 +70,11 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let Some(elegido) = elegido else {
         let names: Vec<String> = decl
             .iter()
-            .map(|d| py_repr(d.get("name").and_then(toml::Value::as_str).unwrap_or("")))
+            .map(|d| {
+                display(&py_repr(
+                    d.get("name").and_then(toml::Value::as_str).unwrap_or(""),
+                ))
+            })
             .collect();
         eprintln!("  declared routes: {}", names.join(", "));
         std::process::exit(1);
@@ -85,7 +90,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let outcome = Index::weave_input(&weave).route(&rsrc, &rdst);
     if args.json {
         let out = route_json(&outcome);
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
         return;
     }
     if args.html {

@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{config_dir_abs};
+use super::cmd_common::{config_dir_abs, json_for_display};
+use mcview_views::display::display;
 use super::cmd_seams::bridges_notes;
 use std::collections::BTreeSet;
 use mcview_index::Index;
@@ -11,7 +12,10 @@ fn print_no_consumer(
     declarado: bool,
 ) {
     if !declarado {
-        println!("\n  {name}: no `[consumption]` in the .toml — nothing to separate.\n");
+        println!(
+            "\n  {}: no `[consumption]` in the .toml — nothing to separate.\n",
+            display(name)
+        );
         println!("  Declare which modules ONLY WATCH (observability) and which ONLY RELAY");
         println!("  (transport) reaches; the rest is computed.\n");
         println!("      [consumption]");
@@ -19,18 +23,20 @@ fn print_no_consumer(
         println!("      transport     = [\"routers/mcp_server.py\"]\n");
         return;
     }
-    println!("\n  IT IS COMPUTED AND DOES NOT GOVERN — {name}");
+    println!("\n  IT IS COMPUTED AND DOES NOT GOVERN — {}", display(name));
     println!("  symbols whose external readers ONLY watch or relay\n");
     if findings.is_empty() {
         println!("    none. Everything computed is read by some decision path.\n");
         return;
     }
     for h in findings {
-        println!("    {:34} {}", h.symbol, h.where_);
+        println!("    {:34} {}", display(&h.symbol), display(&h.where_));
+        let layers: Vec<String> = h.layers.iter().map(|l| display(l)).collect();
+        let readers: Vec<String> = h.readers.iter().take(3).map(|r| display(r)).collect();
         println!(
             "      read only by ({}): {}",
-            h.layers.join("+"),
-            h.readers.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+            layers.join("+"),
+            readers.join(", ")
         );
     }
     println!(
@@ -47,7 +53,7 @@ fn print_primitives(
     report: &mcview_views::primitives::PrimitivesReport,
 ) {
     if report.declared.is_empty() {
-        println!("\n  {name}: no hay primitivas declaradas.");
+        println!("\n  {}: no hay primitivas declaradas.", display(name));
         println!("  Declara cada primitiva con su implementación canónica y sus");
         println!("  marcadores crudos para listar sus reimplementaciones.\n");
         println!("      [primitives.pid_alive]");
@@ -55,7 +61,7 @@ fn print_primitives(
         println!("      raw = [\"nix::sys::signal::kill\", \"Command::new(\\\"kill\\\")\"]\n");
         return;
     }
-    println!("\n  DESVÍOS DE PRIMITIVA — {name}");
+    println!("\n  DESVÍOS DE PRIMITIVA — {}", display(name));
     println!("  funciones que usan un marcador crudo fuera del canónico\n");
     if report.deviations.is_empty() {
         println!("    none. Ninguna reimplementación fuera del canónico.\n");
@@ -65,9 +71,18 @@ fn print_primitives(
     for d in &report.deviations {
         if actual != Some(d.primitive.as_str()) {
             actual = Some(d.primitive.as_str());
-            println!("    {}  (canónico: {})", d.primitive, d.canonical);
+            println!(
+                "    {}  (canónico: {})",
+                display(&d.primitive),
+                display(&d.canonical)
+            );
         }
-        println!("      {:28} {}  [{}]", d.loc(), d.name, d.marker);
+        println!(
+            "      {:28} {}  [{}]",
+            display(&d.loc()),
+            display(&d.name),
+            display(&d.marker)
+        );
     }
     println!(
         "\n  {} desvío(s). NO es orden de borrar: unifica donde convenga,",
@@ -83,19 +98,23 @@ fn print_services_rows(
     bound: &[(String, BTreeSet<String>)],
 ) {
     if mapping.is_empty() {
-        println!("\n  {name}: no `[services]` in the .toml — nothing to derive.");
+        println!(
+            "\n  {}: no `[services]` in the .toml — nothing to derive.",
+            display(name)
+        );
         println!("  Declaring each process's entrypoint is enough; the rest is computed.\n");
         return;
     }
     let comun = mcview_views::services::shared(mapping);
-    println!("\n  SERVICIOS — {name}");
+    println!("\n  SERVICIOS — {}", display(name));
     println!("  what code each process can execute, derived from its entrypoint\n");
     let mut rows: Vec<&(String, BTreeSet<String>)> = mapping.iter().collect();
     rows.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
     for (s, files) in rows {
         let own = files.difference(&comun).count();
         println!(
-            "    {s:12} {:4} files   ({own} only theirs, {} compartidos)",
+            "    {:12} {:4} files   ({own} only theirs, {} compartidos)",
+            display(s),
             files.len(),
             files.len() - own
         );
@@ -120,7 +139,7 @@ fn print_bridges_rows(
 ) {
     println!("\n  BRIDGES — {catalogs_n} projects joined by their literals\n");
     for note in notes {
-        println!("  {note}\n");
+        println!("  {}\n", display(note));
     }
     if bridges.is_empty() {
         return;
@@ -157,20 +176,20 @@ fn print_bridges_rows(
     pair_counts.sort_by(|a, b| b.1.cmp(&a.1));
     println!("  ── per pair of projects ──");
     for ((de, a), n) in &pair_counts {
-        println!("    {de}  ──{n} literales──▶  {a}");
+        println!("    {}  ──{n} literales──▶  {}", display(de), display(a));
     }
     println!();
     let top = 14usize;
     if !exact.is_empty() {
         println!("  ── EXACT ── the consumer writes the same identifier");
         for p in exact.iter().take(top) {
-            let lit: String = p.literal.chars().take(46).collect();
+            let lit: String = display(&p.literal.chars().take(46).collect::<String>());
             println!(
                 "    {:6} {:46} {} → {}  ×{}",
-                p.kind,
+                display(&p.kind),
                 lit,
-                p.from.clone().unwrap_or_default(),
-                p.to.clone().unwrap_or_default(),
+                display(&p.from.clone().unwrap_or_default()),
+                display(&p.to.clone().unwrap_or_default()),
                 p.usos
             );
         }
@@ -183,12 +202,19 @@ fn print_bridges_rows(
         println!("     projects. Not a call: it is shared state, and it appears in");
         println!("     no call graph.");
         for p in recursos.iter().take(top) {
-            let lit: String = p.literal.chars().take(40).collect();
+            let lit: String = display(&p.literal.chars().take(40).collect::<String>());
+            let compartido: Vec<String> = p
+                .compartido_por
+                .clone()
+                .unwrap_or_default()
+                .iter()
+                .map(|x| display(x))
+                .collect();
             println!(
                 "    {:6} {:40} {}",
-                p.kind,
+                display(&p.kind),
                 lit,
-                p.compartido_por.clone().unwrap_or_default().join(" + ")
+                compartido.join(" + ")
             );
         }
         if recursos.len() > top {
@@ -220,7 +246,13 @@ if args.no_consumer {
         !pcfg.observability.is_empty() || !pcfg.transport.is_empty();
     let h = mcview_views::consumption::no_consumer(vgraph, &pcfg);
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&h).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&h).unwrap()
+            ))
+            .unwrap()
+        );
         return;
     }
     print_no_consumer(&pcfg.name, &h, declarado);
@@ -230,7 +262,13 @@ if args.no_consumer {
 if args.primitives {
     let report = index.primitives();
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&report).unwrap()
+            ))
+            .unwrap()
+        );
         return;
     }
     print_primitives(&pcfg.name, &report);
@@ -249,7 +287,10 @@ if args.services {
         }
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap()
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::Value::Object(obj)
+            ))
+            .unwrap()
         );
         return;
     }
@@ -263,7 +304,7 @@ if args.bridges {
     let notes = bridges_notes(&ws, &bridges);
     if args.html || args.json {
         for note in &notes {
-            eprintln!("  {note}");
+            eprintln!("  {}", display(note));
         }
     }
     if args.html {
@@ -275,7 +316,13 @@ if args.bridges {
         return;
     }
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&bridges).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&bridges).unwrap()
+            ))
+            .unwrap()
+        );
         return;
     }
     print_bridges_rows(&bridges, ws.catalogs.len(), &notes);

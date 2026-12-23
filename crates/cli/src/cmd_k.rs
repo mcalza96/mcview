@@ -1,4 +1,6 @@
 use super::Ctx;
+use super::cmd_common::json_for_display;
+use mcview_views::display::display;
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -6,10 +8,20 @@ pub(crate) fn run(ctx: &mut Ctx) {
     let pcfg = ctx.pcfg.clone();
     let r = index.memo("k", "", |ix| mcview_views::communities::sweep_k(ix.views_graph(), &pcfg));
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(
+                serde_json::to_value(&r).unwrap()
+            ))
+            .unwrap()
+        );
         return;
     }
-    println!("\n  NATURAL K — {}   ({} core symbols)", pcfg.name, r.symbols);
+    println!(
+        "\n  NATURAL K — {}   ({} core symbols)",
+        display(&pcfg.name),
+        r.symbols
+    );
     println!("  Newman modularity: internal density minus what chance would predict\n");
     println!("    {:>10} {:>5} {:>8}", "inflation", "k", "Q");
     for f in &r.barrido {

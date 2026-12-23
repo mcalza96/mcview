@@ -1,4 +1,6 @@
 use super::Ctx;
+use super::cmd_common::json_for_display;
+use mcview_views::display::display;
 
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
@@ -17,7 +19,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
             "submodules": subs,
             "merges": merges,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+        );
         return;
     }
     fn verdict(c: f64, k: usize, transversal: bool) -> String {
@@ -31,7 +36,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             "SCATTERED — not a module".to_owned()
         }
     }
-    println!("\n  HIERARCHY — {}", pcfg.name);
+    println!("\n  HIERARCHY — {}", display(&pcfg.name));
     println!("  the same Markov chain, run INSIDE each module\n");
     println!("  ── SPLIT ──────────────────────────────────────────────────");
     println!("  cohesion = fraction of the module's references that stay inside\n");
@@ -46,7 +51,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     for f in &sorted_subs {
-        let module: String = f.module.chars().take(26).collect();
+        let module: String = display(&f.module.chars().take(26).collect::<String>());
         println!(
             "  {:26} {:5} {:6.2} {:6}   {}",
             module,
@@ -61,8 +66,8 @@ pub(crate) fn run(ctx: &mut Ctx) {
         merges.iter().filter(|x| x.delta_q > 0.0).collect();
     println!("  ΔQ>0 = there are more edges between those two modules than chance predicts\n");
     for x in merges.iter().take(8) {
-        let a: String = x.a.chars().take(24).collect();
-        let b: String = x.b.chars().take(24).collect();
+        let a: String = display(&x.a.chars().take(24).collect::<String>());
+        let b: String = display(&x.b.chars().take(24).collect::<String>());
         println!("    {:+8.4}  {:24} + {}", x.delta_q, a, b);
     }
     if !positives.is_empty() {

@@ -9,6 +9,7 @@
 //! (`crate::locks::resolve_target` for one project,
 //! `WeaveInput::resolve` for a weave), and there is one body for both.
 
+use crate::display::display;
 use crate::graph::Graph;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -175,7 +176,7 @@ fn pad_right(s: &str, width: usize) -> String {
 /// from the weave's graph.
 pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) -> String {
     let r = match outcome {
-        RouteOutcome::Error(e) => return format!("\n  {e}\n"),
+        RouteOutcome::Error(e) => return format!("\n  {}\n", display(e)),
         RouteOutcome::Trace(r) => r,
     };
     let name_of = |sid: &str| {
@@ -195,12 +196,16 @@ pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) 
             .unwrap_or_else(|| sid.to_owned())
     };
     let mut f: Vec<String> = vec![
-        format!("\n  ROUTE — {}  →  {}\n", r.src, r.dst),
+        format!(
+            "\n  ROUTE — {}  →  {}\n",
+            display(&r.src),
+            display(&r.dst)
+        ),
         format!(
             "  {} symbols on some path · {} projects ({}) · {} seams crossed\n",
             r.symbols,
             r.projects.len(),
-            r.projects.join(", "),
+            r.projects.iter().map(|p| display(p)).collect::<Vec<_>>().join(", "),
             r.seams.len()
         ),
     ];
@@ -210,7 +215,11 @@ pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) 
             r.chokepoints.len()
         ));
         for s in r.chokepoints.iter().take(12) {
-            f.push(format!("     {} {}", pad_right(&name_of(s), 34), loc_of(s)));
+            f.push(format!(
+                "     {} {}",
+                pad_right(&display(&name_of(s)), 34),
+                display(&loc_of(s))
+            ));
         }
     } else {
         f.push(
@@ -224,17 +233,17 @@ pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) 
         for c in r.seams.iter().take(8) {
             f.push(format!(
                 "     {} {} {} → {}",
-                pad_right(&c.kind, 5),
-                pad_right(&c.literal, 40),
-                loc_of(&c.from),
-                loc_of(&c.to)
+                pad_right(&display(&c.kind), 5),
+                pad_right(&display(&c.literal), 40),
+                display(&loc_of(&c.from)),
+                display(&loc_of(&c.to))
             ));
         }
     }
     f.push("\n  ── ONE CONCRETE PATH ── to verify by reading ──".to_owned());
     if let Some(path) = &r.shortest_path {
         for s in path.iter().take(14) {
-            f.push(format!("     {}", loc_of(s)));
+            f.push(format!("     {}", display(&loc_of(s))));
         }
     }
     f.join("\n") + "\n"

@@ -24,6 +24,9 @@ pub(crate) struct SiteSnap {
     line: i64,
     name: String,
     before: usize,
+    /// Lectura léxica de un local ligado del dueño (`x` en `x.m()`): no
+    /// es una llamada a un símbolo, así que no deja fila sin destino.
+    local: bool,
 }
 
 #[derive(Debug, Default)]
@@ -60,7 +63,13 @@ pub(crate) struct BuildOut<'a> {
 
 impl BuildOut<'_> {
     /// Abre el sitio `(line, name)` para la foto de entrada/salida.
-    pub(crate) fn snap_site(&self, owner: Option<SymId>, line: i64, name: &str) -> SiteSnap {
+    pub(crate) fn snap_site(
+        &self,
+        owner: Option<SymId>,
+        line: i64,
+        name: &str,
+        lexico: bool,
+    ) -> SiteSnap {
         let before = owner
             .and_then(|o| self.es.call_sites.get(&o))
             .map(|rows| {
@@ -69,11 +78,16 @@ impl BuildOut<'_> {
                     .count()
             })
             .unwrap_or(0);
+        let local = lexico
+            && owner
+                .and_then(|o| self.idx.locales(o))
+                .is_some_and(|ligados| ligados.contains(name));
         SiteSnap {
             owner,
             line,
             name: name.to_owned(),
             before,
+            local,
         }
     }
 
@@ -97,7 +111,7 @@ impl BuildOut<'_> {
                     .count()
             })
             .unwrap_or(0);
-        if now == snap.before {
+        if now == snap.before && !snap.local {
             self.es.call_sites.entry(owner).or_default().push(CallSiteRow {
                 line: snap.line,
                 name: snap.name,

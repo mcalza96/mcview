@@ -36,7 +36,6 @@ fn sym_in(module: &str, name: &str, kind: &str, line: u32, end: u32) -> SymbolFa
 
 fn refsite(line: u32, name: &str) -> RefSite {
     refsite_to(line, name, "")
-    origin: String::new(),
 }
 
 /// T-RUST-04Q: the resolved qualified path travels with the site.

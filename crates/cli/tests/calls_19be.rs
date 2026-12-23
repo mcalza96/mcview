@@ -138,8 +138,9 @@ fn herramientas_mcp(dir: &Path) -> Value {
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let lista = text
         .lines()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())
-        .expect("respuesta MCP");
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["result"]["tools"].is_array())
+        .expect("respuesta MCP con tools/list");
     lista["result"]["tools"].clone()
 }
 
@@ -154,8 +155,17 @@ fn mcp_publica_mcview_calls_y_responde_como_el_cli() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(nombres.contains(&"mcview_calls"), "{nombres:?}");
-    let via_mcp = mcp(&dir, "mcview_calls", json!({"target": "por_anotacion"}));
+    let mut via_mcp = mcp(&dir, "mcview_calls", json!({"target": "por_anotacion"}));
+    // El envoltorio MCP agrega su propio `_seconds`; el resto es el
+    // mismo reporte que imprime el CLI.
+    via_mcp.as_object_mut().unwrap().remove("_seconds");
     let via_cli = filas_de(&dir, "por_anotacion");
     assert_eq!(via_mcp, via_cli);
-    assert_eq!(via_mcp["calls"][1]["resolution"], "annotation", "{via_mcp}");
+    let fila = via_mcp["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "snapshot")
+        .unwrap_or_else(|| panic!("{via_mcp}"));
+    assert_eq!(fila["resolution"], "annotation", "{via_mcp}");
 }

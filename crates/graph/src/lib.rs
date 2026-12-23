@@ -2716,7 +2716,7 @@ fn refer_rust(
     origin: &str,
     sintetica: Option<(String, String)>,
 ) {
-    let snap = out.snap_site(idx.owner(rel, line), line, name);
+    let snap = out.snap_site(idx.owner(rel, line), line, name, lexico);
     refer_rust_inner(
         g, idx, out, rel, line, name, fuerza, lexico, path, alias, ctx, uses, has_glob, es_macro,
         origin,
@@ -4244,7 +4244,7 @@ fn refer_globals_mismo_archivo(
     name: &str,
     fuerza: f64,
 ) {
-    let snap = out.snap_site(idx.owner(rel, line), line, name);
+    let snap = out.snap_site(idx.owner(rel, line), line, name, false);
     let Some(lst) = idx.file_syms(rel) else {
         out.finish_site(snap, "unresolved", None);
         return;
@@ -4305,7 +4305,7 @@ fn refer(
     }
     // T-RUST-19BE: foto de entrada/salida para los lenguajes sin
     // receptor tipado; la etiqueta sale de la misma decisión de abajo.
-    let snap = out.snap_site(idx.owner(rel, line), line, name);
+    let snap = out.snap_site(idx.owner(rel, line), line, name, lexico);
     refer_sin_rust(
         g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts,
     );
@@ -4796,7 +4796,7 @@ fn refer_go(
     camino: &str,
 ) {
     // T-RUST-19BE: foto de entrada/salida del sitio.
-    let snap = out.snap_site(idx.owner(rel, linea), linea, nombre);
+    let snap = out.snap_site(idx.owner(rel, linea), linea, nombre, lexico);
     refer_go_inner(g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino);
     out.finish_site(snap, "unresolved", None);
 }

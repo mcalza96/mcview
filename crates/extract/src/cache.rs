@@ -1247,6 +1247,43 @@ mod tests {
     }
 
     #[test]
+    fn drop_does_not_resurrect_a_deleted_root() {
+        // T-RUST-19ER: datos sin guardar, la raíz se borra con el índice
+        // abierto y al soltarlo (flush y Drop→save) no debe reaparecer
+        // como carpeta fantasma con `.mcview/cache/pack.frm` adentro.
+        let root = temp_root("deleted-root");
+        let cache = DiskCache::new(&root);
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        cache.put(&key, "{\"symbols\":[]}");
+        std::fs::remove_dir_all(&root).expect("borrar la raíz");
+        cache.flush();
+        assert!(!root.exists(), "el flush no resucita la raíz borrada");
+        drop(cache);
+        assert!(!root.exists(), "el Drop no resucita la raíz borrada");
+    }
+
+    #[test]
+    fn drop_saves_the_pack_when_the_root_exists_without_mcview() {
+        // T-RUST-19ER: la raíz existe pero falta `.mcview` ⇒ el caché se
+        // guarda igual, creando `.mcview/cache/pack.frm`.
+        let root = temp_root("root-no-mcview");
+        assert!(
+            !root.join(".mcview").exists(),
+            "la raíz parte sin `.mcview`"
+        );
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        {
+            let cache = DiskCache::new(&root);
+            cache.put(&key, "{\"symbols\":[]}");
+        }
+        let pack = cache_dir(&root).join(PACK_NAME);
+        assert!(pack.is_file(), "el pack se guarda bajo la raíz presente");
+        let again = DiskCache::new(&root);
+        assert_eq!(again.get(&key).as_deref(), Some("{\"symbols\":[]}"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn save_persists_puts_without_running_drop() {
         // T-OPT-10: la salida común del CLI termina sin destructores;
         // `save` debe dejar en disco lo mismo que dejaría caer la instancia.

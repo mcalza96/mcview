@@ -52,7 +52,7 @@ canvas{position:fixed;top:44px;left:0;cursor:grab}canvas.arrastrando{cursor:grab
 <canvas id=c></canvas><div id=tip></div>
 <div id=leyenda></div>
 <div id=nota><b>Height is the dependency layer:</b> plumbing at the bottom, whoever uses it on
-top. Size is usage mass (PageRank), not file size. Color is the census liveness level —
+top. Circle size is usage mass (PageRank), not file size. Color is the census liveness level —
 <b>not</b> reachability.</div>
 <script id=datos type="application/json">__DATOS__</script>
 <script>

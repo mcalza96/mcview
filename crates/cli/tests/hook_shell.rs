@@ -212,3 +212,46 @@ fn f_files_mcview_cannot_orient_give_way_to_the_next() {
     let out = hook(&p.0, "PostToolUse", Some("Bash"));
     assert!(out.contains("mcview orientation for app/util.py"), "{out}");
 }
+
+/// `PreToolUse` of the Write tool on a path that does not exist yet, then the
+/// write itself.
+fn write_tool(dir: &Path, rel: &str, content: &str) {
+    let ev = json!({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Write",
+                    "cwd": dir.to_str().unwrap(),
+                    "tool_input": {"file_path": dir.join(rel).to_str().unwrap(), "content": content}});
+    let mut child = Command::new(bin())
+        .arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(ev.to_string().as_bytes()).unwrap();
+    child.wait().unwrap();
+    std::fs::write(dir.join(rel), content).unwrap();
+}
+
+#[test]
+fn k_a_file_created_by_the_write_tool_is_not_blamed_on_the_shell() {
+    let p = project("k");
+    hook(&p.0, "SessionStart", None);
+    write_tool(&p.0, "app/nuevo.py", "def nuevo():\n    return 1\n");
+    let out = hook(&p.0, "PostToolUse", Some("Bash"));
+    assert!(out.is_empty(), "{out}");
+    // A file the session did not create is still found.
+    std::fs::write(p.0.join("app/util.py"), "def normalize_rows(rows, key):\n    return 3\n")
+        .unwrap();
+    let out = hook(&p.0, "PostToolUse", Some("Bash"));
+    assert!(out.contains("app/util.py was changed by a shell command"), "{out}");
+}
+
+#[test]
+fn l_a_file_created_by_a_redirection_is_not_oriented_afterwards() {
+    let p = project("l");
+    hook(&p.0, "SessionStart", None);
+    // The second target counts too, though the first one takes the reply.
+    let out = pre_bash(&p.0, "sed -i s/x/y/ app/util.py && echo 'def n(): pass' > app/nuevo.py");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    std::fs::write(p.0.join("app/nuevo.py"), "def n():\n    return 1\n").unwrap();
+    let out = hook(&p.0, "PostToolUse", Some("Bash"));
+    assert!(out.is_empty(), "{out}");
+}

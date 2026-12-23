@@ -507,31 +507,28 @@ fn before_shell(
     }
     let command = input["tool_input"]["command"].as_str().filter(|c| !c.is_empty())?;
     let repos = shell_repos(command, cwd, cfg_path, root);
-    let budget = budget();
+    // Every target is walked even after the one to orient is found: the
+    // files the command creates must be on record before `after_shell` runs.
+    let mut first = None;
     for (eff_cwd, target) in shell_write_targets(command, cwd) {
         let abs = absolute_under(&eff_cwd, &target);
-        let Some((cfg, repo)) = repos
+        let Some((cfg, repo, rel)) = repos
             .iter()
-            .find(|(_, r)| relative_to(r, &abs).is_some())
+            .find_map(|(cfg, r)| Some((cfg, r, relative_to(r, &abs)?)))
         else {
             continue;
         };
-        let Some(rel) = relative_to(repo, &abs) else {
-            continue;
-        };
-        if !abs.is_file() {
-            state.mark_created(&seen_key(repo, &rel));
-            continue;
-        }
         let key = seen_key(repo, &rel);
-        if state.seen(&key) {
-            continue;
+        if !abs.is_file() {
+            state.mark_created(&key);
+        } else if first.is_none() && !state.seen(&key) {
+            first = Some((cfg, repo, rel, abs, key));
         }
-        let index = Index::locate(cfg, repo)?;
-        state.mark(&key);
-        return orient_file(&index, &rel, &abs, None, budget, state);
     }
-    None
+    let (cfg, repo, rel, abs, key) = first?;
+    let index = Index::locate(cfg, repo)?;
+    state.mark(&key);
+    orient_file(&index, &rel, &abs, None, budget(), state)
 }
 
 /// Repositories a shell command may write into: the hook's `cwd` plus every
@@ -1066,9 +1063,9 @@ fn seen_key(root: &Path, rel: &str) -> String {
 /// session's repository and in every repository a path of the command
 /// points into (`cd /path/to/worktree && sed ...`: the `cd` never reaches
 /// the hook's `cwd`). The most recently changed file that this session has
-/// not seen, and that changed after the session started, gets its
-/// orientation; one per command keeps the reply short, and the rest come
-/// with the next commands.
+/// neither seen nor created (the Write tool, a redirection), and that
+/// changed after the session started, gets its orientation; one per command
+/// keeps the reply short, and the rest come with the next commands.
 fn after_shell(
     input: &Value,
     cwd: &Path,
@@ -1097,7 +1094,8 @@ fn after_shell(
     let mut fresh: Vec<(std::time::SystemTime, usize, String)> = Vec::new();
     for (i, (_, repo)) in repos.iter().enumerate() {
         for rel in changed_files(repo) {
-            if rel.starts_with(".mcview/") || state.seen(&seen_key(repo, &rel)) {
+            let key = seen_key(repo, &rel);
+            if rel.starts_with(".mcview/") || state.seen(&key) || state.created(&key) {
                 continue;
             }
             let Some(t) = std::fs::metadata(repo.join(&rel))

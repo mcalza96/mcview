@@ -98,3 +98,10 @@ exit 0 there, so read `error`: `--duplicates TARGET --json` and
 |---|---|
 | `mcview hook` | Reads a harness event as JSON on stdin and answers with the orientation for it: a guide at session start, a reminder after a compaction, who uses a file on its first read or edit. Fail-open: it never blocks a tool. |
 | `mcview hook --setup claude\|grok\|opencode` | Prints the hook configuration for that harness, to merge by hand. |
+
+## Update and install the skill
+
+| Command | What for |
+|---|---|
+| `mcview update [--check] [--json]` | Updates the binary itself to the latest release: downloads it (with the system `curl`), verifies its `sha256` and replaces `mcview` atomically. It is the only command that uses the network. `--check` only reports whether an update is available; up to date (or newer than the release) exits 0. A binary the installer did not put there (cargo, a package manager, a local build newer than the release) is not replaced: it says where it came from and how to update it. At the end it refreshes the skill copies it installed and nobody modified, and names what is left: open MCP servers to restart, and skill copies it did not touch. `--json` prints one object for `update` and for `update --check`. |
+| `mcview skill --setup claude\|codex\|opencode [--project] [--force] [--json]` | Writes the skill that travels inside the binary (with its version noted) into that agent's folder: personal by default (`~/.claude/skills/mcview`, `~/.codex/skills/mcview`, `~/.config/opencode/skills/mcview`), or the project's with `--project` (`<project>/.claude/skills/mcview`, `<project>/.codex/skills/mcview`, `<project>/.opencode/skills/mcview`). A copy modified by hand is not overwritten without `--force`. |

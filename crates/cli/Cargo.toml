@@ -22,6 +22,9 @@ serde_json = { version = "1.0", features = ["preserve_order"] }
 toml = { version = "1.1", features = ["preserve_order"] }
 # Los `[exclude] patterns` del aviso de config desfasada, como los del índice.
 regex = "1"
+# T-RUST-19DP: `mcview update` verifica el sha256 de la descarga. sha2 ya lo
+# usan extract/index/graph; la descarga sigue siendo con el curl del sistema.
+sha2 = "0.10"
 
 [dev-dependencies]
 # T-RUST-19CY: el test del corpus llama a la biblioteca de xtask en proceso

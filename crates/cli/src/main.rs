@@ -35,7 +35,9 @@ mod cmd_seams;
 mod cmd_sequence;
 mod cmd_services;
 mod cmd_status;
+mod cmd_skill;
 mod cmd_summary;
+mod cmd_update;
 mod cmd_views;
 mod cmd_walkthrough;
 
@@ -135,7 +137,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode [--project] [--force] [--json] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -309,6 +311,12 @@ fn parse_args() -> Args {
                     "--locks exits 1 when any declared lock is BROKEN, 0 otherwise \
                      (also with --json)."
                 );
+                println!(
+                    "`mcview update [--check] [--json]` updates mcview itself (the only \
+                     command that uses the network); `mcview skill --setup \
+                     claude|codex|opencode [--project] [--force] [--json]` installs the \
+                     skill that travels inside the binary."
+                );
                 std::process::exit(0);
             }
             other => usage_error(&format!("unrecognized arguments: {other}")),
@@ -369,6 +377,14 @@ fn main() {
         let raw: Vec<String> = std::env::args().skip(1).collect();
         if raw.first().map(String::as_str) == Some("hook") {
             std::process::exit(cmd_hook::run(&raw[1..]));
+        }
+        // T-RUST-19DP: `update` es el único subcomando que usa la red, y
+        // `skill` escribe la copia de la skill; ninguno lee el proyecto.
+        if raw.first().map(String::as_str) == Some("update") {
+            std::process::exit(cmd_update::run(&raw[1..]));
+        }
+        if raw.first().map(String::as_str) == Some("skill") {
+            std::process::exit(cmd_skill::run(&raw[1..]));
         }
     }
     let args = parse_args();

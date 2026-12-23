@@ -84,6 +84,45 @@ Expand-Archive "mcview-$Version-$Triple.zip" -DestinationPath .
 Move the binary somewhere on your `PATH` (e.g. `~/.local/bin`; on Windows,
 the folder you add to your user `PATH`).
 
+## Update, and install the skill from the binary
+
+Once installed, `mcview update` updates the binary itself to the latest
+release in one command: it downloads the release asset with the system
+`curl`, verifies its `sha256` (a mismatch or a cut download installs
+nothing and leaves the previous binary intact), and replaces `mcview`
+atomically (on Windows the running `.exe` is renamed aside first). It is
+the only command that uses the network.
+
+```bash
+mcview update --check   # only says whether an update is available
+mcview update           # installs it; up to date exits 0 saying so
+mcview update --json    # the same, as one JSON object
+```
+
+`update` only replaces a binary the installer put there (the state under
+`<prefix>/share/mcview-rust` says so). A binary from cargo, a package
+manager or a local build newer than the release is never overwritten: the
+output says where it came from and how to update it (re-run that tool, or
+the `MCVIEW_FROM_SOURCE=1` mode of `scripts/install.sh`). An
+`mcview-extract` left beside it by
+an older installer is retired the same way `install.sh` retires it; one
+whose origin cannot be proven is left and named.
+
+```bash
+mcview skill --setup claude      # personal: ~/.claude/skills/mcview/
+mcview skill --setup codex       # personal: ~/.codex/skills/mcview/
+mcview skill --setup opencode --project
+                                 # <project>/.opencode/skills/mcview/
+mcview skill --setup claude --force   # overwrite a copy modified by hand
+```
+
+The skill is written from inside the binary, with the version noted in
+`.mcview-version` inside the copy. `update` refreshes the copies it
+installed that nobody modified, and ends naming what is left to do: any
+open MCP servers (they still run the previous binary until restarted) and
+any skill copy modified by hand, which it does not touch (overwrite it
+with `mcview skill --setup <agent> --force`).
+
 ## From source
 
 ```bash

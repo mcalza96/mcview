@@ -383,6 +383,17 @@ scripts/uninstall.sh                     # remove what it installed
 `install.sh` is POSIX shell and does not run on Windows: there, use
 `install.ps1`.
 
+Already installed? `mcview update` updates the binary itself to the latest
+release (downloaded with the system `curl`, `sha256` verified, replaced
+atomically; it is the only command that uses the network), and
+`mcview update --check` only reports whether an update is available.
+A binary the installer did not put there is not replaced: it says where it
+came from and how to update it. `mcview skill --setup claude|codex|opencode`
+installs the skill below from inside the binary (`--project` for the
+project folder, `--force` to overwrite a copy modified by hand), and
+`update` refreshes the skill copies it installed and ends naming what is
+left (open MCP servers to restart, copies it did not touch).
+
 ### Manual download
 
 Each `v*` tag publishes one archive per supported target with its `sha256`
@@ -495,7 +506,9 @@ claim, and when an answer is too weak to stand on) plus six references (`referen
 tools, `references/instalar.md` install and per-agent MCP setup,
 `references/procesos.md` processes in order, `references/diagramas.md`
 diagrams, `references/copias-que-derivaron.md` duplicates and drifted
-copies). Install it per agent by copying the directory:
+copies). Install it per agent with `mcview skill --setup claude|codex|opencode`
+(personal, or `--project` in the current project; a copy modified by hand is
+not overwritten without `--force`), or by copying the directory:
 
 | agent | personal | project |
 |---|---|---|

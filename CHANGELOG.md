@@ -13,6 +13,21 @@ two entries under Changed.
 
 ### Added
 
+- `mcview update [--check] [--json]` updates the binary in place from the
+  latest release: it downloads with the system `curl` (or `wget`), verifies
+  the published `sha256`, and replaces the binary atomically (a Windows
+  `.exe` in use is renamed aside first). It refuses a binary the installer
+  did not put there from a release — cargo, a package manager, or a source
+  build (`install.sh --from-source`) — and says where it came from and how
+  to update it. `--check` only reports; `--json` prints one object. The
+  network is used only by `update`. On finishing, it refreshes the intact
+  skill copies with the new binary and names what is left (open MCP
+  servers to restart, hand-modified copies).
+- `mcview skill --setup claude|codex|opencode [--project] [--force]
+  [--json]` installs the skill shipped inside the binary into that agent's
+  folder (personal by default, the project's with `--project`), annotating
+  its version; a copy modified by hand is not overwritten without
+  `--force`.
 - `[seams]` is detected in Python and TypeScript: `--seams`, `--bridges`,
   `--reach` and `mcview_seams` list the tools, routes, tables and RPCs it
   declares, and `--orient` takes one of those literals as its target. In any

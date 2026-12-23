@@ -1017,6 +1017,7 @@ impl Index {
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         let test_scope = self.test_scope();
+        let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
         let mut brief = mcview_views::orient::orient(
             &d.views,
             &self.pcfg,
@@ -1024,10 +1025,29 @@ impl Index {
             &d.views.levels,
             dups.as_ref(),
             &generated,
-            &|file, line, name| test_scope.is_test(file, line, name),
+            &is_test,
             target,
             mcview_views::orient::DEFAULT_TOP,
-        )?;
+        )
+        .or_else(|e| {
+            // Only a target nothing in the graph answers to costs the scan.
+            let seams = self.seams_named(target);
+            if seams.is_empty() {
+                return Err(e);
+            }
+            mcview_views::orient::orient_with_seams(
+                &d.views,
+                &self.pcfg,
+                &d.rank,
+                &d.views.levels,
+                dups.as_ref(),
+                &generated,
+                &is_test,
+                target,
+                mcview_views::orient::DEFAULT_TOP,
+                &seams,
+            )
+        })?;
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
         brief.homonyms = self.homonyms_for(&files);
         brief.cross_type = self.cross_type_for(&files);
@@ -1061,6 +1081,27 @@ impl Index {
             brief.public_functions = fns;
         }
         Ok(brief)
+    }
+
+    /// The seams whose literal is exactly `target`, or one of the targets of
+    /// the surface it names. Exactly: a misspelled symbol that happens to be
+    /// a piece of some route must stay unresolved.
+    fn seams_named(&self, target: &str) -> mcview_views::orient::SeamCatalog {
+        let mut wanted = vec![target.trim()];
+        if let Some(targets) = self.pcfg.surfaces.get(target.trim()) {
+            wanted.extend(targets.iter().map(|t| t.trim()));
+        }
+        let cat = self.seams_catalog();
+        [("exports", cat.exports), ("touches", cat.touches), ("consumes", cat.consumes)]
+            .into_iter()
+            .filter_map(|(side, mut kinds)| {
+                for literals in kinds.values_mut() {
+                    literals.retain(|l, _| wanted.contains(&l.as_str()));
+                }
+                kinds.retain(|_, literals| !literals.is_empty());
+                (!kinds.is_empty()).then(|| (side.to_owned(), kinds))
+            })
+            .collect()
     }
 
     /// Flow query over an already-resolved brief (`--orient --flow`):

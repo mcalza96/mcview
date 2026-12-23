@@ -112,6 +112,7 @@ fn agente_falso(dir: &Path, nombre: &str, config_opencode: Option<&Path>) -> (Pa
              set \"LOG={}\"\r\n\
              set \"FAIL={}\"\r\n\
              set \"CONFIG={}\"\r\n\
+             set \"PSModulePath=\"\r\n\
              if not \"%~1\"==\"mcp\" exit 0\r\n\
              if \"%~2\"==\"get\" goto get\r\n\
              if \"%~2\"==\"add\" goto add\r\n\
@@ -133,7 +134,7 @@ fn agente_falso(dir: &Path, nombre: &str, config_opencode: Option<&Path>) -> (Pa
              echo %*>>\"%LOG%\"\r\n\
              if exist \"%FAIL%\" goto falla\r\n\
              type nul > \"%ESTADO%\"\r\n\
-             if not \"%CONFIG%\"==\"\" if exist \"%CONFIG%\" \"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$p='%CONFIG%'; $j=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json; if ($j.mcp -and $j.mcp.servers) { $j.mcp.servers.PSObject.Properties.Remove('mcview') }; $j | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $p -Encoding ASCII\"\r\n\
+             if not \"%CONFIG%\"==\"\" if exist \"%CONFIG%\" \"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -Command \"$p='%CONFIG%'; $j=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json; if ($j.mcp -and $j.mcp.servers) {{ $j.mcp.servers.PSObject.Properties.Remove('mcview') }}; $j | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $p -Encoding ASCII\"\r\n\
              exit 0\r\n\
              :falla\r\n\
              echo forced failure 1>&2\r\n\

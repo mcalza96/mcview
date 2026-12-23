@@ -19,6 +19,7 @@ pub mod communities;
 pub mod config;
 pub mod consumption;
 pub mod diff;
+pub mod display;
 pub mod duplicates;
 pub mod exists;
 pub mod figure;
@@ -66,6 +67,7 @@ pub use diff::{
     ProductUse, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey, TwinComponents, Verdict,
     ALTA_CONFIANZA, DEFAULT_FAN_IN,
 };
+pub use display::{display, display_json_value, DISPLAY_MAX};
 // `duplicates::DupSymbol` queda accesible por módulo: `orient::DupSymbol` ya ocupa el nombre en la raíz.
 pub use duplicates::{
     analyze, blake2b, blake2b_hex, grupo_es_espejo, ngrams, statement_count,

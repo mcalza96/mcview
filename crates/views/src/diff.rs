@@ -27,6 +27,7 @@
 //!   CPython's `sum()` (see `heatmap`'s note); the touched-file order is
 //!   the export's first-seen order.
 
+use crate::display::display;
 use crate::heatmap::{py_sum, Concentration, FileMass};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -846,7 +847,9 @@ pub fn new_edges_section(edges: &[NewEdge]) -> Option<String> {
         let caller = if e.callers == 1 { "caller" } else { "callers" };
         out.push_str(&format!(
             "\n    {} → {}  ({} {caller})",
-            e.origin, e.target, e.callers
+            display(&e.origin),
+            display(&e.target),
+            e.callers
         ));
     }
     Some(out)
@@ -855,10 +858,15 @@ pub fn new_edges_section(edges: &[NewEdge]) -> Option<String> {
 /// At most five names in a signal line; the full list stays in the JSON field.
 fn few_names(names: &[String]) -> String {
     const MAX: usize = 5;
+    let mostrados: Vec<String> = names.iter().map(|n| display(n)).collect();
     if names.len() <= MAX {
-        return names.join(", ");
+        return mostrados.join(", ");
     }
-    format!("{}, and {} more", names[..MAX].join(", "), names.len() - MAX)
+    format!(
+        "{}, and {} more",
+        mostrados[..MAX].join(", "),
+        names.len() - MAX
+    )
 }
 
 /// The reading of a `DiffReport`: a label plus the signals that fired.
@@ -940,7 +948,7 @@ pub fn verdict(d: &DiffReport) -> Verdict {
         signals.push(format!(
             "{} símbolo(s) quedaron vivos solo por tests o por nombre ambiguo: {}",
             d.perdieron_produccion.len(),
-            names.join(", ")
+            names.iter().map(|n| display(n)).collect::<Vec<_>>().join(", ")
         ));
     }
     if !d.lost_last_product_use.is_empty() {

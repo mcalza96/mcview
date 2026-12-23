@@ -33,6 +33,72 @@ pub(crate) const GLOSA: [(&str, &str); 5] = [
     ),
 ];
 
+/// Campos JSON cuyo valor es una identidad para volver a pedir el dato
+/// (`--orient <file>`, `--sequence <symbol>`, un `file:symbol` de
+/// superficie): conservan el valor crudo, byte a byte, para que el valor
+/// se pueda reutilizar tal cual en la siguiente llamada (T-SEG-01, punto
+/// 3). El resto de los strings de una respuesta JSON se muestran con
+/// [`mcview_views::display::display_json_value`].
+const JSON_IDENTITY_KEYS: &[&str] = &[
+    "target",
+    "file",
+    "files",
+    "symbol",
+    "symbols",
+    "name",
+    "names",
+    "loc",
+    "id",
+    "ids",
+    "entry",
+    "dst",
+    "starts_at",
+    "path",
+    "paths",
+    "module",
+    "modules",
+    "candidates",
+    "reachable_ids",
+    "where",
+    "where_",
+    "already_in",
+];
+
+fn json_escape_value(value: &mut serde_json::Value, raw: bool) {
+    match value {
+        serde_json::Value::String(s) => {
+            if !raw {
+                *s = mcview_views::display_json_value(s);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                json_escape_value(item, raw);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let mut nuevo = serde_json::Map::with_capacity(map.len());
+            for (k, mut v) in std::mem::take(map).into_iter() {
+                let clave = mcview_views::display_json_value(&k);
+                let crudo = JSON_IDENTITY_KEYS.contains(&k.as_str());
+                json_escape_value(&mut v, crudo);
+                nuevo.insert(clave, v);
+            }
+            *map = nuevo;
+        }
+        _ => {}
+    }
+}
+
+/// El valor JSON listo para mostrar: identidades crudas (reutilizables),
+/// el resto escapado visible en lo que el JSON no escapa solo. Un payload
+/// normal no cambia ni un byte. Lo comparten las respuestas MCP y el
+/// `--json` de la CLI para que no diverjan.
+pub(crate) fn json_for_display(mut value: serde_json::Value) -> serde_json::Value {
+    json_escape_value(&mut value, false);
+    value
+}
+
 pub(crate) fn glosa(status: &str) -> &str {
     GLOSA
         .iter()
@@ -63,9 +129,11 @@ pub(crate) fn print_orient_error(
 ) {
     let _ = writeln!(out, "\n  {error}");
     if !coincidencias.is_empty() {
-        let _ = writeln!(out, "  ambiguous between: {}", coincidencias.join(", "));
+        let nombres: Vec<String> = coincidencias.iter().map(|c| mcview_views::display(c)).collect();
+        let _ = writeln!(out, "  ambiguous between: {}", nombres.join(", "));
     } else if !modules.is_empty() {
-        let _ = writeln!(out, "  declared modules: {}", modules.join(", "));
+        let nombres: Vec<String> = modules.iter().map(|c| mcview_views::display(c)).collect();
+        let _ = writeln!(out, "  declared modules: {}", nombres.join(", "));
     }
     let _ = writeln!(out);
 }

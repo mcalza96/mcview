@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{ORDEN, config_dir_abs, print_orient_error};
+use super::cmd_common::{json_for_display, ORDEN, config_dir_abs, print_orient_error};
+use mcview_views::display::display;
 use std::collections::BTreeSet;
 
 /// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
@@ -12,14 +13,14 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         "firm users: {} ({} in production)",
         r.firm_users, r.firm_users_production
     );
-    println!("\n  ORIENTATION — {}   ({})", r.target, r.kind);
+    println!("\n  ORIENTATION — {}   ({})", display(&r.target), r.kind);
     if let Some(seam) = &r.seam {
         if !seam.is_empty() {
             println!("  not a symbol: a RESOURCE. Who touches it:");
             for c in seam {
-                println!("    {}/{}  ×{}", c.side, c.kind, c.where_.len());
+                println!("    {}/{}  ×{}", display(&c.side), display(&c.kind), c.where_.len());
                 for d in c.where_.iter().take(6) {
-                    println!("        {d}");
+                    println!("        {}", display(d));
                 }
                 if c.where_.len() > 6 {
                     println!("        … and {} more", c.where_.len() - 6);
@@ -36,11 +37,11 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     if !r.excluded.is_empty() {
         println!(
             "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
-            r.target,
+            display(&r.target),
             r.excluded.len()
         );
         for c in r.excluded.iter().take(8) {
-            println!("      {c}");
+            println!("      {}", display(c));
         }
         if r.excluded.len() > 8 {
             println!("      and {} more", r.excluded.len() - 8);
@@ -50,11 +51,11 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     if r.candidates.len() > 1 {
         println!(
             "  «{}» names {} symbols; each one is chosen by:",
-            r.target,
+            display(&r.target),
             r.candidates.len()
         );
         for c in r.candidates.iter().take(8) {
-            println!("      {c}");
+            println!("      {}", display(c));
         }
         if r.candidates.len() > 8 {
             println!("      and {} more", r.candidates.len() - 8);
@@ -93,7 +94,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     if !r.calientes.is_empty() {
         println!("\n  ── WHERE IT GOES, INSIDE ──────────────────────────────────");
         for c in &r.calientes {
-            println!("    {:6.2}%  {:32} {}", c.mass_pct, c.symbol, c.loc);
+            println!("    {:6.2}%  {:32} {}", c.mass_pct, display(&c.symbol), display(&c.loc));
         }
     }
     for (etq, key) in [("WHO USES IT", &r.incoming), ("WHAT IT DEPENDS ON", &r.outgoing)] {
@@ -107,7 +108,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         };
         println!("\n  ── {etq} ── ordered by the mass of the other side ({} of {total}) ──", key.len());
         for f in key {
-            println!("    {:6.2}%  {:52} {:6.1} refs", f.mass_pct, f.file, f.refs);
+            println!("    {:6.2}%  {:52} {:6.1} refs", f.mass_pct, display(&f.file), f.refs);
         }
         if ambiguous > 0 {
             println!(
@@ -123,9 +124,9 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             r.public_functions.len()
         );
         for f in r.public_functions.iter().take(TOPE) {
-            println!("    {:4}  {:32} {}", f.callers, f.symbol, f.loc);
+            println!("    {:4}  {:32} {}", f.callers, display(&f.symbol), display(&f.loc));
             for w in &f.first {
-                println!("            ← {w}");
+                println!("            ← {}", display(w));
             }
         }
     }
@@ -140,11 +141,11 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 d.kind,
                 d.jaccard,
                 d.where_.len(),
-                d.what,
+                display(&d.what),
                 marca
             );
             for w in &d.where_ {
-                println!("                          {w}");
+                println!("                          {}", display(w));
             }
         }
     }
@@ -158,7 +159,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             let marca = if g.divergent {
                 "DIVERGED ".to_owned()
             } else if let Some(x) = &g.adapter_of {
-                format!("adaptadores de {x} ")
+                format!("adaptadores de {} ", display(x))
             } else if g.platform.is_some() {
                 "por plataforma ".to_owned()
             } else if g.variants.len() > 1 {
@@ -171,7 +172,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             };
             println!(
                 "    {marca}  {}  ×{} copies · {} variant{} · {} files",
-                g.name,
+                display(&g.name),
                 g.copies(),
                 g.variants.len(),
                 if g.variants.len() == 1 { "" } else { "s" },
@@ -182,7 +183,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                     println!("      variant {}:", i + 1);
                 }
                 for s in &v.symbols {
-                    println!("        {}", s.loc());
+                    println!("        {}", display(&s.loc()));
                 }
             }
             // T-RUST-19AI: el par más cercano y en qué difieren sus
@@ -190,7 +191,9 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             if let Some(c) = &g.closest {
                 println!(
                     "      par más cercano: {} ↔ {} (similitud {:.2})",
-                    c.a, c.b, c.similarity
+                    display(&c.a),
+                    display(&c.b),
+                    c.similarity
                 );
                 if c.diffs.is_empty() {
                     println!(
@@ -199,7 +202,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 } else {
                     println!(
                         "      copias que difieren en (iguales salvo: {})",
-                        c.diffs.join("; ")
+                        c.diffs.iter().map(|d| display(d)).collect::<Vec<_>>().join("; ")
                     );
                 }
             }
@@ -211,15 +214,19 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         for c in &r.cross_type {
             println!(
                 "    {}  {} ↔ {}  {} ↔ {} (similitud {:.2})",
-                c.name, c.owner_a, c.owner_b,
-                c.a.loc(), c.b.loc(), c.similarity
+                display(&c.name),
+                display(&c.owner_a),
+                display(&c.owner_b),
+                display(&c.a.loc()),
+                display(&c.b.loc()),
+                c.similarity
             );
             if c.diffs.is_empty() {
                 println!("      copias que difieren en (iguales salvo: nada — misma forma)");
             } else {
                 println!(
                     "      copias que difieren en (iguales salvo: {})",
-                    c.diffs.join("; ")
+                    c.diffs.iter().map(|d| display(d)).collect::<Vec<_>>().join("; ")
                 );
             }
         }
@@ -243,7 +250,7 @@ fn print_flow_rows(
     use mcview_views::flow::FlowOutcome;
     let r = match outcome {
         FlowOutcome::Error(e) => {
-            println!("\n  ── FLOW ── {e}");
+            println!("\n  ── FLOW ── {}", display(e));
             println!();
             return;
         }
@@ -260,7 +267,7 @@ fn print_flow_rows(
             let mut rows: Vec<&(String, usize)> = list.iter().collect();
             rows.sort_by(|a, b| b.1.cmp(&a.1));
             for (s, n) in rows {
-                println!("    {s:12} {n:4}/{tot}");
+                println!("    {:12} {n:4}/{tot}", display(s));
             }
             if list.len() > 1 {
                 println!(
@@ -273,14 +280,14 @@ fn print_flow_rows(
     if !usan.is_empty() || !depende.is_empty() {
         println!("\n  ── ON THE MAP ── lines of work around it (no tests, no scripts) ──");
         for m in usan.iter().take(5) {
-            println!("    {:28} ──{:6.0} refs──▶  ({target})", m.module, m.refs);
+            println!("    {:28} ──{:6.0} refs──▶  ({})", display(&m.module), m.refs, display(target));
         }
         for m in depende.iter().take(5) {
             println!(
                 "    {:28} ──{:6.0} refs──▶  {}",
-                format!("({target})"),
+                format!("({})", display(target)),
                 m.refs,
-                m.module
+                display(&m.module)
             );
         }
     }
@@ -291,26 +298,26 @@ fn print_flow_rows(
     );
     for p in &r.gates {
         let mark = if p.declarada { "▶" } else { " " };
-        println!("   {mark} {:5.2}%  {:32} {}", p.mass_pct, p.name, p.loc);
+        println!("   {mark} {:5.2}%  {:32} {}", p.mass_pct, display(&p.name), display(&p.loc));
     }
     println!("     ▶ = a declared entry point (tool, route, handler). The rest is boundary:");
     println!("       they are called from outside, but that is not how you get in.");
     if !r.steps.is_empty() {
         println!("\n  ── WHERE IT GOES ── nodes ON the path ──");
         for p in &r.steps {
-            println!("    {:5.0}%  {:34} {}", 100.0 * p.fraccion, p.name, p.loc);
+            println!("    {:5.0}%  {:34} {}", 100.0 * p.fraccion, display(&p.name), display(&p.loc));
         }
     }
     if !r.guards.is_empty() {
         println!("\n  ── WHAT IT CROSSES FIRST ── what the path CALLS without being on it ──");
         for p in &r.guards {
-            println!("    {:5.0}%  {:34} {}", 100.0 * p.fraccion, p.name, p.loc);
+            println!("    {:5.0}%  {:34} {}", 100.0 * p.fraccion, display(&p.name), display(&p.loc));
         }
     }
     if !r.ramifica.is_empty() {
         println!("\n  ── WHERE IT DECIDES ── reading these first explains the subsystem ──");
         for p in &r.ramifica {
-            println!("    {:3} outputs  {:32} {}", p.outputs, p.name, p.loc);
+            println!("    {:3} outputs  {:32} {}", p.outputs, display(&p.name), display(&p.loc));
         }
     }
     if !r.targets.is_empty() {
@@ -321,12 +328,12 @@ fn print_flow_rows(
             } else {
                 String::new()
             };
-            println!("    {:6.2}%  {:48} {:3} sym{end}", d.mass_pct, d.file, d.n);
+            println!("    {:6.2}%  {:48} {:3} sym{end}", d.mass_pct, display(&d.file), d.n);
         }
     }
     if !r.camino_ejemplo.is_empty() {
         println!("\n  ── ONE CONCRETE PATH ── the longest, to verify by reading ──");
-        println!("    {}", r.camino_ejemplo.join(" → "));
+        println!("    {}", r.camino_ejemplo.iter().map(|c| display(c)).collect::<Vec<_>>().join(" → "));
     }
     println!();
 }
@@ -407,23 +414,23 @@ fn print_crossings_rows(c: &mcview_views::seams::Crossings) {
     let top = 8usize;
     println!("\n  ── CROSSES INTO ANOTHER PROJECT ── the path does not end at the repo edge ──");
     for x in c.entra.iter().take(top) {
-        let lit: String = x.literal.chars().take(44).collect();
-        println!("    ◀ ENTRA  {:5} {lit}", x.kind);
+        let lit: String = display(&x.literal.chars().take(44).collect::<String>());
+        println!("    ◀ ENTRA  {:5} {lit}", display(&x.kind));
         println!(
             "             {} {}  →  {}",
-            x.project,
-            x.src.first().cloned().unwrap_or_default(),
-            x.hacia.first().cloned().unwrap_or_default()
+            display(&x.project),
+            display(x.src.first().map(String::as_str).unwrap_or("")),
+            display(x.hacia.first().map(String::as_str).unwrap_or(""))
         );
     }
     for x in c.sale.iter().take(top) {
-        let lit: String = x.literal.chars().take(44).collect();
-        println!("    ▶ SALE   {:5} {lit}", x.kind);
+        let lit: String = display(&x.literal.chars().take(44).collect::<String>());
+        println!("    ▶ SALE   {:5} {lit}", display(&x.kind));
         println!(
             "             {}  →  {} {}",
-            x.src.first().cloned().unwrap_or_default(),
-            x.project,
-            x.hacia.first().cloned().unwrap_or_default()
+            display(x.src.first().map(String::as_str).unwrap_or("")),
+            display(&x.project),
+            display(x.hacia.first().map(String::as_str).unwrap_or(""))
         );
     }
     let rest = (c.entra.len().saturating_sub(top)) + (c.sale.len().saturating_sub(top));
@@ -449,21 +456,21 @@ fn print_procedencia(
             continue;
         }
         if let Some(motivo) = p.get("motivo").and_then(|m| m.as_str()) {
-            println!("    {}: no disponible: {motivo}", g.name);
+            println!("    {}: no disponible: {}", display(&g.name), display(motivo));
             continue;
         }
         if let Some(u) = p.get("ultimo") {
-            let archivo = u.get("archivo").and_then(|a| a.as_str()).unwrap_or("?");
+            let archivo = display(u.get("archivo").and_then(|a| a.as_str()).unwrap_or("?"));
             let linea = u.get("linea").and_then(|l| l.as_u64()).unwrap_or(0);
-            let commit = u.get("commit").and_then(|c| c.as_str()).unwrap_or("?");
-            let fecha = u.get("fecha").and_then(|f| f.as_str()).unwrap_or("?");
-            let asunto = u.get("asunto").and_then(|a| a.as_str()).unwrap_or("");
-            println!("    {}: último {archivo}:{linea} {commit} ({fecha}) «{asunto}»", g.name);
+            let commit = display(u.get("commit").and_then(|c| c.as_str()).unwrap_or("?"));
+            let fecha = display(u.get("fecha").and_then(|f| f.as_str()).unwrap_or("?"));
+            let asunto = display(u.get("asunto").and_then(|a| a.as_str()).unwrap_or(""));
+            println!("    {}: último {archivo}:{linea} {commit} ({fecha}) «{asunto}»", display(&g.name));
         }
         if let Some(atras) = p.get("copia_atrasada").and_then(|a| a.as_array()) {
             for a in atras {
-                let linea = a.get("linea").and_then(|l| l.as_str()).unwrap_or("?");
-                let conserva = a.get("conserva").and_then(|c| c.as_str()).unwrap_or("?");
+                let linea = display(a.get("linea").and_then(|l| l.as_str()).unwrap_or("?"));
+                let conserva = display(a.get("conserva").and_then(|c| c.as_str()).unwrap_or("?"));
                 println!("      copia atrasada: {conserva} conserva «{linea}»");
             }
         }
@@ -487,7 +494,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     "modules": modules,
                     "coincidencias": coincidencias,
                 });
-                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+                );
             } else {
                 print_orient_error(&mut std::io::stderr(), &error, &modules, &coincidencias);
             }
@@ -499,10 +509,13 @@ pub(crate) fn run(ctx: &mut Ctx) {
             if args.json {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({"error": error})).unwrap()
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": error})
+                    ))
+                    .unwrap()
                 );
             } else {
-                println!("\n  {error}\n");
+                println!("\n  {}\n", display(&error));
             }
             return;
         }
@@ -659,7 +672,10 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     );
                     eprintln!("  {}", crate::procedencia::AVISO);
                 }
-                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(v)).unwrap()
+                );
             } else {
                 print_orient(&brief);
                 if let Some(fd) = &flow_data {

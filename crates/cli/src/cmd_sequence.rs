@@ -1,5 +1,5 @@
 use super::Ctx;
-use super::cmd_common::{config_dir_abs, status_map_from, weave_obs};
+use super::cmd_common::{config_dir_abs, json_for_display, status_map_from, weave_obs};
 use mcview_graph::weave::config_label;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -7,6 +7,7 @@ use std::path::Path;
 use mcview_index::Index;
 use mcview_views::config::ProjectConfig;
 use mcview_views::graph::Graph;
+use mcview_views::display::display;
 use mcview_views::route::RouteOutcome;
 use mcview_views::sequence::{
     collect_ids, reach_all, reach_all_resolved, trace_with, trace_with_resolved, ReachOutcome,
@@ -41,7 +42,7 @@ pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> Stri
                     }
                 }
             }
-            serde_json::to_string_pretty(&v).unwrap()
+            serde_json::to_string_pretty(&json_for_display(v)).unwrap()
         }
     }
 }
@@ -71,7 +72,7 @@ pub(crate) fn reach_json(outcome: &mcview_views::sequence::ReachOutcome, full: b
                     );
                 }
             }
-            serde_json::to_string_pretty(&v).unwrap()
+            serde_json::to_string_pretty(&json_for_display(v)).unwrap()
         }
     }
 }
@@ -336,7 +337,7 @@ if let Some(entry) = args.sequence.clone() {
             {
                 println!("  ── EVERY REACHED SYMBOL ({}) ──", r.reachable_ids.len());
                 for id in &r.reachable_ids {
-                    println!("  {id}");
+                    println!("  {}", display(id));
                 }
             }
         }

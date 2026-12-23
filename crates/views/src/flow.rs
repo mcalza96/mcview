@@ -23,6 +23,7 @@
 
 use crate::atlas::py_round;
 use crate::config::ProjectConfig;
+use crate::display::display;
 use crate::graph::{Graph as ExportedGraph, Symbol, SymbolIndex};
 use crate::heatmap::py_sum;
 use serde::{Deserialize, Serialize};
@@ -629,7 +630,9 @@ pub fn internal_parts(files: &BTreeSet<String>, top: usize) -> Vec<InternalPart>
 /// A Mermaid-safe label: no quotes, no brackets, truncated by code
 /// points (Python `s[:n]`).
 fn nickname(text: &str, longest: usize) -> String {
-    let t: String = text
+    // T-SEG-01: un rótulo de mermaid es una línea; un nombre con saltos o
+    // invisibles se muestra escapado, no como otra línea del diagrama.
+    let t: String = display(text)
         .chars()
         .map(|c| match c {
             '"' => '\'',

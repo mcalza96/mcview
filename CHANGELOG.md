@@ -28,6 +28,17 @@ two entries under Changed.
   folder (personal by default, the project's with `--project`), annotating
   its version; a copy modified by hand is not overwritten without
   `--force`.
+- The skill now walks a first-time setup in a repository step by step
+  (`references/primera-vez.md`): installed and current, skill in this
+  agent, a config, credible roots (root count, `DEAD_CANDIDATE`, the map,
+  a question whose answer you already know), MCP answering and the hook,
+  asking permission before installing or touching an agent's
+  configuration. The missing-config message in the CLI and the MCP now
+  names `mcview --init` (for a named project or a `--config` path, it
+  says to derive `mcview.toml` and copy it, since `--init` writes only
+  that file), and `--init` closes with the next steps in order. Claude
+  Code is registered with user scope in both the README and the install
+  reference.
 - `[seams]` is detected in Python and TypeScript: `--seams`, `--bridges`,
   `--reach` and `mcview_seams` list the tools, routes, tables and RPCs it
   declares, and `--orient` takes one of those literals as its target. In any

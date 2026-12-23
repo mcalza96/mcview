@@ -81,8 +81,11 @@ fn missing_config_reports_literal_and_code_1() {
         err,
         format!(
             "could not find mcview.toml walking up from {cwd}.\n\
-             Declaring the roots is mandatory: write a mcview.toml at the project \
-             root, or pass --config <path>.\n"
+             Declaring the roots is mandatory. Run `mcview --init` at the project \
+             root to derive a starter mcview.toml from what this project already \
+             declares, read what it wrote, and check it with `mcview --map` before \
+             believing a number — or write mcview.toml by hand, or pass \
+             --config <path>.\n"
         ),
         "mensaje de config ausente, literal"
     );

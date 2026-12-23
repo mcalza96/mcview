@@ -9,7 +9,11 @@ description: >-
   before writing new code, and before delivering. Every ticket that changes
   code carries its output as evidence that duplicates were searched and the
   architecture was read. It measures; it does not decide for you and it never
-  authorises deletions.
+  authorises deletions. Use it also when asked to install mcview, set it up
+  or configure it in a repository, update it, or when mcview does not answer
+  or returns an error: it walks the first-time setup step by step, skipping
+  each step that is already done, and asks before installing anything or
+  touching an agent's configuration.
 ---
 
 # mcview: the binary and the MCP as they are today
@@ -22,10 +26,11 @@ exists: commands and flags come from `mcview -h` and tools from `tools/list`.
 Detail lives in `references/`: `references/cli.md` (commands and flags),
 `references/mcp.md` (tools), `references/instalar.md` (install the binary,
 derive the config, register the MCP server and the hooks, verify it answers),
-`references/procesos.md` (what happens and in what order),
-`references/diagramas.md` (diagrams for someone who will not read the code)
-and `references/copias-que-derivaron.md` (duplicates and copies that drifted
-apart).
+`references/primera-vez.md` (first time in a repository, from zero to one
+reliable answer, and update), `references/procesos.md` (what happens and in
+what order), `references/diagramas.md` (diagrams for someone who will not
+read the code) and `references/copias-que-derivaron.md` (duplicates and
+copies that drifted apart).
 
 ## When to run what
 
@@ -44,6 +49,28 @@ session start and the post-compaction reminder arrive on their own, and every
 first read or edit of a file brings its orientation. The hook orients files;
 it does not fill the ticket evidence, and it only checks new Python files for
 twins. Run the rest yourself.
+
+## First time in a repository
+
+When the user asks to install, set up, configure or update mcview, or when
+mcview does not answer, follow `references/primera-vez.md` step by step and
+skip each step that is already done: installed and current, the skill in
+this agent, a `mcview.toml`, credible roots, the MCP registered and
+answering, the hook (optional). Each step names the command, the output
+that means "done", and what to do otherwise. Before installing anything or
+touching an agent's configuration, show what will change — commands and
+paths — and ask for permission. Reviewing the roots asks the user about
+the commented candidates and ends with a question whose answer they
+already know.
+
+## Update
+
+`mcview update --check` only reports. `mcview update` installs the latest
+release; afterwards restart any open MCP servers (they keep running the
+previous binary) and start a new session so the agent reloads the
+refreshed skill. A copy modified by hand is not touched by `update`: say
+so, and propose `mcview skill --setup <agent> --force` only with the
+user's OK. Detail: `references/primera-vez.md`.
 
 The five questions and the command that answers each, one line each:
 `references/card.md`.

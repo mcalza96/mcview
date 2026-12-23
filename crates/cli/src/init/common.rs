@@ -976,19 +976,29 @@ fn repo_file(root: &Path, tok: &str) -> Option<String> {
 /// Módulo punteado (`python -m paquete.mod`, `[project.scripts]`) →
 /// `paquete/mod.py` si existe en el repo
 /// (también bajo `src/`/`app`/… si el layout lo usa).
+/// T-RUST-19EM (#327): un módulo que es paquete resuelve a su
+/// `paquete/__init__.py` en el mismo orden (la raíz primero, luego cada
+/// `SRC_DIRS`): `demo = "demo:main"` con `src/demo/__init__.py` definió
+/// el punto de entrada y hoy se informaba 0. El archivo exacto
+/// (`demo/cli.py` para `demo.cli`) sigue ganando en su misma base.
 pub(crate) fn module_file(root: &Path, tok: &str) -> Option<String> {
     let m = tok.trim_matches(|c| c == '\'' || c == '"').trim_end_matches(':');
     if m.is_empty() || m.starts_with('-') || m.contains('/') || m.contains("..") {
         return None;
     }
-    let rel = format!("{}.py", m.replace('.', "/"));
-    if root.join(&rel).is_file() {
-        return Some(rel);
-    }
+    let path = m.replace('.', "/");
+    let mut bases = vec![String::new()];
     for cand in SRC_DIRS {
-        let pref = format!("{cand}/{rel}");
-        if root.join(&pref).is_file() {
-            return Some(pref);
+        bases.push(format!("{cand}/"));
+    }
+    for base in bases {
+        for rel in [
+            format!("{base}{path}.py"),
+            format!("{base}{path}/__init__.py"),
+        ] {
+            if root.join(&rel).is_file() {
+                return Some(rel);
+            }
         }
     }
     None

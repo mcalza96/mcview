@@ -2936,6 +2936,53 @@ fn project_scripts_conserva_orden_extras_y_layout_src() {
 }
 
 #[test]
+fn project_scripts_a_un_paquete_va_a_su_init() {
+    // T-RUST-19EM (#327): `demo = "demo:main"` con `main` en el
+    // `__init__.py` del paquete informaba 0 puntos de entrada, con y sin
+    // carpeta `src/`; ahora el paquete resuelve a su `__init__.py`.
+    for (nombre, init, esperado) in [
+        ("src", "src/demo/__init__.py", "src/demo/__init__.py:main"),
+        ("plano", "demo/__init__.py", "demo/__init__.py:main"),
+    ] {
+        let dir = fixture(&format!("19em-pkg-{nombre}"));
+        write(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"x\"\nversion = \"0.1.0\"\n\n[project.scripts]\ndemo = \"demo:main\"\n",
+        );
+        write(&dir, init, "def main():\n    return 1\n");
+        assert_eq!(entradas(&dir), [esperado], "{nombre}: el paquete es la entrada");
+    }
+    // Un script a un módulo del paquete (`demo.cli`) sigue igual: el
+    // archivo exacto gana aunque el paquete tenga su `__init__.py`.
+    let dir = fixture("19em-modcli");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"x\"\nversion = \"0.1.0\"\n\n[project.scripts]\ndemo = \"demo.cli:main\"\n",
+    );
+    write(&dir, "demo/__init__.py", "");
+    write(&dir, "demo/cli.py", "def main():\n    return 1\n");
+    assert_eq!(entradas(&dir), ["demo/cli.py:main"], "demo.cli sigue a cli.py");
+    // Si el `__init__.py` solo reexporta (`from .cli import main`), no se
+    // inventa la calificación `__init__.py:main`: entra el archivo entero,
+    // como el `qualify_entrypoint` de siempre para lo no definido ahí.
+    let dir = fixture("19em-reexporta");
+    write(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname = \"x\"\nversion = \"0.1.0\"\n\n[project.scripts]\ndemo = \"demo:main\"\n",
+    );
+    write(&dir, "demo/__init__.py", "from .cli import main\n");
+    write(&dir, "demo/cli.py", "def main():\n    return 1\n");
+    assert_eq!(
+        entradas(&dir),
+        ["demo/__init__.py"],
+        "reexporta sin definir: archivo entero, sin calificar"
+    );
+}
+
+#[test]
 fn package_json_de_la_raiz_se_lee_como_el_de_un_paquete() {
     let dir = fixture("aud12-pkg");
     let entrada = "\"main\": \"./lib/index.ts\", \"config\": {\"main\": \"lib/otro.ts\"}, \"bin\": \"./bin/cli\"";

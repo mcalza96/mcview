@@ -5,15 +5,13 @@
 //! — collect facts from disk, convert the config for the views, resolve
 //! the graph and convert it to the views graph, read the runtime census
 //! — so a consumer embeds the index instead of re-implementing that
-//! plumbing. The CLI is now a thin shell over it; the MCP server
-//! (T-RUST-08) is the next consumer and must take the same path:
+//! plumbing. The CLI and its MCP server are thin shells over it:
 //!
 //! ```text
 //! let mut index = Index::open(Path::new("mcview.toml"))?;
-//! let brief   = index.orient("symbol")?;        // orientation brief
-//! let outcome = index.process_with("entry", &opts);  // sequence trace
-//! let dups    = index.duplicates();             // clone-report (cached)
-//! let census  = index.census();                 // levels + runtime proof
+//! let brief  = index.orient("symbol")?;  // orientation brief
+//! let dups   = index.duplicates();       // clone-report (cached)
+//! let census = index.census();           // levels + runtime proof
 //! ```
 //!
 //! Queries take `&mut self` because derivations are cached behind the
@@ -49,7 +47,7 @@ pub mod timings;
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_facts::generated::AttrSource;
-use mcview_facts::{is_git_tree, Config, DecoratorEntry, FileFacts};
+use mcview_facts::{Config, DecoratorEntry, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -103,8 +101,8 @@ pub struct Census {
     pub observed: BTreeMap<String, i64>,
 }
 
-/// `--reindex` answer: exists-index entries, `.py` files walked and
-/// files re-extracted this run (see [`Index::reindex`]).
+/// `--reindex` answer: indexed symbols and files, and files re-extracted
+/// this run (see [`Index::reindex`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReindexReport {
     pub symbols: usize,
@@ -194,11 +192,10 @@ pub struct Index {
     /// the config's `Debug` otherwise. Deterministic for the same
     /// input either way; a mismatch can only miss, never hit wrong.
     config_fingerprint: String,
-    excluded: Vec<regex::Regex>,
     /// `os.walk` position per relpath at open time (see
     /// `collect::walk`): the first-appearance order the
     /// duplicates derivation breaks ties with, like Python's insertion
-    /// order. Files pushed later simply have no position.
+    /// order.
     walk_pos: BTreeMap<String, usize>,
     /// The facts, deserialized on first use (T-RUST-19CS): a fast-path
     /// open leaves this empty and `pending` describes where each file's
@@ -312,19 +309,18 @@ impl Index {
         let fingerprint = std::fs::read(config_path)
             .map(|b| collect::sha256_hex(&b))
             .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
-        Index::build(cfg, fingerprint, None, announce_excludes, use_seed)
+        Index::build(cfg, fingerprint, announce_excludes, use_seed)
     }
 
     /// Open from an already-loaded config (collects from disk).
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, None, true, true)
+        Index::build(cfg, fingerprint, true, true)
     }
 
     fn build(
         cfg: Config,
         config_fingerprint: String,
-        given: Option<BTreeMap<String, FileFacts>>,
         announce_excludes: bool,
         use_seed: bool,
     ) -> Result<Index, String> {
@@ -342,28 +338,6 @@ impl Index {
         // tree stamp the fast path compares (T-RUST-19CS).
         let walk = collect::walk(&cfg.root, &cfg, &excluded, announce_excludes);
         let pcfg = derived::to_project_config(&cfg);
-        if let Some(f) = given {
-            let mut fs = BTreeMap::new();
-            let mut hs = BTreeMap::new();
-            for (rel, ff) in f {
-                hs.insert(rel.clone(), collect::facts_hash(&ff));
-                fs.insert(rel, ff);
-            }
-            return Ok(Index {
-                cfg,
-                pcfg,
-                config_fingerprint,
-                excluded,
-                walk_pos: walk.walk_order,
-                facts: OnceLock::from(fs),
-                pending: None,
-                file_hashes: hs,
-                disk,
-                derived: None,
-                runtime: None,
-                generated: None,
-            });
-        }
         // Fast path (T-RUST-19CS): the tree stamp, the config and the code
         // stamp match the last full run, so nothing is read or hashed and
         // the facts stay in the pack until someone asks for them.
@@ -396,7 +370,6 @@ impl Index {
                             cfg,
                             pcfg,
                             config_fingerprint,
-                            excluded,
                             walk_pos: walk.walk_order,
                             facts: OnceLock::new(),
                             pending: Some(PendingFacts {
@@ -459,7 +432,6 @@ impl Index {
             cfg,
             pcfg,
             config_fingerprint,
-            excluded,
             walk_pos: walk.walk_order,
             facts: OnceLock::from(fs),
             pending: None,
@@ -1359,20 +1331,7 @@ impl Index {
     /// `views/seams.py:workspace_catalogs`), and which ones do not declare it.
     pub fn bridges_catalogs(config_dir: &Path) -> seams::WorkspaceSeams {
         let mut out = seams::WorkspaceSeams::default();
-        let Ok(entries) = std::fs::read_dir(config_dir) else {
-            return out;
-        };
-        let mut paths: Vec<std::path::PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml") && n != "mcview.workspace.toml")
-            })
-            .collect();
-        paths.sort();
-        for path in paths {
+        for path in mcview_graph::weave::workspace_config_paths(config_dir) {
             let Ok(cfg) = Config::load(&path) else {
                 continue;
             };
@@ -1510,112 +1469,35 @@ impl Index {
         Ok(modelo)
     }
 
-    /// `--reindex`: build/update the caches and report
-    /// `(symbols, files, reparsed)`. `reparsed` counts the `.py`
-    /// files whose extract-cache entry was missing before this run
-    /// (all of them when the cache is disabled) — the Rust cache
-    /// store, not Python's `.mcview/index.json`; the count is
-    /// cache-state in both implementations.
+    /// `--reindex`: build/update the caches and report the same symbol
+    /// and file counts as the summary. `reparsed` counts the files whose
+    /// extract-cache entry was missing before this run (all of them when
+    /// the cache is disabled).
     pub fn reindex(config_path: &Path) -> Result<ReindexReport, String> {
         let cfg = Config::load(config_path)?;
-        let excluded: Vec<regex::Regex> = cfg
-            .excluded_patterns
-            .iter()
-            .map(|p| {
-                regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut py_files: Vec<String> = Vec::new();
-        fn walk(
-            dir: &Path,
-            root: &Path,
-            excluded: &[regex::Regex],
-            excludes: &mut mcview_facts::DirExcludes,
-            out: &mut Vec<String>,
-        ) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                if is_dir {
-                    let rel = mcview_facts::relative_dir(root, &path);
-                    if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
-                        subdirs.push(path);
-                    }
-                } else if path.to_string_lossy().ends_with(".py") {
-                    let Ok(rel) = path.strip_prefix(root) else {
-                        continue;
-                    };
-                    let rel = rel.to_string_lossy().replace('\\', "/");
-                    if excluded.iter().any(|rx| rx.is_match(&rel)) {
-                        continue;
-                    }
-                    out.push(rel);
-                }
-            }
-            for d in subdirs {
-                walk(&d, root, excluded, excludes, out);
-            }
-        }
-        let mut excludes = cfg.dir_excludes();
-        walk(&cfg.root, &cfg.root, &excluded, &mut excludes, &mut py_files);
-        excludes.warn_unmatched();
+        let excluded = compile_excluded(&cfg)?;
+        let files = collect::walk(&cfg.root, &cfg, &excluded, true).files;
         let disk = DiskCache::without_seed(&cfg.root);
         let disabled = cache_disabled();
-        let mut reparsed = 0usize;
-        let mut readable: Vec<String> = Vec::new();
-        for rel in &py_files {
-            match std::fs::read(cfg.root.join(rel)) {
-                Ok(bytes) => {
-                    if disabled
-                        || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
-                    {
-                        reparsed += 1;
-                    }
-                    readable.push(rel.clone());
-                }
-                Err(_) => continue,
-            }
-        }
+        let reparsed = files
+            .par_iter()
+            .filter(|(rel, path)| {
+                std::fs::read(path).is_ok_and(|bytes| {
+                    disabled || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
+                })
+            })
+            .count();
         // Los memos de `--exists` de archivos borrados o renombrados no se
         // limpian solos: la mantención barre el directorio; la consulta
         // normal no paga ese listado.
         derived::exists_memo_gc(&cfg.root);
         let mut idx = Index::open_unseeded(config_path)?;
-        idx.views_graph();
         idx.pagerank();
-        let symbols: usize = readable
-            .iter()
-            .filter_map(|rel| idx.facts().get(rel))
-            .map(|ff| {
-                ff.symbols
-                    .iter()
-                    .filter(|s| s.kind == "function" || s.kind == "class")
-                    .count()
-            })
-            .sum();
         Ok(ReindexReport {
-            symbols,
-            files: readable.len(),
+            symbols: idx.views_graph().symbols.len(),
+            files: idx.file_hashes.len(),
             reparsed,
         })
-    }
-
-    /// Does this candidate source already exist? (the `--exists`
-    /// query, `graph/index.py:query` over a fresh `os.walk` build of
-    /// the `.py` index — no disk cache, so a stale cache can never
-    /// change the answer). The candidate is extracted as Python,
-    /// whatever the project language, like the oracle.
-    pub fn exists_query(
-        &self,
-        src: &str,
-        rel: &str,
-        lang: &str,
-    ) -> mcview_views::exists::ExistsResult {
-        derived::exists_query(&self.cfg.root, &self.cfg, &self.excluded, src, rel, lang)
     }
 
     /// The language `--exists` reads a candidate in (T-RUST-19CJ): `lang`
@@ -1650,11 +1532,10 @@ impl Index {
         }
     }
 
-    /// [`exists_query`](Self::exists_query) straight from a config path,
-    /// without opening the index: the query only reads the config and
-    /// the files on disk, never the collected facts or the pack, so
-    /// `--exists` no longer pays loading the whole cache (242 MB on a
-    /// 855-file repo). Same config and exclude-pattern errors as
+    /// Does this candidate source already exist? (the `--exists` query),
+    /// without opening the index: it reads the config, the files on disk
+    /// and its own memo, and loads the facts pack only when some file
+    /// misses the memo. Same config and exclude-pattern errors as
     /// [`open`](Self::open).
     pub fn exists_from_config(
         config_path: &Path,
@@ -1666,32 +1547,7 @@ impl Index {
         let excluded = compile_excluded(&cfg)?;
         Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
     }
-
-    /// Sequence trace from one entry (the `--sequence`/`process`
-    /// query) with default depth and no runtime marking.
-    pub fn process(&mut self, entry: &str) -> mcview_views::sequence::TraceOutcome {
-        let opts = mcview_views::sequence::TraceOptions {
-            depth: 4,
-            top: mcview_views::sequence::TOPE_POR_NIVEL,
-            dst: None,
-            obs: None,
-        };
-        self.process_with(entry, &opts)
-    }
-
-    /// Sequence trace with explicit options (runtime marking included
-    /// when the caller passes `obs` — see [`Index::runtime`]).
-    pub fn process_with(
-        &mut self,
-        entry: &str,
-        opts: &mcview_views::sequence::TraceOptions,
-    ) -> mcview_views::sequence::TraceOutcome {
-        self.ensure_derived();
-        let d = self.derived.as_ref().expect("derived ensured");
-        mcview_views::sequence::trace_with(&d.views, &self.pcfg, &d.rank, entry, opts)
-    }
 }
-
 
 /// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,
 /// keyed by the resolved commit, the code that derives it (extractor and

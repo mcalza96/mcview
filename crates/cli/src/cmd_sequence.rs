@@ -1,5 +1,6 @@
 use super::Ctx;
-use super::cmd_common::{config_dir_abs, config_label, status_map_from, weave_obs};
+use super::cmd_common::{config_dir_abs, status_map_from, weave_obs};
+use mcview_graph::weave::config_label;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -198,7 +199,7 @@ if args.sequence.is_some() && args.decisions {
     };
     let statuses = status_map_from(weave.levels());
     let obs_map: Option<BTreeMap<String, i64>> = if args.runtime {
-        let label = config_label(&cfg_path);
+        let label = config_label(Path::new(&cfg_path));
         let mut mapped: BTreeMap<String, i64> = BTreeMap::new();
         for (id, t) in index.runtime().clone() {
             let key = format!("{label}▸{id}");
@@ -272,7 +273,7 @@ if let Some(entry) = args.sequence.clone() {
             );
         }
         if use_weave {
-            Some(weave_obs(&proven, &config_label(&cfg_path)))
+            Some(weave_obs(&proven, &config_label(Path::new(&cfg_path))))
         } else {
             Some(proven.clone())
         }

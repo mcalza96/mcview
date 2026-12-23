@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn destinos_respetan_las_variables_de_cada_agente() {
-        let home = Path::new("/home/x");
+        let home = Path::new("/tmp/x");
         let entorno = EntornoAgentes {
             claude_config_dir: Some(PathBuf::from("/ccd")),
             codex_home: Some(PathBuf::from("/ch")),

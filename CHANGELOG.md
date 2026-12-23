@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Several commands that ignored part of what you typed, or answered from the
-wrong place, now say so. Scripts that read exit codes should check the first
-two entries under Changed.
+## [0.4.0] - 2026-12-23
+
+`mcview update` and `mcview skill` install and refresh mcview without a
+clone, `--debt` puts the structural-debt signals in one panel, and seams are
+detected in Python and TypeScript. Commands that ignored part of what you
+typed, or answered from the wrong place, now say so.
+
+When you upgrade:
+
+- 0.3.2 has no `mcview update`: run the installer once more. From 0.4.0 on,
+  `mcview update` is enough.
+- Scripts that read exit codes should check the first two entries under
+  Changed.
+- With opencode, print the plugin again: `mcview hook --setup opencode`.
+- The cache format changed, so the first run in each repository parses every
+  file again.
 
 ### Added
 
@@ -150,6 +163,10 @@ two entries under Changed.
 - Rust: the name a closure binds (`|name| …`) no longer counts as a use of a
   function or method called `name`. It kept unused symbols alive and hid from
   `--diff` that their last real use was gone.
+- Rust: a method call through a chain (`a.field.method()`, or a call on what
+  a project function or method returns) resolves to the type the code
+  declares, so a method used only that way is no longer listed in
+  DEAD_CANDIDATE. An ambiguous chain stays as it was.
 - Rust: a closure parameter without a type (`|x| x.name()`) no longer takes
   the type of an outer `x`, and a `let` inside the value of
   `let (a, b) = { … }` shadows the outer variable too.

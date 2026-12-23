@@ -477,3 +477,33 @@ fn sin_remoto_no_hay_evidencia_y_la_tarjeta_dice_porque() {
         "{doc}"
     );
 }
+
+/// Un proyecto en una subcarpeta del repositorio cita rutas desde la raíz
+/// del repositorio, no desde la del proyecto: así las busca archify.
+#[test]
+fn proyecto_en_subcarpeta_cita_rutas_del_repositorio() {
+    let dir = Dir(fixture("dia-subcarpeta"));
+    let sub = dir.0.join("paquetes").join("demo");
+    std::fs::create_dir_all(&sub).unwrap();
+    config_abc(&sub);
+    write(&sub, "src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n");
+    write(&sub, "src/a.rs", "use crate::b::la_b;\npub fn f1() -> i32 { la_b() }\n");
+    write(&sub, "src/b.rs", "use crate::c::la_c;\npub fn la_b() -> i32 { la_c() }\n");
+    write(&sub, "src/c.rs", "pub fn la_c() -> i32 { 1 }\n");
+    git(&dir.0, &["init", "-q"]);
+    git(&dir.0, &["config", "user.email", "dia@example.com"]);
+    git(&dir.0, &["config", "user.name", "Dia"]);
+    git(&dir.0, &["add", "."]);
+    git(&dir.0, &["commit", "-qm", "fixture"]);
+    git(
+        &dir.0,
+        &["remote", "add", "origin", "https://github.com/example/diagram-demo.git"],
+    );
+    let doc = archify(&sub, &[]);
+    let ab = conexion(&doc, "A", "B").unwrap_or_else(|| panic!("falta A→B: {doc}"));
+    assert_eq!(ab["citations"][0]["path"], "paquetes/demo/src/a.rs", "{doc}");
+    for c in doc["components"].as_array().unwrap() {
+        let path = c["sources"][0]["path"].as_str().unwrap_or_else(|| panic!("{c}"));
+        assert!(path.starts_with("paquetes/demo/src/"), "{c}");
+    }
+}

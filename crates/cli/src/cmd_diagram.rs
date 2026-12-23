@@ -370,14 +370,12 @@ fn evidencia_repo(
     let Ok(repo_top) = repo_of(raiz) else {
         return sin_pin("no git repository found for the project root");
     };
-    let raiz_abs = std::fs::canonicalize(raiz).unwrap_or_else(|_| raiz.to_path_buf());
-    let prefijo = match raiz_abs
-        .strip_prefix(&repo_top)
-        .or_else(|_| raiz.strip_prefix(&repo_top))
-    {
-        Ok(p) => p.to_string_lossy().replace('\\', "/"),
-        Err(_) => return sin_pin("the project root is not inside the git repository"),
+    // git answers the prefix itself: comparing paths fails on Windows, where
+    // a canonical path (`\\?\C:\…`) and git's (`C:/…`) never share a prefix.
+    let Some(prefijo) = git_capture(raiz, &["rev-parse", "--show-prefix"]) else {
+        return sin_pin("the project root is not inside the git repository");
     };
+    let prefijo = prefijo.trim_end_matches('/').to_owned();
     let revision = match git_capture(&repo_top, &["rev-parse", "HEAD"]) {
         Some(r)
             if r.len() == 40 && r.chars().all(|c| c.is_ascii_hexdigit()) =>

@@ -1022,7 +1022,13 @@ fn go_build_tokens(src: &str) -> Vec<String> {
 /// `target_os` / `target_arch` / `unix`). `None` no demuestra
 /// plataforma: un término desconocido en OR anula la rama (podría
 /// cubrirlo todo), en AND se ignora (lo que queda sigue necesario),
-/// y una expresión rota o vacía no condiciona.
+/// y una expresión rota o vacía no condiciona. Cada paso devuelve
+/// además si la expresión se entendió completa: es `false` cuando
+/// dentro se descartó algún término. Un valor incompleto aún vale
+/// como condición necesaria fuera de una negación, pero negarlo
+/// inventaría algo no demostrado (`!(linux && cgo)` no es «no
+/// Linux»: puede ser Linux sin cgo), así que `!` solo vale cuando
+/// lo negado es completo (#326).
 struct GoBuildParser<'a> {
     toks: &'a [String],
     i: usize,
@@ -1039,55 +1045,67 @@ impl GoBuildParser<'_> {
         Some(t)
     }
 
-    fn parse_or(&mut self) -> Option<String> {
-        let first = self.parse_and()?;
-        let mut parts = vec![first];
+    fn parse_or(&mut self) -> (Option<String>, bool) {
+        let mut operands = vec![self.parse_and()];
         while self.peek() == Some("||") {
             self.i += 1;
-            parts.push(self.parse_and()?);
+            operands.push(self.parse_and());
         }
+        if operands.iter().any(|(v, _)| v.is_none()) {
+            return (None, false);
+        }
+        let completo = operands.iter().all(|(_, c)| *c);
+        let parts: Vec<String> = operands
+            .into_iter()
+            .map(|(v, _)| v.expect("con valor"))
+            .collect();
         if parts.len() == 1 {
-            return Some(parts.into_iter().next().expect("uno"));
+            return (Some(parts.into_iter().next().expect("uno")), completo);
         }
-        Some(format!("any({})", parts.join(", ")))
+        (Some(format!("any({})", parts.join(", "))), completo)
     }
 
-    fn parse_and(&mut self) -> Option<String> {
-        let mut parts = Vec::new();
-        match self.parse_unary() {
-            Some(p) => parts.push(p),
-            None => {}
-        }
+    fn parse_and(&mut self) -> (Option<String>, bool) {
+        let mut operands = vec![self.parse_unary()];
         while self.peek() == Some("&&") {
             self.i += 1;
-            if let Some(p) = self.parse_unary() {
-                parts.push(p);
-            }
+            operands.push(self.parse_unary());
         }
+        let completo = operands.iter().all(|(_, c)| *c);
+        let parts: Vec<String> = operands.into_iter().filter_map(|(v, _)| v).collect();
         if parts.is_empty() {
-            return None;
+            return (None, false);
         }
         if parts.len() == 1 {
-            return Some(parts.into_iter().next().expect("uno"));
+            return (Some(parts.into_iter().next().expect("uno")), completo);
         }
-        Some(format!("all({})", parts.join(", ")))
+        (Some(format!("all({})", parts.join(", "))), completo)
     }
 
-    fn parse_unary(&mut self) -> Option<String> {
+    fn parse_unary(&mut self) -> (Option<String>, bool) {
         if self.peek() == Some("!") {
             self.i += 1;
-            return Some(format!("not({})", self.parse_unary()?));
+            return match self.parse_unary() {
+                (Some(e), true) => (Some(format!("not({e})")), true),
+                _ => (None, false),
+            };
         }
         if self.peek() == Some("(") {
             self.i += 1;
-            let e = self.parse_or()?;
+            let (e, completo) = self.parse_or();
             if self.peek() != Some(")") {
-                return None;
+                return (None, false);
             }
             self.i += 1;
-            return Some(e);
+            return (e, completo);
         }
-        go_build_term(&self.next()?)
+        match self.next() {
+            Some(t) => match go_build_term(&t) {
+                Some(p) => (Some(p), true),
+                None => (None, false),
+            },
+            None => (None, false),
+        }
     }
 }
 
@@ -1096,7 +1114,8 @@ impl GoBuildParser<'_> {
 fn go_build_expr(src: &str) -> Option<String> {
     let toks = go_build_tokens(src);
     let mut p = GoBuildParser { toks: &toks, i: 0 };
-    let out = p.parse_or()?;
+    let (out, _completo) = p.parse_or();
+    let out = out?;
     if p.i != toks.len() {
         return None;
     }
@@ -1117,9 +1136,9 @@ fn go_plus_line(line: &str) -> Option<String> {
 /// Las condiciones de plataforma del encabezado del archivo
 /// (T-RUST-19AN): expresiones `//go:build` y líneas `// +build`
 /// antes de la primera línea de código. Varias líneas `+build`
-/// van en OR; una línea anulada anula solo su aporte cuando hay
-/// una `//go:build` que sí demuestra, pero dos líneas `+build`
-/// con una anulada no demuestran nada juntas.
+/// se exigen todas (`all(…)`, como su `//go:build` equivalente);
+/// una línea que no demuestra plataforma no aporta, pero las
+/// demás siguen valiendo.
 fn go_build_conds(src: &str) -> Vec<String> {
     let mut build_exprs: Vec<String> = Vec::new();
     let mut plus_lines: Vec<String> = Vec::new();
@@ -1148,23 +1167,14 @@ fn go_build_conds(src: &str) -> Vec<String> {
         }
     }
     if !plus_lines.is_empty() {
-        let mut lines: Vec<String> = Vec::new();
-        let mut ok = true;
-        for l in &plus_lines {
-            match go_plus_line(l) {
-                Some(p) => lines.push(p),
-                None => {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok {
-            if lines.len() == 1 {
-                out.push(lines.into_iter().next().expect("una"));
-            } else if !lines.is_empty() {
-                out.push(format!("any({})", lines.join(", ")));
-            }
+        let lines: Vec<String> = plus_lines
+            .iter()
+            .filter_map(|l| go_plus_line(l))
+            .collect();
+        if lines.len() == 1 {
+            out.push(lines.into_iter().next().expect("una"));
+        } else if !lines.is_empty() {
+            out.push(format!("all({})", lines.join(", ")));
         }
     }
     out

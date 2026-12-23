@@ -268,9 +268,13 @@ if let Some(entry) = args.sequence.clone() {
     let use_weave = entry.contains('▸');
     let obs_set: Option<BTreeSet<String>> = if args.runtime {
         if proven.is_empty() {
-            println!(
-                "  no runtime census in .mcview/ or .salud/ — the steps go unmarked (absence of evidence, not evidence of absence)\n"
-            );
+            let notice = "  no runtime census in .mcview/ or .salud/ — the steps go unmarked (absence of evidence, not evidence of absence)\n";
+            // With `--json`, stdout is only the JSON.
+            if args.json {
+                eprintln!("{notice}");
+            } else {
+                println!("{notice}");
+            }
         }
         if use_weave {
             Some(weave_obs(&proven, &config_label(Path::new(&cfg_path))))

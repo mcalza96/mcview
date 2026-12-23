@@ -17,6 +17,7 @@ mod cmd_atlas;
 mod cmd_blueprint;
 mod cmd_common;
 mod cmd_debt;
+mod cmd_diagram;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
@@ -118,6 +119,11 @@ struct Args {
     pub(crate) workshop: bool,
     pub(crate) origin: Option<String>,
     pub(crate) atlas: bool,
+    // T-DIA-01: `--diagram [--archify] [--min-refs N]` — the module
+    // diagram model exported to archify JSON.
+    pub(crate) diagram: bool,
+    pub(crate) archify: bool,
+    pub(crate) min_refs: Option<usize>,
     pub(crate) services: bool,
     pub(crate) no_consumer: bool,
     pub(crate) bridges: bool,
@@ -184,6 +190,7 @@ Debt and health:
 
 Drawings and workspace views:
   mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
+  mcview --diagram [--archify] [--min-refs N]   archify JSON of the module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. Without --archify it exits 2 for now
   mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
   mcview --seams                      the literals joining this project to others
   mcview --services                   what runs in each process (what to restart)
@@ -228,7 +235,7 @@ const KNOWN: &[&str] = &[
     "--views", "--weights", "--islands", "--hierarchy", "--k", "--modules",
     "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
-    "--atlas", "--services", "--no-consumer", "--primitives", "--bridges",
+    "--atlas", "--diagram", "--archify", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
     "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
     "--json-stdin", "--git", "--help", "hook", "skill", "update",
 ];
@@ -418,6 +425,15 @@ fn parse_args() -> Args {
                 a.diff_from.push(v);
             }
             "--atlas" => a.atlas = true,
+            "--diagram" => a.diagram = true,
+            "--archify" => a.archify = true,
+            "--min-refs" => {
+                let v = next_value("--min-refs");
+                a.min_refs = Some(
+                    v.parse::<usize>()
+                        .unwrap_or_else(|_| usage_error("--min-refs needs an integer, 0 or more")),
+                );
+            }
             "--services" => a.services = true,
             "--no-consumer" => a.no_consumer = true,
             "--primitives" => a.primitives = true,
@@ -704,6 +720,10 @@ fn run_modes(ctx: &mut Ctx, modo: Modo) {
         Modo::Route => cmd_route::run(ctx),
         Modo::Latency => cmd_latency::run(ctx),
         Modo::Atlas => cmd_atlas::run(ctx),
+        Modo::Diagram => {
+            let code = cmd_diagram::run(ctx);
+            finish(ctx, code);
+        }
         Modo::Map => cmd_map::run(ctx),
         Modo::Status => {
             // T-RUST-18K (área `generated`, M-417): `--status` aparta el

@@ -1331,20 +1331,7 @@ impl Index {
     /// `views/seams.py:workspace_catalogs`), and which ones do not declare it.
     pub fn bridges_catalogs(config_dir: &Path) -> seams::WorkspaceSeams {
         let mut out = seams::WorkspaceSeams::default();
-        let Ok(entries) = std::fs::read_dir(config_dir) else {
-            return out;
-        };
-        let mut paths: Vec<std::path::PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml") && n != "mcview.workspace.toml")
-            })
-            .collect();
-        paths.sort();
-        for path in paths {
+        for path in mcview_graph::weave::workspace_config_paths(config_dir) {
             let Ok(cfg) = Config::load(&path) else {
                 continue;
             };

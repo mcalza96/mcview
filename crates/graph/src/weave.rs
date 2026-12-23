@@ -595,13 +595,11 @@ pub fn resolve_in_project(
     }
 }
 
-/// Los `mcview*.toml` de la raíz por
-/// rótulo (`mcview.toml` → `principal`; `mcview.<nombre>.toml` →
-/// `<nombre>`), salvo `mcview.workspace.toml`.
-pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {
-    let mut out: BTreeMap<String, PathBuf> = BTreeMap::new();
+/// Los `mcview*.toml` de la raíz, ordenados, salvo
+/// `mcview.workspace.toml`: qué archivos son proyectos del workspace.
+pub fn workspace_config_paths(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
-        return out;
+        return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
@@ -609,26 +607,31 @@ pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml"))
+                .is_some_and(|n| {
+                    n.starts_with("mcview") && n.ends_with(".toml") && n != "mcview.workspace.toml"
+                })
         })
         .collect();
     paths.sort();
-    for path in paths {
-        let base = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .trim_end_matches(".toml")
-            .to_string();
-        let label = match base.split_once('.') {
-            Some((_, rest)) => rest.to_string(),
-            None => "principal".to_string(),
-        };
-        if label != "workspace" {
-            out.insert(label, path);
-        }
+    paths
+}
+
+/// Rótulo de una config en el workspace (`mcview.toml` → `principal`;
+/// `mcview.<nombre>.toml` → `<nombre>`).
+pub fn config_label(path: &Path) -> String {
+    let base = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    match base.trim_end_matches(".toml").split_once('.') {
+        Some((_, rest)) => rest.to_owned(),
+        None => "principal".to_owned(),
     }
-    out
+}
+
+/// Los proyectos del workspace ([`workspace_config_paths`]) por rótulo.
+pub fn workspace_configs(root: &Path) -> BTreeMap<String, PathBuf> {
+    workspace_config_paths(root)
+        .into_iter()
+        .map(|path| (config_label(&path), path))
+        .collect()
 }
 
 #[cfg(test)]

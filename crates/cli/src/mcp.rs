@@ -674,7 +674,8 @@ fn tool_process(
     args: &Map<String, Value>,
     cfg_path: &str,
 ) -> Result<Value, CallErr> {
-    use crate::cmd_common::{config_dir_abs, config_label, weave_obs};
+    use crate::cmd_common::{config_dir_abs, weave_obs};
+    use mcview_graph::weave::config_label;
     use crate::cmd_sequence::{alcanzar, trazar, unido};
     use mcview_views::sequence::{TraceOptions, TraceOutcome, TOPE_POR_NIVEL};
     use std::collections::BTreeSet;
@@ -712,7 +713,7 @@ fn tool_process(
     let obs_set: Option<BTreeSet<String>> = want_runtime.then(|| {
         let seen = obs_map.keys().cloned().collect();
         if target.contains('▸') {
-            weave_obs(&seen, &config_label(cfg_path))
+            weave_obs(&seen, &config_label(Path::new(cfg_path)))
         } else {
             seen
         }

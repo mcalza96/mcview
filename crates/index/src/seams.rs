@@ -71,5 +71,5 @@ fn scan<T: Send>(index: &Index, one: fn(&str, &str, bool) -> Option<T>) -> Vec<T
 fn is_product(index: &Index, rel: &str) -> bool {
     index.pcfg.is_product(rel)
         && !mcview_views::signals::es_test("", rel)
-        && !["tests/", "test/", "scripts/"].iter().any(|d| rel.starts_with(d))
+        && !rel.starts_with("scripts/")
 }

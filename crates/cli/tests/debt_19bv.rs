@@ -166,3 +166,45 @@ fn debt_lista_archivos_largos_y_reusa_los_niveles_de_status() {
     let en_debt = v["signals"]["liveness"]["DEAD_CANDIDATE"].as_u64().unwrap() as usize;
     assert_eq!(en_debt.min(25), en_status, "debt={en_debt} status={en_status}: {v}");
 }
+
+/// Escribir un test no puede subir la deuda: el código bajo
+/// `#[cfg(test)]` dentro de un archivo de producto queda aparte, contado.
+#[test]
+fn debt_no_cuenta_los_tests_como_deuda() {
+    let dir = fixture("debt-tests");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"mini\"\nroot = \".\"\nlanguage = \"rust\"\n\n\
+         [roots]\ndirs = [\"src/\"]\nproduct_dirs = [\"src/\"]\n",
+    );
+    let sin_tests = "pub fn suma(a: i32) -> i32 {\n    a + 1\n}\n\nfn main() {\n    suma(1);\n}\n";
+    write(&dir, "src/main.rs", sin_tests);
+    let antes = json(&dir, &["--debt"]);
+    write(
+        &dir,
+        "src/main.rs",
+        &format!(
+            "{sin_tests}\n#[cfg(test)]\nmod tests {{\n    use super::*;\n\n    \
+             fn apoyo() -> i32 {{\n        2\n    }}\n\n    #[test]\n    \
+             fn suma_uno() {{\n        assert_eq!(suma(1), apoyo());\n    }}\n}}\n"
+        ),
+    );
+    let despues = json(&dir, &["--debt"]);
+    let vivos = |v: &Value| v["signals"]["liveness"].clone();
+    assert_eq!(
+        vivos(&antes)["ALIVE_NOT_PRODUCT_in_product_dirs"],
+        vivos(&despues)["ALIVE_NOT_PRODUCT_in_product_dirs"],
+        "{despues}"
+    );
+    assert_eq!(vivos(&antes)["alive_not_product_tests_omitted"], 0, "{antes}");
+    assert!(
+        vivos(&despues)["alive_not_product_tests_omitted"].as_u64().unwrap() >= 1,
+        "{despues}"
+    );
+}

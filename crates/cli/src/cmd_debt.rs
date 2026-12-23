@@ -98,6 +98,7 @@ pub(crate) struct DebtPanel {
     pub(crate) weak_examples: Vec<SymbolExample>,
     pub(crate) alive_not_product_in_product: usize,
     pub(crate) alive_not_product_examples: Vec<SymbolExample>,
+    pub(crate) alive_not_product_tests_omitted: usize,
     pub(crate) dead: usize,
     pub(crate) dead_generated_omitted: usize,
     pub(crate) dead_examples: Vec<SymbolExample>,
@@ -278,11 +279,19 @@ pub(crate) fn compute(index: &mut Index, inflation: f64) -> DebtPanel {
     panel.weak = weak.filas.len();
     panel.weak_examples = symbol_examples(weak.filas.iter());
     let alive_not_product = super::cmd_status::listado(index, "ALIVE_NOT_PRODUCT");
-    let in_product: Vec<&super::cmd_status::Fila> = alive_not_product
+    // Test code living next to product (`#[cfg(test)]`, test files) is
+    // alive from outside product by design: counting it would make
+    // writing a test look like taking on debt.
+    let scope = index.test_scope();
+    let (tests, in_product): (Vec<_>, Vec<_>) = alive_not_product
         .filas
         .iter()
         .filter(|f| pcfg.is_product(&f.file))
-        .collect();
+        .partition(|f| {
+            scope.is_test(&f.file, f.line, &f.name)
+                || mcview_views::signals::es_test(&f.name, &f.file)
+        });
+    panel.alive_not_product_tests_omitted = tests.len();
     panel.alive_not_product_in_product = in_product.len();
     panel.alive_not_product_examples = symbol_examples(in_product.into_iter());
     let dead = super::cmd_status::listado(index, "DEAD_CANDIDATE");
@@ -372,6 +381,7 @@ fn panel_json(p: &DebtPanel) -> serde_json::Value {
                 "ALIVE_NOT_PRODUCT_in_product_dirs": p.alive_not_product_in_product,
                 "DEAD_CANDIDATE": p.dead,
                 "dead_generated_omitted": p.dead_generated_omitted,
+                "alive_not_product_tests_omitted": p.alive_not_product_tests_omitted,
                 "examples": {
                     "ALIVE_PRODUCT_WEAK": p.weak_examples.iter().map(|e| serde_json::json!({
                         "name": e.name, "loc": e.loc,
@@ -460,7 +470,7 @@ fn opt_text(before: Option<usize>, after: Option<usize>) -> String {
 fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<&str>) {
     let b = |f: &dyn Fn(&DebtPanel) -> usize| before.map(f);
     match reference {
-        Some(r) => println!("\n  DEBT — {} (since {r}; examples from HEAD)", after.project),
+        Some(r) => println!("\n  DEBT — {} (since {r}; examples from the working tree)", after.project),
         None => println!("\n  DEBT — {}", after.project),
     }
     println!("  Structural-debt signals. There is no total score on purpose: read them together.\n");
@@ -473,8 +483,11 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
     for e in &after.duplicate_examples {
         let marca = if e.generated { "  [generated]" } else { "" };
         println!("      ×{}  {}{}", e.copies, e.names.join(", "), marca);
-        for s in &e.symbols {
+        for s in e.symbols.iter().take(TOP) {
             println!("            {s}");
+        }
+        if e.symbols.len() > TOP {
+            println!("            … and {} more copies", e.symbols.len() - TOP);
         }
     }
     if after.duplicate_groups > after.duplicate_examples.len() {
@@ -578,6 +591,12 @@ fn print_panel(after: &DebtPanel, before: Option<&DebtPanel>, reference: Option<
                 }
             );
         }
+    }
+    if after.alive_not_product_tests_omitted > 0 {
+        println!(
+            "      ({} ALIVE_NOT_PRODUCT symbols are test code, set aside)",
+            after.alive_not_product_tests_omitted
+        );
     }
     if after.dead_generated_omitted > 0 {
         println!(

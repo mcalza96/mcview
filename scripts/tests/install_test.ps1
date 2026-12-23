@@ -296,7 +296,7 @@ try {
   Write-Host $r.Out
   if ($r.Code -eq 0) { Ok 'installs with a spaced prefix' } else { Falla "spaced prefix exited $($r.Code)" }
   $bin12 = Join-Path $P12 'bin'
-  $esperado12 = '"' + (Join-Path $bin12 'mcview.exe') + '" setup'
+  $esperado12 = "& '" + (Join-Path $bin12 'mcview.exe') + "' setup"
   if ($r.Out.Contains($esperado12)) { Ok 'quotes the full-path setup command' } else { Falla "did not quote the full-path setup command (expected: $esperado12)" }
 } finally {
   Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue

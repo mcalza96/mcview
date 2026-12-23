@@ -249,11 +249,11 @@ function Update-UserPath($key, [string]$entry) {
 }
 
 # The next command to run: the full path to the installed binary, quoted
-# when it holds characters PowerShell would split or expand on. It is only
-# printed, never run: setup asks before it touches anything.
+# when it holds anything but plain path characters. Single quotes: PowerShell
+# expands nothing inside them. It is only printed, never run.
 function Format-SetupCommand($exe) {
-  if ($exe -match '[\s;\'"`$&|()\[\]{}]') {
-    return '"' + ($exe -replace '"', '`"') + '" setup'
+  if ($exe -notmatch '^[A-Za-z0-9_.:~\\/-]+$') {
+    return "'" + $exe.Replace("'", "''") + "' setup"
   }
   return "$exe setup"
 }

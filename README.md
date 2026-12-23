@@ -34,10 +34,11 @@ Two commands to a first answer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh  # macOS/Linux
-cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and adds it to PATH
+cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and adds mcview to PATH
 ```
 
 On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.
+If your terminal does not find `mcview` yet, run the full path that the installer prints at the end.
 Options, manual download, building from source and first-run setup in full:
 [docs/install.md](docs/install.md).
 
@@ -45,7 +46,7 @@ Or paste this to your agent:
 
 ```text
 Install mcview from https://github.com/mcalza96/mcview (see docs/install.md), run
-`mcview setup` in this project, show me the entry points it declared, then run `mcview`
+`mcview setup --yes` in this project, show me the entry points it declared, then run `mcview`
 and tell me whether the DEAD_CANDIDATE count is plausible here.
 ```
 

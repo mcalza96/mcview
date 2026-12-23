@@ -206,7 +206,7 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
-  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, and show the plan (nothing is written yet)
+  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it)
   mcview doctor [--json]   read-only checks reusing setup detection: one line per check, with the command that fixes it; exits 1 when there are problems
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
@@ -515,8 +515,8 @@ fn main() {
         if raw.first().map(String::as_str) == Some("skill") {
             std::process::exit(cmd_skill::run(&raw[1..]));
         }
-        // T-ONB-08: `setup` detecta y muestra el plan; en esta parte no
-        // lee el proyecto (no abre el índice) ni escribe nada.
+        // T-ONB-08/09: `setup` detecta, muestra el plan y lo aplica tras
+        // una confirmación (o con --yes); no abre el índice para decidir.
         if raw.first().map(String::as_str) == Some("setup") {
             std::process::exit(cmd_setup::run(&raw[1..]));
         }

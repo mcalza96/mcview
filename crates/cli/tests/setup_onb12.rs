@@ -155,7 +155,8 @@ fn agente_falso(dir: &Path, nombre: &str, config_opencode: Option<&Path>) -> (Pa
 
 /// Raíz temporal con HOME y proyecto git mínimo ya configurado.
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raíz = fixture(&format!("setup-onb12-{nombre}"));
+    let guarda = fixture(&format!("setup-onb12-{nombre}"));
+    let raíz = guarda.path().to_path_buf();
     let home = raíz.join("home");
     let proyecto = raíz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -171,7 +172,7 @@ fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
         "mcview.toml",
         "[project]\nname = \"shop\"\nroot = \".\"\n\n[roots]\ndirs = [\"app/\"]\n",
     );
-    (Dir(raíz.clone()), raíz, proyecto)
+    (guarda, raíz, proyecto)
 }
 
 fn canonico(doc: &Value) -> Vec<u8> {

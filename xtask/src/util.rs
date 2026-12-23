@@ -2,9 +2,8 @@
 //! Everything resolves the file set from `git ls-files`
 //! (the index, not the live tree), as the Python checks did.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `git ls-files -z [-- <pattern>]` in `root`; paths as listed by git.
 pub fn ls_files(root: &Path, pattern: Option<&str>) -> Result<Vec<String>, String> {
@@ -49,82 +48,23 @@ pub fn git_run(root: &Path, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-static CONTADOR_TMP: AtomicU64 = AtomicU64::new(0);
+/// La guarda de temporales vive una sola vez en `mcview_golden::tmp_test`
+/// (T-RUST-19ES rework ronda 2): este `TempDir` solo la envuelve con la
+/// API de siempre (`new` exclusivo + `path`); al caer, cae la guarda
+/// interna y borra.
+pub use mcview_golden::tmp_test::conservar_temporales;
 
-/// Crea una carpeta nueva bajo el dir temporal del sistema y devuelve su
-/// ruta; quien llama la borra. El contador la distingue dentro del proceso
-/// (la hora no basta: dos hilos pueden leer la misma) y `create_dir`
-/// rechaza una que ya exista, así que nunca se comparte.
-pub fn dir_temporal(prefijo: &str) -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    for _ in 0..100 {
-        let n = CONTADOR_TMP.fetch_add(1, Ordering::Relaxed);
-        let ruta =
-            std::env::temp_dir().join(format!("{prefijo}-{}-{nanos}-{n}", std::process::id()));
-        match std::fs::create_dir(&ruta) {
-            Ok(()) => return Ok(ruta),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("no se pudo crear {}: {e}", ruta.display())),
-        }
-    }
-    Err("no se pudo crear un dir temporal exclusivo".to_owned())
-}
-
-/// A disposable directory under the system temp dir, removed on drop.
 pub struct TempDir {
-    path: PathBuf,
+    inner: mcview_golden::tmp_test::Dir,
 }
 
 impl TempDir {
     pub fn new(prefix: &str) -> Result<TempDir, String> {
-        dir_temporal(prefix).map(|path| TempDir { path })
+        mcview_golden::tmp_test::Dir::new(prefix).map(|inner| TempDir { inner })
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-/// ¿Se conservan los temporales? Sí con `MCVIEW_TEST_KEEP` puesta y
-/// distinta de `0`: sirve para mirar una falla (también fuera de tests).
-pub fn conservar_temporales() -> bool {
-    matches!(std::env::var("MCVIEW_TEST_KEEP"), Ok(v) if !v.is_empty() && v != "0")
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        if conservar_temporales() {
-            return;
-        }
-        // El hook puede dejar un `mcview --reindex` desacoplado: si hay
-        // un sello de refresco reciente, ese hijo puede recrear la
-        // carpeta al guardar, así que se borra cada reaparición hasta
-        // que no vuelva. En Windows un archivo abierto hace fallar el
-        // primer borrado: reintentar también cubre eso, y ningún error
-        // de borrado se propaga.
-        let ruta = &self.path;
-        let fresco = std::fs::metadata(ruta.join(".mcview/hooks/refresh.stamp"))
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 10));
-        let _ = std::fs::remove_dir_all(ruta);
-        if fresco {
-            let mut quieto = 0;
-            for _ in 0..200 {
-                std::thread::sleep(std::time::Duration::from_millis(25));
-                if ruta.exists() {
-                    let _ = std::fs::remove_dir_all(ruta);
-                    quieto = 0;
-                } else {
-                    quieto += 1;
-                    if quieto >= 40 {
-                        break;
-                    }
-                }
-            }
-        }
+        self.inner.path()
     }
 }
 
@@ -207,48 +147,4 @@ mod tests {
         assert!(rutas.iter().all(|r| r.is_dir()));
     }
 
-    #[test]
-    fn guarda_hijo() {
-        let td = TempDir::new("guarda-hijo").expect("tempdir");
-        let ruta = td.path().to_path_buf();
-        drop(td);
-        if conservar_temporales() {
-            assert!(ruta.is_dir(), "con keep la carpeta queda: {}", ruta.display());
-            println!("GUARDA-QUEDO {}", ruta.display());
-        } else {
-            assert!(!ruta.exists(), "la guarda borra al caer: {}", ruta.display());
-            println!("GUARDA-BORRADA");
-        }
-    }
-
-    fn corre_hijo(keep: bool) -> String {
-        let exe = std::env::current_exe().expect("test exe");
-        let mut cmd = std::process::Command::new(exe);
-        cmd.args(["--exact", "util::tests::guarda_hijo", "--nocapture"])
-            .env_remove("MCVIEW_TEST_KEEP");
-        if keep {
-            cmd.env("MCVIEW_TEST_KEEP", "1");
-        }
-        let out = cmd.output().expect("hijo corre");
-        assert!(
-            out.status.success(),
-            "hijo: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-
-    #[test]
-    fn guarda_borra_y_respeta_keep() {
-        let sin = corre_hijo(false);
-        assert!(sin.contains("GUARDA-BORRADA"), "{sin}");
-        let con = corre_hijo(true);
-        let linea = con
-            .lines()
-            .find_map(|l| l.strip_prefix("GUARDA-QUEDO "))
-            .expect("el hijo con keep imprime la ruta");
-        let ruta = std::path::PathBuf::from(linea.trim());
-        assert!(ruta.is_dir(), "con MCVIEW_TEST_KEEP=1 queda: {}", ruta.display());
-        std::fs::remove_dir_all(&ruta).expect("el padre limpia lo conservado");
-    }
 }

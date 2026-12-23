@@ -4,81 +4,21 @@
 //! de aparecer, la lista se recorta en el mismo cambio y esta prueba
 //! vuelve a pasar; si aparece un uso nuevo, falla acá.
 //!
-//! La guarda de `common::fixture` además se prueba en proceso hijo
-//! (borra al caer; conserva con `MCVIEW_TEST_KEEP=1`), porque el entorno
-//! es del proceso entero y fijar la variable acá interferiría con las
-//! pruebas hermanas del mismo binario.
+//! La guarda misma se prueba una sola vez, en proceso hijo, en los
+//! tests unitarios de `mcview_golden::tmp_test` (borra al caer;
+//! conserva con `MCVIEW_TEST_KEEP=1`): acá solo se vigila que nadie
+//! cree carpetas fuera de esa guarda.
 
 mod common;
 use common::*;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-#[test]
-fn guarda_hijo() {
-    // Hijo del padre de abajo (y, sin variables pedidas, prueba suelta).
-    let dir = fixture("guarda-hijo");
-    let ruta = dir.0.clone();
-    drop(dir);
-    if conservar_temporales() {
-        assert!(ruta.is_dir(), "con keep la carpeta queda: {}", ruta.display());
-        println!("GUARDA-QUEDO {}", ruta.display());
-    } else {
-        assert!(!ruta.exists(), "la guarda borra al caer: {}", ruta.display());
-        println!("GUARDA-BORRADA");
-    }
-}
-
-fn corre_hijo(keep: bool) -> String {
-    let exe = std::env::current_exe().expect("test exe");
-    let mut cmd = Command::new(exe);
-    cmd.args(["--exact", "guarda_hijo", "--nocapture"])
-        .env_remove("MCVIEW_TEST_KEEP");
-    if keep {
-        cmd.env("MCVIEW_TEST_KEEP", "1");
-    }
-    let out = cmd.output().expect("hijo corre");
-    assert!(
-        out.status.success(),
-        "hijo: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-#[test]
-fn guarda_borra_y_respeta_keep() {
-    let sin = corre_hijo(false);
-    assert!(sin.contains("GUARDA-BORRADA"), "{sin}");
-    let con = corre_hijo(true);
-    let linea = con
-        .lines()
-        .find_map(|l| l.strip_prefix("GUARDA-QUEDO "))
-        .expect("el hijo con keep imprime la ruta");
-    let ruta = PathBuf::from(linea.trim());
-    assert!(ruta.is_dir(), "con MCVIEW_TEST_KEEP=1 queda: {}", ruta.display());
-    std::fs::remove_dir_all(&ruta).expect("el padre limpia lo conservado");
-}
-
-/// Archivos que sí pueden nombrar la llamada directa: los ayudantes
-/// designados (uno por crate en `tests/common`, uno por crate en `src`
-/// para sus tests unitarios, y el de `xtask`) con su conteo exacto.
-const AYUDANTES: &[(&str, usize)] = &[
-    ("crates/cli/tests/common/mod.rs", 1),
-    ("crates/views/tests/common/mod.rs", 1),
-    ("crates/extract/tests/common/mod.rs", 1),
-    ("crates/facts/tests/common/mod.rs", 1),
-    ("crates/graph/tests/common/mod.rs", 1),
-    ("crates/index/tests/common/mod.rs", 1),
-    ("crates/golden/tests/common/mod.rs", 1),
-    ("crates/cli/src/tmp_test.rs", 1),
-    ("crates/extract/src/tmp_test.rs", 1),
-    ("crates/facts/src/tmp_test.rs", 1),
-    ("crates/graph/src/tmp_test.rs", 1),
-    ("crates/index/src/tmp_test.rs", 1),
-    ("xtask/src/util.rs", 1),
-];
+/// El único archivo que sí puede nombrar la llamada directa: la
+/// guarda compartida de `mcview_golden::tmp_test`, con su conteo
+/// exacto. Todos los demás llegan a ella por `common::fixture`,
+/// `crate::tmp_test::fixture` o `TempDir` de xtask.
+const AYUDANTES: &[(&str, usize)] = &[("crates/golden/src/tmp_test.rs", 1)];
 
 /// Usos de producción que no son carpetas de test: no pasan por la
 /// guarda. Achicar esta lista es bienvenido; agrandarla, no.

@@ -2,160 +2,62 @@
 
 [![CI](https://github.com/mcalza96/mcview/actions/workflows/ci.yml/badge.svg)](https://github.com/mcalza96/mcview/actions/workflows/ci.yml)
 
-You have to change code you have not read. Documentation describes the system as it was when
-somebody wrote it down, and reading your way in does not scale — five files to answer one
-question, and the answer is only as good as which five you happened to open.
+You have to change code you have not read. **mcview computes, from today's AST, what is
+there, who uses it and what breaks if you change it** — in seconds, so the answer cannot
+be stale. One local binary; Python, TypeScript, Rust and Go; usable as a CLI or as an
+MCP server (`mcview --mcp`) for agents.
 
-mcview computes the answer instead. From today's AST, in seconds, so it cannot be stale.
+One question, answered from today's AST (real output on this repository, trimmed):
 
-One binary, one `.toml` in the project you measure. Python, TypeScript, Rust and Go. Usable as a
-CLI or as an MCP server (`mcview --mcp`).
+```
+  HEAT MAP — mcview-rust
+  expected usage mass, derived from structure (without executing anything)
 
-### What it is for, and what it is not
+  5 files concentrate 50% of usage · 15 hold 80%   (of 134)
 
-It exists to **orient whoever is about to work** — increasingly, an agent that does not hold the
-repository in its head. It says what is there so you build and audit with more discipline and
-less flailing, and faster than by opening twenty files to find the three that matter.
+  30.21% ██████████████████████████████████████████ crates/cli/src/main.rs
+   5.97% ████████                                   crates/cli/src/cmd_hook.rs
+   5.56% ███████                                    crates/facts/src/config.rs
+   4.88% ██████                                     crates/extract/src/cache.rs
+   4.67% ██████                                     crates/index/src/lib.rs
+   4.61% ██████                                     crates/cli/src/mcp.rs
+  … trimmed
+```
 
-That is the whole purpose. Everything it deliberately does *not* do follows from it:
-
-- **It is not a health check.** It has no opinion about quality. It reports mass, reachability,
-  duplication and cohesion; whether any of that is a *problem* depends on what the project is
-  for, and it does not know that.
-- **It does not decide, and it never authorises a change.** `DEAD_CANDIDATE` is a hypothesis,
-  not a deletion order. A duplicate is a shape, not debt.
-- **It does not replace reading the code.** It tells you *which* code to read — every view ends
-  pointing at a concrete path, precisely so you go and verify it.
-
-The decisions stay with the person. What this moves is the **cost of being disciplined**: what
-used to mean holding the repo in your head, or trusting documentation that drifted, becomes a
-measurement you can take in one command and cite.
-
-### When you would actually reach for it
-
-Six situations. If none of them is yours, you do not need this tool.
-
-**1 · I have to touch an area I do not know.** What is in there, who uses it, what it depends
-on, what breaks if I change it, and whether something like it already exists. This is the
-common case, and it replaces opening twenty files hoping three are the right ones.
-
-**2 · I am about to write something new.** Does this already exist under another name? A hook
-asks it for you before the write lands, in milliseconds. It is how you avoid adding the third
-function that does the same thing.
-
-**3 · I want to know what happens when something happens.** A user sends a message: what does
-it traverse, in what order, where does it branch, where does it jump to another repository —
-and, if the probe is on, how much of that actually ran. A graph tells you who calls whom; this
-tells you what happens first.
-
-**4 · I have to explain it to somebody who will not read the code.** Diagrams where every box
-and every arrow came from a measurement instead of from what you believe happens. For a
-manager, for someone joining, or for yourself reviewing work an AI produced.
-
-**5 · I want to clean up.** What nothing uses, what is duplicated, whether a file should be
-split, and whether the change you just made added or removed disorder.
-
-**6 · Operational questions.** Which process do I restart if I touch this. How do my
-repositories actually join — through HTTP routes, tool names, shared tables — which is exactly
-where call-graph analysis stops, because the junction is a string, not a call.
-
-### For agents: three moments, and evidence in every ticket
-
-An agent loses the repository twice: when the session starts, and every time its context is
-compacted. And it is about to write code at the moment it knows least about what is already
-there. mcview is built for those three moments:
-
-| moment | what the agent runs | what it gets |
-|---|---|---|
-| session start | `mcview` and `mcview --map` (or the `SessionStart` hook) | where the system goes, and whether the numbers are credible |
-| after a compaction | the hook's reminder, then `mcview --orient TARGET --no-twins` on the areas in play | the users and dependencies the compaction erased |
-| before a ticket | `mcview --orient TARGET --flow`, `mcview --exists FILE`, `mcview --duplicates TARGET`, `mcview --locks` | proof that it searched for duplicates and read the architecture before changing anything |
-
-The third moment leaves a trace. A ticket that changes code carries an **mcview evidence**
-block: each command and its pasted output, plus what mcview did not resolve and how that was
-covered instead. A structural figure in a ticket ("N callers", "reaches K symbols") comes from
-the query on the exact symbol, never from a grep of importers. The skill
-(`skills/mcview/SKILL.md`, "Ticket evidence") has the block to copy.
-
-Why the block and not a promise: on 2026-12-17, in a multi-agent repository, one ticket was
-scoped from "14 enqueue decisions" counted from importers of a module; the query on the symbol
-gave one decision called from three places, and a developer agent had been launched on the
-wrong scope. The same day, a session reported "I followed it with mcview" on a fix where the
-tool had in fact failed to resolve the target. Pasted output makes both visible.
-
----
-
-## How it works
-
-This section moved to [docs/design-notes.md](docs/design-notes.md); the formulas and the parameters measured rather than chosen are in [docs/THEORY.md](docs/THEORY.md).
-
----
-
-## How fast
-
-Full table in [docs/measurements.md](docs/measurements.md), regenerated with `cargo run -p xtask -- latencia`.
-
----
-
-## What it answers
-
-Full table in [docs/commands.md](docs/commands.md).
-
----
-
-## A complement, not a replacement
-
-Moved to [docs/design-notes.md](docs/design-notes.md).
-
----
+Read it against its caveat, not around it: that mass is structural centrality, measured
+not to predict execution. It says where the system goes, not what matters most.
 
 ## Install
 
-The tool is one Rust binary, `mcview`. Running it
-needs no interpreter and no package-manager modules — the Python, TypeScript,
-Rust and Go parsers are compiled into it, including for
-TypeScript projects.
-
-### One command (release binary, no Rust toolchain)
-
-macOS and Linux:
+Three commands to a first answer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh  # macOS/Linux
+mcview --init   # in your project: derives mcview.toml from what it already declares
+mcview          # the census: is DEAD_CANDIDATE plausible here?
 ```
 
-Windows (PowerShell):
+On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`.
+Options, manual download, building from source and first-run setup in full:
+[docs/install.md](docs/install.md).
 
-```powershell
-irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex
-```
+<details>
+<summary>Register mcview with your agent (MCP)</summary>
 
-Options (pin a version or a prefix, compile from source, manual download and update), the `mcview` skill (`skills/mcview/`) and first-run setup: [docs/install.md](docs/install.md).
-
-### As an MCP server
-
-The server is the same `mcview` binary over stdio (`mcview --mcp`), so any
-agent registers it the same way: one local server, then `projectPath` per
-call when it serves more than one repository.
+The server is the same binary over stdio (`mcview --mcp`); one global server, then pass
+`projectPath` per call when it serves more than one repository.
 
 ```bash
 claude mcp add -s user mcview -- mcview --mcp
 ```
 
-The same registration in each agent's own config file. Claude Code
-(`.mcp.json`):
-
 ```json
 {"mcpServers": {"mcview": {"command": "mcview", "args": ["--mcp"]}}}
 ```
 
-opencode (`opencode.json`):
-
 ```json
 {"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}
 ```
-
-Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.mcview]
@@ -163,67 +65,106 @@ command = "mcview"
 args = ["--mcp"]
 ```
 
-Verify it answers (one line over stdio returns the tool list):
+</details>
 
-```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp
-```
+## What it answers
 
----
+| question | command |
+|---|---|
+| I have to touch an area I do not know | `mcview --orient <target> --flow` |
+| Something like this may already exist | `mcview --exists <file>` |
+| What happens, in what order | `mcview --sequence <target> --all` |
+| How do my repositories join | `mcview --seams` |
+| What is unused here | `mcview --status DEAD_CANDIDATE` |
+| Explain it to someone who will not read the code | `mcview --blueprint` |
 
-## First run
+Every command also answers over MCP where a JSON result fits — MCP (14 tools), started
+as `mcview --mcp`. The full question-to-command table, with the latency and provenance
+queries, is in [docs/commands.md](docs/commands.md). How to read each output, and what
+each number does not claim, is in [docs/reading-output.md](docs/reading-output.md).
 
-Moved to [docs/install.md](docs/install.md).
+For agents there are three moments that matter — session start, after a compaction, and
+before a ticket (where each structural claim carries the pasted command as evidence).
+Hooks can put the orientation in front of the agent automatically:
+[docs/agent-hooks.md](docs/agent-hooks.md).
 
----
+## How it works
 
-## Reading the output
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/data-flow-dark.svg">
+  <img alt="Data flow: your code and mcview.toml feed per-file AST facts; facts resolve into one graph; every view reads that graph; the answer comes back as a CLI figure or MCP JSON." src="docs/data-flow-light.svg" width="830">
+</picture>
 
-Moved to [docs/reading-output.md](docs/reading-output.md).
+Inventoried per file, scoped, then resolved across files — and **every view reads that
+one graph without looking at the code again**. A walker seeded at the declared entry
+points spends its time where the system actually goes; that seeding is why `mcview.toml`
+entry points are the one thing you must declare. Paths run on unambiguous edges only.
+The formulas are in [docs/THEORY.md](docs/THEORY.md); the reasoning in
+[docs/design-notes.md](docs/design-notes.md).
 
----
+## What it is for, and what it is not
 
-## Locking a connection
+- **Not a health check.** It reports mass, reachability, duplication and cohesion; it has
+  no opinion about whether any of that is a problem.
+- **It does not decide.** `DEAD_CANDIDATE` is a hypothesis, not a deletion order, and a
+  duplicate is a shape, not debt. On a held-out set of repositories its precision is
+  6 of 21 (29%) — read it, then go and look at the code it points at.
+- **It does not replace reading.** Every view ends at a concrete path, so you can verify
+  the claim in three functions.
 
-Moved to [docs/locks-and-seams.md](docs/locks-and-seams.md).
+## Results
 
-## Crossing the repository boundary
+Findings external maintainers reviewed in public: a drifted copy of a hardened git
+environment unified across four places
+([agentrail-co/software-factory#148](https://github.com/agentrail-co/software-factory/pull/148),
+approved with green CI), and an `isRecord` helper copied with two behaviours
+([JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685),
+confirmed by a maintainer). Copies that drifted — not vulnerabilities.
 
-Moved to [docs/locks-and-seams.md](docs/locks-and-seams.md).
+| command | this workspace | openship (1.38M lines) |
+|---|---|---|
+| `--orient` | 0.29 s · 0.16 s CPU | 0.95 s · 1.15 s CPU |
+| `--sequence --all` | 0.10 s · 0.07 s CPU | 1.05 s · 1.04 s CPU |
+| `--status` | 0.36 s · 0.08 s CPU | 0.56 s · 0.69 s CPU |
+| cold analysis (first run) | 5.82 s · 9.95 s CPU | 34.47 s · 51.53 s CPU |
 
----
+Re-measured 2026-12-23 on a loaded machine (load average ~9), so wall-clock runs high;
+CPU time is the steadier figure.
 
-## The runtime census
+Full figures, dates and how to regenerate them: [docs/measurements.md](docs/measurements.md).
 
-Moved to [docs/runtime-census.md](docs/runtime-census.md).
+## A complement, not a replacement
 
----
-
-## The pre-write gate
-
-Moved to [docs/agent-hooks.md](docs/agent-hooks.md).
-
-## Agent hooks: orientation before the first read or edit
-
-Moved to [docs/agent-hooks.md](docs/agent-hooks.md).
-
----
-
-## Design notes
-
-Moved to [docs/design-notes.md](docs/design-notes.md).
-
-## Measured results
-
-Moved to [docs/measurements.md](docs/measurements.md).
-
----
+mcview is not a code retrieval engine. To find a symbol and read its source across many
+languages in milliseconds, use a pre-indexed index such as
+[codegraph](https://github.com/colbymchenry/codegraph) — measured against it, the two
+inventories agree to within 0.3% while their graphs answer different questions: *show
+me the code* against *what shape is this, and what is rotting*. Run both: ask the index
+where things are; ask mcview whether the shape holds. The full comparison, and why
+mcview cannot borrow the index, is in [docs/design-notes.md](docs/design-notes.md).
 
 ## Limits
 
-Moved to [docs/design-notes.md](docs/design-notes.md).
+- Structure, not execution: dynamic dispatch and name-loaded plugins are invisible.
+- Method calls in Rust resolve by name and stay mostly ambiguous.
+- Locks do not know the build graph; a broken lock across packages needs the manifest.
+- Mass does not predict execution (measured AUC 0.506 against a runtime probe).
 
----
+The rest, with the traps measured along the way:
+[docs/design-notes.md](docs/design-notes.md#limits).
+
+## Documentation
+
+- [docs/install.md](docs/install.md) — every install path and first-run setup.
+- [docs/commands.md](docs/commands.md) — every question and its command.
+- [docs/reading-output.md](docs/reading-output.md) — the output shapes and the caveats.
+- [docs/agent-hooks.md](docs/agent-hooks.md) — the pre-write gate and agent hooks.
+- [docs/locks-and-seams.md](docs/locks-and-seams.md) — locking a connection; crossing repos.
+- [docs/runtime-census.md](docs/runtime-census.md) — checking a census from a probe.
+- [docs/measurements.md](docs/measurements.md) — held-out validation and timings.
+- [docs/design-notes.md](docs/design-notes.md) — decisions, limits and internal notes.
+- [docs/THEORY.md](docs/THEORY.md) — formulas and measured parameters.
+- `skills/mcview/SKILL.md` — the agent skill shipped in this repository.
 
 ## License
 

@@ -46,7 +46,7 @@ So the question is never "CLI or MCP": it is which shape the answer has to take.
 |---|---|---|
 | who asks | an agent, mid-task | a person, or a hook, or a script |
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
-| the cost that matters | the warm query — ~0.1 s for `--orient` on this workspace, facts packed in one file (measured, see below) | the cold build — ~0.9 s for `--orient` here, paid per invocation unless the cache is used |
+| the cost that matters | the warm query — facts packed in one file (current times in [docs/measurements.md](measurements.md)) | the cold build — paid per invocation unless the cache is used |
 
 `--walkthrough`, `--atlas`, `--workshop` and `--cross` are CLI-only because an SVG or
 an interactive page does not fit in a JSON-RPC result. `--k`, `--hierarchy` and `--islands`

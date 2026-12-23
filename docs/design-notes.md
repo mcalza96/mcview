@@ -37,7 +37,7 @@ the system runs".
 That also explains the one thing you have to configure. Without declared roots there is nowhere
 to seed, and reachability declares the whole project dead.
 
-[`docs/THEORY.md`](docs/THEORY.md) has the formulas and the parameters that were measured rather
+[docs/THEORY.md](THEORY.md) has the formulas and the parameters that were measured rather
 than chosen.
 
 ### Two decisions that shape everything downstream
@@ -61,8 +61,8 @@ correct until it produced 64 false bypasses on routes that were in fact protecte
 measured 0.05% of mass and 50% of it had just run.
 
 So every number ships with what it does *not* claim — printed on the CLI, and as a `caveat` field
-on every MCP result. It is the most important content in this file, and it is [collected in one
-table below](#what-each-number-does-not-claim).
+on every MCP result. It is the most important content in this file, and the table is collected
+in [docs/reading-output.md](reading-output.md#what-each-number-does-not-claim).
 
 ---
 
@@ -264,3 +264,13 @@ Four lessons from the locks that shaped this suite still govern the Rust ones:
 
 Dated measurements in this file are quoted because they happened and do not change. Anything
 describing the current state of a repository is not quoted from memory — it is recomputed.
+
+---
+
+## Why tickets carry pasted mcview output
+
+Why the block and not a promise: on 2026-12-17, in a multi-agent repository, one ticket was
+scoped from "14 enqueue decisions" counted from importers of a module; the query on the symbol
+gave one decision called from three places, and a developer agent had been launched on the
+wrong scope. The same day, a session reported "I followed it with mcview" on a fix where the
+tool had in fact failed to resolve the target. Pasted output makes both visible.

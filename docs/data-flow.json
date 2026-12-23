@@ -1,0 +1,119 @@
+{
+ "schema_version": 1,
+ "diagram_type": "dataflow",
+ "meta": {
+  "title": "How mcview answers a question",
+  "output": "data-flow.html",
+  "locale": "en",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "legend": {
+   "mode": "hidden"
+  }
+ },
+ "stages": [
+  {
+   "label": "Source"
+  },
+  {
+   "label": "Parse"
+  },
+  {
+   "label": "Resolve"
+  },
+  {
+   "label": "Answer"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "code",
+   "type": "external",
+   "label": "Your code",
+   "stage": 0,
+   "row": 0
+  },
+  {
+   "id": "config",
+   "type": "database",
+   "label": "mcview.toml",
+   "stage": 0,
+   "row": 1
+  },
+  {
+   "id": "facts",
+   "type": "backend",
+   "label": "AST facts",
+   "stage": 1,
+   "row": 0
+  },
+  {
+   "id": "graph",
+   "type": "backend",
+   "label": "Graph",
+   "stage": 2,
+   "row": 0
+  },
+  {
+   "id": "views",
+   "type": "frontend",
+   "label": "Views",
+   "stage": 3,
+   "row": 0
+  },
+  {
+   "id": "answer",
+   "type": "frontend",
+   "label": "Answer",
+   "stage": 3,
+   "row": 1
+  }
+ ],
+ "flows": [
+  {
+   "id": "code-facts",
+   "from": "code",
+   "to": "facts",
+   "label": "source",
+   "variant": "emphasis",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "facts-graph",
+   "from": "facts",
+   "to": "graph",
+   "label": "facts",
+   "variant": "emphasis",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "graph-views",
+   "from": "graph",
+   "to": "views",
+   "label": "one graph",
+   "variant": "emphasis",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "views-answer",
+   "from": "views",
+   "to": "answer",
+   "label": "JSON + caveat",
+   "variant": "default",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "config-graph",
+   "from": "config",
+   "to": "graph",
+   "label": "roots seed the walk",
+   "variant": "security",
+   "fromSide": "right",
+   "toSide": "bottom"
+  }
+ ]
+}

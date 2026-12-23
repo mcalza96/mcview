@@ -122,6 +122,19 @@ Fourteen tools, listed above, served by the Rust binary (`crates/cli/src/mcp.rs`
 server is global, pass `projectPath`: one process serves many repositories, and without it the
 answer depends on the directory the client launched it from.
 
+### As an MCP server
+
+The server is the same `mcview` binary over stdio (`mcview --mcp`), so any
+agent registers it the same way: one local server, then `projectPath` per
+call when it serves more than one repository. The per-agent registration
+blocks live in the README's Install section, next to the one-command install.
+
+Verify it answers (one line over stdio returns the tool list):
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp
+```
+
 ---
 
 ## First run

@@ -1,38 +1,40 @@
 ## How fast
 
-Release build, two Rayon threads, on a 10-core machine with 16 GB of RAM: one row per command,
-one column per repository, each column named by what mcview measures in it (source files and
-lines). The small side is this workspace; the large side is the biggest repository of the
-regression corpus. The table is the verbatim output of `cargo run -p xtask -- latencia`, so it is
-regenerated, not trusted:
+Release build, two Rayon threads: one row per command, one column per repository, each column
+named by what mcview measures in it (source files and lines). The small side is this workspace;
+the large side is the biggest repository of the regression corpus. The table is the verbatim
+output of `cargo run -p xtask -- latencia`, re-measured once on 2026-12-23 over `ffcaf7e`
+(the previous table was from an older tree and slower hardware state), so it is regenerated,
+not trusted. The machine was loaded during this run (`uptime` load average 8.77 / 9.12 / 5.88),
+so wall-clock figures run high and CPU time is the steadier column to compare:
 
-| command | mcview (269 files · 102,678 lines) | openship (6,821 files · 1,379,795 lines) |
+| command | mcview (324 files · 125,696 lines) | openship (6,821 files · 1,379,795 lines) |
 |---|---|---|
-| `--json` (summary) | 0.10 s · 0.05 s CPU · 24 MB | 1.20 s · 0.73 s CPU · 226 MB |
-| `--map` | 0.09 s · 0.04 s CPU · 23 MB | 0.90 s · 0.73 s CPU · 228 MB |
-| `--orient` | 0.31 s · 0.15 s CPU · 35 MB | 2.66 s · 1.46 s CPU · 280 MB |
-| `--sequence` | 0.15 s · 0.04 s CPU · 23 MB | 1.50 s · 0.79 s CPU · 234 MB |
-| `--sequence --all` | 0.11 s · 0.04 s CPU · 23 MB | 4.93 s · 2.43 s CPU · 238 MB |
-| `--status` | 0.20 s · 0.19 s CPU · 75 MB | 4.26 s · 2.93 s CPU · 852 MB |
-| `--duplicates` | 0.05 s · 0.04 s CPU · 22 MB | 1.70 s · 0.64 s CPU · 223 MB |
-| `--exists` | 1.06 s · 0.73 s CPU · 27 MB | 4.35 s · 4.21 s CPU · 88 MB |
-| `--diff` | 0.24 s · 0.25 s CPU · 74 MB | 3.85 s · 2.55 s CPU · 781 MB |
-| `--blueprint` | 0.13 s · 0.12 s CPU · 24 MB | 10.21 s · 6.78 s CPU · 237 MB |
-| `--atlas` | 0.85 s · 0.39 s CPU · 55 MB | 44.12 s · 20.03 s CPU · 421 MB |
-| `--services` | 0.09 s · 0.04 s CPU · 22 MB | 12.91 s · 5.17 s CPU · 248 MB |
-| `--modules` | 0.06 s · 0.04 s CPU · 25 MB | 1.66 s · 0.91 s CPU · 237 MB |
-| `--islands` | 0.05 s · 0.04 s CPU · 23 MB | 1.88 s · 0.89 s CPU · 229 MB |
-| `--hierarchy` | 0.14 s · 0.04 s CPU · 22 MB | 2.46 s · 0.89 s CPU · 227 MB |
-| cold analysis (first run) | 7.93 s · 6.17 s CPU · 94 MB | 325.54 s · 231.73 s CPU · 736 MB |
+| `--json` (summary) | 0.06 s · 0.05 s CPU · 32 MB | 0.71 s · 0.48 s CPU · 203 MB |
+| `--map` | 0.06 s · 0.05 s CPU · 31 MB | 0.51 s · 0.46 s CPU · 205 MB |
+| `--orient` | 0.29 s · 0.16 s CPU · 43 MB | 0.95 s · 1.15 s CPU · 238 MB |
+| `--sequence` | 0.06 s · 0.05 s CPU · 32 MB | 0.35 s · 0.34 s CPU · 209 MB |
+| `--sequence --all` | 0.10 s · 0.07 s CPU · 33 MB | 1.05 s · 1.04 s CPU · 213 MB |
+| `--status` | 0.36 s · 0.08 s CPU · 42 MB | 0.56 s · 0.69 s CPU · 261 MB |
+| `--duplicates` | 0.08 s · 0.07 s CPU · 31 MB | 0.59 s · 0.47 s CPU · 199 MB |
+| `--exists` | 0.51 s · 0.44 s CPU · 31 MB | 0.59 s · 0.70 s CPU · 72 MB |
+| `--diff` | 1.13 s · 0.81 s CPU · 81 MB | 11.36 s · 10.27 s CPU · 815 MB |
+| `--blueprint` | 0.32 s · 0.14 s CPU · 34 MB | 0.89 s · 0.88 s CPU · 214 MB |
+| `--atlas` | 0.59 s · 0.55 s CPU · 65 MB | 4.55 s · 4.50 s CPU · 508 MB |
+| `--services` | 0.19 s · 0.09 s CPU · 31 MB | 0.58 s · 0.57 s CPU · 225 MB |
+| `--modules` | 0.21 s · 0.18 s CPU · 32 MB | 0.71 s · 0.38 s CPU · 212 MB |
+| `--islands` | 0.32 s · 0.25 s CPU · 32 MB | 0.26 s · 0.25 s CPU · 202 MB |
+| `--hierarchy` | 0.09 s · 0.05 s CPU · 31 MB | 8.11 s · 0.27 s CPU · 200 MB |
+| cold analysis (first run) | 5.82 s · 9.95 s CPU · 106 MB | 34.47 s · 51.53 s CPU · 727 MB |
 
-`--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of mcview: `crates/graph/src/lib.rs`.
+`--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of mcview: `crates/extract/src/rust_extract.rs`.
 `--orient`, `--sequence`, `--sequence --all` and `--exists` run on the largest file of openship: `packages/adapters/src/runtime/docker.ts`.
 
 These times were taken while other processes were running on the machine: wall-clock time can be
 lower on an idle one, and CPU time is the steadier figure to compare.
 
 The first run in a new repository is the cold analysis (last row): there is no cache yet, so it
-pays extraction and global resolution once — about five minutes on the 1.4M-line repository,
+pays extraction and global resolution once — tens of seconds on the 1.4M-line repository,
 seconds here. Every other row runs warm, after one prior run: that is the cost of a query in an
 agent's edit-ask loop. `--views` is the calibration mode (weights, the k sweep, the structural +
 lexical + evolutionary pass) and costs more than any row here, so it is not in the table.

@@ -649,10 +649,10 @@ fn extraer_invocaciones(texto: &str) -> Vec<Invocacion> {
     out
 }
 
-/// Opciones reales por comando, medidas del binario compilado: la línea
-/// `usage:` de `mcview --help` separa los comandos con ` | ` y cada
-/// segmento trae sus opciones; el `--help` propio de cada subcomando las
-/// confirma. Nada de listas a mano.
+/// Opciones reales por comando, medidas del binario compilado: la primera
+/// línea de `mcview --help` nombra los comandos separados con ` | `, y cada
+/// línea `mcview …` de los grupos trae las opciones del suyo; el `--help`
+/// propio de cada subcomando las confirma. Nada de listas a mano.
 fn flags_por_comando() -> BTreeMap<String, BTreeSet<String>> {
     static POR: OnceLock<BTreeMap<String, BTreeSet<String>>> = OnceLock::new();
     POR.get_or_init(|| {
@@ -665,8 +665,10 @@ fn flags_por_comando() -> BTreeMap<String, BTreeSet<String>> {
         let texto = String::from_utf8_lossy(&out.stdout).into_owned();
         let linea_uso = texto.lines().next().expect("el --help trae usage:");
         let mut mapa: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for seg_crudo in linea_uso.split(" | ") {
-            let seg = seg_crudo.trim();
+        let por_comando = texto.lines().skip(1).map(str::trim).filter(|l| l.starts_with("mcview"));
+        for seg_crudo in linea_uso.split(" | ").chain(por_comando) {
+            // Tres espacios separan la sintaxis de su descripción.
+            let seg = seg_crudo.split("   ").next().unwrap_or("").trim();
             let desde = seg
                 .find("mcview")
                 .unwrap_or_else(|| panic!("segmento de uso sin mcview: {seg}"));

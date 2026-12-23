@@ -71,6 +71,16 @@ pub struct Findings {
     pub n_go: usize,
     /// Ruta del módulo del `go.mod` raíz (`""` sin `go.mod`, T-RUST-19AL).
     pub go_module: String,
+    /// Archivos Go `package main` con `func main()` (T-ONB-01): no de
+    /// test, no generados, no bajo carpetas de ejemplo. Van a `dirs` y a
+    /// `product_dirs` como los bins de Rust, con su procedencia al lado:
+    /// Go ejecuta ese `main` sin que nadie lo llame.
+    pub go_bins: Vec<(String, String)>,
+    /// Carpetas de paquete de una biblioteca Go (T-ONB-01): módulo sin
+    /// ningún `main`. Cada entrada es una carpeta (sin recursión) cuyos
+    /// nombres exportados son la API; se escribe como la clave nueva
+    /// `[roots] go_packages`, nunca en `dirs`. Bajo `internal/` no entra.
+    pub go_packages: Vec<(String, String)>,
     /// (name, uses, nfiles, example)
     pub decorators: Vec<(String, usize, usize, String)>,
     pub maybe_decorators: Vec<(String, usize, usize, String)>,
@@ -167,6 +177,8 @@ pub fn has_real_root(f: &Findings) -> bool {
         || f.convention_roots.as_ref().is_some_and(|v| !v.is_empty())
         || !f.rust_bins.is_empty()
         || !f.rust_libs.is_empty()
+        || !f.go_bins.is_empty()
+        || !f.go_packages.is_empty()
         || !f.example_dirs.is_empty()
         || !f.test_dirs.is_empty()
         || !f.test_files.is_empty()

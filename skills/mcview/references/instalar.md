@@ -236,8 +236,7 @@ echo '{"hook_event_name":"SessionStart","cwd":"'"$PWD"'"}' | mcview hook
 
 ## Verify it answers
 
-One line over stdio must return the tool list (14 tools today; the count is
-locked by the gate test, so if it ever drifts, the gate says so first):
+One line over stdio must return the tool list:
 
 ```bash
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | mcview --mcp

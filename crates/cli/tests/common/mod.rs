@@ -83,8 +83,12 @@ pub fn temp_base() -> PathBuf {
     }
 }
 
+/// A fresh directory on every call: two tests of one binary run at the
+/// same time in one process, so the name alone is not unique.
 pub fn fixture(name: &str) -> PathBuf {
-    let dir = temp_base().join(format!("mcview-cli-{name}-{}", std::process::id()));
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = temp_base().join(format!("mcview-cli-{name}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

@@ -127,8 +127,11 @@ struct Args {
     pub(crate) atlas: bool,
     // T-DIA-01: `--diagram [--archify] [--min-refs N]` — the module
     // diagram model exported to archify JSON.
+    // T-DIA-02: without `--archify`, `--diagram` draws the native
+    // page; with `--svg` it prints only the SVG.
     pub(crate) diagram: bool,
     pub(crate) archify: bool,
+    pub(crate) svg: bool,
     pub(crate) min_refs: Option<usize>,
     pub(crate) services: bool,
     pub(crate) no_consumer: bool,
@@ -197,7 +200,7 @@ Debt and health:
 
 Drawings and workspace views:
   mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
-  mcview --diagram [--archify] [--min-refs N]   archify JSON of the module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. Without --archify it exits 2 for now
+  mcview --diagram [--archify|--svg] [--min-refs N]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page
   mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
   mcview --seams                      the literals joining this project to others
   mcview --services                   what runs in each process (what to restart)
@@ -245,7 +248,7 @@ const KNOWN: &[&str] = &[
     "--views", "--weights", "--islands", "--hierarchy", "--k", "--modules",
     "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
-    "--atlas", "--diagram", "--archify", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
+    "--atlas", "--diagram", "--archify", "--svg", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
     "--reach", "--cross", "--calls", "--check-dead", "--procedencia", "--root", "--symbols",
     "--json-stdin", "--git", "--help", "hook", "skill", "setup", "doctor", "update",
 ];
@@ -438,6 +441,7 @@ fn parse_args() -> Args {
             "--atlas" => a.atlas = true,
             "--diagram" => a.diagram = true,
             "--archify" => a.archify = true,
+            "--svg" => a.svg = true,
             "--min-refs" => {
                 let v = next_value("--min-refs");
                 a.min_refs = Some(

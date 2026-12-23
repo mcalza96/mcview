@@ -140,7 +140,7 @@ Codex still reads a copy in the deprecated `$CODEX_HOME/skills/mcview/`
 (default `~/.codex/skills/mcview/`): new installs go to `~/.agents/skills/`,
 and `update` and `--remove` still handle an intact copy in the old folder.
 
-Fourteen tools, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
+The tools are served by the Rust binary (`crates/cli/src/mcp.rs`). When the
 server is global, pass `projectPath`: one process serves many repositories, and without it the
 answer depends on the directory the client launched it from.
 

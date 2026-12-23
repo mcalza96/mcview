@@ -1117,9 +1117,9 @@ fn go_plus_line(line: &str) -> Option<String> {
 /// Las condiciones de plataforma del encabezado del archivo
 /// (T-RUST-19AN): expresiones `//go:build` y líneas `// +build`
 /// antes de la primera línea de código. Varias líneas `+build`
-/// van en OR; una línea anulada anula solo su aporte cuando hay
-/// una `//go:build` que sí demuestra, pero dos líneas `+build`
-/// con una anulada no demuestran nada juntas.
+/// se exigen todas (`all(…)`, como su `//go:build` equivalente);
+/// una línea que no demuestra plataforma no aporta, pero las
+/// demás siguen valiendo.
 fn go_build_conds(src: &str) -> Vec<String> {
     let mut build_exprs: Vec<String> = Vec::new();
     let mut plus_lines: Vec<String> = Vec::new();
@@ -1148,23 +1148,14 @@ fn go_build_conds(src: &str) -> Vec<String> {
         }
     }
     if !plus_lines.is_empty() {
-        let mut lines: Vec<String> = Vec::new();
-        let mut ok = true;
-        for l in &plus_lines {
-            match go_plus_line(l) {
-                Some(p) => lines.push(p),
-                None => {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok {
-            if lines.len() == 1 {
-                out.push(lines.into_iter().next().expect("una"));
-            } else if !lines.is_empty() {
-                out.push(format!("any({})", lines.join(", ")));
-            }
+        let lines: Vec<String> = plus_lines
+            .iter()
+            .filter_map(|l| go_plus_line(l))
+            .collect();
+        if lines.len() == 1 {
+            out.push(lines.into_iter().next().expect("una"));
+        } else if !lines.is_empty() {
+            out.push(format!("all({})", lines.join(", ")));
         }
     }
     out

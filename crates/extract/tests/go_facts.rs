@@ -386,6 +386,37 @@ fn go_build_vieja_equivale_a_la_nueva() {
 }
 
 #[test]
+fn go_plus_build_dos_lineas_exigen_ambas() {
+    // #325: dos líneas `// +build` se cumplen a la vez, igual que su
+    // `//go:build` con `&&`; una línea sin plataforma no anula a la otra.
+    let conds = |tag: String| {
+        let src = format!("{tag}\n\npackage red\n\nfunc dial() string {{\n\treturn \"tcp\"\n}}\n");
+        cfgs_de(&extract_go(&src).expect("go extrae"), "dial")
+    };
+    let esperado = vec!["all(target_os = \"linux\", target_arch = \"amd64\")".to_owned()];
+    assert_eq!(
+        conds("// +build linux\n// +build amd64".to_owned()),
+        esperado,
+        "dos líneas +build"
+    );
+    assert_eq!(
+        conds("//go:build linux && amd64".to_owned()),
+        esperado,
+        "equivalente go:build"
+    );
+    assert_eq!(
+        conds("// +build cgo\n// +build linux".to_owned()),
+        vec!["target_os = \"linux\"".to_owned()],
+        "línea cgo no anula a linux"
+    );
+    assert_eq!(
+        conds("// +build linux,\n// +build amd64".to_owned()),
+        vec!["target_arch = \"amd64\"".to_owned()],
+        "línea mal escrita no anula a amd64"
+    );
+}
+
+#[test]
 fn go_branches_nombran_el_if_y_su_brazo() {
     // AUD-14: `<línea del if>#si|no` sobre las líneas de cada brazo, como la
     // fila Python; dos `if` independientes no comparten condicional y el

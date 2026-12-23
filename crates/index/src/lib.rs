@@ -54,6 +54,7 @@ use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
 use rayon::prelude::*;
+pub use seams::WorkspaceSeams;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1340,12 +1341,9 @@ impl Index {
 
     /// Catalogs of every workspace project declaring `[seams]`, by
     /// project name (`mcview.py --bridges` / `--cross` inputs;
-    /// `views/seams.py:workspace_catalogs`), and the language of each: an
-    /// empty catalog means something else where seams are not detected.
-    pub fn bridges_catalogs(
-        config_dir: &Path,
-    ) -> (BTreeMap<String, mcview_views::seams::Catalog>, BTreeMap<String, String>) {
-        let mut out = (BTreeMap::new(), BTreeMap::new());
+    /// `views/seams.py:workspace_catalogs`), and which ones do not declare it.
+    pub fn bridges_catalogs(config_dir: &Path) -> seams::WorkspaceSeams {
+        let mut out = seams::WorkspaceSeams::default();
         let Ok(entries) = std::fs::read_dir(config_dir) else {
             return out;
         };
@@ -1355,7 +1353,7 @@ impl Index {
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml"))
+                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml") && n != "mcview.workspace.toml")
             })
             .collect();
         paths.sort();
@@ -1364,13 +1362,14 @@ impl Index {
                 continue;
             };
             if !seams::declared(&cfg) {
+                out.undeclared.push(cfg.name);
                 continue;
             }
             let Ok(idx) = Index::open(&path) else {
                 continue;
             };
-            out.0.insert(cfg.name.clone(), idx.seams_catalog());
-            out.1.insert(cfg.name, cfg.language);
+            out.catalogs.insert(cfg.name.clone(), idx.seams_catalog());
+            out.languages.insert(cfg.name, cfg.language);
         }
         out
     }
@@ -1384,7 +1383,7 @@ impl Index {
     ) -> mcview_views::seams::Crossings {
         let own_name = self.cfg.name.clone();
         let own = self.seams_catalog();
-        let (mut otros, _) = Self::bridges_catalogs(config_dir);
+        let mut otros = Self::bridges_catalogs(config_dir).catalogs;
         otros.remove(&own_name);
         mcview_views::seams::crossings(&own, files, &otros)
     }

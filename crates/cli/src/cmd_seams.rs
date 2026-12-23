@@ -1,6 +1,6 @@
 use super::Ctx;
-use mcview_views::seams::Catalog;
-use std::collections::BTreeMap;
+use mcview_index::WorkspaceSeams;
+use mcview_views::seams::{Bridge, Catalog};
 
 /// Por qué un catálogo declarado salió vacío: el lenguaje no se lee, o la
 /// declaración no calza con nada. `None` cuando hay algo que mostrar o no
@@ -27,14 +27,27 @@ pub(crate) fn why_empty(name: &str, language: &str, cat: &Catalog) -> Option<Str
     ))
 }
 
-/// [`why_empty`] de cada proyecto del workspace.
-pub(crate) fn why_empty_each(
-    cats: &BTreeMap<String, Catalog>,
-    languages: &BTreeMap<String, String>,
-) -> Vec<String> {
-    cats.iter()
-        .filter_map(|(name, cat)| why_empty(name, languages.get(name)?, cat))
-        .collect()
+/// Lo que `--bridges` y `mcview_seams` dicen además de los puentes: qué
+/// proyecto declara costuras y no tiene ninguna y, si no hay puentes, por qué.
+/// Solo culpa a la declaración cuando de verdad falta, y nombra dónde.
+pub(crate) fn bridges_notes(ws: &WorkspaceSeams, bridges: &[Bridge]) -> Vec<String> {
+    let mut notes: Vec<String> = ws
+        .catalogs
+        .iter()
+        .filter_map(|(name, cat)| why_empty(name, ws.languages.get(name)?, cat))
+        .collect();
+    if !bridges.is_empty() {
+        return notes;
+    }
+    let mut projects = ws.catalogs.keys().chain(&ws.undeclared);
+    if let (Some(only), None) = (projects.next(), projects.next()) {
+        notes.push(format!("none. {only} is the only project here: a bridge needs two."));
+    } else if !ws.undeclared.is_empty() {
+        notes.push(format!("none. `[seams]` is undeclared on one side: {}.", ws.undeclared.join(", ")));
+    } else if notes.is_empty() {
+        notes.push("none. Every project declares `[seams]`, and no literal of one matches another's.".to_owned());
+    }
+    notes
 }
 
 /// El catálogo como JSON, el mismo en `--seams --json` y en `mcview_seams`.

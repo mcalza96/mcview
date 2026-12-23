@@ -10,6 +10,19 @@
 use crate::Index;
 use mcview_views::seams::{Catalog, ProjectInput, PyObservations, SeamsConfig, TsObservations};
 use rayon::prelude::*;
+use std::collections::BTreeMap;
+
+/// What the projects of one workspace bring to `--bridges`.
+#[derive(Default)]
+pub struct WorkspaceSeams {
+    /// By project name, only those declaring `[seams]`.
+    pub catalogs: BTreeMap<String, Catalog>,
+    /// Of each one in `catalogs`: an empty catalog means something else
+    /// where seams are not detected.
+    pub languages: BTreeMap<String, String>,
+    /// The projects with a config and no `[seams]`.
+    pub undeclared: Vec<String>,
+}
 
 /// Whether the project declares `[seams]` at all.
 pub(crate) fn declared(cfg: &mcview_facts::Config) -> bool {

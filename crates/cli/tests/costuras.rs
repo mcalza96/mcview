@@ -177,6 +177,30 @@ fn an_empty_catalog_says_why() {
     assert_eq!(p["bridges_notes"].as_array().unwrap().len(), 1, "{p}");
 }
 
+/// Sin puentes, el motivo sale de lo que cada proyecto declara, y es el mismo
+/// en la terminal, en `--json` y por el MCP.
+#[test]
+fn no_bridges_says_why_and_blames_only_a_missing_declaration() {
+    let d = workspace("costuras-sin-puentes");
+    write(&d.0, "mcview.workspace.toml", "[workspace]\nname = \"w\"\n");
+    let check = |why: &str| {
+        let (_, out, _) = run(&d.0, &["--bridges"]);
+        assert!(out.contains(&format!("  {why}\n")), "{out}");
+        assert_eq!(out.contains("undeclared"), why.contains("undeclared"), "{out}");
+        let (_, out, err) = run(&d.0, &["--bridges", "--json"]);
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!([]));
+        assert!(err.contains(why), "{err}");
+        let p = mcp(&d.0, "mcview_seams", json!({"workspace": true}));
+        assert_eq!((&p["bridges"], &p["bridges_notes"]), (&json!([]), &json!([why])));
+    };
+    write(&d.0, "mcview.toml", BACK);
+    check("none. `[seams]` is undeclared on one side: back.");
+    write(&d.0, "mcview.toml", &format!("{BACK}[seams]\ntouches_rpc = [\"rpc\"]\n"));
+    check("none. Every project declares `[seams]`, and no literal of one matches another's.");
+    std::fs::remove_file(d.0.join("mcview.front.toml")).unwrap();
+    check("none. back is the only project here: a bridge needs two.");
+}
+
 #[test]
 fn a_language_without_detection_says_so() {
     let d = Dir(fixture("costuras-rust"));

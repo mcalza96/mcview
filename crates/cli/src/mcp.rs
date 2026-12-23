@@ -934,10 +934,10 @@ fn tool_seams(
         v["note"] = Value::String(why);
     }
     if args.get("workspace").is_some_and(truthy) {
-        let (cats, languages) = Index::bridges_catalogs(&crate::cmd_common::config_dir_abs(cfg_path));
-        v["bridges"] =
-            serde_json::to_value(mcview_views::seams::join(&cats)).unwrap_or(Value::Null);
-        let notes = crate::cmd_seams::why_empty_each(&cats, &languages);
+        let ws = Index::bridges_catalogs(&crate::cmd_common::config_dir_abs(cfg_path));
+        let bridges = mcview_views::seams::join(&ws.catalogs);
+        let notes = crate::cmd_seams::bridges_notes(&ws, &bridges);
+        v["bridges"] = serde_json::to_value(bridges).unwrap_or(Value::Null);
         if !notes.is_empty() {
             v["bridges_notes"] = serde_json::json!(notes);
         }

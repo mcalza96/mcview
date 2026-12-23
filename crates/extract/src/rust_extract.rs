@@ -2638,7 +2638,10 @@ fn local_type_env<'a>(
             }
         }
     }
-    let mut stack: Vec<Node> = children_of(fn_node);
+    // En el orden en que se escribe: la cadena de un `let` sale de las
+    // ligaduras anteriores, y al revés tomaba el tipo ya sombreado
+    // (`let p = otra(); let x = p.m();` con un parámetro `p`).
+    let mut stack: Vec<Node> = children_of(fn_node).into_iter().rev().collect();
     while let Some(n) = stack.pop() {
         match n.kind() {
             "function_item" | "function_signature_item" => continue,
@@ -2727,7 +2730,7 @@ fn local_type_env<'a>(
                     );
                     bind_pattern(&mut events, pat);
                     // El valor también se recorre: puede traer un `match`.
-                    stack.extend(children_of(n));
+                    stack.extend(children_of(n).into_iter().rev());
                     continue;
                 }
                 // T-RUST-19BD: primero lo que el archivo ya sabe (19CO);
@@ -2894,7 +2897,7 @@ fn local_type_env<'a>(
             }
             _ => {}
         }
-        stack.extend(children_of(n));
+        stack.extend(children_of(n).into_iter().rev());
     }
     let env = events
         .into_iter()

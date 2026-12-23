@@ -303,3 +303,61 @@ pub fn arrancar() -> i32 { let x = hace(); x.meter() }\n";
         "dos `hace` sin resolver: ninguna firme: {f:?}"
     );
 }
+
+/// La cadena de un `let` sale de la ligadura anterior más cercana, no del
+/// parámetro que ella tapa.
+#[test]
+fn un_let_encadenado_usa_la_ligadura_que_tapa_al_parametro() {
+    let uso = "use crate::definiciones::{Arca, Balde};\n\
+use crate::vuelta::hacer_vuelta;\n\
+pub fn arrancar(p: Balde) -> i32 {\n    \
+    let p = hacer_vuelta();\n    \
+    let x = p.arca();\n    \
+    let y = x.balde();\n    \
+    let n = y.meter();\n    \
+    n + x.meter()\n\
+}\n\
+pub fn sombra(p: Arca) -> i32 { let p = hacer_vuelta(); let x = p.balde(); x.meter() }\n";
+    let vuelta = "use crate::definiciones::Arca;\n\
+pub struct Vuelta { pub n: i32 }\n\
+impl Vuelta {\n    \
+    pub fn arca(&self) -> Arca { Arca { n: 1 } }\n    \
+    pub fn balde(&self) -> Arca { Arca { n: 2 } }\n\
+}\n\
+pub fn hacer_vuelta() -> Vuelta { Vuelta { n: 0 } }\n";
+    let g = grafo(&[
+        (DEF_REL, DEFINICIONES),
+        ("crates/fx/src/vuelta.rs", vuelta),
+        (USO_REL, uso),
+    ]);
+    let mut meters: Vec<String> = g
+        .symbols
+        .values()
+        .filter(|s| s.name == "meter")
+        .map(|s| s.id())
+        .collect();
+    meters.sort_by_key(|id| g.symbols[id].line);
+    let (de_arca, de_balde) = (&meters[0], &meters[1]);
+    let f = firmes(&g, &id_de(&g, USO_REL, "arrancar"));
+    assert!(f.contains(de_arca) && f.contains(de_balde), "cadena de tres `let`: {f:?}");
+    let f = firmes(&g, &id_de(&g, USO_REL, "sombra"));
+    assert!(
+        f.contains(de_arca) && !f.contains(de_balde),
+        "`p` es la `Vuelta` que tapa al parámetro: {f:?}"
+    );
+}
+
+/// Con dos tipos homónimos, el método de uno no se le presta al otro.
+#[test]
+fn el_metodo_del_homonimo_no_firma() {
+    let a = "pub struct Arca { pub n: i32 }\nimpl Arca { pub fn nueva() -> Self { Arca { n: 0 } } }\n";
+    let b = "pub struct Arca { pub n: i32 }\nimpl Arca { pub fn solo_b(&self) -> i32 { 1 } }\n";
+    let uso = "use crate::a::Arca;\npub fn arrancar() -> i32 { let x = Arca::nueva(); x.solo_b() }\n";
+    let g = grafo(&[
+        ("crates/fx/src/a.rs", a),
+        ("crates/fx/src/b.rs", b),
+        (USO_REL, uso),
+    ]);
+    let f = firmes(&g, &id_de(&g, USO_REL, "arrancar"));
+    assert!(!f.contains(&id_de(&g, "crates/fx/src/b.rs", "solo_b")), "{f:?}");
+}

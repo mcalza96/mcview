@@ -2356,7 +2356,7 @@ fn tipo_de_receptor_diferido(
     for d in &facts.deferred_receivers {
         if d.line as i64 == line && d.method == method {
             if let Some(id) = evaluar_cadena(&d.steps, decls, rets, idx, g, ctx)
-                .filter(|&id| tipo_tiene_metodo(idx, id, method))
+                .filter(|&id| tipo_tiene_metodo(g, idx, id, method))
             {
                 let tipo = match idx.symmod(id) {
                     Some(m) if !m.is_empty() => format!("{m}::{}", idx.name(id)),
@@ -2372,17 +2372,25 @@ fn tipo_de_receptor_diferido(
 /// T-RUST-19BD (Do 3): el tipo resuelto tiene al menos un método con
 /// ese nombre (dueño por nombre o trait del `impl`). Sin método propio
 /// —un `Clone` derivado, un método de std— no hay ruta sintética: el
-/// reparto de siempre no debe firmar al único homónimo lejano.
-fn tipo_tiene_metodo(idx: &ResolveIndex, type_id: SymId, method: &str) -> bool {
+/// reparto de siempre no debe firmar al único homónimo lejano. El dueño
+/// se guarda por nombre, así que con dos tipos homónimos el método solo
+/// cuenta si vive en el módulo del tipo resuelto.
+fn tipo_tiene_metodo(g: &Graph, idx: &ResolveIndex, type_id: SymId, method: &str) -> bool {
     let Some((_, ids)) = idx.by_name_targets(method) else {
         return false;
     };
     let tname = idx.name(type_id);
+    let homonimos = idx.by_name_targets(tname).map_or(0, |(_, ts)| {
+        ts.iter()
+            .filter(|&&t| g.symbols[idx.sym_key(t)].kind == "type")
+            .count()
+    });
     ids.iter().any(|&id| {
-        idx.dueno(id).is_some_and(|d| idx.sym_key(d) == tname)
-            || idx
-                .impl_traits(id)
-                .is_some_and(|ts| ts.iter().any(|&t| idx.sym_key(t) == tname))
+        (homonimos < 2 || idx.symmod(id) == idx.symmod(type_id))
+            && (idx.dueno(id).is_some_and(|d| idx.sym_key(d) == tname)
+                || idx
+                    .impl_traits(id)
+                    .is_some_and(|ts| ts.iter().any(|&t| idx.sym_key(t) == tname)))
     })
 }
 

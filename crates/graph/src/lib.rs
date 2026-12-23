@@ -3329,56 +3329,72 @@ fn refer_rust_inner(
                     Some((m, l)) => (m, l),
                     None => ("", ruta.as_str()),
                 };
-                let Some((_, candidatos)) = idx.by_name_targets(rname) else {
-                    continue;
-                };
-                let exactos: Vec<SymId> = candidatos
-                    .iter()
-                    .copied()
-                    .filter(|&t| {
-                        let modu = idx.symmod(t).unwrap_or("");
-                        let base = match &macro_crate {
-                            Some(c) if modu == c.as_str() => "",
-                            Some(c) => modu
-                                .strip_prefix(c.as_str())
-                                .and_then(|r| r.strip_prefix("::"))
-                                .unwrap_or(modu),
-                            None => modu,
-                        };
-                        base == rmods
-                    })
-                    .collect();
-                if !exactos.is_empty() {
-                    let cuota2 = fuerza / exactos.len() as f64;
-                    let uni2 = exactos.len() == 1;
-                    out.begin_site(name, "qualified-path", None);
-                    out.emit_symbol_edges(
-                        source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
-                    );
-                    continue;
+                // T-RUST-19EQ (B): además del método (último segmento), si
+                // el penúltimo nombra un tipo o trait en mayúscula
+                // (`$crate::error::Limpia::limpia(…)` dentro de una
+                // repetición `$(…)`) su calificador también es uso de esa
+                // ruta en este sitio — el mismo criterio `qualifier_of` del
+                // extractor para el caso mismo-archivo —; sin esto el
+                // método vivía y el trait salía DEAD_CANDIDATE. Un
+                // penúltimo en minúscula es un módulo: no suma nada.
+                let mut buscados: Vec<(&str, &str)> = vec![(rmods, rname)];
+                if let Some((qmods, qname)) = rmods.rsplit_once("::") {
+                    if qname.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                        buscados.push((qmods, qname));
+                    }
                 }
-                let mismos: Vec<SymId> = candidatos
-                    .iter()
-                    .copied()
-                    .filter(|&t| {
-                        // Sin crate conocido en ambos lados es el mismo
-                        // crate (proyecto de un solo crate): vale débil.
-                        let tc = ctx
-                            .crate_dir(idx.file(t))
-                            .map(|d| d.replace('-', "_"));
-                        match (&macro_crate, &tc) {
-                            (Some(mc), Some(tc)) => mc == tc,
-                            (None, None) => true,
-                            _ => false,
-                        }
-                    })
-                    .collect();
-                if !mismos.is_empty() {
-                    let cuota2 = fuerza / mismos.len() as f64;
-                    out.begin_site(name, "by-name-only", None);
-                    out.emit_symbol_edges(
-                        source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
-                    );
+                for (mods_buscados, nombre_buscado) in buscados {
+                    let Some((_, candidatos)) = idx.by_name_targets(nombre_buscado) else {
+                        continue;
+                    };
+                    let exactos: Vec<SymId> = candidatos
+                        .iter()
+                        .copied()
+                        .filter(|&t| {
+                            let modu = idx.symmod(t).unwrap_or("");
+                            let base = match &macro_crate {
+                                Some(c) if modu == c.as_str() => "",
+                                Some(c) => modu
+                                    .strip_prefix(c.as_str())
+                                    .and_then(|r| r.strip_prefix("::"))
+                                    .unwrap_or(modu),
+                                None => modu,
+                            };
+                            base == mods_buscados
+                        })
+                        .collect();
+                    if !exactos.is_empty() {
+                        let cuota2 = fuerza / exactos.len() as f64;
+                        let uni2 = exactos.len() == 1;
+                        out.begin_site(name, "qualified-path", None);
+                        out.emit_symbol_edges(
+                            source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
+                        );
+                        continue;
+                    }
+                    let mismos: Vec<SymId> = candidatos
+                        .iter()
+                        .copied()
+                        .filter(|&t| {
+                            // Sin crate conocido en ambos lados es el mismo
+                            // crate (proyecto de un solo crate): vale débil.
+                            let tc = ctx
+                                .crate_dir(idx.file(t))
+                                .map(|d| d.replace('-', "_"));
+                            match (&macro_crate, &tc) {
+                                (Some(mc), Some(tc)) => mc == tc,
+                                (None, None) => true,
+                                _ => false,
+                            }
+                        })
+                        .collect();
+                    if !mismos.is_empty() {
+                        let cuota2 = fuerza / mismos.len() as f64;
+                        out.begin_site(name, "by-name-only", None);
+                        out.emit_symbol_edges(
+                            source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
+                        );
+                    }
                 }
             }
             // T-RUST-19EG: las llamadas peladas del cuerpo invocado

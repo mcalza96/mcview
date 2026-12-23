@@ -417,6 +417,39 @@ fn go_plus_build_dos_lineas_exigen_ambas() {
 }
 
 #[test]
+fn go_build_negacion_solo_si_completa() {
+    // #326: una negación vale solo si lo negado se entendió completo.
+    // Si dentro se descartó un término (`cgo`), la negación no
+    // demuestra nada; fuera de la negación el descarte sigue como hoy.
+    let conds = |expr: &str| {
+        let src = format!("//go:build {expr}\n\npackage red\n\nfunc dial() string {{\n\treturn \"tcp\"\n}}\n");
+        cfgs_de(&extract_go(&src).expect("go extrae"), "dial")
+    };
+    for (expr, esperado) in [
+        ("!(linux && cgo)", vec![]),
+        ("!(linux || cgo)", vec![]),
+        ("!(!(linux && cgo))", vec![]),
+        ("!cgo", vec![]),
+        ("!linux", vec!["not(target_os = \"linux\")".to_owned()]),
+        (
+            "!(linux && amd64)",
+            vec!["not(all(target_os = \"linux\", target_arch = \"amd64\"))".to_owned()],
+        ),
+        (
+            "!!linux",
+            vec!["not(not(target_os = \"linux\"))".to_owned()],
+        ),
+        ("linux && cgo", vec!["target_os = \"linux\"".to_owned()]),
+        (
+            "!(linux && cgo) && amd64",
+            vec!["target_arch = \"amd64\"".to_owned()],
+        ),
+    ] {
+        assert_eq!(conds(expr), esperado, "go:build {expr}");
+    }
+}
+
+#[test]
 fn go_branches_nombran_el_if_y_su_brazo() {
     // AUD-14: `<línea del if>#si|no` sobre las líneas de cada brazo, como la
     // fila Python; dos `if` independientes no comparten condicional y el

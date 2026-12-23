@@ -1022,7 +1022,13 @@ fn go_build_tokens(src: &str) -> Vec<String> {
 /// `target_os` / `target_arch` / `unix`). `None` no demuestra
 /// plataforma: un término desconocido en OR anula la rama (podría
 /// cubrirlo todo), en AND se ignora (lo que queda sigue necesario),
-/// y una expresión rota o vacía no condiciona.
+/// y una expresión rota o vacía no condiciona. Cada paso devuelve
+/// además si la expresión se entendió completa: es `false` cuando
+/// dentro se descartó algún término. Un valor incompleto aún vale
+/// como condición necesaria fuera de una negación, pero negarlo
+/// inventaría algo no demostrado (`!(linux && cgo)` no es «no
+/// Linux»: puede ser Linux sin cgo), así que `!` solo vale cuando
+/// lo negado es completo (#326).
 struct GoBuildParser<'a> {
     toks: &'a [String],
     i: usize,
@@ -1039,55 +1045,67 @@ impl GoBuildParser<'_> {
         Some(t)
     }
 
-    fn parse_or(&mut self) -> Option<String> {
-        let first = self.parse_and()?;
-        let mut parts = vec![first];
+    fn parse_or(&mut self) -> (Option<String>, bool) {
+        let mut operands = vec![self.parse_and()];
         while self.peek() == Some("||") {
             self.i += 1;
-            parts.push(self.parse_and()?);
+            operands.push(self.parse_and());
         }
+        if operands.iter().any(|(v, _)| v.is_none()) {
+            return (None, false);
+        }
+        let completo = operands.iter().all(|(_, c)| *c);
+        let parts: Vec<String> = operands
+            .into_iter()
+            .map(|(v, _)| v.expect("con valor"))
+            .collect();
         if parts.len() == 1 {
-            return Some(parts.into_iter().next().expect("uno"));
+            return (Some(parts.into_iter().next().expect("uno")), completo);
         }
-        Some(format!("any({})", parts.join(", ")))
+        (Some(format!("any({})", parts.join(", "))), completo)
     }
 
-    fn parse_and(&mut self) -> Option<String> {
-        let mut parts = Vec::new();
-        match self.parse_unary() {
-            Some(p) => parts.push(p),
-            None => {}
-        }
+    fn parse_and(&mut self) -> (Option<String>, bool) {
+        let mut operands = vec![self.parse_unary()];
         while self.peek() == Some("&&") {
             self.i += 1;
-            if let Some(p) = self.parse_unary() {
-                parts.push(p);
-            }
+            operands.push(self.parse_unary());
         }
+        let completo = operands.iter().all(|(_, c)| *c);
+        let parts: Vec<String> = operands.into_iter().filter_map(|(v, _)| v).collect();
         if parts.is_empty() {
-            return None;
+            return (None, false);
         }
         if parts.len() == 1 {
-            return Some(parts.into_iter().next().expect("uno"));
+            return (Some(parts.into_iter().next().expect("uno")), completo);
         }
-        Some(format!("all({})", parts.join(", ")))
+        (Some(format!("all({})", parts.join(", "))), completo)
     }
 
-    fn parse_unary(&mut self) -> Option<String> {
+    fn parse_unary(&mut self) -> (Option<String>, bool) {
         if self.peek() == Some("!") {
             self.i += 1;
-            return Some(format!("not({})", self.parse_unary()?));
+            return match self.parse_unary() {
+                (Some(e), true) => (Some(format!("not({e})")), true),
+                _ => (None, false),
+            };
         }
         if self.peek() == Some("(") {
             self.i += 1;
-            let e = self.parse_or()?;
+            let (e, completo) = self.parse_or();
             if self.peek() != Some(")") {
-                return None;
+                return (None, false);
             }
             self.i += 1;
-            return Some(e);
+            return (e, completo);
         }
-        go_build_term(&self.next()?)
+        match self.next() {
+            Some(t) => match go_build_term(&t) {
+                Some(p) => (Some(p), true),
+                None => (None, false),
+            },
+            None => (None, false),
+        }
     }
 }
 
@@ -1096,7 +1114,8 @@ impl GoBuildParser<'_> {
 fn go_build_expr(src: &str) -> Option<String> {
     let toks = go_build_tokens(src);
     let mut p = GoBuildParser { toks: &toks, i: 0 };
-    let out = p.parse_or()?;
+    let (out, _completo) = p.parse_or();
+    let out = out?;
     if p.i != toks.len() {
         return None;
     }

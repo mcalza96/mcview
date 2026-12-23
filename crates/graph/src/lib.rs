@@ -2162,6 +2162,33 @@ fn ruta_de_tipo_concreto(
     g.dueno.values().any(|d| d == &x)
 }
 
+/// T-RUST-19EP: ¿el segmento dueño de una ruta `X::m` nombra un tipo del
+/// proyecto (símbolo `type` del grafo, tras el alias del archivo)?
+/// `Self` lo es por definición (el `impl` envolvente es del proyecto).
+fn tipo_de_ruta_es_del_proyecto(
+    idx: &ResolveIndex,
+    path: &str,
+    alias: Option<&BTreeMap<String, String>>,
+) -> bool {
+    let mut segs = path.rsplit("::");
+    segs.next();
+    let Some(escrito) = segs.next() else {
+        return false;
+    };
+    if escrito.is_empty() {
+        return false;
+    }
+    if escrito == "Self" {
+        return true;
+    }
+    let x = alias
+        .and_then(|a| a.get(escrito))
+        .cloned()
+        .unwrap_or_else(|| escrito.to_owned());
+    idx.by_name_targets(&x)
+        .is_some_and(|(_, ids)| ids.iter().any(|&id| idx.es_tipo(id)))
+}
+
 /// T-RUST-19DK: ¿la ruta `T::m` la sintetizó el extractor desde `self`? El
 /// dueño del llamante es `T`, así que la ruta solo puede despachar dentro de
 /// ese tipo (o de lo que su `Deref` alcance), nunca a un homónimo de otro
@@ -3075,7 +3102,46 @@ fn refer_rust_inner(
                     } else {
                         "by-name-only".to_owned()
                     };
-                    (targets.to_vec(), targets.len() > 1, Vec::new())
+                    // T-RUST-19EP: una llamada por receptor cuya ruta la
+                    // sintetizó el extractor desde el tipo del receptor
+                    // (`String::as_bytes`, `HashSet::contains`) nunca pasa
+                    // por `reparto_base` —ni su filtro de crate ni su
+                    // descarte de método nativo sin evidencia— y el
+                    // reparto pelado de abajo la dejaba firme al único
+                    // homónimo propio cuando el tipo del receptor no es
+                    // dueño de ningún método conocido (`ruta_de_tipo_concreto`
+                    // falso). El angostado por dueño sí sabe juzgarla:
+                    // si ningún candidato es del tipo `X` ni implementa
+                    // el trait `X`, el receptor no llama a ningún método
+                    // propio y el sitio no lleva arista; si quedan los
+                    // del tipo/trait, el reparto se angosta a ellos.
+                    // Sin dueño ni trait en ningún candidato no hay
+                    // evidencia para angostar (despacho por trait propio
+                    // sin `impl` visible, 19AV): queda el reparto, pero
+                    // un nombre nativo sobre un tipo que no es del
+                    // proyecto nunca es firme.
+                    if !lexico {
+                        match angostar_despacho_calificado(g, idx, source, path, alias, targets) {
+                            Some((quedan, _)) if quedan.is_empty() => return,
+                            Some((quedan, _)) => {
+                                resolution = res_por_tipo(origin);
+                                let debil = !(quedan.len() == 1 && targets.len() == 1);
+                                (quedan, debil, Vec::new())
+                            }
+                            None => {
+                                let nativo_sin_tipo_propio = (is_builtin_method(name)
+                                    || es_metodo_std_rust(name))
+                                    && !tipo_de_ruta_es_del_proyecto(idx, path, alias);
+                                (
+                                    targets.to_vec(),
+                                    targets.len() > 1 || nativo_sin_tipo_propio,
+                                    Vec::new(),
+                                )
+                            }
+                        }
+                    } else {
+                        (targets.to_vec(), targets.len() > 1, Vec::new())
+                    }
                 }
             }
         } else {

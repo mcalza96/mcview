@@ -5758,16 +5758,19 @@ fn por_partes<'n>(
         let Some(mut c) = comando(e.value, src, enlaces, &[], &mut BTreeSet::new()) else {
             continue;
         };
-        let mut linea = None;
+        // Sentencias sueltas y cadenas sobre la variable suman por posición
+        // en el archivo (T-RUST-19EA): `c.env(…).arg("config")` antes de
+        // `c.arg("limpiar")` da `config limpiar`, no al revés. Cada evento es
+        // (posición, orden de hallazgo, palabras, línea, es_cadena).
+        let mut eventos: Vec<(usize, usize, Vec<String>, u32, bool)> = Vec::new();
         for m in &propias {
-            let antes = c.palabras.len();
-            suma_mutacion(&mut c, m.call, src, enlaces, &mut BTreeSet::new());
-            if linea.is_none() && c.palabras.len() > antes {
-                linea = Some(line_of(m.call));
-            }
+            let mut tmp = Comando {
+                binario: None,
+                palabras: Vec::new(),
+            };
+            suma_mutacion(&mut tmp, m.call, src, enlaces, &mut BTreeSet::new());
+            eventos.push((m.at, eventos.len(), tmp.palabras, line_of(m.call), false));
         }
-        // Cadenas sobre la variable (`c.env(…).arg(…)`): suman palabras que
-        // ninguna sentencia suelta registra. Se suma una vez cada una, en orden.
         for n in &llamadas {
             let Some(raiz) = raiz_de_cadena(*n) else {
                 continue;
@@ -5788,10 +5791,27 @@ fn por_partes<'n>(
             if directa {
                 continue;
             }
-            for w in palabras_de_cadena(*n, src, enlaces, &mut BTreeSet::new()) {
-                if !c.palabras.contains(&w) {
-                    c.palabras.push(w);
+            eventos.push((
+                n.start_byte(),
+                eventos.len(),
+                palabras_de_cadena(*n, src, enlaces, &mut BTreeSet::new()),
+                line_of(*n),
+                true,
+            ));
+        }
+        eventos.sort_by_key(|(at, orden, ..)| (*at, *orden));
+        let mut linea = None;
+        for (_, _, palabras, linea_evento, es_cadena) in eventos {
+            for w in palabras {
+                // Una cadena no repite una palabra ya sumada; una sentencia
+                // suelta suma siempre, como hasta ahora.
+                if es_cadena && c.palabras.contains(&w) {
+                    continue;
                 }
+                if linea.is_none() {
+                    linea = Some(linea_evento);
+                }
+                c.palabras.push(w);
             }
         }
         if c.palabras.is_empty() {
@@ -6137,6 +6157,24 @@ mod invocaciones_tests {
             l.invocaciones.iter().map(|i| i.palabras.clone()).collect();
         palabras.sort();
         assert_eq!(palabras, [vec!["config", "limpiar"], vec!["otro"]], "{l:?}");
+    }
+
+    #[test]
+    fn el_command_por_partes_suma_por_posicion_en_el_archivo() {
+        // T-RUST-19EA: una cadena sobre la variable suma donde aparece, no
+        // después de todas las sentencias sueltas.
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.env(\"A\", \"1\").arg(\"config\");\n    c.arg(\"limpiar\");\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "limpiar"], "{l:?}");
+
+        // Quitar de verdad `limpiar` deja solo `config`.
+        let l = invocaciones(
+            "fn f(b: &str) {\n    let mut c = Command::new(b);\n    c.env(\"A\", \"1\").arg(\"config\");\n    c.arg(\"otro\");\n}\n",
+        );
+        assert_eq!(l.invocaciones.len(), 1, "{l:?}");
+        assert_eq!(l.invocaciones[0].palabras, ["config", "otro"], "{l:?}");
     }
 
     #[test]

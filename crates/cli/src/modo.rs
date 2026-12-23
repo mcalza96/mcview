@@ -117,10 +117,11 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
         Orient => !(a.flow && (a.html || a.mermaid.is_some())),
         _ => false,
     }),
-    ("--limit", "--status, --risk --json, and --reach without --json", |a, m| match m {
+    ("--limit", "--status, --risk --json, --reach without --json, and --diff with --from", |a, m| match m {
         Status => true,
         Risk => a.json,
         Reach => !a.json,
+        Diff => !a.diff_from.is_empty(),
         _ => false,
     }),
     ("--depth", "--latency, and --sequence without --decisions", |a, m| m == Latency || m == Sequence && !a.decisions),
@@ -137,7 +138,9 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--weights", "--views", |_, m| m == Views),
     ("--inflation", "--modules", |_, m| m == Modules),
     ("--workshop", "--atlas", |_, m| m == Atlas),
-    ("--from", "--atlas without --workshop", |a, m| m == Atlas && !a.workshop),
+    ("--from", "--atlas without --workshop, and --diff", |a, m| {
+        (m == Atlas && !a.workshop) || m == Diff
+    }),
     ("--png", "--walkthrough", |_, m| m == Walkthrough),
     ("--force", "--init", |_, m| m == Init),
     ("--root", "--check-dead", |_, m| m == CheckDead),

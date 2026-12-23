@@ -635,6 +635,37 @@ fn j4_rust_borrar_el_command_por_partes_se_ve() {
 }
 
 #[test]
+fn m1_rust_cadena_env_por_partes_no_avisa() {
+    // T-RUST-19EA: `config` entra por una cadena sobre la variable y
+    // `limpiar` por una sentencia suelta después; el orden en el archivo
+    // manda, así que el subcomando no se perdió.
+    let filas = filas_tras_reescribir(
+        "inv-m1",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_PARTES,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.env(\"A\", \"1\").arg(\"config\");\n    c.arg(\"limpiar\");\n    c.status();\n}\n",
+    );
+    assert!(filas.is_empty(), "{filas:?}");
+}
+
+#[test]
+fn m2_rust_quitar_limpiar_de_la_cadena_por_partes_se_ve() {
+    // La otra mitad del candado: quitar de verdad `c.arg("limpiar")` sigue
+    // avisando «config limpiar».
+    let filas = filas_tras_reescribir(
+        "inv-m2",
+        CLI_DOS,
+        "app/worker.rs",
+        RS_PARTES,
+        "use std::process::Command;\n\nfn main(b: &str) {\n    let mut c = Command::new(b);\n    c.env(\"A\", \"1\").arg(\"config\");\n    c.status();\n}\n",
+    );
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].0, ["config", "limpiar"], "{filas:?}");
+    assert!(filas[0].1[0].starts_with("app/worker.rs:"), "{filas:?}");
+}
+
+#[test]
 fn j5_rust_borrar_args_con_vec_se_ve() {
     let filas = filas_tras_borrar(
         "inv-j5",

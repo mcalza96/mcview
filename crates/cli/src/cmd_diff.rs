@@ -1,7 +1,18 @@
 use super::Args;
-use super::cmd_common::{config_dir_abs, git_bytes, nul_names, py_float, repo_of, RepoPaths};
-use std::path::Path;
+use super::cmd_common::{
+    config_dir_abs, git_bytes, nul_names, py_float, py_slice_len, repo_of, RepoPaths,
+};
 use mcview_index::Index;
+use mcview_views::diff::{AlcancePerdido, SimboloAlcancePerdido, Snapshot, SymKey};
+use mcview_views::graph::{Graph, Symbol};
+use mcview_views::sequence::{ReachOutcome, TraceOptions};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Lo que el alcance de `--from` no promete (T-RUST-19EA): el alcance es
+/// firme y dentro de un proceso; un subcomando que dejó de invocarse lo
+/// cubre `invocaciones_perdidas`.
+pub(crate) const CAVEAT_ALCANCE: &str = "Firm reach inside one process only: it does not cross processes; a subcommand that stopped being invoked is covered by `invocaciones_perdidas`.";
 
 pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     let repo = match repo_of(&config_dir_abs(cfg_path)) {
@@ -11,7 +22,14 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             std::process::exit(1);
         }
     };
-    let (d, v) = match compute(&repo, cfg_path, reference, args.fan_in) {
+    let (d, v) = match compute(
+        &repo,
+        cfg_path,
+        reference,
+        args.fan_in,
+        &args.diff_from,
+        args.limit,
+    ) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -54,6 +72,29 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
              tampoco un subcomando que el CLI declara sin literal (clap derive, una función decorada) ni `from subprocess import run`; \
              una lista sin ninguna opción pasada a un auxiliar y las palabras sueltas como argumentos de un auxiliar tampoco)"
         );
+    }
+    for a in &d.alcance_perdido {
+        println!("\n  ALCANCE PERDIDO DESDE «{}»", a.entrada);
+        if let Some(e) = &a.error {
+            println!("    {e}");
+        } else {
+            if !a.existe_en_head {
+                println!(
+                    "    «{}» no existe en HEAD: se lista lo que alcanzaba en la base",
+                    a.entrada
+                );
+            }
+            if a.perdidos.is_empty() && a.perdidos_fuera == 0 {
+                println!("    nada");
+            }
+            for p in &a.perdidos {
+                println!("    {}  {}  [{}]", p.symbol, p.path, p.nivel);
+            }
+            if a.perdidos_fuera > 0 {
+                println!("    y {} más fuera por el límite (--limit)", a.perdidos_fuera);
+            }
+        }
+        println!("    ({})", a.caveat);
     }
     println!("\n  net symbols per area:");
     for (k, n) in &d.net_symbols {
@@ -120,6 +161,8 @@ pub(crate) fn compute(
     cfg_path: &str,
     reference: &str,
     fan_in: usize,
+    froms: &[String],
+    limit: i64,
 ) -> Result<(mcview_views::diff::DiffReport, mcview_views::diff::Verdict), String> {
     let before = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))?;
     let after = Index::snapshot_of(repo, None, Path::new(cfg_path))?;
@@ -127,8 +170,244 @@ pub(crate) fn compute(
     // T-RUST-19CV: el escaneo de invocaciones lee el repositorio (git), no las
     // instantáneas; el veredicto se calcula después de llenarlo.
     d.invocaciones_perdidas = crate::invocaciones::perdidas(repo, cfg_path, reference)?;
+    // T-RUST-19EA: sin `--from` no se corre ningún alcance (salida y costo
+    // de hoy); con entradas, el alcance sale de los dos snapshots ya
+    // construidos arriba.
+    if !froms.is_empty() {
+        d.alcance_perdido = alcance_perdido(&before, &after, cfg_path, froms, limit)?;
+    }
     let v = mcview_views::diff::verdict(&d);
     Ok((d, v))
+}
+
+/// El grafo de vistas de un snapshot: un símbolo por clave del diff
+/// (`file`, `name`), las aristas firmes del snapshot como recorrido y la
+/// línea menor de cada extremo según las aristas. Es lo que `--sequence
+/// <entrada> --all` recorre en cada lado sin volver a analizar el repo: la
+/// identidad ya viene colapsada a la del diff, así que un símbolo que
+/// cambió de línea es el mismo en los dos lados.
+fn grafo(snapshot: &Snapshot) -> Graph {
+    fn minima(m: &mut BTreeMap<(String, String), u32>, key: (String, String), line: u32) {
+        let e = m.entry(key).or_insert(line.max(1));
+        *e = (*e).min(line.max(1));
+    }
+    let mut linea: BTreeMap<(String, String), u32> = BTreeMap::new();
+    for e in &snapshot.edges {
+        minima(
+            &mut linea,
+            (e.origin_file.clone(), e.origin_name.clone()),
+            e.origin_line,
+        );
+        minima(
+            &mut linea,
+            (e.target_file.clone(), e.target_name.clone()),
+            e.target_line,
+        );
+    }
+    let mut id_of: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut symbols: Vec<Symbol> = Vec::new();
+    for s in &snapshot.symbols {
+        let key = (s.file.clone(), s.name.clone());
+        if id_of.contains_key(&key) {
+            continue;
+        }
+        let line = linea.get(&key).copied().unwrap_or(1);
+        let id = format!("{}:{}:{}", s.file, line, s.name);
+        id_of.insert(key, id.clone());
+        symbols.push(Symbol {
+            id,
+            name: s.name.clone(),
+            kind: "function".to_owned(),
+            file: s.file.clone(),
+            line,
+            end: line,
+        });
+    }
+    let mut strong: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut call_order: BTreeMap<String, BTreeSet<(u32, String)>> = BTreeMap::new();
+    for e in &snapshot.edges {
+        let (Some(o), Some(t)) = (
+            id_of.get(&(e.origin_file.clone(), e.origin_name.clone())),
+            id_of.get(&(e.target_file.clone(), e.target_name.clone())),
+        ) else {
+            continue;
+        };
+        strong.entry(o.clone()).or_default().insert(t.clone());
+        call_order
+            .entry(o.clone())
+            .or_default()
+            .insert((e.origin_line.max(1), t.clone()));
+    }
+    let strong_edges: BTreeMap<String, Vec<String>> = strong
+        .into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect();
+    let call_order: BTreeMap<String, Vec<(u32, String)>> = call_order
+        .into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect();
+    let mut levels: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (nombre, claves) in [
+        ("DEAD_CANDIDATE", &snapshot.dead),
+        ("ALIVE_PRODUCT_WEAK", &snapshot.weak),
+        ("ALIVE_NOT_PRODUCT", &snapshot.alive_not_product),
+    ] {
+        let ids: Vec<String> = claves
+            .iter()
+            .filter_map(|k| id_of.get(&(k.file.clone(), k.name.clone())).cloned())
+            .collect();
+        if !ids.is_empty() {
+            levels.insert(nombre.to_owned(), ids);
+        }
+    }
+    Graph {
+        symbols,
+        edges: strong_edges.clone(),
+        strong_edges,
+        call_order,
+        levels,
+        ..Graph::default()
+    }
+}
+
+/// Nivel de vida de una clave en HEAD, con la precedencia de
+/// `views::diff::levels`; `"gone"` si el símbolo ya no existe allí.
+fn nivel_en_head(
+    key: &SymKey,
+    muertos: &BTreeSet<&SymKey>,
+    debiles: &BTreeSet<&SymKey>,
+    no_producto: &BTreeSet<&SymKey>,
+    presentes: &BTreeSet<(String, String)>,
+) -> String {
+    if !presentes.contains(&(key.file.clone(), key.name.clone())) {
+        return "gone".to_owned();
+    }
+    if muertos.contains(key) {
+        "DEAD_CANDIDATE".to_owned()
+    } else if debiles.contains(key) {
+        "ALIVE_PRODUCT_WEAK".to_owned()
+    } else if no_producto.contains(key) {
+        "ALIVE_NOT_PRODUCT".to_owned()
+    } else {
+        "ALIVE_PRODUCT".to_owned()
+    }
+}
+
+/// El alcance firme de cada entrada en la base y en HEAD
+/// (`cmd_sequence::alcanzar`, el de `--sequence <entrada> --all`), restado
+/// por la identidad del diff: lo que la base alcanzaba y HEAD ya no, con
+/// su nivel en HEAD. La base es el commit completo (su snapshot), no los
+/// archivos de HEAD.
+fn alcance_perdido(
+    before: &Snapshot,
+    after: &Snapshot,
+    cfg_path: &str,
+    froms: &[String],
+    limit: i64,
+) -> Result<Vec<AlcancePerdido>, String> {
+    let idx = Index::open(Path::new(cfg_path))?;
+    let cfg = idx.project_config().clone();
+    let grafo_antes = grafo(before);
+    let grafo_despues = grafo(after);
+    let rank_antes = mcview_views::heatmap::pagerank(&grafo_antes, &cfg);
+    let rank_despues = mcview_views::heatmap::pagerank(&grafo_despues, &cfg);
+    let opts = TraceOptions::new();
+    let claves_de = |g: &Graph, ids: &[String]| -> BTreeSet<SymKey> {
+        let por_id: BTreeMap<&str, &Symbol> =
+            g.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+        ids.iter()
+            .filter_map(|id| por_id.get(id.as_str()))
+            .map(|s| SymKey {
+                file: s.file.clone(),
+                name: s.name.clone(),
+            })
+            .collect()
+    };
+    let presentes: BTreeSet<(String, String)> = after
+        .symbols
+        .iter()
+        .map(|s| (s.file.clone(), s.name.clone()))
+        .collect();
+    let muertos: BTreeSet<&SymKey> = after.dead.iter().collect();
+    let debiles: BTreeSet<&SymKey> = after.weak.iter().collect();
+    let no_producto: BTreeSet<&SymKey> = after.alive_not_product.iter().collect();
+
+    let mut out = Vec::new();
+    for entrada in froms {
+        // La entrada misma no es alcance perdido: su ausencia en HEAD se
+        // dice con `existe_en_head`.
+        let entrada_claves: BTreeSet<SymKey> =
+            mcview_views::sequence::resolve(&grafo_antes, &cfg, entrada)
+                .map(|ids| {
+                    let v: Vec<String> = ids.into_iter().collect();
+                    claves_de(&grafo_antes, &v)
+                })
+                .unwrap_or_default();
+        let head_existe =
+            mcview_views::sequence::resolve(&grafo_despues, &cfg, entrada).is_ok();
+        let base = crate::cmd_sequence::alcanzar(
+            &grafo_antes,
+            &cfg,
+            &rank_antes,
+            entrada,
+            None,
+            &opts,
+            false,
+        );
+        let base_ids = match base {
+            ReachOutcome::Reached(r) => r.reachable_ids,
+            ReachOutcome::Error(e) => {
+                out.push(AlcancePerdido {
+                    entrada: entrada.clone(),
+                    error: Some(e),
+                    existe_en_head: head_existe,
+                    perdidos: Vec::new(),
+                    perdidos_fuera: 0,
+                    caveat: CAVEAT_ALCANCE.to_owned(),
+                });
+                continue;
+            }
+        };
+        let head = crate::cmd_sequence::alcanzar(
+            &grafo_despues,
+            &cfg,
+            &rank_despues,
+            entrada,
+            None,
+            &opts,
+            false,
+        );
+        let head_claves = match head {
+            ReachOutcome::Reached(r) => claves_de(&grafo_despues, &r.reachable_ids),
+            ReachOutcome::Error(_) => BTreeSet::new(),
+        };
+        let mut perdidas: Vec<SymKey> = claves_de(&grafo_antes, &base_ids)
+            .difference(&head_claves)
+            .filter(|k| !entrada_claves.contains(*k))
+            .cloned()
+            .collect();
+        perdidas.sort();
+        let total = perdidas.len();
+        let mostrados = py_slice_len(total, limit);
+        let perdidos: Vec<SimboloAlcancePerdido> = perdidas
+            .iter()
+            .take(mostrados)
+            .map(|k| SimboloAlcancePerdido {
+                symbol: k.name.clone(),
+                path: k.file.clone(),
+                nivel: nivel_en_head(k, &muertos, &debiles, &no_producto, &presentes),
+            })
+            .collect();
+        out.push(AlcancePerdido {
+            entrada: entrada.clone(),
+            error: None,
+            existe_en_head: head_existe,
+            perdidos_fuera: total - mostrados,
+            perdidos,
+            caveat: CAVEAT_ALCANCE.to_owned(),
+        });
+    }
+    Ok(out)
 }
 
 /// The `--diff --json` object.
@@ -182,6 +461,12 @@ pub(crate) fn to_json(
         "invocaciones_perdidas".to_owned(),
         serde_json::to_value(&d.invocaciones_perdidas).unwrap(),
     );
+    if !d.alcance_perdido.is_empty() {
+        out.insert(
+            "alcance_perdido".to_owned(),
+            serde_json::to_value(&d.alcance_perdido).unwrap(),
+        );
+    }
     serde_json::Value::Object(out)
 }
 

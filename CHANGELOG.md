@@ -17,6 +17,11 @@ two entries under Changed.
   `--reach` and `mcview_seams` list the tools, routes, tables and RPCs it
   declares, and `--orient` takes one of those literals as its target. In any
   other language they say that seams are not detected.
+- `--diff <ref> --from <entry>` (repeatable; `from` in `mcview_diff`) lists,
+  per entry, the symbols it reached at the ref and no longer reaches in HEAD
+  (`alcance_perdido`), with their HEAD liveness level. An entry deleted in
+  HEAD says so and still lists what it reached. Firm reach only: it does
+  not cross processes.
 
 ### Changed
 
@@ -62,6 +67,9 @@ two entries under Changed.
 
 ### Fixed
 
+- A Rust `Command` built in parts sums its words by position in the file:
+  `c.env(…).arg("config")` before `c.arg("limpiar")` no longer reports
+  `config limpiar` as a lost invocation.
 - `--atlas`, `--decisions --html` and `--route --html` opened as an empty
   canvas; they draw their nodes and edges again.
 - The runtime census is read from `.mcview/` and `.salud/`, as the README

@@ -458,6 +458,25 @@ fn depende_dice_que_el_target_depende_de_el_no_al_reves() {
 }
 
 #[test]
+fn un_modulo_en_los_dos_lados_declara_ambas_cantidades() {
+    let vecino = |refs: f64| NeighborModule {
+        module: "shared layer".to_owned(),
+        refs,
+    };
+    let diagrama = mcview_views::flow::map_diagram("Demo", &[vecino(4.0)], &[vecino(6.0)], 5);
+    let nodo = diagrama
+        .nodes
+        .iter()
+        .find(|n| n.id == "shared layer")
+        .expect("the shared module is drawn");
+    assert_eq!(
+        nodo.sublabel.as_deref(),
+        Some("uses it 4 · target uses it 6")
+    );
+    assert_eq!(diagrama.edges.len(), 2, "one arrow each way");
+}
+
+#[test]
 fn mermaid_de_la_ruta_no_cambia_una_linea() {
     let outcome = FlowOutcome::Traced(Box::new(resultado_demo()));
     let got = mermaid_sequence(&outcome, "subsys", 9);

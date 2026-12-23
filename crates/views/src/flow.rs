@@ -968,6 +968,15 @@ pub fn map_diagram(
                 id.clone(),
                 format!("{:.0} refs · target depends on it", m.refs),
             );
+            // A module on both sides is one box: it states both counts.
+            if let Some(user) = usan.iter().take(cap).find(|u| display(&u.module) == id) {
+                if let Some(node) = nodes.iter_mut().find(|n| n.id == id) {
+                    node.sublabel = Some(format!(
+                        "uses it {:.0} · target uses it {:.0}",
+                        user.refs, m.refs
+                    ));
+                }
+            }
             *edges.entry((target_id.clone(), id)).or_insert(0) += peso_refs(m.refs);
         } else {
             omitted.push(OmittedEdge {

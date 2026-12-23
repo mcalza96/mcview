@@ -1790,6 +1790,26 @@ fn init_workflow_run_block_and_python_module_forms() {
 }
 
 #[test]
+fn python_m_de_un_paquete_va_a_su_main() {
+    // `python -m paquete` ejecuta `__main__.py`, no el `__init__.py` que
+    // importa un `[project.scripts]` (#327).
+    let dir = fixture("19em-python-m");
+    write(&dir, "jobs/__init__.py", "");
+    write(&dir, "jobs/__main__.py", "def corre():\n    return 1\n");
+    write(
+        &dir,
+        ".github/workflows/ci.yml",
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python -m jobs\n",
+    );
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(dirs.contains("jobs/__main__.py"), "{dirs}");
+    assert!(!dirs.contains("jobs/__init__.py"), "{dirs}");
+}
+
+#[test]
 fn init_script_without_workflow_nor_example_stays_dead() {
     // T-RUST-19Y candado 4: un script sin workflow ni ejemplo sigue DEAD.
     let dir = fixture("suelto19y");

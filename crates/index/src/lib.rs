@@ -49,7 +49,7 @@ pub mod timings;
 use collect::Collected;
 use mcview_extract::cache::{cache_disabled, DiskCache, Value};
 use mcview_facts::generated::AttrSource;
-use mcview_facts::{is_git_tree, Config, DecoratorEntry, FileFacts};
+use mcview_facts::{Config, DecoratorEntry, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
@@ -103,8 +103,8 @@ pub struct Census {
     pub observed: BTreeMap<String, i64>,
 }
 
-/// `--reindex` answer: exists-index entries, `.py` files walked and
-/// files re-extracted this run (see [`Index::reindex`]).
+/// `--reindex` answer: indexed symbols and files, and files re-extracted
+/// this run (see [`Index::reindex`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReindexReport {
     pub symbols: usize,
@@ -1510,96 +1510,33 @@ impl Index {
         Ok(modelo)
     }
 
-    /// `--reindex`: build/update the caches and report
-    /// `(symbols, files, reparsed)`. `reparsed` counts the `.py`
-    /// files whose extract-cache entry was missing before this run
-    /// (all of them when the cache is disabled) — the Rust cache
-    /// store, not Python's `.mcview/index.json`; the count is
-    /// cache-state in both implementations.
+    /// `--reindex`: build/update the caches and report the same symbol
+    /// and file counts as the summary. `reparsed` counts the files whose
+    /// extract-cache entry was missing before this run (all of them when
+    /// the cache is disabled).
     pub fn reindex(config_path: &Path) -> Result<ReindexReport, String> {
         let cfg = Config::load(config_path)?;
-        let excluded: Vec<regex::Regex> = cfg
-            .excluded_patterns
-            .iter()
-            .map(|p| {
-                regex::Regex::new(p).map_err(|e| format!("invalid exclude pattern {p:?}: {e}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut py_files: Vec<String> = Vec::new();
-        fn walk(
-            dir: &Path,
-            root: &Path,
-            excluded: &[regex::Regex],
-            excludes: &mut mcview_facts::DirExcludes,
-            out: &mut Vec<String>,
-        ) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                if is_dir {
-                    let rel = mcview_facts::relative_dir(root, &path);
-                    if !excludes.is_excluded(&rel) && !is_git_tree(&path) {
-                        subdirs.push(path);
-                    }
-                } else if path.to_string_lossy().ends_with(".py") {
-                    let Ok(rel) = path.strip_prefix(root) else {
-                        continue;
-                    };
-                    let rel = rel.to_string_lossy().replace('\\', "/");
-                    if excluded.iter().any(|rx| rx.is_match(&rel)) {
-                        continue;
-                    }
-                    out.push(rel);
-                }
-            }
-            for d in subdirs {
-                walk(&d, root, excluded, excludes, out);
-            }
-        }
-        let mut excludes = cfg.dir_excludes();
-        walk(&cfg.root, &cfg.root, &excluded, &mut excludes, &mut py_files);
-        excludes.warn_unmatched();
+        let excluded = compile_excluded(&cfg)?;
+        let files = collect::walk(&cfg.root, &cfg, &excluded, true).files;
         let disk = DiskCache::without_seed(&cfg.root);
         let disabled = cache_disabled();
-        let mut reparsed = 0usize;
-        let mut readable: Vec<String> = Vec::new();
-        for rel in &py_files {
-            match std::fs::read(cfg.root.join(rel)) {
-                Ok(bytes) => {
-                    if disabled
-                        || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
-                    {
-                        reparsed += 1;
-                    }
-                    readable.push(rel.clone());
-                }
-                Err(_) => continue,
-            }
-        }
+        let reparsed = files
+            .par_iter()
+            .filter(|(rel, path)| {
+                std::fs::read(path).is_ok_and(|bytes| {
+                    disabled || disk.get(&mcview_extract::cache::cache_key(&bytes, rel)).is_none()
+                })
+            })
+            .count();
         // Los memos de `--exists` de archivos borrados o renombrados no se
         // limpian solos: la mantención barre el directorio; la consulta
         // normal no paga ese listado.
         derived::exists_memo_gc(&cfg.root);
         let mut idx = Index::open_unseeded(config_path)?;
-        idx.views_graph();
         idx.pagerank();
-        let symbols: usize = readable
-            .iter()
-            .filter_map(|rel| idx.facts().get(rel))
-            .map(|ff| {
-                ff.symbols
-                    .iter()
-                    .filter(|s| s.kind == "function" || s.kind == "class")
-                    .count()
-            })
-            .sum();
         Ok(ReindexReport {
-            symbols,
-            files: readable.len(),
+            symbols: idx.views_graph().symbols.len(),
+            files: idx.file_hashes.len(),
             reparsed,
         })
     }

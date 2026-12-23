@@ -615,6 +615,10 @@ fn dia_json(placed: &PlacedDiagram) -> String {
                     LegendKind::Uses => "uses",
                     LegendKind::Implements => "implements",
                     LegendKind::Backward => "backward",
+                    // Only `--diagram --since` places these.
+                    LegendKind::Added => "added",
+                    LegendKind::Removed => "removed",
+                    LegendKind::Modified => "modified",
                     LegendKind::Note => "note",
                 },
                 first: l.first,

@@ -70,7 +70,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{BlockEntry, CfgCond, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{BlockEntry, CfgCond, DeclField, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, PatternReceiver, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -1327,26 +1327,579 @@ fn receiver_self_type(call: Node, src: &str, parents: &HashMap<usize, Node>) -> 
     enclosing_impl_type(call, src, parents)
 }
 
+/// T-RUST-19EB: declaración de un `struct` o de una variante de `enum`
+/// de ESTE archivo: nombre, módulo definidor, variante (`None` en un
+/// struct), campos nombrados y de tupla con su nodo de tipo, y los
+/// parámetros genéricos propios. Es la misma materia que
+/// [`struct_fields`], extendida a variantes y a la posición en tuplas.
+struct TypeDecl<'a> {
+    name: String,
+    module: Vec<String>,
+    variant: Option<String>,
+    named: Vec<(String, Node<'a>)>,
+    tuple: Vec<Node<'a>>,
+    generics: BTreeSet<String>,
+}
+
+fn generic_param_names(item: Node, src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(tp) = item.child_by_field_name("type_parameters") {
+        for t in crate::walk_nodes(tp) {
+            if t.kind() == "type_parameter" {
+                if let Some(nm) = t.child_by_field_name("name") {
+                    let n = text(nm, src);
+                    if !n.is_empty() {
+                        out.insert(n.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn collect_type_decls<'a>(
+    nodes: &[Node<'a>],
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    file_base: &[String],
+) -> Vec<TypeDecl<'a>> {
+    let mut out = Vec::new();
+    for &n in nodes {
+        if !matches!(n.kind(), "struct_item" | "enum_item") {
+            continue;
+        }
+        let Some(name_node) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let tname = text(name_node, src).to_owned();
+        if tname.is_empty() {
+            continue;
+        }
+        let mut module = file_base.to_vec();
+        module.extend(inline_mods(n, src, parents));
+        let generics = generic_param_names(n, src);
+        let fields_of = |body: Node<'a>| -> (Vec<(String, Node<'a>)>, Vec<Node<'a>>) {
+            let mut named = Vec::new();
+            let mut tuple = Vec::new();
+            match body.kind() {
+                "field_declaration_list" => {
+                    for d in children_of(body) {
+                        if d.kind() != "field_declaration" {
+                            continue;
+                        }
+                        if let (Some(f), Some(ty)) = (
+                            d.child_by_field_name("name"),
+                            d.child_by_field_name("type"),
+                        ) {
+                            named.push((text(f, src).to_owned(), ty));
+                        }
+                    }
+                }
+                "ordered_field_declaration_list" => {
+                    for c in children_of(body) {
+                        if c.is_named() {
+                            tuple.push(c);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            (named, tuple)
+        };
+        if n.kind() == "struct_item" {
+            if let Some(body) = n.child_by_field_name("body") {
+                let (named, tuple) = fields_of(body);
+                out.push(TypeDecl {
+                    name: tname,
+                    module,
+                    variant: None,
+                    named,
+                    tuple,
+                    generics,
+                });
+            }
+        } else if let Some(body) = n.child_by_field_name("body") {
+            for v in children_of(body) {
+                if v.kind() != "enum_variant" {
+                    continue;
+                }
+                let Some(vname) = v.child_by_field_name("name") else {
+                    continue;
+                };
+                let (named, tuple) = match v.child_by_field_name("body") {
+                    Some(b) => fields_of(b),
+                    None => (Vec::new(), Vec::new()),
+                };
+                out.push(TypeDecl {
+                    name: tname.clone(),
+                    module: module.clone(),
+                    variant: Some(text(vname, src).to_owned()),
+                    named,
+                    tuple,
+                    generics: generics.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19EB: lo que un patrón con tipo ya resuelto aporta a su
+/// variable: el nombre del tipo declarado, o el receptor diferido para
+/// el grafo cuando la declaración vive en otro archivo.
+#[derive(Clone)]
+enum BindTy {
+    Typed(String),
+    Deferred(PatTemplate),
+}
+
+/// T-RUST-19EB: el patrón diferido de un campo (sin la llamada: línea,
+/// método y receptor los pone el sitio).
+#[derive(Clone)]
+struct PatTemplate {
+    owner: String,
+    owner_path: String,
+    variant: String,
+    field: String,
+    index: Option<u32>,
+}
+
+/// T-RUST-19EB: una ligadura de la función con su rango visible en
+/// bytes. `pos` es el byte de la ligadura; `[lo, hi]` el alcance donde
+/// vale (el brazo, el bloque siguiente al `let`, el cuerpo del `while`).
+struct ScopedBinding {
+    name: String,
+    pos: usize,
+    lo: usize,
+    hi: usize,
+    ty: Option<BindTy>,
+}
+
+/// T-RUST-19EB: los tipos de una función: el mapa histórico de 19CO
+/// (`env`, una ligadura indudable por nombre) más las ligaduras con
+/// alcance para los nombres que salen de un patrón de campo, donde la
+/// sombra y el brazo mandan por posición y no por conteo global.
+struct FnTypes {
+    env: BTreeMap<String, String>,
+    scoped: Vec<ScopedBinding>,
+    pattern_names: BTreeSet<String>,
+}
+
+enum ScopedLookup {
+    NotPattern,
+    Untyped,
+    Typed(String),
+    Deferred(PatTemplate),
+}
+
+/// La variable ligada directamente por un subpatrón (`x`, `mut x`,
+/// `ref x`, `at @ _`, campo abreviado). Los subpatrones compuestos no
+/// ligan aquí: sus nombres quedan sin tipo, como hoy.
+fn binding_name(node: Node, src: &str) -> Option<(String, usize)> {
+    match node.kind() {
+        "identifier" | "shorthand_field_identifier" => {
+            let t = text(node, src);
+            (!t.is_empty()).then(|| (t.to_owned(), node.start_byte()))
+        }
+        "mut_pattern" | "ref_pattern" | "captured_pattern" => children_of(node)
+            .into_iter()
+            .filter(|c| c.is_named())
+            .find_map(|c| binding_name(c, src)),
+        _ => None,
+    }
+}
+
+/// Ruta calificada de un tipo escrito en `segs` desde el módulo del
+/// llamante: por `use`, por definición en este archivo, o por la
+/// resolución de rutas de siempre. `None` si no resuelve a nada propio.
+fn qualified_type_segs(
+    segs: &[String],
+    caller: &[String],
+    own_crate: Option<&str>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    mod_decls: &BTreeSet<String>,
+    same_file: &BTreeSet<String>,
+) -> Option<Vec<String>> {
+    if segs.len() == 1 {
+        if let Some(mapped) = use_map.get(&segs[0]) {
+            return resolve_path(caller, own_crate, use_map, mod_decls, mapped);
+        }
+        if same_file.contains(&segs[0]) {
+            let mut out = caller.to_vec();
+            out.push(segs[0].clone());
+            return Some(out);
+        }
+        return None;
+    }
+    if matches!(segs.first().map(String::as_str), Some("std" | "core" | "alloc")) {
+        return None;
+    }
+    resolve_path(caller, own_crate, use_map, mod_decls, segs)
+}
+
+/// T-RUST-19EB: cómo resuelve la cabeza de un patrón de struct o de
+/// variante: contra una declaración de este archivo, o diferida al
+/// grafo con la ruta del tipo (`use`, módulo o nombre pelado). Lo
+/// externo, lo genérico sin declarar y lo ambiguo no resuelven.
+enum HeadKind {
+    Decl(usize),
+    Deferred(String),
+}
+
+struct HeadInfo {
+    type_name: String,
+    variant: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_pattern_head<'a>(
+    segs_in: &[String],
+    tuple: bool,
+    pat: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    caller: &[String],
+    decls: &[TypeDecl],
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+) -> Option<(HeadKind, HeadInfo)> {
+    let mut segs = segs_in.to_vec();
+    // `Self::Red` / `Self { .. }`: el tipo es el del `impl` envolvente.
+    if segs.len() >= 2 && segs[segs.len() - 2] == "Self" {
+        let impl_ty = enclosing_impl_type(pat, src, parents)?;
+        let n = segs.len();
+        segs[n - 2] = impl_ty;
+    } else if segs.len() == 1 && segs[0] == "Self" {
+        segs[0] = enclosing_impl_type(pat, src, parents)?;
+    }
+    // (tipo, segmentos del tipo, variante, desnudo)
+    let classify = |s: &[String]| -> Option<(String, Vec<String>, Option<String>, bool)> {
+        if s.len() >= 2 && (starts_upper(&s[s.len() - 2]) || s[s.len() - 2] == "Self") {
+            Some((
+                s[s.len() - 2].clone(),
+                s[..s.len() - 1].to_vec(),
+                Some(s[s.len() - 1].clone()),
+                false,
+            ))
+        } else if tuple {
+            Some((s.last()?.clone(), s.to_vec(), None, true))
+        } else {
+            Some((s.last()?.clone(), s.to_vec(), None, s.len() == 1))
+        }
+    };
+    let (mut type_name, mut type_segs, mut variant, mut bare) = classify(&segs)?;
+    // Una variante o un struct importado por su nombre pelado
+    // (`use crate::tipos::Verdict::Red;`): la ruta del `use` clasifica.
+    if bare {
+        if let Some(mapped) = use_map.get(&type_name).cloned() {
+            if let Some((tn, ts, var, _)) = classify(&mapped) {
+                type_name = tn;
+                type_segs = ts;
+                variant = var;
+                bare = false;
+            }
+        }
+    }
+    let matches_decl = |d: &TypeDecl| -> bool {
+        if tuple {
+            // T-RUST-19EB Do 2: solo variantes de tupla de un enum.
+            if bare {
+                d.variant.as_deref() == Some(type_name.as_str())
+            } else {
+                d.name == type_name && d.variant == variant
+            }
+        } else if bare {
+            (d.name == type_name && d.variant.is_none())
+                || d.variant.as_deref() == Some(type_name.as_str())
+        } else if variant.is_some() {
+            d.name == type_name && d.variant == variant
+        } else {
+            d.name == type_name && d.variant.is_none()
+        }
+    };
+    let cand: Vec<usize> = decls
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| matches_decl(d))
+        .map(|(i, _)| i)
+        .collect();
+    let qualified = qualified_type_segs(type_segs.as_slice(), caller, own_crate, use_map, mod_decls, same_file);
+    if let Some(q) = &qualified {
+        if let Some((qname, qmod)) = q.split_last() {
+            let hit: Vec<usize> = cand
+                .iter()
+                .copied()
+                .filter(|&i| decls[i].name == *qname && decls[i].module.as_slice() == qmod)
+                .collect();
+            if hit.len() == 1 {
+                return Some((
+                    HeadKind::Decl(hit[0]),
+                    HeadInfo {
+                        type_name,
+                        variant,
+                    },
+                ));
+            }
+            if hit.len() > 1 {
+                return None;
+            }
+        }
+    }
+    if qualified.is_none() && cand.len() == 1 {
+        return Some((
+            HeadKind::Decl(cand[0]),
+            HeadInfo {
+                type_name,
+                variant,
+            },
+        ));
+    }
+    // Diferido: nunca para un enum externo ni un tipo de la prelude sin
+    // `use` ni definición que lo traiga.
+    if matches!(
+        type_segs.first().map(String::as_str),
+        Some("std" | "core" | "alloc")
+    ) {
+        return None;
+    }
+    if PRELUDE_TYPES.contains(&type_name.as_str())
+        && !same_file.contains(&type_name)
+        && !use_map.contains_key(&type_name)
+    {
+        return None;
+    }
+    let mut owner_path = qualified;
+    if owner_path.is_none() && variant.is_some() {
+        // `Verdict::Red` sin `use` que sustituya: la ruta escrita menos
+        // la variante; el grafo exige declaración única por ese nombre.
+        if let Some(mut f) = resolve_path(caller, own_crate, use_map, mod_decls, &segs) {
+            if f.len() >= 2 {
+                f.pop();
+                owner_path = Some(f);
+            }
+        }
+    }
+    let owner_path = owner_path?;
+    Some((
+        HeadKind::Deferred(owner_path.join("::")),
+        HeadInfo {
+            type_name,
+            variant,
+        },
+    ))
+}
+
+/// Una ligadura directa de un patrón de campo, con su tipo si se pudo.
+struct PatBind {
+    name: String,
+    pos: usize,
+    ty: Option<BindTy>,
+}
+
+/// T-RUST-19EB: las variables ligadas directamente por los campos de un
+/// `struct_pattern`/`tuple_struct_pattern` y el tipo declarado de cada
+/// campo. Los subpatrones anidados y las alternativas (`|`) no tipan:
+/// quedan para el recorrido de nombres de siempre, sin tipo.
+#[allow(clippy::too_many_arguments)]
+fn pattern_field_bindings<'a>(
+    pat_in: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    file_base: &[String],
+    decls: &[TypeDecl],
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+) -> Vec<PatBind> {
+    let mut pat = pat_in;
+    if pat.kind() == "match_pattern" {
+        let mut found = None;
+        for c in children_of(pat) {
+            if !c.is_named() && c.kind() == "if" {
+                break;
+            }
+            if c.is_named() {
+                found = Some(c);
+                break;
+            }
+        }
+        let Some(f) = found else { return Vec::new() };
+        pat = f;
+    }
+    if !matches!(pat.kind(), "struct_pattern" | "tuple_struct_pattern") {
+        return Vec::new();
+    }
+    let tuple = pat.kind() == "tuple_struct_pattern";
+    let Some(head) = pat.child_by_field_name("type") else {
+        return Vec::new();
+    };
+    let Some(segs) = path_segments(head, src) else {
+        return Vec::new();
+    };
+    let mut caller = file_base.to_vec();
+    caller.extend(inline_mods(pat, src, parents));
+    let Some((kind, info)) = resolve_pattern_head(
+        &segs,
+        tuple,
+        pat,
+        src,
+        parents,
+        &caller,
+        decls,
+        same_file,
+        use_map,
+        own_crate,
+        mod_decls,
+    ) else {
+        return Vec::new();
+    };
+    let template = |owner_path: &str, variant: &str, field: &str, index: Option<u32>| BindTy::Deferred(PatTemplate {
+        owner: info.type_name.clone(),
+        owner_path: owner_path.to_owned(),
+        variant: variant.to_owned(),
+        field: field.to_owned(),
+        index,
+    });
+    let mut out = Vec::new();
+    if tuple {
+        let mut pos = 0usize;
+        for c in children_of(pat) {
+            if c == head || matches!(c.kind(), "(" | ")" | ",") {
+                continue;
+            }
+            let cur = pos;
+            pos += 1;
+            let Some((name, bpos)) = binding_name(c, src) else {
+                continue;
+            };
+            let ty = match &kind {
+                HeadKind::Decl(i) => decls[*i]
+                    .tuple
+                    .get(cur)
+                    .and_then(|ty| {
+                        typed_name_of(*ty, src, &decls[*i].generics, same_file, use_map, own_crate)
+                    })
+                    .map(BindTy::Typed),
+                HeadKind::Deferred(p) => Some(template(
+                    p,
+                    info.variant.as_deref().unwrap_or(""),
+                    "",
+                    Some(cur as u32),
+                )),
+            };
+            out.push(PatBind {
+                name,
+                pos: bpos,
+                ty,
+            });
+        }
+    } else {
+        for fp in children_of(pat) {
+            if fp.kind() != "field_pattern" {
+                continue;
+            }
+            let Some(name_node) = fp.child_by_field_name("name") else {
+                continue;
+            };
+            let (field, bind) = if name_node.kind() == "shorthand_field_identifier" {
+                (text(name_node, src).to_owned(), Some(name_node))
+            } else {
+                (
+                    text(name_node, src).to_owned(),
+                    fp.child_by_field_name("pattern"),
+                )
+            };
+            let Some(bind) = bind else { continue };
+            let Some((name, bpos)) = binding_name(bind, src) else {
+                continue;
+            };
+            let ty = match &kind {
+                HeadKind::Decl(i) => decls[*i]
+                    .named
+                    .iter()
+                    .find(|(fname, _)| *fname == field)
+                    .and_then(|(_, ty)| {
+                        typed_name_of(*ty, src, &decls[*i].generics, same_file, use_map, own_crate)
+                    })
+                    .map(BindTy::Typed),
+                HeadKind::Deferred(p) => Some(template(
+                    p,
+                    info.variant.as_deref().unwrap_or(""),
+                    &field,
+                    None,
+                )),
+            };
+            out.push(PatBind {
+                name,
+                pos: bpos,
+                ty,
+            });
+        }
+    }
+    out
+}
+
+/// T-RUST-19EB: el receptor de `x.m()` contra las ligaduras con alcance
+/// de la función. Solo manda para un nombre que sale de un patrón de
+/// campo; el resto sigue con el mapa de 19CO.
+fn scoped_receiver(call: Node, src: &str, ft: &FnTypes) -> (Option<String>, ScopedLookup) {
+    let Some(func) = call.child_by_field_name("function") else {
+        return (None, ScopedLookup::NotPattern);
+    };
+    if func.kind() != "field_expression" {
+        return (None, ScopedLookup::NotPattern);
+    }
+    let Some(v) = func.child_by_field_name("value").and_then(|v| transparent_base(v, src)) else {
+        return (None, ScopedLookup::NotPattern);
+    };
+    if v.kind() != "identifier" {
+        return (None, ScopedLookup::NotPattern);
+    }
+    let name = text(v, src).to_owned();
+    if !ft.pattern_names.contains(&name) {
+        return (Some(name), ScopedLookup::NotPattern);
+    }
+    let at = call.start_byte();
+    let best = ft
+        .scoped
+        .iter()
+        .filter(|b| b.name == name && b.pos < at && b.lo <= at && at <= b.hi)
+        .min_by_key(|b| (b.hi - b.lo, std::cmp::Reverse(b.pos)));
+    let lookup = match best.and_then(|b| b.ty.clone()) {
+        Some(BindTy::Typed(t)) => ScopedLookup::Typed(t),
+        Some(BindTy::Deferred(t)) => ScopedLookup::Deferred(t),
+        None => ScopedLookup::Untyped,
+    };
+    (Some(name), lookup)
+}
+
 /// T-RUST-19CO: tipo de cada local/parámetro de una función, solo cuando es
 /// indudable: una única ligadura del nombre con tipo conocido (anotación,
 /// parámetro `x: T`/`&T`/`&mut T`, o constructor/llamada libre cuyo retorno
 /// declara el archivo) y ninguna reasignación, sombra ni ligadura de patrón
 /// que lo pise. Lo que no se sabe queda fuera, igual que hoy.
 #[allow(clippy::too_many_arguments)]
-fn local_type_env(
-    fn_node: Node,
+fn local_type_env<'a>(
+    fn_node: Node<'a>,
     src: &str,
     same_file: &BTreeSet<String>,
     use_map: &BTreeMap<String, Vec<String>>,
     own_crate: Option<&str>,
     free_returns: &BTreeMap<String, Vec<Option<ReturnKind>>>,
     method_returns: &BTreeMap<(String, String), Vec<Option<ReturnKind>>>,
-    parents: &HashMap<usize, Node>,
+    parents: &HashMap<usize, Node<'a>>,
     // Nombres que la función liga en cualquier punto (parámetros, lets,
     // patrones): un local así sombrea a la función libre homónima. El
     // llamante ya lo recorrió una vez por función y lo reusa.
     bound_here: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
+    decls: &[TypeDecl<'a>],
+    file_base: &[String],
+    mod_decls: &BTreeSet<String>,
+) -> FnTypes {
     let generics: BTreeSet<String> = generic_bounds(fn_node, src).into_keys().collect();
     // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
     // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
@@ -1366,6 +1919,70 @@ fn local_type_env(
             bind(events, name, None);
         }
     };
+    // T-RUST-19EB: las mismas ligaduras con alcance visible, para los
+    // nombres que salen de un patrón de campo (el mapa de arriba sigue
+    // descartando todo nombre con más de un evento, patrón incluido).
+    let mut scoped: Vec<ScopedBinding> = Vec::new();
+    let mut pattern_names_set: BTreeSet<String> = BTreeSet::new();
+    let block_end = |node: Node| -> usize {
+        let mut cur = node;
+        while let Some(p) = parent_in(cur, parents) {
+            if p.kind() == "block" {
+                return p.end_byte();
+            }
+            cur = p;
+        }
+        fn_node.end_byte()
+    };
+    let push_scoped = |scoped: &mut Vec<ScopedBinding>,
+                       pattern_names_set: &mut BTreeSet<String>,
+                       pat: Node,
+                       lo: usize,
+                       hi: usize,
+                       extract: bool,
+                       src: &str,
+                       parents: &HashMap<usize, Node<'a>>,
+                       file_base: &[String],
+                       decls: &[TypeDecl<'a>],
+                       same_file: &BTreeSet<String>,
+                       use_map: &BTreeMap<String, Vec<String>>,
+                       own_crate: Option<&str>,
+                       mod_decls: &BTreeSet<String>| {
+        let binds = if extract {
+            pattern_field_bindings(
+                pat, src, parents, file_base, decls, same_file, use_map, own_crate, mod_decls,
+            )
+        } else {
+            Vec::new()
+        };
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for b in &binds {
+            seen.insert(b.name.clone());
+            if b.ty.is_some() {
+                pattern_names_set.insert(b.name.clone());
+            }
+            scoped.push(ScopedBinding {
+                name: b.name.clone(),
+                pos: b.pos,
+                lo,
+                hi,
+                ty: b.ty.clone(),
+            });
+        }
+        let mut names = BTreeSet::new();
+        pattern_names(pat, src, &mut names);
+        for name in names {
+            if !seen.contains(&name) {
+                scoped.push(ScopedBinding {
+                    name,
+                    pos: pat.start_byte(),
+                    lo,
+                    hi,
+                    ty: None,
+                });
+            }
+        }
+    };
     let params = fn_node.child_by_field_name("parameters");
     if let Some(params) = params {
         for p in children_of(params) {
@@ -1380,8 +1997,32 @@ fn local_type_env(
             };
             if pat.kind() == "identifier" {
                 let t = typed_name_of(ty, src, &generics, same_file, use_map, own_crate);
-                bind(&mut events, text(pat, src).to_owned(), t);
+                let nm = text(pat, src).to_owned();
+                scoped.push(ScopedBinding {
+                    name: nm.clone(),
+                    pos: pat.start_byte(),
+                    lo: fn_node.start_byte(),
+                    hi: fn_node.end_byte(),
+                    ty: t.clone().map(BindTy::Typed),
+                });
+                bind(&mut events, nm, t);
             } else {
+                push_scoped(
+                    &mut scoped,
+                    &mut pattern_names_set,
+                    pat,
+                    fn_node.start_byte(),
+                    fn_node.end_byte(),
+                    false,
+                    src,
+                    parents,
+                    file_base,
+                    decls,
+                    same_file,
+                    use_map,
+                    own_crate,
+                    mod_decls,
+                );
                 bind_pattern(&mut events, pat);
             }
         }
@@ -1395,6 +2036,30 @@ fn local_type_env(
                 // del cuerpo deja de ser la de afuera (Do 3: closures no se tipan).
                 if parent_in(n, parents).map(|p| p.kind()) == Some("closure_parameters") {
                     if let Some(pat) = n.child_by_field_name("pattern") {
+                        let mut clo = n;
+                        while let Some(p) = parent_in(clo, parents) {
+                            if p.kind() == "closure_expression" {
+                                clo = p;
+                                break;
+                            }
+                            clo = p;
+                        }
+                        push_scoped(
+                            &mut scoped,
+                            &mut pattern_names_set,
+                            pat,
+                            clo.start_byte(),
+                            clo.end_byte(),
+                            false,
+                            src,
+                            parents,
+                            file_base,
+                            decls,
+                            same_file,
+                            use_map,
+                            own_crate,
+                            mod_decls,
+                        );
                         bind_pattern(&mut events, pat);
                     }
                 }
@@ -1404,6 +2069,24 @@ fn local_type_env(
                     continue;
                 };
                 if pat.kind() != "identifier" {
+                    // Incluye el `let … else`: la variable vale desde el
+                    // fin del `let` hasta el fin del bloque envolvente.
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        n.end_byte(),
+                        block_end(n),
+                        true,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
                     bind_pattern(&mut events, pat);
                     continue;
                 }
@@ -1417,16 +2100,101 @@ fn local_type_env(
                 } else {
                     None
                 };
-                bind(&mut events, text(pat, src).to_owned(), ty);
+                let nm = text(pat, src).to_owned();
+                scoped.push(ScopedBinding {
+                    name: nm.clone(),
+                    pos: pat.start_byte(),
+                    lo: n.end_byte(),
+                    hi: block_end(n),
+                    ty: ty.clone().map(BindTy::Typed),
+                });
+                bind(&mut events, nm, ty);
             }
-            "let_condition" | "for_expression" | "match_arm" => {
+            "let_condition" => {
                 if let Some(pat) = n.child_by_field_name("pattern") {
+                    // `if let` vale en la consecuencia; `while let`, en el cuerpo.
+                    let scope = parent_in(n, parents).and_then(|p| {
+                        p.child_by_field_name("consequence")
+                            .or_else(|| p.child_by_field_name("body"))
+                    });
+                    let (lo, hi) = scope
+                        .map(|s| (s.start_byte(), s.end_byte()))
+                        .unwrap_or((n.start_byte(), fn_node.end_byte()));
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        lo,
+                        hi,
+                        true,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
+                    bind_pattern(&mut events, pat);
+                }
+            }
+            "for_expression" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    let (lo, hi) = n
+                        .child_by_field_name("body")
+                        .map(|s| (s.start_byte(), s.end_byte()))
+                        .unwrap_or((n.start_byte(), fn_node.end_byte()));
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        lo,
+                        hi,
+                        false,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
+                    bind_pattern(&mut events, pat);
+                }
+            }
+            "match_arm" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    push_scoped(
+                        &mut scoped,
+                        &mut pattern_names_set,
+                        pat,
+                        n.start_byte(),
+                        n.end_byte(),
+                        true,
+                        src,
+                        parents,
+                        file_base,
+                        decls,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    );
                     bind_pattern(&mut events, pat);
                 }
             }
             "assignment_expression" | "compound_assignment_expr" => {
                 if let Some(left) = n.child_by_field_name("left") {
                     if left.kind() == "identifier" {
+                        scoped.push(ScopedBinding {
+                            name: text(left, src).to_owned(),
+                            pos: left.start_byte(),
+                            lo: n.start_byte(),
+                            hi: block_end(n),
+                            ty: None,
+                        });
                         bind(&mut events, text(left, src).to_owned(), None);
                     }
                 }
@@ -1435,13 +2203,18 @@ fn local_type_env(
         }
         stack.extend(children_of(n));
     }
-    events
+    let env = events
         .into_iter()
         .filter_map(|(name, evs)| match evs.as_slice() {
             [Some(t)] => Some((name, t.clone())),
             _ => None,
         })
-        .collect()
+        .collect();
+    FnTypes {
+        env,
+        scoped,
+        pattern_names: pattern_names_set,
+    }
 }
 
 /// Rust keywords and boolean literals: never value uses inside macro token
@@ -3264,6 +4037,46 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // `self.f.m()` / `ctx.f.m()` chains (T-RUST-04Q3 (c)).
     let sfields = struct_fields(&nodes, src);
 
+    // T-RUST-19EB: declaraciones de structs/variantes de este archivo y
+    // su exportación para el grafo. Solo viajan los campos cuyo tipo
+    // simple es del proyecto y no genérico (el mismo criterio de
+    // `typed_name_of`); el tipo «de tupla» de un struct no viaja (Do 2
+    // solo cubre variantes de tupla de un enum).
+    let type_decls = collect_type_decls(&nodes, src, &parents, &file_base);
+    let mut decl_fields: Vec<DeclField> = Vec::new();
+    for d in &type_decls {
+        let variant = d.variant.clone().unwrap_or_default();
+        let exporta = |ty: Node, decl_fields: &mut Vec<DeclField>, field: String, index: Option<u32>| {
+            if let Some(tname) =
+                typed_name_of(ty, src, &d.generics, &same_file, &use_map, own_crate.as_deref())
+            {
+                let type_path = simple_type_segs(ty, src)
+                    .and_then(|s| {
+                        let p = resolve_site(ty, Some(s));
+                        (!p.is_empty()).then_some(p)
+                    })
+                    .unwrap_or_else(|| tname.clone());
+                decl_fields.push(DeclField {
+                    owner: d.name.clone(),
+                    module: d.module.join("::"),
+                    variant: variant.clone(),
+                    field,
+                    index,
+                    type_name: tname,
+                    type_path,
+                });
+            }
+        };
+        for (fname, ty) in &d.named {
+            exporta(*ty, &mut decl_fields, fname.clone(), None);
+        }
+        if d.variant.is_some() {
+            for (i, ty) in d.tuple.iter().enumerate() {
+                exporta(*ty, &mut decl_fields, String::new(), Some(i as u32));
+            }
+        }
+    }
+
     // T-RUST-19CO: retornos declarados por las firmas del archivo (libres y
     // con dueño) y el tipo de cada local/parámetro por función. Una sola
     // pasada por función; el bucle de sitios solo consulta.
@@ -3282,7 +4095,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             None => free_returns.entry(fname).or_default().push(rk),
         }
     }
-    let mut fn_types: HashMap<usize, BTreeMap<String, String>> = HashMap::new();
+    let mut fn_types: HashMap<usize, FnTypes> = HashMap::new();
     for &n in &function_nodes {
         let env = local_type_env(
             n,
@@ -3294,6 +4107,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             &method_returns,
             &parents,
             &fn_bound[&n.id()],
+            &type_decls,
+            &file_base,
+            &mod_decls,
         );
         fn_types.insert(n.id(), env);
     }
@@ -3306,6 +4122,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // ANOTHER file of the crate, in walk order (same-file invocations
     // travel as firm `ref_sites` above and are never recorded here).
     let mut usos_macro: Vec<MacroUse> = Vec::new();
+    // T-RUST-19EB: métodos sobre variables de patrón cuyo campo se
+    // declara en otro archivo; el grafo los resuelve contra
+    // `decl_fields` de todo el crate.
+    let mut pattern_receivers: Vec<PatternReceiver> = Vec::new();
     // `local_bindings` por función, calculado en el primer sitio que lo pide
     // y reusado por el resto de los sitios de esa misma función.
     let mut local_bindings_memo: HashMap<usize, LocalBindings> = HashMap::new();
@@ -3344,10 +4164,41 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 segs = Some(vec![t, name.clone()]);
                             }
                         }
+                        // T-RUST-19EB: una variable salida de un patrón de
+                        // campo vale solo en su brazo y se sombrea por
+                        // alcance; si su declaración vive en otro archivo
+                        // el sitio deja el receptor diferido para el grafo.
                         if segs.is_none() {
                             if let Some(fnode) = enclosing_fn(n, &parents) {
-                                if let Some(env) = fn_types.get(&fnode.id()) {
-                                    if let Some(t) = receiver_local_type(n, src, env) {
+                                if let Some(ft) = fn_types.get(&fnode.id()) {
+                                    let (recv, lookup) = scoped_receiver(n, src, ft);
+                                    match lookup {
+                                        ScopedLookup::Typed(t) => {
+                                            segs = Some(vec![t, name.clone()]);
+                                        }
+                                        ScopedLookup::Deferred(tpl) => {
+                                            if let Some(receiver) = recv {
+                                                pattern_receivers.push(PatternReceiver {
+                                                    line: line_of(n),
+                                                    method: name.clone(),
+                                                    receiver,
+                                                    owner: tpl.owner,
+                                                    owner_path: tpl.owner_path,
+                                                    variant: tpl.variant,
+                                                    field: tpl.field,
+                                                    index: tpl.index,
+                                                });
+                                            }
+                                        }
+                                        ScopedLookup::NotPattern | ScopedLookup::Untyped => {}
+                                    }
+                                }
+                            }
+                        }
+                        if segs.is_none() {
+                            if let Some(fnode) = enclosing_fn(n, &parents) {
+                                if let Some(ft) = fn_types.get(&fnode.id()) {
+                                    if let Some(t) = receiver_local_type(n, src, &ft.env) {
                                         segs = Some(vec![t, name.clone()]);
                                     }
                                 }
@@ -3914,6 +4765,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         waits: Vec::new(),
         suspense: Vec::new(),
         directive: String::new(),
+        // T-RUST-19EB: campos declarados y receptores de patrón diferidos.
+        decl_fields,
+        pattern_receivers,
     })
 }
 

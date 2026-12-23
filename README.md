@@ -34,7 +34,7 @@ Two commands to a first answer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh  # macOS/Linux
-cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and adds mcview to PATH
+cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and updates your PATH
 ```
 
 On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.

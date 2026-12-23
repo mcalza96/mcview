@@ -11,6 +11,12 @@
 #      queda completo y sale 0.
 # Sale con código 1 solo si falla retirar el binario o restaurar.
 #
+# Lo que `mcview setup` dejó en los agentes (registros MCP, skill,
+# hooks, bloque del PATH) no lo toca este script: al final nombra lo
+# que queda y avisa que `mcview setup --remove` se corre antes de
+# borrar el binario (T-ONB-12; el equivalente en Windows es
+# scripts/uninstall.ps1).
+#
 # Solo borra $PREFIX/bin/mcview si es un archivo regular que no es un
 # script python (un binario Rust); si ya hay un symlink de pipx, no hace
 # nada. Override de pruebas: MCVIEW_INSTALL_PREFIX (mismo que install.sh).
@@ -54,6 +60,13 @@ restore_one() {
   fi
 }
 
+# Antes de borrar el binario: lo que `mcview setup` dejó en los
+# agentes solo lo quita un mcview con el binario en la mano
+# (`mcview setup --remove`, T-ONB-12); este script no lo toca.
+if [ -e "$BIN_DIR/mcview" ] || [ -L "$BIN_DIR/mcview" ]; then
+  echo "Before removing the binary: run \`mcview setup --remove\` first. It needs a mcview binary to unregister the MCP server, remove the skill copies and the mcview hook entries from your agents."
+fi
+
 # El `|| status=1` apaga `set -e` dentro de restore_one: cada paso que
 # puede fallar devuelve 1 por su cuenta.
 status=0
@@ -80,4 +93,17 @@ if [ -x "$BIN_DIR/mcview" ]; then
   echo "mcview --help (primeras líneas):"
   "$BIN_DIR/mcview" --help 2>&1 | head -n 3 || true
 fi
+
+# Lo que queda en los agentes (T-ONB-12): este script retiró el
+# binario; las configuraciones que `setup` dejó ahí no las toca.
+# Equivalente a scripts/uninstall.ps1, que además quita del PATH
+# del usuario la carpeta que agregó install.ps1 (install.sh nunca
+# editó el PATH).
+echo
+echo "What remains in your agents (this script does not touch it):"
+echo "  - the mcview MCP server registration in each agent that has one"
+echo "  - the mcview skill copy in each agent's skills folder"
+echo "  - any mcview hook entries in your agents' config"
+echo "  - the mcview PATH block in your shell profile, if \`mcview setup\` added one"
+echo "Run \`mcview setup --remove\` before deleting the mcview binary to remove those; it needs a mcview binary. If the binary is already gone, reinstall mcview first or remove them by hand."
 exit $status

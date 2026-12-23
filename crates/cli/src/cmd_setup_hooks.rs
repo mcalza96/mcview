@@ -530,6 +530,280 @@ fn aplicar_plugin_opencode(dest: &Path) -> ResultadoHooks {
     }
 }
 
+/// ¿El handler es uno de los nuestros (`mcview hook` por nombre)?
+fn es_handler_mcview(handler: &Value) -> bool {
+    handler.get("command").and_then(Value::as_str) == Some("mcview hook")
+}
+
+/// Saca de `doc` solo los handlers cuyo comando es `mcview hook`
+/// (`setup --remove`, T-ONB-12): nunca se restaura desde la copia
+/// previa, se edita el documento actual, así que lo que el usuario
+/// cambió después de `setup` queda. Un grupo que comparte `matcher`
+/// con uno ajeno queda con sus handlers ajenos; las listas y los
+/// objetos que quedan vacíos por esta quita se quitan (el grupo, el
+/// evento, el objeto `hooks`), y los que ya estaban vacíos quedan.
+/// Devuelve el documento nuevo y si cambió algo. Error si la
+/// estructura no calza (como en `fusionar`): no se tocó nada.
+fn quitar_hooks_doc(doc: &Value) -> Result<(Value, bool), String> {
+    let Some(hooks) = doc.get("hooks") else {
+        return Ok((doc.clone(), false));
+    };
+    let Some(hooks_obj) = hooks.as_object() else {
+        return Err("the \"hooks\" entry is not an object; it was not touched".to_owned());
+    };
+    // Validar todo antes de tocar nada.
+    for (evento, grupos) in hooks_obj {
+        let Some(grupos) = grupos.as_array() else {
+            return Err(format!(
+                "the \"hooks\" entry for {evento} is not a list; it was not touched"
+            ));
+        };
+        for g in grupos {
+            let Some(g_obj) = g.as_object() else {
+                return Err(format!(
+                    "a hooks group for {evento} is not an object; it was not touched"
+                ));
+            };
+            if let Some(hs) = g_obj.get("hooks") {
+                if !hs.is_array() {
+                    return Err(format!(
+                        "the \"hooks\" entry of a group for {evento} is not a list; \
+                         it was not touched"
+                    ));
+                }
+            }
+        }
+    }
+    let mut cambio = false;
+    let mut hooks_nuevo = serde_json::Map::new();
+    for (evento, grupos) in hooks_obj {
+        let mut grupos_nuevos: Vec<Value> = Vec::new();
+        let mut evento_cambio = false;
+        for g in grupos.as_array().expect("validado arriba") {
+            let Some(hs) = g.get("hooks").and_then(Value::as_array) else {
+                grupos_nuevos.push(g.clone());
+                continue;
+            };
+            let quedan: Vec<Value> =
+                hs.iter().filter(|h| !es_handler_mcview(h)).cloned().collect();
+            if quedan.len() == hs.len() {
+                grupos_nuevos.push(g.clone());
+                continue;
+            }
+            evento_cambio = true;
+            if !quedan.is_empty() {
+                let mut g2 = g.clone();
+                g2.as_object_mut()
+                    .expect("validado arriba")
+                    .insert("hooks".to_owned(), Value::Array(quedan));
+                grupos_nuevos.push(g2);
+            }
+            // Grupo que quedó sin handlers por esta quita: se quita.
+        }
+        if evento_cambio {
+            cambio = true;
+            if !grupos_nuevos.is_empty() {
+                hooks_nuevo.insert(evento.clone(), Value::Array(grupos_nuevos));
+            }
+            // Evento que quedó sin grupos por esta quita: se quita.
+        } else {
+            hooks_nuevo.insert(evento.clone(), grupos.clone());
+        }
+    }
+    let mut doc_nuevo = doc.clone();
+    let obj = doc_nuevo.as_object_mut().expect("validado por el llamador");
+    if cambio && hooks_nuevo.is_empty() {
+        obj.shift_remove("hooks");
+    } else if cambio {
+        obj.insert("hooks".to_owned(), Value::Object(hooks_nuevo));
+    }
+    Ok((doc_nuevo, cambio))
+}
+
+/// Lo que hay (para quitar) en el destino de hooks de un agente, tal
+/// como se alcanzó a comprobar sin escribir nada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EstadoQuitarHooks {
+    /// No hay archivo o no hay ninguna entrada de `mcview hook`.
+    Ausente,
+    /// Hay entradas nuestras en el JSON.
+    Presente,
+    /// opencode: el plugin es, byte a byte, el nuestro.
+    PluginNuestro,
+    /// opencode: hay un plugin distinto (tocado a mano o ajeno).
+    PluginDistinto,
+    /// El archivo existe pero no se puede interpretar: no se toca.
+    Ilegible,
+}
+
+impl EstadoQuitarHooks {
+    pub(crate) fn etiqueta(&self) -> &'static str {
+        match self {
+            EstadoQuitarHooks::Ausente => "absent",
+            EstadoQuitarHooks::Presente => "present",
+            EstadoQuitarHooks::PluginNuestro => "installed",
+            EstadoQuitarHooks::PluginDistinto => "different",
+            EstadoQuitarHooks::Ilegible => "unparseable",
+        }
+    }
+}
+
+/// El estado de la quita de hooks en `dest`, solo leyendo: para JSON,
+/// si queda alguna entrada de `mcview hook` al interpretar el archivo;
+/// para opencode, si el plugin es el nuestro byte a byte.
+pub(crate) fn detectar_quitar_hooks(id: &str, dest: &Path) -> EstadoQuitarHooks {
+    if id == "opencode" {
+        return match std::fs::read_to_string(dest) {
+            Err(_) if !dest.exists() => EstadoQuitarHooks::Ausente,
+            Ok(t) if t == OPENCODE_PLUGIN => EstadoQuitarHooks::PluginNuestro,
+            Ok(_) => EstadoQuitarHooks::PluginDistinto,
+            Err(_) => EstadoQuitarHooks::Ilegible,
+        };
+    }
+    if !dest.is_file() {
+        return EstadoQuitarHooks::Ausente;
+    }
+    match std::fs::read_to_string(dest) {
+        Err(_) => EstadoQuitarHooks::Ilegible,
+        Ok(texto) => match documento_desde_texto(&texto) {
+            Err(_) => EstadoQuitarHooks::Ilegible,
+            Ok(doc) => match quitar_hooks_doc(&doc) {
+                Err(_) => EstadoQuitarHooks::Ilegible,
+                Ok((_, true)) => EstadoQuitarHooks::Presente,
+                Ok((_, false)) => EstadoQuitarHooks::Ausente,
+            },
+        },
+    }
+}
+
+/// Cómo quitar las entradas de mcview a mano, para el detalle cuando
+/// el archivo no se puede interpretar y no se toca.
+fn nota_quitar_a_mano(ruta: &str) -> String {
+    format!(
+        "To remove the mcview hooks by hand, delete every entry whose \
+         command is \"mcview hook\" from {ruta}."
+    )
+}
+
+/// Quita de `dest` solo nuestras entradas de hooks (ver
+/// `quitar_hooks_doc`): escribe el documento editado conservando el
+/// orden de claves, los permisos y un enlace simbólico si lo hay
+/// (`fs::write` sigue el enlace), nombra la copia previa si quedó, y
+/// borra el archivo solo si `setup` lo creó (no hay copia previa
+/// suya), no es un enlace y no queda nada más en él. Un JSON que no
+/// se puede interpretar no se toca. Para opencode, el plugin solo se
+/// borra si es byte a byte el nuestro; otro se nombra y se deja.
+pub(crate) fn quitar_hooks(id: &str, dest: &Path) -> ResultadoHooks {
+    let ruta = dest.display().to_string();
+    let fallo = |msg: String| ResultadoHooks {
+        estado: "failed",
+        detalle: msg,
+    };
+    let ya = |msg: String| ResultadoHooks {
+        estado: "already",
+        detalle: msg,
+    };
+    if id == "opencode" {
+        return match std::fs::read_to_string(dest) {
+            Err(_) if !dest.exists() => {
+                ya(format!("no mcview plugin at {ruta}; nothing to remove"))
+            }
+            Ok(t) if t == OPENCODE_PLUGIN => match std::fs::remove_file(dest) {
+                Ok(()) => ResultadoHooks {
+                    estado: "ok",
+                    detalle: format!("removed the mcview plugin at {ruta}"),
+                },
+                Err(e) => fallo(format!(
+                    "hooks: could not remove the mcview plugin at {ruta} ({e})"
+                )),
+            },
+            Ok(_) => fallo(format!(
+                "hooks: the plugin at {ruta} looks modified by hand; it was \
+                 not removed. Remove it by hand if you mean to."
+            )),
+            Err(e) => fallo(format!(
+                "hooks: the plugin at {ruta} could not be read ({e}); it was \
+                 not touched. Remove it by hand if you mean to."
+            )),
+        };
+    }
+    // Releer ahora: el archivo pudo cambiar desde la detección.
+    let texto = match std::fs::read_to_string(dest) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return ya(format!("no mcview hooks at {ruta}; nothing to remove"))
+        }
+        Err(e) => {
+            return fallo(format!(
+                "hooks: the config at {ruta} could not be read ({e}); it was \
+                 not touched. {}",
+                nota_quitar_a_mano(&ruta)
+            ))
+        }
+    };
+    let doc = match documento_desde_texto(&texto) {
+        Ok(d) => d,
+        Err(e) => {
+            return fallo(format!(
+                "hooks: the config at {ruta} {e}; it was not touched. {}",
+                nota_quitar_a_mano(&ruta)
+            ))
+        }
+    };
+    let (nuevo, cambio) = match quitar_hooks_doc(&doc) {
+        Ok(r) => r,
+        Err(e) => {
+            return fallo(format!(
+                "hooks: {e}. {}",
+                nota_quitar_a_mano(&ruta)
+            ))
+        }
+    };
+    if !cambio {
+        return ya(format!(
+            "no mcview hook entries at {ruta}; nothing to remove"
+        ));
+    }
+    let bak = respaldo(dest);
+    let bak_txt = if bak.exists() {
+        format!(" (backup kept at {})", bak.display())
+    } else {
+        String::new()
+    };
+    let es_enlace = std::fs::symlink_metadata(dest)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if nuevo.as_object().is_some_and(|o| o.is_empty())
+        && !bak.exists()
+        && !es_enlace
+    {
+        return match std::fs::remove_file(dest) {
+            Ok(()) => ResultadoHooks {
+                estado: "ok",
+                detalle: format!(
+                    "removed the mcview hooks from {ruta} and deleted the \
+                     file, which setup created and which held nothing else"
+                ),
+            },
+            Err(e) => fallo(format!(
+                "hooks: could not remove {ruta} ({e}); remove the mcview \
+                 hooks from it by hand"
+            )),
+        };
+    }
+    let texto_nuevo = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&nuevo).unwrap_or_default()
+    );
+    match std::fs::write(dest, texto_nuevo) {
+        Ok(()) => ResultadoHooks {
+            estado: "ok",
+            detalle: format!("removed the mcview hooks from {ruta}{bak_txt}"),
+        },
+        Err(e) => fallo(format!("hooks: could not write {ruta} ({e})")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -825,6 +1099,167 @@ mod tests {
         let det3 = detectar_hooks("opencode", Some(&home), &EntornoAgentes::default());
         let r3 = aplicar_hooks("opencode", &det3);
         assert_eq!(r3.estado, "already", "{}", r3.detalle);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn quitar_saca_solo_mcview_hook_y_conserva_lo_ajeno_y_lo_vacio_previo() {
+        // Grupo compartido con mcview junto a un handler ajeno, grupo
+        // solo nuestro, grupo ajeno, lista vacía preexistente y un
+        // grupo con hooks vacíos preexistente.
+        let doc = json!({
+            "theme": "x",
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [
+                        {"type": "command", "command": "echo ajeno"},
+                        {"type": "command", "command": "mcview hook", "timeout": 5}
+                    ]},
+                    {"hooks": [{"type": "command", "command": "mcview hook"}]}
+                ],
+                "Stop": [
+                    {"matcher": "Bash", "hooks": []},
+                    {"hooks": [{"type": "command", "command": "echo fin"}]}
+                ],
+                "UserPromptSubmit": []
+            }
+        });
+        let (nuevo, cambio) = quitar_hooks_doc(&doc).unwrap();
+        assert!(cambio);
+        assert_eq!(
+            nuevo,
+            json!({
+                "theme": "x",
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "Bash", "hooks": [
+                            {"type": "command", "command": "echo ajeno"}
+                        ]}
+                    ],
+                    "Stop": [
+                        {"matcher": "Bash", "hooks": []},
+                        {"hooks": [{"type": "command", "command": "echo fin"}]}
+                    ],
+                    "UserPromptSubmit": []
+                }
+            })
+        );
+        // Sin mcview: no cambia nada. Estructura que no calza: error.
+        let ajeno = json!({"hooks": {"Stop": [{"hooks": [{"command": "echo fin"}]}]}});
+        assert_eq!(quitar_hooks_doc(&ajeno).unwrap(), (ajeno.clone(), false));
+        assert!(quitar_hooks_doc(&json!({"hooks": 7})).is_err());
+        assert!(quitar_hooks_doc(&json!({"hooks": {"Stop": "no"}})).is_err());
+    }
+
+    #[test]
+    fn quitar_borra_el_archivo_creado_por_setup_y_conserva_el_del_usuario() {
+        let raiz = temporal("quitar");
+        let home = raiz.join("home");
+        // Creado por setup (sin copia previa): al quitar lo que queda
+        // es un objeto vacío y el archivo se borra.
+        let det = detectar_hooks("codex", Some(&home), &EntornoAgentes::default());
+        assert_eq!(aplicar_hooks("codex", &det).estado, "ok");
+        let dest = home.join(".codex/hooks.json");
+        assert!(dest.is_file());
+        assert_eq!(detectar_quitar_hooks("codex", &dest), EstadoQuitarHooks::Presente);
+        let r = quitar_hooks("codex", &dest);
+        assert_eq!(r.estado, "ok", "{}", r.detalle);
+        assert!(!dest.exists(), "el archivo creado por setup se borró");
+        // Del usuario (con copia previa): queda, con lo suyo, y la
+        // copia previa se nombra y se deja.
+        let dest = home.join(".claude/settings.json");
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let original = serde_json::to_string_pretty(&ajeno()).unwrap();
+        std::fs::write(&dest, format!("{original}\n")).unwrap();
+        let det = detectar_hooks("claude", Some(&home), &EntornoAgentes::default());
+        assert_eq!(aplicar_hooks("claude", &det).estado, "ok");
+        let r = quitar_hooks("claude", &dest);
+        assert_eq!(r.estado, "ok", "{}", r.detalle);
+        assert!(r.detalle.contains(".mcview-bak"), "{}", r.detalle);
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+        assert_eq!(doc, ajeno(), "lo del usuario vuelve, sin lo nuestro");
+        assert_eq!(
+            std::fs::read_to_string(respaldo(&dest)).unwrap(),
+            format!("{original}\n"),
+            "la copia previa se deja"
+        );
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn quitar_con_json_invalido_no_toca_y_opencode_solo_borra_el_nuestro() {
+        let raiz = temporal("quitar-invalido");
+        let home = raiz.join("home");
+        let dest = home.join(".claude/settings.json");
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let roto = "{ esto no es json [[[\n";
+        std::fs::write(&dest, roto).unwrap();
+        assert_eq!(detectar_quitar_hooks("claude", &dest), EstadoQuitarHooks::Ilegible);
+        let r = quitar_hooks("claude", &dest);
+        assert_eq!(r.estado, "failed", "{}", r.detalle);
+        assert!(r.detalle.contains("delete every entry"), "{}", r.detalle);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), roto);
+        // opencode: el nuestro se borra; otro se nombra y se deja.
+        let plugin = home.join(".config/opencode/plugin/mcview.js");
+        let det = detectar_hooks("opencode", Some(&home), &EntornoAgentes::default());
+        assert_eq!(aplicar_hooks("opencode", &det).estado, "ok");
+        assert_eq!(
+            detectar_quitar_hooks("opencode", &plugin),
+            EstadoQuitarHooks::PluginNuestro
+        );
+        assert_eq!(quitar_hooks("opencode", &plugin).estado, "ok");
+        assert!(!plugin.exists());
+        std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+        std::fs::write(&plugin, "// a mano\n").unwrap();
+        let r = quitar_hooks("opencode", &plugin);
+        assert_eq!(r.estado, "failed", "{}", r.detalle);
+        assert!(r.detalle.contains("modified by hand"), "{}", r.detalle);
+        assert_eq!(std::fs::read_to_string(&plugin).unwrap(), "// a mano\n");
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn quitar_conserva_el_orden_de_claves_y_los_numeros_largos() {
+        // Un número que no cabe en un f64 se conserva tal cual, y el
+        // orden de claves del documento no se reordena al quitar.
+        let texto = r#"{"z": 123456789012345678901234567890, "hooks": {"Stop": [{"hooks": [{"command": "mcview hook"}, {"command": "echo fin"}]}]}, "m": 1}"#;
+        let doc = documento_desde_texto(texto).unwrap();
+        let (nuevo, cambio) = quitar_hooks_doc(&doc).unwrap();
+        assert!(cambio);
+        let salida = serde_json::to_string_pretty(&nuevo).unwrap();
+        assert!(
+            salida.contains("123456789012345678901234567890"),
+            "el número largo quedó tal cual: {salida}"
+        );
+        let claves: Vec<&str> = nuevo.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(claves, ["z", "hooks", "m"], "orden de claves: {salida}");
+        assert!(salida.contains("echo fin"), "lo ajeno quedó: {salida}");
+        assert!(!salida.contains("mcview hook"), "lo nuestro salió: {salida}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quitar_a_traves_de_un_enlace_conserva_el_enlace_y_edita_el_destino() {
+        let raiz = temporal("quitar-enlace");
+        let real = raiz.join("real/settings.json");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        let doc = json!({
+            "theme": "x",
+            "hooks": {"Stop": [{"hooks": [{"command": "mcview hook"}]}]}
+        });
+        std::fs::write(&real, format!("{}\n", serde_json::to_string_pretty(&doc).unwrap())).unwrap();
+        let enlace_dir = raiz.join("home/.claude");
+        std::fs::create_dir_all(&enlace_dir).unwrap();
+        let enlace = enlace_dir.join("settings.json");
+        std::os::unix::fs::symlink(&real, &enlace).unwrap();
+        let r = quitar_hooks("claude", &enlace);
+        assert_eq!(r.estado, "ok", "{}", r.detalle);
+        assert!(
+            std::fs::symlink_metadata(&enlace).unwrap().file_type().is_symlink(),
+            "el enlace se conserva"
+        );
+        let tras: Value = serde_json::from_str(&std::fs::read_to_string(&real).unwrap()).unwrap();
+        assert_eq!(tras, json!({"theme": "x"}), "el destino se editó");
         let _ = std::fs::remove_dir_all(&raiz);
     }
 

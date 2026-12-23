@@ -68,18 +68,13 @@ fn init_en_subcarpeta_escribe_donde_se_pidio_y_avisa_la_raiz() {
         "escribió donde se pidió"
     );
     let raiz = slash(&fs::canonicalize(&root).unwrap());
-    let salida = slash(Path::new(&out));
     assert!(
-        salida.contains(&raiz),
-        "el aviso nombra la raíz git {raiz}: {out}"
+        out.contains(&format!("{raiz} already has a mcview.toml")),
+        "el aviso nombra la config de arriba: {out}"
     );
     assert!(
-        out.contains("mcview.toml already exists above you"),
-        "el aviso nombra lo que ya hay arriba: {out}"
-    );
-    assert!(
-        out.contains("mcview --init --force"),
-        "con mcview.toml arriba, configurar la raíz pide --force: {out}"
+        !out.contains("--force"),
+        "nunca propone pisar una config escrita: {out}"
     );
 
     // (b) Arriba solo hay un manifiesto (sin mcview.toml): también avisa,
@@ -98,7 +93,7 @@ fn init_en_subcarpeta_escribe_donde_se_pidio_y_avisa_la_raiz() {
         "el aviso nombra el manifiesto de arriba: {out}"
     );
     assert!(
-        out.contains(&format!("cd {} && mcview --init", slash(&fs::canonicalize(&root).unwrap()).replace('\\', "/"))),
+        out.contains(&format!("cd {} && mcview --init", slash(&fs::canonicalize(&root).unwrap()))),
         "el aviso da el comando para configurar la raíz: {out}"
     );
 
@@ -109,7 +104,7 @@ fn init_en_subcarpeta_escribe_donde_se_pidio_y_avisa_la_raiz() {
     let (code, out, err) = run(&root, &["--init"]);
     assert_eq!(code, 0, "--init en la raíz sale 0: {out} {err}");
     assert!(
-        !out.contains("subdirectory of the git repository"),
+        !out.contains("covers only this folder"),
         "en la raíz no se avisa de subcarpeta: {out}"
     );
 }

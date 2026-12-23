@@ -1227,13 +1227,8 @@ fn write_exists_memo(
         entries: entries.to_vec(),
     });
     let Some(dir) = path.parent() else { return };
-    if std::fs::create_dir_all(dir).is_err() {
+    if mcview_facts::create_state_dir(dir).is_err() {
         return;
-    }
-    // La ruta vive en `<root>/.mcview/exists/`: `.mcview/` lleva su
-    // `.gitignore` (T-ONB-03).
-    if let Some(root) = dir.parent().and_then(|mcview| mcview.parent()) {
-        mcview_facts::ensure_mcview_gitignore(root);
     }
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let tmp = dir.join(format!(

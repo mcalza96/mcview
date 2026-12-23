@@ -582,56 +582,36 @@ fn ruta_para_mostrar(p: &Path) -> String {
 }
 
 /// T-ONB-03: `--init` en una subcarpeta de un repo git que tiene arriba
-/// un `mcview.toml` o un manifiesto (Cargo/go.mod/pyproject/setup.py/
-/// package.json) escribe donde se pidió, pero avisa dónde está la raíz
-/// del repo y con qué comando configurarla. Un paquete de un monorepo
-/// es un uso legítimo: avisa, no falla. Sin repo git arriba no hay aviso:
-/// la búsqueda se detiene en la raíz del repo y no mira más allá de ella.
+/// un `mcview.toml` o un manifiesto escribe donde se pidió, y avisa dónde
+/// está esa raíz. Un paquete de un monorepo es un uso legítimo: avisa, no
+/// falla. La búsqueda no pasa de la raíz del repo; sin repo no hay aviso.
 fn aviso_raiz_superior(root: &Path) -> Option<String> {
-    const MARCAS: &[&str] = &[
-        "mcview.toml",
-        "Cargo.toml",
-        "go.mod",
-        "pyproject.toml",
-        "setup.py",
-        "package.json",
-    ];
+    const MANIFIESTOS: &[&str] =
+        &["Cargo.toml", "go.mod", "pyproject.toml", "setup.py", "package.json"];
     let cwd = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    // La propia carpeta es la raíz del repo: no hay «arriba» que avisar.
-    if cwd.join(".git").exists() {
-        return None;
+    let git = cwd.ancestors().find(|a| a.join(".git").exists())?;
+    let arriba: Vec<&Path> = cwd
+        .ancestors()
+        .skip(1)
+        .take_while(|a| a.starts_with(git))
+        .collect();
+    // Una config ya escrita manda sobre un manifiesto más cercano, y nunca
+    // se propone `--force`: borraría lo que alguien ajustó a mano.
+    if let Some(dir) = arriba.iter().find(|a| a.join("mcview.toml").is_file()) {
+        let dir = ruta_para_mostrar(dir);
+        return Some(format!(
+            "{dir} already has a mcview.toml. The one written here covers only this folder.\n    \
+             To use the one above instead, delete this one and run mcview from here."
+        ));
     }
-    let mut marca: Option<&str> = None;
-    let mut carpeta_marca: Option<PathBuf> = None;
-    let mut raiz_git: Option<PathBuf> = None;
-    for anc in cwd.ancestors().skip(1) {
-        if marca.is_none() {
-            for nombre in MARCAS {
-                if anc.join(nombre).is_file() {
-                    marca = Some(nombre);
-                    carpeta_marca = Some(anc.to_path_buf());
-                    break;
-                }
-            }
-        }
-        if anc.join(".git").exists() {
-            raiz_git = Some(anc.to_path_buf());
-            break;
-        }
-    }
-    let (raiz_git, marca, carpeta_marca) = (raiz_git?, marca?, carpeta_marca?);
-    let raiz = ruta_para_mostrar(&raiz_git);
-    // Con un `mcview.toml` ya en la raíz, configurarla pide `--force`.
-    let force = if raiz_git.join("mcview.toml").is_file() {
-        " --force"
-    } else {
-        ""
-    };
+    let (dir, manifiesto) = arriba.iter().find_map(|a| {
+        let m = MANIFIESTOS.iter().find(|m| a.join(m).is_file())?;
+        Some((ruta_para_mostrar(a), m))
+    })?;
     Some(format!(
-        "you are in a subdirectory of the git repository rooted at {raiz}.\n    \
-         {marca} already exists above you at {}; this mcview.toml was written here as asked.\n    \
-         To configure the repository root instead, run: cd {raiz} && mcview --init{force}",
-        ruta_para_mostrar(&carpeta_marca)
+        "{dir} has a {manifiesto}: it looks like the project root. The mcview.toml written \
+         here covers only this folder.\n    \
+         To configure the project instead, run: cd {dir} && mcview --init"
     ))
 }
 

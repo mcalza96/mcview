@@ -539,10 +539,9 @@ pub(crate) fn read_fast_meta(root: &Path) -> Option<FastMeta> {
 /// only costs the next run the full path.
 pub(crate) fn write_fast_meta(root: &Path, meta: &FastMeta) {
     let dir = root.join(".mcview");
-    if std::fs::create_dir_all(&dir).is_err() {
+    if mcview_facts::create_state_dir(&dir).is_err() {
         return;
     }
-    mcview_facts::ensure_mcview_gitignore(root);
     let tmp = dir.join(format!(".tmp-tree-{}", std::process::id()));
     if std::fs::write(&tmp, meta.encode()).is_ok() {
         if std::fs::rename(&tmp, fast_meta_path(root)).is_err() {

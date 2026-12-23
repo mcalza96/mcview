@@ -51,21 +51,21 @@ pub fn is_git_tree(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
-/// `.mcview/` es estado local: al crearla, deja dentro un `.gitignore`
-/// con `*` (si no existe) para que git ignore su contenido sin tocar el
-/// `.gitignore` del usuario. El llamador crea la carpeta primero; un
-/// `.gitignore` ya presente —propio o del usuario— no se toca. El archivo
-/// no entra en la huella del árbol (`.mcview` se poda al caminar), así
-/// que no cuenta como caché ni invalida la existente.
-pub fn ensure_mcview_gitignore(root: &Path) {
-    let path = root.join(".mcview").join(".gitignore");
-    if path.exists() {
-        return;
+/// Crea una carpeta de estado bajo `.mcview/`, dejando en `.mcview/` un
+/// `.gitignore` con `*` si no lo hay: git ignora el estado local sin que
+/// se toque el `.gitignore` del usuario (T-ONB-03). `.mcview` se poda al
+/// caminar el árbol, así que ese archivo no entra en ninguna huella.
+pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if let Some(mcview) = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == ".mcview")) {
+        let path = mcview.join(".gitignore");
+        // Sin él todavía: `create_new` nunca pisa el que ya esté.
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+            use std::io::Write;
+            let _ = f.write_all(b"*\n");
+        }
     }
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-        let _ = f.write_all(b"*\n");
-    }
+    Ok(())
 }
 
 /// One declared primitive (T-RUST-17B, etapa 1 de D-19): the canonical

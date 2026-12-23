@@ -1,0 +1,320 @@
+//! Diagram drawing (T-DIA-02): the placed model of
+//! [`crate::diagram_layout`] as a standalone SVG, and as a standalone
+//! HTML page embedding that SVG. No script, no network: the page
+//! names nothing outside itself (the SVG `xmlns` identifier aside).
+//!
+//! `<title>`/`<desc>` come from [`crate::figure`]; colours are the
+//! [`crate::tokens`] palette as CSS variables, light by default and
+//! dark under `prefers-color-scheme` or `[data-theme="dark"]`.
+//! Interaction is CSS only: hovering or focusing a box highlights its
+//! arrows (generated `:has` rules), and hovering or focusing an arrow
+//! shows its evidence line under its weight label.
+
+use crate::diagram::{Diagram, EdgeKind};
+use crate::diagram_layout::{LegendKind, PlacedDiagram, layout};
+use crate::figure;
+use crate::tokens;
+use std::collections::BTreeMap;
+
+const FONT: &str = "-apple-system,\"Segoe UI\",Helvetica,Arial,sans-serif";
+
+fn fmt(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+/// Rounded-corner orthogonal path through `points`.
+fn path_d(points: &[(i32, i32)]) -> String {
+    if points.is_empty() {
+        return String::new();
+    }
+    let mut d = format!("M {} {}", points[0].0, points[0].1);
+    if points.len() == 1 {
+        return d;
+    }
+    for i in 1..points.len() - 1 {
+        let (px, py) = points[i - 1];
+        let (x, y) = points[i];
+        let (nx, ny) = points[i + 1];
+        let in_len = (x - px).abs() + (y - py).abs();
+        let out_len = (nx - x).abs() + (ny - y).abs();
+        let r = (in_len.min(out_len) / 2).min(9);
+        if r > 0 {
+            let dx = (x - px).signum();
+            let dy = (y - py).signum();
+            let ex = (nx - x).signum();
+            let ey = (ny - y).signum();
+            d.push_str(&format!(
+                " L {} {} Q {} {} {} {}",
+                x - dx * r,
+                y - dy * r,
+                x,
+                y,
+                x + ex * r,
+                y + ey * r
+            ));
+        } else {
+            d.push_str(&format!(" L {x} {y}"));
+        }
+    }
+    let last = points[points.len() - 1];
+    d.push_str(&format!(" L {} {}", last.0, last.1));
+    d
+}
+
+fn css(placed: &PlacedDiagram, index_of: &BTreeMap<String, usize>) -> String {
+    let mut rules: Vec<String> = vec![
+        tokens::css_vars(None, "data-theme"),
+        format!(".node rect{{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}}"),
+        ".node:hover rect,.node:focus rect{stroke:var(--accent);stroke-width:2}".to_owned(),
+        ".node{outline:none}".to_owned(),
+        ".nm{fill:var(--ink);font-size:13px;font-weight:700}".to_owned(),
+        ".sb{fill:var(--muted);font-size:11px}".to_owned(),
+        ".edge{outline:none}".to_owned(),
+        ".edge path{fill:none;stroke:var(--edge);marker-end:url(#dia-arrow)}".to_owned(),
+        ".edge.implement path{stroke-dasharray:6 4}".to_owned(),
+        ".edge.backward path{stroke:var(--warn);marker-end:url(#dia-back)}".to_owned(),
+        ".edge:hover path,.edge:focus path{stroke:var(--accent);marker-end:url(#dia-acc)}"
+            .to_owned(),
+        ".lb-bg{fill:var(--panel);opacity:.88}".to_owned(),
+        ".lb{fill:var(--ink-soft);font-size:11px;font-weight:600}".to_owned(),
+        ".ev{fill:var(--muted);font-size:10px;opacity:0}".to_owned(),
+        ".edge:hover .ev,.edge:focus .ev{opacity:1}".to_owned(),
+        ".lg{fill:var(--ink-soft);font-size:11.5px}".to_owned(),
+    ];
+    // Box hover/focus -> its arrows. Dim everything first, then the
+    // connected ones back up (rules below are emitted in that order).
+    let n = placed.nodes.len();
+    let mut dim: Vec<String> = Vec::new();
+    let mut hi: Vec<String> = Vec::new();
+    for i in 0..n {
+        for pseudo in ["hover", "focus"] {
+            dim.push(format!(
+                "#dia:has(.node[data-n=\"{i}\"]:{pseudo}) .edge{{opacity:.12}}"
+            ));
+        }
+        let _ = index_of;
+        hi.push(format!(
+            "#dia:has(.node[data-n=\"{i}\"]:hover) .edge[data-f=\"{i}\"],\
+#dia:has(.node[data-n=\"{i}\"]:hover) .edge[data-t=\"{i}\"],\
+#dia:has(.node[data-n=\"{i}\"]:focus) .edge[data-f=\"{i}\"],\
+#dia:has(.node[data-n=\"{i}\"]:focus) .edge[data-t=\"{i}\"]{{opacity:1}}"
+        ));
+        hi.push(format!(
+            "#dia:has(.node[data-n=\"{i}\"]:hover) .edge[data-f=\"{i}\"] path,\
+#dia:has(.node[data-n=\"{i}\"]:hover) .edge[data-t=\"{i}\"] path,\
+#dia:has(.node[data-n=\"{i}\"]:focus) .edge[data-f=\"{i}\"] path,\
+#dia:has(.node[data-n=\"{i}\"]:focus) .edge[data-t=\"{i}\"] path{{stroke:var(--accent)}}"
+        ));
+    }
+    rules.extend(dim);
+    rules.extend(hi);
+    rules.join("\n")
+}
+
+fn desc_text(diagram: &Diagram, placed: &PlacedDiagram) -> String {
+    let backward = placed.edges.iter().filter(|e| e.backward).count();
+    let mut d = format!(
+        "{} module(s), {} firm edge(s) drawn",
+        placed.nodes.len(),
+        placed.edges.len()
+    );
+    if backward > 0 {
+        d.push_str(&format!(", {backward} of them against the layers"));
+    }
+    d.push_str(&format!(
+        ". Omitted: {} by threshold, {} from test code, {} synthetic. \
+Caveat: only firm (unambiguous) edges are drawn; weak edges are left out.",
+        diagram.omitted_count(crate::diagram::OmitReason::Threshold),
+        diagram.omitted_count(crate::diagram::OmitReason::Test),
+        diagram.omitted_count(crate::diagram::OmitReason::Synthetic),
+    ));
+    d
+}
+
+/// The placed diagram as a standalone SVG document.
+pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> String {
+    let index_of: BTreeMap<String, usize> = placed
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id.clone(), i))
+        .collect();
+    let files_of: BTreeMap<String, &Vec<String>> = diagram
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), &n.files))
+        .collect();
+    let mut o: Vec<String> = vec![
+        figure::open_svg(
+            "dia",
+            placed.width as f64,
+            placed.height as f64,
+            title,
+            &desc_text(diagram, placed),
+            None,
+            "font-family=\"-apple-system,Segoe UI,Helvetica,Arial,sans-serif\"",
+        ),
+        format!("<style>{}</style>", css(placed, &index_of)),
+        format!(
+            "<rect width=\"{}\" height=\"{}\" style=\"fill:var(--ground)\"/>",
+            placed.width, placed.height
+        ),
+        "<defs>\
+<marker id=\"dia-arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8 z\" style=\"fill:var(--edge)\"/></marker>\
+<marker id=\"dia-back\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8 z\" style=\"fill:var(--warn)\"/></marker>\
+<marker id=\"dia-acc\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L8,4 L0,8 z\" style=\"fill:var(--accent)\"/></marker>\
+</defs>"
+            .to_owned(),
+    ];
+    if placed.nodes.is_empty() {
+        o.push(format!(
+            "<text x=\"20\" y=\"36\" font-size=\"13\" style=\"fill:var(--muted)\">(empty project)</text>"
+        ));
+    }
+    for e in &placed.edges {
+        let f = index_of[&e.from];
+        let t = index_of[&e.to];
+        let mut cls = String::from("edge");
+        if e.kind == EdgeKind::Implements {
+            cls.push_str(" implement");
+        }
+        if e.backward {
+            cls.push_str(" backward");
+        }
+        let ev_suffix = if e.evidence.is_empty() {
+            String::new()
+        } else {
+            format!("; evidence: {}", e.evidence.join(", "))
+        };
+        let tip = format!(
+            "{} → {}: {} uses{}",
+            e.from, e.to, e.weight, ev_suffix
+        );
+        o.push(format!(
+            "<g class=\"{cls}\" tabindex=\"0\" focusable=\"true\" data-f=\"{f}\" data-t=\"{t}\" aria-label=\"{}\">{}",
+            figure::escape(&tip),
+            figure::node_title(&tip),
+        ));
+        o.push(format!(
+            "<path d=\"{}\" stroke-width=\"{}\"/>",
+            path_d(&e.points),
+            fmt(e.stroke_width),
+        ));
+        let (lx, ly, lw, lh) = e.label_rect;
+        o.push(format!(
+            "<rect class=\"lb-bg\" x=\"{lx}\" y=\"{ly}\" width=\"{lw}\" height=\"{lh}\"/>"
+        ));
+        o.push(format!(
+            "<text class=\"lb\" x=\"{}\" y=\"{}\" text-anchor=\"middle\">{}</text>",
+            lx + lw / 2,
+            ly + 12,
+            figure::escape(&e.label),
+        ));
+        if let (Some(ev), Some((ex, ey, ew, _))) = (&e.evidence_text, e.evidence_rect) {
+            o.push(format!(
+                "<text class=\"ev\" x=\"{}\" y=\"{}\" text-anchor=\"middle\">{}</text>",
+                ex + ew / 2,
+                ey + 10,
+                figure::escape(ev),
+            ));
+        }
+        o.push("</g>".to_owned());
+    }
+    for (i, n) in placed.nodes.iter().enumerate() {
+        let files_suffix = match files_of.get(&n.id) {
+            Some(files) if !files.is_empty() => {
+                let shown: Vec<&str> = files.iter().take(3).map(String::as_str).collect();
+                let extra = if files.len() > 3 {
+                    format!(" (+{} more)", files.len() - 3)
+                } else {
+                    String::new()
+                };
+                format!("; files: {}{extra}", shown.join(", "))
+            }
+            _ => String::new(),
+        };
+        let tip = format!(
+            "{} — {:.1}% mass, {} symbols{}",
+            n.name, n.mass_pct, n.symbols, files_suffix
+        );
+        o.push(format!(
+            "<g class=\"node\" tabindex=\"0\" focusable=\"true\" data-n=\"{i}\" aria-label=\"{}\">{}",
+            figure::escape(&tip),
+            figure::node_title(&tip),
+        ));
+        o.push(format!(
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"10\"/>",
+            n.x, n.y, n.w, n.h
+        ));
+        o.push(format!(
+            "<text class=\"nm\" x=\"{}\" y=\"{}\">{}</text>",
+            n.x + 14,
+            n.y + 25,
+            figure::escape(&n.display_name),
+        ));
+        o.push(format!(
+            "<text class=\"sb\" x=\"{}\" y=\"{}\">{}</text>",
+            n.x + 14,
+            n.y + 45,
+            figure::escape(&n.sublabel),
+        ));
+        o.push("</g>".to_owned());
+    }
+    // Legend at the foot, only with what this drawing shows.
+    let legend_top = placed.height - 10 - placed.legend.len() as i32 * 17;
+    for (li, line) in placed.legend.iter().enumerate() {
+        let y = legend_top + 13 + li as i32 * 17;
+        if line.first && line.kind != LegendKind::Note {
+            let (stroke, dash) = match line.kind {
+                LegendKind::Uses => ("var(--edge)", ""),
+                LegendKind::Implements => ("var(--edge)", " stroke-dasharray=\"6 4\""),
+                LegendKind::Backward => ("var(--warn)", ""),
+                LegendKind::Note => ("var(--edge)", ""),
+            };
+            o.push(format!(
+                "<line x1=\"14\" x2=\"40\" y1=\"{}\" y2=\"{}\" style=\"stroke:{stroke}\" stroke-width=\"2\"{dash}/>",
+                y - 4,
+                y - 4,
+            ));
+        }
+        let x = if line.kind == LegendKind::Note { 14 } else { 48 };
+        o.push(format!(
+            "<text class=\"lg\" x=\"{x}\" y=\"{y}\">{}</text>",
+            figure::escape(&line.text),
+        ));
+    }
+    o.push("</svg>".to_owned());
+    o.join("\n")
+}
+
+/// The diagram as a standalone SVG (for a README).
+pub fn svg(diagram: &Diagram, title: &str) -> String {
+    let placed = layout(diagram);
+    svg_placed(&placed, diagram, title)
+}
+
+/// The diagram as a standalone HTML page embedding the SVG.
+pub fn page(diagram: &Diagram, title: &str) -> String {
+    let placed = layout(diagram);
+    let inner = svg_placed(&placed, diagram, title);
+    format!(
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<title>{} — mcview diagram</title><style>{}\n\
+body{{margin:0;background:var(--ground);color:var(--ink);font-family:{FONT}}}\
+.wrap{{padding:24px;max-width:100%}}\
+h1{{font-size:22px;margin:0 0 4px}}\
+.sub{{color:var(--muted);margin:0 0 16px;font-size:13px}}\
+svg{{max-width:100%;height:auto;display:block}}\
+</style></head>\n<body><main class=\"wrap\">\
+<h1>{}</h1><p class=\"sub\">Modules and their firm dependencies, computed from today's code.</p>\n{}\n</main></body></html>",
+        figure::escape(title),
+        tokens::css_vars(None, "data-theme"),
+        figure::escape(title),
+        inner,
+    )
+}

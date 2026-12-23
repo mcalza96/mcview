@@ -81,7 +81,7 @@ exit 0 there, so read `error`: `--duplicates TARGET --json` and
 | `--primitives` | Functions reimplementing a declared primitive. |
 | `--reach [--limit N]` | Which exported names nobody writes, or only docs and tests do. |
 | `--atlas [--workshop\|--from SURFACE]` | Interactive map; `--from` narrows it to one door, `--workshop` to the whole workshop. |
-| `--diagram [--archify] [--min-refs N]` | Module diagram as archify JSON on stdout (firm edges only, between declared modules or folders; by default at most 3 outgoing edges per node, strongest first; `--min-refs N` keeps only edges of weight at least N; a node never loses all its outgoing edges). Without `--archify` it exits 2 for now. |
+| `--diagram [--archify\|--svg] [--min-refs N]` | Module diagram (firm edges only, between declared modules or folders; by default at most 3 outgoing edges per node, strongest first; `--min-refs N` keeps only edges of weight at least N; a node never loses all its outgoing edges). `--archify` prints archify JSON on stdout, `--svg` prints only the SVG, otherwise a standalone HTML page. |
 
 ## Change, check and the rest
 

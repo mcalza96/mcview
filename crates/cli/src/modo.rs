@@ -153,6 +153,7 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--json-stdin", "--check-dead", |_, m| m == CheckDead),
     ("--git", "--check-dead", |_, m| m == CheckDead),
     ("--archify", "--diagram", |_, m| m == Diagram),
+    ("--svg", "--diagram", |_, m| m == Diagram),
     ("--min-refs", "--diagram", |_, m| m == Diagram),
 ];
 

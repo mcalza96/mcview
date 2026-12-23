@@ -137,14 +137,15 @@ approved with green CI), and an `isRecord` helper copied with two behaviours
 ([JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685),
 confirmed by a maintainer). Copies that drifted — not vulnerabilities.
 
-| command | this workspace | openship (1.38M lines) |
-|---|---|---|
-| `--orient` | 0.29 s · 0.16 s CPU | 0.95 s · 1.15 s CPU |
-| `--sequence --all` | 0.10 s · 0.07 s CPU | 1.05 s · 1.04 s CPU |
-| `--status` | 0.36 s · 0.08 s CPU | 0.56 s · 0.69 s CPU |
-| cold analysis (first run) | 5.82 s · 9.95 s CPU | 34.47 s · 51.53 s CPU |
+| command | this workspace | ripgrep (58.5k lines) | openship (1.38M lines) |
+|---|---|---|---|
+| `--orient` | 0.09 s · 0.11 s CPU | 0.21 s · 0.19 s CPU | 0.72 s · 0.92 s CPU |
+| `--sequence --all` | 0.05 s · 0.04 s CPU | 0.12 s · 0.11 s CPU | 1.03 s · 1.02 s CPU |
+| `--status` | 0.06 s · 0.05 s CPU | 0.03 s · 0.03 s CPU | 0.45 s · 0.54 s CPU |
+| cold analysis (first run) | 2.93 s · 5.36 s CPU | 1.13 s · 2.15 s CPU | 24.08 s · 50.20 s CPU |
 
-Measured 2026-12-23 on an 18-core Linux machine under load (load average ~9), so wall-clock runs high;
+Measured 2026-12-23 on an 18-core Linux machine (Intel Core Ultra 5 125H, 15.3 GB of RAM) under heavy load
+(load average 108.80 at start), 3 Rayon threads, median of 3 runs per row: wall-clock runs high, so
 CPU time is the steadier figure.
 
 Full figures, dates and how to regenerate them: [docs/measurements.md](docs/measurements.md).

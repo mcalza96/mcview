@@ -1,21 +1,27 @@
-//! Subcomando `latencia` (T-RUST-19CU): mide reloj, CPU y memoria máxima de
-//! los comandos de uso diario sobre mcview y sobre el repo más grande de
-//! `xtask/regresion.toml`, en copias temporales como `regresion`, e imprime
-//! la tabla Markdown que va al README.
+//! Subcomando `latencia` (T-RUST-19CU, T-RUST-19AZ): mide reloj, CPU y
+//! memoria máxima de los comandos de uso diario sobre mcview, sobre ripgrep
+//! (repo mediano, fijado por commit en la caché `rust/ripgrep`) y sobre el
+//! repo más grande de `xtask/regresion.toml`, en copias temporales como
+//! `regresion`, e imprime el encabezado de la máquina y la tabla Markdown
+//! que va a `docs/measurements.md`.
 //!
-//! Cada comando corre dos veces: una corrida previa (calienta) y la medición.
-//! La primera corrida de todas, en una copia sin `.mcview`, es el análisis en
-//! frío y se mide tal cual. El tamaño de cada repo (archivos y líneas) sale
-//! del propio índice de mcview, así que la tabla nombra lo que mcview mide, no
-//! lo que hay en disco.
+//! Cada fila se mide tres veces y se publica la mediana por columna; una
+//! corrida previa sin medir calienta cachés y páginas. El análisis en frío
+//! (la primera corrida, en una copia sin `.mcview`) se repite tres veces
+//! borrando `.mcview` entre corridas. La fila tras editar agrega una línea
+//! al archivo mayor de la copia antes de cada corrida medida. El tamaño de
+//! `.mcview/cache/` se suma al final, con todo ya medido. El tamaño de cada
+//! repo (archivos y líneas) sale del propio índice de mcview, así que la
+//! tabla nombra lo que mcview mide, no lo que hay en disco.
 //!
 //! Uso:
 //! ```text
 //! cargo run -p xtask -- latencia [--manifiesto <ruta>] [--cache-dir <dir>] [--mcview-bin <bin>]
 //! ```
 //!
-//! Necesita el corpus en la caché (`regresion --preparar`, con red). No entra
-//! al gate: es la medición que regenera la tabla del README a mano.
+//! Necesita el corpus en la caché (`regresion --preparar`, con red) y el
+//! clon de ripgrep en `<caché>/rust/ripgrep` en el commit fijado. No entra
+//! al gate: es la medición que regenera la tabla de `docs/measurements.md`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,9 +37,10 @@ const AYUDA: &str = "\
 uso: cargo run -p xtask -- latencia [--manifiesto <ruta>] [--cache-dir <dir>] [--mcview-bin <bin>]\n\
 \n\
 Mide reloj, CPU y memoria máxima de los comandos de uso diario sobre\n\
-mcview y sobre el repo más grande del manifiesto de regresión, en copias\n\
-temporales, e imprime la tabla Markdown del README. Necesita el corpus en\n\
-la caché (`regresion --preparar`).\n\
+mcview, sobre ripgrep (fijado por commit en <caché>/rust/ripgrep) y sobre\n\
+el repo más grande del manifiesto de regresión, en copias temporales.\n\
+Tres corridas medidas por fila; se imprime la mediana. Necesita el corpus\n\
+en la caché (`regresion --preparar`) y el clon de ripgrep en su commit.\n\
 \n\
   --manifiesto <ruta>  TOML con [[repos]] (default: xtask/regresion.toml)\n\
   --cache-dir <dir>    caché fuera del repo (default: $MCVIEW_CORPUS_CACHE\n\
@@ -42,7 +49,7 @@ la caché (`regresion --preparar`).\n\
 
 /// Etiquetas en el orden de la tabla del ticket (y del README). El análisis
 /// en frío va último aunque sea la primera corrida: es una fila más.
-const ORDEN: [&str; 16] = [
+const ORDEN: [&str; 18] = [
     "`--json` (summary)",
     "`--map`",
     "`--orient`",
@@ -58,10 +65,20 @@ const ORDEN: [&str; 16] = [
     "`--modules`",
     "`--islands`",
     "`--hierarchy`",
+    "`--k`",
+    "`--json` (after editing one file)",
     "cold analysis (first run)",
 ];
 
 const ETIQUETA_FRIO: &str = "cold analysis (first run)";
+const ETIQUETA_EDICION: &str = "`--json` (after editing one file)";
+const ETIQUETA_CACHE: &str = "`.mcview/cache/` size";
+
+/// ripgrep: el repo mediano de la tabla (T-RUST-19AZ), fijado por commit
+/// como los del manifiesto de regresión, en `<caché>/rust/ripgrep`.
+const RIPGREP_NOMBRE: &str = "ripgrep";
+const RIPGREP_REPO: &str = "https://github.com/BurntSushi/ripgrep";
+const RIPGREP_COMMIT: &str = "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f";
 
 /// Una fila medida: reloj de pared (s), CPU user+sys (s), RSS máximo (MiB) y
 /// el código de salida del comando.
@@ -81,6 +98,21 @@ struct Sitio {
     /// Archivo de `--orient`/`--sequence`/`--exists`: el más grande del repo.
     objetivo: String,
     medidas: BTreeMap<&'static str, Medida>,
+    /// Bytes de `.mcview/cache/` al terminar de medir el sitio.
+    cache_bytes: u64,
+}
+
+/// La máquina tal cual se lee al empezar a medir: es el encabezado de la
+/// tabla publicada, así que nada sale de memoria ni de otra corrida.
+struct Maquina {
+    fecha: String,
+    procesador: String,
+    nucleos: usize,
+    ram_gb: f64,
+    sistema: String,
+    commit: String,
+    hilos: String,
+    carga: Option<f64>,
 }
 
 /// Punto de entrada del subcomando: `latencia <args>`; devuelve el exit code.
@@ -135,6 +167,19 @@ fn ejecuta(args: &[String]) -> Result<(), String> {
     let cache = cache_dir.map(PathBuf::from).unwrap_or_else(regresion::cache_default);
     let bin = arnes::resuelve_bin(bin_flag.as_deref())?.ruta;
 
+    // La máquina y la carga se anotan antes de medir (T-RUST-19AZ): si la
+    // carga supera la mitad de los núcleos, se espera o se dice; acá se dice
+    // y la cifra queda en el encabezado de la tabla.
+    let maquina = maquina(&arnes::raiz_workspace());
+    if let Some(carga) = maquina.carga {
+        if maquina.nucleos > 0 && carga > maquina.nucleos as f64 / 2.0 {
+            eprintln!(
+                "carga alta al empezar ({carga:.2} en {} núcleos): se mide igual y queda anotada",
+                maquina.nucleos
+            );
+        }
+    }
+
     // El repo más grande de la caché, por líneas de código soportado: la
     // misma vara para todos, antes de tener su mcview.toml.
     let mut elegido: Option<(u64, String, PathBuf)> = None;
@@ -172,11 +217,43 @@ fn ejecuta(args: &[String]) -> Result<(), String> {
     prepara_config(tmp_repo.path(), repo, &bin)?;
     prepara_git(tmp_repo.path())?;
 
+    // El sitio mediano: ripgrep fijado por commit en `<caché>/rust/ripgrep`.
+    // Como los demás, se mide sobre una copia; el clon de la caché no se toca.
+    let dir_ripgrep = cache.join("rust").join(RIPGREP_NOMBRE);
+    if !dir_ripgrep.is_dir() {
+        return Err(format!(
+            "ripgrep no está en la caché ({}); clona {RIPGREP_REPO} ahí y deja el commit {RIPGREP_COMMIT} fijado",
+            dir_ripgrep.display()
+        ));
+    }
+    if let Some(cabeza) = cabeza_git(&dir_ripgrep) {
+        if cabeza != RIPGREP_COMMIT {
+            return Err(format!(
+                "ripgrep en caché trae {cabeza}, latencia fija {RIPGREP_COMMIT}; revisa el clon en {}",
+                dir_ripgrep.display()
+            ));
+        }
+    }
+    let tmp_ripgrep = util::TempDir::new("latencia-ripgrep")?;
+    copia_medible(&dir_ripgrep, tmp_ripgrep.path())?;
+    let mut tabla_ripgrep = toml::Table::new();
+    tabla_ripgrep.insert(
+        "nombre".to_owned(),
+        toml::Value::String(RIPGREP_NOMBRE.to_owned()),
+    );
+    prepara_config(
+        tmp_ripgrep.path(),
+        &toml::Value::Table(tabla_ripgrep),
+        &bin,
+    )?;
+    prepara_git(tmp_ripgrep.path())?;
+
     let sitios = vec![
         mide_sitio("mcview", tmp_mcview.path(), &bin)?,
+        mide_sitio(RIPGREP_NOMBRE, tmp_ripgrep.path(), &bin)?,
         mide_sitio(&nombre_repo, tmp_repo.path(), &bin)?,
     ];
-    imprime_tabla(&sitios);
+    imprime_tabla(&sitios, &maquina);
     Ok(())
 }
 
@@ -323,6 +400,7 @@ fn filas_fijas() -> Vec<(&'static str, Vec<&'static str>)> {
         ("`--modules`", vec!["--modules"]),
         ("`--islands`", vec!["--islands"]),
         ("`--hierarchy`", vec!["--hierarchy"]),
+        ("`--k`", vec!["--k"]),
     ]
 }
 
@@ -335,15 +413,19 @@ fn filas_objetivo(objetivo: &str) -> Vec<(&'static str, Vec<&str>)> {
     ]
 }
 
-/// Mide un sitio: primero el análisis en frío (la copia aún sin `.mcview`),
-/// después los comandos fijos, y al final los que necesitan el archivo
-/// objetivo, que sale del índice ya tibio.
+/// Mide un sitio: primero el análisis en frío (tres veces sin `.mcview`),
+/// después los comandos fijos, los que necesitan el archivo objetivo y la
+/// corrida tras editar ese archivo. Cada fila publica la mediana de tres
+/// corridas medidas. Al final se suma `.mcview/cache/`.
 fn mide_sitio(nombre: &str, dir: &Path, bin: &str) -> Result<Sitio, String> {
     eprintln!("midiendo {nombre}...");
     let mut medidas: BTreeMap<&'static str, Medida> = BTreeMap::new();
 
-    let frio = mide(dir, bin, &["--json".to_owned()])?;
-    informa(ETIQUETA_FRIO, &frio);
+    let json: Vec<String> = ["--json".to_owned()].to_vec();
+    let frio = mide_tres(dir, bin, ETIQUETA_FRIO, &json, || {
+        let _ = std::fs::remove_dir_all(dir.join(".mcview"));
+        Ok(())
+    });
     medidas.insert(ETIQUETA_FRIO, frio);
 
     for (etiqueta, args) in filas_fijas() {
@@ -355,32 +437,129 @@ fn mide_sitio(nombre: &str, dir: &Path, bin: &str) -> Result<Sitio, String> {
         medidas.insert(etiqueta, mide_fila(dir, bin, etiqueta, &args));
     }
 
+    let ruta_objetivo = dir.join(&objetivo);
+    let tras_editar = mide_tres(dir, bin, ETIQUETA_EDICION, &json, move || edita_una_linea(&ruta_objetivo));
+    medidas.insert(ETIQUETA_EDICION, tras_editar);
+
+    let cache_bytes = tamano_cache(&dir.join(".mcview").join("cache"));
+
     Ok(Sitio {
         nombre: nombre.to_owned(),
         archivos,
         lineas,
         objetivo,
         medidas,
+        cache_bytes,
     })
 }
 
-/// Una corrida previa (calienta) y la medición, como pide el ticket.
+/// Una corrida previa (calienta) y tres corridas medidas; se publica la
+/// mediana, como pide el ticket.
 fn mide_fila(dir: &Path, bin: &str, etiqueta: &str, args: &[&str]) -> Medida {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     corre(dir, bin, &args);
-    match mide(dir, bin, &args) {
-        Ok(m) => {
-            informa(etiqueta, &m);
-            m
+    mide_tres(dir, bin, etiqueta, &args, || Ok(()))
+}
+
+/// Tres corridas medidas de `args`, preparando el sitio antes de cada una
+/// (`prepara` borra la caché en frío o edita el archivo objetivo). Muestra
+/// el avance corrida por corrida y devuelve la mediana por columna.
+fn mide_tres(
+    dir: &Path,
+    bin: &str,
+    etiqueta: &str,
+    args: &[String],
+    mut prepara: impl FnMut() -> Result<(), String>,
+) -> Medida {
+    let mut recogidas = Vec::new();
+    for n in 1..=3 {
+        if let Err(e) = prepara() {
+            eprintln!("    {etiqueta} corrida {n}: {e}");
+            continue;
         }
-        Err(e) => {
-            eprintln!("  {etiqueta}: {e}");
-            Medida {
-                codigo: -1,
-                ..Medida::default()
+        match mide(dir, bin, args) {
+            Ok(m) => {
+                eprintln!(
+                    "    {etiqueta} corrida {n}: {:.2} s · {:.2} s CPU · {:.0} MiB",
+                    m.reloj, m.cpu, m.rss_mib
+                );
+                recogidas.push(m);
+            }
+            Err(e) => eprintln!("    {etiqueta} corrida {n}: {e}"),
+        }
+    }
+    let mediana = mediana_medidas(recogidas);
+    if mediana.codigo == 0 {
+        informa(etiqueta, &mediana);
+    } else {
+        eprintln!("  {etiqueta}: falla en las 3 corridas");
+    }
+    mediana
+}
+
+/// Mediana por columna (reloj, CPU, RSS) de las corridas que salieron bien.
+/// Sin ninguna buena, la fila es un fallo (`codigo -1`), como antes.
+fn mediana_medidas(recogidas: Vec<Medida>) -> Medida {
+    let buenas: Vec<Medida> = recogidas
+        .into_iter()
+        .filter(|m| m.codigo == 0)
+        .collect();
+    if buenas.is_empty() {
+        return Medida {
+            codigo: -1,
+            ..Medida::default()
+        };
+    }
+    let campo = |extraer: fn(&Medida) -> f64| {
+        let mut valores: Vec<f64> = buenas.iter().map(extraer).collect();
+        valores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        valores[valores.len() / 2]
+    };
+    Medida {
+        reloj: campo(|m| m.reloj),
+        cpu: campo(|m| m.cpu),
+        rss_mib: campo(|m| m.rss_mib),
+        codigo: 0,
+    }
+}
+
+/// La edición de la fila tras editar: una línea en blanco al archivo mayor
+/// de la copia. Vale en cualquier lenguaje y cambia contenido y fecha, que
+/// es lo que la caché de mcview mira para reparsear.
+fn edita_una_linea(ruta: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let mut archivo = std::fs::OpenOptions::new()
+        .append(true)
+        .open(ruta)
+        .map_err(|e| format!("no se pudo editar {}: {e}", ruta.display()))?;
+    archivo
+        .write_all(b"\n")
+        .map_err(|e| format!("no se pudo editar {}: {e}", ruta.display()))
+}
+
+/// Bytes totales de los archivos bajo `dir` (la caché `.mcview/cache/` de la
+/// copia). Un directorio ausente suma 0.
+fn tamano_cache(dir: &Path) -> u64 {
+    fn rec(dir: &Path, total: &mut u64) {
+        let Ok(entradas) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entradas.flatten() {
+            let Ok(tipo) = e.file_type() else { continue };
+            if tipo.is_dir() {
+                rec(&e.path(), total);
+            } else if tipo.is_file() {
+                *total += e.metadata().map(|m| m.len()).unwrap_or(0);
             }
         }
     }
+    let mut total = 0;
+    rec(dir, &mut total);
+    total
+}
+
+fn formatea_tamano(bytes: u64) -> String {
+    format!("{:.0} MB", bytes as f64 / 1_048_576.0)
 }
 
 /// Corrida sin medir: solo calienta cachés y páginas.
@@ -489,6 +668,114 @@ fn mide_tamano(dir: &Path) -> Result<(usize, usize, String), String> {
     Ok((facts.len(), lineas, objetivo))
 }
 
+/// La máquina tal cual se lee en el momento de medir: fecha, procesador,
+/// núcleos disponibles, RAM, sistema, commit del árbol medido, hilos de
+/// Rayon efectivos y la carga al empezar. Lo que no se puede leer acá
+/// (p. ej. `/proc` en Windows) queda `unknown`/ausente, nunca inventado.
+fn maquina(raiz: &Path) -> Maquina {
+    let procesador = lee_campo("/proc/cpuinfo", "model name")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| std::env::consts::ARCH.to_owned());
+    let nucleos = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0);
+    let ram_gb = lee_campo("/proc/meminfo", "MemTotal:")
+        .and_then(|v| v.split_whitespace().next()?.parse::<f64>().ok())
+        .map(|kb| kb / 1_000_000.0)
+        .unwrap_or(0.0);
+    let mut sistema_partes: Vec<String> = Vec::new();
+    if let Some(nombre) = lee_campo("/etc/os-release", "PRETTY_NAME=") {
+        let nombre = nombre.trim_matches('"').to_owned();
+        if !nombre.is_empty() {
+            sistema_partes.push(nombre);
+        }
+    }
+    if let Ok(kernel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
+        let kernel = kernel.trim().to_owned();
+        if !kernel.is_empty() {
+            sistema_partes.push(format!("kernel {kernel}"));
+        }
+    }
+    if sistema_partes.is_empty() {
+        sistema_partes.push(format!(
+            "{} ({})",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+    }
+    let (hilos_valor, hilos_origen) = util::hilos_hijo("RAYON_NUM_THREADS");
+    Maquina {
+        fecha: fecha_hoy(),
+        procesador,
+        nucleos,
+        ram_gb,
+        sistema: sistema_partes.join(", "),
+        commit: cabeza_git(raiz).unwrap_or_else(|| "unknown".to_owned()),
+        hilos: format!("{hilos_valor} ({hilos_origen})"),
+        carga: std::fs::read_to_string("/proc/loadavg")
+            .ok()
+            .as_deref()
+            .and_then(parsea_carga),
+    }
+}
+
+/// El valor de la primera línea de `ruta` que empieza con `prefijo`, sin el
+/// prefijo y recortado (un `:` final del prefijo se come en el recorte).
+fn lee_campo(ruta: &str, prefijo: &str) -> Option<String> {
+    let texto = std::fs::read_to_string(ruta).ok()?;
+    texto.lines().find_map(|l| {
+        l.strip_prefix(prefijo)
+            .map(|v| v.trim().trim_start_matches(':').trim().to_owned())
+    })
+}
+
+/// La carga de 1 minuto desde el primer campo de `/proc/loadavg`.
+fn parsea_carga(texto: &str) -> Option<f64> {
+    texto.split_whitespace().next()?.parse::<f64>().ok()
+}
+
+/// HEAD de `dir` vía git; `None` si no hay repo o git no responde.
+fn cabeza_git(dir: &Path) -> Option<String> {
+    let salida = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    if !salida.status.success() {
+        return None;
+    }
+    let texto = String::from_utf8_lossy(&salida.stdout).trim().to_owned();
+    if texto.is_empty() {
+        None
+    } else {
+        Some(texto)
+    }
+}
+
+fn fecha_hoy() -> String {
+    let segs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (anio, mes, dia) = civil_desde_dias((segs / 86_400) as i64);
+    format!("{anio:04}-{mes:02}-{dia:02}")
+}
+
+/// Días desde 1970-01-01 a fecha civil (algoritmo de Howard Hinnant), para
+/// no depender de una crate de fechas solo por el encabezado.
+fn civil_desde_dias(dias: i64) -> (i64, u32, u32) {
+    let z = dias + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
 fn informa(etiqueta: &str, m: &Medida) {
     if m.codigo == 0 {
         eprintln!(
@@ -520,10 +807,22 @@ fn celda(m: &Medida) -> String {
     }
 }
 
+fn imprime_encabezado(m: &Maquina) {
+    let carga = m
+        .carga
+        .map(|c| format!("; load average {c:.2} when measurement started"))
+        .unwrap_or_default();
+    println!(
+        "Measured {} on {}, {} cores, {:.1} GB of RAM, {}, commit {}, {} Rayon threads{}; median of 3 runs per row.",
+        m.fecha, m.procesador, m.nucleos, m.ram_gb, m.sistema, m.commit, m.hilos, carga
+    );
+    println!();
+}
+
 /// La tabla Markdown, en el orden del ticket: filas = comandos, columnas =
 /// repos nombrados por lo que mcview mide en cada uno.
-fn imprime_tabla(sitios: &[Sitio]) {
-    println!();
+fn imprime_tabla(sitios: &[Sitio], maquina: &Maquina) {
+    imprime_encabezado(maquina);
     let mut cabecera = String::from("| command |");
     let mut separador = String::from("|---|");
     for s in sitios {
@@ -547,6 +846,11 @@ fn imprime_tabla(sitios: &[Sitio]) {
         }
         println!("{fila}");
     }
+    let mut fila_cache = format!("| {ETIQUETA_CACHE} |");
+    for s in sitios {
+        fila_cache.push_str(&format!(" {} |", formatea_tamano(s.cache_bytes)));
+    }
+    println!("{fila_cache}");
     println!();
     for s in sitios {
         println!(
@@ -582,5 +886,59 @@ mod tests {
         assert_eq!(miles(999), "999");
         assert_eq!(miles(1000), "1,000");
         assert_eq!(miles(1387354), "1,387,354");
+    }
+
+    #[test]
+    fn mediana_medidas_toma_el_valor_del_medio() {
+        let ok = |reloj: f64| Medida {
+            reloj,
+            cpu: reloj / 2.0,
+            rss_mib: reloj * 10.0,
+            codigo: 0,
+        };
+        let mala = Medida {
+            codigo: -1,
+            ..Medida::default()
+        };
+        let m = mediana_medidas(vec![ok(3.0), mala, ok(1.0), ok(2.0)]);
+        assert_eq!(m.codigo, 0);
+        assert_eq!(m.reloj, 2.0);
+        assert_eq!(m.cpu, 1.0);
+        assert_eq!(m.rss_mib, 20.0);
+        // Sin corridas buenas, la fila queda como fallo.
+        assert_eq!(mediana_medidas(vec![mala]).codigo, -1);
+        assert_eq!(mediana_medidas(vec![]).codigo, -1);
+    }
+
+    #[test]
+    fn civil_desde_dias_fechas_conocidas() {
+        assert_eq!(civil_desde_dias(0), (1970, 1, 1));
+        assert_eq!(civil_desde_dias(10_957), (2000, 1, 1));
+        assert_eq!(civil_desde_dias(20_810), (2026, 12, 23));
+    }
+
+    #[test]
+    fn parsea_la_carga_de_loadavg() {
+        assert_eq!(parsea_carga("91.70 54.84 32.79 31/2714 1131344"), Some(91.70));
+        assert_eq!(parsea_carga(""), None);
+        assert_eq!(parsea_carga("basura"), None);
+    }
+
+    #[test]
+    fn tamano_cache_suma_los_archivos() {
+        let td = util::TempDir::new("latencia-cache").unwrap();
+        let sub = td.path().join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(td.path().join("a.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(sub.join("b.bin"), vec![0u8; 250]).unwrap();
+        assert_eq!(tamano_cache(td.path()), 350);
+        assert_eq!(tamano_cache(&td.path().join("no-existe")), 0);
+    }
+
+    #[test]
+    fn formatea_tamano_en_mb() {
+        assert_eq!(formatea_tamano(0), "0 MB");
+        assert_eq!(formatea_tamano(1_048_576), "1 MB");
+        assert_eq!(formatea_tamano(3 * 1_048_576), "3 MB");
     }
 }

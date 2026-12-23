@@ -6,8 +6,9 @@
 //!   methods, trait method declarations, `extern` signatures) → `function`,
 //!   plain name, unqualified by the impl type;
 //! * `macro_definition` (`macro_rules!` definitions, invocable by name) →
-//!   `macro` (T-RUST-19EC: a macro invocation resolves only to a macro,
-//!   never to a homonymous function);
+//!   `function` too (the public kind map is stable; the graph tells a
+//!   `macro_rules!` from a `fn` by reading the declaration line, and only
+//!   then does a macro invocation resolve solely to macros);
 //! * `struct_item` / `enum_item` / `trait_item` / `type_item` (type alias
 //!   and associated types) / `union_item` → `type`;
 //! * `const_item` / `static_item` → `type` (the ticket's map, verbatim).
@@ -92,7 +93,7 @@ fn end_of(node: Node) -> u32 {
 fn symbol_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "function_item" | "function_signature_item" => "function",
-        "macro_definition" => "macro",
+        "macro_definition" => "function",
         "struct_item" | "enum_item" | "trait_item" | "type_item" | "union_item" => "type",
         "const_item" | "static_item" => "type",
         _ => return None,

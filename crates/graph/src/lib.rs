@@ -205,6 +205,20 @@ pub struct Graph {
     /// entrada el símbolo es de visibilidad desconocida y la resolución
     /// no lo recorta (fixtures en memoria).
     pub privados: BTreeSet<String>,
+    /// T-RUST-19EC retorno: ids de símbolos definidos con `macro_rules!`
+    /// según su línea de declaración en la fuente (el kind público sigue
+    /// siendo `function`). Sin fuente legible no hay dato y la invocación
+    /// de macro no recorta nada (fail-open).
+    pub macros: BTreeSet<String>,
+    /// T-RUST-19EC retorno: ids cuyo archivo era legible al construir el
+    /// grafo. Para ellos «no es macro» es un dato (la línea no dice
+    /// `macro_rules!`); sin fuente legible el estado macro es desconocido
+    /// y la invocación no recorta nada (fail-open).
+    pub fuente_legible: BTreeSet<String>,
+    /// T-RUST-19EC retorno: id de macro → rutas `$crate::…` de su cuerpo,
+    /// arraigadas en el crate definidor (p. ej. `crates::apoyo::revisa` con
+    /// el crate del archivo). Solo con fuente legible.
+    pub macro_crate_paths: BTreeMap<String, Vec<String>>,
     /// Dueño del método por id de símbolo (T-RUST-19AM Go, T-RUST-19BF
     /// Rust vía `method_owners`): el receptor base (`Server` en
     /// `func (s *Server) Start()`) o el tipo del `impl` que envuelve
@@ -246,6 +260,79 @@ fn linea_es_pub(lineas: &[String], linea: i64) -> bool {
         }
     }
     t == "pub" || t.starts_with("pub ") || t.starts_with("pub\t")
+}
+
+/// T-RUST-19EC retorno: ¿la declaración que empieza en `linea` (1-based) es
+/// un `macro_rules!`? Va sobre la misma línea leída para `pub`: atributos
+/// en la misma línea se saltean y un `pub`/`pub(crate)` previo se acepta.
+/// Línea fuera de rango ⇒ `false` (sin dato: no se recorta nada).
+fn linea_es_macro(lineas: &[String], linea: i64) -> bool {
+    let Some(ln) = linea
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| lineas.get(i))
+    else {
+        return false;
+    };
+    let mut t = ln.trim();
+    while let Some(resto) = t.strip_prefix("#[") {
+        match resto.find(']') {
+            Some(fin) => t = resto[fin + 1..].trim_start(),
+            None => break,
+        }
+    }
+    for pref in ["pub(crate)", "pub(super)", "pub(self)", "pub"] {
+        if let Some(resto) = t.strip_prefix(pref) {
+            t = resto.trim_start();
+            break;
+        }
+    }
+    t.starts_with("macro_rules!")
+}
+
+/// T-RUST-19EC retorno: rutas `$crate::a::b::nombre` escritas en `texto`,
+/// devueltas arraigadas en `raiz` (primer segmento del módulo del símbolo
+/// macro, el crate definidor tal como lo nombra el extractor).
+fn rutas_dollar_crate(texto: &str, raiz: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if raiz.is_empty() {
+        return out;
+    }
+    let bytes = texto.as_bytes();
+    let mut i = 0;
+    while i + 8 <= bytes.len() {
+        if &texto[i..i + 8] == "$crate::" {
+            let mut segs: Vec<String> = vec![raiz.to_string()];
+            let mut j = i + 8;
+            loop {
+                let start = j;
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
+                {
+                    j += 1;
+                }
+                if j == start {
+                    break;
+                }
+                segs.push(texto[start..j].to_string());
+                if j + 1 < bytes.len() && bytes[j] == b':' && bytes[j + 1] == b':' {
+                    j += 2;
+                } else {
+                    break;
+                }
+            }
+            if segs.len() > 1 {
+                let full = segs.join("::");
+                if !out.contains(&full) {
+                    out.push(full);
+                }
+            }
+            i = j.max(i + 8);
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Id del símbolo de `rel` en la línea `ln` con nombre `nm` (el inventario
@@ -403,6 +490,19 @@ struct RsCtx {
     /// (T-RUST-19CI): lo que `normalizar_ruta` reescribe, precalculado una
     /// vez para no recorrer todos los paquetes por cada sitio.
     ruta_alias: BTreeMap<String, String>,
+    /// T-RUST-19EC retorno: clausura transitiva de los crates que cada
+    /// crate trae a la vista con un `use`: `pub_reach` solo vía `pub use`
+    /// (visible desde otro crate) y `any_reach` vía cualquier `use`
+    /// (visible para quien escribe dentro del mismo crate). Una ruta
+    /// arraigada en O puede aterrizar en D si D ∈ alcance(O).
+    pub_reach: BTreeMap<String, BTreeSet<String>>,
+    any_reach: BTreeMap<String, BTreeSet<String>>,
+    /// Nombre normalizado (directorio o paquete) → crate normalizado.
+    nombre_a_dir: BTreeMap<String, String>,
+    /// Ruta ligada por un `use` de nivel superior (`facade::shapes`,
+    /// `crate::raiz`) → (ruta real arraigada, es `pub use`): ata una ruta
+    /// escrita vía alias/reexport con el módulo definidor.
+    aliases: BTreeMap<String, (String, bool)>,
     has_crates_dir: bool,
     root_is_crates: bool,
 }
@@ -435,6 +535,7 @@ impl RsCtx {
             }
         }
         dirs.sort();
+        let mut crate_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
         for d in dirs {
             let Some(dir_name) = d.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -451,13 +552,117 @@ impl RsCtx {
             let dir_id = dir_name.replace('-', "_");
             let pkg_id = pkg.replace('-', "_");
             if pkg_id != dir_id {
-                ctx.ruta_alias.entry(pkg_id).or_insert(dir_id);
+                ctx.ruta_alias.entry(pkg_id.clone()).or_insert_with(|| dir_id.clone());
             }
+            ctx.nombre_a_dir.insert(dir_id.clone(), dir_id.clone());
+            ctx.nombre_a_dir.insert(pkg_id, dir_id.clone());
             ctx.pkgs.insert(dir_name.to_string(), pkg);
             ctx.deps
                 .insert(dir_name.to_string(), cargo_dep_names(&txt));
+            crate_dirs.push((dir_name.to_string(), d));
         }
+        ctx.cargar_reexports(&crate_dirs);
         ctx
+    }
+
+    /// T-RUST-19EC retorno: escanea el `src/` de cada crate buscando los
+    /// `use` de nivel superior que reexportan nombres de otro crate (aristas
+    /// crate→crate, `pub` aparte del resto) y los alias de módulo/ítem que
+    /// esos mismos `use` ligan en cada archivo.
+    fn cargar_reexports(&mut self, dirs: &[(String, std::path::PathBuf)]) {
+        let mut pub_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut any_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (dir_name, dir_path) in dirs {
+            let own = dir_name.replace('-', "_");
+            let src_dir = dir_path.join("src");
+            let mut archivos: Vec<std::path::PathBuf> = Vec::new();
+            recoger_rs(&src_dir, &mut archivos);
+            archivos.sort();
+            for f in &archivos {
+                let Ok(txt) = std::fs::read_to_string(f) else {
+                    continue;
+                };
+                let Ok(rel_src) = f.strip_prefix(&src_dir) else {
+                    continue;
+                };
+                let mut modulo: Vec<String> = vec![own.clone()];
+                modulo.extend(modulo_de_archivo(rel_src));
+                // Ligas crudas del archivo y su resolución: primero sin
+                // cadena local (`use shapes::…` tras `use facade::shapes`),
+                // después con la cadena ya resuelta del mismo archivo.
+                let mut crudas: Vec<(u8, String, Vec<String>, bool)> = Vec::new();
+                for (vis, body) in usos_declaracion(&txt) {
+                    for (bound, written, glob) in parse_use_items(&body) {
+                        crudas.push((vis, bound, written, glob));
+                    }
+                }
+                let nombres = self.nombre_a_dir.clone();
+                let resueltos1: Vec<Option<Vec<String>>> = crudas
+                    .iter()
+                    .map(|(_, _, w, _)| resolver_escrito(w, &modulo, &own, &nombres, &BTreeMap::new()))
+                    .collect();
+                let mut locales: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for ((_, bound, _, glob), res) in crudas.iter().zip(resueltos1.iter()) {
+                    if !glob && !bound.is_empty() {
+                        if let Some(r) = res {
+                            locales.insert(bound.clone(), r.clone());
+                        }
+                    }
+                }
+                for ((vis, bound, written, glob), res1) in crudas.iter().zip(resueltos1.iter()) {
+                    let res = resolver_escrito(written, &modulo, &own, &nombres, &locales)
+                        .or_else(|| res1.clone());
+                    let Some(res) = res else { continue };
+                    let Some(destino) = res.first().cloned() else {
+                        continue;
+                    };
+                    if nombres.values().any(|v| *v == destino) && destino != own {
+                        any_edges.entry(own.clone()).or_default().insert(destino.clone());
+                        if *vis == 1 {
+                            pub_edges.entry(own.clone()).or_default().insert(destino);
+                        }
+                    }
+                    if !*glob && !bound.is_empty() {
+                        let mut clave = modulo.clone();
+                        clave.push(bound.clone());
+                        if clave != res {
+                            self.aliases
+                                .entry(clave.join("::"))
+                                .or_insert_with(|| (res.join("::"), *vis == 1));
+                        }
+                    }
+                }
+            }
+        }
+        self.pub_reach = clausura_crates(&pub_edges);
+        self.any_reach = clausura_crates(&any_edges);
+    }
+
+    /// T-RUST-19EC retorno: la ruta real que nombra `path` tras seguir el
+    /// alias/reexport ligado por un `use` (exacto o por prefijo de módulo),
+    /// si el llamante puede ver ese alias: `pub use` desde cualquier crate,
+    /// el resto solo desde el crate raíz del alias.
+    fn alias_de(&self, path: &str, caller: &str) -> Option<String> {
+        if let Some((real, es_pub)) = self.aliases.get(path) {
+            if *es_pub || path.split("::").next() == Some(caller) {
+                return Some(real.clone());
+            }
+        }
+        let segs: Vec<&str> = path.split("::").collect();
+        for n in (1..segs.len()).rev() {
+            let clave = segs[..n].join("::");
+            if let Some((real, es_pub)) = self.aliases.get(&clave) {
+                if *es_pub || segs[0] == caller {
+                    let mut r = real.clone();
+                    for s in &segs[n..] {
+                        r.push_str("::");
+                        r.push_str(s);
+                    }
+                    return Some(r);
+                }
+            }
+        }
+        None
     }
 
     /// T-RUST-19CI: a path written with a workspace package's name
@@ -541,7 +746,10 @@ impl RsCtx {
 
     /// Espejo de `_rs_crate_ok_memo`: verdadero salvo que el destino viva en
     /// un crate que el llamante nunca declaró. Mismo crate siempre pasa; sin
-    /// info de crates (fixture) pasa todo.
+    /// info de crates (fixture) pasa todo. T-RUST-19EC retorno: también pasa
+    /// si el destino llega reexportado (`pub use`) por un crate que el
+    /// llamante sí declaró — el llamante nombra al facade, el símbolo vive
+    /// en el crate reexportado y declarar al facade es declararlo a él.
     fn crate_ok(&self, rel: &str, target_rel: &str) -> bool {
         let (Some(a), Some(b)) = (self.crate_dir(rel), self.crate_dir(target_rel)) else {
             return true;
@@ -550,11 +758,314 @@ impl RsCtx {
             return true;
         }
         let pkg_b = self.pkgs.get(b).map(String::as_str).unwrap_or(b);
-        self.deps
-            .get(a)
-            .map(|d| d.contains(pkg_b))
-            .unwrap_or(false)
+        let b_norm = b.replace('-', "_");
+        if self.deps.get(a).is_some_and(|ds| {
+            ds.contains(pkg_b) || ds.iter().any(|d| d.replace('-', "_") == b_norm)
+        }) {
+            return true;
+        }
+        if let Some(ds) = self.deps.get(a) {
+            for d in ds {
+                if let Some(o) = self.nombre_a_dir.get(&d.replace('-', "_")) {
+                    if self.pub_reach.get(o).is_some_and(|s| s.contains(&b_norm)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
+}
+
+/// T-RUST-19EC retorno: junta los `.rs` bajo `dir` (recursivo, textual).
+fn recoger_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            recoger_rs(&p, out);
+        } else if p.extension().map(|x| x == "rs").unwrap_or(false) {
+            out.push(p);
+        }
+    }
+}
+
+/// Segmentos de módulo de un archivo bajo `src/` (sin el crate):
+/// `lib.rs`/`main.rs` → raíz, `foo/mod.rs` → `foo`, `foo/bar.rs` → `foo::bar`.
+fn modulo_de_archivo(rel_src: &std::path::Path) -> Vec<String> {
+    let mut segs: Vec<String> = rel_src
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if segs.first().map(|s| s.as_str()) == Some("bin") {
+        return Vec::new();
+    }
+    if let Some(last) = segs.last_mut() {
+        *last = last.strip_suffix(".rs").unwrap_or(last.as_str()).to_string();
+    }
+    if matches!(segs.last().map(|s| s.as_str()), Some("lib" | "main" | "mod")) {
+        segs.pop();
+    }
+    segs.retain(|s| !s.is_empty());
+    segs
+}
+
+/// Profundidad de llaves al inicio de cada línea (textual: saltea strings
+/// dobles y comentarios; las comillas simples de lifetimes no abren nada).
+fn profundidades_linea(src: &str) -> Vec<i32> {
+    let mut out: Vec<i32> = Vec::new();
+    let mut depth: i32 = 0;
+    let mut en_str = false;
+    let mut en_bloque = false;
+    for linea in src.lines() {
+        out.push(depth);
+        let b = linea.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if en_bloque {
+                if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                    en_bloque = false;
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+            if en_str {
+                if b[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'"' {
+                    en_str = false;
+                }
+                i += 1;
+                continue;
+            }
+            if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
+                break;
+            }
+            if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                en_bloque = true;
+                i += 2;
+                continue;
+            }
+            if b[i] == b'"' {
+                en_str = true;
+            } else if b[i] == b'{' {
+                depth += 1;
+            } else if b[i] == b'}' {
+                depth -= 1;
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// T-RUST-19EC retorno: sentencias `use` de nivel superior (profundidad 0)
+/// con su visibilidad: 0 pelado, 1 `pub`, 2 `pub(…)`. Cuerpo entre `use`
+/// y `;` (puede abarcar líneas).
+fn usos_declaracion(src: &str) -> Vec<(u8, String)> {
+    let depths = profundidades_linea(src);
+    let lineas: Vec<&str> = src.lines().collect();
+    let mut out: Vec<(u8, String)> = Vec::new();
+    let mut i = 0;
+    while i < lineas.len() {
+        if depths.get(i).copied().unwrap_or(0) != 0 {
+            i += 1;
+            continue;
+        }
+        let mut t = lineas[i].trim();
+        while let Some(r) = t.strip_prefix("#[") {
+            match r.find(']') {
+                Some(fin) => t = r[fin + 1..].trim_start(),
+                None => break,
+            }
+        }
+        let (vis, resto): (u8, &str) = if let Some(r) = t.strip_prefix("pub(") {
+            match r.find(')') {
+                Some(fin) => (2, r[fin + 1..].trim_start()),
+                None => (2, ""),
+            }
+        } else if t == "pub" || t.starts_with("pub ") || t.starts_with("pub\t") {
+            (1, t[3..].trim_start())
+        } else {
+            (0, t)
+        };
+        if let Some(tras) = resto.strip_prefix("use") {
+            if tras
+                .as_bytes()
+                .first()
+                .map(|b| b.is_ascii_whitespace())
+                .unwrap_or(false)
+            {
+                let mut cuerpo = tras.to_string();
+                let mut j = i;
+                while !cuerpo.contains(';') && j + 1 < lineas.len() {
+                    j += 1;
+                    cuerpo.push(' ');
+                    cuerpo.push_str(lineas[j]);
+                }
+                if let Some(fin) = cuerpo.find(';') {
+                    out.push((vis, cuerpo[..fin].to_string()));
+                    i = j;
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// T-RUST-19EC retorno: `(nombre ligado, ruta escrita completa, es_glob)`
+/// de un cuerpo de `use`, anidado y `as` consciente (hermano de
+/// `parse_use_origenes`, que solo guarda el primer segmento). Un glob liga
+/// sin nombre propio: `(«», prefijo, true)`.
+fn parse_use_items(stmt: &str) -> Vec<(String, Vec<String>, bool)> {
+    let mut toks: Vec<String> = Vec::new();
+    let bytes = stmt.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_word_byte(bytes[i]) {
+            let start = i;
+            while i < bytes.len() && is_word_byte(bytes[i]) {
+                i += 1;
+            }
+            toks.push(stmt[start..i].to_string());
+        } else if bytes[i] == b':' && bytes.get(i + 1) == Some(&b':') {
+            toks.push("::".to_string());
+            i += 2;
+        } else if matches!(bytes[i], b'{' | b'}' | b',' | b'*') {
+            toks.push((bytes[i] as char).to_string());
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    fn items(
+        toks: &[String],
+        pos: &mut usize,
+        prefix: &[String],
+        out: &mut Vec<(String, Vec<String>, bool)>,
+    ) {
+        loop {
+            if *pos >= toks.len() || toks[*pos] == "}" {
+                return;
+            }
+            let mut segs: Vec<String> = Vec::new();
+            let mut es_glob = false;
+            while *pos < toks.len() {
+                match toks[*pos].as_str() {
+                    "::" => *pos += 1,
+                    "*" => {
+                        es_glob = true;
+                        *pos += 1;
+                    }
+                    "{" | "}" | "," => break,
+                    w if w == "as" => break,
+                    w => {
+                        segs.push(w.to_string());
+                        *pos += 1;
+                    }
+                }
+            }
+            let mut full: Vec<String> = prefix.to_vec();
+            full.extend(segs.iter().cloned());
+            if *pos < toks.len() && toks[*pos] == "{" {
+                *pos += 1;
+                items(toks, pos, &full, out);
+                if *pos < toks.len() && toks[*pos] == "}" {
+                    *pos += 1;
+                }
+            } else if *pos < toks.len() && toks[*pos] == "as" {
+                *pos += 1;
+                if *pos < toks.len() {
+                    out.push((toks[*pos].clone(), full, false));
+                    *pos += 1;
+                }
+            } else if es_glob {
+                out.push((String::new(), full, true));
+            } else if !full.is_empty() {
+                // `a::{self}` liga `a` mismo: el escrito es el prefijo.
+                if full.last().map(|s| s.as_str()) == Some("self") && full.len() > 1 {
+                    let escrito = full[..full.len() - 1].to_vec();
+                    out.push((escrito.last().cloned().unwrap_or_default(), escrito, false));
+                } else {
+                    out.push((full.last().cloned().unwrap_or_default(), full, false));
+                }
+            }
+            if *pos < toks.len() && toks[*pos] == "," {
+                *pos += 1;
+            } else {
+                return;
+            }
+        }
+    }
+    let mut out: Vec<(String, Vec<String>, bool)> = Vec::new();
+    let mut pos = 0;
+    items(&toks, &mut pos, &[], &mut out);
+    out
+}
+
+/// T-RUST-19EC retorno: resuelve la ruta escrita de un `use` contra el
+/// módulo del archivo: `crate::`/nombre del propio crate → raíz del crate,
+/// otro crate del workspace → su directorio, cabeza ligada por otro `use`
+/// del mismo archivo → esa ruta, `super::` sin resolver (`None`), y lo
+/// demás relativo al módulo del archivo.
+fn resolver_escrito(
+    w: &[String],
+    modulo: &[String],
+    own: &str,
+    nombre_a_dir: &BTreeMap<String, String>,
+    locales: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    let head = w.first()?;
+    if head == "crate" {
+        let mut r = vec![own.to_string()];
+        r.extend(w[1..].iter().cloned());
+        return Some(r);
+    }
+    if head == "self" {
+        let mut r = modulo.to_vec();
+        r.extend(w[1..].iter().cloned());
+        return Some(r);
+    }
+    if head == "super" {
+        return None;
+    }
+    if let Some(real) = locales.get(head) {
+        let mut r = real.clone();
+        r.extend(w[1..].iter().cloned());
+        return Some(r);
+    }
+    if let Some(d) = nombre_a_dir.get(head) {
+        let mut r = vec![d.clone()];
+        r.extend(w[1..].iter().cloned());
+        return Some(r);
+    }
+    let mut r = modulo.to_vec();
+    r.extend(w.iter().cloned());
+    Some(r)
+}
+
+/// Clausura transitiva de aristas crate→crate (sin el propio nodo).
+fn clausura_crates(aristas: &BTreeMap<String, BTreeSet<String>>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for nodo in aristas.keys() {
+        let mut vistos: BTreeSet<String> = BTreeSet::new();
+        let mut pila: Vec<String> = aristas.get(nodo).cloned().unwrap_or_default().into_iter().collect();
+        while let Some(cur) = pila.pop() {
+            if cur == *nodo || !vistos.insert(cur.clone()) {
+                continue;
+            }
+            if let Some(siguientes) = aristas.get(&cur) {
+                pila.extend(siguientes.iter().cloned());
+            }
+        }
+        out.insert(nodo.clone(), vistos);
+    }
+    out
 }
 
 /// `name = "..."` bajo una cabecera exacta `[section]` (línea a línea, sin
@@ -839,7 +1350,11 @@ fn use_statements(src: &str) -> Vec<String> {
 }
 
 /// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
-/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
+/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target),
+/// más sus dos formas habituales de declarar la misma dependencia:
+/// `nombre.workspace = true` (la dependencia vive en
+/// `[workspace.dependencies]`) y la tabla propia `[dependencies.nombre]`
+/// (lo que sigue ya no son entradas sueltas: `version = …` no es un crate).
 fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut in_dep = false;
@@ -847,21 +1362,52 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
         let s = ln.trim();
         if s.starts_with('[') {
             in_dep = s == "[dependencies]";
+            if !in_dep {
+                if let Some(rest) = s.strip_prefix("[dependencies.") {
+                    let nombre = rest
+                        .split([']', '.'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches('"');
+                    if !nombre.is_empty()
+                        && nombre
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                    {
+                        out.insert(nombre.to_string());
+                    }
+                }
+            }
             continue;
         }
         if !in_dep {
             continue;
         }
-        let name_len = s
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .map(|c| c.len_utf8())
-            .sum::<usize>();
-        if name_len == 0 {
-            continue;
+        // Clave entrecomillada (`"foo-bar" = …`) o pelada.
+        let (name, name_len) = if let Some(resto) = s.strip_prefix('"') {
+            match resto.find('"') {
+                Some(fin) => (&s[1..1 + fin], 1 + fin + 1),
+                None => continue,
+            }
+        } else {
+            let len = s
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+            if len == 0 {
+                continue;
+            }
+            (&s[..len], len)
+        };
+        let mut rest = s[name_len..].trim_start();
+        // `nombre.workspace = true`: tras el nombre viene `.workspace`.
+        if let Some(r) = rest.strip_prefix(".workspace") {
+            rest = r.trim_start();
         }
-        if s[name_len..].trim_start().starts_with('=') {
-            out.insert(s[..name_len].to_string());
+        if rest.starts_with('=') {
+            out.insert(name.to_string());
         }
     }
     out
@@ -911,8 +1457,22 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             g.by_file.entry(rel.clone()).or_default().push(id.clone());
             g.by_name.entry(sym.name.clone()).or_default().push(id.clone());
             if let Some(lineas) = &lineas_fuente {
+                g.fuente_legible.insert(id.clone());
                 if !linea_es_pub(lineas, sym.line as i64) {
-                    g.privados.insert(id);
+                    g.privados.insert(id.clone());
+                }
+                if linea_es_macro(lineas, sym.line as i64) {
+                    g.macros.insert(id.clone());
+                    let raiz = module.split("::").next().unwrap_or("");
+                    let desde = (sym.line as usize).saturating_sub(1);
+                    let hasta = (sym.end as usize).min(lineas.len());
+                    if desde < hasta {
+                        let texto = lineas[desde..hasta].join("\n");
+                        let rutas = rutas_dollar_crate(&texto, raiz);
+                        if !rutas.is_empty() {
+                            g.macro_crate_paths.insert(id.clone(), rutas);
+                        }
+                    }
                 }
             }
         }
@@ -2190,17 +2750,34 @@ fn refer_rust(
     // T-RUST-19EC (1): una invocación de macro solo se resuelve a una
     // macro; una `fn` homónima nunca es el destino de `nombre!`.
     // T-RUST-19EC (2): una ruta arraigada en un crate del workspace se
-    // resuelve en ese crate: si el símbolo no está definido ahí en lo
-    // analizado, no hay arista al homónimo de otro crate (la regla
-    // «destino único ⇒ firme» no rescata al homónimo equivocado).
+    // resuelve en ese crate o en uno que ese crate reexporta: si el símbolo
+    // no está ahí en lo analizado, no hay arista al homónimo de otro crate
+    // (la regla «destino único ⇒ firme» no rescata al homónimo equivocado).
+    // La reexportación vale por `pub use` cuando el llamante está en otro
+    // crate, y por cualquier `use` del crate origen cuando el llamante está
+    // en él; un crate que no reexporta nada de D no enlaza a D.
+    let caller_crate_norm = ctx
+        .crate_dir(rel)
+        .map(|d| d.replace('-', "_"))
+        .unwrap_or_default();
     let mut pool: Vec<SymId> = targets.to_vec();
     if es_macro {
-        pool.retain(|&t| idx.es_macro(t));
+        // Solo recorta al candidato que consta no-macro (su fuente era
+        // legible): sin fuente legible no hay dato y no se recorta nada.
+        pool.retain(|&t| idx.es_macro(t) || !idx.macro_conocido(t));
     }
     if let Some(origen) = ctx.crate_origen(path) {
-        pool.retain(|&t| {
-            ctx.crate_dir(idx.file(t))
-                .is_some_and(|d| d.replace('-', "_") == origen)
+        pool.retain(|&t| match ctx.crate_dir(idx.file(t)) {
+            None => true,
+            Some(d) => {
+                let dn = d.replace('-', "_");
+                dn == origen
+                    || if caller_crate_norm == origen {
+                        ctx.any_reach.get(&origen).is_some_and(|s| s.contains(&dn))
+                    } else {
+                        ctx.pub_reach.get(&origen).is_some_and(|s| s.contains(&dn))
+                    }
+            }
         });
     }
     if pool.is_empty() {
@@ -2222,6 +2799,26 @@ fn refer_rust(
             let mod_of = idx.symmod(t).unwrap_or("");
             if mod_of == qmods && idx.name(t) == qname {
                 qhits.push(t);
+            }
+        }
+        // T-RUST-19EC retorno: sin acierto exacto, la ruta puede llegar vía
+        // un alias/reexport (`facade::shapes::DrawThing`,
+        // `crate::raiz::funcion` con `pub(crate) use base::raiz` en la
+        // raíz): si ese alias resuelve a un módulo definidor, el acierto
+        // contra la ruta real vale como exacto por ruta.
+        if qhits.is_empty() {
+            if let Some(real) = ctx.alias_de(path, &caller_crate_norm) {
+                if let Some((rmods, rname)) = real.rsplit_once("::") {
+                    if rname == qname {
+                        for &t in targets {
+                            if idx.symmod(t) == Some(rmods) && idx.name(t) == rname {
+                                qhits.push(t);
+                            }
+                        }
+                    }
+                } else if real == qname {
+                    // Alias de raíz pelada (sin módulo): no acierta por ruta.
+                }
             }
         }
     }
@@ -2406,6 +3003,60 @@ fn refer_rust(
         unambiguous,
         metodo_nativo,
     );
+    // T-RUST-19EC retorno: una ruta `$crate::…::nombre` escrita en el cuerpo
+    // de la macro invocada es un uso de ese símbolo en este sitio (la
+    // expansión corre acá). El extractor ya lo emite cuando macro e
+    // invocación comparten archivo; este sitio llega por `macro_uses`
+    // (otro archivo, mismo u otro crate) y el cuerpo se resolvió contra el
+    // crate definidor al construir el grafo. Acierto exacto por módulo ⇒
+    // firme; solo nombre en el mismo crate ⇒ débil.
+    if es_macro {
+        for &m in &chosen {
+            for ruta in idx.macro_crate_paths(m).to_vec() {
+                let Some((rmods, rname)) = ruta.rsplit_once("::") else {
+                    continue;
+                };
+                let Some((_, candidatos)) = idx.by_name_targets(rname) else {
+                    continue;
+                };
+                let exactos: Vec<SymId> = candidatos
+                    .iter()
+                    .copied()
+                    .filter(|&t| idx.symmod(t) == Some(rmods))
+                    .collect();
+                if !exactos.is_empty() {
+                    let cuota2 = fuerza / exactos.len() as f64;
+                    let uni2 = exactos.len() == 1;
+                    out.emit_symbol_edges(
+                        source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
+                    );
+                    continue;
+                }
+                let macro_crate = ctx
+                    .crate_dir(idx.file(m))
+                    .map(|d| d.replace('-', "_"))
+                    .unwrap_or_default();
+                let mismos: Vec<SymId> = candidatos
+                    .iter()
+                    .copied()
+                    .filter(|&t| {
+                        !macro_crate.is_empty()
+                            && ctx
+                                .crate_dir(idx.file(t))
+                                .map(|d| d.replace('-', "_"))
+                                .as_deref()
+                                == Some(macro_crate.as_str())
+                    })
+                    .collect();
+                if !mismos.is_empty() {
+                    let cuota2 = fuerza / mismos.len() as f64;
+                    out.emit_symbol_edges(
+                        source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// T-RUST-19CO: el reparto de siempre para un sitio: filtra por crate,

@@ -85,6 +85,27 @@ pub(crate) fn primitive_decls(
         .collect()
 }
 
+/// Reference sites in the range of `sym` that belong to it: the innermost
+/// enclosing function wins, so those of a nested function are its own.
+fn own_sites<'a>(
+    ff: &'a FileFacts,
+    sym: &mcview_facts::SymbolFact,
+) -> Vec<&'a mcview_facts::RefSite> {
+    ff.ref_sites
+        .iter()
+        .filter(|s| sym.line <= s.line && s.line <= sym.end)
+        .filter(|s| {
+            !ff.symbols.iter().any(|o| {
+                o.kind == "function"
+                    && (o.line, &o.name) != (sym.line, &sym.name)
+                    && o.line <= s.line
+                    && s.line <= o.end
+                    && (o.end - o.line) < (sym.end - sym.line)
+            })
+        })
+        .collect()
+}
+
 /// Per-function match inputs for `views::primitives::analyze` over the
 /// indexed facts: one entry per function symbol, its called paths
 /// (resolved; a pathless site travels as its bare name) and its string
@@ -99,21 +120,8 @@ pub(crate) fn primitive_entries(
             if sym.kind != "function" {
                 continue;
             }
-            let mut calls: Vec<String> = ff
-                .ref_sites
-                .iter()
-                .filter(|s| sym.line <= s.line && s.line <= sym.end)
-                .filter(|s| {
-                    // Innermost wins over an enclosing function with the
-                    // same range containment (nested `fn`).
-                    !ff.symbols.iter().any(|o| {
-                        o.kind == "function"
-                            && (o.line, &o.name) != (sym.line, &sym.name)
-                            && o.line <= s.line
-                            && s.line <= o.end
-                            && (o.end - o.line) < (sym.end - sym.line)
-                    })
-                })
+            let mut calls: Vec<String> = own_sites(ff, sym)
+                .into_iter()
                 .map(|s| {
                     if !s.path.is_empty() {
                         s.path.clone()
@@ -478,43 +486,22 @@ pub(crate) fn homonym_entries(
             // recursion and `every(f)` live here — the copy calling
             // itself, never delegation); `member_calls` is member uses
             // (`mod.f`, `m["f"]` — non-lexical sites, the outward
-            // edge). Both use the innermost-function rule (the
-            // `primitive_entries` rule): what the graph resolves into
-            // call edges. Only TypeScript emits non-lexical sites, so
+            // edge). Both use the innermost-function rule
+            // (`own_sites`): what the graph resolves into call edges.
+            // Only TypeScript emits non-lexical sites, so
             // other languages keep `member_calls` empty (no behavior
             // change there).
-            let mut calls: Vec<String> = ff
-                .ref_sites
+            let own = own_sites(ff, sym);
+            let mut calls: Vec<String> = own
                 .iter()
                 .filter(|s| !s.name.is_empty() && s.lexico)
-                .filter(|s| sym.line <= s.line && s.line <= sym.end)
-                .filter(|s| {
-                    !ff.symbols.iter().any(|o| {
-                        o.kind == "function"
-                            && (o.line, &o.name) != (sym.line, &sym.name)
-                            && o.line <= s.line
-                            && s.line <= o.end
-                            && (o.end - o.line) < (sym.end - sym.line)
-                    })
-                })
                 .map(|s| s.name.clone())
                 .collect();
             calls.sort();
             calls.dedup();
-            let mut member_calls: Vec<String> = ff
-                .ref_sites
+            let mut member_calls: Vec<String> = own
                 .iter()
                 .filter(|s| !s.name.is_empty() && !s.lexico)
-                .filter(|s| sym.line <= s.line && s.line <= sym.end)
-                .filter(|s| {
-                    !ff.symbols.iter().any(|o| {
-                        o.kind == "function"
-                            && (o.line, &o.name) != (sym.line, &sym.name)
-                            && o.line <= s.line
-                            && s.line <= o.end
-                            && (o.end - o.line) < (sym.end - sym.line)
-                    })
-                })
                 .map(|s| s.name.clone())
                 .collect();
             member_calls.sort();
@@ -525,20 +512,9 @@ pub(crate) fn homonym_entries(
             // bare call is the copy calling itself (recursion), a
             // path call is delegation through another layer. Rule 7
             // reads these as delegation; `calls` stays untouched.
-            let mut qualified_calls: Vec<String> = ff
-                .ref_sites
+            let mut qualified_calls: Vec<String> = own
                 .iter()
                 .filter(|s| !s.name.is_empty() && s.lexico)
-                .filter(|s| sym.line <= s.line && s.line <= sym.end)
-                .filter(|s| {
-                    !ff.symbols.iter().any(|o| {
-                        o.kind == "function"
-                            && (o.line, &o.name) != (sym.line, &sym.name)
-                            && o.line <= s.line
-                            && s.line <= o.end
-                            && (o.end - o.line) < (sym.end - sym.line)
-                    })
-                })
                 .filter(|s| is_qualified_path(&s.path, &s.name))
                 .map(|s| s.name.clone())
                 .collect();
@@ -755,22 +731,11 @@ pub(crate) fn services_declared(cfg: &FactsConfig) -> Vec<(String, String)> {
 /// que el propio símbolo liga (parámetros y locales) se descartan: una
 /// lectura de variable no es una llamada ni un acceso a campo o tipo.
 fn symbol_refs(facts: &FileFacts, sym: &mcview_facts::SymbolFact, lines: &[&str]) -> Vec<String> {
-    let mut out: BTreeSet<String> = BTreeSet::new();
-    for s in &facts.ref_sites {
-        if s.name.is_empty() || s.line < sym.line || s.line > sym.end {
-            continue;
-        }
-        if facts.symbols.iter().any(|o| {
-            o.kind == "function"
-                && (o.line, &o.name) != (sym.line, &sym.name)
-                && o.line <= s.line
-                && s.line <= o.end
-                && (o.end - o.line) < (sym.end - sym.line)
-        }) {
-            continue;
-        }
-        out.insert(s.name.clone());
-    }
+    let mut out: BTreeSet<String> = own_sites(facts, sym)
+        .into_iter()
+        .filter(|s| !s.name.is_empty())
+        .map(|s| s.name.clone())
+        .collect();
     if let Some(scope) = facts
         .locales
         .iter()

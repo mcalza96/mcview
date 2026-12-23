@@ -142,11 +142,149 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode [--project] [--force] [--json] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--debt [--since REF]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+/// T-ONB-05: la ayuda va agrupada por pregunta, un comando por línea, en
+/// inglés (la salida visible es en inglés; la tarjeta de cinco preguntas
+/// sale de la única fuente, `crate::card::CARD`).
+const HELP_GROUPS: &str = r#"Getting started:
+  mcview --init [--force] [--json]    propose a starter mcview.toml from what the project declares
+  mcview                              census summary of the project
+  mcview --map                        mass per file: where the system goes
+  mcview --reindex                    rebuild the index cache
+  mcview --config PATH                pin this config file (by default it is discovered walking up)
+  mcview --project NAME               pick mcview.<name>.toml in a workspace
+  mcview --json                       JSON answer where the command accepts it
+  mcview --version | -V               print the version
+  mcview --help | -h                  this grouped help
+
+Orienting yourself:
+  mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
+  mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
+  mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
+  mcview --status STATUS [--limit N] [--procedencia]   symbols in one liveness grade
+  mcview --exists FILE [--lang ID]    does this already exist, by name or by shape?
+  mcview --route NAME [--html]        what a message crosses between two workspace points
+  mcview --reach [--limit N]          exported names nobody writes, or only docs and tests do
+
+Before you change:
+  mcview --diff REF [--fan-in N] [--from ENTRY]... [--limit N]   what a change did to the structure, against a git ref
+  mcview --locks                      declared contracts in the .toml; exits 1 when any declared lock is BROKEN, 0 otherwise (also with --json)
+  mcview --propose FROM TO            propose where a lock is worth declaring, and print the TOML block
+  mcview --duplicates [TARGET] [--all]   duplicate groups, everywhere or only those touching TARGET
+  mcview --no-duplicates              summary only: skip the duplicate analysis
+
+Debt and health:
+  mcview --debt [--since REF] [--inflation F] [--json]   structural-debt signal panel, each signal with its heaviest examples and the command that lists the rest; --since REF adds the before/after change. There is no total score, on purpose.
+  mcview --risk                       death candidates, from safest to riskiest
+  mcview --check-dead --root DIR [--symbols LIST|--json-stdin] [--git]   check death candidates in one pass over a tree
+  mcview --views [--weights W]        every community view
+  mcview --k                          the natural k (Newman modularity)
+  mcview --islands                    which file to split, and where (the first one)
+  mcview --hierarchy                  split by cohesion / merge by delta Q
+  mcview --modules [--inflation F]    declared working lines against the discovered ones
+
+Drawings and workspace views:
+  mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
+  mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
+  mcview --seams                      the literals joining this project to others
+  mcview --services                   what runs in each process (what to restart)
+  mcview --bridges [--html]           how the workspace projects join
+  mcview --no-consumer                what is computed and only relayed, never read by a decision
+  mcview --primitives                 functions reimplementing a declared primitive
+  mcview --latency PATH [--depth N]   which awaits block a Next navigation, and from where
+  mcview --walkthrough SPEC [--png FILE]   declared walkthrough; --png dumps it to an image
+
+Agents:
+  mcview --mcp                        serve the MCP over stdio (JSON-RPC)
+  mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
+  mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
+  mcview skill --setup claude|codex|opencode [--project] [--force] [--json]   install the skill that travels inside the binary
+  mcview update [--check] [--json]    update mcview itself; the only command that uses the network
+"#;
+
+fn print_help() {
+    println!(
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode\n\nThe command for each question:\n{}",
+        crate::card::CARD
+    );
+    print!("{HELP_GROUPS}");
+}
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
-    eprintln!("{USAGE}");
+    eprintln!("Run `mcview --help` for the commands grouped by question.");
+    std::process::exit(2);
+}
+
+/// Lo que el nivel superior acepta: los flags de `parse_args` y los
+/// subcomandos. `--setup` y `--check` quedan fuera a propósito: solo
+/// viven bajo `hook`/`skill`/`update`, sugerirlos acá mandaría a un
+/// comando que no existe.
+const KNOWN: &[&str] = &[
+    "--config", "--project", "--json", "--version", "--map", "--orient", "--no-twins",
+    "--sequence", "--depth", "--to", "--all", "--weak", "--full", "--runtime",
+    "--mermaid", "--blueprint", "--seams", "--mcp", "--no-duplicates", "--duplicates",
+    "--exists", "--lang", "--status", "--limit", "--flow", "--html", "--init",
+    "--force", "--diff", "--debt", "--since", "--fan-in", "--risk", "--reindex",
+    "--views", "--weights", "--islands", "--hierarchy", "--k", "--modules",
+    "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
+    "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
+    "--atlas", "--services", "--no-consumer", "--primitives", "--bridges",
+    "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
+    "--json-stdin", "--git", "--help", "hook", "skill", "update",
+];
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            cur[j + 1] = std::cmp::min(
+                std::cmp::min(prev[j + 1] + 1, cur[j] + 1),
+                prev[j] + cost,
+            );
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+/// La parecida más cercana a lo escrito, si la distancia la vuelve
+/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `setup` y
+/// `doctor` no tienen parecida y no se inventa ninguna.
+fn suggestion(other: &str) -> Option<&'static str> {
+    let raw = other.split('=').next().unwrap_or(other);
+    let buscado = raw.trim_start_matches('-');
+    if buscado.is_empty() {
+        return None;
+    }
+    let mut mejor: Option<(&'static str, usize)> = None;
+    for cand in KNOWN {
+        let d = levenshtein(buscado, cand.trim_start_matches('-'));
+        if mejor.map_or(true, |(_, md)| d < md) {
+            mejor = Some((cand, d));
+        }
+    }
+    let (cand, d) = mejor?;
+    let largo = buscado
+        .chars()
+        .count()
+        .max(cand.trim_start_matches('-').chars().count());
+    (d <= 2 && d * 3 <= largo).then_some(cand)
+}
+
+/// T-ONB-05: un argumento desconocido contesta en dos o tres líneas —
+/// el error, la sugerencia si hay una parecida y `mcview --help` —
+/// conservando `unrecognized arguments: X` en la primera y saliendo 2.
+fn unknown_argument_error(other: &str) -> ! {
+    eprintln!("mcview: unrecognized arguments: {other}");
+    if let Some(s) = suggestion(other) {
+        eprintln!("Did you mean `mcview {s}`?");
+    }
+    eprintln!("Run `mcview --help` for the commands grouped by question.");
     std::process::exit(2);
 }
 
@@ -312,29 +450,10 @@ fn parse_args() -> Args {
             "--json-stdin" => a.json_stdin = true,
             "--git" => a.check_git = true,
             "-h" | "--help" => {
-                println!("{USAGE}");
-                println!();
-                println!(
-                    "--locks exits 1 when any declared lock is BROKEN, 0 otherwise \
-                     (also with --json)."
-                );
-                println!(
-                    "`mcview --debt [--since REF] [--json]` prints the structural-debt \
-                     signal panel (identical and near duplicates, split declared lines, \
-                     concentration, liveness grades, long product files), each signal \
-                     with its three heaviest examples and the command that lists the \
-                     rest; --since REF adds the before → after change against REF. \
-                     There is no total score, on purpose."
-                );
-                println!(
-                    "`mcview update [--check] [--json]` updates mcview itself (the only \
-                     command that uses the network); `mcview skill --setup \
-                     claude|codex|opencode [--project] [--force] [--json]` installs the \
-                     skill that travels inside the binary."
-                );
+                print_help();
                 std::process::exit(0);
             }
-            other => usage_error(&format!("unrecognized arguments: {other}")),
+            other => unknown_argument_error(other),
         }
         i += 1;
     }

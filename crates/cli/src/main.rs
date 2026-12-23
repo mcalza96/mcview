@@ -201,7 +201,7 @@ Debt and health:
 
 Drawings and workspace views:
   mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
-  mcview --diagram [--archify|--svg] [--min-refs N]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page
+  mcview --diagram [--archify|--svg] [--min-refs N] [--since REF] [--all]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page. With --since REF it draws what changed against REF instead (added green with +, removed red dashed with −, modified with its before → after weight): by default the touched modules and their neighbours, with --all everything; no dependency changes says so in one line
   mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
   mcview --seams                      the literals joining this project to others
   mcview --services                   what runs in each process (what to restart)
@@ -630,8 +630,14 @@ fn main() {
 
     // --debt --since runs before the index opens, like --diff: the
     // before panel is computed over a detached worktree of REF,
-    // removed afterwards (T-RUST-19BV).
+    // removed afterwards (T-RUST-19BV). `--diagram --since REF`
+    // takes the same pre-index path (T-DIA-05): its before diagram
+    // comes from that worktree too. `--debt` keeps command priority.
     if let Some(reference) = &args.debt_since {
+        if args.diagram && !args.debt {
+            cmd_diagram::run_since(&args, &cfg_path, reference);
+            return;
+        }
         cmd_debt::run_since(&args, &cfg_path, reference);
         return;
     }

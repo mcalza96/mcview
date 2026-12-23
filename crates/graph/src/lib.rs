@@ -166,6 +166,76 @@ struct ReturnIndex {
     by_owner_method: BTreeMap<(String, String), Vec<String>>,
 }
 
+/// T-RUST-19EP retorno: alias de tipo de todo el crate (`type Saco =
+/// Bolsa;`, hechos `type_aliases` del extractor). `por_nombre` liga el
+/// nombre pelado del alias a los nombres de tipo de su lado derecho;
+/// `por_ruta` hace lo mismo con la clave calificada
+/// (`modulo::alias`) para el sitio que nombra al alias con su módulo.
+#[derive(Debug, Clone, Default)]
+struct TypeAliasIndex {
+    por_nombre: BTreeMap<String, BTreeSet<String>>,
+    por_ruta: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// El módulo escrito ante el dueño en una ruta `modulo::X::m`, si lo hay.
+fn modulo_de_ruta(path: &str) -> Option<String> {
+    let segs: Vec<&str> = path.split("::").collect();
+    (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
+}
+
+/// T-RUST-19EP retorno: los nombres de dueño que puede nombrar lo
+/// escrito, siguiendo la cadena de alias de tipo del crate
+/// (`Saco -> Bolsa`, y `A -> B -> Bolsa` si así se declara). El nombre
+/// escrito va incluido (sin alias declarado, el conjunto es él solo).
+/// Con módulo escrito manda la entrada calificada; sin ella, todas las
+/// entradas peladas (dos alias homónimos en módulos distintos dan dos
+/// destinos y el despacho no puede ser firme).
+fn nombres_con_alias(
+    alias_tipos: &TypeAliasIndex,
+    escrito: &str,
+    modulo: Option<&str>,
+) -> BTreeSet<String> {
+    let mut vistos: BTreeSet<String> = BTreeSet::new();
+    let mut pila: Vec<String> = vec![escrito.to_owned()];
+    let mut primero = true;
+    while let Some(nombre) = pila.pop() {
+        if !vistos.insert(nombre.clone()) {
+            continue;
+        }
+        let destinos: Option<&BTreeSet<String>> = if primero {
+            primero = false;
+            modulo
+                .and_then(|m| alias_tipos.por_ruta.get(&format!("{m}::{nombre}")))
+                .or_else(|| alias_tipos.por_nombre.get(&nombre))
+        } else {
+            alias_tipos.por_nombre.get(&nombre)
+        };
+        if let Some(destinos) = destinos {
+            for destino in destinos {
+                if !vistos.contains(destino) {
+                    pila.push(destino.clone());
+                }
+            }
+        }
+    }
+    vistos
+}
+
+/// Como [`nombres_con_alias`], pero partiendo del nombre que deja el
+/// alias de importación del archivo (`use …::Saco as MiSaco`), si lo hay.
+fn duenos_de_ruta(
+    alias_tipos: &TypeAliasIndex,
+    escrito: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    modulo: Option<&str>,
+) -> BTreeSet<String> {
+    let base = alias
+        .and_then(|a| a.get(escrito))
+        .cloned()
+        .unwrap_or_else(|| escrito.to_owned());
+    nombres_con_alias(alias_tipos, &base, modulo)
+}
+
 /// Un sitio de llamada con su resolución (T-RUST-19BE): lo que la vista
 /// `--calls` lista por función. `resolution` es la etiqueta en inglés
 /// del punto de decisión (`qualified-path`, `trait`, `self`,
@@ -937,6 +1007,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19BD: retornos declarados de todo el crate, crudos por
     // archivo; el índice por símbolo se arma tras el paso 1.
     let mut ret_rows: Vec<(String, mcview_facts::FnReturn)> = Vec::new();
+    // T-RUST-19EP retorno: alias de tipo de todo el crate.
+    let mut alias_tipos = TypeAliasIndex::default();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
@@ -1101,6 +1173,24 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 ret_rows.push((rel.clone(), r.clone()));
             }
         }
+        // T-RUST-19EP retorno: alias de tipo de este archivo.
+        for a in &facts.type_aliases {
+            if a.name.is_empty() || a.target_name.is_empty() {
+                continue;
+            }
+            alias_tipos
+                .por_nombre
+                .entry(a.name.clone())
+                .or_default()
+                .insert(a.target_name.clone());
+            if !a.module.is_empty() {
+                alias_tipos
+                    .por_ruta
+                    .entry(format!("{}::{}", a.module, a.name))
+                    .or_default()
+                    .insert(a.target_name.clone());
+            }
+        }
     }
     // T-RUST-19AS: archivos bajo `external = [...]` del toml. Se indexan
     // igual que el resto (sus llamadas resuelven y mantienen vivo lo que
@@ -1191,6 +1281,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             go.as_mut(),
             &decl_index,
             &ret_index,
+            &alias_tipos,
         );
     }
     drop(alias_by_file);
@@ -1313,6 +1404,7 @@ fn resolve(
     mut go_ctx: Option<&mut GoCtx>,
     decl_index: &DeclIndex,
     ret_index: &ReturnIndex,
+    alias_tipos: &TypeAliasIndex,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -1673,6 +1765,7 @@ fn resolve(
                     origin,
                     sintetica.clone(),
                     es_llamada,
+                    alias_tipos,
                 );
                 continue;
             }
@@ -1727,6 +1820,7 @@ fn resolve(
                     origin,
                     sintetica.clone(),
                     es_llamada,
+                    alias_tipos,
                 );
                 continue;
             }
@@ -1749,6 +1843,7 @@ fn resolve(
                 origin,
                 sintetica.clone(),
                 es_llamada,
+                alias_tipos,
             );
             continue;
         }
@@ -1787,6 +1882,7 @@ fn resolve(
                 origin,
                 sintetica.clone(),
                 es_llamada,
+                alias_tipos,
             );
         }
     }
@@ -2144,6 +2240,7 @@ fn ruta_de_tipo_concreto(
     g: &Graph,
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
 ) -> bool {
     let mut segs = path.rsplit("::");
     if segs.next().is_none() {
@@ -2155,11 +2252,40 @@ fn ruta_de_tipo_concreto(
     if escrito.is_empty() {
         return false;
     }
-    let x = alias
-        .and_then(|a| a.get(escrito))
-        .cloned()
-        .unwrap_or_else(|| escrito.to_owned());
-    g.dueno.values().any(|d| d == &x)
+    // T-RUST-19EP retorno: `Saco` es concreto si su alias de tipo llega
+    // a un tipo que sí es dueño de algún método conocido (`Bolsa`).
+    let nombres = duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
+    g.dueno.values().any(|d| nombres.contains(d))
+}
+
+/// T-RUST-19EP: ¿el segmento dueño de una ruta `X::m` nombra un tipo del
+/// proyecto (símbolo `type` del grafo, tras el alias del archivo)?
+/// `Self` lo es por definición (el `impl` envolvente es del proyecto).
+fn tipo_de_ruta_es_del_proyecto(
+    idx: &ResolveIndex,
+    path: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
+) -> bool {
+    let mut segs = path.rsplit("::");
+    segs.next();
+    let Some(escrito) = segs.next() else {
+        return false;
+    };
+    if escrito.is_empty() {
+        return false;
+    }
+    if escrito == "Self" {
+        return true;
+    }
+    // T-RUST-19EP retorno: el alias de tipo cuenta como su destino
+    // (`Saco` lo es si `Bolsa` es tipo del proyecto; `Texto` no, si
+    // `String` no consta como tipo propio).
+    let nombres = duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
+    nombres.iter().any(|x| {
+        idx.by_name_targets(x)
+            .is_some_and(|(_, ids)| ids.iter().any(|&id| idx.es_tipo(id)))
+    })
 }
 
 /// T-RUST-19DK: ¿la ruta `T::m` la sintetizó el extractor desde `self`? El
@@ -2564,7 +2690,9 @@ fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
 ///   `impl X for _` (entonces `X` es el trait y sí despacha a sus impls).
 /// - Dueño desconocido (método de macro, `impl` invisible): se mantiene.
 /// - `Self::m` se lee como `Dueño::m`; un alias del archivo
-///   (`use …::Pila as Stack`) se lee como el nombre real.
+///   (`use …::Pila as Stack`) se lee como el nombre real, y un alias de
+///   tipo del crate (`type Saco = Bolsa;`, T-RUST-19EP retorno) se lee
+///   como el tipo de su lado derecho.
 /// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
 /// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
 ///   repo; en otro caso, débil.
@@ -2574,6 +2702,7 @@ fn angostar_despacho_calificado(
     source: Option<SymId>,
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
     targets: &[SymId],
 ) -> Option<(Vec<SymId>, bool)> {
     let mut segs = path.rsplit("::");
@@ -2582,17 +2711,18 @@ fn angostar_despacho_calificado(
     if escrito.is_empty() {
         return None;
     }
-    let x: String = if escrito == "Self" {
-        g.dueno.get(idx.sym_key(source?))?.clone()
+    let modulo_x = modulo_de_ruta(path);
+    // T-RUST-19EP retorno: los nombres que lo escrito puede nombrar —
+    // el alias de importación del archivo y la cadena de alias de tipo
+    // del crate (`Saco -> Bolsa`); sin alias, solo lo escrito.
+    let nombres: BTreeSet<String> = if escrito == "Self" {
+        BTreeSet::from([g.dueno.get(idx.sym_key(source?))?.clone()])
     } else {
-        alias
-            .and_then(|a| a.get(escrito))
-            .cloned()
-            .unwrap_or_else(|| escrito.to_owned())
+        duenos_de_ruta(alias_tipos, escrito, alias, modulo_x.as_deref())
     };
-    // Nombre internado una vez: el filtro de abajo compara u32 por target en
+    // Nombres internados una vez: el filtro de abajo compara u32 por target en
     // vez de recorrer mapas BTreeMap<String, …> con memcmp de ids largos.
-    let x_id = idx.name_id(&x);
+    let x_ids: BTreeSet<SymId> = nombres.iter().filter_map(|n| idx.name_id(n)).collect();
     // Sin ninguna información de dueño ni trait no hay evidencia para
     // angostar: la regla 04Q4 (destino único ⇒ firme) queda intacta.
     if !targets
@@ -2607,11 +2737,11 @@ fn angostar_despacho_calificado(
         .filter(|&t| {
             let por_dueno = match idx.dueno(t) {
                 None => true,
-                Some(d) => Some(d) == x_id,
+                Some(d) => x_ids.contains(&d),
             };
             let por_trait = idx
                 .impl_traits(t)
-                .is_some_and(|ts| x_id.is_some_and(|xi| ts.contains(&xi)));
+                .is_some_and(|ts| ts.iter().any(|ti| x_ids.contains(ti)));
             por_dueno || por_trait
         })
         .collect();
@@ -2619,10 +2749,6 @@ fn angostar_despacho_calificado(
     // brought `X` from) names which `X`: a homonym type in another module
     // (`struct Index` in the caller's crate) is not that `X`, and neither
     // are its methods. Without a module in the path, as before.
-    let modulo_x: Option<String> = {
-        let segs: Vec<&str> = path.split("::").collect();
-        (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
-    };
     let en_modulo = |id: SymId| -> bool {
         match &modulo_x {
             Some(m) => idx.symmod(id) == Some(m.as_str()),
@@ -2635,23 +2761,29 @@ fn angostar_despacho_calificado(
             quedan = del_modulo;
         }
     }
-    let tipos_x = idx
-        .by_name_targets(&x)
-        .map(|(_, ids)| {
-            ids.iter()
-                .filter(|&&id| {
-                    g.symbols
-                        .get(idx.sym_key(id))
-                        .is_some_and(|s| s.kind == "type")
+    // Solo cuentan los tipos terminales de la cadena: el propio alias
+    // (`Saco`, también símbolo `type`) no es un segundo tipo homónimo.
+    let tipos_x: usize = nombres
+        .iter()
+        .filter(|n| !alias_tipos.por_nombre.contains_key(*n))
+        .map(|x| {
+            idx.by_name_targets(x)
+                .map(|(_, ids)| {
+                    ids.iter()
+                        .filter(|&&id| {
+                            g.symbols
+                                .get(idx.sym_key(id))
+                                .is_some_and(|s| s.kind == "type")
+                        })
+                        .filter(|&&id| en_modulo(id))
+                        .count()
                 })
-                .filter(|&&id| en_modulo(id))
-                .count()
+                .unwrap_or(0)
         })
-        .unwrap_or(0);
+        .sum();
     let firme = quedan.len() == 1
         && tipos_x == 1
-        && x_id.is_some()
-        && idx.dueno(quedan[0]) == x_id;
+        && idx.dueno(quedan[0]).is_some_and(|d| x_ids.contains(&d));
     Some((quedan, !firme))
 }
 
@@ -2667,6 +2799,7 @@ fn variante_sin_asociado(
     path: &str,
     name: &str,
     alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
     candidatos: &[SymId],
 ) -> bool {
     if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -2683,18 +2816,17 @@ fn variante_sin_asociado(
     if escrito.is_empty() || escrito == "Self" {
         return false;
     }
-    let x: String = alias
-        .and_then(|a| a.get(escrito))
-        .cloned()
-        .unwrap_or_else(|| escrito.to_owned());
-    let Some(x_id) = idx.name_id(&x) else {
+    let nombres =
+        duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
+    let x_ids: BTreeSet<SymId> = nombres.iter().filter_map(|n| idx.name_id(n)).collect();
+    if x_ids.is_empty() {
         return true;
-    };
+    }
     !candidatos.iter().any(|&t| {
-        idx.dueno(t) == Some(x_id)
+        idx.dueno(t).is_some_and(|d| x_ids.contains(&d))
             || idx
                 .impl_traits(t)
-                .is_some_and(|ts| ts.contains(&x_id))
+                .is_some_and(|ts| ts.iter().any(|ti| x_ids.contains(ti)))
     })
 }
 
@@ -2742,6 +2874,7 @@ fn refer_rust(
     origin: &str,
     sintetica: Option<(String, String)>,
     es_llamada: bool,
+    alias_tipos: &TypeAliasIndex,
 ) {
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_rust_inner(
@@ -2761,6 +2894,7 @@ fn refer_rust(
         es_macro,
         origin,
         sintetica.as_ref(),
+        alias_tipos,
     );
     let (res, recv) = if !origin.is_empty() {
         (origin.to_owned(), receptor_de_path(path, name))
@@ -2790,6 +2924,7 @@ fn refer_rust_inner(
     es_macro: bool,
     origin: &str,
     sintetica: Option<&(String, String)>,
+    alias_tipos: &TypeAliasIndex,
 ) {
     let mut targets = idx.by_name_targets(name);
     let mut key: &str = name;
@@ -2978,7 +3113,9 @@ fn refer_rust_inner(
             // escrita. El sitio sigue sin ser léxico (04Q4): no paga el
             // recorte por locales.
             let angostado = if lexico {
-                angostar_despacho_calificado(g, idx, source, path, alias, targets)
+                angostar_despacho_calificado(
+                    g, idx, source, path, alias, alias_tipos, targets,
+                )
             } else {
                 None
             };
@@ -2987,13 +3124,15 @@ fn refer_rust_inner(
                     if quedan.is_empty() {
                         return;
                     }
-                    if variante_sin_asociado(idx, path, name, alias, &quedan) {
+                    if variante_sin_asociado(
+                        idx, path, name, alias, alias_tipos, &quedan,
+                    ) {
                         return;
                     }
                     resolution = "qualified-path".to_owned();
                     (quedan, debil, Vec::new())
                 }
-                None if !lexico && ruta_de_tipo_concreto(g, path, alias) => {
+                None if !lexico && ruta_de_tipo_concreto(g, path, alias, alias_tipos) => {
                     // 19CO: el tipo sale del receptor declarado, no de una ruta
                     // escrita. Un solo candidato es firme aunque el nombre del
                     // tipo se repita (solo ese dueño tiene `m`). Si no, manda el
@@ -3002,7 +3141,9 @@ fn refer_rust_inner(
                     // chico) baja el débil; vacío = ningún `m` es del tipo.
                     // 19DK: si la ruta viene de `self` y ningún `impl` de su
                     // tipo define `m`, se conserva el reparto de siempre.
-                    match angostar_despacho_calificado(g, idx, source, path, alias, targets) {
+                    match angostar_despacho_calificado(
+                        g, idx, source, path, alias, alias_tipos, targets,
+                    ) {
                         // 19DK: `self.m()` dentro de `impl T`. Si `T` es único
                         // (`!debil`) el impl de `m` puede estar en otro archivo
                         // y sigue firme. Si hay homónimos, solo el candidato
@@ -3063,7 +3204,9 @@ fn refer_rust_inner(
                     }
                 }
                 None => {
-                    if lexico && variante_sin_asociado(idx, path, name, alias, targets) {
+                    if lexico
+                        && variante_sin_asociado(idx, path, name, alias, alias_tipos, targets)
+                    {
                         return;
                     }
                     resolution = if !origin.is_empty() {
@@ -3075,7 +3218,50 @@ fn refer_rust_inner(
                     } else {
                         "by-name-only".to_owned()
                     };
-                    (targets.to_vec(), targets.len() > 1, Vec::new())
+                    // T-RUST-19EP: una llamada por receptor cuya ruta la
+                    // sintetizó el extractor desde el tipo del receptor
+                    // (`String::as_bytes`, `HashSet::contains`) nunca pasa
+                    // por `reparto_base` —ni su filtro de crate ni su
+                    // descarte de método nativo sin evidencia— y el
+                    // reparto pelado de abajo la dejaba firme al único
+                    // homónimo propio cuando el tipo del receptor no es
+                    // dueño de ningún método conocido (`ruta_de_tipo_concreto`
+                    // falso). El angostado por dueño sí sabe juzgarla:
+                    // si ningún candidato es del tipo `X` ni implementa
+                    // el trait `X`, el receptor no llama a ningún método
+                    // propio y el sitio no lleva arista; si quedan los
+                    // del tipo/trait, el reparto se angosta a ellos.
+                    // Sin dueño ni trait en ningún candidato no hay
+                    // evidencia para angostar (despacho por trait propio
+                    // sin `impl` visible, 19AV): queda el reparto, pero
+                    // un nombre nativo sobre un tipo que no es del
+                    // proyecto nunca es firme. El dueño escrito puede ser
+                    // un alias de tipo del crate (`Saco` por `Bolsa`): el
+                    // angostado sigue la cadena de alias (retorno 19EP).
+                    if !lexico {
+                        match angostar_despacho_calificado(
+                            g, idx, source, path, alias, alias_tipos, targets,
+                        ) {
+                            Some((quedan, _)) if quedan.is_empty() => return,
+                            Some((quedan, _)) => {
+                                resolution = res_por_tipo(origin);
+                                let debil = !(quedan.len() == 1 && targets.len() == 1);
+                                (quedan, debil, Vec::new())
+                            }
+                            None => {
+                                let nativo_sin_tipo_propio = (is_builtin_method(name)
+                                    || es_metodo_std_rust(name))
+                                    && !tipo_de_ruta_es_del_proyecto(idx, path, alias, alias_tipos);
+                                (
+                                    targets.to_vec(),
+                                    targets.len() > 1 || nativo_sin_tipo_propio,
+                                    Vec::new(),
+                                )
+                            }
+                        }
+                    } else {
+                        (targets.to_vec(), targets.len() > 1, Vec::new())
+                    }
                 }
             }
         } else {
@@ -3205,7 +3391,7 @@ fn refer_rust_inner(
             for llamada in idx.macro_bare_calls(m).to_vec() {
                 refer_rust(
                     g, idx, out, rel, line, &llamada, fuerza, true, "", alias, ctx, uses,
-                    has_glob, false, "", None, true,
+                    has_glob, false, "", None, true, alias_tipos,
                 );
             }
         }
@@ -4366,12 +4552,13 @@ fn refer(
     origin: &str,
     sintetica: Option<(String, String)>,
     es_llamada: bool,
+    alias_tipos: &TypeAliasIndex,
 ) {
     if let Some(ctx) = rs_ctx {
         let path = ctx.normalizar_ruta(path);
         refer_rust(
             g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
-            es_macro, origin, sintetica, es_llamada,
+            es_macro, origin, sintetica, es_llamada, alias_tipos,
         );
         return;
     }

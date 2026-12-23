@@ -202,6 +202,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
             type_path: "Contador".to_owned(),
             wrapped: false,
         }],
+        type_aliases: Vec::new(),
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -245,6 +246,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         pattern_receivers: Vec::new(),
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
+        type_aliases: Vec::new(),
     };
 
     let mut total_symbols = 0usize;

@@ -475,8 +475,8 @@ fn rust_fixture_product_file_seeds_and_marks_product() {
     );
     assert_eq!(
         v["roots"],
-        serde_json::json!({"root_module": 4}),
-        "main + local_helper (archivo raíz) + counts (tests/) + proves (#[cfg(test)]): {out}"
+        serde_json::json!({"root_module": 3}),
+        "main (archivo raíz, T-RUST-19EG: solo ella siembra) + counts (tests/) + proves (#[cfg(test)]): {out}"
     );
     assert_eq!(
         v["levels"]["ALIVE_PRODUCT"]["n"], 3,

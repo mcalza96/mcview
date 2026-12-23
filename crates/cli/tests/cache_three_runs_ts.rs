@@ -95,13 +95,13 @@ fn pack_mtime(dir: &std::path::Path) -> std::time::SystemTime {
 fn pack_keys(dir: &std::path::Path) -> Vec<String> {
     let out = Command::new("python3")
         .arg("-c")
-        .arg("import gzip,json,struct,sys\ndata=open(sys.argv[1],'rb').read()\nraw=data\ntry:\n raw=gzip.decompress(data)\nexcept Exception:\n pass\nmagic=b'MCVPACK1'\nks=[]\nif raw[:8]==magic:\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n ks=list(json.loads(raw).keys())\nprint('\\n'.join(sorted(ks)))")
+        .arg("import struct,sys\nraw=open(sys.argv[1],'rb').read()\nks=[]\nif raw[:8]==b'MCVPACK1':\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n sys.exit('not a pack frame')\nprint('\\n'.join(sorted(ks)))")
         .arg(pack_path(dir))
         .output()
         .expect("run python3");
     assert!(
         out.status.success(),
-        "el pack debe descomprimir y parsear como objeto JSON: {}",
+        "el pack debe leerse como marco: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8_lossy(&out.stdout);

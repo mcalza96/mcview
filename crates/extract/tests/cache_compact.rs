@@ -52,20 +52,19 @@ fn pack_path(root: &Path) -> PathBuf {
     cache_dir(root).join(mcview_extract::cache::PACK_NAME)
 }
 
-/// Keys inside the pack, via `python3` (gzip+framing live outside the
+/// Keys inside the pack, via `python3` (the framing lives outside the
 /// crate's API on purpose: the test pins the on-disk contract, not a
-/// helper). Understands the binary frame (`MCVPACK1`, retorno-2) and the
-/// legacy 19E JSON object.
+/// helper).
 fn pack_keys(root: &Path) -> Vec<String> {
     let out = Command::new("python3")
         .arg("-c")
-        .arg("import gzip,json,struct,sys\ndata=open(sys.argv[1],'rb').read()\nraw=data\ntry:\n raw=gzip.decompress(data)\nexcept Exception:\n pass\nmagic=b'MCVPACK1'\nks=[]\nif raw[:8]==magic:\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n ks=list(json.loads(raw).keys())\nprint('\\n'.join(sorted(ks)))")
+        .arg("import struct,sys\nraw=open(sys.argv[1],'rb').read()\nks=[]\nif raw[:8]==b'MCVPACK1':\n n=struct.unpack('<I',raw[8:12])[0]\n p=12\n for _ in range(n):\n  kl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  ks.append(raw[p:p+kl].decode())\n  p+=kl\n  vl=struct.unpack('<I',raw[p:p+4])[0]\n  p+=4\n  p+=vl\nelse:\n sys.exit('not a pack frame')\nprint('\\n'.join(sorted(ks)))")
         .arg(pack_path(root))
         .output()
         .expect("run python3");
     assert!(
         out.status.success(),
-        "pack must gunzip and parse as a JSON object: {}",
+        "the pack must parse as a frame: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8_lossy(&out.stdout);
@@ -243,7 +242,7 @@ fn corrupt_pack_is_discarded_and_regenerated() {
     let oracle = run(&root, &[("MCVIEW_EXTRACT_NO_CACHE", "1")]);
     assert_eq!(run(&root, &[]), oracle, "warm cached == uncached oracle");
 
-    std::fs::write(pack_path(&root), b"this is not gzip, just garbage bytes {{{")
+    std::fs::write(pack_path(&root), b"this is not a pack, just garbage bytes {{{")
         .expect("plant garbage pack");
     let after = run(&root, &[]);
     assert_eq!(after, oracle, "a corrupt pack must fall back to extraction");
@@ -255,27 +254,17 @@ fn corrupt_pack_is_discarded_and_regenerated() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// T0 + aceptación 1: after two versions back to back, zero entries from
-/// the old one survive — neither legacy per-file entries from another
-/// extractor build nor keys for files that no longer exist. On main the
-/// planted files sit untouched, so "no legacy entries remain" fails.
+/// T0 + aceptación 1: the sweep leaves neither temp files of a killed run
+/// nor keys for files that no longer exist.
 #[test]
-fn sweep_drops_old_version_and_orphan_entries() {
+fn sweep_drops_temp_leftovers_and_orphan_entries() {
     let root = temp_project("sweep");
     let _ = run(&root, &[]);
     assert!(pack_path(&root).is_file(), "an enabled run writes the pack");
 
-    // Simulate "another extractor version": legacy per-file entries whose
-    // middle segment is a foreign code hash, plus one for changed content.
+    // What a run killed before its rename leaves behind…
     let dir = cache_dir(&root);
-    let foreign = format!(
-        "{}-{}-{}",
-        "0".repeat(64),
-        "f".repeat(64),
-        "abcdef0123456789"
-    );
-    std::fs::write(dir.join(format!("{foreign}.json")), "{\"stale\": true}")
-        .expect("plant foreign legacy entry");
+    std::fs::write(dir.join(".tmp-pack-0"), "half a pack").expect("plant temp leftover");
     // …and an orphan inside the current build: a file that exists now…
     std::fs::write(root.join("src/ghost.rs"), "pub fn fantasma() {}\n").expect("add ghost");
     let _ = run(&root, &[]);
@@ -293,11 +282,11 @@ fn sweep_drops_old_version_and_orphan_entries() {
         .expect("cache dir")
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".json"))
+        .filter(|n| n.starts_with(".tmp-"))
         .collect();
     assert!(
         leftovers.is_empty(),
-        "no legacy per-file entries survive the sweep: {leftovers:?}"
+        "no temp leftovers survive the sweep: {leftovers:?}"
     );
     assert_eq!(
         pack_keys(&root),

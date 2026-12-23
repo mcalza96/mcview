@@ -97,6 +97,13 @@ two entries under Changed.
   `while let`, `let … else`) has the type its field declares, so
   `attribution.name()` counts as a use of `Attribution::name` and `--diff`
   reports it when the last one goes away.
+- Rust: a name imported from another crate no longer points at a project symbol
+  that only shares its name (#232). `json!` resolves only to macros, `gpui::Task`
+  only to that crate or to what it re-exports, `ChangeKind::Delete` only through
+  `ChangeKind`, and a private symbol takes no uses from another crate.
+  Dependencies declared as `name.workspace = true` or `[dependencies.name]` are
+  recognized, and a function called through `$crate::…` inside a macro counts as
+  used.
 - Rust: the name a closure binds (`|name| …`) no longer counts as a use of a
   function or method called `name`. It kept unused symbols alive and hid from
   `--diff` that their last real use was gone.

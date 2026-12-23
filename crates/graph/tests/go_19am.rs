@@ -357,3 +357,109 @@ fn go_paquete_imports_y_vivacidad_19am() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// T-ONB-02: los usos que no son llamadas (tipos, constantes) resuelven
+/// por paquete como las llamadas: el nombre pelado se queda en su
+/// carpeta y el calificado va al paquete importado, aunque otro
+/// paquete tenga un homónimo. Lo ambiguo (dos destinos en el mismo
+/// paquete) viaja débil, como hoy.
+#[test]
+fn go_usos_sin_llamada_resuelven_por_paquete_onb02() {
+    let dir = std::env::temp_dir().join(format!(
+        "mcview-go-onb02-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ficheros: Vec<(&str, &str)> = vec![
+        ("go.mod", "module example.com/m\n\ngo 1.21\n"),
+        (
+            "pkg/a/a.go",
+            "package a\n\ntype Marca struct{}\n\ntype interna struct{}\n\nconst Limite = 1\n\nconst limiteInterno = 2\n\nfunc Ayuda() string { return \"a1\" }\n\nfunc ConMarca() Marca { return Marca{} }\n\nfunc ConLimite() int { return Limite + limiteInterno }\n\nfunc ConInterna() interna { return interna{} }\n\nfunc Raiz() string { return Ayuda() }\n",
+        ),
+        (
+            "pkg/a/a2.go",
+            "package a\n\nfunc Ayuda() string { return \"a2\" }\n",
+        ),
+        (
+            "pkg/b/b.go",
+            "package b\n\ntype Marca struct{}\n\nconst Limite = 2\n\nfunc Ayuda() string { return \"b\" }\n",
+        ),
+        (
+            "pkg/c/c.go",
+            "package c\n\nimport \"example.com/m/pkg/b\"\n\ntype Marca struct{}\n\nconst Limite = 3\n\nfunc ConAjena() b.Marca { return b.Marca{} }\n\nfunc ConLimiteAjena() int { return b.Limite + Limite }\n",
+        ),
+    ];
+    for (rel, src) in &ficheros {
+        let ruta = dir.join(rel);
+        std::fs::create_dir_all(ruta.parent().expect("padre")).expect("dirs");
+        std::fs::write(&ruta, src).expect("fixture");
+    }
+    let mut hechos: BTreeMap<String, mcview_facts::FileFacts> = BTreeMap::new();
+    for (rel, _) in &ficheros {
+        if rel.ends_with(".go") {
+            let src = std::fs::read_to_string(dir.join(rel)).expect("leer go");
+            let f = mcview_extract::extract_go(&src)
+                .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
+            hechos.insert(rel.to_string(), f);
+        }
+    }
+    let g = build(&hechos, &config(&dir));
+    let tiene = |origen: &str, destino: &str| {
+        g.edges
+            .get(origen)
+            .is_some_and(|ds| ds.contains(destino))
+    };
+
+    let marca_a = sid(&g, "pkg/a/a.go", "Marca");
+    let marca_b = sid(&g, "pkg/b/b.go", "Marca");
+    let marca_c = sid(&g, "pkg/c/c.go", "Marca");
+    let limite_a = sid(&g, "pkg/a/a.go", "Limite");
+    let limite_b = sid(&g, "pkg/b/b.go", "Limite");
+    let limite_c = sid(&g, "pkg/c/c.go", "Limite");
+
+    // Pelado en a: firma y literal resuelven dentro de su carpeta.
+    let con_marca = sid(&g, "pkg/a/a.go", "ConMarca");
+    assert!(tiene(&con_marca, &marca_a), "a: Marca propio");
+    assert!(!tiene(&con_marca, &marca_b), "a: no el Marca de b");
+    assert!(!tiene(&con_marca, &marca_c), "a: no el Marca de c");
+
+    // Calificado en c: va al importado aunque c tenga su homónimo.
+    let con_ajena = sid(&g, "pkg/c/c.go", "ConAjena");
+    assert!(tiene(&con_ajena, &marca_b), "c: b.Marca del import");
+    assert!(!tiene(&con_ajena, &marca_a), "c: no el Marca de a");
+    assert!(!tiene(&con_ajena, &marca_c), "c: no su homónimo pelado");
+
+    // Constantes: pelada en su paquete, calificada en el importado.
+    let con_limite = sid(&g, "pkg/a/a.go", "ConLimite");
+    assert!(tiene(&con_limite, &limite_a), "a: Limite propio");
+    assert!(!tiene(&con_limite, &limite_b), "a: no el Limite de b");
+    let con_limite_ajena = sid(&g, "pkg/c/c.go", "ConLimiteAjena");
+    assert!(tiene(&con_limite_ajena, &limite_b), "c: b.Limite");
+    assert!(tiene(&con_limite_ajena, &limite_c), "c: Limite propio pelado");
+    assert!(!tiene(&con_limite_ajena, &limite_a), "c: no el Limite de a");
+
+    // Un tipo no exportado usado en una firma exportada vive.
+    let interna = sid(&g, "pkg/a/a.go", "interna");
+    let con_interna = sid(&g, "pkg/a/a.go", "ConInterna");
+    assert!(tiene(&con_interna, &interna), "firma usa interna");
+    assert!(!muertos(&g).contains(&interna), "interna vive por la firma");
+    let limite_interno = sid(&g, "pkg/a/a.go", "limiteInterno");
+    assert!(!muertos(&g).contains(&limite_interno), "limiteInterno vive");
+
+    // Ambiguo en el mismo paquete: arista débil a ambos destinos.
+    let raiz = sid(&g, "pkg/a/a.go", "Raiz");
+    let ayuda_a1 = sid(&g, "pkg/a/a.go", "Ayuda");
+    let ayuda_a2 = sid(&g, "pkg/a/a2.go", "Ayuda");
+    assert!(tiene(&raiz, &ayuda_a1) && tiene(&raiz, &ayuda_a2), "Raiz a ambas");
+    let fuertes = g
+        .strong_edges
+        .get(&raiz)
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !fuertes.contains(&ayuda_a1) && !fuertes.contains(&ayuda_a2),
+        "sin destino único no hay arista firme: {fuertes:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

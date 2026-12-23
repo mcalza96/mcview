@@ -17,6 +17,17 @@ use super::common::{Findings, read, is_aux, workflow_roots, under_external, join
 /// Vale cualquier extensión de código JS/TS (`page.js` en un proyecto JS es
 /// la misma convención que `page.tsx`); fuera quedan `.d.ts` y los
 /// componentes con mayúscula (`Error.tsx` no es la convención `error`).
+fn is_js_code_file(name: &str) -> bool {
+    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
+    if name.ends_with(".d.ts") {
+        return false;
+    }
+    match name.rsplit_once('.') {
+        Some((_, ext)) => EXTS.contains(&ext.to_ascii_lowercase().as_str()),
+        None => false,
+    }
+}
+
 fn is_next_convention_file(name: &str) -> bool {
     const STEMS: &[&str] = &[
         "page",
@@ -29,14 +40,11 @@ fn is_next_convention_file(name: &str) -> bool {
         "default",
         "route",
     ];
-    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
-    if name.ends_with(".d.ts") {
+    if !is_js_code_file(name) {
         return false;
     }
     match name.rsplit_once('.') {
-        Some((stem, ext)) => {
-            STEMS.contains(&stem) && EXTS.contains(&ext.to_ascii_lowercase().as_str())
-        }
+        Some((stem, _)) => STEMS.contains(&stem),
         None => false,
     }
 }
@@ -54,12 +62,11 @@ fn is_next_door_file(rel: &str) -> bool {
 }
 
 pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lector: &mut Lector) {
-    let mut conv: Vec<String> = Vec::new();
+    let mut conv: Vec<(String, bool)> = Vec::new();
+    let mut has_next_conv = false;
+    let mut has_rr_conv = false;
     for d in walked {
         for f in &d.files {
-            if !is_next_convention_file(f) {
-                continue;
-            }
             let rel = if d.rel == "." {
                 f.clone()
             } else {
@@ -70,8 +77,16 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
             // directorios de convención (`app/`, `src/app/`, `pages/`,
             // `src/pages/`). Sin framework o fuera de sitio es un módulo
             // común, no una raíz por convención.
-            if next_convention_cover(root, &rel) {
-                conv.push(rel);
+            if is_next_convention_file(f) && framework_convention_cover(root, &rel, "next") {
+                has_next_conv = true;
+                let door = is_next_door_file(&rel);
+                conv.push((rel, door));
+            } else if is_js_code_file(f)
+                && !is_aux(&rel, &out.src_root)
+                && framework_convention_cover(root, &rel, "@react-router/dev")
+            {
+                has_rr_conv = true;
+                conv.push((rel, true));
             }
         }
     }
@@ -80,27 +95,30 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
         // proyecto (el paquete con el framework), no al directorio donde se
         // corrió `--init`. Con raíz `.` es identidad.
         let base = out.src_root.clone();
-        let conv: Vec<String> = conv
-            .into_iter()
-            .map(|r| {
-                if base != "." {
-                    r.strip_prefix(&format!("{base}/")).unwrap_or(&r).to_string()
-                } else {
-                    r
-                }
-            })
-            .collect();
-        out.door_candidates = Some(
-            conv.iter()
-                .filter(|f| is_next_door_file(f))
-                .map(|f| (f.clone(), 1usize))
-                .collect(),
-        );
+        let mut conv_paths: Vec<String> = Vec::with_capacity(conv.len());
+        let mut doors: Vec<(String, usize)> = Vec::new();
+        for (r, is_door) in conv {
+            let stripped = if base != "." {
+                r.strip_prefix(&format!("{base}/")).unwrap_or(&r).to_string()
+            } else {
+                r
+            };
+            if is_door {
+                doors.push((stripped.clone(), 1usize));
+            }
+            conv_paths.push(stripped);
+        }
+        out.door_candidates = Some(doors);
+        let label = match (has_next_conv, has_rr_conv) {
+            (true, true) => "Next.js / React Router",
+            (false, true) => "React Router app/routes/…",
+            _ => "Next.js page/layout/route/loading/error/…",
+        };
         out.notes.push(format!(
-            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, declared below",
-            conv.len()
+            "{} files loaded by framework convention ({label}) — those are the roots, declared below",
+            conv_paths.len()
         ));
-        out.convention_roots = Some(conv);
+        out.convention_roots = Some(conv_paths);
     }
     detect_next_special_roots(root, walked, out);
     detect_server_actions(root, walked, out, lector);
@@ -179,6 +197,7 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
 pub(crate) const JS_FRAMEWORK_CONVENTIONS: &[(&str, &[&str])] = &[
     ("next", &["app", "src/app", "pages", "src/pages"]),
     ("react-router", &["app/routes"]),
+    ("@react-router/dev", &["app/routes"]),
     ("astro", &["src/pages"]),
     ("sveltekit", &["src/routes"]),
 ];
@@ -393,10 +412,10 @@ fn manifest_src_declares_next(src: &str) -> bool {
 /// un `page.ts` es solo un nombre (`lib/page.ts` no es una ruta). General
 /// por framework (la tabla `JS_FRAMEWORK_CONVENTIONS`), nunca por nombre de
 /// repo, carpeta o paquete conocido.
-fn next_convention_cover(root: &Path, rel: &str) -> bool {
+fn framework_convention_cover(root: &Path, rel: &str, dep: &str) -> bool {
     let subs: &[&str] = JS_FRAMEWORK_CONVENTIONS
         .iter()
-        .find(|(dep, _)| *dep == "next")
+        .find(|(d, _)| *d == dep)
         .map(|(_, s)| *s)
         .unwrap_or(&[]);
     let mut dir: String = match rel.rsplit_once('/') {
@@ -413,7 +432,10 @@ fn next_convention_cover(root: &Path, rel: &str) -> bool {
             let Ok(src) = std::fs::read_to_string(&manifest) else {
                 return false;
             };
-            if !manifest_src_declares_next(&src) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&src) else {
+                return false;
+            };
+            if !js_has_dep(&v, dep) {
                 return false;
             }
             let resto = if dir == "." {
@@ -2396,6 +2418,51 @@ mod tests_19aq {
         let out = detect(&dir);
         assert!(conv(&out).iter().any(|c| c == "apps/web/app/page.tsx"), "conv: {:?}", conv(&out));
         assert!(!conv(&out).iter().any(|c| c == "apps/web/lib/page.ts"), "lib fuera de app no es convención: {:?}", conv(&out));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn con_react_router_dev_declara_rutas_como_raices() {
+        let dir = mktree("con-rr-dev");
+        w(
+            &dir,
+            "package.json",
+            r#"{"name":"x","version":"1.0.0","dependencies":{"react-router":"7.0.0"},"devDependencies":{"@react-router/dev":"7.0.0"}}"#,
+        );
+        w(&dir, "app/routes.ts", "export default [];\n");
+        w(&dir, "app/routes/home.tsx", "export default function Home() { return null; }\n");
+        let out = detect(&dir);
+        assert!(
+            conv(&out).iter().any(|c| c == "app/routes/home.tsx"),
+            "conv: {:?}",
+            conv(&out)
+        );
+        assert!(
+            out.convention_dirs.iter().any(|(d, _)| d == "app/routes/"),
+            "convention_dirs: {:?}",
+            out.convention_dirs
+        );
+        assert!(
+            out.notes.iter().any(|n| n.contains("React Router")),
+            "notes: {:?}",
+            out.notes
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sin_react_router_dev_no_declara_rutas_de_app_routes() {
+        let dir = mktree("sin-rr-dev");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0"}"#);
+        w(&dir, "app/routes.ts", "export default [];\n");
+        w(&dir, "app/routes/home.tsx", "export default function Home() { return null; }\n");
+        let out = detect(&dir);
+        assert!(conv(&out).is_empty(), "sin @react-router/dev no hay convención: {:?}", conv(&out));
+        assert!(
+            out.convention_dirs.is_empty(),
+            "sin @react-router/dev no hay convention_dirs: {:?}",
+            out.convention_dirs
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

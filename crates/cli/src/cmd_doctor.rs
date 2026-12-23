@@ -231,7 +231,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let plan = detectar_actual(false);
+    // doctor no pide hooks: su revisión no los cubre (T-ONB-13); la
+    // detección compartida solo los mira cuando `setup` pasa --hooks.
+    let plan = detectar_actual(false, false, false);
     let rev = revisar(&plan);
     let problemas = rev.iter().filter(|r| r.status == "problem").count();
     if json {
@@ -257,8 +259,19 @@ mod tests {
             project: None,
             hogar: None,
             agents: Vec::new(),
+            hooks: false,
             mcview_on_path: true,
             mcview_path: Some(PathBuf::from("/bin/mcview")),
+            // T-ONB-10 plumbing: `doctor` no usa el perfil, solo el
+            // `Plan` compartido; este valor no se lee acá.
+            path_plan: crate::cmd_setup_path::PathPlan {
+                shell: crate::cmd_setup_path::Shell::Posix,
+                perfil: None,
+                hogar: None,
+                estado: crate::cmd_setup_path::EstadoPath::NoAplica(
+                    "setup does not edit your shell profile on this platform".to_owned(),
+                ),
+            },
             exe: PathBuf::from("/bin/mcview"),
             exe_dir: PathBuf::from("/bin"),
             steps: Vec::new(),
@@ -285,6 +298,7 @@ mod tests {
             skill: "unknown",
             skill_version: None,
             mcp: McpEstado::ConsultaFallida,
+            hooks: crate::cmd_setup_hooks::HooksAgente::no_pedido(),
             legacy: None,
         });
         let rev = revisar(&plan);

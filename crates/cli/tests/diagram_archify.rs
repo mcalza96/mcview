@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use serde_json::Value;
 use std::path::Path;
+use std::process::Command;
 
 fn config_abc(dir: &Path) {
     write(
@@ -22,6 +23,78 @@ fn conexion<'a>(doc: &'a Value, from: &str, to: &str) -> Option<&'a Value> {
         .unwrap()
         .iter()
         .find(|c| c["from"] == from && c["to"] == to)
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git corre");
+    assert!(
+        out.status.success(),
+        "git {args:?} en {dir:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn git_salida(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git corre");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Devolución 1 (puntos 1–3): sin pin no aparece ninguna de las tres
+/// claves de evidencia — ni `meta.repository`, ni `sources`, ni `citations`.
+fn sin_evidencia(doc: &Value) {
+    assert!(doc["meta"].get("repository").is_none(), "{doc}");
+    for c in doc["components"].as_array().unwrap() {
+        assert!(c.get("sources").is_none(), "{c}");
+    }
+    for c in doc["connections"].as_array().unwrap() {
+        assert!(c.get("citations").is_none(), "{c}");
+    }
+}
+
+fn tarjeta(doc: &Value) -> Vec<String> {
+    doc["cards"][0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Proyecto A→B (3 usos), B→C (1 uso) commiteado en un repo temporal:
+/// `HEAD` existe y todo archivo citado está limpio hasta que el test
+/// lo toque. El remoto lo pone cada test (o ninguno).
+fn repo_fixture(name: &str) -> Dir {
+    let dir = Dir(fixture(name));
+    config_abc(&dir.0);
+    write(&dir.0, "src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n");
+    write(
+        &dir.0,
+        "src/a.rs",
+        "use crate::b::la_b;\npub fn f1() -> i32 { la_b() }\npub fn f2() -> i32 { la_b() }\npub fn f3() -> i32 { la_b() }\n",
+    );
+    write(
+        &dir.0,
+        "src/b.rs",
+        "use crate::c::la_c;\n\npub fn la_b() -> i32 { la_c() }\n",
+    );
+    write(&dir.0, "src/c.rs", "pub fn la_c() -> i32 { 1 }\n");
+    git(&dir.0, &["init", "-q"]);
+    git(&dir.0, &["config", "user.email", "dia@example.com"]);
+    git(&dir.0, &["config", "user.name", "Dia"]);
+    git(&dir.0, &["add", "."]);
+    git(&dir.0, &["commit", "-qm", "fixture"]);
+    dir
 }
 
 fn archify(dir: &Path, extra: &[&str]) -> Value {
@@ -73,9 +146,9 @@ fn usos_firmes_con_peso_tres_y_sin_test() {
     let ab = conexion(&doc, "A", "B").unwrap_or_else(|| panic!("falta A→B: {doc}"));
     assert_eq!(ab["label"], "3", "{ab}");
     assert!(ab.get("variant").is_none(), "{ab}");
-    let citas = ab["citations"].as_array().unwrap();
-    assert_eq!(citas.len(), 3, "{ab}");
-    assert!(citas.iter().all(|c| c["path"] == "src/a.rs"), "{citas:?}");
+    // Fixture sin git: la devolución 1 (punto 3) manda sin pin — ni
+    // citations; las líneas del candado (a) quedan en el modelo.
+    assert!(ab.get("citations").is_none(), "{ab}");
     assert!(conexion(&doc, "B", "C").is_some(), "{doc}");
     assert!(conexion(&doc, "A", "C").is_none(), "el test no entra: {doc}");
     let items: Vec<&str> = doc["cards"][0]["items"]
@@ -238,4 +311,169 @@ fn sin_archify_sale_dos_y_la_ayuda_escribe_la_regla() {
     assert!(out.contains("--diagram"), "{out}");
     assert!(out.contains("at most 3 outgoing edges per node"), "{out}");
     assert!(out.contains("--min-refs"), "{out}");
+}
+
+/// Devolución 1, punto 1: repo con `origin` https y commit actual →
+/// `meta.repository {url, revision}`, `sources` por componente con su
+/// símbolo más pesado y `citations` en las flechas, todo contra `HEAD`.
+#[test]
+fn repositorio_con_remoto_trae_meta_fuentes_y_citas() {
+    let dir = repo_fixture("dia-repo-remoto");
+    git(
+        &dir.0,
+        &["remote", "add", "origin", "https://github.com/example/diagram-demo.git"],
+    );
+    let doc = archify(&dir.0, &[]);
+    let revision = git_salida(&dir.0, &["rev-parse", "HEAD"]);
+    assert_eq!(revision.len(), 40);
+    assert_eq!(
+        doc["meta"]["repository"]["url"],
+        "https://github.com/example/diagram-demo.git"
+    );
+    assert_eq!(doc["meta"]["repository"]["revision"], revision);
+    assert!(doc["meta"]["repository"].get("link_mode").is_none(), "{doc}");
+    for c in doc["components"].as_array().unwrap() {
+        let s = c["sources"]
+            .as_array()
+            .unwrap_or_else(|| panic!("componente con símbolos sin sources: {c}"));
+        assert_eq!(s.len(), 1, "{c}");
+        assert!(s[0]["line"].as_u64().unwrap() >= 1, "{c}");
+    }
+    let ab = conexion(&doc, "A", "B").unwrap_or_else(|| panic!("falta A→B: {doc}"));
+    let citas = ab["citations"].as_array().unwrap();
+    assert_eq!(citas.len(), 3, "{ab}");
+    assert!(citas.iter().all(|c| c["path"] == "src/a.rs"), "{citas:?}");
+    assert!(
+        !tarjeta(&doc)
+            .iter()
+            .any(|i| i.starts_with("Repository evidence omitted")),
+        "{doc}"
+    );
+}
+
+/// Devolución 1, punto 1: un remoto con credenciales sale limpio — ni
+/// el usuario ni el token aparecen en ningún byte de la salida.
+#[test]
+fn remoto_con_credenciales_no_las_imprime() {
+    let dir = repo_fixture("dia-repo-credencial");
+    git(
+        &dir.0,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://usuario:token@github.com/example/diagram-demo.git",
+        ],
+    );
+    let (code, out, err) = run(&dir.0, &["--diagram", "--archify"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("usuario"), "{out}");
+    assert!(!out.contains("token"), "{out}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        doc["meta"]["repository"]["url"],
+        "https://github.com/example/diagram-demo.git"
+    );
+}
+
+/// Devolución 1, punto 1: remoto SSH (`git@host:path`) → pin presente.
+#[test]
+fn remoto_ssh_trae_meta_repository() {
+    let dir = repo_fixture("dia-repo-ssh");
+    git(
+        &dir.0,
+        &["remote", "add", "origin", "git@github.com:example/diagram-demo.git"],
+    );
+    let doc = archify(&dir.0, &[]);
+    assert_eq!(
+        doc["meta"]["repository"]["url"],
+        "git@github.com:example/diagram-demo.git"
+    );
+    assert_eq!(doc["meta"]["repository"]["revision"].as_str().unwrap().len(), 40);
+    assert!(doc["meta"]["repository"].get("link_mode").is_none(), "{doc}");
+}
+
+/// Devolución 1, punto 1: host fuera de las forjas públicas conocidas →
+/// `link_mode: "local-only"`.
+#[test]
+fn remoto_de_otro_host_lleva_local_only() {
+    let dir = repo_fixture("dia-repo-otro-host");
+    git(
+        &dir.0,
+        &["remote", "add", "origin", "https://git.example.com/team/diagram-demo.git"],
+    );
+    let doc = archify(&dir.0, &[]);
+    assert_eq!(doc["meta"]["repository"]["link_mode"], "local-only");
+}
+
+/// Devolución 1, punto 2: un archivo con cambios sin commitear no se
+/// cita — su flecha queda sin `citations`, su componente sin `sources`
+/// (símbolo más pesado citable no hay en ese archivo único) y la
+/// tarjeta cuenta la flecha.
+#[test]
+fn archivo_modificado_queda_sin_citas_y_la_tarjeta_cuenta() {
+    let dir = repo_fixture("dia-repo-modificado");
+    git(
+        &dir.0,
+        &["remote", "add", "origin", "https://github.com/example/diagram-demo.git"],
+    );
+    write(
+        &dir.0,
+        "src/a.rs",
+        "use crate::b::la_b;\npub fn f1() -> i32 { la_b() }\npub fn f2() -> i32 { la_b() }\npub fn f3() -> i32 { la_b() }\npub fn extra() -> i32 { 9 }\n",
+    );
+    let doc = archify(&dir.0, &[]);
+    assert!(doc["meta"].get("repository").is_some(), "{doc}");
+    let ab = conexion(&doc, "A", "B").unwrap_or_else(|| panic!("falta A→B: {doc}"));
+    assert!(ab.get("citations").is_none(), "{ab}");
+    let bc = conexion(&doc, "B", "C").unwrap_or_else(|| panic!("falta B→C: {doc}"));
+    assert!(bc.get("citations").is_some(), "{bc}");
+    let comp_a = doc["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "A")
+        .unwrap();
+    assert!(comp_a.get("sources").is_none(), "{comp_a}");
+    assert!(
+        tarjeta(&doc)
+            .iter()
+            .any(|i| i.starts_with("Citations omitted for uncommitted or untracked files: 1")),
+        "{doc}"
+    );
+}
+
+/// Devolución 1, punto 3: sin git no hay pin ni evidencia, y la tarjeta
+/// dice por qué.
+#[test]
+fn sin_git_no_hay_evidencia_y_la_tarjeta_dice_porque() {
+    let dir = Dir(fixture("dia-sin-git"));
+    config_abc(&dir.0);
+    write(&dir.0, "src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n");
+    write(&dir.0, "src/a.rs", "pub fn f() -> i32 { crate::b::la_b() }\n");
+    write(&dir.0, "src/b.rs", "pub fn la_b() -> i32 { 1 }\n");
+    write(&dir.0, "src/c.rs", "pub fn la_c() -> i32 { 1 }\n");
+    let doc = archify(&dir.0, &[]);
+    sin_evidencia(&doc);
+    assert!(
+        tarjeta(&doc)
+            .iter()
+            .any(|i| i.starts_with("Repository evidence omitted: no git repository")),
+        "{doc}"
+    );
+}
+
+/// Devolución 1, punto 3: repo con commit pero sin remoto `origin` →
+/// tampoco hay pin, y la tarjeta dice por qué.
+#[test]
+fn sin_remoto_no_hay_evidencia_y_la_tarjeta_dice_porque() {
+    let dir = repo_fixture("dia-repo-sin-remoto");
+    let doc = archify(&dir.0, &[]);
+    sin_evidencia(&doc);
+    assert!(
+        tarjeta(&doc)
+            .iter()
+            .any(|i| i.starts_with("Repository evidence omitted: no usable origin remote")),
+        "{doc}"
+    );
 }

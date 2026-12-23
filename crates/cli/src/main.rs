@@ -16,6 +16,7 @@ mod procedencia;
 mod cmd_atlas;
 mod cmd_blueprint;
 mod cmd_common;
+mod cmd_debt;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
@@ -92,6 +93,10 @@ struct Args {
     /// firm reach is compared between the ref and HEAD. `--from` also sets
     /// `origin` for `--atlas`, as before.
     pub(crate) diff_from: Vec<String>,
+    /// T-RUST-19BV: `--debt` — panel de señales de deuda estructural;
+    /// `--since REF` lo compara contra el panel calculado en REF.
+    pub(crate) debt: bool,
+    pub(crate) debt_since: Option<String>,
     pub(crate) risk: bool,
     pub(crate) reindex: bool,
     pub(crate) all_views: bool,
@@ -137,7 +142,7 @@ struct Args {
     pub(crate) version: bool,
 }
 
-const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode [--project] [--force] [--json] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
+const USAGE: &str = "usage: mcview hook [--setup claude|grok|opencode] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode [--project] [--force] [--json] | mcview [--config PATH] [--project NAME] [--json] [--version] [--mcp] [--init [--force]] [--status STATUS [--limit N] [--procedencia]] [--no-duplicates] [--duplicates [TARGET] [--all]] [--diff REF [--fan-in N] [--from ENTRY]... [--limit N]] [--debt [--since REF]] [--risk] [--reindex] [--exists FILE [--lang ID]] [--views [--weights W]] [--islands] [--hierarchy] [--k] [--modules [--inflation F]] [--locks] [--propose FROM TO] [--map] [--orient TARGET [--no-twins] [--procedencia] [--flow [--cross] [--html|--mermaid [sequence|map]]]] [--sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]] [--to TARGET [--decisions [--no-collapse]]]] [--route NAME] [--latency RUTA [--depth N]] [--atlas [--workshop|--from SURFACE]] [--blueprint] [--seams] [--services] [--no-consumer] [--primitives] [--bridges] [--reach] [--walkthrough SPEC [--png FILE]] [--check-dead --root DIR [--symbols LIST|--json-stdin] [--git]]";
 
 pub(crate) fn usage_error(msg: &str) -> ! {
     eprintln!("mcview: {msg}");
@@ -253,6 +258,8 @@ fn parse_args() -> Args {
             "--init" => a.init = true,
             "--force" => a.force = true,
             "--diff" => a.diff = Some(next_value("--diff")),
+            "--debt" => a.debt = true,
+            "--since" => a.debt_since = Some(next_value("--since")),
             "--fan-in" => {
                 let v = next_value("--fan-in");
                 a.fan_in = v
@@ -310,6 +317,14 @@ fn parse_args() -> Args {
                 println!(
                     "--locks exits 1 when any declared lock is BROKEN, 0 otherwise \
                      (also with --json)."
+                );
+                println!(
+                    "`mcview --debt [--since REF] [--json]` prints the structural-debt \
+                     signal panel (identical and near duplicates, split declared lines, \
+                     concentration, liveness grades, long product files), each signal \
+                     with its three heaviest examples and the command that lists the \
+                     rest; --since REF adds the before → after change against REF. \
+                     There is no total score, on purpose."
                 );
                 println!(
                     "`mcview update [--check] [--json]` updates mcview itself (the only \
@@ -471,6 +486,14 @@ fn main() {
         return;
     }
 
+    // --debt --since runs before the index opens, like --diff: the
+    // before panel is computed over a detached worktree of REF,
+    // removed afterwards (T-RUST-19BV).
+    if let Some(reference) = &args.debt_since {
+        cmd_debt::run_since(&args, &cfg_path, reference);
+        return;
+    }
+
     // --reindex: build/update the caches before opening (the stale
     // count is measured against the pre-run cache, like Python's).
     if modo == Modo::Reindex {
@@ -550,6 +573,10 @@ fn run_modes(ctx: &mut Ctx, modo: Modo) {
     match modo {
         Modo::Duplicates => {
             let code = cmd_duplicates::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Debt => {
+            let code = cmd_debt::run(ctx);
             finish(ctx, code);
         }
         Modo::Views => cmd_views::run(ctx),

@@ -97,6 +97,9 @@ two entries under Changed.
   `while let`, `let … else`) has the type its field declares, so
   `attribution.name()` counts as a use of `Attribution::name` and `--diff`
   reports it when the last one goes away.
+- Rust: the name a closure binds (`|name| …`) no longer counts as a use of a
+  function or method called `name`. It kept unused symbols alive and hid from
+  `--diff` that their last real use was gone.
 - Rust: a closure parameter without a type (`|x| x.name()`) no longer takes
   the type of an outer `x`, and a `let` inside the value of
   `let (a, b) = { … }` shadows the outer variable too.

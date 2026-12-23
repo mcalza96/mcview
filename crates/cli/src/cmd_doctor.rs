@@ -20,6 +20,7 @@
 use crate::cmd_setup::{detectar_actual, nombre_agente, Plan};
 use crate::cmd_skill::version;
 use serde_json::{json, Value};
+use std::path::Path;
 
 const AYUDA: &str = "usage: mcview doctor [--json]\n\
      read-only checks, reusing the detection of `mcview setup`: one line per\n\
@@ -52,6 +53,22 @@ fn problem(area: impl Into<String>, detail: String, fix: String) -> Revision {
     }
 }
 
+/// Una ruta lista para pegar en la terminal: entre comillas si trae algo que
+/// la shell interpretaría (un espacio, `$(…)`, `;`), tal cual si no. En
+/// Windows van dobles, las únicas que entiende `cmd` (ahí `"` no puede ser
+/// parte de un nombre).
+fn para_pegar(ruta: &Path) -> String {
+    let s = ruta.display().to_string();
+    let simple = |c: char| c.is_alphanumeric() || "/\\:._-+@~".contains(c);
+    if !s.is_empty() && s.chars().all(simple) {
+        s
+    } else if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
 /// Las revisiones de `doctor` sobre la detección de `setup`, más la lectura
 /// de `mcview.toml` (solo lee el archivo) cuando el proyecto ya está
 /// configurado. Función pura sobre el `Plan`: quien llama decide cómo
@@ -70,7 +87,7 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
             rev.push(problem(
                 "project",
                 format!("no mcview.toml at {}", toml.display()),
-                format!("cd {} && mcview --init", p.root.display()),
+                format!("cd {} && mcview --init", para_pegar(&p.root)),
             ));
         }
         Some(p) => {
@@ -89,7 +106,7 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
                     format!(
                         "fix {} by hand, or re-derive it with: cd {} && mcview --init --force",
                         toml.display(),
-                        p.root.display()
+                        para_pegar(&p.root)
                     ),
                 )),
             }
@@ -283,5 +300,22 @@ mod tests {
         let fix = rev[0].fix.as_deref().unwrap_or("");
         assert!(fix.contains("mcview --init"), "{fix}");
         assert!(!linea(&rev[0]).contains('\n'));
+    }
+
+    /// El arreglo se pega en una terminal: un espacio no puede partir la
+    /// ruta, ni el nombre de una carpeta ejecutar nada.
+    #[test]
+    fn la_ruta_del_arreglo_se_puede_pegar() {
+        assert_eq!(para_pegar(Path::new("/repo/mi-app_1.0")), "/repo/mi-app_1.0");
+        let (espacio, orden) = if cfg!(windows) {
+            ("\"/mi repo\"", "\"/a$(x)\"")
+        } else {
+            ("'/mi repo'", "'/a$(x)'")
+        };
+        assert_eq!(para_pegar(Path::new("/mi repo")), espacio);
+        assert_eq!(para_pegar(Path::new("/a$(x)")), orden);
+        if !cfg!(windows) {
+            assert_eq!(para_pegar(Path::new("/d'or")), "'/d'\\''or'");
+        }
     }
 }

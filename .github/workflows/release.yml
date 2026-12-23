@@ -1,6 +1,6 @@
-# T-RUST-19AO: build `mcview` + `mcview-extract` in release for the
+# T-RUST-19AO: build `mcview` in release for the
 # supported targets (Linux x86_64, macOS arm64 and x86_64, Windows x86_64)
-# and publish them on a GitHub Release when a `v*` tag is pushed. Creating
+# and publish it on a GitHub Release when a `v*` tag is pushed. Creating
 # the tag and publishing is the owner's call, after merge: only a tag
 # publishes. Uses only GITHUB_TOKEN, with `contents: write` solely on the
 # release job.
@@ -48,7 +48,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: build release binaries
-        run: cargo build --release --target ${{ matrix.target }} -p mcview-cli -p mcview-extract
+        run: cargo build --release --target ${{ matrix.target }} -p mcview-cli
       - name: smoke test of the release binaries
         if: matrix.smoke
         shell: bash
@@ -66,11 +66,9 @@ jobs:
           mkdir -p "dist/${DIST}"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/mcview.exe" "dist/${DIST}/"
-            cp "target/${{ matrix.target }}/release/mcview-extract.exe" "dist/${DIST}/"
             (cd dist && 7z a -tzip -bso0 "${DIST}.zip" "${DIST}" && sha256sum "${DIST}.zip" > "${DIST}.zip.sha256")
           else
             cp "target/${{ matrix.target }}/release/mcview" "dist/${DIST}/"
-            cp "target/${{ matrix.target }}/release/mcview-extract" "dist/${DIST}/"
             tar -czf "dist/${DIST}.tar.gz" -C dist "${DIST}"
             (cd dist && shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256")
           fi

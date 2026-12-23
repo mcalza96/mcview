@@ -47,12 +47,12 @@ jobs:
           fi
       - name: strict gate
         run: cargo run --quiet -p xtask -- .
-      # Los binarios que recibe el usuario, ejecutados en cada sistema
-      # (en Windows, los .exe): versión, MCP, extractor y --map.
-      - name: smoke test of the binaries
+      # El binario que recibe el usuario, ejecutado en cada sistema (en
+      # Windows, el .exe): versión, MCP y --map.
+      - name: smoke test of the binary
         shell: bash
         run: |
-          cargo build --quiet -p mcview-cli -p mcview-extract
+          cargo build --quiet -p mcview-cli
           sh scripts/humo.sh target/debug
       # T-RUST-19DO: cada instalador contra una release falsa local, sin red.
       - name: install.sh (release falsa)

@@ -56,7 +56,9 @@ const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because t
 /// with an object, or, for a missing config, the
 /// `{"error": …, "next": "mcview --init"}` result.
 enum CallErr {
-    Missing(String),
+    /// Missing config: (error text, `next` step). The step differs for a
+    /// named project: `--init` never writes `mcview.<project>.toml`.
+    Missing(String, String),
     Fail(String),
     /// A tool-level failure that keeps the tool's own JSON payload: the
     /// result carries `isError: true` and the payload as its text.
@@ -326,13 +328,32 @@ fn resolve_config(args: &Map<String, Value>) -> Result<String, CallErr> {
         Some(p) => Ok(p.to_string_lossy().into_owned()),
         None => {
             let from = src_display.unwrap_or_else(|| cwd.to_string_lossy().into_owned());
-            Err(CallErr::Missing(format!(
-                "No {which} found walking up from {from}. Declaring the roots is \
-                 mandatory — without them reachability declares the whole project \
-                 dead. Run `mcview --init` to derive a starter config from what this \
-                 project already declares, then read what it wrote before believing \
-                 any number."
-            )))
+            // T-RUST-19DQ: `--init` only writes `./mcview.toml`; for a named
+            // project the advice must say to copy the result to the variant.
+            let (text, next) = match &project_name {
+                Some(p) => (
+                    format!(
+                        "No {which} found walking up from {from}. Declaring the roots is \
+                         mandatory — without them reachability declares the whole project \
+                         dead. Run `mcview --init` in the project: it derives mcview.toml, \
+                         not {which}. Read what it wrote, copy it to {which}, and check it \
+                         with `mcview --map` passing that project before believing any \
+                         number."
+                    ),
+                    format!("mcview --init (then copy mcview.toml to mcview.{p}.toml)"),
+                ),
+                None => (
+                    format!(
+                        "No {which} found walking up from {from}. Declaring the roots is \
+                         mandatory — without them reachability declares the whole project \
+                         dead. Run `mcview --init` to derive a starter config from what \
+                         this project already declares, then read what it wrote before \
+                         believing any number."
+                    ),
+                    "mcview --init".to_owned(),
+                ),
+            };
+            Err(CallErr::Missing(text, next))
         }
     }
 }
@@ -1210,10 +1231,10 @@ pub fn serve() -> i32 {
                             ("result", text_result(&payload)),
                         ])
                     }
-                    Err(CallErr::Missing(e)) => {
+                    Err(CallErr::Missing(e, next)) => {
                         let payload = obj(vec![
                             ("error", Value::String(e)),
-                            ("next", Value::String("mcview --init".to_owned())),
+                            ("next", Value::String(next)),
                         ]);
                         obj(vec![
                             ("jsonrpc", Value::String("2.0".to_owned())),

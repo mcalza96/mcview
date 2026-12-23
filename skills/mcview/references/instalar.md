@@ -172,7 +172,9 @@ The server is the same binary: `mcview --mcp` over stdio. When it serves
 globally, pass `projectPath`: one process serves many repositories, and
 without it the answer depends on the directory the client launched it from.
 
-Claude Code:
+Claude Code, with user scope, so it is available in every project and not
+only this one (the flag that sets the scope to `user` is listed by
+`claude mcp add -h`; README.md shows the same registration):
 
 ```bash
 claude mcp add mcview -- mcview --mcp
@@ -184,7 +186,9 @@ or in `.mcp.json`:
 {"mcpServers": {"mcview": {"command": "mcview", "args": ["--mcp"]}}}
 ```
 
-opencode, in `opencode.json`:
+opencode, in `opencode.json` (current opencode writes and reads this
+`mcp.servers` shape; older versions that took the server directly under
+`mcp` are normalized to it):
 
 ```json
 {"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}

@@ -687,11 +687,22 @@ pub fn run(json: bool, force: bool) -> i32 {
         println!("\n  ⚠ nothing real was found: no root is declared, so code nobody calls");
         println!("    will read as dead. Put the files that start this project in `dirs`: the file");
         println!("    says how.");
-    } else {
-        println!("\n  Every root says where it came from. Read it before believing a number:");
-        println!("    mcview --map          does the mass look like your system?");
-        println!("    mcview --orient <X>   ask it something whose answer you already know");
     }
+    // T-RUST-19DQ: el cierre dice, en orden, cómo juzgar si las raíces están
+    // bien: leer el archivo (cada raíz dice de dónde salió; las candidatas
+    // comentadas se juzgan con el usuario), mirar el censo y el mapa, y
+    // preguntar algo cuya respuesta ya se conoce. Si algo no calza, se
+    // corrigen las raíces y se vuelve a medir.
+    println!("\n  Next, in order:");
+    println!("    1. Read mcview.toml: every root says where it came from, and the");
+    println!("       commented candidates are yours to judge with the user.");
+    println!("    2. mcview              the census: roots vs files, and DEAD_CANDIDATE");
+    println!("       (hundreds in a healthy repo usually means missing roots; zero in");
+    println!("       an old repo, too many).");
+    println!("    3. mcview --map        does the mass look like your system?");
+    println!("    4. mcview --orient <X> ask it something whose answer you already know");
+    println!("    If a step does not fit, fix the roots and re-run 2 and 3. Only then");
+    println!("    believe a number.");
     // T-RUST-18K: el generado solo se informa (área `generated`, M-417).
     if findings.generated.is_empty() {
         println!("  generated: none detected");

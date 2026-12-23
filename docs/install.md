@@ -96,8 +96,8 @@ git clone https://github.com/mcalza96/mcview
 cd mcview
 
 # build the release workspace and install the binary into ~/.local/bin
-# (override with MCVIEW_INSTALL_PREFIX). --from-source is the old behavior:
-# it verifies the install (`mcview --mcp` answers tools/list).
+# (override with MCVIEW_INSTALL_PREFIX). --from-source verifies the
+# install (`mcview --mcp` answers tools/list).
 scripts/install.sh --from-source
 
 # or install just the CLI binary from the workspace path
@@ -132,7 +132,7 @@ not overwritten without `--force`), or by copying the directory:
 | Codex | `~/.codex/skills/mcview/` | `<project>/.codex/skills/mcview/` |
 | opencode | alongside `opencode.json`, under `skills/mcview/` | `<project>/.opencode/skills/mcview/` |
 
-Fourteen tools, listed above, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
+Fourteen tools, served by the Rust binary (`crates/cli/src/mcp.rs`). When the
 server is global, pass `projectPath`: one process serves many repositories, and without it the
 answer depends on the directory the client launched it from.
 

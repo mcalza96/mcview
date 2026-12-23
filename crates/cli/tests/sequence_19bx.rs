@@ -189,3 +189,24 @@ fn with_surfaces_declared_the_walk_does_not_say_they_are_missing() {
     assert!(!text.contains("no [surfaces] declared"), "{text}");
     assert!(text.contains("paso"), "{text}");
 }
+
+/// Without a census, `--runtime` says so. That notice must not break the JSON.
+#[test]
+fn the_missing_census_notice_stays_out_of_the_json() {
+    const NOTICE: &str = "no runtime census in .mcview/";
+    let d = project("census");
+    for args in [
+        &["--sequence", "light", "--runtime"][..],
+        &["--sequence", "light", "--all", "--runtime"][..],
+    ] {
+        let (_, stdout, stderr) = run(&d.0, &[args, &["--json"]].concat());
+        let v: Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|e| panic!("{args:?}: {e}: {stdout}"));
+        assert!(v.get("error").is_none(), "{args:?}: {v}");
+        assert!(stderr.contains(NOTICE), "{args:?}: {stderr}");
+
+        let (_, stdout, stderr) = run(&d.0, args);
+        assert!(stdout.trim_start().starts_with(NOTICE), "{args:?}: {stdout}");
+        assert!(!stderr.contains(NOTICE), "{args:?}: {stderr}");
+    }
+}

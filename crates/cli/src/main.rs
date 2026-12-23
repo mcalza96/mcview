@@ -17,6 +17,7 @@ mod cmd_atlas;
 mod cmd_blueprint;
 mod cmd_common;
 mod cmd_debt;
+mod cmd_diagram;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
@@ -36,6 +37,7 @@ mod cmd_seams;
 mod cmd_sequence;
 mod cmd_services;
 mod cmd_status;
+mod cmd_setup;
 mod cmd_skill;
 mod cmd_summary;
 mod cmd_update;
@@ -118,6 +120,11 @@ struct Args {
     pub(crate) workshop: bool,
     pub(crate) origin: Option<String>,
     pub(crate) atlas: bool,
+    // T-DIA-01: `--diagram [--archify] [--min-refs N]` — the module
+    // diagram model exported to archify JSON.
+    pub(crate) diagram: bool,
+    pub(crate) archify: bool,
+    pub(crate) min_refs: Option<usize>,
     pub(crate) services: bool,
     pub(crate) no_consumer: bool,
     pub(crate) bridges: bool,
@@ -184,6 +191,7 @@ Debt and health:
 
 Drawings and workspace views:
   mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
+  mcview --diagram [--archify] [--min-refs N]   archify JSON of the module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. Without --archify it exits 2 for now
   mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
   mcview --seams                      the literals joining this project to others
   mcview --services                   what runs in each process (what to restart)
@@ -197,6 +205,7 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
+  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, and show the plan (nothing is written yet)
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
   mcview update [--check] [--json]    update mcview itself; the only command that uses the network
@@ -204,7 +213,7 @@ Agents:
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json]\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");
@@ -229,14 +238,14 @@ const KNOWN: &[&str] = &[
     "--views", "--weights", "--islands", "--hierarchy", "--k", "--modules",
     "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
-    "--atlas", "--services", "--no-consumer", "--primitives", "--bridges",
+    "--atlas", "--diagram", "--archify", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
     "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
-    "--json-stdin", "--git", "--help", "hook", "skill", "update",
+    "--json-stdin", "--git", "--help", "hook", "skill", "setup", "update",
 ];
 
 /// La parecida más cercana a lo escrito, si la distancia la vuelve
-/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `setup` y
-/// `doctor` no tienen parecida y no se inventa ninguna.
+/// creíble: `init` -> `--init`, `--orientt` -> `--orient`; `doctor`
+/// no tiene parecida y no se inventa ninguna.
 fn suggestion(other: &str) -> Option<&'static str> {
     let raw = other.split('=').next().unwrap_or(other);
     let buscado = raw.trim_start_matches('-');
@@ -419,6 +428,15 @@ fn parse_args() -> Args {
                 a.diff_from.push(v);
             }
             "--atlas" => a.atlas = true,
+            "--diagram" => a.diagram = true,
+            "--archify" => a.archify = true,
+            "--min-refs" => {
+                let v = next_value("--min-refs");
+                a.min_refs = Some(
+                    v.parse::<usize>()
+                        .unwrap_or_else(|_| usage_error("--min-refs needs an integer, 0 or more")),
+                );
+            }
             "--services" => a.services = true,
             "--no-consumer" => a.no_consumer = true,
             "--primitives" => a.primitives = true,
@@ -494,6 +512,11 @@ fn main() {
         }
         if raw.first().map(String::as_str) == Some("skill") {
             std::process::exit(cmd_skill::run(&raw[1..]));
+        }
+        // T-ONB-08: `setup` detecta y muestra el plan; en esta parte no
+        // lee el proyecto (no abre el índice) ni escribe nada.
+        if raw.first().map(String::as_str) == Some("setup") {
+            std::process::exit(cmd_setup::run(&raw[1..]));
         }
     }
     let args = parse_args();
@@ -705,6 +728,10 @@ fn run_modes(ctx: &mut Ctx, modo: Modo) {
         Modo::Route => cmd_route::run(ctx),
         Modo::Latency => cmd_latency::run(ctx),
         Modo::Atlas => cmd_atlas::run(ctx),
+        Modo::Diagram => {
+            let code = cmd_diagram::run(ctx);
+            finish(ctx, code);
+        }
         Modo::Map => cmd_map::run(ctx),
         Modo::Status => {
             // T-RUST-18K (área `generated`, M-417): `--status` aparta el

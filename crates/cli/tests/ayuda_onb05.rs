@@ -74,7 +74,7 @@ fn cada_flag_del_analizador_aparece_en_help() {
     for flag in flags.iter().chain(&["--setup", "--check"]) {
         assert!(palabras.contains(flag), "la ayuda no nombra {flag}: {out}");
     }
-    for sub in ["hook", "skill", "update"] {
+    for sub in ["hook", "skill", "setup", "update"] {
         assert!(
             out.contains(&format!("mcview {sub}")),
             "la ayuda no nombra el subcomando {sub}: {out}"
@@ -87,7 +87,8 @@ const CASOS: &[(&[&str], Option<&str>)] = &[
     (&["init"], Some("--init")),
     (&["--orientt", "x"], Some("--orient")),
     (&["--statu", "DEAD_CANDIDATE"], Some("--status")),
-    (&["setup"], None),
+    // T-ONB-08: ocupa el lugar de `setup`, que ya es un subcomando.
+    (&["wizard"], None),
     (&["doctor"], None),
 ];
 

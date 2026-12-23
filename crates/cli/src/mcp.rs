@@ -16,7 +16,7 @@ use mcview_views::graph::Graph as ViewsGraph;
 use crate::cmd_common::{estados_validos, ORDEN};
 use mcview_views::orient::{qualified_choices, SymbolChoice};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
@@ -347,6 +347,14 @@ fn obj(pairs: Vec<(&str, Value)>) -> Value {
     Value::Object(m)
 }
 
+/// La respuesta del CLI más la advertencia propia del MCP, al final.
+fn with_caveat(mut out: Value, caveat: &str) -> Value {
+    if let Value::Object(m) = &mut out {
+        m.insert("caveat".to_owned(), Value::String(caveat.to_owned()));
+    }
+    out
+}
+
 fn opt_string(args: &Map<String, Value>, key: &str) -> Option<String> {
     match args.get(key) {
         Some(Value::String(v)) if !v.is_empty() => Some(v.clone()),
@@ -419,40 +427,9 @@ fn tool_map(server: &mut Project, args: &Map<String, Value>) -> Result<Value, Ca
     let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
     let conc = mcview_views::heatmap::concentration(&rows);
     let lim = py_int(args, "limit", 25)?;
-    let files: Vec<Value> = rows[..crate::cmd_common::py_slice_len(rows.len(), lim)]
-        .iter()
-        .map(|f| {
-            obj(vec![
-                ("file", Value::String(f.file.clone())),
-                ("pct", serde_json::json!(f.pct)),
-                ("symbols", serde_json::json!(f.symbols)),
-                ("frios", serde_json::json!(f.frios)),
-            ])
-        })
-        .collect();
-    Ok(obj(vec![
-        ("project", Value::String(server.fresh_cfg.name.clone())),
-        (
-            "concentration",
-            obj(vec![
-                (
-                    "archivos_50pct",
-                    conc.archivos_50pct
-                        .map(|n| serde_json::json!(n))
-                        .unwrap_or(Value::Null),
-                ),
-                (
-                    "archivos_80pct",
-                    conc.archivos_80pct
-                        .map(|n| serde_json::json!(n))
-                        .unwrap_or(Value::Null),
-                ),
-                ("total", serde_json::json!(conc.total)),
-            ]),
-        ),
-        ("files", Value::Array(files)),
-        ("caveat", Value::String(CAVEAT_MASS.to_owned())),
-    ]))
+    let rows = &rows[..crate::cmd_common::py_slice_len(rows.len(), lim)];
+    let out = crate::cmd_map::to_json(&server.fresh_cfg.name, rows, &conc);
+    Ok(with_caveat(out, CAVEAT_MASS))
 }
 
 fn tool_status(
@@ -571,9 +548,8 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
 }
 
 /// T-RUST-17A: `mcview_duplicates` — TODOS los duplicados del proyecto
-/// (o los que tocan `target`), sin preview ni tope 4+4. Reusa el reporte
-/// cacheado del índice (`Index::duplicates`, el mismo del CLI `--duplicates`);
-/// el filtro por target es `duplicates::for_files`.
+/// (o los que tocan `target`), sin preview ni tope 4+4: el mismo cálculo y
+/// JSON que `--duplicates`.
 fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let target: Option<String> = match args.get("target") {
         None | Some(Value::Null) => None,
@@ -592,81 +568,15 @@ fn tool_duplicates(server: &mut Project, args: &Map<String, Value>) -> Result<Va
             ))
         }
     };
-    let full = server.index.duplicates().clone();
-    let (report, pcfg) = match &target {        None => {
-            let pcfg = server.index.project_config().clone();
-            (full, pcfg)
+    let target = target.as_deref();
+    Ok(match crate::cmd_duplicates::compute(&mut server.index, target) {
+        Ok((report, generated)) => {
+            let name = &server.index.project_config().name;
+            let out = crate::cmd_duplicates::to_json(name, target, &report, &generated);
+            with_caveat(out, CAVEAT_TWINS)
         }
-        Some(t) => {
-            let (vgraph, _rank, pcfg) = server.snapshot();
-            match mcview_views::orient::resolve(&vgraph, &pcfg, t) {
-                mcview_views::orient::ResolveOutcome::Target(resolved) => {
-                    let files: BTreeSet<String> = resolved.files.iter().cloned().collect();
-                    (mcview_views::duplicates::for_files(&full, &files), pcfg)
-                }
-                mcview_views::orient::ResolveOutcome::Error(e) => {
-                    return Ok(obj(vec![
-                        ("error", Value::String(e.error)),
-                        ("modules", serde_json::json!(e.modules)),
-                        ("coincidencias", serde_json::json!(e.coincidencias)),
-                        ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-                    ]));
-                }
-            }
-        }
-    };
-    // T-RUST-18K (área `generated`, M-417): los grupos generados van al
-    // final marcados, sin esconderse; mismo orden que el CLI `--duplicates`.
-    let generated = server.index.generated_files().clone();
-    let mut report = report;
-    mcview_views::duplicates::sort_generated_last(&mut report, &generated);
-    let type12: Vec<Value> = report
-        .type12
-        .iter()
-        .map(|g| {
-            serde_json::json!({
-                "fingerprint": g.fingerprint,
-                "symbols": g.symbols,
-                "generado": mcview_views::duplicates::group_is_generated(&g.symbols, &generated),
-            })
-        })
-        .collect();
-    let type3: Vec<Value> = report
-        .type3
-        .iter()
-        .map(|p| {
-            serde_json::json!({
-                "jaccard": p.jaccard,
-                "a": p.a,
-                "b": p.b,
-                "tokens": p.tokens,
-                "generado": mcview_views::duplicates::group_is_generated(
-                    &[p.a.clone(), p.b.clone()],
-                    &generated,
-                ),
-            })
-        })
-        .collect();
-    Ok(obj(vec![
-        ("project", Value::String(pcfg.name.clone())),
-        (
-            "target",
-            target.map(Value::String).unwrap_or(Value::Null),
-        ),
-        ("analizadas", serde_json::json!(report.analizadas)),
-        ("blocks", serde_json::json!(report.blocks)),
-        ("total", serde_json::json!(report.total())),
-        ("type12_grupos", serde_json::json!(report.type12.len())),
-        ("type3_pares", serde_json::json!(report.type3.len())),
-        ("grupos_identicos", serde_json::json!(report.type12.len())),
-        (
-            "pares_casi_identicos",
-            serde_json::json!(report.type3.len()),
-        ),
-        ("type12", Value::Array(type12)),
-        ("type3", Value::Array(type3)),
-        ("caveat", Value::String(CAVEAT_TWINS.to_owned())),
-    ]))
+        Err(e) => with_caveat(serde_json::json!(e), ORIENT_ERROR_CAVEAT),
+    })
 }
 
 fn tool_process(

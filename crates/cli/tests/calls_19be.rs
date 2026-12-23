@@ -67,10 +67,28 @@ fn json_lleva_resolucion_receptor_y_destino() {
         );
         assert!(!r["caveat"].as_str().unwrap().is_empty(), "{r}");
     }
+    // Solo llamadas reales: el tipo anotado y el literal `Store { .. }`
+    // de `por_anotacion` no aparecen; en `por_constructor` el
+    // calificador `Store` tampoco (ronda 1).
+    let nombres = |target: &str| -> Vec<String> {
+        let r = filas_de(&dir, target);
+        r["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(nombres("por_anotacion"), vec!["snapshot".to_owned()]);
+    assert_eq!(
+        nombres("por_constructor"),
+        vec!["new".to_owned(), "snapshot".to_owned()]
+    );
     // Repartido entre homónimos: varios por nombre, sin firme.
     let r = filas_de(&dir, "ambiguo");
     let fila = &r["calls"][0];
     assert_eq!(fila["resolution"], "by-name-only", "{r}");
+    assert_eq!(fila["strong"], false, "{r}");
     assert_eq!(fila["target_count"], 2, "{r}");
     assert_eq!(r["by_name_only_count"], 1, "{r}");
     // Sin destino en el proyecto: se lista marcado, no se omite.

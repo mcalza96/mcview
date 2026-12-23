@@ -1283,6 +1283,14 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
     // Declaration names, literal field keys, shadowed names and
     // predeclared identifiers never become sites (`es_uso_de_nombre`);
     // locals still shadow downstream through `locales` as well.
+    // T-RUST-19BE (rework): a candidate is a call only when it sits in
+    // the `function` role of a `call_expression` parent frame.
+    let en_llamada = |padre: &Option<usize>, rol: &Option<&str>| -> bool {
+        *rol == Some("function")
+            && padre
+                .and_then(|i| marcos.get(i))
+                .is_some_and(|m| m.tipo == "call_expression")
+    };
     let mut ref_sites: Vec<RefSite> = Vec::new();
     for candidato in &candidatos {
         match candidato {
@@ -1305,6 +1313,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                     &lado_izq,
                 ) {
                     ref_sites.push(RefSite {
+                        is_call: !*es_tipo && en_llamada(padre, rol),
                         line: *linea,
                         name: nombre.clone(),
                         fuerza: 1.0,
@@ -1336,6 +1345,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                     &lado_izq,
                 ) {
                     ref_sites.push(RefSite {
+                        is_call: en_llamada(padre, rol),
                         line: *linea,
                         name: campo.clone(),
                         fuerza: 0.25,
@@ -1351,6 +1361,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                 camino,
             } => {
                 ref_sites.push(RefSite {
+                    is_call: false,
                     line: *linea,
                     name: nombre.clone(),
                     fuerza: 0.25,

@@ -69,7 +69,7 @@ fn config() -> Config {
 
 fn site_call(line: u32, name: &str, path: &str) -> RefSite {
     // Llamada por receptor: el extractor la marca no léxica (T-RUST-04Q4).
-    RefSite {
+    RefSite { is_call: true,
         line,
         name: name.to_owned(),
         fuerza: 1.0,

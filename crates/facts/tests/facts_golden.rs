@@ -153,6 +153,7 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
     );
     assert!(
         util.ref_sites.contains(&RefSite {
+            is_call: false,
             origin: String::new(),
             line: 10,
             name: "Label".to_owned(),
@@ -165,6 +166,7 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
     );
     assert!(
         util.ref_sites.contains(&RefSite {
+            is_call: false,
             origin: String::new(),
             line: 10,
             name: "greet".to_owned(),
@@ -184,6 +186,7 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
     );
     assert!(
         main.ref_sites.contains(&RefSite {
+            is_call: true,
             origin: String::new(),
             line: 5,
             name: "greet".to_owned(),
@@ -196,6 +199,7 @@ fn ts_fixture_facts_golden_round_trips_without_loss() {
     );
     assert!(
         main.ref_sites.contains(&RefSite {
+            is_call: true,
             origin: String::new(),
             line: 6,
             name: "helper".to_owned(),

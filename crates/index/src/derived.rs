@@ -2063,6 +2063,7 @@ mod tests {
         use crate::FactsSubset;
         use mcview_facts::{DecoratorEntry, FileFacts, MethodOwner, RefSite, SkeletonEntry};
         let site = |name: &str, fuerza: f64, lexico: bool| RefSite {
+            is_call: false,
             line: 7,
             name: name.to_owned(),
             fuerza,
@@ -2118,6 +2119,7 @@ mod tests {
         use mcview_facts::{DecoratorEntry, FileFacts, RefSite, SkeletonEntry};
         let f = FileFacts {
             ref_sites: vec![RefSite {
+                is_call: false,
                 line: 3,
                 name: "campo".to_owned(),
                 fuerza: 0.25,

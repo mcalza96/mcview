@@ -1689,40 +1689,58 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             }
         }
     }
-    let add = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
-        sites.push(RefSite {
-            line: (node.start_position().row + 1) as u32,
-            name: text(node, src).to_owned(),
-            fuerza,
-            lexico,
-            path: String::new(),
-            origin: String::new(),
-        });
+    // T-RUST-19BE (rework): a site is a call only when the node is the
+    // callee of a call/new expression (bare identifier or the member
+    // expression carrying a property); type and field reads are not.
+    let en_funcion = |node: Node| -> bool {
+        node.parent().is_some_and(|p| {
+            matches!(p.kind(), "call_expression" | "new_expression")
+                && p.child_by_field_name("function")
+                    .is_some_and(|f| f.id() == node.id())
+        })
     };
+    let propiedad_llamada = |node: Node| -> bool {
+        node.parent()
+            .is_some_and(|m| m.kind() == "member_expression" && en_funcion(m))
+    };
+    let add =
+        |node: Node, fuerza: f64, lexico: bool, es_llamada: bool, sites: &mut Vec<RefSite>| {
+            sites.push(RefSite {
+                is_call: es_llamada,
+                line: (node.start_position().row + 1) as u32,
+                name: text(node, src).to_owned(),
+                fuerza,
+                lexico,
+                path: String::new(),
+                origin: String::new(),
+            });
+        };
     // T-RUST-19B: como `add`, pero el sitio de un nombre importado por un
     // estático no relativo lleva el especificador en `path` (el grafo lo
     // resuelve contra el tsconfig). Vale también para el enlace
     // (`import {f}` declara la dependencia de ese archivo); los usos de
     // atributo (`m.x`) no se anotan: nombran al receptor, no al import.
-    let add_estatico = |node: Node, fuerza: f64, lexico: bool, sites: &mut Vec<RefSite>| {
-        let nombre = text(node, src).to_owned();
-        // T-RUST-19AG espejo: bajo sombra el valor también lleva spec
-        // (relativo incluido): el enlace no existe y el grafo resuelve el
-        // uso de valor por módulo.
-        let path = estaticos
-            .get(&nombre)
-            .map(|(_, spec)| spec.clone())
-            .or_else(|| especs_sombra.get(&nombre).cloned())
-            .unwrap_or_default();
-        sites.push(RefSite {
-            line: (node.start_position().row + 1) as u32,
-            name: nombre,
-            fuerza,
-            lexico,
-            path,
-            origin: String::new(),
-        });
-    };
+    let add_estatico =
+        |node: Node, fuerza: f64, lexico: bool, es_llamada: bool, sites: &mut Vec<RefSite>| {
+            let nombre = text(node, src).to_owned();
+            // T-RUST-19AG espejo: bajo sombra el valor también lleva spec
+            // (relativo incluido): el enlace no existe y el grafo resuelve el
+            // uso de valor por módulo.
+            let path = estaticos
+                .get(&nombre)
+                .map(|(_, spec)| spec.clone())
+                .or_else(|| especs_sombra.get(&nombre).cloned())
+                .unwrap_or_default();
+            sites.push(RefSite {
+                is_call: es_llamada,
+                line: (node.start_position().row + 1) as u32,
+                name: nombre,
+                fuerza,
+                lexico,
+                path,
+                origin: String::new(),
+            });
+        };
     // T-RUST-19AG: como `add_estatico`, pero por el espacio de tipos: el
     // sitio en posición de tipo lleva el spec del enlace solo-tipo y, si
     // no lo hay, el del estático de valor (un `import { X }` también trae
@@ -1744,6 +1762,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 .unwrap_or_default()
         };
         sites.push(RefSite {
+            is_call: false,
             line: (node.start_position().row + 1) as u32,
             name: nombre,
             fuerza,
@@ -1759,7 +1778,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !own_declaration {
-                    add_estatico(n, 1.0, true, &mut ref_sites);
+                    add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
                 }
             }
             "type_identifier" => {
@@ -1767,7 +1786,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !in_declaration {
-                    add_tipo(n, 1.0, true, &mut ref_sites);
+                    add_tipo(n, 1.0, true, &mut ref_sites); // tipo: nunca llamada (19BE rework)
                 }
             }
             "nested_type_identifier" => {
@@ -1775,10 +1794,16 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !in_declaration {
-                    add_tipo(n, 1.0, true, &mut ref_sites);
+                    add_tipo(n, 1.0, true, &mut ref_sites); // tipo: nunca llamada (19BE rework)
                 }
             }
-            "property_identifier" => add(n, ATTRIBUTE_WEIGHT, false, &mut ref_sites),
+            "property_identifier" => add(
+                n,
+                ATTRIBUTE_WEIGHT,
+                false,
+                propiedad_llamada(n),
+                &mut ref_sites,
+            ),
             // T-RUST-18V: `m["x"]` is `m.x` spelled with a literal: the same
             // attribute-weight, non-lexical site, resolved by the same
             // by-name pass. Only plain `string` indexes count; anything
@@ -1788,6 +1813,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     if let Some(v) = string_value(indice, src) {
                         if !v.is_empty() {
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: (indice.start_position().row + 1) as u32,
                                 name: v,
                                 fuerza: ATTRIBUTE_WEIGHT,
@@ -1821,6 +1847,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     if !v.is_empty() {
                         for spec in &idx_dinamicos {
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: (n.start_position().row + 1) as u32,
                                 name: v.clone(),
                                 fuerza: 1.0,
@@ -1832,10 +1859,12 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     }
                 }
             }
-            "shorthand_property_identifier" => add_estatico(n, 1.0, true, &mut ref_sites),
+            "shorthand_property_identifier" => {
+                add_estatico(n, 1.0, true, false, &mut ref_sites)
+            }
             "jsx_opening_element" | "jsx_self_closing_element" => {
                 if let Some(nm) = n.child_by_field_name("name") {
-                    add_estatico(nm, 1.0, true, &mut ref_sites);
+                    add_estatico(nm, 1.0, true, false, &mut ref_sites);
                 }
                 // T-RUST-19X: un autocerrado también es candidato a borde
                 // `<Suspense/>` (lo filtra `limites_suspense`); antes este
@@ -1859,6 +1888,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             "call_expression" => {
                 if let Some(lit) = dynamic_import_literal(n, src) {
                     ref_sites.push(RefSite {
+                        is_call: false,
                         line: (n.start_position().row + 1) as u32,
                         name: String::new(),
                         fuerza: 1.0,
@@ -1881,6 +1911,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         for h in children_of(pat) {
                             if h.kind() == "shorthand_property_identifier_pattern" {
                                 ref_sites.push(RefSite {
+                                    is_call: false,
                                     line: (h.start_position().row + 1) as u32,
                                     name: text(h, src).to_owned(),
                                     fuerza: 1.0,

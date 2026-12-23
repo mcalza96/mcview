@@ -607,6 +607,9 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
 /// with the receiver type when known. Same report as `--calls --json`.
 fn tool_calls(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let target = arg_string(args, "target")?;
+    // Load the call-sites entry on demand, before the snapshot clone;
+    // other tools snapshot the main graph without it (19BE rework).
+    let _ = server.index.call_sites();
     let (vgraph, _rank, _pcfg) = server.snapshot();
     match mcview_views::calls::calls_for(&vgraph, &target) {
         Ok(r) => Ok(serde_json::to_value(&r).unwrap_or(Value::Null)),

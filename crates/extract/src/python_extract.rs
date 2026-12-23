@@ -314,6 +314,16 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     let mut branches_map: BTreeMap<u32, String> = BTreeMap::new();
     descend(tree, None, &mut branches_map);
 
+    // T-RUST-19BE (rework): a Name/Attribute site is a call only when it
+    // is the function of a Call node (its first child in the CPython
+    // shape); every other load (field read, bare name read) is not.
+    let call_funcs: BTreeSet<usize> = walk(tree)
+        .into_iter()
+        .filter(|n| matches!(n.kind, Kind::Call))
+        .filter_map(|n| n.children.first())
+        .map(|f| f as *const PyNode as usize)
+        .collect();
+
     let mut ref_sites: Vec<RefSite> = Vec::new();
     let mut decorators_map: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
     for n in walk(tree) {
@@ -333,6 +343,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         if matches!(n.kind, Kind::Import { .. } | Kind::ImportFrom { .. }) {
             for (name, _) in aliases_of(n) {
                 ref_sites.push(RefSite {
+                    is_call: false,
                     line: n.line.unwrap_or(0),
                     name: last_component(name),
                     fuerza: 1.0,
@@ -355,6 +366,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         if let Some((name, fuerza, lexico)) = found {
             if !name.is_empty() && !is_builtin(&name) {
                 ref_sites.push(RefSite {
+                    is_call: call_funcs.contains(&(n as *const PyNode as usize)),
                     line: n.line.unwrap_or(0),
                     name,
                     fuerza,
@@ -379,6 +391,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         if let Kind::Function { name, .. } = &child.kind {
             if name == "__getattr__" || name == "__dir__" {
                 ref_sites.push(RefSite {
+                    is_call: false,
                     line: 0,
                     name: name.clone(),
                     fuerza: 1.0,
@@ -753,6 +766,7 @@ fn referencias_globals(
             continue;
         }
         out.push(RefSite {
+            is_call: false,
             line: n.start_position().row as u32 + 1,
             name: nombre,
             fuerza: 1.0,

@@ -63,7 +63,7 @@ fn config(caller: &str) -> Config {
 }
 
 fn site(line: u32, name: &str, path: &str, lexico: bool) -> RefSite {
-    RefSite {
+    RefSite { is_call: true,
         line,
         name: name.to_owned(),
         fuerza: 1.0,

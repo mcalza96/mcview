@@ -20,7 +20,7 @@ fn config_rust() -> Config {
 
 /// Llamada por receptor: no léxica y con la ruta que el extractor sintetiza.
 fn receptor(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
+    RefSite { is_call: true,
         line,
         name: name.to_owned(),
         fuerza: 1.0,

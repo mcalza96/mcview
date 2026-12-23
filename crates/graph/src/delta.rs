@@ -14,6 +14,10 @@ pub(crate) struct SiteCtx {
     pub name: String,
     pub resolution: String,
     pub receiver_type: Option<String>,
+    /// T-RUST-19BE (rework ronda 1): only actual invocation sites are
+    /// recorded as call rows; type/field/import reads still emit their
+    /// graph edges but leave no row here.
+    pub record: bool,
 }
 
 /// Foto del sitio al entrar a resolverlo: si al salir no hay fila nueva
@@ -27,6 +31,9 @@ pub(crate) struct SiteSnap {
     /// Lectura léxica de un local ligado del dueño (`x` en `x.m()`): no
     /// es una llamada a un símbolo, así que no deja fila sin destino.
     local: bool,
+    /// El extractor marcó el sitio como invocación real (19BE rework):
+    /// solo esos sitios dejan fila, emitida o sin destino.
+    call: bool,
 }
 
 #[derive(Debug, Default)]
@@ -59,17 +66,22 @@ pub(crate) struct BuildOut<'a> {
     pub roots: &'a mut RootAccum,
     pub idx: &'a ResolveIndex,
     pub site: Option<SiteCtx>,
+    /// Whether the site currently being decided is an actual invocation
+    /// (set by `snap_site` or `set_site_call`); `begin_site` captures it.
+    pub site_call: bool,
 }
 
 impl BuildOut<'_> {
     /// Abre el sitio `(line, name)` para la foto de entrada/salida.
     pub(crate) fn snap_site(
-        &self,
+        &mut self,
         owner: Option<SymId>,
         line: i64,
         name: &str,
         lexico: bool,
+        es_llamada: bool,
     ) -> SiteSnap {
+        self.site_call = es_llamada;
         let before = owner
             .and_then(|o| self.es.call_sites.get(&o))
             .map_or(0, Vec::len);
@@ -83,6 +95,7 @@ impl BuildOut<'_> {
             name: name.to_owned(),
             before,
             local,
+            call: es_llamada,
         }
     }
 
@@ -95,6 +108,9 @@ impl BuildOut<'_> {
         receiver_type: Option<String>,
     ) {
         self.site = None;
+        if !snap.call {
+            return;
+        }
         let Some(owner) = snap.owner else { return };
         // Solo las filas nuevas: recorrer todas las del dueño en cada sitio
         // sería cuadrático en funciones con miles de llamadas.
@@ -104,16 +120,27 @@ impl BuildOut<'_> {
                 .any(|r| r.line == snap.line && r.name == snap.name)
         });
         if !registrado && !snap.local {
-            self.es.call_sites.entry(owner).or_default().push(CallSiteRow {
-                line: snap.line,
-                name: snap.name,
-                resolution: resolution.to_owned(),
-                receiver_type,
-                strong: false,
-                chosen: Vec::new(),
-                extra: Vec::new(),
-            });
+            self.es
+                .call_sites
+                .entry(owner)
+                .or_default()
+                .push(CallSiteRow {
+                    line: snap.line,
+                    name: snap.name,
+                    resolution: resolution.to_owned(),
+                    receiver_type,
+                    strong: false,
+                    chosen: Vec::new(),
+                    extra: Vec::new(),
+                });
         }
+    }
+
+    /// Marks whether the decision now starting is an actual invocation;
+    /// for emission paths that record without a `snap_site` photo first
+    /// (the TS module-resolved helper).
+    pub(crate) fn set_site_call(&mut self, es_llamada: bool) {
+        self.site_call = es_llamada;
     }
 
     /// Pone la procedencia que la decisión en curso va a emitir.
@@ -127,6 +154,7 @@ impl BuildOut<'_> {
             name: name.to_owned(),
             resolution: resolution.to_owned(),
             receiver_type,
+            record: self.site_call,
         });
     }
 
@@ -196,19 +224,26 @@ impl BuildOut<'_> {
                 // procedencia que la decisión puso en `site`. Sin
                 // contexto (emisiones internas sin sitio) no hay fila.
                 if let Some(ctx) = self.site.take() {
-                    self.es
-                        .call_sites
-                        .entry(src)
-                        .or_default()
-                        .push(CallSiteRow {
-                            line,
-                            name: ctx.name,
-                            resolution: ctx.resolution,
-                            receiver_type: ctx.receiver_type,
-                            strong: unambiguous && !metodo_nativo,
-                            chosen: chosen.to_vec(),
-                            extra: extra.to_vec(),
-                        });
+                    if ctx.record {
+                        self.es
+                            .call_sites
+                            .entry(src)
+                            .or_default()
+                            .push(CallSiteRow {
+                                line,
+                                name: ctx.name.clone(),
+                                resolution: ctx.resolution.clone(),
+                                receiver_type: ctx.receiver_type.clone(),
+                                // Invariant (19BE rework): a `by-name-only`
+                                // row is a weak/distributed resolution, never
+                                // a strong one.
+                                strong: unambiguous
+                                    && !metodo_nativo
+                                    && ctx.resolution != "by-name-only",
+                                chosen: chosen.to_vec(),
+                                extra: extra.to_vec(),
+                            });
+                    }
                 }
             }
             None => {

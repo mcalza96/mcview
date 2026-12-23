@@ -385,7 +385,7 @@
   },
   {
     "name": "mcview_calls",
-    "description": "Where does each call inside one function go, and how was it resolved? Every call site of the target in appearance order: destination (file:line, or several with the list capped at 10 by weight plus an omitted count), the resolution recorded where the graph decided (qualified-path, trait, self, annotation, constructor, return, field, by-name-only, or unresolved), the receiver type when known, and whether the edge is strong. Sites with no destination in the project are listed as unresolved, never omitted. Answers 'where does this call go and can I trust the map', not 'what runs the whole flow' (mcview_process).",
+    "description": "Where does each call inside one function go, and how was it resolved? Every call site of the target in appearance order: destination (file:line, or several with the list capped at 10 by weight plus an omitted count), the resolution recorded where the graph decided (qualified-path, trait, self, annotation, constructor, return, field, same-file, by-name-only, or unresolved), the receiver type when known, and whether the edge is strong. Sites with no destination in the project are listed as unresolved, never omitted. Answers 'where does this call go and can I trust the map', not 'what runs the whole flow' (mcview_process).",
     "inputSchema": {
       "type": "object",
       "properties": {

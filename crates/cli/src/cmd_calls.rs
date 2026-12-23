@@ -6,6 +6,9 @@ use super::Ctx;
 /// and counts); `--json` prints the same report the MCP tool returns.
 pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let target = ctx.args.calls.clone().expect("--calls without value");
+    // The call-sites entry is read only here, on demand (19BE rework):
+    // every other command works from the main derived blob alone.
+    let _ = ctx.index.call_sites();
     let report = mcview_views::calls::calls_for(ctx.index.views_graph(), &target);
     match report {
         Err(e) => {

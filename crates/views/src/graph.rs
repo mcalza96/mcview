@@ -44,8 +44,10 @@ pub struct Weight {
 /// One call site with its resolution (T-RUST-19BE): mirror of
 /// `mcview_graph::CallSite`. `resolution` is the English label recorded
 /// where the graph decided (`qualified-path`, `trait`, `self`,
-/// `annotation`, `constructor`, `return`, `field`, `by-name-only`,
-/// `unresolved`); `targets` are the chosen destinations and
+/// `annotation`, `constructor`, `return`, `field`, `same-file`,
+/// `by-name-only`, `unresolved`); `same-file` is a single firm
+/// destination in the caller's file and `by-name-only` the weak split
+/// among homonyms (never strong); `targets` are the chosen destinations and
 /// `weak_targets` the extra weak evidence of the same site.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CallSite {
@@ -87,10 +89,12 @@ pub struct Graph {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub synthetic_call_order: BTreeMap<String, Vec<(u32, String)>>,
     /// Mirror of `mcview_graph::Graph::call_sites` (T-RUST-19BE): per-site
-    /// resolution rows for `--calls`. Default keeps oracle goldens and
-    /// old snapshots readable, and it is skipped when empty so existing
-    /// exports do not change shape.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// resolution rows for `--calls`. In-memory only since the round-1
+    /// rework: never serialized into the exported graph, so a cold
+    /// (freshly built) graph and a warm (disk-loaded) one print byte-
+    /// identical JSON, and ordinary commands never carry these rows.
+    /// `Index::call_sites` fills it on demand for `--calls` alone.
+    #[serde(skip)]
     pub call_sites: BTreeMap<String, Vec<CallSite>>,
     pub branches: BTreeMap<String, String>,
     pub module_refs: BTreeMap<String, Vec<String>>,

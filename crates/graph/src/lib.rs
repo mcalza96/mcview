@@ -63,9 +63,10 @@ struct Facts {
     /// `(name, kind, line, end, module)` en orden de walk (`module`: la ruta
     /// calificada del módulo definidor, T-RUST-04Q; `""` si no se conoce).
     symbols: Vec<(String, String, i64, i64, String)>,
-    /// `(line, name, fuerza, lexico, path, origin)` en orden de walk
-    /// (`origin`: procedencia del receptor del extractor, T-RUST-19BE).
-    ref_sites: Vec<(i64, String, f64, bool, String, String)>,
+    /// `(line, name, fuerza, lexico, path, origin, es_llamada)` en orden
+    /// de walk (`origin`: procedencia del receptor del extractor,
+    /// T-RUST-19BE; `es_llamada`: invocación real según el extractor).
+    ref_sites: Vec<(i64, String, f64, bool, String, String, bool)>,
     /// `((line, name), [decorator names])` para cada def/class.
     decorators: Vec<((i64, String), Vec<String>)>,
     /// Si el archivo es un módulo ES (fila TypeScript, T-RUST-19C).
@@ -114,18 +115,14 @@ impl From<&mcview_facts::FileFacts> for Facts {
                         r.lexico,
                         r.path.clone(),
                         r.origin.clone(),
+                        r.is_call,
                     )
                 })
                 .collect(),
             decorators: f
                 .decorators
                 .iter()
-                .map(|d| {
-                    (
-                        (d.line as i64, d.name.clone()),
-                        d.decorators.clone(),
-                    )
-                })
+                .map(|d| ((d.line as i64, d.name.clone()), d.decorators.clone()))
                 .collect(),
             is_module: f.is_module,
             imports: f
@@ -172,8 +169,11 @@ struct ReturnIndex {
 /// Un sitio de llamada con su resolución (T-RUST-19BE): lo que la vista
 /// `--calls` lista por función. `resolution` es la etiqueta en inglés
 /// del punto de decisión (`qualified-path`, `trait`, `self`,
-/// `annotation`, `constructor`, `return`, `field`, `by-name-only`,
-/// `unresolved`); `targets` son los destinos elegidos y `weak_targets`
+/// `annotation`, `constructor`, `return`, `field`, `same-file`,
+/// `by-name-only`, `unresolved`); `same-file` es un destino único firme
+/// en el archivo del llamante y `by-name-only` el reparto débil entre
+/// homónimos (nunca firme); `targets` son los destinos elegidos y
+/// `weak_targets`
 /// la evidencia débil extra del mismo sitio. Las aristas sintéticas de
 /// vivacidad no dejan sitios.
 #[derive(Debug, Clone, PartialEq)]
@@ -1171,6 +1171,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             roots: &mut root_acc,
             idx: &idx,
             site: None,
+            site_call: false,
         };
         let mut go = go_seed.clone();
         resolve(
@@ -1517,7 +1518,9 @@ fn resolve(
                             uses.insert(v.clone());
                         }
                     }
-                    for (_line, name, _fuerza, _lexico, path, _origin) in &facts.ref_sites {
+                    for (_line, name, _fuerza, _lexico, path, _origin, _es_llamada) in
+                        &facts.ref_sites
+                    {
                         if !path.is_empty() {
                             uses.insert(name.clone());
                             if let Some(last) = path.rsplit("::").next() {
@@ -1562,7 +1565,7 @@ fn resolve(
     let sitios = facts
         .ref_sites
         .iter()
-        .map(|(line, name, fuerza, lexico, path, origin)| {
+        .map(|(line, name, fuerza, lexico, path, origin, es_llamada)| {
             (
                 line,
                 name.as_str(),
@@ -1571,12 +1574,22 @@ fn resolve(
                 path.as_str(),
                 &falso,
                 origin.as_str(),
+                *es_llamada,
             )
         })
         .chain(macro_sitios.iter().map(|(line, name, path)| {
-            (line, name.as_str(), &uno, &cierto, path.as_str(), &cierto, "")
+            (
+                line,
+                name.as_str(),
+                &uno,
+                &cierto,
+                path.as_str(),
+                &cierto,
+                "",
+                true, // una invocación de macro es una llamada (19BE rework)
+            )
         }));
-    for (line, name, fuerza, lexico, path, es_macro_sitio, origin) in sitios {
+    for (line, name, fuerza, lexico, path, es_macro_sitio, origin, es_llamada) in sitios {
         // T-RUST-19EB: un método sobre una variable de patrón cuyo campo
         // se declara en otro archivo sintetiza la ruta del tipo del
         // campo (`Attribution::name`), igual que un receptor tipado de
@@ -1632,6 +1645,7 @@ fn resolve(
                 if let Some(ts) = ts_ctx.as_deref_mut() {
                     if refer_ts_estatico(
                         g, idx, out, rel, name, *line, *fuerza, *lexico, path, alias, ts,
+                        es_llamada,
                     ) {
                         continue;
                     }
@@ -1654,6 +1668,7 @@ fn resolve(
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
+                    es_llamada,
                 );
                 continue;
             }
@@ -1667,6 +1682,7 @@ fn resolve(
                 *fuerza,
                 path,
                 &mut ts_ctx.as_deref_mut(),
+                es_llamada,
             );
             continue;
         }
@@ -1684,6 +1700,7 @@ fn resolve(
                     importado,
                     spec,
                     ts_ctx.as_deref_mut(),
+                    es_llamada,
                 ) {
                     continue;
                 }
@@ -1705,6 +1722,7 @@ fn resolve(
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
+                    es_llamada,
                 );
                 continue;
             }
@@ -1726,6 +1744,7 @@ fn resolve(
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
+                es_llamada,
             );
             continue;
         }
@@ -1735,13 +1754,15 @@ fn resolve(
         // en el mismo archivo. El pase global por nombre repartiría la
         // arista a homónimos de otros archivos, que `globals()` jamás toca.
         if cfg.language == "python" && path == mcview_facts::PY_GLOBALS_REF_PATH {
-            refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza);
+            refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza, es_llamada);
             continue;
         }
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
-            refer_go(g, idx, out, rel, facts, go, *line, name, *fuerza, *lexico, path);
+            refer_go(
+                g, idx, out, rel, facts, go, *line, name, *fuerza, *lexico, path, es_llamada,
+            );
         } else {
             refer(
                 g,
@@ -1761,6 +1782,7 @@ fn resolve(
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
+                es_llamada,
             );
         }
     }
@@ -1793,7 +1815,7 @@ fn resolve(
             for &d in &destinos {
                 out.add_root("convention".to_owned(), d, true);
             }
-            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos);
+            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos, false);
         }
     }
     // T-RUST-19N: la API pública de una librería (`export { X } from
@@ -1823,7 +1845,7 @@ fn resolve(
             if destinos.is_empty() {
                 continue;
             }
-            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos);
+            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos, false);
         }
     }
 }
@@ -2715,10 +2737,24 @@ fn refer_rust(
     es_macro: bool,
     origin: &str,
     sintetica: Option<(String, String)>,
+    es_llamada: bool,
 ) {
-    let snap = out.snap_site(idx.owner(rel, line), line, name, lexico);
+    let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_rust_inner(
-        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ctx, uses, has_glob, es_macro,
+        g,
+        idx,
+        out,
+        rel,
+        line,
+        name,
+        fuerza,
+        lexico,
+        path,
+        alias,
+        ctx,
+        uses,
+        has_glob,
+        es_macro,
         origin,
         sintetica.as_ref(),
     );
@@ -3053,6 +3089,16 @@ fn refer_rust_inner(
     let cuota = fuerza / chosen.len() as f64;
     let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
+    // T-RUST-19BE (rework ronda 1): `by-name-only` labels the weak
+    // distribution among homonyms; a single firm destination cannot
+    // carry it (it contradicted `strong`). At emission time the deciding
+    // mechanism is known: same-file target, or an exact in-scope name.
+    if resolution == "by-name-only" && unambiguous && !metodo_nativo {
+        resolution = match chosen.first() {
+            Some(&t) if idx.file(t) == rel => "same-file".to_owned(),
+            _ => "qualified-path".to_owned(),
+        };
+    }
     out.begin_site(name, &resolution, receiver_type.clone());
     out.emit_symbol_edges(
         source,
@@ -3150,7 +3196,7 @@ fn refer_rust_inner(
             for llamada in idx.macro_bare_calls(m).to_vec() {
                 refer_rust(
                     g, idx, out, rel, line, &llamada, fuerza, true, "", alias, ctx, uses,
-                    has_glob, false, "", None,
+                    has_glob, false, "", None, true,
                 );
             }
         }
@@ -4039,6 +4085,7 @@ fn refer_ts_estatico(
     spec: &str,
     alias: Option<&BTreeMap<String, String>>,
     ts: &mut TsCtx,
+    es_llamada: bool,
 ) -> bool {
     let importado = alias
         .and_then(|a| a.get(name))
@@ -4064,7 +4111,7 @@ fn refer_ts_estatico(
         idx,
         destinos_por_cadena(g, idx, &mut ts_opt, &archivo, importado),
     );
-    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos);
+    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
     true
 }
 
@@ -4078,9 +4125,11 @@ fn emitir_ts_resuelto(
     fuerza: f64,
     name: &str,
     destinos: &[SymId],
+    es_llamada: bool,
 ) {
     // T-RUST-19BE: el destino salió de resolver el módulo/spec — ruta
     // calificada por el módulo que el import nombra.
+    out.set_site_call(es_llamada);
     out.begin_site(name, "qualified-path", None);
     out.emit_ts_resuelto(rel, line, fuerza, destinos);
 }
@@ -4113,6 +4162,7 @@ fn refer_ts_dinamico(
     fuerza: f64,
     literal: &str,
     ts: &mut Option<&mut TsCtx>,
+    es_llamada: bool,
 ) {
     if literal.is_empty() {
         return;
@@ -4122,7 +4172,7 @@ fn refer_ts_dinamico(
     };
     let buscado = if name.is_empty() { "default" } else { name };
     let destinos = sym_ids(idx, destinos_por_cadena(g, idx, ts, &archivo, buscado));
-    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos);
+    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
 }
 
 /// Filtro por nombre de la fila TypeScript (T-RUST-19C): si el llamante es
@@ -4213,6 +4263,7 @@ fn refer_ts_importado(
     importado: &str,
     spec: &str,
     mut ts: Option<&mut TsCtx>,
+    es_llamada: bool,
 ) -> bool {
     if lexico {
         if let Some(src) = idx.owner(rel, line) {
@@ -4228,7 +4279,7 @@ fn refer_ts_importado(
         idx,
         destinos_por_cadena(g, idx, &mut ts, &archivo, importado),
     );
-    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos);
+    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
     true
 }
 
@@ -4243,8 +4294,9 @@ fn refer_globals_mismo_archivo(
     line: i64,
     name: &str,
     fuerza: f64,
+    es_llamada: bool,
 ) {
-    let snap = out.snap_site(idx.owner(rel, line), line, name, false);
+    let snap = out.snap_site(idx.owner(rel, line), line, name, false, es_llamada);
     let Some(lst) = idx.file_syms(rel) else {
         out.finish_site(snap, "unresolved", None);
         return;
@@ -4261,7 +4313,17 @@ fn refer_globals_mismo_archivo(
     let source = idx.owner(rel, line);
     let cuota = fuerza / targets.len() as f64;
     let unambiguous = targets.len() == 1;
-    out.begin_site(name, "by-name-only", None);
+    // 19BE rework: a single same-file target is firm, so it is not
+    // `by-name-only` (the weak/split label).
+    out.begin_site(
+        name,
+        if unambiguous {
+            "same-file"
+        } else {
+            "by-name-only"
+        },
+        None,
+    );
     out.emit_symbol_edges(
         source,
         rel,
@@ -4294,18 +4356,19 @@ fn refer(
     es_macro: bool,
     origin: &str,
     sintetica: Option<(String, String)>,
+    es_llamada: bool,
 ) {
     if let Some(ctx) = rs_ctx {
         let path = ctx.normalizar_ruta(path);
         refer_rust(
             g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
-            es_macro, origin, sintetica,
+            es_macro, origin, sintetica, es_llamada,
         );
         return;
     }
     // T-RUST-19BE: foto de entrada/salida para los lenguajes sin
     // receptor tipado; la etiqueta sale de la misma decisión de abajo.
-    let snap = out.snap_site(idx.owner(rel, line), line, name, lexico);
+    let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_sin_rust(
         g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts,
     );
@@ -4371,6 +4434,14 @@ fn refer_sin_rust(
         name,
         if despacho_calificado(path, name) {
             "qualified-path"
+        } else if unambiguous && !metodo_nativo {
+            // 19BE rework: a single firm destination is not the weak
+            // `by-name-only` split.
+            if idx.file(targets[0]) == rel {
+                "same-file"
+            } else {
+                "qualified-path"
+            }
         } else {
             "by-name-only"
         },
@@ -4751,6 +4822,14 @@ fn emitir_go(
         nombre_sitio,
         if por_paquete {
             "qualified-path"
+        } else if uni && !nativo {
+            // 19BE rework: a single firm destination is not the weak
+            // `by-name-only` split.
+            if idx.file(destinos[0]) == rel {
+                "same-file"
+            } else {
+                "qualified-path"
+            }
         } else {
             "by-name-only"
         },
@@ -4794,10 +4873,13 @@ fn refer_go(
     fuerza: f64,
     lexico: bool,
     camino: &str,
+    es_llamada: bool,
 ) {
     // T-RUST-19BE: foto de entrada/salida del sitio.
-    let snap = out.snap_site(idx.owner(rel, linea), linea, nombre, lexico);
-    refer_go_inner(g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino);
+    let snap = out.snap_site(idx.owner(rel, linea), linea, nombre, lexico, es_llamada);
+    refer_go_inner(
+        g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino,
+    );
     out.finish_site(snap, "unresolved", None);
 }
 
@@ -5140,6 +5222,7 @@ mod tests {
             ref_sites: refs
                 .iter()
                 .map(|(l, n, f, x)| RefSite {
+                    is_call: false,
                     line: *l as u32,
                     name: n.to_string(),
                     fuerza: *f,

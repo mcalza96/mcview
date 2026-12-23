@@ -82,6 +82,14 @@ pub struct RefSite {
     /// está vacío para que los hechos existentes lean igual.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
+    /// T-RUST-19BE (rework ronda 1): the extractor marked this site as an
+    /// actual invocation (`f()`, `x.m()`, `T::f()`, a macro invocation),
+    /// as opposed to a type, field, import or bare-name read. Only call
+    /// sites are listed by `--calls`; every site still resolves into
+    /// graph edges either way. Omitted when false so non-call facts keep
+    /// their previous shape.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_call: bool,
 }
 
 /// Decorator names for one def/class. Sorted by `(line, name)`; the inner

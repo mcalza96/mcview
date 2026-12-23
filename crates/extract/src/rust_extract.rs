@@ -5064,11 +5064,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // r.registrar()`) no sombrea el método. Las demás
                         // formas (identificador pelado, ruta escrita)
                         // siguen léxicas.
-                        let lexico = !matches!(
-                            func.map(|f| f.kind()),
-                            Some("field_expression")
-                        );
+                        let lexico = !matches!(func.map(|f| f.kind()), Some("field_expression"));
                         ref_sites.push(RefSite {
+                            is_call: true,
                             line: line_of(n),
                             name,
                             fuerza: 1.0,
@@ -5079,6 +5077,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         if let Some((qname, qsegs)) = qualifier {
                             let qpath = resolve_site(n, Some(qsegs));
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: line_of(n),
                                 name: qname,
                                 fuerza: 1.0,
@@ -5100,6 +5099,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
                         let path = resolve_site(n, segs);
                         ref_sites.push(RefSite {
+                            is_call: false,
                             line: line_of(n),
                             name,
                             fuerza: 1.0,
@@ -5110,6 +5110,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         if let Some((qname, qsegs)) = qualifier {
                             let qpath = resolve_site(n, Some(qsegs));
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: line_of(n),
                                 name: qname,
                                 fuerza: 1.0,
@@ -5131,6 +5132,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         }
                         let path = resolve_site(n, Some(written));
                         ref_sites.push(RefSite {
+                            is_call: false,
                             line: line_of(n),
                             name: bound,
                             fuerza: 1.0,
@@ -5184,6 +5186,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 if !name.is_empty() && macro_bodies.contains_key(&name) {
                                     let path = resolve_site(n, Some(segs.clone()));
                                     ref_sites.push(RefSite {
+                                        is_call: true,
                                         line: line_of(n),
                                         name: name.clone(),
                                         fuerza: 1.0,
@@ -5199,16 +5202,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                     if let Some(bodies) = macro_bodies.get(&name) {
                                         let bodies = bodies.clone();
                                         for body in &bodies {
-                                            for (_, bname, bsegs) in
-                                                macro_call_sites(body)
-                                            {
-                                                let qualifier =
-                                                    qualifier_of(&bsegs);
-                                                let path = resolve_site(
-                                                    n,
-                                                    Some(bsegs),
-                                                );
+                                            for (_, bname, bsegs) in macro_call_sites(body) {
+                                                let qualifier = qualifier_of(&bsegs);
+                                                let path = resolve_site(n, Some(bsegs));
                                                 ref_sites.push(RefSite {
+                                                    is_call: true,
                                                     line: line_of(n),
                                                     name: bname,
                                                     fuerza: 1.0,
@@ -5216,14 +5214,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                                     path,
                                                     origin: String::new(),
                                                 });
-                                                if let Some((qname, qsegs)) =
-                                                    qualifier
-                                                {
-                                                    let qpath = resolve_site(
-                                                        n,
-                                                        Some(qsegs),
-                                                    );
+                                                if let Some((qname, qsegs)) = qualifier {
+                                                    let qpath = resolve_site(n, Some(qsegs));
                                                     ref_sites.push(RefSite {
+                                                        is_call: false,
                                                         line: line_of(n),
                                                         name: qname,
                                                         fuerza: 1.0,
@@ -5243,11 +5237,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                             // función llamada solo desde
                                             // el cuerpo moría en falso.
                                             for bname in macro_bare_calls(body) {
-                                                let path = resolve_site(
-                                                    n,
-                                                    Some(vec![bname.clone()]),
-                                                );
+                                                let path =
+                                                    resolve_site(n, Some(vec![bname.clone()]));
                                                 ref_sites.push(RefSite {
+                                                    is_call: true,
                                                     line: line_of(n),
                                                     name: bname,
                                                     fuerza: 1.0,
@@ -5295,6 +5288,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         {
                             if p.len() > 1 || same_file.contains(&name) {
                                 ref_sites.push(RefSite {
+                                    is_call: true,
                                     line,
                                     name,
                                     fuerza: 1.0,
@@ -5317,6 +5311,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             + nl_prefix[off.min(token_text.len())];
                         let path = resolve_site(n, Some(vec![name.clone()]));
                         ref_sites.push(RefSite {
+                            is_call: false,
                             line,
                             name,
                             fuerza: 0.25,
@@ -5338,6 +5333,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         let line = (token.start_position().row + 1) as u32
                             + nl_prefix[off.min(token_text.len())];
                         ref_sites.push(RefSite {
+                            is_call: false,
                             line,
                             name,
                             fuerza: 0.25,
@@ -5362,6 +5358,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         for (name, segs) in refs {
                             let path = resolve_site(n, Some(segs));
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: line_of(n),
                                 name,
                                 fuerza: 1.0,
@@ -5392,6 +5389,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             let qualifier = qualifier_of(&segs);
                             let path = resolve_site(n, Some(segs));
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: line_of(n),
                                 name,
                                 fuerza: 1.0,
@@ -5402,6 +5400,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             if let Some((qname, qsegs)) = qualifier {
                                 let qpath = resolve_site(n, Some(qsegs));
                                 ref_sites.push(RefSite {
+                                    is_call: false,
                                     line: line_of(n),
                                     name: qname,
                                     fuerza: 1.0,
@@ -5423,6 +5422,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
                     let path = resolve_site(n, segs);
                     ref_sites.push(RefSite {
+                        is_call: false,
                         line: line_of(n),
                         name,
                         fuerza: 1.0,
@@ -5433,6 +5433,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     if let Some((qname, qsegs)) = qualifier {
                         let qpath = resolve_site(n, Some(qsegs));
                         ref_sites.push(RefSite {
+                            is_call: false,
                             line: line_of(n),
                             name: qname,
                             fuerza: 1.0,
@@ -5490,6 +5491,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
                             let path = resolve_site(n, segs);
                             ref_sites.push(RefSite {
+                                is_call: false,
                                 line: line_of(n),
                                 name,
                                 fuerza: 1.0,
@@ -5500,6 +5502,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             if let Some((qname, qsegs)) = qualifier {
                                 let qpath = resolve_site(n, Some(qsegs));
                                 ref_sites.push(RefSite {
+                                    is_call: false,
                                     line: line_of(n),
                                     name: qname,
                                     fuerza: 1.0,
@@ -5514,6 +5517,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             if let Some((qname, qsegs)) = qualifier_of(&segs) {
                                 let qpath = resolve_site(n, Some(qsegs));
                                 ref_sites.push(RefSite {
+                                    is_call: false,
                                     line: line_of(n),
                                     name: qname,
                                     fuerza: 1.0,

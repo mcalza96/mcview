@@ -207,6 +207,7 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
     );
     assert!(
         facts.ref_sites.contains(&RefSite {
+            is_call: false,
             line: 3,
             name: "Inner".to_owned(),
             fuerza: 1.0,
@@ -219,6 +220,7 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
     );
     assert!(
         facts.ref_sites.contains(&RefSite {
+            is_call: false,
             line: 4,
             name: "v".to_owned(),
             fuerza: 0.25,

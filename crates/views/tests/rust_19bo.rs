@@ -65,7 +65,7 @@ fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
 }
 
 fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
+    RefSite { is_call: false,
         line,
         name: name.to_owned(),
         fuerza: 1.0,

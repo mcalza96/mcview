@@ -83,6 +83,8 @@ pub fn por_campo(c: &CajaTela) -> i32 { c.tela.medir() }\n\
 pub fn por_patron(c: CajaTela) -> i32 { let CajaTela { tela } = c; tela.medir() }\n\
 pub fn por_ruta() -> i32 { crate::definiciones::objetivo() }\n\
 pub fn ambiguo() -> i32 { fantasma() }\n\
+pub fn ayudante_unico() -> i32 { 5 }\n\
+pub fn por_nombre_unico() -> i32 { ayudante_unico() }\n\
 pub fn mismo_renglon() -> i32 { let a = hacer_tela(); let b = hacer_mesa(); a.medir() + b.medir() }\n\
 pub fn sin_destino() -> i32 { let t = Tela::nueva(); t.teletransportar() }\n\
 pub fn arrancar() -> i32 { 0 }\n";
@@ -195,6 +197,37 @@ fn dos_llamadas_al_mismo_metodo_en_un_renglon_no_deciden() {
             assert!(!firmes.contains(t), "medir firma desde la sonda: {t}");
         }
     }
+}
+
+/// Ronda 1 (rework): `--calls` lists only actual invocations — type
+/// qualifiers, struct literals and bare reads are graph uses, not
+/// calls — and a firm row never carries the weak `by-name-only` label.
+#[test]
+fn solo_llamadas_reales_y_by_name_only_nunca_firme() {
+    let g = grafo_tabla();
+    for rows in g.call_sites.values() {
+        for row in rows {
+            assert!(
+                row.resolution != "by-name-only" || !row.strong,
+                "by-name-only firme: {row:?}"
+            );
+        }
+    }
+    let nombres = |owner: &str| -> Vec<String> {
+        sitios_de(&g, owner).into_iter().map(|r| r.name).collect()
+    };
+    // Anotación `: Tela` y literal `Tela { .. }` no son llamadas.
+    let owner = id_de(&g, USO_REL, "por_anotacion");
+    assert_eq!(nombres(&owner), vec!["medir".to_owned()]);
+    // El calificador `Tela` de `Tela::nueva()` tampoco.
+    let owner = id_de(&g, USO_REL, "por_constructor");
+    assert_eq!(nombres(&owner), vec!["nueva".to_owned(), "medir".to_owned()]);
+    // Destino único en el mismo archivo: firme vía la ruta de módulo que
+    // el extractor ya resolvió, pero no `by-name-only`.
+    let owner = id_de(&g, USO_REL, "por_nombre_unico");
+    let row = fila(&g, &owner, "ayudante_unico");
+    assert_eq!(row.resolution, "qualified-path", "{row:?}");
+    assert!(row.strong && row.targets.len() == 1, "{row:?}");
 }
 
 #[test]

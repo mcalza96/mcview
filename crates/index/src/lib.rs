@@ -50,7 +50,7 @@ use mcview_facts::generated::AttrSource;
 use mcview_facts::{Config, DecoratorEntry, FileFacts};
 use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
-use mcview_views::graph::Graph as ViewsGraph;
+use mcview_views::graph::{CallSite as ViewsCallSite, Graph as ViewsGraph};
 use rayon::prelude::*;
 pub use seams::WorkspaceSeams;
 use std::cell::{Cell, RefCell};
@@ -131,6 +131,11 @@ struct Derived {
     views: ViewsGraph,
     rank: BTreeMap<String, f64>,
     duplicates: Option<DuplicatesReport>,
+    /// Whether `views.call_sites` holds the real rows. Disk-loaded
+    /// derived state starts unloaded (the main blob no longer carries
+    /// them); only `--calls`/`mcview_calls` load the sibling entry via
+    /// [`Index::call_sites`], so ordinary commands never read them.
+    call_sites_loaded: bool,
 }
 
 /// Lazy facts of a fast-path open (T-RUST-19CS): the pack as loaded and
@@ -748,6 +753,12 @@ impl Index {
         format!("index-v{INDEX_CACHE_VERSION}-{hash}")
     }
 
+    /// Sibling entry holding only `call_sites` (blob v6): read solely by
+    /// [`Index::call_sites`], never by the ordinary derived load.
+    fn call_sites_key(&self, hash: &str) -> String {
+        format!("index-calls{INDEX_CACHE_VERSION}-{hash}")
+    }
+
     // --------------------------------------------------------- derivations
 
     fn ensure_derived(&mut self) {
@@ -767,6 +778,7 @@ impl Index {
                         views,
                         rank,
                         duplicates,
+                        call_sites_loaded: false,
                     });
                     return;
                 }
@@ -790,6 +802,7 @@ impl Index {
             views,
             rank,
             duplicates: None,
+            call_sites_loaded: true,
         });
         let _ts = timings::Stage::new("save_derived");
         self.save_derived();
@@ -805,11 +818,19 @@ impl Index {
         // The new blob supersedes any older derived blob in the pack
         // (same facts, new hash; or an older index version): keep only
         // it, so the pack stays bounded.
-        self.disk.put_unique_by_prefix_bytes(
-            "index-v",
-            &self.derived_key(&d.hash),
-            &bytes,
-        );
+        self.disk
+            .put_unique_by_prefix_bytes("index-v", &self.derived_key(&d.hash), &bytes);
+        // The sibling call-sites entry rides along only when the rows are
+        // actually loaded; an unloaded save must not clobber it with the
+        // empty placeholder a disk-loaded graph carries.
+        if d.call_sites_loaded {
+            let sites = blob::encode_call_sites(&d.views.call_sites);
+            self.disk.put_unique_by_prefix_bytes(
+                "index-calls",
+                &self.call_sites_key(&d.hash),
+                &sites,
+            );
+        }
     }
 
     /// Persist the disk cache before an exit that skips destructors (the
@@ -850,9 +871,50 @@ impl Index {
     }
 
     /// The views graph (deriving on first use / after any facts change).
+    /// After a disk load its `call_sites` is empty until [`Self::call_sites`]
+    /// is asked for: ordinary commands never read that entry.
     pub fn views_graph(&mut self) -> &ViewsGraph {
         self.ensure_derived();
         &self.derived.as_ref().expect("derived ensured").views
+    }
+
+    /// The recorded call sites, loaded on first ask from the sibling
+    /// disk entry (or rebuilt from the graph when that entry is missing
+    /// or damaged — a miss, never partial rows). Only `--calls` and the
+    /// `mcview_calls` MCP tool call this.
+    pub fn call_sites(&mut self) -> &BTreeMap<String, Vec<ViewsCallSite>> {
+        self.ensure_derived();
+        if !self
+            .derived
+            .as_ref()
+            .expect("derived ensured")
+            .call_sites_loaded
+        {
+            let hash = self.derived.as_ref().expect("derived ensured").hash.clone();
+            let desde_disco = if cache_disabled() {
+                None
+            } else {
+                self.disk
+                    .get_bytes(&self.call_sites_key(&hash))
+                    .and_then(|b| blob::decode_call_sites(&b))
+            };
+            let sitios = match desde_disco {
+                Some(s) => s,
+                None => {
+                    derived::to_views_graph(mcview_graph::build(self.facts(), &self.cfg)).call_sites
+                }
+            };
+            let d = self.derived.as_mut().expect("derived ensured");
+            d.views.call_sites = sitios;
+            d.call_sites_loaded = true;
+            self.save_derived();
+        }
+        &self
+            .derived
+            .as_ref()
+            .expect("derived ensured")
+            .views
+            .call_sites
     }
 
     /// Personalised PageRank over the views graph (cached like the graph).

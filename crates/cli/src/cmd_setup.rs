@@ -29,7 +29,7 @@ const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json]\n\
      --dry-run shows the plan and exits 0; --json prints the plan as one object.";
 
 /// El nombre para mostrar de cada agente (el id es el del ejecutable).
-fn nombre_agente(id: &str) -> &'static str {
+pub(crate) fn nombre_agente(id: &str) -> &'static str {
     match id {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -41,38 +41,38 @@ fn nombre_agente(id: &str) -> &'static str {
 
 /// Un proyecto detectado: dónde está, si ya tiene `mcview.toml` y qué
 /// manifiestos declara en su raíz.
-struct Proyecto {
-    root: PathBuf,
-    configured: bool,
-    languages: Vec<&'static str>,
+pub(crate) struct Proyecto {
+    pub(crate) root: PathBuf,
+    pub(crate) configured: bool,
+    pub(crate) languages: Vec<&'static str>,
 }
 
 /// Un agente detectado y el estado de su copia personal de la skill:
 /// `absent`, `intact` (calza con su manifiesto), `present` (hay copia, no
 /// verificada intacta) o `unknown` (sin HOME no hay destino que mirar).
-struct AgenteDet {
-    id: &'static str,
-    found: bool,
-    path: Option<PathBuf>,
-    skill_dest: Option<PathBuf>,
-    skill: &'static str,
+pub(crate) struct AgenteDet {
+    pub(crate) id: &'static str,
+    pub(crate) found: bool,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) skill_dest: Option<PathBuf>,
+    pub(crate) skill: &'static str,
 }
 
 /// Un paso del plan. `done` es lo que la detección alcanza a saber sin
 /// ejecutar a nadie: el registro MCP de un agente no se comprueba acá.
-struct Paso {
-    area: String,
-    action: String,
-    done: bool,
+pub(crate) struct Paso {
+    pub(crate) area: String,
+    pub(crate) action: String,
+    pub(crate) done: bool,
 }
 
-struct Plan {
-    project: Option<Proyecto>,
-    agents: Vec<AgenteDet>,
-    mcview_on_path: bool,
-    mcview_path: Option<PathBuf>,
-    exe_dir: PathBuf,
-    steps: Vec<Paso>,
+pub(crate) struct Plan {
+    pub(crate) project: Option<Proyecto>,
+    pub(crate) agents: Vec<AgenteDet>,
+    pub(crate) mcview_on_path: bool,
+    pub(crate) mcview_path: Option<PathBuf>,
+    pub(crate) exe_dir: PathBuf,
+    pub(crate) steps: Vec<Paso>,
 }
 
 /// La decisión de salida, como función pura: código de salida y nota que
@@ -172,7 +172,7 @@ fn detectar_proyecto(cwd: &Path) -> Option<Proyecto> {
 
 /// Detecta proyecto, agentes, `PATH` y qué está ya hecho, y arma los pasos
 /// del plan. Solo lee: ningún directorio se crea ni se modifica.
-fn detectar(
+pub(crate) fn detectar(
     cwd: &Path,
     home: Option<&Path>,
     entorno: &EntornoAgentes,
@@ -272,6 +272,29 @@ fn detectar(
         exe_dir,
         steps,
     }
+}
+
+/// La detección de `setup` armada desde el entorno del proceso: cwd, HOME,
+/// variables de cada agente, `PATH`/`PATHEXT` y este ejecutable. La comparte
+/// `doctor` (T-ONB-13) para no detectar dos veces lo mismo de dos maneras.
+/// Solo lee: ningún directorio se crea ni se modifica.
+pub(crate) fn detectar_actual() -> Plan {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let home = home_dir();
+    let entorno = EntornoAgentes::desde_entorno();
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|v| std::env::split_paths(&v).collect())
+        .unwrap_or_default();
+    let extensiones = extensiones_path();
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mcview"));
+    detectar(
+        &cwd,
+        home.as_deref(),
+        &entorno,
+        &path_dirs,
+        &extensiones,
+        &exe,
+    )
 }
 
 fn texto_plan(plan: &Plan, nota: &str) -> String {
@@ -405,22 +428,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let home = home_dir();
-    let entorno = EntornoAgentes::desde_entorno();
-    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|v| std::env::split_paths(&v).collect())
-        .unwrap_or_default();
-    let extensiones = extensiones_path();
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mcview"));
-    let plan = detectar(
-        &cwd,
-        home.as_deref(),
-        &entorno,
-        &path_dirs,
-        &extensiones,
-        &exe,
-    );
+    let plan = detectar_actual();
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let (code, nota) = decidir(terminal, dry_run, yes);
     if json {

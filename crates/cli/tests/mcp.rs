@@ -135,6 +135,7 @@ fn initialize_and_tools_list_keep_the_contract() {
             "mcview_init",
             "mcview_duplicates",
             "mcview_latency",
+            "mcview_calls",
         ]
     );
     let orient = &tools[0];

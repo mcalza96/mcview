@@ -37,6 +37,9 @@ struct Props {
     /// T-RUST-19EC: símbolo que en su fuente no lleva `pub` (solo cuando
     /// la fuente era legible al construir el grafo; ver `Graph::privados`).
     privado: bool,
+    /// T-RUST-19BE rework: el símbolo es un tipo (`kind == "type"`); un
+    /// constructor de tupla `Tipo(x)` no es una llamada en Rust.
+    es_tipo: bool,
 }
 
 #[derive(Debug)]
@@ -155,6 +158,7 @@ impl ResolveIndex {
                 es_macro: s.kind == "macro" || g.macros.contains(sid),
                 macro_conocido: s.kind == "macro" || g.fuente_legible.contains(sid),
                 privado: g.privados.contains(sid),
+                es_tipo: s.kind == "type",
             };
         }
         let by_file = g
@@ -300,6 +304,11 @@ impl ResolveIndex {
     /// T-RUST-19EC: el símbolo consta privado en su fuente (sin `pub`).
     pub(crate) fn es_privado(&self, id: SymId) -> bool {
         self.props[id as usize].privado
+    }
+
+    /// T-RUST-19BE rework: el símbolo es un tipo (`kind == "type"`).
+    pub(crate) fn es_tipo(&self, id: SymId) -> bool {
+        self.props[id as usize].es_tipo
     }
 
     /// `true` cuando `(arch, name)` es exportado del archivo, con el

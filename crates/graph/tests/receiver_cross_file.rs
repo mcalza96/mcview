@@ -62,12 +62,13 @@ fn config() -> Config {
 fn site_receptor(line: u32, name: &str) -> RefSite {
     // Llamada por receptor sobre un receptor concreto (`s.calentar()`): el
     // extractor la marca no léxica y sin ruta (T-RUST-04Q4).
-    RefSite {
+    RefSite { is_call: true,
         line,
         name: name.to_owned(),
         fuerza: 1.0,
         lexico: false,
         path: String::new(),
+        origin: String::new(),
     }
 }
 

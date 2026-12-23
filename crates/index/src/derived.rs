@@ -220,6 +220,26 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             .into_iter()
             .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
             .collect(),
+        call_sites: g
+            .call_sites
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k,
+                    v.into_iter()
+                        .map(|c| mcview_views::graph::CallSite {
+                            line: c.line as u32,
+                            name: c.name,
+                            resolution: c.resolution,
+                            receiver_type: c.receiver_type,
+                            strong: c.strong,
+                            targets: c.targets,
+                            weak_targets: c.weak_targets,
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
         branches: g.branches,
         module_refs: g
             .module_refs
@@ -2043,11 +2063,13 @@ mod tests {
         use crate::FactsSubset;
         use mcview_facts::{DecoratorEntry, FileFacts, MethodOwner, RefSite, SkeletonEntry};
         let site = |name: &str, fuerza: f64, lexico: bool| RefSite {
+            is_call: false,
             line: 7,
             name: name.to_owned(),
             fuerza,
             lexico,
             path: "p".to_owned(),
+            origin: String::new(),
         };
         let f = FileFacts {
             ref_sites: vec![
@@ -2097,11 +2119,13 @@ mod tests {
         use mcview_facts::{DecoratorEntry, FileFacts, RefSite, SkeletonEntry};
         let f = FileFacts {
             ref_sites: vec![RefSite {
+                is_call: false,
                 line: 3,
                 name: "campo".to_owned(),
                 fuerza: 0.25,
                 lexico: false,
                 path: String::new(),
+                origin: String::new(),
             }],
             skeletons: vec![SkeletonEntry {
                 line: 1,

@@ -65,12 +65,13 @@ fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
 }
 
 fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
+    RefSite { is_call: false,
         line,
         name: name.to_owned(),
         fuerza: 1.0,
         lexico: true,
         path: path.to_owned(),
+        origin: String::new(),
     }
 }
 
@@ -161,6 +162,7 @@ fn a_views_graph() -> Graph {
             .collect(),
         call_order: Default::default(),
         synthetic_call_order: Default::default(),
+        call_sites: Default::default(),
         branches: Default::default(),
         module_refs: g
             .module_refs

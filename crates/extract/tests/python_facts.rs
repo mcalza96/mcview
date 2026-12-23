@@ -19,13 +19,29 @@ fn sym(name: &str, kind: &str, line: u32, end: u32) -> SymbolFact {
 }
 
 fn refsite(line: u32, name: &str, fuerza: f64, lexico: bool) -> RefSite {
-    RefSite {
+    refsite_to(line, name, fuerza, lexico, false)
+}
+
+/// Una invocación real (`f()`, `obj.m()`): el extractor la marca.
+fn refsite_call(line: u32, name: &str, fuerza: f64, lexico: bool) -> RefSite {
+    refsite_to(line, name, fuerza, lexico, true)
+}
+
+fn refsite_to(
+    line: u32,
+    name: &str,
+    fuerza: f64,
+    lexico: bool,
+    is_call: bool,
+) -> RefSite {
+    RefSite { is_call,
         line,
         name: name.to_owned(),
         fuerza,
         lexico,
         // T-RUST-04Q: only the Rust row resolves paths.
         path: String::new(),
+        origin: String::new(),
     }
 }
 
@@ -55,8 +71,8 @@ fn symbols_and_refs_follow_ast_walk_bfs_order() {
     assert_eq!(
         facts.ref_sites,
         vec![
-            refsite(4, "shallow", 1.0, true),
-            refsite(3, "deep", 1.0, true)
+            refsite_call(4, "shallow", 1.0, true),
+            refsite_call(3, "deep", 1.0, true)
         ]
     );
     assert_eq!(
@@ -146,10 +162,10 @@ fn try_branches_reproduce_oracle_marks() {
         facts.ref_sites,
         vec![
             refsite(3, "E", 1.0, true),
-            refsite(2, "x", 1.0, true),
-            refsite(6, "z", 1.0, true),
-            refsite(8, "w", 1.0, true),
-            refsite(4, "y", 1.0, true),
+            refsite_call(2, "x", 1.0, true),
+            refsite_call(6, "z", 1.0, true),
+            refsite_call(8, "w", 1.0, true),
+            refsite_call(4, "y", 1.0, true),
         ]
     );
 }
@@ -192,8 +208,8 @@ fn decorated_def_line_is_the_def_line_and_branch_marks_decorator() {
         vec![
             refsite(1, "c", 1.0, true),
             refsite(2, "dec", 1.0, true),
-            refsite(6, "b", 1.0, true),
-            refsite(4, "a", 1.0, true),
+            refsite_call(6, "b", 1.0, true),
+            refsite_call(4, "a", 1.0, true),
         ]
     );
 }
@@ -246,7 +262,7 @@ fn lambda_params_bind_only_when_every_read_is_inside() {
     assert_eq!(
         facts.ref_sites,
         vec![
-            refsite(2, "g", 1.0, true),
+            refsite_call(2, "g", 1.0, true),
             refsite(2, "p", 1.0, true),
             refsite(2, "qq", 1.0, true),
         ]
@@ -261,7 +277,7 @@ fn builtin_names_are_not_ref_sites_but_attributes_can_be() {
     assert_eq!(
         facts.ref_sites,
         vec![
-            refsite(2, "append", 0.25, false),
+            refsite_call(2, "append", 0.25, false),
             refsite(2, "obj", 1.0, true)
         ]
     );

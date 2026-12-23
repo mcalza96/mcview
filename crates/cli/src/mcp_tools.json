@@ -382,5 +382,29 @@
         "target"
       ]
     }
+  },
+  {
+    "name": "mcview_calls",
+    "description": "Where does each call inside one function go, and how was it resolved? Every call site of the target in appearance order: destination (file:line, or several with the list capped at 10 by weight plus an omitted count), the resolution recorded where the graph decided (qualified-path, trait, self, annotation, constructor, return, field, same-file, by-name-only, or unresolved), the receiver type when known, and whether the edge is strong. Sites with no destination in the project are listed as unresolved, never omitted. Answers 'where does this call go and can I trust the map', not 'what runs the whole flow' (mcview_process).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "A function: its exact id (src/lib.rs:42:caller) or a bare name defined exactly once."
+        },
+        "project": {
+          "type": "string",
+          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
   }
 ]

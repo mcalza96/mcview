@@ -94,12 +94,13 @@ pub fn hechos_python(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_fac
 }
 
 pub fn site(line: u32, name: &str, path: &str) -> RefSite {
-    RefSite {
+    RefSite { is_call: true,
         line,
         name: name.to_owned(),
         fuerza: 1.0,
         lexico: true,
         path: path.to_owned(),
+        origin: String::new(),
     }
 }
 

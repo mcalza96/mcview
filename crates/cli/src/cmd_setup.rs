@@ -21,8 +21,11 @@
 //!   `opencode mcp list` necesita el servicio corriendo). «Ya existe» con este
 //!   mismo binario cuenta como hecho; con otro, no se pisa: se imprime el
 //!   bloque para pegar. Un archivo que no se puede interpretar no se toca.
-//! - El `PATH` no se edita: si el `mcview` del `PATH` es otro binario, se
-//!   avisa y se registra este; si no hay ninguno, el paso queda indicado.
+//! - El `PATH` sí se edita (T-ONB-10, en `cmd_setup_path`): en Linux y
+//!   macOS, una línea entre marcas en el perfil de la terminal en uso
+//!   (`$SHELL`), con copia previa del perfil; `--no-path` lo salta y si el
+//!   directorio ya está en el perfil no se agrega nada. Si el `mcview` del
+//!   `PATH` es otro binario, se avisa y se registra este.
 //! - La decisión de salida es una función pura (`decidir`) que recibe si hay
 //!   terminal, y la respuesta a la pregunta otra (`confirmar`), para probarlas
 //!   sin una terminal real. Sin terminal y sin `--yes` se muestra el plan y se
@@ -30,6 +33,7 @@
 //!   dice que no hay nada que hacer.
 
 use crate::cmd_common::json_for_display;
+use crate::cmd_setup_path::{asegurar_en_perfil, EstadoPath, PathPlan};
 use crate::cmd_skill::{
     copia_intacta, destino_en, destino_legado_codex, hay_copia, home_dir, instalar, version,
     version_en, EntornoAgentes, Resultado, AGENTES,
@@ -40,11 +44,12 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json]\n\
+const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--no-path]\n\
      detect the project, the installed agents and whether mcview is on PATH,\n\
      show the plan and apply it after one confirmation (Apply? [Y/n]);\n\
      --yes applies without asking; --dry-run shows the plan and exits 0;\n\
-     --json prints the plan (or the result, with --yes) as one object.\n\
+     --json prints the plan (or the result, with --yes) as one object;\n\
+     --no-path skips adding this binary's directory to your shell profile.\n\
      without a terminal and without --yes it shows the plan and exits 2.";
 
 /// El nombre para mostrar de cada agente (el id es el del ejecutable).
@@ -133,6 +138,10 @@ pub(crate) struct Plan {
     pub(crate) agents: Vec<AgenteDet>,
     pub(crate) mcview_on_path: bool,
     pub(crate) mcview_path: Option<PathBuf>,
+    /// El paso `PATH` en Linux/macOS (T-ONB-10): perfil de la terminal en
+    /// uso y si el directorio del ejecutable ya está ahí, falta, se omitió
+    /// con `--no-path` o no aplica.
+    pub(crate) path_plan: PathPlan,
     pub(crate) exe: PathBuf,
     pub(crate) exe_dir: PathBuf,
     pub(crate) steps: Vec<Paso>,
@@ -575,6 +584,8 @@ fn detectar(
     extensiones: &[String],
     exe: &Path,
     consultar_mcp: bool,
+    shell_env: Option<&str>,
+    no_path: bool,
 ) -> Plan {
     let candidata = raiz_candidata(cwd);
     let en_home = match (&candidata, home) {
@@ -710,25 +721,64 @@ fn detectar(
             done: p.configured,
         });
     }
-    let accion_path = match &mcview_path {
-        Some(ruta) if misma_ruta(ruta, exe) => {
-            format!("mcview already on PATH at {}", ruta.display())
-        }
-        Some(ruta) => format!(
-            "mcview already on PATH at {} (a different binary than this one, {}; \
-             the agents will be registered with this one)",
-            ruta.display(),
-            exe.display()
+    // PATH (T-ONB-10): el perfil de la terminal en uso y si el directorio
+    // de este binario ya está ahí. Solo lee el perfil (`cmd_setup_path`).
+    let path_plan = crate::cmd_setup_path::plan_path(
+        home,
+        entorno.xdg_config_home.as_deref(),
+        shell_env,
+        cfg!(target_os = "macos"),
+        cfg!(unix),
+        no_path,
+        &exe_dir,
+    );
+    if let EstadoPath::Error(e) = &path_plan.estado {
+        warnings.push(e.clone());
+    }
+    let perfil_txt = path_plan
+        .perfil
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let (accion_path, path_done) = match &mcview_path {
+        Some(ruta) if misma_ruta(ruta, exe) => (
+            format!("mcview already on PATH at {}", ruta.display()),
+            true,
         ),
-        None => format!(
-            "add {} to PATH (setup does not edit your shell profile)",
-            exe_dir.display()
+        Some(ruta) => (
+            format!(
+                "mcview already on PATH at {} (a different binary than this one, {}; \
+                 the agents will be registered with this one)",
+                ruta.display(),
+                exe.display()
+            ),
+            true,
         ),
+        None => match &path_plan.estado {
+            EstadoPath::YaEsta => (
+                format!("{perfil_txt} already adds {} to PATH", exe_dir.display()),
+                true,
+            ),
+            EstadoPath::Falta | EstadoPath::Error(_) => (
+                format!("add {} to PATH in {perfil_txt}", exe_dir.display()),
+                false,
+            ),
+            EstadoPath::Omitido => (
+                format!(
+                    "add {} to PATH in {perfil_txt} (skipped: --no-path)",
+                    exe_dir.display()
+                ),
+                false,
+            ),
+            EstadoPath::NoAplica(r) => {
+                (format!("add {} to PATH ({r})", exe_dir.display()), false)
+            }
+        },
     };
     steps.push(Paso {
         area: "PATH".to_owned(),
         action: accion_path,
-        done: mcview_on_path,
+        done: path_done,
     });
     for a in &agents {
         if !a.found {
@@ -778,6 +828,7 @@ fn detectar(
         agents,
         mcview_on_path,
         mcview_path,
+        path_plan,
         exe: exe.to_path_buf(),
         exe_dir,
         steps,
@@ -790,8 +841,10 @@ fn detectar(
 /// `doctor` (T-ONB-13) para no detectar dos veces lo mismo de dos maneras.
 /// Solo lee: ningún directorio se crea ni se modifica. Con `consultar_mcp`
 /// además pregunta a la CLI de cada agente por su registro MCP; `doctor` no
-/// lo pide porque promete no ejecutar a nadie.
-pub(crate) fn detectar_actual(consultar_mcp: bool) -> Plan {
+/// lo pide porque promete no ejecutar a nadie. `no_path` es el `--no-path`
+/// de `setup`: el perfil de la terminal se mira igual, pero el paso queda
+/// omitido en el plan.
+pub(crate) fn detectar_actual(consultar_mcp: bool, no_path: bool) -> Plan {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let home = home_dir();
     let entorno = EntornoAgentes::desde_entorno();
@@ -800,6 +853,8 @@ pub(crate) fn detectar_actual(consultar_mcp: bool) -> Plan {
         .unwrap_or_default();
     let extensiones = extensiones_path();
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mcview"));
+    let shell_env = std::env::var_os("SHELL")
+        .map(|v| v.to_string_lossy().into_owned());
     detectar(
         &cwd,
         home.as_deref(),
@@ -808,6 +863,8 @@ pub(crate) fn detectar_actual(consultar_mcp: bool) -> Plan {
         &extensiones,
         &exe,
         consultar_mcp,
+        shell_env.as_deref(),
+        no_path,
     )
 }
 
@@ -913,6 +970,13 @@ fn json_plan(plan: &Plan, dry_run: bool, yes: bool, terminal: bool) -> Value {
             "mcview_at": plan.mcview_path.as_ref().map(|r| r.display().to_string()),
             "exe": plan.exe.display().to_string(),
             "exe_dir": plan.exe_dir.display().to_string(),
+            "shell": if plan.path_plan.perfil.is_some() {
+                Value::String(plan.path_plan.shell.nombre().to_owned())
+            } else {
+                Value::Null
+            },
+            "profile": plan.path_plan.perfil.as_ref().map(|r| r.display().to_string()),
+            "profile_state": plan.path_plan.estado.etiqueta(),
         },
         "plan": steps,
         "warnings": plan.warnings,
@@ -1014,8 +1078,10 @@ fn primera_respuesta(exe: &Path, root: &Path) -> Option<(u64, u64, u64)> {
     ))
 }
 
-/// Aplica el plan: proyecto (si falta su config), skill de cada agente
-/// detectado y registro MCP con la CLI del agente. El `PATH` no se toca.
+/// Aplica el plan: proyecto (si falta su config), el directorio del
+/// ejecutable en el perfil de la terminal (T-ONB-10; se salta con
+/// `--no-path`, en otra plataforma o si ya está), skill de cada agente
+/// detectado y registro MCP con la CLI del agente.
 /// Sigue aunque un paso falle; el código de salida lo cuenta al final.
 fn aplicar(plan: &Plan) -> SalidaAplicar {
     let mut out = SalidaAplicar {
@@ -1068,8 +1134,11 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
         }
     }
 
-    // PATH: setup no edita perfiles de shell (fuera del alcance de este
-    // paso); el paso queda indicado y el aviso ya va en el plan.
+    // PATH (T-ONB-10): una línea entre marcas en el perfil de la terminal
+    // en uso, con copia previa (`cmd_setup_path`). Si `mcview` ya está en
+    // el `PATH` del entorno no hace falta tocar el perfil; si el perfil
+    // ya agrega este directorio, tampoco. `--no-path`, otra plataforma o
+    // un error dejan el paso indicado (con el bloque para pegar si falló).
     if plan.mcview_on_path {
         paso(
             "PATH",
@@ -1083,14 +1152,112 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
             ),
         );
     } else {
-        paso(
-            "PATH",
-            "skipped",
-            format!(
-                "not edited by setup; add {} to PATH yourself",
-                plan.exe_dir.display()
+        match &plan.path_plan.estado {
+            EstadoPath::YaEsta => paso(
+                "PATH",
+                "already",
+                format!(
+                    "{} already adds {} to PATH",
+                    plan.path_plan
+                        .perfil
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                    plan.exe_dir.display()
+                ),
             ),
-        );
+            EstadoPath::Omitido => paso(
+                "PATH",
+                "skipped",
+                format!(
+                    "skipped (--no-path); add {} to PATH yourself",
+                    plan.exe_dir.display()
+                ),
+            ),
+            EstadoPath::NoAplica(r) => paso(
+                "PATH",
+                "skipped",
+                format!("{r}; add {} to PATH yourself", plan.exe_dir.display()),
+            ),
+            EstadoPath::Falta | EstadoPath::Error(_) => {
+                match &plan.path_plan.perfil {
+                    None => paso(
+                        "PATH",
+                        "skipped",
+                        format!(
+                            "add {} to PATH yourself",
+                            plan.exe_dir.display()
+                        ),
+                    ),
+                    Some(perfil) => {
+                        match asegurar_en_perfil(
+                            perfil,
+                            plan.path_plan.shell,
+                            &plan.exe_dir,
+                            plan.path_plan.hogar.as_deref(),
+                        ) {
+                            Ok(r) => {
+                                use crate::cmd_setup_path::Cambio;
+                                match r.cambio {
+                                    Cambio::YaEstaba => paso(
+                                        "PATH",
+                                        "already",
+                                        format!(
+                                            "{} already adds {} to PATH",
+                                            perfil.display(),
+                                            plan.exe_dir.display()
+                                        ),
+                                    ),
+                                    Cambio::Agregado => paso(
+                                        "PATH",
+                                        "ok",
+                                        match &r.backup {
+                                            Some(b) => format!(
+                                                "added {} to PATH in {} (backup: {})",
+                                                plan.exe_dir.display(),
+                                                perfil.display(),
+                                                b.display()
+                                            ),
+                                            None => format!(
+                                                "added {} to PATH in {}",
+                                                plan.exe_dir.display(),
+                                                perfil.display()
+                                            ),
+                                        },
+                                    ),
+                                    Cambio::Actualizado => paso(
+                                        "PATH",
+                                        "ok",
+                                        match &r.backup {
+                                            Some(b) => format!(
+                                                "updated the mcview PATH block in {} (backup: {})",
+                                                perfil.display(),
+                                                b.display()
+                                            ),
+                                            None => format!(
+                                                "updated the mcview PATH block in {}",
+                                                perfil.display()
+                                            ),
+                                        },
+                                    ),
+                                }
+                            }
+                            Err(e) => paso(
+                                "PATH",
+                                "failed",
+                                format!(
+                                    "{e}. To add it by hand:\n{}",
+                                    crate::cmd_setup_path::bloque_para(
+                                        plan.path_plan.shell,
+                                        &plan.exe_dir,
+                                    )
+                                ),
+                            ),
+                        }
+                    }
+                }
+            }
+        }
     }
 
     for a in &plan.agents {
@@ -1244,11 +1411,16 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
     out
 }
 
-/// ¿No queda nada por aplicar? Proyecto configurado (o ninguno), y en cada
-/// agente detectado la skill intacta y al día y el MCP ya registrado con este
-/// binario. El `PATH` no cuenta: setup no lo edita.
+/// ¿No queda nada por aplicar? Proyecto configurado (o ninguno), el
+/// `PATH` cubierto (`mcview` en el entorno, su directorio ya en el perfil
+/// de la terminal, omitido con `--no-path` o no aplicable en esta
+/// plataforma), y en cada agente detectado la skill intacta y al día y el
+/// MCP ya registrado con este binario.
 fn nada_que_hacer(plan: &Plan) -> bool {
     if plan.project.as_ref().is_some_and(|p| !p.configured) {
+        return false;
+    }
+    if !plan.mcview_on_path && !plan.path_plan.estado.cubierto() {
         return false;
     }
     plan.agents.iter().filter(|a| a.found).all(|a| {
@@ -1346,11 +1518,13 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let mut yes = false;
     let mut dry_run = false;
     let mut json = false;
+    let mut no_path = false;
     for a in args {
         match a.as_str() {
             "--yes" => yes = true,
             "--dry-run" => dry_run = true,
             "--json" => json = true,
+            "--no-path" => no_path = true,
             "-h" | "--help" => {
                 println!("{AYUDA}");
                 return 0;
@@ -1359,7 +1533,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    let plan = detectar_actual(true);
+    let plan = detectar_actual(true, no_path);
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
     match decidir(terminal, dry_run, yes, json) {
@@ -1386,11 +1560,24 @@ pub(crate) fn run(args: &[String]) -> i32 {
                         "{}  Everything is already set up. Nothing to do.\n",
                         texto_plan(&plan, "")
                     );
-                    if !plan.mcview_on_path {
-                        println!(
+                    match &plan.path_plan.estado {
+                        EstadoPath::YaEsta if !plan.mcview_on_path => println!(
+                            "  (mcview is not on PATH in this terminal yet; {} already adds {} for new terminals)",
+                            plan.path_plan
+                                .perfil
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default(),
+                            plan.exe_dir.display()
+                        ),
+                        EstadoPath::Omitido => {
+                            println!("  (PATH skipped: --no-path)");
+                        }
+                        EstadoPath::NoAplica(_) if !plan.mcview_on_path => println!(
                             "  (mcview is still not on PATH: add {} yourself)",
                             plan.exe_dir.display()
-                        );
+                        ),
+                        _ => {}
                     }
                 }
                 return 0;

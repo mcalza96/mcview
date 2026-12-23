@@ -374,23 +374,28 @@ fn un_limite_negativo_es_error_de_uso() {
 }
 
 #[test]
-fn con_seams_declarado_se_dice_que_la_deteccion_no_existe() {
+fn con_seams_declarado_se_ve_la_costura_y_no_se_culpa_a_la_declaracion() {
     let dir = Dir(fixture("costuras"));
     write(&dir.0, "a.py", "def tool(name):\n    pass\n\n@tool(name=\"buscar\")\ndef buscar():\n    pass\n");
     let sin = "[project]\nname = \"p\"\n";
     let con = format!("{sin}\n[seams]\nexports_tool = [\"tool\"]\n");
     let aviso = "this version does not detect seam literals yet";
     let culpa = ["is [seams] declared?", "is undeclared on one side", "nothing declared to detect"];
-    for modo in ["--seams", "--reach", "--bridges"] {
+    // `--bridges` no lista costuras: con un solo proyecto no hay con quién unir.
+    for (modo, dice, dato) in [
+        ("--seams", "1×  buscar", "\"buscar\""),
+        ("--reach", "1 exported literals", "\"buscar\""),
+        ("--bridges", "p is the only project here", "[]"),
+    ] {
         write(&dir.0, "mcview.toml", &con);
         let (code, out, err) = run(&dir.0, &[modo]);
         assert_eq!(code, 0, "{modo}: {err}");
-        assert!(out.contains(aviso), "{modo}: {out}");
+        assert!(!out.contains(aviso) && out.contains(dice), "{modo}: {out}");
         assert!(!culpa.iter().any(|c| out.contains(c)), "{modo}: {out}");
         let (code, out, err) = run(&dir.0, &[modo, "--json"]);
         assert_eq!(code, 0, "{modo}: {err}");
         serde_json::from_str::<serde_json::Value>(&out).unwrap_or_else(|e| panic!("{modo}: {e}"));
-        assert!(err.contains(aviso), "{modo}: {err}");
+        assert!(!err.contains(aviso) && out.contains(dato), "{modo}: {out}{err}");
 
         write(&dir.0, "mcview.toml", sin);
         let (_, out, err) = run(&dir.0, &[modo]);

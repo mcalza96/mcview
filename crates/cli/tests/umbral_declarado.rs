@@ -98,6 +98,38 @@ fn duplicates_respeta_el_umbral_declarado() {
 }
 
 #[test]
+fn encabezado_muestra_el_minimo_efectivo() {
+    // T-RUST-19EM (#323): con `min_statements = 2` el análisis nunca bajó
+    // de 4 (`MIN_STATEMENTS_FN`) ni el de bloques de 3
+    // (`MIN_STATEMENTS_BLOCK`), pero el encabezado decía ≥2 en ambos. El
+    // encabezado muestra el mínimo aplicado de verdad en `--duplicates`
+    // y en el resumen; con 6 declarados, muestra 6.
+    let d = proyecto("umbral-encabezado");
+    for (min_fn, min_blk, esp_fn, esp_blk) in [(2, 2, 4, 3), (6, 6, 6, 6)] {
+        write(
+            &d.0,
+            "mcview.toml",
+            &format!(
+                "[project]\nname = \"umbral\"\nroot = \".\"\nlanguage = \"python\"\n\
+                 \n[duplicates]\nmin_statements = {min_fn}\nmin_statements_block = {min_blk}\n"
+            ),
+        );
+        for args in [&["--duplicates"][..], &[][..]] {
+            let (rc, out, err) = run(&d.0, args);
+            assert_eq!(rc, 0, "{err}");
+            assert!(
+                out.contains(&format!("functions (≥{esp_fn} statements")),
+                "min_statements = {min_fn} con {args:?} dice ≥{esp_fn}:\n{out}"
+            );
+            assert!(
+                out.contains(&format!("nested blocks with ≥{esp_blk}")),
+                "min_statements_block = {min_blk} con {args:?} dice ≥{esp_blk}:\n{out}"
+            );
+        }
+    }
+}
+
+#[test]
 fn exists_respeta_el_umbral_declarado() {
     let d = proyecto("umbral-exists");
     for (min, esperado) in [

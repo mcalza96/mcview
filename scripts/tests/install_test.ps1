@@ -23,10 +23,12 @@ try {
     Where-Object { Test-Path -LiteralPath $_ } |
     Select-Object -First 1
   if (-not $Exe) {
-    Write-Host 'install_test: falta mcview.exe; compila con: cargo build -p mcview-cli -p mcview-extract'
+    Write-Host 'install_test: falta mcview.exe; compila con: cargo build -p mcview-cli'
     exit 1
   }
-  $ExtractExe = Join-Path (Split-Path -Parent $Exe) 'mcview-extract.exe'
+  # Hace de binario anterior: solo se compara su contenido, no se ejecuta.
+  $Viejo = Join-Path $Tmp 'viejo.exe'
+  Set-Content -LiteralPath $Viejo -Value 'binario anterior' -Encoding ASCII
 
   $esperada = (Select-String -Path (Join-Path $Root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 
@@ -34,12 +36,13 @@ try {
   New-Item -ItemType Directory -Path $Rel -Force | Out-Null
   Set-Content -LiteralPath (Join-Path $Rel 'LATEST') -Value '0.3.0' -Encoding ASCII
 
+  # Hasta la 0.3.2 los paquetes traian tambien mcview-extract.exe.
   function New-Release($v) {
     $stage = Join-Path $Tmp "stage\mcview-$v-$Triple"
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     Copy-Item -LiteralPath $Exe -Destination (Join-Path $stage 'mcview.exe') -Force
-    if (Test-Path -LiteralPath $ExtractExe) {
-      Copy-Item -LiteralPath $ExtractExe -Destination (Join-Path $stage 'mcview-extract.exe') -Force
+    if ($v -eq '0.2.0') {
+      Copy-Item -LiteralPath $Viejo -Destination (Join-Path $stage 'mcview-extract.exe') -Force
     }
     $dir = Join-Path $Rel "v$v"
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -115,7 +118,7 @@ try {
   # --- 3. Descarga cortada: falla sin instalar nada.
   $P3 = Join-Path $Tmp 'p3'
   New-Item -ItemType Directory -Path (Join-Path $P3 'bin') -Force | Out-Null
-  Copy-Item -LiteralPath $ExtractExe -Destination (Join-Path $P3 'bin\mcview.exe') -Force
+  Copy-Item -LiteralPath $Viejo -Destination (Join-Path $P3 'bin\mcview.exe') -Force
   $antes = (Get-FileHash -LiteralPath (Join-Path $P3 'bin\mcview.exe') -Algorithm SHA256).Hash
   $bytes = [System.IO.File]::ReadAllBytes($Zip)
   [System.IO.File]::WriteAllBytes($Zip, $bytes[0..199])
@@ -154,7 +157,7 @@ try {
   # --- 5. Reinstalar sobre una version anterior.
   $P5 = Join-Path $Tmp 'p5'
   New-Item -ItemType Directory -Path (Join-Path $P5 'bin') -Force | Out-Null
-  Copy-Item -LiteralPath $ExtractExe -Destination (Join-Path $P5 'bin\mcview.exe') -Force
+  Copy-Item -LiteralPath $Viejo -Destination (Join-Path $P5 'bin\mcview.exe') -Force
   $r = Run-Install @('-Prefix', $P5)
   Write-Host "## reinstalar sobre una version anterior (exit=$($r.Code))"
   Write-Host $r.Out
@@ -195,6 +198,39 @@ try {
     $origin = Get-Content -LiteralPath $originFile -Raw
     if ($origin -match '/v0\.2\.0/') { Ok 'instala la 0.2.0 aunque la ultima sea 0.3.0' } else { Falla "instalo otra: $origin" }
   } else { Falla 'no escribio installed-origin.txt' }
+  $Extract8 = Join-Path $P8 'bin\mcview-extract.exe'
+  if (-not (Test-Path -LiteralPath $Extract8)) { Ok 'no instala el mcview-extract.exe que trae la 0.2.0' } else { Falla 'instalo mcview-extract.exe' }
+
+  # --- 8b. Actualizar desde un instalador que ponia mcview-extract.exe: quita
+  # el suyo, y deja con un aviso el que no consta que puso.
+  Copy-Item -LiteralPath $Viejo -Destination $Extract8 -Force
+  $r = Run-Install @('-Prefix', $P8)
+  Write-Host "## actualizar con el mcview-extract del instalador (exit=$($r.Code))"
+  Write-Host $r.Out
+  if ($r.Code -eq 0) { Ok 'sale 0' } else { Falla "salio $($r.Code)" }
+  if ((Get-Content -LiteralPath $originFile -Raw) -match '/v0\.3\.0/') { Ok 'actualiza a la 0.3.0' } else { Falla 'no actualizo a la 0.3.0' }
+  if (-not (Test-Path -LiteralPath $Extract8)) { Ok 'quita el mcview-extract.exe que puso el instalador' } else { Falla 'dejo el mcview-extract.exe viejo' }
+  if ($r.Out -match 'retirado') { Ok 'dice que lo retiro' } else { Falla 'no dijo que lo retiro' }
+
+  $Ajeno = Join-Path $Tmp 'ajeno.exe'
+  Set-Content -LiteralPath $Ajeno -Value 'programa ajeno' -Encoding ASCII
+  $P8b = Join-Path $Tmp 'p8b'
+  $r = Run-Install @('-Prefix', $P8b, '-Version', '0.2.0')
+  $P8c = Join-Path $Tmp 'p8c'
+  New-Item -ItemType Directory -Path (Join-Path $P8c 'bin') -Force | Out-Null
+  foreach ($caso in @(@('ajeno', $P8b, $Ajeno), @('sin rastro', $P8c, $Viejo))) {
+    $dest = Join-Path $caso[1] 'bin\mcview-extract.exe'
+    Copy-Item -LiteralPath $caso[2] -Destination $dest -Force
+    $r = Run-Install @('-Prefix', $caso[1])
+    Write-Host "## mcview-extract $($caso[0]) (exit=$($r.Code))"
+    Write-Host $r.Out
+    if ($r.Code -eq 0) { Ok "$($caso[0]): sale 0" } else { Falla "$($caso[0]): salio $($r.Code)" }
+    if ((Test-Path -LiteralPath $dest) -and
+        ((Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $caso[2]).Hash)) {
+      Ok "$($caso[0]): queda intacto"
+    } else { Falla "$($caso[0]): lo toco" }
+    if ($r.Out -match 'no consta') { Ok "$($caso[0]): avisa" } else { Falla "$($caso[0]): no aviso" }
+  }
 
   # --- 9. Prefijo por variable de entorno.
   $P9 = Join-Path $Tmp 'p9'

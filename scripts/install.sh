@@ -8,7 +8,7 @@
 #
 # Opciones:
 #   --version X.Y.Z   release a instalar (default: la última publicada)
-#   --prefix DIR      prefijo; los binarios van a DIR/bin (default ~/.local)
+#   --prefix DIR      prefijo; el binario va a DIR/bin (default ~/.local)
 #   --target TRIPLE   objetivo a descargar (default: detectado con uname)
 #   --base URL        base de las descargas (default: releases de GitHub)
 #   --from-source     compila este checkout con cargo e instala (como antes)
@@ -46,7 +46,7 @@ Uso:
 
 Opciones:
   --version X.Y.Z   release a instalar (default: la última publicada)
-  --prefix DIR      prefijo; los binarios van a DIR/bin (default ~/.local)
+  --prefix DIR      prefijo; el binario va a DIR/bin (default ~/.local)
   --target TRIPLE   objetivo a descargar (default: detectado con uname)
   --base URL        base de las descargas (default: releases de GitHub)
   --from-source     compila este checkout con cargo e instala (como antes)
@@ -251,6 +251,46 @@ backup_prev() {
   fi
 }
 
+# mcview-extract se retiró después de la 0.3.2: ya no se instala. ¿El que
+# está en $BIN_DIR es, byte a byte, el que copió este instalador?
+extract_propio() { # <carpeta temporal, sin crear>
+  _viejo=$BIN_DIR/mcview-extract
+  [ -f "$_viejo" ] && [ ! -L "$_viejo" ] || return 1
+  _suma=$(sha256_of "$_viejo") || return 1
+  # Desde el código: quedó anotado y salió de target/release.
+  if [ "$FROM_SOURCE" = 1 ] && [ -f "$TARGET_DIR/mcview-extract" ] \
+    && grep -q '^mcview-extract ' "$STATE_DIR/installed-version.txt" 2>/dev/null \
+    && [ "$(sha256_of "$TARGET_DIR/mcview-extract")" = "$_suma" ]; then
+    return 0
+  fi
+  # Desde una release: quedó anotado de dónde se bajó y su sha256. Se baja
+  # de nuevo y se compara con el que traía.
+  [ -s "$STATE_DIR/installed-origin.txt" ] && [ -s "$STATE_DIR/installed-sha.txt" ] || return 1
+  mkdir "$1" || return 1
+  fetch "$(head -n 1 "$STATE_DIR/installed-origin.txt")" "$1/previo.tar.gz" 2>/dev/null || return 1
+  [ "$(sha256_of "$1/previo.tar.gz")" = "$(head -n 1 "$STATE_DIR/installed-sha.txt")" ] || return 1
+  tar -xzf "$1/previo.tar.gz" -C "$1" 2>/dev/null || return 1
+  _previo=$(find "$1" -type f -name mcview-extract | head -n 1)
+  [ -n "$_previo" ] && [ "$(sha256_of "$_previo")" = "$_suma" ]
+}
+
+# Quita el mcview-extract de una versión anterior. Si no consta que lo puso
+# el instalador, lo deja y avisa. Va antes de reescribir $STATE_DIR.
+retirar_extract() { # <carpeta temporal, sin crear>
+  _viejo=$BIN_DIR/mcview-extract
+  [ -e "$_viejo" ] || [ -L "$_viejo" ] || return 0
+  if extract_propio "$1" && rm -f "$_viejo"; then
+    log "retirado $_viejo: mcview ya no lo trae"
+  else
+    log "aviso: mcview ya no trae mcview-extract y $_viejo queda como está:"
+    log "  no consta que lo pusiera este instalador. Si es de mcview, bórralo a mano."
+  fi
+}
+
+# Lo que puso este instalador. Sin este archivo, lo puso uno de la 0.3.2 o
+# anterior, que además instalaba mcview-extract (lo lee uninstall.sh).
+anotar_instalados() { printf 'mcview\n' > "$STATE_DIR/installed-files.txt"; }
+
 install_from_release() {
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/mcview-install.XXXXXX") \
     || die "no se pudo crear un directorio temporal"
@@ -292,11 +332,9 @@ install_from_release() {
     || die "no se pudo descomprimir $ASSET (¿descarga cortada?). No se instaló nada."
   SRC=$(find "$TMP/x" -type f -name mcview | head -n 1)
   [ -n "$SRC" ] || die "$ASSET no trae el binario mcview. No se instaló nada."
-  SRC_EXTRACT=$(find "$TMP/x" -type f -name mcview-extract | head -n 1)
 
   mkdir -p "$BIN_DIR" "$STATE_DIR"
   backup_prev mcview
-  backup_prev mcview-extract
   stage_bin() { # <origen> <nombre>
     _tmp=$BIN_DIR/.$2.tmp.$$
     cp "$1" "$_tmp" || { rm -f "$_tmp"; die "no se pudo copiar $1 a $BIN_DIR"; }
@@ -309,21 +347,13 @@ install_from_release() {
     log "instalado $BIN_DIR/$2"
   }
   stage_bin "$SRC" mcview
-  if [ -n "$SRC_EXTRACT" ]; then
-    # mcview-extract no acepta --version: se prueba sobre un directorio vacío.
-    mkdir "$TMP/empty"
-    _tmp=$BIN_DIR/.mcview-extract.tmp.$$
-    cp "$SRC_EXTRACT" "$_tmp" && chmod 755 "$_tmp" \
-      && "$_tmp" "$TMP/empty" >/dev/null 2>&1 \
-      && mv -f "$_tmp" "$BIN_DIR/mcview-extract" \
-      && log "instalado $BIN_DIR/mcview-extract" \
-      || { rm -f "$_tmp"; log "aviso: mcview-extract no pasó la prueba; queda el anterior"; }
-  fi
+  retirar_extract "$TMP/previo"
 
   INSTALLED=$(tr -d '\r\n' < "$TMP/version.out")
   printf '%s\n' "$ACTUAL" > "$STATE_DIR/installed-sha.txt"
   printf 'mcview %s\n' "$INSTALLED" > "$STATE_DIR/installed-version.txt"
   printf '%s\n' "$URL" > "$STATE_DIR/installed-origin.txt"
+  anotar_instalados
   report_final "$INSTALLED"
 }
 
@@ -344,23 +374,22 @@ install_from_source() {
     echo "$_v"
   }
   CLI_VERSION=$(version_de "$ROOT/crates/cli/Cargo.toml")
-  EXTRACT_VERSION=$(version_de "$ROOT/crates/extract/Cargo.toml")
   GIT_SHA=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "sin-git")
 
-  log "compilando release (mcview $CLI_VERSION, mcview-extract $EXTRACT_VERSION, sha $GIT_SHA)..."
-  cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p mcview-cli -p mcview-extract
+  log "compilando release (mcview $CLI_VERSION, sha $GIT_SHA)..."
+  cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p mcview-cli
 
-  for bin in mcview mcview-extract; do
-    [ -x "$TARGET_DIR/$bin" ] || die "falta $TARGET_DIR/$bin tras compilar"
-  done
+  [ -x "$TARGET_DIR/mcview" ] || die "falta $TARGET_DIR/mcview tras compilar"
 
   mkdir -p "$BIN_DIR" "$STATE_DIR"
 
+  PROBE=$(mktemp -d "${TMPDIR:-/tmp}/mcview-install-probe.XXXXXX")
+  trap 'rm -rf "$PROBE"' EXIT INT TERM HUP
   backup_prev mcview
-  backup_prev mcview-extract
+  retirar_extract "$PROBE/previo"
   printf '%s\n' "$GIT_SHA" > "$STATE_DIR/installed-sha.txt"
-  printf 'mcview %s\nmcview-extract %s\n' "$CLI_VERSION" "$EXTRACT_VERSION" \
-    > "$STATE_DIR/installed-version.txt"
+  printf 'mcview %s\n' "$CLI_VERSION" > "$STATE_DIR/installed-version.txt"
+  anotar_instalados
 
   # Instalación atómica (tmp + rename en el mismo directorio).
   install_bin() {
@@ -372,16 +401,12 @@ install_from_source() {
     log "instalado $BIN_DIR/$_name"
   }
   install_bin mcview
-  install_bin mcview-extract
 
   # Verificación.
   fail() { die "VERIFICACIÓN FALLÓ: $1"; }
   [ -x "$BIN_DIR/mcview" ] || fail "$BIN_DIR/mcview no es ejecutable"
-  [ -x "$BIN_DIR/mcview-extract" ] || fail "$BIN_DIR/mcview-extract no es ejecutable"
   "$BIN_DIR/mcview" --help >/dev/null 2>&1 || fail "mcview --help salió != 0"
 
-  PROBE=$(mktemp -d "${TMPDIR:-/tmp}/mcview-install-probe.XXXXXX")
-  trap 'rm -rf "$PROBE"' EXIT INT TERM HUP
   printf '%s\n%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
@@ -394,13 +419,6 @@ install_from_source() {
   done
   TOOL_COUNT=$(printf '%s\n' "$TOOLS_EXPECTED" | wc -l | tr -d ' ')
   log "mcview --mcp tools/list OK ($TOOL_COUNT herramientas)"
-
-  mkdir "$PROBE/empty"
-  "$BIN_DIR/mcview-extract" "$PROBE/empty" > "$PROBE/extract.out" 2> "$PROBE/extract.err" \
-    || fail "mcview-extract sobre un directorio vacío salió != 0"
-  EXTRACT_OUT=$(tr -d '[:space:]' < "$PROBE/extract.out")
-  [ "$EXTRACT_OUT" = "{}" ] || fail "mcview-extract sobre vacío emitió: $EXTRACT_OUT"
-  log "mcview-extract OK (directorio vacío -> {})"
 
   report_final "$CLI_VERSION"
   echo

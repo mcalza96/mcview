@@ -8,7 +8,7 @@
 #
 # Opciones:
 #   -Version X.Y.Z   release a instalar (default: la ultima publicada)
-#   -Prefix DIR      prefijo; los binarios van a DIR\bin (default %USERPROFILE%\.local)
+#   -Prefix DIR      prefijo; el binario va a DIR\bin (default %USERPROFILE%\.local)
 #   -Target TRIPLE   objetivo a descargar (default: x86_64-pc-windows-msvc)
 #   -Base URL        base de las descargas (default: releases de GitHub)
 #   -FromSource      compila este checkout con cargo e instala (como antes)
@@ -107,6 +107,47 @@ function Install-Exe($src, $name, $checkArgs) {
   Write-Log "instalado $dest"
 }
 
+# mcview-extract se retiro despues de la 0.3.2: ya no se instala. El que
+# esta en $BinDir es, byte a byte, el que copio este instalador? Consta de
+# donde se bajo y su sha256: se baja de nuevo y se compara con el que traia.
+# (Desde el codigo no quedaba rastro en Windows.)
+function Test-OwnExtract($exe, $dir) {
+  $originFile = Join-Path $StateDir 'installed-origin.txt'
+  $shaFile = Join-Path $StateDir 'installed-sha.txt'
+  if (-not (Test-Path -LiteralPath $originFile) -or -not (Test-Path -LiteralPath $shaFile)) { return $false }
+  try {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $zip = Join-Path $dir 'previo.zip'
+    Get-File ((Get-Content -LiteralPath $originFile -TotalCount 1).Trim()) $zip
+    $sha = (Get-Content -LiteralPath $shaFile -TotalCount 1).Trim()
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) { return $false }
+    $expand = Join-Path $dir 'x'
+    Expand-Archive -LiteralPath $zip -DestinationPath $expand -Force
+    $previo = Get-ChildItem -LiteralPath $expand -Recurse -Filter 'mcview-extract.exe' -File | Select-Object -First 1
+    if (-not $previo) { return $false }
+    return (Get-FileHash -LiteralPath $previo.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+  } catch {
+    return $false
+  }
+}
+
+# Quita el mcview-extract de una version anterior. Si no consta que lo puso
+# el instalador, lo deja y avisa. Va antes de reescribir $StateDir.
+function Remove-OldExtract($dir) {
+  $exe = Join-Path $BinDir 'mcview-extract.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { return }
+  if (Test-OwnExtract $exe $dir) {
+    try {
+      Remove-Item -LiteralPath $exe -Force
+      Write-Log "retirado ${exe}: mcview ya no lo trae"
+    } catch {
+      Write-Log "aviso: mcview ya no trae mcview-extract y no se pudo borrar $exe (esta en uso?). Borralo a mano. Detalle: $_"
+    }
+  } else {
+    Write-Log "aviso: mcview ya no trae mcview-extract y $exe queda como esta: no consta que lo pusiera este instalador. Si es de mcview, borralo a mano."
+  }
+}
+
 function Install-FromSource {
   if (-not $PSScriptRoot) {
     Die "-FromSource necesita el repo: clonalo y corre scripts\install.ps1 -FromSource"
@@ -115,11 +156,16 @@ function Install-FromSource {
   if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     Die "falta cargo en el PATH. Instala la release sin compilar: irm https://raw.githubusercontent.com/$Repo/main/scripts/install.ps1 | iex"
   }
-  & cargo build --release --locked --manifest-path (Join-Path $root 'Cargo.toml') -p mcview-cli -p mcview-extract
+  & cargo build --release --locked --manifest-path (Join-Path $root 'Cargo.toml') -p mcview-cli
   if ($LASTEXITCODE -ne 0) { Die "cargo build fallo" }
   New-Item -ItemType Directory -Force -Path $BinDir, $StateDir | Out-Null
   Install-Exe (Join-Path $root 'target\release\mcview.exe') 'mcview' @('--version')
-  Install-Exe (Join-Path $root 'target\release\mcview-extract.exe') 'mcview-extract' @()
+  $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("mcview-install-" + [guid]::NewGuid().ToString('N'))
+  try {
+    Remove-OldExtract $tmp
+  } finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 
 function Install-FromRelease {
@@ -161,11 +207,10 @@ function Install-FromRelease {
     }
     $exe = Get-ChildItem -LiteralPath $expand -Recurse -Filter 'mcview.exe' -File | Select-Object -First 1
     if (-not $exe) { Die "$asset no trae el binario mcview.exe. No se instalo nada." }
-    $extractExe = Get-ChildItem -LiteralPath $expand -Recurse -Filter 'mcview-extract.exe' -File | Select-Object -First 1
 
     New-Item -ItemType Directory -Force -Path $BinDir, $StateDir | Out-Null
     Install-Exe ($exe.FullName) 'mcview' @('--version')
-    if ($extractExe) { Install-Exe ($extractExe.FullName) 'mcview-extract' @() }
+    Remove-OldExtract (Join-Path $Tmp 'previo')
 
     $installed = (& (Join-Path $BinDir 'mcview.exe') --version | Out-String).Trim()
     Set-Content -LiteralPath (Join-Path $StateDir 'installed-version.txt') -Value "mcview $installed" -Encoding ASCII

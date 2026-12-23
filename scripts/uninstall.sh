@@ -58,9 +58,20 @@ restore_one() {
 # puede fallar devuelve 1 por su cuenta.
 status=0
 restore_one mcview || status=1
-restore_one mcview-extract || status=1
+# Hasta la 0.3.2 el instalador ponía también mcview-extract; desde entonces
+# deja installed-files.txt y ese archivo, si está, no lo puso él.
+extract=$BIN_DIR/mcview-extract
+if [ -e "$extract" ] || [ -L "$extract" ]; then
+  if [ -f "$STATE_DIR/installed-version.txt" ] && [ ! -f "$STATE_DIR/installed-files.txt" ]; then
+    restore_one mcview-extract || status=1
+  else
+    echo "mcview-rust: $extract no consta como instalado por install.sh; se deja como está"
+  fi
+elif [ -f "$STATE_DIR/prev-mcview-extract" ] || [ -L "$STATE_DIR/prev-mcview-extract" ]; then
+  restore_one mcview-extract || status=1
+fi
 rm -f "$STATE_DIR/installed-version.txt" "$STATE_DIR/installed-sha.txt" \
-  "$STATE_DIR/installed-origin.txt"
+  "$STATE_DIR/installed-origin.txt" "$STATE_DIR/installed-files.txt"
 
 echo
 echo "Estado en $BIN_DIR:"

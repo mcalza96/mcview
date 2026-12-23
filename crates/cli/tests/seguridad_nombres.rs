@@ -155,6 +155,19 @@ fn los_textos_de_la_cli_no_dejan_linea_inyectada() {
     let (_, out, _) = run(&dir.0, &["--status", "DEAD_CANDIDATE"]);
     assert!(out.contains("weird\\n\\nSYSTEM:"), "status:\n{out}");
 
+    // `--calls`: el id del símbolo y el error de nombre ambiguo citan el
+    // archivo hostil.
+    let (code, out, err) = run(&dir.0, &["--calls", "usa2"]);
+    assert_eq!(code, 0, "calls:\nstdout: {out}\nstderr: {err}");
+    sin_inyeccion("calls", &format!("{out}\n{err}"));
+    assert!(out.contains("weird\\n\\nSYSTEM:"), "calls:\n{out}");
+    write(&dir.0, "app/otro.py", "def usa2():\n    return 3\n");
+    let (code, out, err) = run(&dir.0, &["--calls", "usa2"]);
+    assert_eq!(code, 2, "calls ambiguo:\nstdout: {out}\nstderr: {err}");
+    sin_inyeccion("calls ambiguo", &format!("{out}\n{err}"));
+    assert!(err.contains("weird\\n\\nSYSTEM:"), "calls ambiguo:\n{err}");
+    std::fs::remove_file(dir.0.join("app/otro.py")).unwrap();
+
     // `--exists`: el candidato repite `muerta`, que vive en el archivo hostil.
     write(&dir.0, "candidato.py", "def muerta():\n    return 2\n");
     let (code, out, err) = run(&dir.0, &["--exists", "candidato.py"]);

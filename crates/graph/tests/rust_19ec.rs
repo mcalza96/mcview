@@ -18,57 +18,14 @@
 //! 4. Un símbolo privado no recibe aristas desde otro crate (comparado
 //!    con su gemelo `pub`, que sí las recibe).
 
+mod common;
+use common::config;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use mcview_extract::extract_rust_for_path;
-use mcview_facts::{Config, FileFacts};
+use mcview_facts::FileFacts;
 use mcview_graph::{build, Graph};
-
-fn config(root: PathBuf, superficie: (&str, &str)) -> Config {
-    Config {
-        name: "fixture".to_owned(),
-        root,
-        language: "rust".to_owned(),
-        root_decorators: BTreeSet::new(),
-        route_methods: BTreeSet::new(),
-        route_objects: BTreeSet::new(),
-        route_object_prefixes: Vec::new(),
-        plugin_entrypoints: Default::default(),
-        root_dirs: Vec::new(),
-        product_dirs: Vec::new(),
-        external_dirs: Vec::new(),
-        excluded_patterns: Vec::new(),
-        ignored_dirs: BTreeSet::new(),
-        areas: BTreeMap::new(),
-        modules: BTreeMap::new(),
-        crosscutting_modules: Vec::new(),
-        exclude_duplicates: Vec::new(),
-        seams: toml::Value::Table(Default::default()),
-        services: toml::Value::Table(Default::default()),
-        observability: Vec::new(),
-        transport: Vec::new(),
-        locks: Vec::new(),
-        surfaces: BTreeMap::from([(
-            superficie.0.to_owned(),
-            vec![superficie.1.to_owned()],
-        )]),
-        dispatch: toml::Value::Table(Default::default()),
-        min_statements: 4,
-        min_statements_block: 3,
-        jaccard_threshold: 0.80,
-        primitives: Default::default(),
-        generated_dirs: mcview_facts::generated::DEFAULT_GENERATED_DIRS
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        generated_files: mcview_facts::generated::DEFAULT_GENERATED_FILES
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        latency_sinks: Default::default(),
-    }
-}
 
 /// Escribe un workspace temporal y devuelve (dir, grafo). `superficie` es
 /// el `bin`→objetivo de la config (p. ej. `crates/app19ec/src/main.rs:
@@ -89,7 +46,10 @@ fn workspace(nombre: &str, files: &[(&str, &str)], superficie: (&str, &str)) -> 
             map.insert((*p).to_owned(), f);
         }
     }
-    let g = build(&map, &config(d.clone(), superficie));
+    let mut cfg = config(vec![(superficie.0, vec![superficie.1.to_owned()])]);
+    cfg.root = d.clone();
+    cfg.language = "rust".to_owned();
+    let g = build(&map, &cfg);
     (d, g)
 }
 

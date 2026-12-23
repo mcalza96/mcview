@@ -1,24 +1,24 @@
 #!/bin/sh
-# Instala mcview sin compilar: descarga la última release publicada para
-# este sistema, verifica su sha256 y la deja en $PREFIX/bin (T-RUST-19DO).
+# Installs mcview without building: downloads the latest published release
+# for this system, verifies its sha256 and puts it in $PREFIX/bin.
 #
-# Uso:
+# Usage:
 #   curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh
-#   sh scripts/install.sh [opciones]
+#   sh scripts/install.sh [options]
 #
-# Opciones:
-#   --version X.Y.Z   release a instalar (default: la última publicada)
-#   --prefix DIR      prefijo; el binario va a DIR/bin (default ~/.local)
-#   --target TRIPLE   objetivo a descargar (default: detectado con uname)
-#   --base URL        base de las descargas (default: releases de GitHub)
-#   --from-source     compila este checkout con cargo e instala (como antes)
-#   -h, --help        esta ayuda
+# Options:
+#   --version X.Y.Z   release to install (default: the latest published)
+#   --prefix DIR      prefix; the binary goes to DIR/bin (default ~/.local)
+#   --target TRIPLE   target to download (default: detected with uname)
+#   --base URL        download base (default: GitHub releases)
+#   --from-source     builds this checkout with cargo and installs it (as before)
+#   -h, --help        this help
 #
-# Variables equivalentes: MCVIEW_VERSION, MCVIEW_INSTALL_PREFIX,
+# Equivalent variables: MCVIEW_VERSION, MCVIEW_INSTALL_PREFIX,
 # MCVIEW_TARGET, MCVIEW_RELEASE_BASE, MCVIEW_FROM_SOURCE=1.
 #
-# No pide privilegios de administrador, no envía datos y no toca la
-# configuración de ningún agente.
+# It asks for no administrator privileges, sends no data and does not
+# touch any agent's configuration.
 set -eu
 
 REPO=mcalza96/mcview
@@ -37,54 +37,54 @@ die() { err "$@"; exit 1; }
 
 usage() {
   cat <<'EOF'
-Instala mcview sin compilar: descarga la última release publicada para
-este sistema, verifica su sha256 y la deja en $PREFIX/bin.
+Installs mcview without building: downloads the latest published release
+for this system, verifies its sha256 and puts it in $PREFIX/bin.
 
-Uso:
+Usage:
   curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh
-  sh scripts/install.sh [opciones]
+  sh scripts/install.sh [options]
 
-Opciones:
-  --version X.Y.Z   release a instalar (default: la última publicada)
-  --prefix DIR      prefijo; el binario va a DIR/bin (default ~/.local)
-  --target TRIPLE   objetivo a descargar (default: detectado con uname)
-  --base URL        base de las descargas (default: releases de GitHub)
-  --from-source     compila este checkout con cargo e instala (como antes)
-  -h, --help        esta ayuda
+Options:
+  --version X.Y.Z   release to install (default: the latest published)
+  --prefix DIR      prefix; the binary goes to DIR/bin (default ~/.local)
+  --target TRIPLE   target to download (default: detected with uname)
+  --base URL        download base (default: GitHub releases)
+  --from-source     builds this checkout with cargo and installs it (as before)
+  -h, --help        this help
 
-Variables equivalentes: MCVIEW_VERSION, MCVIEW_INSTALL_PREFIX,
+Equivalent variables: MCVIEW_VERSION, MCVIEW_INSTALL_PREFIX,
 MCVIEW_TARGET, MCVIEW_RELEASE_BASE, MCVIEW_FROM_SOURCE=1.
 EOF
 }
 
-# --- Argumentos.
+# --- Arguments.
 while [ $# -gt 0 ]; do
   case $1 in
     --version)
-      [ $# -ge 2 ] || die "falta el valor de --version"
+      [ $# -ge 2 ] || die "missing value for --version"
       VERSION=$2; shift 2 ;;
     --version=*) VERSION=${1#*=}; shift ;;
     --prefix)
-      [ $# -ge 2 ] || die "falta el valor de --prefix"
+      [ $# -ge 2 ] || die "missing value for --prefix"
       PREFIX_ARG=$2; shift 2 ;;
     --prefix=*) PREFIX_ARG=${1#*=}; shift ;;
     --target)
-      [ $# -ge 2 ] || die "falta el valor de --target"
+      [ $# -ge 2 ] || die "missing value for --target"
       TARGET=$2; shift 2 ;;
     --target=*) TARGET=${1#*=}; shift ;;
     --base)
-      [ $# -ge 2 ] || die "falta el valor de --base"
+      [ $# -ge 2 ] || die "missing value for --base"
       BASE=$2; shift 2 ;;
     --base=*) BASE=${1#*=}; shift ;;
     --from-source) FROM_SOURCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    *) die "opción desconocida: $1 (usa --help)" ;;
+    *) die "unknown option: $1 (use --help)" ;;
   esac
 done
 
 PREFIX=${PREFIX_ARG:-${MCVIEW_INSTALL_PREFIX:-}}
 if [ -z "$PREFIX" ]; then
-  [ -n "${HOME:-}" ] || die "HOME no está definido; fija --prefix DIR"
+  [ -n "${HOME:-}" ] || die "HOME is not set; set --prefix DIR"
   PREFIX=$HOME/.local
 fi
 BIN_DIR=$PREFIX/bin
@@ -92,7 +92,7 @@ STATE_DIR=$PREFIX/share/mcview-rust
 
 is_http() { case $1 in http://*|https://*) return 0 ;; esac; return 1; }
 
-# Descarga una URL http(s)/file:// o copia una ruta local.
+# Download an http(s)/file:// URL, or copy a local path.
 fetch() {
   _url=$1
   _dest=$2
@@ -103,7 +103,7 @@ fetch() {
       elif command -v wget >/dev/null 2>&1; then
         wget -q -O "$_dest" "$_url"
       else
-        err "no hay curl ni wget para descargar $_url"
+        err "no curl or wget to download $_url"
         return 1
       fi
       ;;
@@ -128,8 +128,8 @@ detect_target() {
     echo "$TARGET"
     return 0
   fi
-  _os=$(uname -s 2>/dev/null || echo desconocido)
-  _arch=$(uname -m 2>/dev/null || echo desconocida)
+  _os=$(uname -s 2>/dev/null || echo unknown)
+  _arch=$(uname -m 2>/dev/null || echo unknown)
   case $_os/$_arch in
     Darwin/arm64|Darwin/aarch64) echo aarch64-apple-darwin ;;
     Darwin/x86_64) echo x86_64-apple-darwin ;;
@@ -139,18 +139,18 @@ detect_target() {
 }
 
 sin_binario() {
-  _os=$(uname -s 2>/dev/null || echo desconocido)
-  _arch=$(uname -m 2>/dev/null || echo desconocida)
-  err "no hay binario publicado para este sistema ($_os/$_arch${TARGET:+, objetivo $TARGET})."
-  err "Objetivos publicados: $SUPPORTED_TARGETS"
-  err "Revisa $RELEASES_PAGE o instala desde el código:"
+  _os=$(uname -s 2>/dev/null || echo unknown)
+  _arch=$(uname -m 2>/dev/null || echo unknown)
+  err "no published binary for this system ($_os/$_arch${TARGET:+, target $TARGET})."
+  err "Published targets: $SUPPORTED_TARGETS"
+  err "See $RELEASES_PAGE, or install from source:"
   err "  git clone https://github.com/$REPO && cd mcview && scripts/install.sh --from-source"
   exit 1
 }
 
-# La última versión, desde el redirect de /releases/latest: curl lo sigue
-# y dice la URL final; wget imprime las cabeceras y la última Location es
-# esa misma URL. Con ninguno de los dos no hay forma de averiguarla.
+# The latest version, from the /releases/latest redirect: curl follows it
+# and reports the final URL; wget prints the headers and the last Location
+# is that same URL. With neither there is no way to find it out.
 latest_tag() {
   _page=$1
   if command -v curl >/dev/null 2>&1; then
@@ -159,7 +159,7 @@ latest_tag() {
     _url=$(wget -S -O /dev/null "$_page/latest" 2>&1 \
       | sed -n 's/^[[:space:]]*[Ll]ocation:[[:space:]]*//p' | tr -d '\r' | tail -n 1)
   else
-    err "no hay curl ni wget para averiguar la última versión"
+    err "no curl or wget to find the latest version"
     return 1
   fi
   _tag=${_url##*/}
@@ -173,8 +173,8 @@ latest_version() {
     echo "${VERSION#v}"
     return 0
   fi
-  # Un espejo puede publicar LATEST; GitHub no, y ahí se sigue el redirect
-  # de /releases/latest (sin la API, que tiene límite de peticiones).
+  # A mirror may publish LATEST; GitHub does not, and there the redirect
+  # of /releases/latest is followed (not the API, which is rate-limited).
   if fetch "$BASE/LATEST" "$TMP/latest" 2>/dev/null; then
     _v=$(head -n 1 "$TMP/latest" | sed 's/^v//' | tr -d ' \r')
     if [ -n "$_v" ]; then
@@ -191,7 +191,7 @@ latest_version() {
   return 1
 }
 
-# ¿Dos rutas son el mismo archivo? Compara el directorio resuelto y el nombre.
+# Are two paths the same file? Compare the resolved directory and the name.
 same_file() {
   _d1=$(CDPATH= cd -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
   _d2=$(CDPATH= cd -- "$(dirname -- "$2")" 2>/dev/null && pwd -P) || return 1
@@ -203,38 +203,51 @@ path_has() {
   return 1
 }
 
+# The next command to run: the full path to the installed binary, quoted
+# when it holds characters a shell would split or expand on. It is only
+# printed, never run: setup asks before it touches anything.
+setup_cmd() {
+  _bin=$BIN_DIR/mcview
+  case $_bin in
+    *[!A-Za-z0-9_@%+=:,./-]*)
+      _quoted=$(printf '%s' "$_bin" | sed 's/\\/\\\\/g; s/"/\\"/g; s/`/\\`/g; s/\$/\\$/g')
+      printf '"%s" setup' "$_quoted" ;;
+    *) printf '%s setup' "$_bin" ;;
+  esac
+}
+
 report_final() {
   _installed=$1
   echo
-  log "mcview $_installed instalado en $BIN_DIR/mcview"
+  log "mcview $_installed installed at $BIN_DIR/mcview"
   if [ -z "${PATH:-}" ]; then
-    echo "PATH: no está definido. Agrega esta línea a tu ~/.profile (o ~/.zshrc):"
+    echo "PATH: PATH is not set. Add this line to your ~/.profile (or ~/.zshrc):"
     echo "  export PATH=\"$BIN_DIR:\$PATH\""
-    return 0
-  fi
-  _found=$(command -v mcview 2>/dev/null || true)
-  if [ -z "$_found" ]; then
-    echo "PATH: $BIN_DIR no está en tu PATH. Agrega esta línea a tu ~/.profile (o ~/.zshrc):"
-    echo "  export PATH=\"$BIN_DIR:\$PATH\""
-    echo "  (en zsh, ~/.zshrc; en bash, ~/.bashrc o ~/.profile)"
-  elif same_file "$_found" "$BIN_DIR/mcview"; then
-    echo "PATH: OK ($BIN_DIR)"
   else
-    echo "OJO: otro mcview en $_found tapa al recién instalado ($BIN_DIR/mcview)."
-    echo "  Quita esa carpeta del PATH o desinstala esa versión."
-    if ! path_has "$BIN_DIR"; then
-      echo "  O ponlo primero con esta línea:"
+    _found=$(command -v mcview 2>/dev/null || true)
+    if [ -z "$_found" ]; then
+      echo "PATH: $BIN_DIR is not in your PATH. Add this line to your ~/.profile (or ~/.zshrc):"
       echo "  export PATH=\"$BIN_DIR:\$PATH\""
+      echo "  (in zsh, ~/.zshrc; in bash, ~/.bashrc or ~/.profile)"
+    elif same_file "$_found" "$BIN_DIR/mcview"; then
+      echo "PATH: OK ($BIN_DIR)"
+    else
+      echo "WARNING: another mcview at $_found shadows the newly installed one ($BIN_DIR/mcview)."
+      echo "  Remove that folder from PATH, or uninstall that version."
+      if ! path_has "$BIN_DIR"; then
+        echo "  Or put the new folder first with this line:"
+        echo "  export PATH=\"$BIN_DIR:\$PATH\""
+      fi
     fi
   fi
-  echo "Siguiente paso: mcview --init (dentro de tu proyecto)"
+  echo "Next step: $(setup_cmd) (in your project)"
 }
 
-# Respaldo del binario anterior (solo la primera vez: al reinstalar sobre
-# Rust no se pisa el respaldo de Python/pipx). Se respalda si lo anterior es
-# un symlink o un script con shebang de python; un binario Mach-O/ELF previo
-# no se respalda (uninstall.sh cae entonces a re-enlazar el venv de pipx o a
-# reinstalarlo editable).
+# Backup of the previous binary (only the first time: reinstalling over
+# Rust does not overwrite the Python/pipx backup). It backs up a previous
+# symlink or python-shebang script; a previous Mach-O/ELF binary is not
+# backed up (uninstall.sh then falls back to re-linking the pipx venv or
+# reinstalling it editable).
 backup_prev() {
   _name=$1
   _dest=$BIN_DIR/$_name
@@ -242,29 +255,29 @@ backup_prev() {
   if [ -e "$_backup" ] || [ -L "$_backup" ]; then return 0; fi
   if [ -L "$_dest" ]; then
     cp -P "$_dest" "$_backup"
-    log "respaldo $_dest (symlink) -> $_backup"
+    log "backed up $_dest (symlink) -> $_backup"
   elif [ -f "$_dest" ] && head -n 1 "$_dest" 2>/dev/null | grep -q python; then
     cp -P "$_dest" "$_backup"
-    log "respaldo $_dest (script python) -> $_backup"
+    log "backed up $_dest (python script) -> $_backup"
   elif [ -e "$_dest" ]; then
-    log "$_dest ya existe y no es symlink ni script python; no se respalda (rollback vía pipx, ver uninstall.sh)"
+    log "$_dest already exists and is neither a symlink nor a python script; not backed up (pipx rollback, see uninstall.sh)"
   fi
 }
 
-# mcview-extract se retiró después de la 0.3.2: ya no se instala. ¿El que
-# está en $BIN_DIR es, byte a byte, el que copió este instalador?
+# mcview-extract was retired after 0.3.2: it is no longer installed. Is
+# the one in $BIN_DIR, byte for byte, the one this installer copied?
 extract_propio() { # <carpeta temporal, sin crear>
   _viejo=$BIN_DIR/mcview-extract
   [ -f "$_viejo" ] && [ ! -L "$_viejo" ] || return 1
   _suma=$(sha256_of "$_viejo") || return 1
-  # Desde el código: quedó anotado y salió de target/release.
+  # From source: it was recorded and came out of target/release.
   if [ "$FROM_SOURCE" = 1 ] && [ -f "$TARGET_DIR/mcview-extract" ] \
     && grep -q '^mcview-extract ' "$STATE_DIR/installed-version.txt" 2>/dev/null \
     && [ "$(sha256_of "$TARGET_DIR/mcview-extract")" = "$_suma" ]; then
     return 0
   fi
-  # Desde una release: quedó anotado de dónde se bajó y su sha256. Se baja
-  # de nuevo y se compara con el que traía.
+  # From a release: where it was downloaded from and its sha256 were
+  # recorded. It is downloaded again and compared with the one it brought.
   [ -s "$STATE_DIR/installed-origin.txt" ] && [ -s "$STATE_DIR/installed-sha.txt" ] || return 1
   mkdir "$1" || return 1
   fetch "$(head -n 1 "$STATE_DIR/installed-origin.txt")" "$1/previo.tar.gz" 2>/dev/null || return 1
@@ -274,77 +287,78 @@ extract_propio() { # <carpeta temporal, sin crear>
   [ -n "$_previo" ] && [ "$(sha256_of "$_previo")" = "$_suma" ]
 }
 
-# Quita el mcview-extract de una versión anterior. Si no consta que lo puso
-# el instalador, lo deja y avisa. Va antes de reescribir $STATE_DIR.
+# Removes the mcview-extract of a previous version. If there is no record
+# that the installer put it there, it is left and a warning is printed.
+# Runs before $STATE_DIR is rewritten.
 retirar_extract() { # <carpeta temporal, sin crear>
   _viejo=$BIN_DIR/mcview-extract
   [ -e "$_viejo" ] || [ -L "$_viejo" ] || return 0
   if extract_propio "$1" && rm -f "$_viejo"; then
-    log "retirado $_viejo: mcview ya no lo trae"
+    log "removed $_viejo: mcview no longer ships it"
   else
-    log "aviso: mcview ya no trae mcview-extract y $_viejo queda como está:"
-    log "  no consta que lo pusiera este instalador. Si es de mcview, bórralo a mano."
+    log "warning: mcview no longer ships mcview-extract and $_viejo is left as it is:"
+    log "  there is no record that this installer put it there. Delete it by hand if it is mcview's."
   fi
 }
 
-# Lo que puso este instalador. Sin este archivo, lo puso uno de la 0.3.2 o
-# anterior, que además instalaba mcview-extract (lo lee uninstall.sh).
+# What this installer put there. Without this file, it was put by 0.3.2 or
+# earlier, which also installed mcview-extract (uninstall.sh reads it).
 anotar_instalados() { printf 'mcview\n' > "$STATE_DIR/installed-files.txt"; }
 
 install_from_release() {
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/mcview-install.XXXXXX") \
-    || die "no se pudo crear un directorio temporal"
+    || die "could not create a temporary directory"
   trap 'rm -rf "$TMP"' EXIT INT TERM HUP
 
   TARGET=$(detect_target) || sin_binario
-  VERSION=$(latest_version) || die "no se pudo averiguar la última versión (¿sin red?).
-  Fija una con --version X.Y.Z o revisa $RELEASES_PAGE"
+  VERSION=$(latest_version) || die "could not find the latest version (no network?).
+  Pin one with --version X.Y.Z, or see $RELEASES_PAGE"
 
   ASSET=mcview-$VERSION-$TARGET.tar.gz
   URL=$BASE/v$VERSION/$ASSET
 
-  log "descargando mcview $VERSION para $TARGET..."
-  fetch "$URL" "$TMP/$ASSET" || die "no se pudo descargar $URL
-  ¿Existe la versión $VERSION para $TARGET? Revisa $RELEASES_PAGE
-  o fija otra versión con --version X.Y.Z"
+  log "downloading mcview $VERSION for $TARGET..."
+  fetch "$URL" "$TMP/$ASSET" || die "could not download $URL
+  Does version $VERSION exist for $TARGET? See $RELEASES_PAGE
+  or pin another version with --version X.Y.Z"
   fetch "$URL.sha256" "$TMP/$ASSET.sha256" \
-    || die "no se pudo descargar el sha256: $URL.sha256"
+    || die "could not download the sha256: $URL.sha256"
 
   EXPECTED=$(cut -d' ' -f1 < "$TMP/$ASSET.sha256" | tr -d '\r' | tr 'A-F' 'a-f')
-  [ -n "$EXPECTED" ] || die "el archivo sha256 está vacío: $URL.sha256"
+  [ -n "$EXPECTED" ] || die "the sha256 file is empty: $URL.sha256"
   case $EXPECTED in
-    *[!0-9a-f]*) die "el sha256 publicado no se entiende: '$EXPECTED'" ;;
+    *[!0-9a-f]*) die "the published sha256 could not be read: '$EXPECTED'" ;;
   esac
-  [ ${#EXPECTED} -eq 64 ] || die "el sha256 publicado no mide 64 caracteres: '$EXPECTED'"
+  [ ${#EXPECTED} -eq 64 ] || die "the published sha256 is not 64 characters long: '$EXPECTED'"
   ACTUAL=$(sha256_of "$TMP/$ASSET") \
-    || die "no hay sha256sum, shasum ni openssl para verificar la descarga"
+    || die "no sha256sum, shasum or openssl to verify the download"
   ACTUAL=$(echo "$ACTUAL" | tr 'A-F' 'a-f')
   if [ "$EXPECTED" != "$ACTUAL" ]; then
-    die "sha256 no coincide para $ASSET
-  esperado: $EXPECTED
-  obtenido: $ACTUAL
-  La descarga llegó cortada o corrupta. No se instaló nada: el mcview anterior
-  sigue intacto. Reintenta: $URL"
+    die "sha256 mismatch for $ASSET
+  expected: $EXPECTED
+  got: $ACTUAL
+  The download arrived truncated or corrupt. Nothing was installed: the
+  previous mcview is untouched. Try again: $URL"
   fi
 
   mkdir "$TMP/x"
   tar -xzf "$TMP/$ASSET" -C "$TMP/x" 2>/dev/null \
-    || die "no se pudo descomprimir $ASSET (¿descarga cortada?). No se instaló nada."
+    || die "could not unpack $ASSET (truncated download?). Nothing was installed."
   SRC=$(find "$TMP/x" -type f -name mcview | head -n 1)
-  [ -n "$SRC" ] || die "$ASSET no trae el binario mcview. No se instaló nada."
+  [ -n "$SRC" ] || die "$ASSET does not contain the mcview binary. Nothing was installed."
 
   mkdir -p "$BIN_DIR" "$STATE_DIR"
   backup_prev mcview
   stage_bin() { # <origen> <nombre>
     _tmp=$BIN_DIR/.$2.tmp.$$
-    cp "$1" "$_tmp" || { rm -f "$_tmp"; die "no se pudo copiar $1 a $BIN_DIR"; }
+    cp "$1" "$_tmp" || { rm -f "$_tmp"; die "could not copy $1 to $BIN_DIR"; }
     chmod 755 "$_tmp"
     if ! "$_tmp" --version > "$TMP/version.out" 2> "$TMP/version.err"; then
       rm -f "$_tmp"
-      die "el binario descargado no se ejecuta en este sistema: $(cat "$TMP/version.err")"
+      die "the downloaded binary does not run on this system: $(cat "$TMP/version.err")"
     fi
     mv -f "$_tmp" "$BIN_DIR/$2"
-    log "instalado $BIN_DIR/$2"
+    log "installed $BIN_DIR/$2"
   }
   stage_bin "$SRC" mcview
   retirar_extract "$TMP/previo"
@@ -358,28 +372,28 @@ install_from_release() {
 }
 
 install_from_source() {
-  [ -f "$0" ] || die "--from-source necesita el repo: clónalo y corre
-  scripts/install.sh --from-source (no sirve por curl | sh)"
+  [ -f "$0" ] || die "--from-source needs the repo: clone it and run
+  scripts/install.sh --from-source (curl | sh does not work)"
   ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
   TARGET_DIR=$ROOT/target/release
 
-  command -v cargo >/dev/null 2>&1 || die "falta cargo en el PATH.
-  Compila desde el código con --from-source, o instala la release sin compilar:
+  command -v cargo >/dev/null 2>&1 || die "cargo is missing from PATH.
+  Build from source with --from-source, or install the release binary:
   curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh"
 
-  # La versión del crate, o la del workspace si el crate la hereda.
+  # The crate version, or the workspace one if the crate inherits it.
   version_de() {
     _v=$(grep -m1 '^version *=' "$1" | sed 's/.*"\(.*\)".*/\1/')
     [ -n "$_v" ] || _v=$(grep -m1 '^version *=' "$ROOT/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')
     echo "$_v"
   }
   CLI_VERSION=$(version_de "$ROOT/crates/cli/Cargo.toml")
-  GIT_SHA=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "sin-git")
+  GIT_SHA=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "no-git")
 
-  log "compilando release (mcview $CLI_VERSION, sha $GIT_SHA)..."
+  log "building the release (mcview $CLI_VERSION, sha $GIT_SHA)..."
   cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -p mcview-cli
 
-  [ -x "$TARGET_DIR/mcview" ] || die "falta $TARGET_DIR/mcview tras compilar"
+  [ -x "$TARGET_DIR/mcview" ] || die "missing $TARGET_DIR/mcview after building"
 
   mkdir -p "$BIN_DIR" "$STATE_DIR"
 
@@ -391,40 +405,40 @@ install_from_source() {
   printf 'mcview %s\n' "$CLI_VERSION" > "$STATE_DIR/installed-version.txt"
   anotar_instalados
 
-  # Instalación atómica (tmp + rename en el mismo directorio).
+  # Atomic installation (tmp + rename in the same directory).
   install_bin() {
     _name=$1
     _tmp=$BIN_DIR/.$_name.tmp.$$
     cp "$TARGET_DIR/$_name" "$_tmp"
     chmod 755 "$_tmp"
     mv -f "$_tmp" "$BIN_DIR/$_name"
-    log "instalado $BIN_DIR/$_name"
+    log "installed $BIN_DIR/$_name"
   }
   install_bin mcview
 
-  # Verificación.
-  fail() { die "VERIFICACIÓN FALLÓ: $1"; }
-  [ -x "$BIN_DIR/mcview" ] || fail "$BIN_DIR/mcview no es ejecutable"
-  "$BIN_DIR/mcview" --help >/dev/null 2>&1 || fail "mcview --help salió != 0"
+  # Verification.
+  fail() { die "VERIFICATION FAILED: $1"; }
+  [ -x "$BIN_DIR/mcview" ] || fail "$BIN_DIR/mcview is not executable"
+  "$BIN_DIR/mcview" --help >/dev/null 2>&1 || fail "mcview --help exited != 0"
 
   printf '%s\n%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
     | "$BIN_DIR/mcview" --mcp > "$PROBE/mcp.out" 2> "$PROBE/mcp.err" \
-    || fail "mcview --mcp no respondió"
+    || fail "mcview --mcp did not answer"
   TOOLS_EXPECTED=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/crates/cli/src/mcp_tools.json")
-  [ -n "$TOOLS_EXPECTED" ] || fail "no se pudieron leer las herramientas versionadas"
+  [ -n "$TOOLS_EXPECTED" ] || fail "could not read the versioned tools"
   for tool in $TOOLS_EXPECTED; do
-    grep -q "\"$tool\"" "$PROBE/mcp.out" || fail "tools/list no incluye $tool"
+    grep -q "\"$tool\"" "$PROBE/mcp.out" || fail "tools/list does not include $tool"
   done
   TOOL_COUNT=$(printf '%s\n' "$TOOLS_EXPECTED" | wc -l | tr -d ' ')
-  log "mcview --mcp tools/list OK ($TOOL_COUNT herramientas)"
+  log "mcview --mcp tools/list OK ($TOOL_COUNT tools)"
 
   report_final "$CLI_VERSION"
   echo
-  echo "Rollback: scripts/uninstall.sh (restaura el respaldo de pipx o lo"
-  echo "reinstala editable; no borra el venv de pipx)."
-  # Issue #163: lo que dice de los clientes MCP sale de leer sus archivos.
+  echo "Rollback: scripts/uninstall.sh (restores the pipx backup or"
+  echo "reinstalls it editable; it does not delete the pipx venv)."
+  # Issue #163: what it says about the MCP clients comes from reading their files.
   if [ -f "$ROOT/scripts/revisar_mcp.sh" ]; then
     sh "$ROOT/scripts/revisar_mcp.sh" "$BIN_DIR"
   fi

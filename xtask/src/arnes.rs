@@ -153,10 +153,21 @@ fn elige_bin(flag: Option<&str>, entorno: Option<&str>, raiz: &Path) -> Result<B
         .map(|v| (v, "--mcview-bin"))
         .or_else(|| entorno.filter(|v| !v.is_empty()).map(|v| (v, "MCVIEW_BIN")));
     if let Some((valor, origen)) = pedido {
-        // Un nombre sin `/` lo busca el sistema en PATH al lanzarlo: se
-        // resuelve igual aquí para informar la ruta que de verdad corre.
-        let ruta = if valor.contains('/') {
-            Path::new(valor).is_file().then(|| valor.to_owned())
+        // Un nombre sin separador lo busca el sistema en PATH: se resuelve
+        // igual aquí para informar la ruta que de verdad corre. Una ruta
+        // relativa con separador (`/` o `\` en Windows) se vuelve absoluta
+        // contra la raíz al leerla: el binario después corre desde otra
+        // carpeta y la ruta relativa ya no apuntaría a ningún archivo.
+        let ruta = if valor.contains('/') || valor.contains('\\') {
+            let pedida = Path::new(valor);
+            let absoluta = if pedida.is_absolute() {
+                pedida.to_path_buf()
+            } else {
+                raiz.join(pedida)
+            };
+            absoluta
+                .is_file()
+                .then(|| absoluta.to_string_lossy().into_owned())
         } else {
             bin_en_path(valor)
         };
@@ -274,6 +285,32 @@ mod tests {
         let del_arbol = format!("binario: {} (target/release de este árbol)", arbol.display());
         assert_eq!(elegido(None, None), del_arbol);
         assert_eq!(elegido(None, Some("")), del_arbol, "vacío es como no ponerlo");
+    }
+
+    /// #328: una ruta relativa con separador se vuelve absoluta contra la
+    /// raíz al leerla, por la bandera y por el entorno; si no, el binario
+    /// se lanzaría desde otra carpeta y no se encontraría.
+    #[test]
+    fn ruta_relativa_con_separador_se_vuelve_absoluta() {
+        let td = util::TempDir::new("arnes-relativa").unwrap();
+        let raiz = td.path().join("arbol");
+        let relativa = Path::new("subdir").join("bin").join("mcview");
+        let esperada = raiz.join(&relativa);
+        escribe_bin(&esperada);
+        let pedida = relativa.to_str().unwrap();
+        assert!(
+            pedida.contains('/') || pedida.contains('\\'),
+            "la ruta pedida lleva separador: {pedida}"
+        );
+        for (flag, entorno, origen) in [
+            (Some(pedida), None, "--mcview-bin"),
+            (None, Some(pedida), "MCVIEW_BIN"),
+        ] {
+            let bin = elige_bin(flag, entorno, &raiz).unwrap();
+            assert_eq!(bin.ruta, esperada.to_string_lossy(), "origen {origen}");
+            assert_eq!(bin.origen, origen);
+            assert!(Path::new(&bin.ruta).is_absolute(), "{}", bin.ruta);
+        }
     }
 
     /// Un binario pedido que no existe es un error: no se mide otro callando.

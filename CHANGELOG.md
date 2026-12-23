@@ -30,6 +30,10 @@ When you upgrade:
 - `mcview setup --hooks` also installs the hooks for Claude Code and Codex.
   It keeps what the file already had, saves a copy, and leaves a file it
   cannot read untouched. Codex asks you to approve them with `/hooks`.
+- `mcview setup --remove` undoes what `setup` did, after showing the plan. It
+  edits the current files, so your later changes stay, and it names whatever
+  it leaves. `mcview.toml` and your runtime censuses are kept.
+- `scripts/uninstall.ps1`, the Windows counterpart of `uninstall.sh`.
 - `mcview doctor [--json]` says what is missing in the project, in `PATH` and
   in each agent's skill, with the command that fixes it. It only reads.
 - `mcview --diagram` draws the modules and their firm dependencies as a
@@ -44,7 +48,8 @@ When you upgrade:
   and names the ones you changed, which it leaves.
 - `mcview --init` declares the product of a Go project: each `main`, or the
   packages of a library in the new `[roots] go_packages` key.
-- `mcview --init` declares the route files of React Router projects.
+- `mcview --init` declares the route files of React Router projects, and the
+  template folder of packages that use react-email.
 - Contributing guide, security policy and issue templates.
 
 ### Changed
@@ -52,6 +57,7 @@ When you upgrade:
 - The module level of `--atlas` uses the boxes of `--diagram`, with the
   number of uses on each arrow, and its text is in English.
 - `--help` groups the commands by question, one per line.
+- The installers speak English and end with the `mcview setup` command to run.
 - Text that comes from the analysed repository looks the same in every
   output: control and invisible characters are written visibly and very long
   names are shortened. In JSON, the fields used to ask again keep their exact
@@ -74,6 +80,8 @@ When you upgrade:
   when everything inside it is understood.
 - Rust: calling a standard-library method no longer counts as a firm use of a
   project method with the same name.
+- Rust: a trait used only through a macro, and two tests with the same name
+  under opposite `cfg`, are no longer dead candidates.
 - `--sequence` keeps calls with the same name to different files as separate
   steps.
 - `--sequence --runtime --json` prints valid JSON when there is no runtime

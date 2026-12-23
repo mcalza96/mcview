@@ -1,0 +1,321 @@
+//! `mcview doctor [--json]` (T-ONB-13): qué falta y cómo arreglarlo.
+//! Solo lee: no escribe ningún archivo (ni siquiera abre el índice, así que
+//! tampoco toca su caché) y no ejecuta a ningún agente.
+//!
+//! - Reusa la detección de `setup` (`cmd_setup::detectar_actual`): proyecto,
+//!   agentes instalados en el `PATH`, estado de la copia de la skill de cada
+//!   agente presente y si `mcview` está en el `PATH`. No comprueba el
+//!   registro MCP de ningún agente: esa detección es de `setup` parte 2 y
+//!   acá no se inventa otra.
+//! - Una línea por revisión, en inglés (la salida visible va en inglés): el
+//!   estado (`ok`, `problem`, `skip`), el área, el detalle y, si hay un
+//!   comando que lo arregla, `fix: <comando>`. Un agente que no está en el
+//!   `PATH` no es un problema (puede no usarse) y no tiene línea.
+//! - Fuera de un proyecto, la revisión del proyecto sale `skip` y no cuenta
+//!   como problema: `doctor` igual revisa la máquina.
+//! - Sale con 1 si hay algún `problem` y con 0 si no; un argumento
+//!   desconocido sale con 2 (1 con `--json`, que imprime el error), como en
+//!   `setup` y `skill`.
+
+use crate::cmd_setup::{detectar_actual, nombre_agente, Plan};
+use crate::cmd_skill::version;
+use serde_json::{json, Value};
+use std::path::Path;
+
+const AYUDA: &str = "usage: mcview doctor [--json]\n\
+     read-only checks, reusing the detection of `mcview setup`: one line per\n\
+     check, with the command that fixes it; exits 1 when there are problems.\n\
+     --json prints the checks as one object. Nothing is written.";
+
+/// Una revisión: un área, su estado y el detalle en una sola línea.
+struct Revision {
+    area: String,
+    status: &'static str,
+    detail: String,
+    fix: Option<String>,
+}
+
+fn ok(area: impl Into<String>, detail: String) -> Revision {
+    Revision {
+        area: area.into(),
+        status: "ok",
+        detail,
+        fix: None,
+    }
+}
+
+fn problem(area: impl Into<String>, detail: String, fix: String) -> Revision {
+    Revision {
+        area: area.into(),
+        status: "problem",
+        detail,
+        fix: Some(fix),
+    }
+}
+
+/// Una ruta lista para pegar en la terminal: entre comillas si trae algo que
+/// la shell interpretaría (un espacio, `$(…)`, `;`), tal cual si no. En
+/// Windows van dobles, las únicas que entiende `cmd` (ahí `"` no puede ser
+/// parte de un nombre).
+fn para_pegar(ruta: &Path) -> String {
+    let s = ruta.display().to_string();
+    let simple = |c: char| c.is_alphanumeric() || "/\\:._-+@~".contains(c);
+    if !s.is_empty() && s.chars().all(simple) {
+        s
+    } else if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Las revisiones de `doctor` sobre la detección de `setup`, más la lectura
+/// de `mcview.toml` (solo lee el archivo) cuando el proyecto ya está
+/// configurado. Función pura sobre el `Plan`: quien llama decide cómo
+/// imprimirla y con qué código salir.
+fn revisar(plan: &Plan) -> Vec<Revision> {
+    let mut rev: Vec<Revision> = Vec::new();
+    match &plan.project {
+        None => rev.push(Revision {
+            area: "project".to_owned(),
+            status: "skip",
+            detail: "not in a project (no mcview.toml or git root above)".to_owned(),
+            fix: None,
+        }),
+        Some(p) if !p.configured => {
+            let toml = p.root.join("mcview.toml");
+            rev.push(problem(
+                "project",
+                format!("no mcview.toml at {}", toml.display()),
+                format!("cd {} && mcview --init", para_pegar(&p.root)),
+            ));
+        }
+        Some(p) => {
+            let toml = p.root.join("mcview.toml");
+            match mcview_facts::Config::load(&toml) {
+                Ok(_) => rev.push(ok(
+                    "project",
+                    format!("mcview.toml at {}", toml.display()),
+                )),
+                Err(e) => rev.push(problem(
+                    "project",
+                    format!(
+                        "mcview.toml does not parse: {}",
+                        e.replace('\n', " ")
+                    ),
+                    format!(
+                        "fix {} by hand, or re-derive it with: cd {} && mcview --init --force",
+                        toml.display(),
+                        para_pegar(&p.root)
+                    ),
+                )),
+            }
+        }
+    }
+    match &plan.mcview_path {
+        Some(ruta) => rev.push(ok(
+            "PATH",
+            format!("mcview found at {}", ruta.display()),
+        )),
+        None => rev.push(problem(
+            "PATH",
+            format!(
+                "mcview not on PATH (this binary: {})",
+                plan.exe_dir.display()
+            ),
+            format!("add {} to PATH", plan.exe_dir.display()),
+        )),
+    }
+    for a in &plan.agents {
+        if !a.found {
+            continue;
+        }
+        let area = nombre_agente(a.id);
+        let dest_txt = a
+            .skill_dest
+            .as_ref()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        rev.push(match a.skill {
+            "intact" => ok(area, format!("skill installed at {dest_txt}")),
+            "present" => problem(
+                area,
+                format!("skill copy at {dest_txt} is not intact"),
+                format!("mcview skill --setup {} --force", a.id),
+            ),
+            "unknown" => problem(
+                area,
+                "cannot check the skill copy: no HOME".to_owned(),
+                "set HOME (or USERPROFILE) and re-run mcview doctor".to_owned(),
+            ),
+            _ => problem(
+                area,
+                format!("no skill copy at {dest_txt}"),
+                format!("mcview skill --setup {}", a.id),
+            ),
+        });
+    }
+    rev
+}
+
+/// El texto de una revisión, siempre en una línea: el error de lectura de
+/// `mcview.toml` ya viene sin saltos (se reemplazaron al construir el
+/// detalle) y ninguna ruta los trae.
+fn linea(r: &Revision) -> String {
+    let base = format!("{:<8} {:<13} {}", r.status, r.area, r.detail);
+    match &r.fix {
+        Some(fix) => format!("{base} — fix: {fix}"),
+        None => base,
+    }
+}
+
+fn texto(rev: &[Revision], problemas: usize) -> String {
+    let mut s = format!("mcview {} doctor\n", version());
+    for r in rev {
+        s.push_str(&format!("{}\n", linea(r)));
+    }
+    if problemas == 0 {
+        s.push_str("doctor: no problems found\n");
+    } else if problemas == 1 {
+        s.push_str("doctor: 1 problem found\n");
+    } else {
+        s.push_str(&format!("doctor: {problemas} problems found\n"));
+    }
+    s
+}
+
+fn json_salida(rev: &[Revision], problemas: usize) -> Value {
+    let checks: Vec<Value> = rev
+        .iter()
+        .map(|r| {
+            json!({
+                "area": r.area,
+                "status": r.status,
+                "detail": r.detail,
+                "fix": r.fix,
+            })
+        })
+        .collect();
+    json!({
+        "version": version(),
+        "ok": problemas == 0,
+        "problems": problemas,
+        "checks": checks,
+        "nothing_written": true,
+    })
+}
+
+fn json_error(msg: &str, json: bool) -> i32 {
+    if json {
+        println!("{}", json!({"error": msg}));
+        1
+    } else {
+        eprintln!("mcview doctor: {msg}");
+        eprintln!("{AYUDA}");
+        2
+    }
+}
+
+pub(crate) fn run(args: &[String]) -> i32 {
+    let mut json = false;
+    for a in args {
+        match a.as_str() {
+            "--json" => json = true,
+            "-h" | "--help" => {
+                println!("{AYUDA}");
+                return 0;
+            }
+            otro => return json_error(&format!("unrecognized arguments: {otro}"), json),
+        }
+    }
+
+    let plan = detectar_actual();
+    let rev = revisar(&plan);
+    let problemas = rev.iter().filter(|r| r.status == "problem").count();
+    if json {
+        println!("{}", json_salida(&rev, problemas));
+    } else {
+        print!("{}", texto(&rev, problemas));
+    }
+    if problemas == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd_setup::{AgenteDet, Proyecto};
+    use std::path::PathBuf;
+
+    fn plan_base() -> Plan {
+        Plan {
+            project: None,
+            agents: Vec::new(),
+            mcview_on_path: true,
+            mcview_path: Some(PathBuf::from("/bin/mcview")),
+            exe_dir: PathBuf::from("/bin"),
+            steps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn fuera_de_proyecto_la_revision_salta_y_no_es_problema() {
+        let rev = revisar(&plan_base());
+        assert_eq!(rev[0].status, "skip");
+        assert_eq!(rev[0].area, "project");
+        assert!(rev.iter().all(|r| r.status != "problem"), "{:?}", rev.iter().map(|r| r.area.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn sin_home_la_skill_no_se_puede_revisar_y_es_problema() {
+        let mut plan = plan_base();
+        plan.agents.push(AgenteDet {
+            id: "claude",
+            found: true,
+            path: Some(PathBuf::from("/bin/claude")),
+            skill_dest: None,
+            skill: "unknown",
+        });
+        let rev = revisar(&plan);
+        let claude = rev.iter().find(|r| r.area == "Claude Code").expect("línea de Claude");
+        assert_eq!(claude.status, "problem");
+        assert!(claude.detail.contains("no HOME"), "{}", claude.detail);
+        let fix = claude.fix.as_deref().unwrap_or("");
+        assert!(fix.contains("HOME"), "{fix}");
+    }
+
+    #[test]
+    fn proyecto_sin_toml_nombra_el_comando_init() {
+        let mut plan = plan_base();
+        plan.project = Some(Proyecto {
+            root: PathBuf::from("/repo"),
+            configured: false,
+            languages: Vec::new(),
+        });
+        let rev = revisar(&plan);
+        assert_eq!(rev[0].status, "problem");
+        let fix = rev[0].fix.as_deref().unwrap_or("");
+        assert!(fix.contains("mcview --init"), "{fix}");
+        assert!(!linea(&rev[0]).contains('\n'));
+    }
+
+    /// El arreglo se pega en una terminal: un espacio no puede partir la
+    /// ruta, ni el nombre de una carpeta ejecutar nada.
+    #[test]
+    fn la_ruta_del_arreglo_se_puede_pegar() {
+        assert_eq!(para_pegar(Path::new("/repo/mi-app_1.0")), "/repo/mi-app_1.0");
+        let (espacio, orden) = if cfg!(windows) {
+            ("\"/mi repo\"", "\"/a$(x)\"")
+        } else {
+            ("'/mi repo'", "'/a$(x)'")
+        };
+        assert_eq!(para_pegar(Path::new("/mi repo")), espacio);
+        assert_eq!(para_pegar(Path::new("/a$(x)")), orden);
+        if !cfg!(windows) {
+            assert_eq!(para_pegar(Path::new("/d'or")), "'/d'\\''or'");
+        }
+    }
+}

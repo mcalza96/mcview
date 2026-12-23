@@ -92,12 +92,19 @@ pub struct StepNode {
     pub hidden: Option<usize>,
 }
 
-/// The SHAPE of a subtree (`signature`): name and children's, recursively.
+/// The SHAPE of a subtree (`signature`): name, destination (`id`) and
+/// children's, recursively (T-RUST-19EH): two homonymous calls to
+/// different files have different signatures, so `collapse` neither
+/// joins them into «×N» nor omits one as «already told».
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Signature(pub String, pub Vec<Signature>);
+pub struct Signature(pub String, pub String, pub Vec<Signature>);
 
 pub fn signature(n: &StepNode) -> Signature {
-    Signature(n.name.clone(), n.steps.iter().map(signature).collect())
+    Signature(
+        n.name.clone(),
+        n.id.clone(),
+        n.steps.iter().map(signature).collect(),
+    )
 }
 
 /// `_count_leaves`: 1 + sum over children.
@@ -134,9 +141,11 @@ pub fn lane(idx: &SymbolIndex, cfg: &ProjectConfig, sid: &str) -> String {
 }
 
 /// Compresses what repeats, with the counter in view (`collapse`):
-/// consecutive siblings with the same shape become one with «×N», and a
-/// shape already narrated above is referenced (`already_told`/`hidden`),
-/// not repeated. The narration registry is shared across the whole tree.
+/// consecutive siblings with the same shape AND the same destination
+/// (`signature`, which carries each node's `id`) become one with «×N»,
+/// and a shape already narrated above is referenced
+/// (`already_told`/`hidden`), not repeated. The narration registry is
+/// shared across the whole tree.
 pub fn collapse(root: StepNode) -> StepNode {
     let mut already_told: BTreeMap<Signature, String> = BTreeMap::new();
     collapse_inner(root, &mut already_told)

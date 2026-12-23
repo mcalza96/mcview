@@ -44,6 +44,23 @@ these views read the declared seams: the DAG holding every path between two
 workspace points, the literals joining projects, how the workspace projects
 join.
 
+What `[seams]` declares, per project:
+
+| Key | Matches | Python | TypeScript |
+|---|---|---|---|
+| `exports_tool` | decorators: `@tool(name="x")`; a method is declared whole, `"mcp.tool"` | yes | no |
+| `exports_route` | router variables: `@router.get("/x")`, with the prefix of every mount | yes | no |
+| `exports_route_files`, `exports_route_base` | file names whose path is the route (`route.ts` under `app`) | no | yes |
+| `touches_table`, `touches_rpc` | methods whose first argument is the name: `db.table("x")` | yes | yes |
+| `consumes_route` | prefixes of the paths asked for: `"/api/v1/"` | yes | yes |
+| `consumes_tool` | patterns, anchored at the start | yes | yes |
+| `inert`, `selectors` | for `--reach`: who mentions a tool without offering it, or who does offer it | yes | no |
+
+Only a literal the code gives whole counts: `f"{BASE}/api/x"` does,
+`f"/api/x/{id}"` does not. A route whose prefix cannot be read (nobody mounts
+the router, a computed prefix, a Flask blueprint) is left out. Tests export and
+touch nothing. Rust and Go have no detection.
+
 ## What blocks: `mcview --latency`
 
 ```bash

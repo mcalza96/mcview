@@ -41,6 +41,7 @@
 mod blob;
 pub mod collect;
 pub mod derived;
+mod seams;
 #[cfg(test)]
 mod test_env;
 pub mod timings;
@@ -53,6 +54,7 @@ use mcview_views::config::ProjectConfig;
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
 use rayon::prelude::*;
+pub use seams::WorkspaceSeams;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1016,6 +1018,7 @@ impl Index {
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         let test_scope = self.test_scope();
+        let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
         let mut brief = mcview_views::orient::orient(
             &d.views,
             &self.pcfg,
@@ -1023,10 +1026,29 @@ impl Index {
             &d.views.levels,
             dups.as_ref(),
             &generated,
-            &|file, line, name| test_scope.is_test(file, line, name),
+            &is_test,
             target,
             mcview_views::orient::DEFAULT_TOP,
-        )?;
+        )
+        .or_else(|e| {
+            // Only a target nothing in the graph answers to costs the scan.
+            let seams = self.seams_named(target);
+            if seams.is_empty() {
+                return Err(e);
+            }
+            mcview_views::orient::orient_with_seams(
+                &d.views,
+                &self.pcfg,
+                &d.rank,
+                &d.views.levels,
+                dups.as_ref(),
+                &generated,
+                &is_test,
+                target,
+                mcview_views::orient::DEFAULT_TOP,
+                &seams,
+            )
+        })?;
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
         brief.homonyms = self.homonyms_for(&files);
         brief.cross_type = self.cross_type_for(&files);
@@ -1060,6 +1082,27 @@ impl Index {
             brief.public_functions = fns;
         }
         Ok(brief)
+    }
+
+    /// The seams whose literal is exactly `target`, or one of the targets of
+    /// the surface it names. Exactly: a misspelled symbol that happens to be
+    /// a piece of some route must stay unresolved.
+    fn seams_named(&self, target: &str) -> mcview_views::orient::SeamCatalog {
+        let mut wanted = vec![target.trim()];
+        if let Some(targets) = self.pcfg.surfaces.get(target.trim()) {
+            wanted.extend(targets.iter().map(|t| t.trim()));
+        }
+        let cat = self.seams_catalog();
+        [("exports", cat.exports), ("touches", cat.touches), ("consumes", cat.consumes)]
+            .into_iter()
+            .filter_map(|(side, mut kinds)| {
+                for literals in kinds.values_mut() {
+                    literals.retain(|l, _| wanted.contains(&l.as_str()));
+                }
+                kinds.retain(|_, literals| !literals.is_empty());
+                (!kinds.is_empty()).then(|| (side.to_owned(), kinds))
+            })
+            .collect()
     }
 
     /// Flow query over an already-resolved brief (`--orient --flow`):
@@ -1109,10 +1152,10 @@ impl Index {
         derived::services_declared(&self.cfg)
     }
 
-    /// The project's seam catalog (see `derived::catalog_for` for the
-    /// declared empty-observations delta).
+    /// The project's seam catalog, read from its sources on every call;
+    /// empty and undeclared without `[seams]`.
     pub fn seams_catalog(&self) -> mcview_views::seams::Catalog {
-        derived::catalog_for(&self.cfg)
+        seams::catalog(self)
     }
 
     /// Snapshot for `--diff` (`views/diff.py:Snapshot`) over this
@@ -1230,7 +1273,7 @@ impl Index {
 
     /// Build the workspace weave from the `mcview*.toml` files in
     /// `config_dir` (T-RUST-07C): each project is indexed on its own
-    /// and woven with its (empty-observations) seam catalog. The
+    /// and woven with its seam catalog. The
     /// principal index is not reused — the weave is its own union.
     pub fn weave_for(config_dir: &Path) -> Result<mcview_graph::weave::Weave, String> {
         let configs = mcview_graph::weave::workspace_configs(config_dir);
@@ -1239,7 +1282,7 @@ impl Index {
         for (label, path) in &configs {
             let idx = Index::open(path)?;
             let graph = mcview_graph::build(idx.facts(), idx.config());
-            let cat = derived::catalog_for(idx.config());
+            let cat = idx.seams_catalog();
             projects.insert(
                 label.clone(),
                 mcview_graph::weave::ProjectInput {
@@ -1296,17 +1339,11 @@ impl Index {
         }
     }
 
-    fn seams_declared(cfg: &Config) -> bool {
-        matches!(&cfg.seams, toml::Value::Table(t) if !t.is_empty())
-    }
-
     /// Catalogs of every workspace project declaring `[seams]`, by
     /// project name (`mcview.py --bridges` / `--cross` inputs;
-    /// `views/seams.py:workspace_catalogs`).
-    pub fn bridges_catalogs(
-        config_dir: &Path,
-    ) -> BTreeMap<String, mcview_views::seams::Catalog> {
-        let mut out: BTreeMap<String, mcview_views::seams::Catalog> = BTreeMap::new();
+    /// `views/seams.py:workspace_catalogs`), and which ones do not declare it.
+    pub fn bridges_catalogs(config_dir: &Path) -> seams::WorkspaceSeams {
+        let mut out = seams::WorkspaceSeams::default();
         let Ok(entries) = std::fs::read_dir(config_dir) else {
             return out;
         };
@@ -1316,7 +1353,7 @@ impl Index {
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml"))
+                    .is_some_and(|n| n.starts_with("mcview") && n.ends_with(".toml") && n != "mcview.workspace.toml")
             })
             .collect();
         paths.sort();
@@ -1324,13 +1361,15 @@ impl Index {
             let Ok(cfg) = Config::load(&path) else {
                 continue;
             };
-            if !Self::seams_declared(&cfg) {
+            if !seams::declared(&cfg) {
+                out.undeclared.push(cfg.name);
                 continue;
             }
             let Ok(idx) = Index::open(&path) else {
                 continue;
             };
-            out.insert(cfg.name.clone(), derived::catalog_for(idx.config()));
+            out.catalogs.insert(cfg.name.clone(), idx.seams_catalog());
+            out.languages.insert(cfg.name, cfg.language);
         }
         out
     }
@@ -1343,8 +1382,8 @@ impl Index {
         config_dir: &Path,
     ) -> mcview_views::seams::Crossings {
         let own_name = self.cfg.name.clone();
-        let own = derived::catalog_for(&self.cfg);
-        let mut otros = Self::bridges_catalogs(config_dir);
+        let own = self.seams_catalog();
+        let mut otros = Self::bridges_catalogs(config_dir).catalogs;
         otros.remove(&own_name);
         mcview_views::seams::crossings(&own, files, &otros)
     }
@@ -1414,7 +1453,7 @@ impl Index {
                     root: idx.cfg.root.to_string_lossy().into_owned(),
                     cfg: pcfg,
                     module: modelo.levels.module_,
-                    catalog: derived::catalog_for(idx.config()),
+                    catalog: idx.seams_catalog(),
                 },
             );
         }

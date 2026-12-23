@@ -1176,7 +1176,30 @@ pub fn orient<F>(
 where
     F: Fn(&str, u32, &str) -> bool,
 {
-    let target_node = match resolve(graph, cfg, target) {
+    orient_with_seams(
+        graph, cfg, rank, levels, dups, generated, test_sym, target, top,
+        &SeamCatalog::new(),
+    )
+}
+
+/// [`orient`], where the target may also be a literal of `seams`.
+#[allow(clippy::too_many_arguments)]
+pub fn orient_with_seams<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    levels: &BTreeMap<String, Vec<String>>,
+    dups: Option<&Duplicates>,
+    generated: &BTreeSet<String>,
+    test_sym: &F,
+    target: &str,
+    top: usize,
+    seams: &SeamCatalog,
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let target_node = match resolve_with_seams(graph, cfg, target, seams) {
         ResolveOutcome::Error(e) => {
             return Err(OrientError::Resolve {
                 error: e.error,
@@ -1194,7 +1217,7 @@ where
         .filter(|s| files.contains(&s.file))
         .map(|s| s.id.clone())
         .collect();
-    if inside.is_empty() {
+    if inside.is_empty() && target_node.seam.is_none() {
         return Err(OrientError::Message {
             error: format!("{} has no analyzable symbols", target_node.name),
         });

@@ -2081,7 +2081,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
 
 /// TypeScript islands of an `.astro` source: `(code, base)` where
 /// `file_line = chunk_line + base` (chunk lines are 1-based).
-fn astro_chunks(src: &str) -> Vec<(String, u32)> {
+pub(crate) fn astro_chunks(src: &str) -> Vec<(String, u32)> {
     // Byte offset where each 1-based line starts.
     let mut starts: Vec<usize> = vec![0];
     for (i, b) in src.bytes().enumerate() {

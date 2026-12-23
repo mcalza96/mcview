@@ -109,7 +109,9 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     }),
     ("--flow", "--orient", |_, m| m == Orient),
     ("--no-twins", "--orient", |_, m| m == Orient),
-    ("--cross", "--orient --flow, except in a diagram", |a, m| m == Orient && a.flow && (a.html || a.mermaid.is_none())),
+    ("--cross", "--orient --flow, except in the map diagram", |a, m| {
+        m == Orient && a.flow && (a.html || a.mermaid.as_deref() != Some("map"))
+    }),
     ("--procedencia", "--status, and --orient without a page or a diagram", |a, m| match m {
         Status => true,
         Orient => !(a.flow && (a.html || a.mermaid.is_some())),

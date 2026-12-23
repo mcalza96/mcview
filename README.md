@@ -820,8 +820,8 @@ Two relations that are not the same:
   in no call graph, and it is usually where the authorization surface lives.
 
 Routes are the hard case: a route is assembled across three files (`APIRouter(prefix=…)`, the
-`include_router` that mounts it, and the decorator's literal). `route_prefixes` follows that chain
-through the imports and reconstructed 158 of 158 on the reference project.
+`include_router` that mounts it, and the decorator's literal). mcview follows that chain
+through the imports and reconstructed 176 of 176 on the reference project.
 
 ---
 

@@ -921,47 +921,26 @@ fn tool_seams(
     args: &Map<String, Value>,
     cfg_path: &str,
 ) -> Result<Value, CallErr> {
-    let built_cfg = server.index.config().clone();
-    let declared = matches!(&built_cfg.seams, toml::Value::Table(t) if !t.is_empty());
-    let input = crate::cmd_seams::seams_input(&built_cfg);
-    let cat = mcview_views::seams::detect(&input);
-    let catalog = if !declared || !cat.declarado {
-        obj(vec![
-            ("exports", Value::Object(Map::new())),
-            ("touches", Value::Object(Map::new())),
-            ("consumes", Value::Object(Map::new())),
-            ("declarado", Value::Bool(false)),
-        ])
-    } else {
-        obj(vec![
-            (
-                "exports",
-                serde_json::to_value(&cat.exports).unwrap_or(Value::Null),
-            ),
-            (
-                "touches",
-                serde_json::to_value(&cat.touches).unwrap_or(Value::Null),
-            ),
-            (
-                "consumes",
-                serde_json::to_value(&cat.consumes).unwrap_or(Value::Null),
-            ),
-            ("declarado", Value::Bool(true)),
-            (
-                "in_product",
-                serde_json::to_value(&cat.in_product).unwrap_or(Value::Null),
-            ),
-        ])
-    };
+    let cat = server.index.seams_catalog();
+    let catalog = crate::cmd_seams::catalog_json(&cat);
+    let language = &server.index.config().language;
+    let empty = crate::cmd_seams::why_empty(&server.fresh_cfg.name, language, &cat);
     let mut v = obj(vec![
         ("project", Value::String(server.fresh_cfg.name.clone())),
         ("catalog", catalog),
         ("caveat", Value::String(CAVEAT_SEAMS.to_owned())),
     ]);
+    if let Some(why) = empty {
+        v["note"] = Value::String(why);
+    }
     if args.get("workspace").is_some_and(truthy) {
-        let cats = Index::bridges_catalogs(&crate::cmd_common::config_dir_abs(cfg_path));
-        v["bridges"] =
-            serde_json::to_value(mcview_views::seams::join(&cats)).unwrap_or(Value::Null);
+        let ws = Index::bridges_catalogs(&crate::cmd_common::config_dir_abs(cfg_path));
+        let bridges = mcview_views::seams::join(&ws.catalogs);
+        let notes = crate::cmd_seams::bridges_notes(&ws, &bridges);
+        v["bridges"] = serde_json::to_value(bridges).unwrap_or(Value::Null);
+        if !notes.is_empty() {
+            v["bridges_notes"] = serde_json::json!(notes);
+        }
     }
     Ok(v)
 }

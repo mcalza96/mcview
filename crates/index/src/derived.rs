@@ -1515,28 +1515,6 @@ fn extract_candidate(lang: &str, rel: &str, src: &str) -> Option<FileFacts> {
     }
 }
 
-/// Catálogo de seams de un proyecto desde su config de hechos
-/// (T-RUST-07C). Las observaciones de literales llegan vacías: el
-/// extractor no las produce todavía, el delta declarado de `--seams`
-/// desde T-RUST-07 (un proyecto con `[seams]` declarado detecta en
-/// Python desde las fuentes y aquí devuelve el catálogo vacío). Sin
-/// `[seams]` declarado el resultado es el mismo en ambos.
-pub(crate) fn catalog_for(cfg: &FactsConfig) -> mcview_views::seams::Catalog {
-    let seams: mcview_views::seams::SeamsConfig = cfg
-        .seams
-        .clone()
-        .try_into()
-        .unwrap_or_default();
-    let input = mcview_views::seams::ProjectInput {
-        name: cfg.name.clone(),
-        language: cfg.language.clone(),
-        seams: Some(seams),
-        py: Default::default(),
-        ts: Default::default(),
-    };
-    mcview_views::seams::detect(&input)
-}
-
 /// `ProjectConfig` compuesta para el weave (T-RUST-07C): cada
 /// declaración viaja prefijada por el rótulo (`backend▸svc/`), así
 /// `module_of`/`area_of`/`is_product_dir` despachan por prefijo con

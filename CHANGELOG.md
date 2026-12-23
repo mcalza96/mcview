@@ -11,6 +11,13 @@ Several commands that ignored part of what you typed, or answered from the
 wrong place, now say so. Scripts that read exit codes should check the first
 two entries under Changed.
 
+### Added
+
+- `[seams]` is detected in Python and TypeScript: `--seams`, `--bridges`,
+  `--reach` and `mcview_seams` list the tools, routes, tables and RPCs it
+  declares, and `--orient` takes one of those literals as its target. In any
+  other language they say that seams are not detected.
+
 ### Changed
 
 - A modifier the chosen command does not read is a usage error (exit 2) that
@@ -42,8 +49,12 @@ two entries under Changed.
   not in `[roots] dirs` or sit under `product_dirs`. In those projects the
   percentages of `--map`, `--modules`, `--atlas`, `--blueprint` and `--orient`
   change; liveness levels do not.
-- `--seams`, `--bridges` and `--reach` say that seam literals are not
-  detected yet when `[seams]` is declared, instead of blaming the config.
+- `--seams --json` lists in `in_product` the literals that product code
+  writes, as `mcview_seams` already did.
+- `--orient X --flow --cross` also works with `--mermaid sequence` and
+  `--html`, which draw the crossings; `--mermaid map` still refuses it.
+- `--bridges` names the projects that do not declare `[seams]` when it finds
+  no bridge, and no longer suggests it when all of them do.
 
 ### Fixed
 
@@ -57,6 +68,8 @@ two entries under Changed.
 - `--exists` recognizes a Python copy with one extra statement, as it
   already did in the other languages.
 - `--islands` shows again where to cut the first file it says to split.
+- An invalid `consumes_tool` pattern in `[seams]` is a warning that names it,
+  and the other keys are still read; it used to stop the command.
 - `--check-dead` prints where it found each match, up to three per symbol,
   and with `--git` the date and commit in which each symbol was born.
 - `--check-dead --git` gives the oldest commit that names the symbol, not the

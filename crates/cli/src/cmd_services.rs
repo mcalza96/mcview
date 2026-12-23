@@ -1,6 +1,6 @@
 use super::Ctx;
 use super::cmd_common::{config_dir_abs};
-use super::cmd_seams::{is_empty, NOT_DETECTED_YET};
+use super::cmd_seams::bridges_notes;
 use std::collections::BTreeSet;
 use mcview_index::Index;
 
@@ -116,15 +116,13 @@ fn print_services_rows(
 fn print_bridges_rows(
     bridges: &[mcview_views::seams::Bridge],
     catalogs_n: usize,
-    undetected: bool,
+    notes: &[String],
 ) {
     println!("\n  BRIDGES — {catalogs_n} projects joined by their literals\n");
-    if undetected {
-        println!("  {NOT_DETECTED_YET}\n");
-        return;
+    for note in notes {
+        println!("  {note}\n");
     }
     if bridges.is_empty() {
-        println!("  none. Either there is no relation, or `[seams]` is undeclared on one side.\n");
         return;
     }
     let recursos: Vec<&mcview_views::seams::Bridge> =
@@ -260,18 +258,19 @@ if args.services {
 }
 
 if args.bridges {
-    let cats = Index::bridges_catalogs(&config_dir_abs(&cfg_path));
-    let bridges = mcview_views::seams::join(&cats);
-    // Solo entran proyectos con `[seams]` declarado.
-    let undetected = !cats.is_empty() && cats.values().all(is_empty);
-    if undetected && (args.html || args.json) {
-        eprintln!("  {NOT_DETECTED_YET}");
+    let ws = Index::bridges_catalogs(&config_dir_abs(&cfg_path));
+    let bridges = mcview_views::seams::join(&ws.catalogs);
+    let notes = bridges_notes(&ws, &bridges);
+    if args.html || args.json {
+        for note in &notes {
+            eprintln!("  {note}");
+        }
     }
     if args.html {
         let comando = std::env::args().collect::<Vec<_>>().join(" ");
         println!(
             "{}",
-            mcview_views::page::render_bridges(&bridges, &cats, &comando)
+            mcview_views::page::render_bridges(&bridges, &ws.catalogs, &comando)
         );
         return;
     }
@@ -279,7 +278,7 @@ if args.bridges {
         println!("{}", serde_json::to_string_pretty(&bridges).unwrap());
         return;
     }
-    print_bridges_rows(&bridges, cats.len(), undetected);
+    print_bridges_rows(&bridges, ws.catalogs.len(), &notes);
     return;
 }
 }

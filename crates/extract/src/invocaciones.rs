@@ -75,7 +75,7 @@ pub fn lanzamientos_for_path(path: &str, src: &str) -> Option<Lanzamientos> {
             // La misma barrera que `isolated`: un archivo raro se omite con
             // aviso, nunca tumba la comparación entera.
             eprintln!(
-                "mcview-extract: aviso: no se pudieron leer las invocaciones de {}, se omite",
+                "mcview-extract: warning: could not read the invocations of {}, skipped",
                 mcview_facts::display(&path)
             );
             None

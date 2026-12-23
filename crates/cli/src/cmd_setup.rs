@@ -29,10 +29,12 @@
 //!   sale con 2, sin esperar (INFORME 4.4). La segunda vez, con todo hecho,
 //!   dice que no hay nada que hacer.
 
+use crate::cmd_common::json_for_display;
 use crate::cmd_skill::{
     copia_intacta, destino_en, destino_legado_codex, hay_copia, home_dir, instalar, version,
     version_en, EntornoAgentes, Resultado, AGENTES,
 };
+use mcview_views::display_message;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -831,7 +833,7 @@ fn texto_plan(plan: &Plan, nota: &str) -> String {
             }
         }
     };
-    s.push_str(&format!("    {:<13} {}\n", "project", proyecto_txt));
+    s.push_str(&format!("    {:<13} {}\n", "project", display_message(&proyecto_txt)));
     for a in &plan.agents {
         let valor = match &a.path {
             Some(ruta) => format!("found at {}", ruta.display()),
@@ -852,11 +854,12 @@ fn texto_plan(plan: &Plan, nota: &str) -> String {
     for paso in &plan.steps {
         s.push_str(&format!(
             "    {:<13} {}\n",
-            paso.area, paso.action
+            paso.area,
+            display_message(&paso.action)
         ));
     }
     for w in &plan.warnings {
-        s.push_str(&format!("\n  warning: {w}"));
+        s.push_str(&format!("\n  warning: {}", display_message(w)));
     }
     if !nota.is_empty() {
         s.push_str(&format!("\n  {nota}\n"));
@@ -1258,7 +1261,14 @@ fn nada_que_hacer(plan: &Plan) -> bool {
 fn texto_resultado(salida: &SalidaAplicar) -> String {
     let mut s = String::from("\n  Result\n");
     for r in &salida.resultados {
-        let detalle = r.detalle.replace('\n', "\n    ");
+        // El detalle del proyecto lleva la ruta y el error de su toml, que
+        // vienen del repo; el de un agente trae el bloque para pegar a mano,
+        // que son varias líneas de mcview.
+        let detalle = if r.area == "project" {
+            display_message(&r.detalle)
+        } else {
+            r.detalle.replace('\n', "\n    ")
+        };
         s.push_str(&format!(
             "    {:<8} {:<13} {}\n",
             r.estado, r.area, detalle
@@ -1267,7 +1277,7 @@ fn texto_resultado(salida: &SalidaAplicar) -> String {
     if !salida.raices.is_empty() {
         s.push_str("\n  Your product starts at\n");
         for raiz in &salida.raices {
-            s.push_str(&format!("    {raiz}\n"));
+            s.push_str(&format!("    {}\n", mcview_views::display(raiz)));
         }
     }
     if let Some((symbols, reachable, dead)) = salida.primera {
@@ -1276,7 +1286,7 @@ fn texto_resultado(salida: &SalidaAplicar) -> String {
         ));
     }
     for w in &salida.warnings {
-        s.push_str(&format!("\n  warning: {w}\n"));
+        s.push_str(&format!("\n  warning: {}\n", display_message(w)));
     }
     s.push_str("\n  Next: open a new terminal and restart your agents.\n");
     s
@@ -1355,7 +1365,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     match decidir(terminal, dry_run, yes, json) {
         Destino::Plan(code, nota) => {
             if json {
-                println!("{}", json_plan(&plan, dry_run, yes, terminal));
+                println!("{}", json_for_display(json_plan(&plan, dry_run, yes, terminal)));
             } else {
                 print!("{}", texto_plan(&plan, nota));
             }
@@ -1370,7 +1380,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
                         primera: None,
                         warnings: Vec::new(),
                     };
-                    println!("{}", json_resultado(&plan, &salida, true));
+                    println!("{}", json_for_display(json_resultado(&plan, &salida, true)));
                 } else {
                     print!(
                         "{}  Everything is already set up. Nothing to do.\n",
@@ -1422,7 +1432,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             let salida = aplicar(&plan);
             let code = if salida.fallos() > 0 { 1 } else { 0 };
             if json {
-                println!("{}", json_resultado(&plan, &salida, false));
+                println!("{}", json_for_display(json_resultado(&plan, &salida, false)));
             } else {
                 print!("{}", texto_resultado(&salida));
             }

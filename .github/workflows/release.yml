@@ -5,6 +5,13 @@
 # publishes. Uses only GITHUB_TOKEN, with `contents: write` solely on the
 # release job.
 #
+# T-RUST-19EO: one macOS job builds both Apple targets. The Intel one
+# was already cross-built on an arm64 runner; asking GitHub for a
+# second `macos-latest` machine just made it wait (the rehearsal of
+# 2026-12-23 was cancelled after 15 min without starting). Each matrix
+# entry lists every target of its machine and the same steps loop over
+# them: a failing target fails the job, and `release` needs `build`.
+#
 # Run by hand (workflow_dispatch) it is a dry run: it builds, smoke-tests and
 # packs every target and leaves the archives as workflow artifacts, but the
 # publish job only runs for a `v*` tag.
@@ -20,25 +27,26 @@ permissions:
 
 jobs:
   build:
-    name: build (${{ matrix.target }})
+    name: build (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            smoke: true
+            label: linux
+            targets: x86_64-unknown-linux-gnu
+            native: x86_64-unknown-linux-gnu
           - os: macos-latest
-            target: aarch64-apple-darwin
-            smoke: true
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            # Cross-built on an arm64 runner: not executed here.
-            smoke: false
+            label: macos
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            # The Intel target is cross-built on this arm64 runner: it
+            # is packed and uploaded like the others, but not executed.
+            native: aarch64-apple-darwin
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            smoke: true
+            label: windows
+            targets: x86_64-pc-windows-msvc
+            native: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -46,16 +54,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+      - name: install targets
+        shell: bash
+        # Word splitting is intended: `targets` lists every target of
+        # this machine, and each one must be installed.
+        run: rustup target add ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.label }}
       - name: build release binaries
-        run: cargo build --release --target ${{ matrix.target }} -p mcview-cli
-      - name: smoke test of the release binaries
-        if: matrix.smoke
         shell: bash
-        run: sh scripts/humo.sh "target/${{ matrix.target }}/release"
+        run: |
+          set -euo pipefail
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --target "$target" -p mcview-cli
+          done
+      - name: smoke test of the release binaries
+        shell: bash
+        run: sh scripts/humo.sh "target/${{ matrix.native }}/release"
       - name: pack with checksums
         shell: bash
         run: |
@@ -65,20 +81,22 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${VERSION}" >&2
             exit 1
           fi
-          DIST="mcview-${VERSION}-${{ matrix.target }}"
-          mkdir -p "dist/${DIST}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/mcview.exe" "dist/${DIST}/"
-            (cd dist && 7z a -tzip -bso0 "${DIST}.zip" "${DIST}" && sha256sum "${DIST}.zip" > "${DIST}.zip.sha256")
-          else
-            cp "target/${{ matrix.target }}/release/mcview" "dist/${DIST}/"
-            tar -czf "dist/${DIST}.tar.gz" -C dist "${DIST}"
-            (cd dist && shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256")
-          fi
-          rm -rf "dist/${DIST}"
+          for target in ${{ matrix.targets }}; do
+            DIST="mcview-${VERSION}-${target}"
+            mkdir -p "dist/${DIST}"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              cp "target/${target}/release/mcview.exe" "dist/${DIST}/"
+              (cd dist && 7z a -tzip -bso0 "${DIST}.zip" "${DIST}" && sha256sum "${DIST}.zip" > "${DIST}.zip.sha256")
+            else
+              cp "target/${target}/release/mcview" "dist/${DIST}/"
+              tar -czf "dist/${DIST}.tar.gz" -C dist "${DIST}"
+              (cd dist && shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256")
+            fi
+            rm -rf "dist/${DIST}"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-${{ matrix.label }}
           path: dist/
 
   release:

@@ -23,6 +23,7 @@
 //! - **Short.** At most [`CAP`] characters, always with the caveat.
 
 use crate::card::CARD;
+use mcview_facts::worktree::{canon, worktree_tops};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -298,6 +299,10 @@ impl Index {
     }
 }
 
+fn has_cache(root: &Path) -> bool {
+    root.join(".mcview").join("cache").is_dir()
+}
+
 /// Whether two files hold the same text, line endings aside: with
 /// `core.autocrlf` a worktree checks out CRLF while the main checkout's copy
 /// may be LF, and that is not a change.
@@ -317,59 +322,6 @@ fn same_text(a: &Path, b: &Path) -> bool {
         Some(out)
     };
     matches!((norm(a), norm(b)), (Some(x), Some(y)) if x == y)
-}
-
-/// `std::fs::canonicalize` without Windows' verbatim prefix: `\\?\D:\x`
-/// comes back as `D:\x` (and `\\?\UNC\s\x` as `\\s\x`). A verbatim
-/// path is refused as a child process's working directory, and it never
-/// matches the plain paths an agent's event carries.
-fn canon(p: &Path) -> Option<PathBuf> {
-    let c = std::fs::canonicalize(p).ok()?;
-    Some(PathBuf::from(plain_path(&c.to_string_lossy())))
-}
-
-fn plain_path(s: &str) -> String {
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        s.to_owned()
-    }
-}
-
-fn has_cache(root: &Path) -> bool {
-    root.join(".mcview").join("cache").is_dir()
-}
-
-/// For a linked git worktree: its top folder and the main checkout's, both
-/// canonical. `None` outside git or in the main checkout itself.
-fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let out = Command::new("git")
-        .args(["rev-parse", "--show-toplevel", "--git-common-dir"])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    let mut lines = text.lines();
-    let top = canon(Path::new(lines.next()?.trim()))?;
-    let common = Path::new(lines.next()?.trim());
-    let common = if common.is_absolute() {
-        common.to_path_buf()
-    } else {
-        dir.join(common)
-    };
-    let common = canon(&common)?;
-    if common.file_name()? != ".git" {
-        return None;
-    }
-    let main_top = common.parent()?.to_path_buf();
-    (main_top != top).then_some((top, main_top))
 }
 
 fn context_reply(event: &str, text: &str) -> String {
@@ -1762,6 +1714,7 @@ fn setup(target: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mcview_facts::worktree::plain_path;
 
     #[test]
     fn fit_keeps_required_lines_and_the_caveat_within_the_cap() {

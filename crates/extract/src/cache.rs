@@ -61,6 +61,15 @@
 //! Two processes racing a flush each write a whole pack under a unique temp
 //! name and rename it over: last writer wins whole, the loser is just a
 //! miss on the next run — the pack is always legible, never garbage.
+//!
+//! Seeding (T-OPT-14): a linked git worktree with no pack of its own reads
+//! the main checkout's pack as a seed instead of starting empty. The key is
+//! content + extractor + relpath, so an entry for an identical file is a hit
+//! by construction; the main checkout is only ever read (never written,
+//! locked or deleted), the seed passes through the same filters as a local
+//! pack, and the closing sweep still writes only this tree's own pack.
+//! `MCVIEW_EXTRACT_NO_CACHE=1` and `--reindex` (which builds this tree's own
+//! cache) do not seed.
 
 use flate2::read::{DeflateDecoder, GzDecoder};
 use flate2::write::DeflateEncoder;
@@ -69,7 +78,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// `EXTRACTOR_CODE_HASH`: sha256 over the contents of
 /// `crates/extract/src/**` + `crates/facts/src/**` in fixed path order,
@@ -609,19 +618,68 @@ struct State {
 /// The on-disk cache rooted at one project's `<root>/.mcview/cache`.
 pub struct DiskCache {
     dir: PathBuf,
+    /// The main checkout's pack to read as a seed, resolved at most once:
+    /// only for a linked git worktree that has no pack of its own (so the
+    /// `git` call never runs on the warm path), and never when the cache is
+    /// off or the instance was built without seeding (`--reindex`).
+    seed: OnceLock<Option<PathBuf>>,
+    /// Whether this instance may seed from the main checkout at all.
+    use_seed: bool,
     state: Mutex<State>,
 }
 
 impl DiskCache {
     pub fn new(root: &Path) -> Self {
+        Self::with_seed(root, true)
+    }
+
+    /// For maintenance runs (`--reindex`): never reads another checkout's
+    /// pack, so the cache it reports on is this tree's own.
+    pub fn without_seed(root: &Path) -> Self {
+        Self::with_seed(root, false)
+    }
+
+    fn with_seed(root: &Path, use_seed: bool) -> Self {
         DiskCache {
             dir: cache_dir(root),
+            seed: OnceLock::new(),
+            use_seed,
             state: Mutex::new(State::default()),
         }
     }
 
+    /// In tests: pin the seed path so the loading and sweeping rules can be
+    /// exercised without a git worktree (the real resolution is covered by
+    /// the CLI's worktree tests).
+    #[cfg(test)]
+    fn seeded(root: &Path, seed: PathBuf) -> Self {
+        let cache = Self::new(root);
+        let _ = cache.seed.set(Some(seed));
+        cache
+    }
+
     fn pack_path(&self) -> PathBuf {
         self.dir.join(PACK_NAME)
+    }
+
+    /// The main checkout's pack, when this tree is a linked git worktree
+    /// with no pack of its own. Read-only: the worktree never writes,
+    /// locks or deletes anything there.
+    fn seed_pack(&self) -> Option<&Path> {
+        if !self.use_seed || cache_disabled() || self.pack_path().is_file() {
+            return None;
+        }
+        self.seed.get_or_init(|| self.find_seed_pack()).as_deref()
+    }
+
+    fn find_seed_pack(&self) -> Option<PathBuf> {
+        // `<dir>` is `<root>/.mcview/cache`.
+        let root = self.dir.parent()?.parent()?;
+        let (top, main_top) = mcview_facts::worktree::worktree_tops(root)?;
+        let root = mcview_facts::worktree::canon(root)?;
+        let rel = root.strip_prefix(&top).ok()?;
+        let pack = cache_dir(&main_top.join(rel)).join(PACK_NAME);
+        pack.is_file().then_some(pack)
     }
 
     /// Load the pack once (under the caller's lock). Garbage bytes, a
@@ -629,19 +687,30 @@ impl DiskCache {
     /// as an empty map — a miss, never wrong facts. Derived blobs
     /// (`index-v<N>-<hash>`) are carried opaquely; their reader checks
     /// version and content before trusting them.
-    fn ensure_loaded_locked(state: &mut State, pack: &Path) {
+    ///
+    /// With no pack of its own, a linked worktree reads the main
+    /// checkout's as a seed (see [`seed_pack`](Self::seed_pack)): same key
+    /// space (content + extractor + relpath), same filters as a local pack,
+    /// and the closing sweep still writes only this tree's own pack.
+    fn ensure_loaded_locked(&self, state: &mut State) {
         if state.loaded {
             return;
         }
         state.loaded = true;
+        let pack = self.pack_path();
         // A write landing between our read and our stat would leave a
         // `loaded_stat` newer than the bytes we parsed — and a later fast
         // path would then merge over stale memory while dropping the
         // writer's keys. Two stats (before + after) close that window: a
-        // match means nothing moved under the read.
-        let before = stat_sig(pack);
-        let (_bytes, map) = Self::read_pack_filtered(pack);
-        let after = stat_sig(pack);
+        // match means nothing moved under the read. Reading a seed leaves
+        // both `None` (no local pack), so the sweep takes its slow path.
+        let before = stat_sig(&pack);
+        let source = match before {
+            Some(_) => pack.as_path(),
+            None => self.seed_pack().unwrap_or(pack.as_path()),
+        };
+        let (_bytes, map) = Self::read_pack_filtered(source);
+        let after = stat_sig(&pack);
         state.loaded_stat = if before == after { before } else { None };
         state.base = map.keys().cloned().collect();
         state.map = map;
@@ -691,7 +760,7 @@ impl DiskCache {
     /// reference-count bump, never a copy of the value.
     fn lookup(&self, key: &str) -> Option<Value> {
         let mut state = self.state.lock().ok()?;
-        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        self.ensure_loaded_locked(&mut state);
         state.touched = true;
         let hit = state.map.get(key).cloned();
         if hit.is_some() {
@@ -746,7 +815,7 @@ impl DiskCache {
             Ok(s) => s,
             Err(_) => return BTreeMap::new(),
         };
-        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        self.ensure_loaded_locked(&mut state);
         state.touched = true;
         state.map.clone()
     }
@@ -780,7 +849,7 @@ impl DiskCache {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        self.ensure_loaded_locked(&mut state);
         state.map.insert(key.to_owned(), value);
         state.live.insert(key.to_owned());
         state.touched = true;
@@ -804,7 +873,7 @@ impl DiskCache {
         let Ok(mut state) = self.state.lock() else {
             return value;
         };
-        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        self.ensure_loaded_locked(&mut state);
         state.map.insert(
             key.to_owned(),
             if value.is_empty() {
@@ -832,7 +901,7 @@ impl DiskCache {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        Self::ensure_loaded_locked(&mut state, &self.pack_path());
+        self.ensure_loaded_locked(&mut state);
         state.map.insert(key.to_owned(), value);
         state.map.retain(|k, _| k == key || !k.starts_with(prefix));
         state.unique.insert(prefix.to_owned(), key.to_owned());
@@ -883,7 +952,7 @@ impl DiskCache {
     pub fn flush(&self) {
         let merged = match self.state.lock() {
             Ok(mut state) => {
-                Self::ensure_loaded_locked(&mut state, &self.pack_path());
+                self.ensure_loaded_locked(&mut state);
                 // Observed nothing (empty walk): not ours to judge — leave
                 // the pack alone, only sweep unread legacy files below.
                 if !state.touched {
@@ -992,7 +1061,7 @@ impl DiskCache {
     fn persist_union(&self) {
         let merged = match self.state.lock() {
             Ok(mut state) => {
-                Self::ensure_loaded_locked(&mut state, &self.pack_path());
+                self.ensure_loaded_locked(&mut state);
                 let (_disk_bytes, fresh) = Self::read_pack_filtered(&self.pack_path());
                 let fresh_keys: BTreeSet<String> = fresh.keys().cloned().collect();
                 // Keys the disk deliberately dropped after we loaded (a
@@ -1532,5 +1601,113 @@ mod tests {
             });
         }
         assert!(n > 100, "se esperaban cientos de fixtures, se vieron {n}");
+    }
+
+    /// Main pack with two file facts and one derived blob, already flushed.
+    /// Returns `(main_root, pack_path, pack_bytes)`.
+    fn seeded_main(tag: &str) -> (PathBuf, PathBuf, Vec<u8>) {
+        let main = temp_root(&format!("seed-main-{tag}"));
+        let a = cache_key(b"uno", "src/a.rs");
+        let b = cache_key(b"dos", "src/b.rs");
+        {
+            let cache = DiskCache::new(&main);
+            cache.put(&a, "{\"a\":1}");
+            cache.put(&b, "{\"b\":2}");
+            cache.put("index-v3-abc", "{\"rank\":{}}");
+            cache.flush();
+        }
+        let pack = cache_dir(&main).join(PACK_NAME);
+        let bytes = std::fs::read(&pack).expect("main pack");
+        (main, pack, bytes)
+    }
+
+    #[test]
+    fn a_seeded_instance_serves_the_main_pack_and_never_touches_it() {
+        // T-OPT-14: sin paquete propio, el worktree parte de los hechos del
+        // principal; el principal es de solo lectura, byte a byte.
+        let (main, pack, bytes) = seeded_main("serve");
+        let wt = temp_root("seed-wt-serve");
+        let cache = DiskCache::seeded(&wt, pack.clone());
+        assert_eq!(cache.get(&cache_key(b"uno", "src/a.rs")).as_deref(), Some("{\"a\":1}"));
+        assert_eq!(
+            cache.get("index-v3-abc").as_deref(),
+            Some("{\"rank\":{}}"),
+            "los valores derivados viajan en la semilla"
+        );
+        cache.flush();
+        drop(cache);
+        assert_eq!(std::fs::read(&pack).expect("main pack"), bytes, "el principal no se escribe");
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&wt);
+    }
+
+    #[test]
+    fn a_seeded_sweep_drops_the_entries_the_worktree_did_not_observe() {
+        // Un archivo cambiado en el worktree: su hecho del principal no se
+        // sirve y el barrido lo borra del paquete propio, nunca del principal.
+        let (main, pack, bytes) = seeded_main("sweep");
+        let wt = temp_root("seed-wt-sweep");
+        let kept = cache_key(b"uno", "src/a.rs");
+        let changed_old = cache_key(b"dos", "src/b.rs");
+        let changed_new = cache_key(b"dos v2", "src/b.rs");
+        let cache = DiskCache::seeded(&wt, pack.clone());
+        assert_eq!(cache.get(&kept).as_deref(), Some("{\"a\":1}"));
+        cache.put(&changed_new, "{\"b\":3}");
+        cache.flush();
+        drop(cache);
+        assert_eq!(std::fs::read(&pack).expect("main pack"), bytes, "el principal no se escribe");
+        let own = DiskCache::new(&wt);
+        assert_eq!(own.get(&kept).as_deref(), Some("{\"a\":1}"));
+        assert_eq!(own.get(&changed_new).as_deref(), Some("{\"b\":3}"));
+        assert_eq!(own.get(&changed_old), None, "el hecho viejo no sobrevive al barrido propio");
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&wt);
+    }
+
+    #[test]
+    fn an_existing_pack_wins_over_the_seed() {
+        // Con paquete propio la semilla no se consulta: es lo que permite
+        // resolverla con un `git` solo cuando falta el paquete.
+        let (main, pack, _) = seeded_main("own");
+        let wt = temp_root("seed-wt-own");
+        let own_key = cache_key(b"propio", "src/own.rs");
+        {
+            let own = DiskCache::new(&wt);
+            own.put(&own_key, "{\"own\":1}");
+            own.flush();
+        }
+        let cache = DiskCache::seeded(&wt, pack);
+        assert_eq!(cache.get(&own_key).as_deref(), Some("{\"own\":1}"));
+        assert_eq!(cache.get(&cache_key(b"uno", "src/a.rs")), None, "la semilla no se lee");
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&wt);
+    }
+
+    #[test]
+    fn a_damaged_seed_is_the_same_as_no_seed() {
+        // Paquete del principal dañado o a medio escribir: miss, sin pánico.
+        let (main, pack, _) = seeded_main("damaged");
+        std::fs::write(&pack, b"MCVPACK1 medio escrito").expect("damage the seed");
+        let damaged = std::fs::read(&pack).expect("damaged pack");
+        let wt = temp_root("seed-wt-damaged");
+        let cache = DiskCache::seeded(&wt, pack.clone());
+        assert_eq!(cache.get(&cache_key(b"uno", "src/a.rs")), None);
+        cache.flush();
+        drop(cache);
+        assert_eq!(std::fs::read(&pack).expect("main pack"), damaged, "el principal no se toca");
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&wt);
+    }
+
+    #[test]
+    fn a_without_seed_instance_ignores_the_main_pack() {
+        // `--reindex`: mantención del paquete propio, sin semilla ajena.
+        let (main, pack, _) = seeded_main("reindex");
+        let wt = temp_root("seed-wt-reindex");
+        let cache = DiskCache::without_seed(&wt);
+        let _ = cache.seed.set(Some(pack));
+        assert_eq!(cache.get(&cache_key(b"uno", "src/a.rs")), None);
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&wt);
     }
 }

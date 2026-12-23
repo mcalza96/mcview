@@ -286,7 +286,7 @@ impl Index {
     /// file's facts (disk-cached + parallel). Derivations stay lazy
     /// until the first query.
     pub fn open(config_path: &Path) -> Result<Index, String> {
-        Index::open_tree(config_path, true)
+        Index::open_tree(config_path, true, true)
     }
 
     /// Like [`Index::open`] but the `[exclude].dirs` warning stays quiet:
@@ -294,21 +294,31 @@ impl Index {
     /// may not match only because the copy lacks git-ignored folders. The
     /// warning speaks about the user's working tree.
     fn open_quiet(config_path: &Path) -> Result<Index, String> {
-        Index::open_tree(config_path, false)
+        Index::open_tree(config_path, false, true)
     }
 
-    fn open_tree(config_path: &Path, announce_excludes: bool) -> Result<Index, String> {
+    /// `--reindex`: like [`Index::open`] but never seeds the cache from
+    /// another checkout, so the maintenance run builds this tree's own.
+    fn open_unseeded(config_path: &Path) -> Result<Index, String> {
+        Index::open_tree(config_path, true, false)
+    }
+
+    fn open_tree(
+        config_path: &Path,
+        announce_excludes: bool,
+        use_seed: bool,
+    ) -> Result<Index, String> {
         let cfg = Config::load(config_path)?;
         let fingerprint = std::fs::read(config_path)
             .map(|b| collect::sha256_hex(&b))
             .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
-        Index::build(cfg, fingerprint, None, announce_excludes)
+        Index::build(cfg, fingerprint, None, announce_excludes, use_seed)
     }
 
     /// Open from an already-loaded config (collects from disk).
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, None, true)
+        Index::build(cfg, fingerprint, None, true, true)
     }
 
     fn build(
@@ -316,13 +326,18 @@ impl Index {
         config_fingerprint: String,
         given: Option<BTreeMap<String, FileFacts>>,
         announce_excludes: bool,
+        use_seed: bool,
     ) -> Result<Index, String> {
         let excluded = compile_excluded(&cfg)?;
         // One disk-cache instance per process (T-RUST-19E-retorno-2):
         // `collect` loads the pack once through it, and the derived
         // blobs below merge over that same loaded pack — a second
         // instance would gunzip + parse the whole pack all over again.
-        let disk = DiskCache::new(&cfg.root);
+        let disk = if use_seed {
+            DiskCache::new(&cfg.root)
+        } else {
+            DiskCache::without_seed(&cfg.root)
+        };
         // One walk: wanted files (to collect), `os.walk` order and the
         // tree stamp the fast path compares (T-RUST-19CS).
         let walk = collect::walk(&cfg.root, &cfg, &excluded, announce_excludes);
@@ -1548,7 +1563,7 @@ impl Index {
         let mut excludes = cfg.dir_excludes();
         walk(&cfg.root, &cfg.root, &excluded, &mut excludes, &mut py_files);
         excludes.warn_unmatched();
-        let disk = DiskCache::new(&cfg.root);
+        let disk = DiskCache::without_seed(&cfg.root);
         let disabled = cache_disabled();
         let mut reparsed = 0usize;
         let mut readable: Vec<String> = Vec::new();
@@ -1569,7 +1584,7 @@ impl Index {
         // limpian solos: la mantención barre el directorio; la consulta
         // normal no paga ese listado.
         derived::exists_memo_gc(&cfg.root);
-        let mut idx = Index::open(config_path)?;
+        let mut idx = Index::open_unseeded(config_path)?;
         idx.views_graph();
         idx.pagerank();
         let symbols: usize = readable

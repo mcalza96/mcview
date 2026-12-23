@@ -55,6 +55,8 @@ two entries under Changed.
   `--html`, which draw the crossings; `--mermaid map` still refuses it.
 - `--bridges` names the projects that do not declare `[seams]` when it finds
   no bridge, and no longer suggests it when all of them do.
+- The first analysis in a new linked git worktree starts from the main
+  checkout's cache, which it only reads, instead of parsing every file.
 
 ### Fixed
 

@@ -66,6 +66,23 @@ pub const MIN_STATEMENTS_FN: usize = 4;
 /// the CLI's `min_statements_block` default, same single rule.
 pub const MIN_STATEMENTS_BLOCK: usize = 3;
 
+/// The minimum `analyze` actually applies for functions when the
+/// declared `min_statements` is `min_statements` (T-RUST-19EM, #323):
+/// the declared value floored to [`MIN_STATEMENTS_FN`]. The single
+/// place the CLI headers read, so what is printed is what ran: with
+/// `[duplicates] min_statements = 2` the queue never went under 4.
+pub fn effective_min_statements(min_statements: usize) -> usize {
+    min_statements.max(MIN_STATEMENTS_FN)
+}
+
+/// The minimum actually applied for nested blocks (T-RUST-19EM, #323):
+/// the declared `min_statements_block` floored to
+/// [`MIN_STATEMENTS_BLOCK`]. Blocks are filtered upstream by the
+/// declared minimum and again here, so the applied floor is the max.
+pub fn effective_min_statements_block(min_statements_block: usize) -> usize {
+    min_statements_block.max(MIN_STATEMENTS_BLOCK)
+}
+
 /// Distinct files that let an identical copy bypass the
 /// minimum-statements floor (T-RUST-18D, M-381): the same function name
 /// with the same skeleton in 3 or more different files is reported no
@@ -454,7 +471,7 @@ pub fn analyze(
     min_statements: usize,
     with_blocks: bool,
 ) -> DuplicatesReport {
-    let min_statements = min_statements.max(MIN_STATEMENTS_FN);
+    let min_statements = effective_min_statements(min_statements);
     // `(symbol, skeleton, fingerprint, meets_floor)`: small functions
     // queue with `false` so the exact-group filter below can apply the
     // 18D bypass; blocks keep their floor upstream of this flag.

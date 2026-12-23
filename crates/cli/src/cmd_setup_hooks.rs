@@ -5,10 +5,14 @@
 //!
 //! - Claude Code: el bloque `hooks` de `bloque_claude` va a
 //!   `$CLAUDE_CONFIG_DIR/settings.json` (defecto `~/.claude/settings.json`).
-//!   Grok lee ese mismo archivo, así que su destino propio es
-//!   `$GROK_HOME/hooks/mcview.json` (defecto `~/.grok/hooks/mcview.json`);
-//!   si ambos agentes quedan con hooks, el plan avisa que Grok puede
-//!   correrlos dos veces (lo mismo que advierte `hook --setup grok`).
+//!   Grok lee ese mismo archivo, así que si Claude Code está detectado
+//!   y sus hooks quedan instalados (o ya lo estaban) el archivo propio
+//!   de Grok (`$GROK_HOME/hooks/mcview.json`, defecto
+//!   `~/.grok/hooks/mcview.json`) no se escribe: Grok usa los de Claude
+//!   Code. Si los de Claude fallan al aplicar o su archivo es ilegible,
+//!   sí se instala el de Grok. El aviso de doble ejecución queda solo
+//!   para cuando ambos archivos ya existían de antes (no se borra
+//!   ninguno), como advierte `hook --setup grok`.
 //! - Codex: `$CODEX_HOME/hooks.json` (defecto `~/.codex/hooks.json`), el
 //!   archivo independiente que su documentación lista como fuente de
 //!   hooks de usuario. Su formato es el mismo objeto `hooks` y
@@ -157,9 +161,35 @@ fn documento_desde_texto(texto: &str) -> Result<Value, String> {
     Ok(doc)
 }
 
+/// ¿Ya está presente nuestro grupo `nuestro` entre `actuales`? Lo está
+/// si hay un grupo con el mismo `matcher` (o sin él, si el nuestro no
+/// lleva) que ya contiene un handler con `command` igual a
+/// `mcview hook`, con cualquier `timeout` y junto a otros handlers: si
+/// el usuario ya lo puso a mano dentro de un grupo suyo, no se agrega
+/// otro (correría dos veces) y lo existente no se modifica. Si nuestro
+/// grupo no trae ese handler, solo calza entero.
+fn grupo_ya_presente(actuales: &[Value], nuestro: &Value) -> bool {
+    fn trae_mcview_hook(grupo: &Value) -> bool {
+        grupo
+            .get("hooks")
+            .and_then(Value::as_array)
+            .is_some_and(|hs| {
+                hs.iter().any(|h| {
+                    h.get("command").and_then(Value::as_str) == Some("mcview hook")
+                })
+            })
+    }
+    if !trae_mcview_hook(nuestro) {
+        return actuales.contains(nuestro);
+    }
+    let matcher_nuestro = nuestro.get("matcher").and_then(Value::as_str);
+    actuales.iter().any(|g| {
+        g.get("matcher").and_then(Value::as_str) == matcher_nuestro && trae_mcview_hook(g)
+    })
+}
+
 /// ¿Están ya todas las entradas de `bloque` en `doc`? Un grupo nuestro
-/// está solo si calza entero (matcher y handlers), tal como quedó al
-/// pegar el bloque de `hook --setup` a mano.
+/// se da por presente según `grupo_ya_presente`.
 fn contiene_bloque(doc: &Value, bloque: &Value) -> bool {
     let Some(nuestros) = bloque.get("hooks").and_then(Value::as_object) else {
         return true;
@@ -171,7 +201,7 @@ fn contiene_bloque(doc: &Value, bloque: &Value) -> bool {
             .and_then(Value::as_array);
         match (actuales, grupos.as_array()) {
             (Some(actuales), Some(grupos)) => {
-                grupos.iter().all(|g| actuales.contains(g))
+                grupos.iter().all(|g| grupo_ya_presente(actuales, g))
             }
             _ => grupos.as_array().is_none_or(|g| g.is_empty()),
         }
@@ -220,7 +250,7 @@ fn fusionar(doc: &mut Value, bloque: &Value) -> Result<bool, String> {
             .or_insert_with(|| json!([]));
         let lista = lista.as_array_mut().expect("validado arriba");
         for g in grupos.as_array().expect("validado arriba") {
-            if !lista.contains(g) {
+            if !lista.contains(g) && !grupo_ya_presente(lista, g) {
                 lista.push(g.clone());
                 cambio = true;
             }
@@ -313,6 +343,17 @@ fn nota_codex(id: &str) -> &'static str {
     }
 }
 
+/// La nota de Codex junto al bloque para pegar: en su propia línea,
+/// antes del JSON, para que quien copia el bloque no se lleve un JSON
+/// roto con la nota pegada detrás de la última `}`.
+fn nota_codex_antes_del_bloque(id: &str) -> &'static str {
+    if id == "codex" {
+        "Approve them with /hooks in Codex after pasting:\n"
+    } else {
+        ""
+    }
+}
+
 /// La copia previa de `dest`: el mismo nombre con `.mcview-bak` al final
 /// (`settings.json.mcview-bak`).
 fn respaldo(dest: &Path) -> PathBuf {
@@ -359,8 +400,8 @@ pub(crate) fn aplicar_hooks(id: &str, hooks: &HooksAgente) -> ResultadoHooks {
             return fallo(format!(
                 "hooks: the config at {ruta} could not be read as JSON; it was not \
                  touched. To install the hooks by hand:\n{}{}",
-                bloque_para_pegar(id),
-                nota_codex(id)
+                nota_codex_antes_del_bloque(id),
+                bloque_para_pegar(id)
             ));
         }
         EstadoHooks::SinDestino | EstadoHooks::NoPedido => {
@@ -383,8 +424,8 @@ pub(crate) fn aplicar_hooks(id: &str, hooks: &HooksAgente) -> ResultadoHooks {
                 return fallo(format!(
                     "hooks: the config at {ruta} could not be read ({e}); it was \
                      not touched. To install the hooks by hand:\n{}{}",
-                    bloque_para_pegar(id),
-                    nota_codex(id)
+                    nota_codex_antes_del_bloque(id),
+                    bloque_para_pegar(id)
                 ));
             }
         };
@@ -394,8 +435,8 @@ pub(crate) fn aplicar_hooks(id: &str, hooks: &HooksAgente) -> ResultadoHooks {
                 return fallo(format!(
                     "hooks: the config at {ruta} {e}; it was not touched. To \
                      install the hooks by hand:\n{}{}",
-                    bloque_para_pegar(id),
-                    nota_codex(id)
+                    nota_codex_antes_del_bloque(id),
+                    bloque_para_pegar(id)
                 ));
             }
         }
@@ -405,8 +446,8 @@ pub(crate) fn aplicar_hooks(id: &str, hooks: &HooksAgente) -> ResultadoHooks {
     match fusionar(&mut doc, &bloque) {
         Err(e) => fallo(format!(
             "hooks: {e}. To install the hooks by hand:\n{}{}",
-            bloque_para_pegar(id),
-            nota_codex(id)
+            nota_codex_antes_del_bloque(id),
+            bloque_para_pegar(id)
         )),
         Ok(false) => ResultadoHooks {
             estado: "already",
@@ -571,6 +612,46 @@ mod tests {
     }
 
     #[test]
+    fn fusionar_no_duplica_un_grupo_que_ya_trae_mcview_hook_a_mano() {
+        // Repro de la devolución 1 (punto 1): el usuario ya puso
+        // `mcview hook` a mano dentro de su grupo Bash, junto a otro
+        // handler. No se agrega un segundo grupo Bash y lo suyo no
+        // se modifica; el resto de nuestros grupos sí entra.
+        let mut doc = documento_desde_texto(
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo mio"},{"type":"command","command":"mcview hook","timeout":10}]}]}}"#,
+        )
+        .unwrap();
+        let bash_mio = doc["hooks"]["PreToolUse"][0].clone();
+        assert!(fusionar(&mut doc, &bloque_claude()).unwrap());
+        let pre = grupos(&doc, "PreToolUse");
+        assert_eq!(pre[0], bash_mio, "lo del usuario, intacto: {doc}");
+        assert_eq!(
+            pre.iter()
+                .filter(|g| g.get("matcher").and_then(Value::as_str) == Some("Bash"))
+                .count(),
+            1,
+            "un solo grupo Bash: {doc}"
+        );
+        assert_eq!(pre.len(), 3, "Bash suyo + Read + Edit: {doc}");
+        assert!(contiene_bloque(&doc, &bloque_claude()));
+        let una = doc.clone();
+        assert!(!fusionar(&mut doc, &bloque_claude()).unwrap());
+        assert_eq!(doc, una);
+
+        // Con otro timeout, y también sin matcher (SessionStart).
+        let mut doc2 = json!({"hooks": {"SessionStart": [
+            {"hooks": [
+                {"type": "command", "command": "echo mio"},
+                {"type": "command", "command": "mcview hook", "timeout": 99}
+            ]}
+        ]}});
+        let suyo = doc2["hooks"]["SessionStart"][0].clone();
+        assert!(fusionar(&mut doc2, &bloque_claude()).unwrap());
+        assert_eq!(grupos(&doc2, "SessionStart").len(), 1, "{doc2}");
+        assert_eq!(grupos(&doc2, "SessionStart")[0], suyo, "{doc2}");
+    }
+
+    #[test]
     fn documento_invalido_no_se_interpreta() {
         assert!(documento_desde_texto("{ esto no es json [[[ ").is_err());
         assert!(documento_desde_texto("[1, 2]").is_err());
@@ -679,6 +760,19 @@ mod tests {
         let r = aplicar_hooks("codex", &det);
         assert_eq!(r.estado, "failed", "{}", r.detalle);
         assert!(r.detalle.contains("/hooks"), "avisa la aprobación: {}", r.detalle);
+        // Devolución 1 (punto 3): la nota va antes del bloque, no pegada
+        // detrás del JSON. Entre la primera `{` y la última `}` se lee
+        // el bloque de Codex y nada sigue en esa línea.
+        let ini = r.detalle.find('{').unwrap();
+        let fin = r.detalle.rfind('}').unwrap();
+        let pegado: Value = serde_json::from_str(&r.detalle[ini..=fin]).unwrap();
+        assert_eq!(pegado, bloque_codex(), "{}", r.detalle);
+        let tras_cierre = r.detalle[fin + 1..].lines().next().unwrap_or("");
+        assert!(
+            tras_cierre.trim().is_empty(),
+            "nada sigue tras la última `}}` en su línea: {tras_cierre:?} en {}",
+            r.detalle
+        );
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), roto);
         assert!(!respaldo(&dest).exists(), "sin respaldo de un archivo intacto");
         let _ = std::fs::remove_dir_all(&raiz);

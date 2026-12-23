@@ -724,32 +724,39 @@ fn detectar(
                 ));
             }
         }
-        // Grok también lee los hooks de Claude en settings.json: si los
-        // dos agentes quedan con hooks, Grok puede correrlos dos veces.
-        let claude_hooks = agents.iter().any(|a| {
-            a.id == "claude"
-                && a.found
-                && !matches!(
-                    a.hooks.estado,
-                    crate::cmd_setup_hooks::EstadoHooks::Ilegible
-                        | crate::cmd_setup_hooks::EstadoHooks::SinDestino
-                )
-        });
-        let grok_hooks = agents.iter().any(|a| {
+        // Grok también lee los hooks de Claude en settings.json. Si
+        // Claude Code está detectado y sus hooks quedan instalados (o
+        // ya lo estaban), el archivo propio de Grok no se escribe: el
+        // paso de Grok lo dice y cuenta como hecho. Si los de Claude
+        // son ilegibles, el de Grok sí se instala. El aviso de doble
+        // ejecución queda solo para cuando ambos archivos ya existían
+        // de antes; no se borra ninguno.
+        let grok_instalado = agents.iter().any(|a| {
             a.id == "grok"
                 && a.found
-                && !matches!(
+                && matches!(
                     a.hooks.estado,
-                    crate::cmd_setup_hooks::EstadoHooks::Ilegible
-                        | crate::cmd_setup_hooks::EstadoHooks::SinDestino
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
                 )
         });
-        if claude_hooks && grok_hooks {
+        if claude_cubre_a_grok(&agents) && grok_instalado {
             warnings.push(
                 "Grok also reads the mcview hooks in Claude Code's settings.json: \
-                 with hooks installed for both agents they may run twice in Grok. \
-                 Keep only one set (remove the hooks from settings.json or the \
-                 ~/.grok/hooks file)."
+                 with hooks installed for both agents (Claude Code's and the \
+                 pre-existing Grok file) they may run twice in Grok. Keep only \
+                 one set (remove the hooks from settings.json or the \
+                 ~/.grok/hooks file); setup deletes neither."
+                    .to_owned(),
+            );
+        }
+        // Los hooks llaman a `mcview hook` por nombre: sin mcview en
+        // el PATH fallan en cada sesión. El paso del PATH no se toca
+        // acá (lo cambia T-ONB-10 en paralelo); solo va el aviso.
+        if !mcview_on_path {
+            warnings.push(
+                "mcview is not on PATH: the installed hooks run mcview hook by \
+                 name, so they will fail in every session until mcview is on \
+                 PATH (setup does not edit your shell profile)."
                     .to_owned(),
             );
         }
@@ -844,6 +851,17 @@ fn detectar(
     }
 
     if con_hooks {
+        // Grok cubierto por Claude Code: su paso dice que usa los de
+        // Claude y cuenta como hecho (salvo que su archivo ya trajera
+        // los suyos de antes: ese caso queda como ya instalado y el
+        // aviso de doble ejecución va en `warnings`).
+        let grok_cubierto = claude_cubre_a_grok(&agents);
+        let claude_dest_txt = agents
+            .iter()
+            .find(|a| a.id == "claude")
+            .and_then(|a| a.hooks.dest.as_ref())
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
         for a in &agents {
             if !a.found {
                 continue;
@@ -855,6 +873,23 @@ fn detectar(
                 .as_ref()
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
+            if a.id == "grok"
+                && grok_cubierto
+                && !matches!(
+                    a.hooks.estado,
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
+                )
+            {
+                steps.push(Paso {
+                    area: format!("{nombre} hooks"),
+                    action: format!(
+                        "Grok uses the Claude Code hooks at {claude_dest_txt}; \
+                         its own hooks file at {dest_txt} is not written"
+                    ),
+                    done: true,
+                });
+                continue;
+            }
             let nota = if a.id == "codex" {
                 " (then approve them with /hooks in Codex)"
             } else {
@@ -1232,6 +1267,21 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
         );
     }
 
+    // Grok cubierto por Claude Code (devolución 1, punto 2): si los
+    // hooks de Claude quedan instalados, el archivo propio de Grok no
+    // se escribe; si fallan al aplicar, el de Grok sí se instala. El
+    // orden de AGENTES pone a Claude antes que a Grok, así que al
+    // llegar a Grok ya se conoce el resultado de Claude.
+    let grok_cubierto = plan.hooks && claude_cubre_a_grok(&plan.agents);
+    let claude_hooks_dest = plan
+        .agents
+        .iter()
+        .find(|a| a.id == "claude")
+        .and_then(|a| a.hooks.dest.clone())
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    let mut claude_hooks_ok = false;
+
     for a in &plan.agents {
         if !a.found {
             continue;
@@ -1369,8 +1419,35 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
 
         // Hooks: solo con --hooks; la fusión vive en cmd_setup_hooks.
         if plan.hooks {
-            let r = crate::cmd_setup_hooks::aplicar_hooks(a.id, &a.hooks);
-            paso(&format!("{nombre} hooks"), r.estado, r.detalle);
+            if a.id == "grok"
+                && grok_cubierto
+                && claude_hooks_ok
+                && !matches!(
+                    a.hooks.estado,
+                    crate::cmd_setup_hooks::EstadoHooks::Instalado
+                )
+            {
+                let grok_dest_txt = a
+                    .hooks
+                    .dest
+                    .as_ref()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default();
+                paso(
+                    &format!("{nombre} hooks"),
+                    "already",
+                    format!(
+                        "Grok uses the Claude Code hooks at {claude_hooks_dest}; \
+                         its own hooks file at {grok_dest_txt} was not written"
+                    ),
+                );
+            } else {
+                let r = crate::cmd_setup_hooks::aplicar_hooks(a.id, &a.hooks);
+                if a.id == "claude" {
+                    claude_hooks_ok = matches!(r.estado, "ok" | "already");
+                }
+                paso(&format!("{nombre} hooks"), r.estado, r.detalle);
+            }
         }
     }
 
@@ -1389,14 +1466,33 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
     out
 }
 
+/// ¿Los hooks de Claude Code cubren a Grok (que también lee
+/// `settings.json`)? Solo si Claude Code está detectado y sus hooks
+/// quedan instalados o ya lo estaban (`Ausente` = se van a instalar,
+/// `Instalado` = ya están); si su archivo es ilegible o no hay destino,
+/// el archivo propio de Grok sí se instala.
+fn claude_cubre_a_grok(agents: &[AgenteDet]) -> bool {
+    agents.iter().any(|a| {
+        a.id == "claude"
+            && a.found
+            && matches!(
+                a.hooks.estado,
+                crate::cmd_setup_hooks::EstadoHooks::Ausente
+                    | crate::cmd_setup_hooks::EstadoHooks::Instalado
+            )
+    })
+}
+
 /// ¿No queda nada por aplicar? Proyecto configurado (o ninguno), y en cada
 /// agente detectado la skill intacta y al día y el MCP ya registrado con este
 /// binario. El `PATH` no cuenta: setup no lo edita. Con `--hooks`, los hooks
-/// de cada agente detectado también cuentan como hechos.
+/// de cada agente detectado también cuentan como hechos; los de Grok
+/// también cuentan cuando cubre Claude Code (su archivo no se escribe).
 fn nada_que_hacer(plan: &Plan) -> bool {
     if plan.project.as_ref().is_some_and(|p| !p.configured) {
         return false;
     }
+    let grok_cubierto = claude_cubre_a_grok(&plan.agents);
     plan.agents.iter().filter(|a| a.found).all(|a| {
         a.skill == "intact"
             && a.skill_version.as_deref() == Some(version())
@@ -1405,7 +1501,8 @@ fn nada_que_hacer(plan: &Plan) -> bool {
                 || matches!(
                     a.hooks.estado,
                     crate::cmd_setup_hooks::EstadoHooks::Instalado
-                ))
+                )
+                || (a.id == "grok" && grok_cubierto))
     })
 }
 

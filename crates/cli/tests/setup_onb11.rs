@@ -209,10 +209,16 @@ fn con_hooks_fusiona_en_los_cuatro_agentes_y_la_segunda_vez_no_cambia() {
     assert!(tiene_grupo(&codex_cfg["hooks"]["SessionStart"], None), "{codex_cfg}");
     assert!(out.contains("approve them with /hooks"), "avisa la aprobación: {out}");
 
-    // Grok: archivo propio con PostCompact.
-    let grok_cfg = leer_json(&home.join(".grok/hooks/mcview.json"));
-    assert!(tiene_grupo(&grok_cfg["hooks"]["PostCompact"], None), "{grok_cfg}");
-    assert!(tiene_grupo(&grok_cfg["hooks"]["PreToolUse"], Some("Read|read_file")), "{grok_cfg}");
+    // Grok (devolución 1, punto 2): Claude Code está detectado y
+    // quedó con hooks, así que el archivo propio de Grok no se
+    // escribe; el plan y el resultado dicen que Grok usa los de
+    // Claude Code, y no hay aviso de doble ejecución.
+    assert!(
+        !home.join(".grok/hooks/mcview.json").exists(),
+        "el archivo propio de Grok no se escribe si cubre Claude"
+    );
+    assert!(out.contains("Grok uses the Claude Code hooks"), "plan/result: {out}");
+    assert!(!out.contains("may run twice"), "sin aviso de doble ejecución: {out}");
 
     // opencode: el plugin entero, igual que `hook --setup opencode` sin
     // sus dos líneas de instrucción.
@@ -225,7 +231,6 @@ fn con_hooks_fusiona_en_los_cuatro_agentes_y_la_segunda_vez_no_cambia() {
         ".claude/settings.json",
         ".claude/settings.json.mcview-bak",
         ".codex/hooks.json",
-        ".grok/hooks/mcview.json",
         ".config/opencode/plugin/mcview.js",
     ];
     let antes: Vec<Vec<u8>> = claves
@@ -371,4 +376,125 @@ fn hook_setup_codex_imprime_el_bloque_y_avisa_la_aprobacion() {
     assert!(texto.contains("apply_patch"), "{texto}");
     assert!(texto.contains("/hooks"), "{texto}");
     assert!(texto.contains("mcview hook"), "{texto}");
+}
+
+#[test]
+fn grok_con_archivo_previo_y_claude_a_instalar_avisa_y_no_borra_ninguno() {
+    // Devolución 1 (punto 2): el aviso de doble ejecución queda solo
+    // para cuando ambos archivos ya existían de antes; setup no borra
+    // ninguno. Primero se instala lo de Grok sin Claude presente;
+    // después aparece Claude y se instala lo suyo.
+    let (_guarda, raíz, proyecto) = escenario("grok-previo");
+    let home = raíz.join("home");
+    let binfake = raíz.join("bin");
+    agente_falso(&binfake, "grok");
+    let dirs = vec![binfake.clone(), bin_real()];
+
+    let (code, out, err) = ejecutar_setup(&raíz, &proyecto, &["setup", "--yes", "--hooks"], &dirs);
+    assert_eq!(code, 0, "{out} {err}");
+    let grok_cfg = home.join(".grok/hooks/mcview.json");
+    let grok_doc = leer_json(&grok_cfg);
+    assert!(tiene_grupo(&grok_doc["hooks"]["PostCompact"], None), "{grok_doc}");
+    let grok_antes = fs::read(&grok_cfg).unwrap();
+
+    agente_falso(&binfake, "claude");
+    let (code, out, err) = ejecutar_setup(&raíz, &proyecto, &["setup", "--yes", "--hooks"], &dirs);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("may run twice"), "avisa la doble ejecución: {out}");
+    assert_eq!(fs::read(&grok_cfg).unwrap(), grok_antes, "el de Grok no se borra ni se toca");
+    let doc = leer_json(&home.join(".claude/settings.json"));
+    assert!(tiene_grupo(&doc["hooks"]["SessionStart"], None), "Claude instalado: {doc}");
+}
+
+#[test]
+fn grok_se_instala_si_el_archivo_de_claude_es_ilegible() {
+    // Devolución 1 (punto 2): si el archivo de Claude es ilegible, el
+    // archivo propio de Grok sí se instala.
+    let (_guarda, raíz, proyecto) = escenario("grok-ilegible");
+    let home = raíz.join("home");
+    let binfake = raíz.join("bin");
+    agente_falso(&binfake, "claude");
+    agente_falso(&binfake, "grok");
+    let dirs = vec![binfake.clone(), bin_real()];
+    let settings = home.join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let roto = "{ esto no es json [[[\n";
+    fs::write(&settings, roto).unwrap();
+
+    let (code, out, err) = ejecutar_setup(&raíz, &proyecto, &["setup", "--yes", "--hooks"], &dirs);
+    assert_eq!(code, 1, "el paso de Claude falla: {out} {err}");
+    assert_eq!(fs::read_to_string(&settings).unwrap(), roto, "Claude intacto");
+    let grok_doc = leer_json(&home.join(".grok/hooks/mcview.json"));
+    assert!(tiene_grupo(&grok_doc["hooks"]["PostCompact"], None), "Grok instalado: {grok_doc}");
+    assert!(
+        tiene_grupo(&grok_doc["hooks"]["PreToolUse"], Some("Read|read_file")),
+        "{grok_doc}"
+    );
+    assert!(!out.contains("Grok uses the Claude Code hooks"), "no se salta a Grok: {out}");
+}
+
+#[test]
+fn grok_se_instala_si_claude_falla_al_aplicar() {
+    // Devolución 1 (punto 2): el plan cubre a Grok por Claude, pero
+    // Claude falla al aplicar (su destino es un directorio: no se
+    // puede escribir); entonces el de Grok sí se instala.
+    let (_guarda, raíz, proyecto) = escenario("grok-falla-claude");
+    let home = raíz.join("home");
+    let binfake = raíz.join("bin");
+    agente_falso(&binfake, "claude");
+    agente_falso(&binfake, "grok");
+    let dirs = vec![binfake.clone(), bin_real()];
+    let settings = home.join(".claude/settings.json");
+    fs::create_dir_all(&settings).unwrap();
+
+    let (code, out, err) = ejecutar_setup(&raíz, &proyecto, &["setup", "--yes", "--hooks"], &dirs);
+    assert_eq!(code, 1, "el paso de Claude falla al aplicar: {out} {err}");
+    assert!(settings.is_dir(), "el destino de Claude quedó intacto");
+    let grok_doc = leer_json(&home.join(".grok/hooks/mcview.json"));
+    assert!(tiene_grupo(&grok_doc["hooks"]["PostCompact"], None), "Grok instalado: {grok_doc}");
+}
+
+#[test]
+fn con_hooks_sin_mcview_en_path_el_plan_avisa_que_los_hooks_fallaran() {
+    // Devolución 1 (punto 4): con `--hooks` y mcview fuera del PATH,
+    // el plan avisa que los hooks (que llaman a `mcview hook` por
+    // nombre) fallarán en cada sesión. Sin `--hooks`, no.
+    let (_guarda, raíz, proyecto) = escenario("sin-path");
+    let binfake = raíz.join("bin");
+    agente_falso(&binfake, "claude");
+    let dirs = vec![binfake.clone()]; // sin bin_real: mcview no está en el PATH
+
+    let (code, out, err) =
+        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--json"], &dirs);
+    assert_eq!(code, 0, "{out} {err}");
+    let v = json_de(&out);
+    let sin_hooks: Vec<String> = v["warnings"]
+        .as_array()
+        .unwrap_or(&vec![])
+        .iter()
+        .filter_map(|w| w.as_str())
+        .map(String::from)
+        .collect();
+    assert!(
+        !sin_hooks.iter().any(|w| w.contains("installed hooks run mcview hook")),
+        "sin --hooks no va el aviso: {sin_hooks:?}"
+    );
+
+    let (code, out, err) =
+        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--json", "--hooks"], &dirs);
+    assert_eq!(code, 0, "{out} {err}");
+    let v = json_de(&out);
+    assert_eq!(v["path"]["mcview_on_path"], false, "{v}");
+    assert!(
+        v["warnings"].as_array().is_some_and(|ws| ws.iter().any(|w| {
+            let w = w.as_str().unwrap_or_default();
+            w.contains("not on PATH") && w.contains("mcview hook") && w.contains("fail")
+        })),
+        "el aviso está en el plan: {v}"
+    );
+
+    let (code, out, err) =
+        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--hooks"], &dirs);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("will fail in every session"), "texto del plan: {out}");
 }

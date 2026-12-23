@@ -345,7 +345,7 @@ fn inflate_chunk(bytes: &[u8]) -> Option<String> {
 }
 
 /// Inverse of [`facts_bytes`]: the compact JSON text, reassembled from its
-/// chunks in canonical (sorted) order. `None` when the value carries another
+/// chunks in stored order. `None` when the value carries another
 /// magic, an old format, or a corrupt stream — the caller treats it as a
 /// miss and re-extracts, never as wrong facts.
 pub fn facts_text(stored: &[u8]) -> Option<String> {
@@ -410,8 +410,8 @@ fn classify_value(key: &str, v: &[u8]) -> Option<Value> {
     })
 }
 
-/// One stored value: facts as opaque bytes ([`facts_bytes`]: magic +
-/// deflate of the compact JSON text), other text as UTF-8 (`Arc<str>`, so a
+/// One stored value: facts as opaque bytes ([`facts_bytes`]: magic, hash
+/// and one deflated chunk per field), other text as UTF-8 (`Arc<str>`, so a
 /// hit only bumps a counter), derived blobs as opaque bytes too. The frame
 /// layout is unchanged (a value is just bytes); the magic tells facts from
 /// the binary `index-v3` blob, and plain UTF-8 is the legacy text format.
@@ -1365,7 +1365,7 @@ mod tests {
     fn binary_frame_roundtrips() {
         // El marco binario hace roundtrip byte-exacto; lo ajeno se filtra
         // y lo truncado es miss, no pánico. Los hechos vivos viajan en su
-        // formato (MCF1 + deflate): un texto plano bajo clave viva es el
+        // formato (MCF2): un texto plano bajo clave viva es el
         // formato viejo y no se sirve.
         let k = cache_key(b"fn main() {}", "src/lib.rs");
         let mut map: BTreeMap<String, Value> = BTreeMap::new();

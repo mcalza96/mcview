@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod common;
-use common::{fixture, write};
+use common::write;
 
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -36,7 +36,16 @@ fn sha256(path: &Path) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Copia el binario real bajo `<raiz>/prefijo/bin` con el estado que deja el
+/// Carpeta propia de la prueba dentro de `target/`. El binario de depuración
+/// pesa cientos de MB: ahí se enlaza sin copiarlo, y no llena un `/tmp` en RAM.
+fn carpeta(nombre: &str) -> common::Dir {
+    let raiz = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("19dp-{nombre}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&raiz);
+    fs::create_dir_all(&raiz).unwrap();
+    common::Dir(raiz)
+}
+
+/// Enlaza el binario real bajo `<raiz>/prefijo/bin` con el estado que deja el
 /// instalador desde una release (versión, sha256 del asset, origen y lista
 /// de archivos, igual que `scripts/install.sh`), y devuelve esa ruta.
 /// Con `propio=false` no anota estado.
@@ -44,7 +53,7 @@ fn instalar_copia(raiz: &Path, propio: bool) -> PathBuf {
     let bin_dir = raiz.join("prefijo").join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
     let exe = bin_dir.join(exe_nombre());
-    fs::copy(common::bin(), &exe).unwrap();
+    fs::hard_link(common::bin(), &exe).unwrap();
     if propio {
         let estado = raiz.join("prefijo").join("share").join("mcview-rust");
         fs::create_dir_all(&estado).unwrap();
@@ -70,7 +79,18 @@ fn estado_de(raiz: &Path) -> PathBuf {
 
 /// Publica en `<raiz>/releases` una release falsa de `etiqueta` (con un
 /// `LATEST` y el asset de esta plataforma, con sha256 bueno o malo).
+/// El asset trae un texto en vez del binario: sirve donde `update` se detiene
+/// antes de ejecutarlo.
 fn release_falsa(raiz: &Path, etiqueta: &str, sha_malo: bool) -> PathBuf {
+    publicar(raiz, etiqueta, sha_malo, false)
+}
+
+/// Como [`release_falsa`], pero con el binario real dentro del asset.
+fn release_instalable(raiz: &Path, etiqueta: &str) -> PathBuf {
+    publicar(raiz, etiqueta, false, true)
+}
+
+fn publicar(raiz: &Path, etiqueta: &str, sha_malo: bool, instalable: bool) -> PathBuf {
     let base = raiz.join("releases");
     let dir = base.join(format!("v{etiqueta}"));
     let stage_padre = raiz.join("stage");
@@ -78,7 +98,11 @@ fn release_falsa(raiz: &Path, etiqueta: &str, sha_malo: bool) -> PathBuf {
     let stage = stage_padre.join(&dist);
     fs::create_dir_all(&dir).unwrap();
     fs::create_dir_all(&stage).unwrap();
-    fs::copy(common::bin(), stage.join(exe_nombre())).unwrap();
+    if instalable {
+        fs::hard_link(common::bin(), stage.join(exe_nombre())).unwrap();
+    } else {
+        fs::write(stage.join(exe_nombre()), "no es un binario\n").unwrap();
+    }
     let asset = if cfg!(windows) {
         format!("{dist}.zip")
     } else {
@@ -124,10 +148,15 @@ fn release_falsa(raiz: &Path, etiqueta: &str, sha_malo: bool) -> PathBuf {
 }
 
 fn correr(exe: &Path, home: &Path, cwd: &Path, base: Option<&Path>, args: &[&str]) -> (i32, String, String) {
+    let tmp = home.join("tmp");
+    fs::create_dir_all(&tmp).unwrap();
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(cwd)
         .env("HOME", home)
+        .env("TMPDIR", &tmp)
+        .env("TMP", &tmp)
+        .env("TEMP", &tmp)
         .env_remove("MCVIEW_TARGET")
         .env("MCVIEW_EXTRACT_NO_CACHE", "1");
     match base {
@@ -138,19 +167,7 @@ fn correr(exe: &Path, home: &Path, cwd: &Path, base: Option<&Path>, args: &[&str
             cmd.env_remove("MCVIEW_RELEASE_BASE");
         }
     }
-    // Otra prueba que lanza un proceso mientras esta copiaba el binario puede
-    // heredar un instante el archivo abierto para escritura: Linux responde
-    // ETXTBSY. Se reintenta solo ese error.
-    let mut intentos = 0;
-    let out = loop {
-        match cmd.output() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && intentos < 100 => {
-                intentos += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            otro => break otro.expect("mcview corre"),
-        }
-    };
+    let out = cmd.output().expect("mcview corre");
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -164,7 +181,7 @@ fn json_de(s: &str) -> serde_json::Value {
 
 #[test]
 fn update_al_dia_sale_cero_y_lo_dice() {
-    let guarda = common::Dir(fixture("update-aldia")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-aldia"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let base = release_falsa(&raiz, version(), false);
@@ -182,7 +199,7 @@ fn update_al_dia_sale_cero_y_lo_dice() {
 
 #[test]
 fn update_mas_nuevo_que_la_release_no_degrada() {
-    let guarda = common::Dir(fixture("update-nuevo")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-nuevo"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let base = release_falsa(&raiz, "0.0.1", false);
@@ -196,7 +213,7 @@ fn update_mas_nuevo_que_la_release_no_degrada() {
 
 #[test]
 fn update_sin_conexion_falla_y_no_toca_nada() {
-    let guarda = common::Dir(fixture("update-sinred")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-sinred"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let exe = instalar_copia(&raiz, true);
@@ -209,7 +226,7 @@ fn update_sin_conexion_falla_y_no_toca_nada() {
 
 #[test]
 fn update_sha_malo_deja_el_binario_anterior_intacto() {
-    let guarda = common::Dir(fixture("update-shamalo")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-shamalo"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let base = release_falsa(&raiz, "9.9.9", true);
@@ -228,7 +245,7 @@ fn update_sha_malo_deja_el_binario_anterior_intacto() {
 
 #[test]
 fn update_check_solo_informa_y_no_propio_no_reemplaza() {
-    let guarda = common::Dir(fixture("update-nopropio")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-nopropio"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let base = release_falsa(&raiz, "9.9.9", false);
@@ -250,7 +267,7 @@ fn update_check_solo_informa_y_no_propio_no_reemplaza() {
 
 #[test]
 fn update_desde_el_codigo_no_reemplaza_aunque_quede_un_origen_viejo() {
-    let guarda = common::Dir(fixture("update-desde-codigo")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-desde-codigo"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let base = release_falsa(&raiz, "9.9.9", false);
@@ -279,12 +296,12 @@ fn update_desde_el_codigo_no_reemplaza_aunque_quede_un_origen_viejo() {
 
 #[test]
 fn update_el_consejo_para_la_skill_funciona_al_copiarlo() {
-    let guarda = common::Dir(fixture("update-consejo")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-consejo"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let cwd = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&cwd).unwrap();
-    let base = release_falsa(&raiz, "9.9.9", false);
+    let base = release_instalable(&raiz, "9.9.9");
     let exe = instalar_copia(&raiz, true);
 
     // Copia personal sin manifiesto y con contenido de otra versión (codex):
@@ -338,7 +355,7 @@ fn update_el_consejo_para_la_skill_funciona_al_copiarlo() {
 #[test]
 fn update_si_el_reemplazo_falla_no_retira_el_extract() {
     use std::os::unix::fs::PermissionsExt;
-    let guarda = common::Dir(fixture("update-falla-extract")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-falla-extract"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
     let base = release_falsa(&raiz, "9.9.9", false);
@@ -361,12 +378,12 @@ fn update_si_el_reemplazo_falla_no_retira_el_extract() {
 
 #[test]
 fn update_reemplaza_refresca_la_skill_intacta_y_nombra_la_tocada() {
-    let guarda = common::Dir(fixture("update-completo")); let raiz = guarda.0.clone();
+    let guarda = carpeta("update-completo"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let cwd = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&cwd).unwrap();
-    let base = release_falsa(&raiz, "9.9.9", false);
+    let base = release_instalable(&raiz, "9.9.9");
     let exe = instalar_copia(&raiz, true);
 
     // Una copia intacta (claude) y una tocada a mano (codex).
@@ -408,7 +425,7 @@ fn update_reemplaza_refresca_la_skill_intacta_y_nombra_la_tocada() {
 
 #[test]
 fn skill_intacta_se_reinstala_y_tocada_exige_force() {
-    let guarda = common::Dir(fixture("skill-copia")); let raiz = guarda.0.clone();
+    let guarda = carpeta("skill-copia"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let cwd = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -450,8 +467,8 @@ fn skill_intacta_se_reinstala_y_tocada_exige_force() {
 
 #[test]
 fn la_ayuda_nombra_update_y_skill() {
-    let g1 = common::Dir(fixture("ayuda"));
-    let g2 = common::Dir(fixture("ayuda2"));
+    let g1 = carpeta("ayuda");
+    let g2 = carpeta("ayuda2");
     let (code, out, _) = correr(&common::bin(), &g1.0, &g2.0, None, &["--help"]);
     assert_eq!(code, 0);
     assert!(out.contains("mcview update"), "{out}");
@@ -463,7 +480,7 @@ fn la_ayuda_nombra_update_y_skill() {
 fn json_map_hook_y_mcp_no_nombran_versiones_nuevas() {
     // Una release falsa con versión nueva publicada en local: nada de lo
     // que no es `update` debe nombrarla (la red es solo de `update`).
-    let guarda = common::Dir(fixture("sin-red")); let raiz = guarda.0.clone();
+    let guarda = carpeta("sin-red"); let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -528,11 +545,11 @@ fn json_map_hook_y_mcp_no_nombran_versiones_nuevas() {
 
 #[test]
 fn update_avisa_si_no_puede_anotar_la_instalacion() {
-    let guarda = common::Dir(fixture("update-sin-registro"));
+    let guarda = carpeta("update-sin-registro");
     let raiz = guarda.0.clone();
     let home = raiz.join("home");
     fs::create_dir_all(&home).unwrap();
-    let base = release_falsa(&raiz, "9.9.9", false);
+    let base = release_instalable(&raiz, "9.9.9");
     let exe = instalar_copia(&raiz, true);
     // Un directorio donde va un archivo del registro: escribirlo falla.
     let origen = estado_de(&raiz).join("installed-origin.txt");

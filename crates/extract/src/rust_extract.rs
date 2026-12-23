@@ -3,9 +3,12 @@
 //! map is fixed by the ticket and lives here, as extractor data:
 //!
 //! * `function_item` / `function_signature_item` (free functions, `impl`
-//!   methods, trait method declarations, `extern` signatures) and
-//!   `macro_definition` (`macro_rules!` definitions, invocable by name) → `function`,
+//!   methods, trait method declarations, `extern` signatures) → `function`,
 //!   plain name, unqualified by the impl type;
+//! * `macro_definition` (`macro_rules!` definitions, invocable by name) →
+//!   `function` too (the public kind map is stable; the graph tells a
+//!   `macro_rules!` from a `fn` by reading the declaration line, and only
+//!   then does a macro invocation resolve solely to macros);
 //! * `struct_item` / `enum_item` / `trait_item` / `type_item` (type alias
 //!   and associated types) / `union_item` → `type`;
 //! * `const_item` / `static_item` → `type` (the ticket's map, verbatim).

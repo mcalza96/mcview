@@ -17,11 +17,13 @@ mod std_methods;
 mod delta;
 mod edge_store;
 mod intern;
+mod reexports;
 mod resolve_index;
 
 use delta::{BuildOut, RootAccum};
 use edge_store::{materialize_edges, EdgeStore};
 use intern::SymId;
+use reexports::use_statements;
 use resolve_index::ResolveIndex;
 
 pub use builtin_methods::{is_builtin_method, BUILTIN_METHODS};
@@ -199,6 +201,27 @@ pub struct Graph {
     /// símbolo del archivo los contiene. Solo un tope (o un exportado)
     /// puede ser destino cross-file por nombre.
     pub top_level: BTreeSet<String>,
+    /// T-RUST-19EC: ids de símbolos Rust que en su fuente no llevan
+    /// `pub` (ni `pub(crate)` cuenta como público cross-crate). Solo se
+    /// llena cuando la fuente era legible al construir el grafo: sin
+    /// entrada el símbolo es de visibilidad desconocida y la resolución
+    /// no lo recorta (fixtures en memoria).
+    pub privados: BTreeSet<String>,
+    /// T-RUST-19EC retorno: ids de símbolos definidos con `macro_rules!`
+    /// según su línea de declaración en la fuente (el kind público sigue
+    /// siendo `function`). Sin fuente legible no hay dato y la invocación
+    /// de macro no recorta nada (fail-open).
+    pub macros: BTreeSet<String>,
+    /// T-RUST-19EC retorno: ids cuyo archivo era legible al construir el
+    /// grafo. Para ellos «no es macro» es un dato (la línea no dice
+    /// `macro_rules!`); sin fuente legible el estado macro es desconocido
+    /// y la invocación no recorta nada (fail-open).
+    pub fuente_legible: BTreeSet<String>,
+    /// T-RUST-19EC retorno: id de macro → rutas `$crate::…` de su cuerpo
+    /// tal como están escritas tras `$crate::` (p. ej. `apoyo::revisa`);
+    /// el arraigo en el crate definidor se resuelve al expandirlas en el
+    /// sitio de invocación. Solo con fuente legible.
+    pub macro_crate_paths: BTreeMap<String, Vec<String>>,
     /// Dueño del método por id de símbolo (T-RUST-19AM Go, T-RUST-19BF
     /// Rust vía `method_owners`): el receptor base (`Server` en
     /// `func (s *Server) Start()`) o el tipo del `impl` que envuelve
@@ -218,6 +241,96 @@ pub struct Graph {
     /// `DEAD_CANDIDATE`. Sin entrada (o con la entrada borrada a mano) el
     /// conjunto queda vacío y todo cuenta como propio.
     pub external_files: BTreeSet<String>,
+}
+
+/// T-RUST-19EC: ¿la declaración que empieza en `linea` (1-based) lleva
+/// `pub` pelado? `pub(crate)`/`pub(super)`/`pub(in …)` no cuentan como
+/// públicos para otro crate. Línea fuera de rango ⇒ `true` (sin dato:
+/// no se marca privado). Atributos en la misma línea se saltean.
+fn linea_es_pub(lineas: &[String], linea: i64) -> bool {
+    let Some(ln) = linea
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| lineas.get(i))
+    else {
+        return true;
+    };
+    let mut t = ln.trim();
+    while let Some(resto) = t.strip_prefix("#[") {
+        match resto.find(']') {
+            Some(fin) => t = resto[fin + 1..].trim_start(),
+            None => break,
+        }
+    }
+    t == "pub" || t.starts_with("pub ") || t.starts_with("pub\t")
+}
+
+/// T-RUST-19EC retorno: ¿la declaración que empieza en `linea` (1-based) es
+/// un `macro_rules!`? Va sobre la misma línea leída para `pub`: atributos
+/// en la misma línea se saltean y un `pub`/`pub(crate)` previo se acepta.
+/// Línea fuera de rango ⇒ `false` (sin dato: no se recorta nada).
+fn linea_es_macro(lineas: &[String], linea: i64) -> bool {
+    let Some(ln) = linea
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| lineas.get(i))
+    else {
+        return false;
+    };
+    let mut t = ln.trim();
+    while let Some(resto) = t.strip_prefix("#[") {
+        match resto.find(']') {
+            Some(fin) => t = resto[fin + 1..].trim_start(),
+            None => break,
+        }
+    }
+    for pref in ["pub(crate)", "pub(super)", "pub(self)", "pub"] {
+        if let Some(resto) = t.strip_prefix(pref) {
+            t = resto.trim_start();
+            break;
+        }
+    }
+    t.starts_with("macro_rules!")
+}
+
+/// T-RUST-19EC retorno: rutas `$crate::a::b::nombre` escritas en `texto`,
+/// devueltas tal como están tras `$crate::`, sin arraigar: el prefijo de
+/// crate que el extractor pone delante del módulo existe en el layout
+/// `crates/<dir>/src/…` pero no en un proyecto de un solo crate
+/// (`src/…`), así que anteponer el primer segmento del archivo duplicaba
+/// un nivel ahí. El arraigo se resuelve en el sitio de invocación
+/// (`refer_rust`), que sí conoce el crate definidor por `RsCtx`. La
+/// búsqueda va por `match_indices`, que solo devuelve límites de
+/// carácter: ningún corte cae dentro de un carácter multibyte.
+fn rutas_dollar_crate(texto: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let bytes = texto.as_bytes();
+    for (i, _) in texto.match_indices("$crate::") {
+        let mut segs: Vec<String> = Vec::new();
+        let mut j = i + 8;
+        loop {
+            let start = j;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            if j == start {
+                break;
+            }
+            segs.push(texto[start..j].to_string());
+            if j + 1 < bytes.len() && bytes[j] == b':' && bytes[j + 1] == b':' {
+                j += 2;
+            } else {
+                break;
+            }
+        }
+        if !segs.is_empty() {
+            let full = segs.join("::");
+            if !out.contains(&full) {
+                out.push(full);
+            }
+        }
+    }
+    out
 }
 
 /// Id del símbolo de `rel` en la línea `ln` con nombre `nm` (el inventario
@@ -375,6 +488,19 @@ struct RsCtx {
     /// (T-RUST-19CI): lo que `normalizar_ruta` reescribe, precalculado una
     /// vez para no recorrer todos los paquetes por cada sitio.
     ruta_alias: BTreeMap<String, String>,
+    /// T-RUST-19EC retorno: clausura transitiva de los crates que cada
+    /// crate trae a la vista con un `use`: `pub_reach` solo vía `pub use`
+    /// (visible desde otro crate) y `any_reach` vía cualquier `use`
+    /// (visible para quien escribe dentro del mismo crate). Una ruta
+    /// arraigada en O puede aterrizar en D si D ∈ alcance(O).
+    pub_reach: BTreeMap<String, BTreeSet<String>>,
+    any_reach: BTreeMap<String, BTreeSet<String>>,
+    /// Nombre normalizado (directorio o paquete) → crate normalizado.
+    nombre_a_dir: BTreeMap<String, String>,
+    /// Ruta ligada por un `use` de nivel superior (`facade::shapes`,
+    /// `crate::raiz`) → (ruta real arraigada, es `pub use`): ata una ruta
+    /// escrita vía alias/reexport con el módulo definidor.
+    aliases: BTreeMap<String, (String, bool)>,
     has_crates_dir: bool,
     root_is_crates: bool,
 }
@@ -407,6 +533,7 @@ impl RsCtx {
             }
         }
         dirs.sort();
+        let mut crate_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
         for d in dirs {
             let Some(dir_name) = d.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -423,13 +550,33 @@ impl RsCtx {
             let dir_id = dir_name.replace('-', "_");
             let pkg_id = pkg.replace('-', "_");
             if pkg_id != dir_id {
-                ctx.ruta_alias.entry(pkg_id).or_insert(dir_id);
+                ctx.ruta_alias.entry(pkg_id.clone()).or_insert_with(|| dir_id.clone());
             }
+            ctx.nombre_a_dir.insert(dir_id.clone(), dir_id.clone());
+            ctx.nombre_a_dir.insert(pkg_id, dir_id.clone());
             ctx.pkgs.insert(dir_name.to_string(), pkg);
             ctx.deps
                 .insert(dir_name.to_string(), cargo_dep_names(&txt));
+            crate_dirs.push((dir_name.to_string(), d));
         }
+        ctx.cargar_reexports(&crate_dirs);
         ctx
+    }
+
+    /// T-RUST-19EC retorno: escanea el `src/` de cada crate buscando los
+    /// `use` de nivel superior que reexportan nombres de otro crate y los
+    /// alias que ligan (la lectura vive en `reexports`).
+    fn cargar_reexports(&mut self, dirs: &[(String, std::path::PathBuf)]) {
+        let (pub_reach, any_reach, aliases) = reexports::cargar(dirs, &self.nombre_a_dir);
+        self.pub_reach = pub_reach;
+        self.any_reach = any_reach;
+        self.aliases = aliases;
+    }
+
+    /// T-RUST-19EC retorno: la ruta real que nombra `path` tras seguir el
+    /// alias/reexport ligado por un `use`, si el llamante puede verlo.
+    fn alias_de(&self, path: &str, caller: &str) -> Option<String> {
+        reexports::alias_de(&self.aliases, path, caller)
     }
 
     /// T-RUST-19CI: a path written with a workspace package's name
@@ -492,9 +639,31 @@ impl RsCtx {
             .is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
     }
 
+    /// T-RUST-19EC: dir (con `-` como `_`) del crate del workspace al que
+    /// apunta el primer segmento de `path` ya normalizado, o `None` si el
+    /// primer segmento no nombra un crate del workspace (o no hay ruta
+    /// calificada). Un nombre traído por `use crate::…`/`super::…` sin
+    /// resolver tampoco es origen de crate.
+    fn crate_origen(&self, path: &str) -> Option<String> {
+        if !path.contains("::") {
+            return None;
+        }
+        let first = path.split("::").next()?;
+        if first.is_empty() || matches!(first, "crate" | "self" | "super" | "Self") {
+            return None;
+        }
+        self.pkgs
+            .keys()
+            .find(|dir| dir.replace('-', "_") == first)
+            .map(|dir| dir.replace('-', "_"))
+    }
+
     /// Espejo de `_rs_crate_ok_memo`: verdadero salvo que el destino viva en
     /// un crate que el llamante nunca declaró. Mismo crate siempre pasa; sin
-    /// info de crates (fixture) pasa todo.
+    /// info de crates (fixture) pasa todo. T-RUST-19EC retorno: también pasa
+    /// si el destino llega reexportado (`pub use`) por un crate que el
+    /// llamante sí declaró — el llamante nombra al facade, el símbolo vive
+    /// en el crate reexportado y declarar al facade es declararlo a él.
     fn crate_ok(&self, rel: &str, target_rel: &str) -> bool {
         let (Some(a), Some(b)) = (self.crate_dir(rel), self.crate_dir(target_rel)) else {
             return true;
@@ -503,10 +672,22 @@ impl RsCtx {
             return true;
         }
         let pkg_b = self.pkgs.get(b).map(String::as_str).unwrap_or(b);
-        self.deps
-            .get(a)
-            .map(|d| d.contains(pkg_b))
-            .unwrap_or(false)
+        let b_norm = b.replace('-', "_");
+        if self.deps.get(a).is_some_and(|ds| {
+            ds.contains(pkg_b) || ds.iter().any(|d| d.replace('-', "_") == b_norm)
+        }) {
+            return true;
+        }
+        if let Some(ds) = self.deps.get(a) {
+            for d in ds {
+                if let Some(o) = self.nombre_a_dir.get(&d.replace('-', "_")) {
+                    if self.pub_reach.get(o).is_some_and(|s| s.contains(&b_norm)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
@@ -627,81 +808,12 @@ fn glob_trae_del_proyecto(stmt: &str) -> bool {
     !matches!(root, "super" | "std" | "core" | "alloc")
 }
 
-/// Cuerpos de las sentencias `use` (texto entre `use` y `;`). Espejo del
-/// ancla `^[ \t]*(?:pub(?:\([^)]*\))?\s*)?use\s+` de `_USE_STMT`.
-fn use_statements(src: &str) -> Vec<String> {
-    let bytes = src.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        // inicio de línea
-        let mut j = i;
-        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-            j += 1;
-        }
-        let rest = &src[j..];
-        let after_pub = if let Some(r) = rest.strip_prefix("pub") {
-            // `pub` solo si sigue '(' o espacio (no `publish::`)
-            let first = r.as_bytes().first().copied();
-            if first == Some(b'(') {
-                match r.find(')') {
-                    Some(close) => {
-                        let after = &r[close + 1..];
-                        if after.starts_with(|c: char| c.is_whitespace()) {
-                            Some(after.trim_start())
-                        } else {
-                            None
-                        }
-                    }
-                    None => None,
-                }
-            } else if first.map(|b| b.is_ascii_whitespace()).unwrap_or(false) {
-                Some(r.trim_start())
-            } else {
-                None
-            }
-        } else {
-            Some(rest)
-        };
-        if let Some(r) = after_pub {
-            if let Some(after_use) = r.strip_prefix("use") {
-                if after_use
-                    .as_bytes()
-                    .first()
-                    .map(|b| b.is_ascii_whitespace())
-                    .unwrap_or(false)
-                {
-                    let body_start = src.len() - after_use.len();
-                    if let Some(semi) = src[body_start..].find(';') {
-                        out.push(src[body_start..body_start + semi].to_string());
-                        i = body_start + semi + 1;
-                        // saltar hasta el inicio de la próxima línea
-                        while i < bytes.len() && bytes[i] != b'\n' {
-                            i += 1;
-                        }
-                        if i < bytes.len() {
-                            i += 1;
-                        }
-                        continue;
-                    }
-                }
-            }
-        }
-        // avanzar a la próxima línea
-        while i < bytes.len() && bytes[i] != b'\n' {
-            i += 1;
-        }
-        if i < bytes.len() {
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    out
-}
-
 /// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
-/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target).
+/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target),
+/// más sus dos formas habituales de declarar la misma dependencia:
+/// `nombre.workspace = true` (la dependencia vive en
+/// `[workspace.dependencies]`) y la tabla propia `[dependencies.nombre]`
+/// (lo que sigue ya no son entradas sueltas: `version = …` no es un crate).
 fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut in_dep = false;
@@ -709,21 +821,52 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
         let s = ln.trim();
         if s.starts_with('[') {
             in_dep = s == "[dependencies]";
+            if !in_dep {
+                if let Some(rest) = s.strip_prefix("[dependencies.") {
+                    let nombre = rest
+                        .split([']', '.'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches('"');
+                    if !nombre.is_empty()
+                        && nombre
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                    {
+                        out.insert(nombre.to_string());
+                    }
+                }
+            }
             continue;
         }
         if !in_dep {
             continue;
         }
-        let name_len = s
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .map(|c| c.len_utf8())
-            .sum::<usize>();
-        if name_len == 0 {
-            continue;
+        // Clave entrecomillada (`"foo-bar" = …`) o pelada.
+        let (name, name_len) = if let Some(resto) = s.strip_prefix('"') {
+            match resto.find('"') {
+                Some(fin) => (&s[1..1 + fin], 1 + fin + 1),
+                None => continue,
+            }
+        } else {
+            let len = s
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+            if len == 0 {
+                continue;
+            }
+            (&s[..len], len)
+        };
+        let mut rest = s[name_len..].trim_start();
+        // `nombre.workspace = true`: tras el nombre viene `.workspace`.
+        if let Some(r) = rest.strip_prefix(".workspace") {
+            rest = r.trim_start();
         }
-        if s[name_len..].trim_start().starts_with('=') {
-            out.insert(s[..name_len].to_string());
+        if rest.starts_with('=') {
+            out.insert(name.to_string());
         }
     }
     out
@@ -747,6 +890,15 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
+        // T-RUST-19EC: líneas de la fuente (solo Rust) para saber qué
+        // símbolos son privados; sin lectura no hay dato (fail-open).
+        let lineas_fuente: Option<Vec<String>> = if cfg.language == "rust" {
+            std::fs::read_to_string(cfg.root.join(rel))
+                .ok()
+                .map(|t| t.lines().map(|l| l.to_owned()).collect())
+        } else {
+            None
+        };
         for sym in &facts.symbols {
             let s = Symbol {
                 name: sym.name.clone(),
@@ -762,7 +914,25 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             }
             g.symbols.insert(id.clone(), s);
             g.by_file.entry(rel.clone()).or_default().push(id.clone());
-            g.by_name.entry(sym.name.clone()).or_default().push(id);
+            g.by_name.entry(sym.name.clone()).or_default().push(id.clone());
+            if let Some(lineas) = &lineas_fuente {
+                g.fuente_legible.insert(id.clone());
+                if !linea_es_pub(lineas, sym.line as i64) {
+                    g.privados.insert(id.clone());
+                }
+                if linea_es_macro(lineas, sym.line as i64) {
+                    g.macros.insert(id.clone());
+                    let desde = (sym.line as usize).saturating_sub(1);
+                    let hasta = (sym.end as usize).min(lineas.len());
+                    if desde < hasta {
+                        let texto = lineas[desde..hasta].join("\n");
+                        let rutas = rutas_dollar_crate(&texto);
+                        if !rutas.is_empty() {
+                            g.macro_crate_paths.insert(id.clone(), rutas);
+                        }
+                    }
+                }
+            }
         }
         for scope in &facts.locales {
             g.locales.insert(
@@ -1166,33 +1336,37 @@ fn resolve(
     // (fixtures en memoria) se degrada a lo derivable de los hechos: alias
     // del archivo más, de cada sitio con ruta resuelta, su nombre y el
     // último segmento de la ruta (fail-open, sin glob).
-    let (rs_uses, rs_glob): (BTreeSet<String>, bool) = if rs_ctx.is_some() {
-        match std::fs::read_to_string(cfg.root.join(rel)) {
-            Ok(src) => parse_use_names(&src),
-            Err(_) => {
-                let mut uses: BTreeSet<String> = BTreeSet::new();
-                if let Some(a) = alias {
-                    for (k, v) in a {
-                        uses.insert(k.clone());
-                        uses.insert(v.clone());
-                    }
+    let (rs_uses, rs_glob, rs_origenes): (BTreeSet<String>, bool, BTreeMap<String, String>) =
+        if rs_ctx.is_some() {
+            match std::fs::read_to_string(cfg.root.join(rel)) {
+                Ok(src) => {
+                    let (uses, glob) = parse_use_names(&src);
+                    (uses, glob, reexports::origenes(&src))
                 }
-                for (_line, name, _fuerza, _lexico, path) in &facts.ref_sites {
-                    if !path.is_empty() {
-                        uses.insert(name.clone());
-                        if let Some(last) = path.rsplit("::").next() {
-                            if !last.is_empty() {
-                                uses.insert(last.to_string());
+                Err(_) => {
+                    let mut uses: BTreeSet<String> = BTreeSet::new();
+                    if let Some(a) = alias {
+                        for (k, v) in a {
+                            uses.insert(k.clone());
+                            uses.insert(v.clone());
+                        }
+                    }
+                    for (_line, name, _fuerza, _lexico, path) in &facts.ref_sites {
+                        if !path.is_empty() {
+                            uses.insert(name.clone());
+                            if let Some(last) = path.rsplit("::").next() {
+                                if !last.is_empty() {
+                                    uses.insert(last.to_string());
+                                }
                             }
                         }
                     }
+                    (uses, false, BTreeMap::new())
                 }
-                (uses, false)
             }
-        }
-    } else {
-        (BTreeSet::new(), false)
-    };
+        } else {
+            (BTreeSet::new(), false, BTreeMap::new())
+        };
     // T-RUST-19AE retorno (M-722): las invocaciones `nombre!` de macros
     // que define otro archivo viajan en `macro_uses`, nunca en
     // `ref_sites` (el candado `macro_noise_is_never_a_site` del 04Q2 lo
@@ -1203,16 +1377,32 @@ fn resolve(
     // en el crate no enlaza a nada, como antes.
     let uno = 1.0f64;
     let cierto = true;
+    let falso = false;
+    // T-RUST-19EC: la invocación de macro viaja con el crate que el
+    // `use` del archivo nombra para ese nombre (`serde_json::json`),
+    // cuando la fuente lo dice; sin ese dato, el nombre pelado como
+    // siempre. El filtro «solo macros» vive en `refer_rust`.
+    let macro_sitios: Vec<(i64, String, String)> = facts
+        .macro_uses
+        .iter()
+        .map(|(line, name)| {
+            let path = match rs_origenes.get(name) {
+                Some(seg) => format!("{seg}::{name}"),
+                None => name.clone(),
+            };
+            (*line, name.clone(), path)
+        })
+        .collect();
     let sitios = facts
         .ref_sites
         .iter()
         .map(|(line, name, fuerza, lexico, path)| {
-            (line, name.as_str(), fuerza, lexico, path.as_str())
+            (line, name.as_str(), fuerza, lexico, path.as_str(), &falso)
         })
-        .chain(facts.macro_uses.iter().map(|(line, name)| {
-            (line, name.as_str(), &uno, &cierto, name.as_str())
+        .chain(macro_sitios.iter().map(|(line, name, path)| {
+            (line, name.as_str(), &uno, &cierto, path.as_str(), &cierto)
         }));
-    for (line, name, fuerza, lexico, path) in sitios {
+    for (line, name, fuerza, lexico, path, es_macro_sitio) in sitios {
         // T-RUST-19EB: un método sobre una variable de patrón cuyo campo
         // se declara en otro archivo sintetiza la ruta del tipo del
         // campo (`Attribution::name`), igual que un receptor tipado de
@@ -1272,6 +1462,7 @@ fn resolve(
                     &rs_uses,
                     rs_glob,
                     Some(&filtro(true, *lexico)),
+                    *es_macro_sitio,
                 );
                 continue;
             }
@@ -1320,6 +1511,7 @@ fn resolve(
                     &rs_uses,
                     rs_glob,
                     Some(&filtro(true, *lexico)),
+                    *es_macro_sitio,
                 );
                 continue;
             }
@@ -1338,6 +1530,7 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 Some(&filtro(false, *lexico)),
+                *es_macro_sitio,
             );
             continue;
         }
@@ -1361,6 +1554,7 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 None,
+                *es_macro_sitio,
             );
         }
     }
@@ -1924,6 +2118,49 @@ fn angostar_despacho_calificado(
     Some((quedan, !firme))
 }
 
+/// T-RUST-19EC (4): en un despacho escrito `Tipo::Variante`, el último
+/// segmento con forma de variante (PascalCase con minúsculas; las
+/// constantes `UNA_CONSTANTE` quedan fuera) y ningún candidato
+/// asociado a `Tipo` (dueño exacto o `impl` del trait `Tipo`) no es un
+/// método ni un asociado: es la variante, que no es símbolo. El sitio
+/// se resuelve por el calificador (`Tipo`), que el extractor emite
+/// aparte; este sitio no enlaza a ningún homónimo suelto.
+fn variante_sin_asociado(
+    idx: &ResolveIndex,
+    path: &str,
+    name: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    candidatos: &[SymId],
+) -> bool {
+    if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+        return false;
+    }
+    if !name.chars().any(|c| c.is_ascii_lowercase()) {
+        return false;
+    }
+    let mut segs = path.rsplit("::");
+    segs.next();
+    let Some(escrito) = segs.next() else {
+        return false;
+    };
+    if escrito.is_empty() || escrito == "Self" {
+        return false;
+    }
+    let x: String = alias
+        .and_then(|a| a.get(escrito))
+        .cloned()
+        .unwrap_or_else(|| escrito.to_owned());
+    let Some(x_id) = idx.name_id(&x) else {
+        return true;
+    };
+    !candidatos.iter().any(|&t| {
+        idx.dueno(t) == Some(x_id)
+            || idx
+                .impl_traits(t)
+                .is_some_and(|ts| ts.contains(&x_id))
+    })
+}
+
 /// Resolución Rust acotada por crate (T-RUST-07F): espejo de
 /// `extraction/rs.py:_refer_rust`. Un nombre sin calificar resuelve primero
 /// al mismo archivo, luego a lo que la ruta calificada o los `use`s del
@@ -1949,6 +2186,7 @@ fn refer_rust(
     ctx: &RsCtx,
     uses: &BTreeSet<String>,
     has_glob: bool,
+    es_macro: bool,
 ) {
     let mut targets = idx.by_name_targets(name);
     let mut key: &str = name;
@@ -1967,6 +2205,43 @@ fn refer_rust(
     if lexico && ctx.ruta_externa(rel, path) {
         return;
     }
+    // T-RUST-19EC (1): una invocación de macro solo se resuelve a una
+    // macro; una `fn` homónima nunca es el destino de `nombre!`.
+    // T-RUST-19EC (2): una ruta arraigada en un crate del workspace se
+    // resuelve en ese crate o en uno que ese crate reexporta: si el símbolo
+    // no está ahí en lo analizado, no hay arista al homónimo de otro crate
+    // (la regla «destino único ⇒ firme» no rescata al homónimo equivocado).
+    // La reexportación vale por `pub use` cuando el llamante está en otro
+    // crate, y por cualquier `use` del crate origen cuando el llamante está
+    // en él; un crate que no reexporta nada de D no enlaza a D.
+    let caller_crate_norm = ctx
+        .crate_dir(rel)
+        .map(|d| d.replace('-', "_"))
+        .unwrap_or_default();
+    let mut pool: Vec<SymId> = targets.to_vec();
+    if es_macro {
+        // Solo recorta al candidato que consta no-macro (su fuente era
+        // legible): sin fuente legible no hay dato y no se recorta nada.
+        pool.retain(|&t| idx.es_macro(t) || !idx.macro_conocido(t));
+    }
+    if let Some(origen) = ctx.crate_origen(path) {
+        pool.retain(|&t| match ctx.crate_dir(idx.file(t)) {
+            None => true,
+            Some(d) => {
+                let dn = d.replace('-', "_");
+                dn == origen
+                    || if caller_crate_norm == origen {
+                        ctx.any_reach.get(&origen).is_some_and(|s| s.contains(&dn))
+                    } else {
+                        ctx.pub_reach.get(&origen).is_some_and(|s| s.contains(&dn))
+                    }
+            }
+        });
+    }
+    if pool.is_empty() {
+        return;
+    }
+    let targets: &[SymId] = &pool;
 
     // Ruta calificada: los candidatos se angostan a los símbolos que la
     // ruta nombra (módulo + nombre); un solo acierto es el referente.
@@ -1984,7 +2259,51 @@ fn refer_rust(
                 qhits.push(t);
             }
         }
+        // T-RUST-19EC retorno: sin acierto exacto, la ruta puede llegar vía
+        // un alias/reexport (`facade::shapes::DrawThing`,
+        // `crate::raiz::funcion` con `pub(crate) use base::raiz` en la
+        // raíz): si ese alias resuelve a un módulo definidor, el acierto
+        // contra la ruta real vale como exacto por ruta.
+        if qhits.is_empty() {
+            if let Some(real) = ctx.alias_de(path, &caller_crate_norm) {
+                if let Some((rmods, rname)) = real.rsplit_once("::") {
+                    if rname == qname {
+                        for &t in targets {
+                            if idx.symmod(t) == Some(rmods) && idx.name(t) == rname {
+                                qhits.push(t);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+    // T-RUST-19EC (5): un símbolo privado no recibe aristas desde otro
+    // crate. Exentos: el acierto exacto por ruta (el uso nombra al
+    // propio símbolo), las macros (ámbito textual/importado) y los
+    // asociados a un dueño o trait (su visibilidad la gobierna el
+    // `impl`, no la línea del ítem). Sin crate conocido en algún lado,
+    // o sin dato de visibilidad, no se recorta nada.
+    let caller_crate = ctx.crate_dir(rel).map(|d| d.replace('-', "_"));
+    let pool: Vec<SymId> = pool
+        .into_iter()
+        .filter(|&t| {
+            if qhits.contains(&t) || idx.es_macro(t) || !idx.es_privado(t) {
+                return true;
+            }
+            if idx.dueno(t).is_some() || idx.impl_traits(t).is_some() {
+                return true;
+            }
+            match (&caller_crate, ctx.crate_dir(idx.file(t))) {
+                (Some(a), Some(b)) => a == &b.replace('-', "_"),
+                _ => true,
+            }
+        })
+        .collect();
+    if pool.is_empty() {
+        return;
+    }
+    let targets: &[SymId] = &pool;
 
     let source = idx.owner(rel, line);
     // Una ruta por módulo absoluta (`super::`/`self::`/`crate::`, ya
@@ -2041,6 +2360,9 @@ fn refer_rust(
             match angostado {
                 Some((quedan, debil)) => {
                     if quedan.is_empty() {
+                        return;
+                    }
+                    if variante_sin_asociado(idx, path, name, alias, &quedan) {
                         return;
                     }
                     (quedan, debil, Vec::new())
@@ -2109,7 +2431,12 @@ fn refer_rust(
                         },
                     }
                 }
-                None => (targets.to_vec(), targets.len() > 1, Vec::new()),
+                None => {
+                    if lexico && variante_sin_asociado(idx, path, name, alias, targets) {
+                        return;
+                    }
+                    (targets.to_vec(), targets.len() > 1, Vec::new())
+                }
             }
         } else {
             match base {
@@ -2132,6 +2459,81 @@ fn refer_rust(
         unambiguous,
         metodo_nativo,
     );
+    // T-RUST-19EC retorno: una ruta `$crate::…::nombre` escrita en el cuerpo
+    // de la macro invocada es un uso de ese símbolo en este sitio (la
+    // expansión corre acá). El extractor ya lo emite cuando macro e
+    // invocación comparten archivo; este sitio llega por `macro_uses`
+    // (otro archivo, mismo u otro crate). La ruta guardada va tal como
+    // está tras `$crate::`; acá se arraiga contra el crate definidor de
+    // la macro: con crate conocido (`crates/<dir>/…`) el módulo del
+    // candidato lleva ese prefijo y se le quita antes de comparar; en un
+    // proyecto de un solo crate (`src/…`) no hay prefijo y la comparación
+    // es directa — anteponer el primer segmento del módulo de la macro
+    // duplicaba un nivel y la ruta nunca acertaba. Acierto exacto por
+    // módulo ⇒ firme; solo nombre en el mismo crate ⇒ débil.
+    if es_macro {
+        for &m in &chosen {
+            let macro_crate = ctx
+                .crate_dir(idx.file(m))
+                .map(|d| d.replace('-', "_"));
+            for ruta in idx.macro_crate_paths(m).to_vec() {
+                // Sin `::` la ruta es un nombre de la raíz del crate definidor.
+                let (rmods, rname) = match ruta.rsplit_once("::") {
+                    Some((m, l)) => (m, l),
+                    None => ("", ruta.as_str()),
+                };
+                let Some((_, candidatos)) = idx.by_name_targets(rname) else {
+                    continue;
+                };
+                let exactos: Vec<SymId> = candidatos
+                    .iter()
+                    .copied()
+                    .filter(|&t| {
+                        let modu = idx.symmod(t).unwrap_or("");
+                        let base = match &macro_crate {
+                            Some(c) if modu == c.as_str() => "",
+                            Some(c) => modu
+                                .strip_prefix(c.as_str())
+                                .and_then(|r| r.strip_prefix("::"))
+                                .unwrap_or(modu),
+                            None => modu,
+                        };
+                        base == rmods
+                    })
+                    .collect();
+                if !exactos.is_empty() {
+                    let cuota2 = fuerza / exactos.len() as f64;
+                    let uni2 = exactos.len() == 1;
+                    out.emit_symbol_edges(
+                        source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
+                    );
+                    continue;
+                }
+                let mismos: Vec<SymId> = candidatos
+                    .iter()
+                    .copied()
+                    .filter(|&t| {
+                        // Sin crate conocido en ambos lados es el mismo
+                        // crate (proyecto de un solo crate): vale débil.
+                        let tc = ctx
+                            .crate_dir(idx.file(t))
+                            .map(|d| d.replace('-', "_"));
+                        match (&macro_crate, &tc) {
+                            (Some(mc), Some(tc)) => mc == tc,
+                            (None, None) => true,
+                            _ => false,
+                        }
+                    })
+                    .collect();
+                if !mismos.is_empty() {
+                    let cuota2 = fuerza / mismos.len() as f64;
+                    out.emit_symbol_edges(
+                        source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// T-RUST-19CO: el reparto de siempre para un sitio: filtra por crate,
@@ -3220,11 +3622,13 @@ fn refer(
     rs_uses: &BTreeSet<String>,
     rs_glob: bool,
     ts: Option<&TsFiltro>,
+    es_macro: bool,
 ) {
     if let Some(ctx) = rs_ctx {
         let path = ctx.normalizar_ruta(path);
         refer_rust(
             g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
+            es_macro,
         );
         return;
     }

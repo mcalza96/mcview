@@ -494,7 +494,8 @@ pub(crate) fn encode(
     w.buf
 }
 
-/// [`write_map`] over an already packed map (indices, not strings).
+/// A symbol → symbols map, already packed (indices, not strings): key delta,
+/// then the list.
 fn write_map_packed(w: &mut Writer, m: &[(u32, Vec<u32>)]) {
     w.uvar(m.len() as u64);
     let mut prev_key = 0u32;

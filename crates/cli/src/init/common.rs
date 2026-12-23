@@ -186,7 +186,7 @@ pub(crate) fn read(path: &Path) -> String {
 /// `--status`), no rastrea nada y solo lee.
 pub(crate) struct Lector {
     root: PathBuf,
-    /// Fuentes que `generated::scan` miraría; `None` cuando el conjunto de
+    /// Fuentes en las que se buscan generados; `None` cuando el conjunto de
     /// generados ya viene dado.
     fuentes: Option<HashSet<String>>,
     leidos: HashSet<String>,
@@ -229,7 +229,7 @@ impl Lector {
         }
     }
 
-    /// El conjunto de generados completo, igual que `generated::scan`: lo ya
+    /// El conjunto de generados completo, igual que `is_generated_with`: lo ya
     /// visto al leer, más ruta/atributos para cada fuente, y la cabecera de
     /// las que ningún detector leyó.
     pub(crate) fn fin(self) -> BTreeSet<String> {
@@ -270,7 +270,7 @@ impl Lector {
 }
 
 /// Si la cabecera de un texto leído entero trae una marca de generado: las
-/// primeras `HEAD_LINES` líneas, como las arma `generated::scan`.
+/// primeras `HEAD_LINES` líneas, como las arma `is_generated_with`.
 pub(crate) fn cabecera_generada(texto: &str) -> bool {
     let cabecera: String = texto
         .lines()

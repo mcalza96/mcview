@@ -234,6 +234,8 @@ pub struct MacroUse {
     pub line: u32,
     pub name: String,
 }
+
+/// One string literal inside a function. `line`/`name` key the enclosing
 /// function symbol (the T-RUST-04S precedent); `value` is the literal's
 /// inner text, quotes and prefixes stripped, escapes kept raw
 /// (T-RUST-17B: what `Command::new("kill")`-style raw markers match

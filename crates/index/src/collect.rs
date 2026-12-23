@@ -10,7 +10,7 @@
 //!
 //! What is new is *where the facts come from*: through the 10A per-file
 //! disk cache (`mcview_extract::cache`, keyed by content hash + extractor
-//! version + path tag, packed into one gzip file since T-RUST-19E), written in the driver's canonical JSON shape
+//! version + path tag, packed into one file since T-RUST-19E), written in the driver's canonical JSON shape
 //! (`mcview_extract::facts_json`) so an entry written here is byte-identical
 //! to one written by `mcview-extract`. `MCVIEW_EXTRACT_NO_CACHE=1` disables
 //! the disk layer (the parity oracle), exactly as in the driver.

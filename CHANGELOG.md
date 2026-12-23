@@ -120,6 +120,11 @@ two entries under Changed.
   `let (a, b) = { … }` shadows the outer variable too.
 - `mcview_locks`, `mcview_orient` and `mcview_status` give the same answers as
   the terminal, and `mcview_route` and `project▸door` work in a workspace.
+- `mcview hook` no longer says that a file the session created, with the Write
+  tool or a redirection, was changed by a shell command.
+- The opencode plugin also orients the file a command changed when the command
+  already carried a note, and orients each file again after a compaction. Print
+  it again with `mcview hook --setup opencode` to get both.
 
 ## [0.3.2] - 2026-12-22
 

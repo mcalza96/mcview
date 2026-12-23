@@ -343,9 +343,9 @@ pub fn build(
     // A node never loses all its outgoing edges to the threshold:
     // restore its strongest dropped outgoing edge (deterministic
     // tie-break).
-    let orígenes: BTreeSet<String> = dropped.iter().map(|e| e.from.clone()).collect();
-    let orígenes_kept: BTreeSet<String> = kept.iter().map(|e| e.from.clone()).collect();
-    for node in orígenes.difference(&orígenes_kept) {
+    let recortados: BTreeSet<String> = dropped.iter().map(|e| e.from.clone()).collect();
+    let con_salida: BTreeSet<String> = kept.iter().map(|e| e.from.clone()).collect();
+    for node in recortados.difference(&con_salida) {
         let mut candidatas: Vec<DiagramEdge> = dropped
             .iter()
             .filter(|e| &e.from == node)

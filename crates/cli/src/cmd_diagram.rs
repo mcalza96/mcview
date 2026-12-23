@@ -15,7 +15,7 @@ const CITATION_PATH_MAX: usize = 240;
 pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     if !ctx.args.archify {
         eprintln!(
-            "mcview: --diagram requires --archify for now; DIA-02 will draw it natively"
+            "mcview: --diagram requires --archify for now (it prints archify JSON on stdout)"
         );
         return 2;
     }
@@ -135,10 +135,10 @@ fn cita(evidencia: &str) -> Option<Value> {
         },
         None => (evidencia, None),
     };
-    if path.is_empty() {
+    // A cut path would name a file that does not exist: no citation then.
+    if path.is_empty() || path.chars().count() > CITATION_PATH_MAX {
         return None;
     }
-    let path: String = path.chars().take(CITATION_PATH_MAX).collect();
     let mut c = json!({ "path": path });
     if let Some(n) = line {
         c["line"] = json!(n);

@@ -494,7 +494,19 @@ fn con_hooks_sin_mcview_en_path_el_plan_avisa_que_los_hooks_fallaran() {
     );
 
     let (code, out, err) =
-        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--hooks"], &dirs);
+        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--hooks", "--no-path"], &dirs);
     assert_eq!(code, 0, "{out} {err}");
     assert!(out.contains("will fail in every session"), "texto del plan: {out}");
+
+    // Con el PATH en el plan (T-ONB-10) basta una terminal nueva.
+    #[cfg(unix)]
+    {
+        let (code, out, err) =
+            ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--hooks"], &dirs);
+        assert_eq!(code, 0, "{out} {err}");
+        assert!(
+            out.contains("will fail until you restart your agents from a new terminal"),
+            "texto del plan: {out}"
+        );
+    }
 }

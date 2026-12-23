@@ -284,27 +284,13 @@ pub(crate) fn ids_of_choices(graph: &Graph, choices: &[SymbolChoice]) -> BTreeSe
         .collect()
 }
 
-/// Levenshtein distance over chars (both sides already folded).
-fn edit_distance(a: &[char], b: &[char]) -> usize {
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur: Vec<usize> = vec![0; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
-}
-
 /// Up to three names similar to `obj` (T-ONB-04): symbol names, file
 /// paths and basenames, and declared module names, closest first
 /// (distance, then name) so the suggestion is deterministic.
 fn similar_names(graph: &Graph, cfg: &ProjectConfig, obj: &str) -> Vec<String> {
-    let target_chars: Vec<char> = fold(obj).chars().collect();
-    if target_chars.is_empty() {
+    let typed = fold(obj);
+    let typed_len = typed.chars().count();
+    if typed.is_empty() {
         return Vec::new();
     }
     let mut pool: BTreeSet<String> = BTreeSet::new();
@@ -319,13 +305,16 @@ fn similar_names(graph: &Graph, cfg: &ProjectConfig, obj: &str) -> Vec<String> {
     let mut scored: Vec<(usize, String)> = pool
         .into_iter()
         .filter_map(|cand| {
-            let cand_chars: Vec<char> = fold(&cand).chars().collect();
-            let d = edit_distance(&target_chars, &cand_chars);
-            if d <= 2 || (d <= 6 && d * 4 < target_chars.len()) {
-                Some((d, cand))
-            } else {
-                None
+            let folded = fold(&cand);
+            let len = folded.chars().count();
+            // The length gap is a lower bound of the distance: most of a
+            // large repository is discarded without computing it.
+            if len.abs_diff(typed_len) > 6 {
+                return None;
             }
+            let d = mcview_facts::edit_distance(&typed, &folded);
+            let close = (d <= 2 && d * 3 <= typed_len.max(len)) || (d <= 6 && d * 4 < typed_len);
+            close.then_some((d, cand))
         })
         .collect();
     scored.sort();

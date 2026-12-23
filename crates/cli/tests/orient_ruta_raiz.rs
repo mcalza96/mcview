@@ -196,3 +196,15 @@ fn al_no_resolver_la_primera_linea_queda_y_se_sugiere_el_nombre_parecido() {
     );
     assert!(error.contains("funcion_alpha"), "{error:?}");
 }
+
+// Un nombre corto está a dos letras de casi cualquier otro: no se sugiere.
+#[test]
+fn un_nombre_corto_sin_parecido_no_sugiere_nada() {
+    let dir = Dir(fixture("ruta-corto"));
+    proyecto_onb04(&dir.0);
+    write(&dir.0, "src/paquete/corto.py", "def abc():\n    return 1\n");
+
+    let (code, _out, err) = run(&dir.0, &["--orient", "xyc", "--no-twins"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(!err.contains("did you mean"), "{err}");
+}

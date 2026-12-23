@@ -1414,6 +1414,19 @@ fn resolve(
             index.insert(idx.name(sid), sid);
         }
     }
+    // T-RUST-19EQ (C): índice por (línea, nombre) para sembrar cada
+    // `#[test]` en su sitio: el índice por nombre guarda solo el último
+    // homónimo, así que con dos `#[test]` del mismo nombre en un `mod
+    // tests` (p. ej. `#[cfg(windows)]` y `#[cfg(not(windows))]`) la
+    // primera quedaba sin raíz y salía DEAD.
+    let mut por_linea: BTreeMap<(i64, String), SymId> = BTreeMap::new();
+    if let Some(lst) = idx.file_syms(rel) {
+        for &sid in lst {
+            if let Some(s) = g.symbols.get(idx.sym_key(sid)) {
+                por_linea.insert((s.line, s.name.clone()), sid);
+            }
+        }
+    }
 
     // T-RUST-19EG: en un proyecto Rust, un archivo declarado exacto en
     // `dirs` (`is_exact_root_file`) que define una `fn main` de nivel
@@ -1554,7 +1567,17 @@ fn resolve(
         {
             reason = Some("build_script".to_string());
         }
-        if let (Some(reason), Some(&sid)) = (reason, index.get(name.as_str())) {
+        // T-RUST-19EQ (C): un `#[test]` siembra el símbolo de su propia
+        // línea, aunque otro símbolo del archivo se llame igual; el resto
+        // sigue resolviendo por nombre como hasta ahora.
+        let sid_semilla = if decs.iter().any(|d| d == "test") {
+            por_linea
+                .get(&(*line, name.clone()))
+                .or_else(|| index.get(name.as_str()))
+        } else {
+            index.get(name.as_str())
+        };
+        if let (Some(reason), Some(&sid)) = (reason, sid_semilla) {
             let es_test =
                 cfg.language == "rust" && decs.iter().any(|d| d == "test");
             let productize = (reason != "root_module" && reason != "test")

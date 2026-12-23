@@ -57,6 +57,8 @@ two entries under Changed.
   no bridge, and no longer suggests it when all of them do.
 - The first analysis in a new linked git worktree starts from the main
   checkout's cache, which it only reads, instead of parsing every file.
+- `--orient` with a warm cache answers in half the time or less: it read the
+  files that hold same-named functions twice, one at a time.
 
 ### Fixed
 

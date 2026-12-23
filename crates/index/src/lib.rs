@@ -53,7 +53,6 @@ use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::Graph as ViewsGraph;
 use rayon::prelude::*;
 pub use seams::WorkspaceSeams;
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -593,19 +592,22 @@ impl Index {
         })
     }
 
-    /// Facts needed to build the homonym and cross-type entries of
-    /// `files`. Once facts are materialized it is all of them (the
-    /// previous behavior). On a fast-path open it decodes only the files
-    /// that can hold an entry named like one of `files`' own function
-    /// symbols: the views graph indexes every symbol by name, and a
-    /// group or copy touching `files` only contains entries with one of
-    /// those names, so it is reconstructed complete.
-    fn homonym_facts(&self, files: &BTreeSet<String>) -> Cow<'_, BTreeMap<String, FileFacts>> {
-        if let Some(facts) = self.facts.get() {
-            return Cow::Borrowed(facts);
+    /// The homonym and cross-type entries of `files`. Once facts are
+    /// materialized they come from all of them. On a fast-path open it
+    /// decodes only the files that can hold an entry named like one of
+    /// `files`' own function symbols: the views graph indexes every symbol
+    /// by name, and a group or copy touching `files` only contains entries
+    /// with one of those names, so it is reconstructed complete.
+    fn homonym_entries(
+        &self,
+        files: &BTreeSet<String>,
+    ) -> Vec<mcview_views::homonyms::HomonymEntry> {
+        let of_all = || derived::homonym_entries(self.facts(), &self.cfg);
+        if self.facts.get().is_some() {
+            return of_all();
         }
         let Some(pending) = &self.pending else {
-            return Cow::Borrowed(self.facts());
+            return of_all();
         };
         // The name index must describe these facts: a stale views graph
         // cannot bound the decode, so fall back to everything.
@@ -614,7 +616,7 @@ impl Index {
             .as_ref()
             .filter(|d| d.hash == self.facts_hash())
         else {
-            return Cow::Borrowed(self.facts());
+            return of_all();
         };
         let names: BTreeSet<&str> = d
             .views
@@ -623,26 +625,27 @@ impl Index {
             .filter(|s| files.contains(&s.file) && s.kind == "function")
             .map(|s| s.name.as_str())
             .collect();
-        let mut wanted = files.clone();
+        let mut wanted: BTreeSet<&str> = files.iter().map(String::as_str).collect();
         for s in &d.views.symbols {
             if names.contains(s.name.as_str()) {
-                wanted.insert(s.file.clone());
+                wanted.insert(s.file.as_str());
             }
         }
         // Same live-marking as `materialize_facts`: a partial decode must
         // not let the sweep drop the files it did not read.
         self.disk.note_live(pending.keys.values().cloned());
-        Cow::Owned(
-            pending
-                .keys
-                .iter()
-                .filter(|(rel, _)| wanted.contains(*rel))
-                .filter_map(|(rel, key)| {
-                    self.decode_pending(pending, rel, key)
-                        .map(|f| (rel.clone(), f))
-                })
-                .collect(),
-        )
+        // Per file and in path order (`keys` is sorted): each file's facts
+        // are released as soon as its entries are built.
+        let per_file: Vec<Vec<_>> = pending
+            .keys
+            .par_iter()
+            .filter(|(rel, _)| wanted.contains(rel.as_str()))
+            .filter_map(|(rel, key)| {
+                self.decode_pending(pending, rel, key)
+                    .map(|f| derived::homonym_entries_of(rel, &f, &self.cfg))
+            })
+            .collect();
+        per_file.into_iter().flatten().collect()
     }
 
     /// Archivos generados del proyecto (T-RUST-18K, área `generated`,
@@ -949,10 +952,7 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::HomonymGroup> {
-        let facts = self.homonym_facts(files);
-        let entries = derived::homonym_entries(&facts, &self.cfg);
-        let groups = mcview_views::homonyms::analyze(&entries);
-        mcview_views::homonyms::homonyms_of_target(&groups, files)
+        homonyms_in(&self.homonym_entries(files), files)
     }
 
     /// Almost-identical same-named methods of different owner types
@@ -964,12 +964,7 @@ impl Index {
         &self,
         files: &BTreeSet<String>,
     ) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
-        let facts = self.homonym_facts(files);
-        let entries = derived::homonym_entries(&facts, &self.cfg);
-        mcview_views::homonyms::cross_type_copies(&entries)
-            .into_iter()
-            .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
-            .collect()
+        cross_type_in(&self.homonym_entries(files), files)
     }
 
     /// Orientation brief for one target (the `--orient` query, without
@@ -1037,8 +1032,10 @@ impl Index {
             )
         })?;
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
-        brief.homonyms = self.homonyms_for(&files);
-        brief.cross_type = self.cross_type_for(&files);
+        // Both sections read the same entries: build them once.
+        let entries = self.homonym_entries(&files);
+        brief.homonyms = homonyms_in(&entries, &files);
+        brief.cross_type = cross_type_in(&entries, &files);
         // T-RUST-19CD: a module or file target lists its functions with
         // their firm callers from outside; a symbol target does not.
         if brief.kind == "module" || brief.kind == "path" {
@@ -1547,6 +1544,24 @@ impl Index {
         let excluded = compile_excluded(&cfg)?;
         Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
     }
+}
+
+fn homonyms_in(
+    entries: &[mcview_views::homonyms::HomonymEntry],
+    files: &BTreeSet<String>,
+) -> Vec<mcview_views::homonyms::HomonymGroup> {
+    let groups = mcview_views::homonyms::analyze(entries);
+    mcview_views::homonyms::homonyms_of_target(&groups, files)
+}
+
+fn cross_type_in(
+    entries: &[mcview_views::homonyms::HomonymEntry],
+    files: &BTreeSet<String>,
+) -> Vec<mcview_views::homonyms::CrossTypeCopy> {
+    mcview_views::homonyms::cross_type_copies(entries)
+        .into_iter()
+        .filter(|c| files.contains(&c.a.file) || files.contains(&c.b.file))
+        .collect()
 }
 
 /// Where the snapshot of a diff base lives: `.mcview/diff-base/<key>.snap`,

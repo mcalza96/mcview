@@ -6,8 +6,8 @@
 //! such below, and the frozen Python config for the goldens lives in
 //! `crates/extract/tests/corpus/corpus.toml`.
 
-use mcview_facts::{discover, split_surface_target, Config, DEFAULT_IGNORED};
-use std::collections::{BTreeMap, BTreeSet};
+use mcview_facts::{discover, split_surface_target, Config};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 mod common;
@@ -28,149 +28,110 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).expect("write file");
 }
 
+/// Whether `text` DEFINES `symbol`, not merely calls it: `fn symbol(` or
+/// `fn symbol<`. A plain `symbol(...)` call is not a definition.
+fn defines_symbol(text: &str, symbol: &str) -> bool {
+    text.contains(&format!("fn {symbol}(")) || text.contains(&format!("fn {symbol}<"))
+}
+
+#[test]
+fn surface_must_define_the_symbol_not_just_call_it() {
+    let calls_only = "fn main() {\n    helper();\n    other::helper(1);\n}\n";
+    assert!(defines_symbol(calls_only, "main"), "main sí se define");
+    assert!(
+        !defines_symbol(calls_only, "helper"),
+        "una llamada a helper no cuenta como definición"
+    );
+    assert!(defines_symbol("fn helper(x: u8) {}\n", "helper"));
+    assert!(defines_symbol("fn helper<T>(x: T) {}\n", "helper"));
+}
+
 #[test]
 fn repo_mcview_toml_is_the_rust_map() {
     // T-RUST-13A: el `mcview.toml` del repo es el mapa único de los crates
-    // Rust (antes, mcview.rust.toml). La config Python que ejercen los
-    // goldens vive congelada en `crates/extract/tests/corpus/corpus.toml`.
+    // Rust. T-RUST-19CP: se afirma sobre PROPIEDADES del mapa (toda entrada
+    // declarada resuelve), no sobre su lista exacta: agregar una superficie,
+    // una raíz o un módulo válido al toml no rompe este test.
     let root = repo_root();
     let cfg = Config::load(&root.join("mcview.toml")).expect("load repo mcview.toml");
 
     assert_eq!(cfg.name, "mcview-rust");
     assert_eq!(cfg.root, root);
     assert_eq!(cfg.language, "rust");
-    assert!(cfg.root_decorators.is_empty());
-    assert!(cfg.route_methods.is_empty());
-    assert!(cfg.route_objects.is_empty());
-    assert!(cfg.route_object_prefixes.is_empty());
-    // T-RUST-16A: `xtask/src/main.rs` (el gate) y los examples de cada
-    // crate son raíces — los prefijos son literales, sin glob.
-    assert_eq!(
-        cfg.root_dirs,
-        vec![
-            "crates/cli/src/main.rs",
-            "xtask/src/main.rs",
-            "crates/cli/tests/",
-            "crates/extract/tests/",
-            "crates/facts/tests/",
-            "crates/graph/tests/",
-            "crates/views/tests/",
-            "crates/extract/examples/",
-            "crates/index/examples/",
-            "crates/views/examples/"
-        ]
-    );
-    assert_eq!(
-        cfg.product_dirs,
-        vec!["crates/cli/src/main.rs"]
-    );
-    // T-RUST-16A: fixtures con código muerto a propósito, fuera del
-    // análisis del repo (sus tests corren sobre otra raíz).
-    assert_eq!(
-        cfg.excluded_patterns,
-        vec!["^selfcheck/(rust_fixture|rust_homonym|rust_init_fixture)/"]
-    );
 
-    let mut expected_ignored: BTreeSet<String> =
-        DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
-    for dir in ["target/", "selfcheck/", "crates/views/tests/golden/"] {
-        expected_ignored.insert(dir.to_owned());
+    // Las raíces y los productos declarados existen, y todo producto es raíz.
+    for dir in &cfg.root_dirs {
+        assert!(
+            root.join(dir).exists(),
+            "raíz declarada que no existe: {dir}"
+        );
     }
-    assert_eq!(cfg.ignored_dirs, expected_ignored);
+    for dir in &cfg.product_dirs {
+        assert!(
+            root.join(dir).exists(),
+            "producto declarado que no existe: {dir}"
+        );
+        assert!(
+            cfg.root_dirs.contains(dir),
+            "producto fuera de las raíces: {dir}"
+        );
+    }
+    assert!(!cfg.root_dirs.is_empty() && !cfg.product_dirs.is_empty());
 
-    let expected_modules: BTreeMap<String, Vec<String>> = [
-        ("CLI", vec!["crates/cli/"]),
-        ("Extraccion", vec!["crates/extract/"]),
-        ("Hechos", vec!["crates/facts/"]),
-        ("Grafo", vec!["crates/graph/"]),
-        ("Indice", vec!["crates/index/"]),
-        ("Vistas", vec!["crates/views/"]),
-        // T-RUST-19CG: el gate y el corpus sintético que mide, declarados.
-        ("Herramientas", vec!["xtask/src", "scripts/corpus_sintetico"]),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
-    .collect();
-    assert_eq!(cfg.modules, expected_modules);
+    // Cada módulo apunta a una ruta existente y esa ruta resuelve al módulo.
+    for (nombre, dirs) in &cfg.modules {
+        for dir in dirs {
+            assert!(root.join(dir).exists(), "módulo {nombre}: no existe {dir}");
+            assert_eq!(
+                &cfg.module_of(&format!("{dir}/x.rs")),
+                nombre,
+                "module_of no resuelve {dir} a {nombre}"
+            );
+        }
+    }
 
-    let tests = vec![
-        "crates/cli/tests/",
-        "crates/extract/tests/",
-        "crates/facts/tests/",
-        "crates/graph/tests/",
-        "crates/views/tests/",
-    ];
-    let expected_areas: BTreeMap<String, Vec<String>> = [
-        (
-            "test",
-            tests.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-        ),
-        (
-            "auxiliary",
-            vec![
-                "crates/extract/examples/".to_owned(),
-                "crates/views/examples/".to_owned(),
-            ],
-        ),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_owned(), v))
-    .collect();
-    assert_eq!(cfg.areas, expected_areas);
+    // Cada área declarada existe y sus archivos caen en ella.
+    for (nombre, dirs) in &cfg.areas {
+        for dir in dirs {
+            assert!(root.join(dir).exists(), "área {nombre}: no existe {dir}");
+            assert_eq!(cfg.area_of(&format!("{dir}/x.rs")), nombre);
+        }
+    }
 
-    assert!(cfg.crosscutting_modules.is_empty());
-    assert_eq!(
-        cfg.exclude_duplicates,
-        vec![
-            "crates/cli/tests/",
-            "crates/extract/tests/",
-            "crates/facts/tests/",
-            "crates/graph/tests/",
-            "crates/views/tests/"
-        ]
-    );
-    assert!(cfg.locks.is_empty());
-    // T-RUST-19CG: las puertas de entrada declaradas en el mcview.toml del
-    // repo; cada una apunta a un `archivo:símbolo` que `--sequence` resuelve.
-    let expected_surfaces: BTreeMap<String, Vec<String>> = [
-        ("diff", vec!["crates/cli/src/cmd_diff.rs:run"]),
-        ("hook", vec!["crates/cli/src/cmd_hook.rs:run"]),
-        ("init", vec!["crates/cli/src/init/mod.rs:run"]),
-        ("mcp", vec!["crates/cli/src/mcp.rs:serve"]),
-        ("orient", vec!["crates/cli/src/cmd_orient.rs:run"]),
-        ("sequence", vec!["crates/cli/src/cmd_sequence.rs:run"]),
-        ("status", vec!["crates/cli/src/cmd_status.rs:run"]),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_owned(), v.iter().map(|s| s.to_string()).collect()))
-    .collect();
-    assert_eq!(cfg.surfaces, expected_surfaces);
-    assert!(cfg.observability.is_empty());
-    assert!(cfg.transport.is_empty());
-    assert_eq!(cfg.dispatch, toml::Value::Table(toml::map::Map::new()));
-    assert_eq!(cfg.seams, toml::Value::Table(toml::map::Map::new()));
+    // Cada superficie declarada resuelve: el archivo existe y define el símbolo.
+    assert!(!cfg.surfaces.is_empty(), "el mapa declara superficies");
+    for (nombre, targets) in &cfg.surfaces {
+        for target in targets {
+            let (file, symbol) = split_surface_target(target);
+            assert!(
+                !file.is_empty(),
+                "superficie {nombre}: {target} sin archivo"
+            );
+            let path = root.join(&file);
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("superficie {nombre}: {file}: {e}"));
+            assert!(
+                defines_symbol(&text, &symbol),
+                "superficie {nombre}: {file} no define {symbol}"
+            );
+        }
+    }
 
-    let services = cfg.services.as_table().expect("services table");
-    assert!(services.is_empty());
+    // Los excludes de duplicados apuntan a directorios existentes.
+    for dir in &cfg.exclude_duplicates {
+        assert!(
+            root.join(dir).is_dir(),
+            "exclude_duplicates inexistente: {dir}"
+        );
+    }
 
+    // El directorio de build nunca entra al análisis.
+    assert!(cfg.ignored_dirs.contains("target/"), "target/ ignorado");
+
+    // Umbrales del análisis (comportamiento, no una foto del contenido).
     assert_eq!(cfg.min_statements, 4);
     assert_eq!(cfg.min_statements_block, 3);
     assert_eq!(cfg.jaccard_threshold, 0.80);
-
-    assert_eq!(cfg.module_of("crates/extract/src/lib.rs"), "Extraccion");
-    assert_eq!(cfg.module_of("crates/views/src/lib.rs"), "Vistas");
-    assert_eq!(cfg.module_of("crates/index/src/lib.rs"), "Indice");
-    assert_eq!(cfg.module_of("a/b/c.py"), "a/b");
-    assert_eq!(cfg.area_of("crates/cli/tests/x.rs"), "test");
-    assert_eq!(cfg.area_of("crates/extract/src/lib.rs"), "core");
-    assert!(cfg.is_root_dir("crates/cli/tests/x.rs"));
-    assert!(cfg.is_root_dir("xtask/src/main.rs"));
-    assert!(cfg.is_root_dir("crates/extract/examples/parity.rs"));
-    assert!(!cfg.is_product_dir("crates/cli/tests/x.rs"));
-    assert!(cfg.is_product_dir("crates/cli/src/main.rs"));
-    assert_eq!(cfg.root_reason(""), None);
-    assert_eq!(cfg.root_reason("task"), None);
-    assert_eq!(cfg.root_reason("app.get"), None);
 }
 
 #[test]

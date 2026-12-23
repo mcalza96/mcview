@@ -72,7 +72,7 @@ exit 0 there, so read `error`: `--duplicates TARGET --json` and
 | Flag | What for |
 |---|---|
 | `--blueprint` | Nodes, edges with both counts, doors and cuts: the skeleton of a conceptual diagram. |
-| `--seams` | The literals joining this project to others. Not detected yet: with `[seams]` declared it says so, and so do `--bridges` and `--reach`. |
+| `--seams` | The literals joining this project to others, from what `[seams]` declares (keys in `procesos.md`). Python and TypeScript; in another language it says it does not detect them. |
 | `--bridges` | How the workspace projects join. |
 | `--route NAME` | What a message crosses between two workspace points (declared route). |
 | `--services` | What runs in each process (what to restart). |

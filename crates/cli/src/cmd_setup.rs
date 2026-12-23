@@ -258,7 +258,7 @@ fn extensiones_path() -> Vec<String> {
 
 /// ¿Son la misma ruta? Igualdad literal o, si ambas se pueden resolver, el
 /// mismo destino canónico (en macOS `/tmp` es `/private/tmp`).
-fn misma_ruta(a: &Path, b: &Path) -> bool {
+pub(crate) fn misma_ruta(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(x), Ok(y)) => x == y,
@@ -269,7 +269,7 @@ fn misma_ruta(a: &Path, b: &Path) -> bool {
 /// ¿El comando registrado corre este binario? Con ruta, si es la misma. Un
 /// `mcview` a secas (lo que registra el comando del README) corre el del
 /// `PATH`: vale si ese es este.
-fn es_este_binario(cmd: &str, exe: &Path, en_el_path: Option<&Path>) -> bool {
+pub(crate) fn es_este_binario(cmd: &str, exe: &Path, en_el_path: Option<&Path>) -> bool {
     match cmd {
         "mcview" | "mcview.exe" => en_el_path.is_some_and(|r| misma_ruta(r, exe)),
         _ => misma_ruta(Path::new(cmd), exe),
@@ -339,7 +339,7 @@ pub(crate) fn correr(programa: &Path, args: &[&str]) -> Result<(bool, String), S
 /// binario (`exe`), completo. Verificado contra `claude mcp add --help` y
 /// `opencode mcp add --help` (T-ONB-09): claude lleva `-s user` para que el
 /// registro valga en todo proyecto, opencode `--global` por la misma razón.
-fn args_registro(id: &str, exe: &Path) -> Vec<String> {
+pub(crate) fn args_registro(id: &str, exe: &Path) -> Vec<String> {
     let exe = exe.display().to_string();
     match id {
         "claude" => vec!["mcp", "add", "-s", "user", "mcview", "--", &exe, "--mcp"]
@@ -476,7 +476,7 @@ fn sin_comentarios_jsonc(texto: &str) -> String {
 
 /// El directorio de config de opencode (`$XDG_CONFIG_HOME/opencode`, defecto
 /// `~/.config/opencode`): el mismo del que sale su carpeta de skill.
-fn dir_config_opencode(home: &Path, entorno: &EntornoAgentes) -> PathBuf {
+pub(crate) fn dir_config_opencode(home: &Path, entorno: &EntornoAgentes) -> PathBuf {
     entorno
         .xdg_config_home
         .clone()
@@ -484,10 +484,10 @@ fn dir_config_opencode(home: &Path, entorno: &EntornoAgentes) -> PathBuf {
         .join("opencode")
 }
 
-/// El comando de la entrada `mcview` en una config de opencode ya parseada:
-/// la forma vigente `mcp.servers.mcview` y, de paso, las anteriores
-/// (`mcp.mcview`, `mcpServers.mcview`).
-fn comando_opencode(doc: &Value) -> Option<Option<String>> {
+/// El comando de la entrada `mcview` en una config JSON ya parseada: las
+/// formas de opencode (`mcp.servers.mcview` y la anterior `mcp.mcview`) y la
+/// de Claude Code (`mcpServers.mcview`).
+pub(crate) fn comando_en_json(doc: &Value) -> Option<Option<String>> {
     let entrada = doc
         .get("mcp")
         .and_then(|m| m.get("servers"))
@@ -502,6 +502,20 @@ fn comando_opencode(doc: &Value) -> Option<Option<String>> {
     }
 }
 
+/// Un archivo JSON o JSONC ya parseado: `None` si no existe, y el porqué si
+/// no se puede leer o interpretar.
+pub(crate) fn leer_jsonc(ruta: &Path) -> Option<Result<Value, String>> {
+    if !ruta.is_file() {
+        return None;
+    }
+    Some(match std::fs::read_to_string(ruta) {
+        Err(e) => Err(format!("{} could not be read ({e})", ruta.display())),
+        Ok(texto) => serde_json::from_str::<Value>(&texto)
+            .or_else(|_| serde_json::from_str::<Value>(&sin_comentarios_jsonc(&texto)))
+            .map_err(|_| ruta.display().to_string()),
+    })
+}
+
 /// El estado del registro MCP de opencode, leyendo su config sin tocarla.
 pub(crate) fn estado_opencode(
     home: &Path,
@@ -511,23 +525,11 @@ pub(crate) fn estado_opencode(
 ) -> McpEstado {
     let dir = dir_config_opencode(home, entorno);
     for nombre in ["opencode.json", "opencode.jsonc"] {
-        let ruta = dir.join(nombre);
-        if !ruta.is_file() {
+        let Some(doc) = leer_jsonc(&dir.join(nombre)) else {
             continue;
-        }
-        let texto = match std::fs::read_to_string(&ruta) {
-            Ok(t) => t,
-            Err(e) => {
-                return McpEstado::ConfigIlegible(format!(
-                    "{} could not be read ({e})",
-                    ruta.display()
-                ))
-            }
         };
-        let doc = serde_json::from_str::<Value>(&texto)
-            .or_else(|_| serde_json::from_str::<Value>(&sin_comentarios_jsonc(&texto)));
         return match doc {
-            Ok(d) => match comando_opencode(&d) {
+            Ok(d) => match comando_en_json(&d) {
                 None => McpEstado::Ausente,
                 Some(Some(cmd)) if es_este_binario(&cmd, exe, en_el_path) => McpEstado::Registrado,
                 Some(Some(cmd)) => McpEstado::Otro(cmd),
@@ -535,7 +537,7 @@ pub(crate) fn estado_opencode(
                     McpEstado::Otro("mcview entry without a command".to_owned())
                 }
             },
-            Err(_) => McpEstado::ConfigIlegible(ruta.display().to_string()),
+            Err(porque) => McpEstado::ConfigIlegible(porque),
         };
     }
     McpEstado::Ausente
@@ -2033,7 +2035,7 @@ mod tests {
         let texto = "{\n  // comentario\n  \"mcp\": {\n    \"servers\": {\n      \"mcview\": {\n        \"type\": \"local\",\n        \"command\": [\"/opt/mcview\", \"--mcp\",],\n      },\n    },\n  },\n}\n";
         let v: Value = serde_json::from_str(&sin_comentarios_jsonc(texto)).unwrap();
         assert_eq!(
-            comando_opencode(&v),
+            comando_en_json(&v),
             Some(Some("/opt/mcview".to_owned()))
         );
         // La forma mcp.servers manda sobre la vieja mcp.mcview.
@@ -2041,7 +2043,7 @@ mod tests {
             "{\"mcp\":{\"mcview\":{\"command\":\"viejo\"},\"servers\":{\"mcview\":{\"command\":[\"nuevo\"]}}}}",
         )
         .unwrap();
-        assert_eq!(comando_opencode(&v2), Some(Some("nuevo".to_owned())));
+        assert_eq!(comando_en_json(&v2), Some(Some("nuevo".to_owned())));
     }
 
     #[test]

@@ -115,9 +115,14 @@ fn lista_archivos(dir: &Path) -> Vec<String> {
     out
 }
 
+fn mcp_json(comando: &str) -> String {
+    serde_json::json!({"mcpServers": {"mcview": {"command": comando, "args": ["--mcp"]}}})
+        .to_string()
+}
+
 /// Un equipo sano: proyecto configurado con un `mcview.toml` legible,
-/// `mcview` y `claude` falsos en el `PATH` y la skill de claude instalada
-/// e intacta. Devuelve la raíz, el proyecto y el `bin/` falso.
+/// `mcview` y `claude` falsos en el `PATH`, la skill de claude instalada e
+/// intacta y su servidor MCP registrado. Devuelve la raíz, el proyecto y el `bin/` falso.
 fn equipo_sano(nombre: &str) -> (PathBuf, PathBuf, PathBuf, Dir) {
     let (guarda, raiz, proyecto) = escenario(nombre);
     write(&proyecto, "mcview.toml", "[project]\nroot = \".\"\n");
@@ -127,6 +132,7 @@ fn equipo_sano(nombre: &str) -> (PathBuf, PathBuf, PathBuf, Dir) {
     let binfake = raiz.join("bin");
     agente_falso(&binfake, "claude");
     agente_falso(&binfake, "mcview");
+    write(&raiz, "home/.claude.json", &mcp_json("mcview"));
     (raiz, proyecto, binfake, guarda)
 }
 
@@ -151,9 +157,9 @@ fn equipo_sano_sale_0_una_linea_por_revision_y_no_escribe() {
     ] {
         assert!(out.contains(esperado), "falta {esperado:?}: {out}");
     }
-    // Una línea por revisión: tres revisiones y ninguna línea `problem`.
+    // Una línea por revisión: cuatro revisiones y ninguna línea `problem`.
     let lineas: Vec<&str> = out.lines().filter(|l| !l.is_empty()).collect();
-    assert_eq!(lineas.len(), 5, "encabezado, tres revisiones y cierre: {out:?}");
+    assert_eq!(lineas.len(), 6, "encabezado, cuatro revisiones y cierre: {out:?}");
     assert!(lineas.iter().all(|l| !l.starts_with("problem")), "{out}");
 
     let (code, out, err) = ejecutar(&raiz, &proyecto, &["doctor", "--json"], &[binfake]);
@@ -162,8 +168,8 @@ fn equipo_sano_sale_0_una_linea_por_revision_y_no_escribe() {
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["problems"], 0, "{v}");
     assert_eq!(v["nothing_written"], true, "{v}");
-    assert_eq!(v["checks"].as_array().unwrap().len(), 3, "{v}");
-    for area in ["project", "PATH", "Claude Code"] {
+    assert_eq!(v["checks"].as_array().unwrap().len(), 4, "{v}");
+    for area in ["project", "PATH", "Claude Code", "Claude Code MCP"] {
         let c = revision(&v, area).expect("revisión presente");
         assert_eq!(c["status"], "ok", "{c}");
         assert!(c["fix"].is_null(), "{c}");
@@ -176,12 +182,12 @@ fn equipo_sano_sale_0_una_linea_por_revision_y_no_escribe() {
 }
 
 #[test]
-fn tres_problemas_distintos_salen_1_con_su_arreglo() {
+fn cuatro_problemas_distintos_salen_1_con_su_arreglo() {
     let (_guarda, raiz, proyecto) = escenario("tres");
     write(&proyecto, "pyproject.toml", "[project]\nname = \"x\"\n");
     let binfake = raiz.join("bin");
     agente_falso(&binfake, "claude");
-    // Sin `mcview.toml`, sin skill de claude y sin `mcview` en el PATH.
+    // Sin `mcview.toml`, sin skill ni MCP de claude y sin `mcview` en el PATH.
     let home = raiz.join("home");
     let antes_proy = lista_archivos(&proyecto);
     let antes_home = lista_archivos(&home);
@@ -192,7 +198,7 @@ fn tres_problemas_distintos_salen_1_con_su_arreglo() {
         .lines()
         .filter(|l| l.starts_with("problem"))
         .collect();
-    assert_eq!(de_problema.len(), 3, "una línea por problema: {out}");
+    assert_eq!(de_problema.len(), 4, "una línea por problema: {out}");
     for esperado in [
         "no mcview.toml at",
         "fix: cd ",
@@ -202,7 +208,9 @@ fn tres_problemas_distintos_salen_1_con_su_arreglo() {
         "to PATH",
         "no skill copy at",
         "fix: mcview skill --setup claude",
-        "doctor: 3 problems found",
+        "server not registered",
+        "fix: claude mcp add -s user mcview -- ",
+        "doctor: 4 problems found",
     ] {
         assert!(out.contains(esperado), "falta {esperado:?}: {out}");
     }
@@ -211,7 +219,7 @@ fn tres_problemas_distintos_salen_1_con_su_arreglo() {
     assert_eq!(code, 1, "{err}");
     let v = json_de(&out);
     assert_eq!(v["ok"], false, "{v}");
-    assert_eq!(v["problems"], 3, "{v}");
+    assert_eq!(v["problems"], 4, "{v}");
     let proyecto_rev = revision(&v, "project").expect("revisión de proyecto");
     assert_eq!(proyecto_rev["status"], "problem", "{proyecto_rev}");
     assert!(
@@ -344,4 +352,109 @@ fn la_ayuda_nombra_doctor() {
     let (code, out, err) = run(&dir, &["--help"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("mcview doctor"), "la ayuda nombra el comando: {out}");
+}
+
+/// El estado, el detalle y el arreglo de la línea MCP de `area` con `archivos`
+/// (rutas relativas a la raíz temporal) puestos sobre un equipo con `agente`.
+fn mcp_de(nombre: &str, agente: &str, area: &str, archivos: &[(&str, &str)]) -> [String; 3] {
+    let (_guarda, raiz, proyecto) = escenario(nombre);
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, agente);
+    agente_falso(&binfake, "mcview");
+    for (ruta, texto) in archivos {
+        write(&raiz, ruta, texto);
+    }
+    let (_code, out, err) = ejecutar(&raiz, &proyecto, &["doctor", "--json"], &[binfake]);
+    let c = revision(&json_de(&out), area).unwrap_or_else(|| panic!("sin {area}: {out} {err}"));
+    ["status", "detail", "fix"].map(|k| c[k].as_str().unwrap_or("").to_owned())
+}
+
+#[test]
+fn el_mcp_se_lee_de_la_config_de_cada_agente() {
+    let codex = "[mcp_servers.mcview]\ncommand = \"mcview\"\nargs = [\"--mcp\"]\n";
+    let opencode = "{ // nota\n \"mcp\": {\"mcview\": {\"command\": [\"mcview\", \"--mcp\"],}}}\n";
+    let claude = mcp_json("mcview");
+    for (nombre, agente, area, ruta, texto) in [
+        ("mcp-claude", "claude", "Claude Code MCP", "home/.claude.json", claude.as_str()),
+        ("mcp-claude-repo", "claude", "Claude Code MCP", "proyecto/.mcp.json", &claude),
+        ("mcp-opencode", "opencode", "opencode MCP", "home/.config/opencode/opencode.jsonc", opencode),
+        ("mcp-opencode-repo", "opencode", "opencode MCP", "proyecto/opencode.json", opencode),
+        ("mcp-codex", "codex", "Codex MCP", "home/.codex/config.toml", codex),
+    ] {
+        let [estado, detalle, _] = mcp_de(nombre, agente, area, &[(ruta, texto)]);
+        assert_eq!(estado, "ok", "{nombre}: {detalle}");
+        // El mismo equipo sin ese archivo: falta, y el arreglo es del agente.
+        let [estado, detalle, fix] = mcp_de(&format!("{nombre}-no"), agente, area, &[]);
+        assert_eq!(estado, "problem", "{nombre}: {detalle}");
+        assert!(fix.starts_with(&format!("{agente} mcp add ")), "{fix}");
+    }
+}
+
+/// Un registro que corre otro programa no pasa por bueno: es el caso del
+/// servidor antiguo de Python. El del proyecto manda sobre el personal.
+#[test]
+fn el_mcp_que_corre_otro_programa_es_problema() {
+    let claude = |c: &str| mcp_json(c);
+    let [estado, detalle, fix] = mcp_de(
+        "mcp-otro",
+        "claude",
+        "Claude Code MCP",
+        &[
+            ("home/.claude.json", &claude("mcview")),
+            ("proyecto/.mcp.json", &claude("python3")),
+        ],
+    );
+    assert_eq!(estado, "problem", "{detalle}");
+    assert!(detalle.contains("python3") && detalle.contains(".mcp.json"), "{detalle}");
+    assert!(fix.contains("--mcp"), "{fix}");
+}
+
+/// `claude mcp add` sin `-s` deja el servidor en la entrada del proyecto.
+#[test]
+fn el_mcp_local_de_claude_vale_solo_en_su_proyecto() {
+    let (_guarda, raiz, proyecto) = escenario("mcp-local");
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "claude");
+    agente_falso(&binfake, "mcview");
+    let mut proyectos = serde_json::Map::new();
+    proyectos.insert(
+        proyecto.display().to_string(),
+        json_de(&mcp_json("mcview")),
+    );
+    let config = serde_json::json!({ "projects": proyectos }).to_string();
+    write(&raiz, "home/.claude.json", &config);
+    let otro = raiz.join("otro");
+    fs::create_dir_all(otro.join(".git")).unwrap();
+    for (cwd, esperado) in [(&proyecto, "ok"), (&otro, "problem")] {
+        let (_c, out, _e) = ejecutar(&raiz, cwd, &["doctor", "--json"], &[binfake.clone()]);
+        let c = revision(&json_de(&out), "Claude Code MCP").expect("línea MCP");
+        assert_eq!(c["status"], esperado, "{c}");
+    }
+}
+
+#[test]
+fn el_mcp_que_no_se_puede_saber_no_se_da_por_bueno() {
+    let [estado, detalle, _] = mcp_de(
+        "mcp-roto",
+        "claude",
+        "Claude Code MCP",
+        &[("home/.claude.json", "{roto")],
+    );
+    assert_eq!(estado, "problem", "{detalle}");
+    assert!(detalle.contains(".claude.json"), "{detalle}");
+    let [estado, detalle, _] = mcp_de("mcp-grok", "grok", "Grok MCP", &[]);
+    assert_eq!(estado, "skip", "{detalle}");
+}
+
+/// Doctor no ejecuta a ningún agente: preguntarle a su CLI podría arrancar
+/// los servidores que declara el repo.
+#[cfg(unix)]
+#[test]
+fn doctor_no_ejecuta_al_agente() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("no-ejecuta");
+    let marca = raiz.join("ejecutado");
+    write(&binfake, "claude", &format!("#!/bin/sh\n: > '{}'\n", marca.display()));
+    let (code, out, err) = ejecutar(&raiz, &proyecto, &["doctor"], &[binfake]);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!marca.exists(), "doctor corrió el agente");
 }

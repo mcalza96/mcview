@@ -4,9 +4,8 @@
 //!
 //! - Reusa la detección de `setup` (`cmd_setup::detectar_actual`): proyecto,
 //!   agentes instalados en el `PATH`, estado de la copia de la skill de cada
-//!   agente presente y si `mcview` está en el `PATH`. No comprueba el
-//!   registro MCP de ningún agente: esa detección es de `setup` parte 2 y
-//!   acá no se inventa otra.
+//!   agente presente y si `mcview` está en el `PATH`. El registro MCP lo lee
+//!   de la config de cada agente (`cmd_doctor_mcp`), sin ejecutar su CLI.
 //! - Una línea por revisión, en inglés (la salida visible va en inglés): el
 //!   estado (`ok`, `problem`, `skip`), el área, el detalle y, si hay un
 //!   comando que lo arregla, `fix: <comando>`. Un agente que no está en el
@@ -18,8 +17,9 @@
 //!   `setup` y `skill`.
 
 use crate::cmd_common::json_for_display;
-use crate::cmd_setup::{detectar_actual, nombre_agente, Plan};
-use crate::cmd_skill::version;
+use crate::cmd_setup::{args_registro, detectar_actual, nombre_agente, AgenteDet, McpEstado, Plan};
+use crate::cmd_skill::{home_dir, version, EntornoAgentes};
+use crate::cmd_doctor_mcp::estado_leido;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -67,6 +67,43 @@ fn para_pegar(ruta: &Path) -> String {
         format!("\"{s}\"")
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// La revisión del registro MCP de un agente. El arreglo registra el `mcview`
+/// del `PATH` si lo hay: es el que `mcview update` mantiene al día.
+fn revisar_mcp(a: &AgenteDet, plan: &Plan) -> Revision {
+    let area = format!("{} MCP", nombre_agente(a.id));
+    let exe = plan.mcview_path.as_deref().unwrap_or(&plan.exe);
+    match &a.mcp {
+        McpEstado::Registrado => ok(area, "server registered".to_owned()),
+        McpEstado::Ausente => {
+            let args: Vec<String> = args_registro(a.id, exe)
+                .iter()
+                .map(|x| para_pegar(Path::new(x)))
+                .collect();
+            problem(
+                area,
+                "server not registered".to_owned(),
+                format!("{} {}", a.id, args.join(" ")),
+            )
+        }
+        McpEstado::Otro(cmd) => problem(
+            area,
+            format!("server runs another program: {cmd}"),
+            format!("in that file, make its command {} --mcp", para_pegar(exe)),
+        ),
+        McpEstado::ConfigIlegible(ruta) => problem(
+            area,
+            format!("cannot read the MCP configuration: {ruta}"),
+            "fix that file by hand and re-run mcview doctor".to_owned(),
+        ),
+        McpEstado::ConsultaFallida => Revision {
+            area,
+            status: "skip",
+            detail: format!("server not checked; see: {} mcp list", a.id),
+            fix: None,
+        },
     }
 }
 
@@ -155,6 +192,7 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
                 format!("mcview skill --setup {}", a.id),
             ),
         });
+        rev.push(revisar_mcp(a, plan));
     }
     rev
 }
@@ -163,7 +201,7 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
 /// `mcview.toml` ya viene sin saltos (se reemplazaron al construir el
 /// detalle) y ninguna ruta los trae.
 fn linea(r: &Revision) -> String {
-    let base = format!("{:<8} {:<13} {}", r.status, r.area, r.detail);
+    let base = format!("{:<8} {:<15} {}", r.status, r.area, r.detail);
     // Las rutas y el error del toml vienen del repo (T-SEG-01).
     mcview_views::display_message(&match &r.fix {
         Some(fix) => format!("{base} — fix: {fix}"),
@@ -233,7 +271,20 @@ pub(crate) fn run(args: &[String]) -> i32 {
 
     // doctor no pide hooks: su revisión no los cubre (T-ONB-13); la
     // detección compartida solo los mira cuando `setup` pasa --hooks.
-    let plan = detectar_actual(false, false, false);
+    let mut plan = detectar_actual(false, false, false);
+    let entorno = EntornoAgentes::desde_entorno();
+    let home = home_dir();
+    let raiz = plan.project.as_ref().map(|p| p.root.clone());
+    for a in plan.agents.iter_mut().filter(|a| a.found) {
+        a.mcp = estado_leido(
+            a.id,
+            raiz.as_deref(),
+            home.as_deref(),
+            &entorno,
+            &plan.exe,
+            plan.mcview_path.as_deref(),
+        );
+    }
     let rev = revisar(&plan);
     let problemas = rev.iter().filter(|r| r.status == "problem").count();
     if json {
@@ -251,7 +302,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd_setup::{AgenteDet, McpEstado, Proyecto};
+    use crate::cmd_setup::Proyecto;
     use std::path::PathBuf;
 
     fn plan_base() -> Plan {

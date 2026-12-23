@@ -13,8 +13,10 @@
 //! shapes noted on `page`.
 
 use crate::atlas::AtlasModel;
+use crate::diagram_layout::{LegendKind, PlacedDiagram};
 use crate::figure;
 use crate::tokens::{self, LIGHT, STATUS, TONES};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 const PAGINA: &str = r#"<meta charset="utf-8"><title>atlas — __TITLE__</title>
@@ -42,10 +44,10 @@ canvas{position:fixed;top:44px;left:0;cursor:grab}canvas.arrastrando{cursor:grab
  background:var(--panel);border:1px solid var(--borde);border-radius:8px;padding:9px 11px;z-index:5}
 </style>
 <div id=barra>
-  <button id=backward>← volver</button>
+  <button id=backward>← back</button>
   <div id=path></div>
-  <div id=pista>rueda = zoom · arrastrar = mover · clic = abrir</div>
-  <button id=tema>tema</button>
+  <div id=pista>wheel = zoom · drag = move · click = open</div>
+  <button id=tema>theme</button>
 </div>
 <canvas id=c></canvas><div id=tip></div>
 <div id=leyenda></div>
@@ -55,6 +57,16 @@ top. Size is usage mass (PageRank), not file size. Color is the census liveness 
 <script id=datos type="application/json">__DATOS__</script>
 <script>
 const M = JSON.parse(document.getElementById('datos').textContent);
+// T-DIA-03: placed DIA-02 geometry, or null. It rides inside this
+// script (not a third `<script>`: the atlas page keeps its two
+// scripts — datos + logic), with `</` written `<\/` below.
+const DIA = __DIA__;
+// T-DIA-03: with a placed DIA-02 diagram the module level draws its boxes
+// and orthogonal arrows; file/symbol levels (and every page without one:
+// route, sequence, workshop) keep the circle canvas below.
+function diaEnVista(){
+  return (view.level === 'module' && !view.parent && DIA) ? DIA : null;
+}
 const COLOR = __COLORES__;
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
 let view = {level:'module', parent:null}, stack = [];
@@ -74,6 +86,16 @@ function datos(){
 
 function disponer(){
   [nodes, edges] = datos();
+  const dia = diaEnVista();
+  if (dia) {
+    const porId = {};
+    dia.nodes.forEach(b => porId[b.id] = b);
+    nodes.forEach(n => {
+      const b = porId[n.id];
+      if (b) { n.x = b.x + b.w/2; n.y = b.y + b.h/2; n.r = Math.max(b.w, b.h)/2; n._caja = b; }
+    });
+    return;
+  }
   const layers = Math.max(1, ...nodes.map(n => n.layer)) + 1;
   const anchoCapa = {};
   nodes.forEach(n => anchoCapa[n.layer] = Math.max(anchoCapa[n.layer]||0, n.col+1));
@@ -100,7 +122,85 @@ function colorDe(n){
   return COLOR[best] || COLOR[''];
 }
 
+// The DIA-02 module drawing on this canvas (T-DIA-03): the geometry
+// (boxes, orthogonal routes, label rects, legend) arrives placed from
+// `diagram_layout::layout` in Rust; here it is only painted, scaled by
+// the same pan/zoom transform as the circle levels. A box's stroke is
+// its life colour, so point 3 (dominant level without tests) is visible
+// without changing the DIA-02 panel fill. The arrowhead is drawn at the
+// last placed point (the SVG marker's base), TIP_LEN toward the box.
+function dibujarDia(dia){
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);
+  cx.setTransform(esc*dpr,0,0,esc*dpr,dx*dpr,dy*dpr);
+  cx.lineJoin = 'round'; cx.lineCap = 'round';
+  cx.textBaseline = 'alphabetic';
+  const css = getComputedStyle(document.documentElement);
+  const fg = css.getPropertyValue('--fg').trim(), sub = css.getPropertyValue('--sub').trim();
+  const fondo = css.getPropertyValue('--bg').trim(), panel = css.getPropertyValue('--panel').trim();
+  const bordeFlecha = css.getPropertyValue('--edge').trim();
+  const aviso = css.getPropertyValue('--warn').trim() || __WARN__;
+  dia.edges.forEach(a => {
+    const resaltada = hover && (a.from === hover.id || a.to === hover.id);
+    cx.globalAlpha = hover ? (resaltada ? .95 : .15) : .9;
+    cx.lineWidth = a.stroke_width;
+    cx.strokeStyle = a.backward ? aviso : bordeFlecha;
+    cx.setLineDash(a.kind === 'implements' ? [6,4] : []);
+    cx.beginPath();
+    a.points.forEach((p, i) => { if (i === 0) cx.moveTo(p[0], p[1]); else cx.lineTo(p[0], p[1]); });
+    cx.stroke();
+    const u = a.points[a.points.length-2], v = a.points[a.points.length-1];
+    if (u && v) {
+      const ang = Math.atan2(v[1]-u[1], v[0]-u[0]);
+      const ux = Math.cos(ang), uy = Math.sin(ang), px = -uy, py = ux;
+      cx.setLineDash([]); cx.fillStyle = cx.strokeStyle;
+      cx.beginPath();
+      cx.moveTo(v[0] + ux*10, v[1] + uy*10);
+      cx.lineTo(v[0] + px*5, v[1] + py*5);
+      cx.lineTo(v[0] - px*5, v[1] - py*5);
+      cx.closePath(); cx.fill();
+    }
+  });
+  cx.setLineDash([]); cx.globalAlpha = 1;
+  dia.edges.forEach(a => {
+    const r = a.label_rect;
+    cx.fillStyle = fondo; cx.fillRect(r[0], r[1], r[2], r[3]);
+    cx.font = '600 11px system-ui,sans-serif'; cx.textAlign = 'center';
+    cx.fillStyle = fg; cx.fillText(a.label, r[0] + r[2]/2, r[1] + 12);
+  });
+  nodes.forEach(n => {
+    const b = n._caja; if (!b) return;
+    cx.globalAlpha = hover && hover !== n ? .45 : 1;
+    cx.beginPath(); cx.rect(b.x, b.y, b.w, b.h);
+    cx.fillStyle = panel; cx.fill();
+    cx.lineWidth = hover === n ? 2.4 : 1.6;
+    cx.strokeStyle = hover === n ? fg : colorDe(n); cx.stroke();
+    cx.globalAlpha = 1;
+    cx.textAlign = 'left';
+    cx.fillStyle = fg; cx.font = '700 13px ui-sans-serif,system-ui,sans-serif';
+    cx.fillText(b.display_name, b.x + 14, b.y + 25);
+    cx.fillStyle = sub; cx.font = '11px ui-sans-serif,system-ui,sans-serif';
+    cx.fillText(b.sublabel, b.x + 14, b.y + 45);
+  });
+  const tope = dia.height - 10 - dia.legend.length*17;
+  cx.font = '11.5px ui-sans-serif,system-ui,sans-serif'; cx.textAlign = 'left';
+  dia.legend.forEach((li, i) => {
+    const y = tope + 13 + i*17;
+    if (li.first && li.kind !== 'note') {
+      cx.strokeStyle = li.kind === 'backward' ? aviso : bordeFlecha;
+      cx.lineWidth = 2; cx.setLineDash(li.kind === 'implements' ? [6,4] : []);
+      cx.beginPath(); cx.moveTo(14, y-4); cx.lineTo(40, y-4); cx.stroke();
+      cx.setLineDash([]);
+    }
+    cx.fillStyle = sub;
+    cx.fillText(li.text, li.kind === 'note' ? 14 : 48, y);
+  });
+}
+
 function draw(){
+  const dia = diaEnVista();
+  if (dia) { dibujarDia(dia); return; }
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = cv.clientHeight;
   cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);
@@ -157,7 +257,7 @@ function draw(){
       cx.font = '11px ui-sans-serif,system-ui,sans-serif';
       cx.fillText('the agent chooses by name', n.x, n.y + R + 13);
       cx.fillStyle = sub;
-      cx.fillText((opened ? 'ocultar ' : 'ver ') + n.symbols + ' tras la seam', n.x, n.y + R + 26);
+      cx.fillText((opened ? 'hide ' : 'show ') + n.symbols + ' behind the seam', n.x, n.y + R + 26);
       cx.globalAlpha = 1; return;
     }
     cx.beginPath(); cx.arc(n.x, n.y, n.r, 0, 7);
@@ -196,6 +296,13 @@ function enPantalla(ev){
 }
 function nodoEn(ev){
   const [x, y] = enPantalla(ev);
+  if (diaEnVista()) {
+    for (const n of nodes) {
+      const b = n._caja;
+      if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return n;
+    }
+    return null;
+  }
   let best = null, md = 1e9;
   nodes.forEach(n => { const r = n.dispatch ? 18 : n.r + 4;
     const d = Math.hypot(n.x-x, n.y-y); if (d < r && d < md) { md = d; best = n; } });
@@ -205,11 +312,19 @@ function nodoEn(ev){
 const tip = document.getElementById('tip');
 function mostrarTip(n, ev){
   const f = [];
-  f.push(['mass de uso', n.pct.toFixed(2) + '%']);
+  f.push(['usage mass', n.pct.toFixed(2) + '%']);
   f.push(['layer', n.layer]);
   if (n.symbols !== undefined) f.push(['symbols', n.symbols]);
   if (n.status) f.push(['status', n.status]);
   if (n.statuses) for (const k in n.statuses) if (k) f.push([k, n.statuses[k]]);
+  // T-DIA-03: the module colour leaves tests out of `statuses`; what is
+  // left between `symbols` and the counted statuses is what was set aside.
+  if (n.symbols !== undefined && n.statuses) {
+    let contados = 0;
+    for (const k in n.statuses) contados += n.statuses[k];
+    const aparte = n.symbols - contados;
+    if (aparte > 0) f.push(['excluded (tests)', aparte]);
+  }
   if (n.sueltos) f.push(['no strong path', n.sueltos]);
   tip.innerHTML = '<h4>' + n.name.replace(/</g,'&lt;') + '</h4><dl>' +
     f.map(([a,b]) => '<dt>'+a+'</dt><dd>'+b+'</dd>').join('') + '</dl>';
@@ -222,8 +337,10 @@ function path(){
   const r = document.getElementById('path');
   const parts = ['<b data-i="-1">' + M.project + '</b>'];
   stack.forEach((p, i) => parts.push('<b data-i="'+i+'">' + (p.label||p.parent) + '</b>'));
+  const dia = diaEnVista();
   r.innerHTML = parts.join(' <span>›</span> ') +
-    ' <span>· ' + nodes.length + ' nodes · ' + edges.length + ' conexiones</span>';
+    ' <span>· ' + (dia ? dia.nodes.length : nodes.length) + ' nodes · ' +
+    (dia ? dia.edges.length : edges.length) + ' connections</span>';
   r.querySelectorAll('b').forEach(b => b.onclick = () => {
     const i = +b.dataset.i;
     stack = stack.slice(0, i + 1);
@@ -234,6 +351,15 @@ function path(){
 // Frame on entry: with 18 layers the content ran off screen and the map started by showing
 // half of it. It is computed from the content, not from a hand-picked zoom.
 function encuadrar(){
+  const dia = diaEnVista();
+  if (dia) {
+    const m = 30;
+    const W = cv.clientWidth, H = cv.clientHeight;
+    esc = Math.min(1.6, (W-2*m)/Math.max(1, dia.width), (H-2*m)/Math.max(1, dia.height));
+    dx = m + (W-2*m-dia.width*esc)/2;
+    dy = m + (H-2*m-dia.height*esc)/2;
+    return;
+  }
   if (!nodes.length) return;
   const x0 = Math.min(...nodes.map(n => n.x-n.r)), x1 = Math.max(...nodes.map(n => n.x+n.r));
   const y0 = Math.min(...nodes.map(n => n.y-n.r)), y1 = Math.max(...nodes.map(n => n.y+n.r+16));
@@ -394,6 +520,113 @@ fn escapar_datos(valor: &mut serde_json::Value) {
     }
 }
 
+/// The placed DIA-02 drawing as a JSON literal inside the page's
+/// logic script (T-DIA-03; no third script element). Ids carry the
+/// same HTML escape as `datos` (the JS matches them against the
+/// model nodes); every
+/// human-readable name goes through [`figure::escape`], like the SVG
+/// drawing, and `</` is written `<\/` so no name closes the script
+/// tag — a JS string reads `\/` back as `/` identically. Evidence
+/// lines are left out: the canvas shows the weight on the arrow and
+/// the node's own tooltip from `datos`; the SVG page carries evidence.
+#[derive(Serialize)]
+struct DiaNodeJson {
+    id: String,
+    display_name: String,
+    sublabel: String,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+#[derive(Serialize)]
+struct DiaEdgeJson {
+    from: String,
+    to: String,
+    kind: &'static str,
+    backward: bool,
+    weight: usize,
+    label: String,
+    points: Vec<(i32, i32)>,
+    label_rect: (i32, i32, i32, i32),
+    stroke_width: f64,
+}
+
+#[derive(Serialize)]
+struct DiaLegendJson {
+    kind: &'static str,
+    first: bool,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct DiaJson {
+    width: i32,
+    height: i32,
+    nodes: Vec<DiaNodeJson>,
+    edges: Vec<DiaEdgeJson>,
+    legend: Vec<DiaLegendJson>,
+}
+
+fn dia_json(placed: &PlacedDiagram) -> String {
+    let dia = DiaJson {
+        width: placed.width,
+        height: placed.height,
+        nodes: placed
+            .nodes
+            .iter()
+            .map(|n| DiaNodeJson {
+                // Ids carry the same escape `datos` carries (a module
+                // id can be a hostile file name when nothing is
+                // declared): the JS matches DIA ids against model ids.
+                id: escapar_para_html(&n.id),
+                display_name: figure::escape(&n.display_name),
+                sublabel: figure::escape(&n.sublabel),
+                x: n.x,
+                y: n.y,
+                w: n.w,
+                h: n.h,
+            })
+            .collect(),
+        edges: placed
+            .edges
+            .iter()
+            .map(|e| DiaEdgeJson {
+                from: escapar_para_html(&e.from),
+                to: escapar_para_html(&e.to),
+                kind: match e.kind {
+                    crate::diagram::EdgeKind::Uses => "uses",
+                    crate::diagram::EdgeKind::Implements => "implements",
+                },
+                backward: e.backward,
+                weight: e.weight,
+                label: figure::escape(&e.label),
+                points: e.points.clone(),
+                label_rect: e.label_rect,
+                stroke_width: e.stroke_width,
+            })
+            .collect(),
+        legend: placed
+            .legend
+            .iter()
+            .map(|l| DiaLegendJson {
+                kind: match l.kind {
+                    LegendKind::Uses => "uses",
+                    LegendKind::Implements => "implements",
+                    LegendKind::Backward => "backward",
+                    LegendKind::Note => "note",
+                },
+                first: l.first,
+                text: figure::escape(&l.text),
+            })
+            .collect(),
+    };
+    serde_json::to_string(&dia)
+        .expect("placed diagram serializes")
+        .replace("</", "<\\/")
+}
+
 pub fn page(model: &AtlasModel) -> String {
     let datos = serde_json::to_string(model).expect("atlas model serializes");
     page_datos(&model.project, &datos)
@@ -403,6 +636,18 @@ pub fn page(model: &AtlasModel) -> String {
 /// decisions and workshop models are not `AtlasModel`s — Python's
 /// `canvas.page` takes the model dict as-is).
 pub fn page_datos(project: &str, datos_json: &str) -> String {
+    page_datos_dia(project, datos_json, None)
+}
+
+/// The atlas page with a placed DIA-02 diagram for the module level
+/// (T-DIA-03): `datos` still deserializes to the input model exactly
+/// (golden `atlas.json` does not move); the placed geometry rides as
+/// a literal in the logic script and is `null` on every other page.
+pub fn page_datos_dia(
+    project: &str,
+    datos_json: &str,
+    colocado: Option<&PlacedDiagram>,
+) -> String {
     // El mismo escape que en `page`: quien llama trae el JSON ya armado
     // (decisions, workshop) y el destino es el mismo `innerHTML`.
     let datos = match serde_json::from_str::<serde_json::Value>(datos_json) {
@@ -425,5 +670,9 @@ pub fn page_datos(project: &str, datos_json: &str) -> String {
         .replace("__TONOS__", &py_list(&TONES))
         .replace("__WARN__", &warn("warn"))
         .replace("__WARN_INK__", &warn("warn_ink"))
+        .replace(
+            "__DIA__",
+            &colocado.map(dia_json).unwrap_or_else(|| "null".to_owned()),
+        )
         .replace("__DATOS__", &datos)
 }

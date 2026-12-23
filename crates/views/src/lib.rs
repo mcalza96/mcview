@@ -49,7 +49,8 @@ pub mod walkthrough;
 pub mod workshop;
 
 pub use atlas::{
-    build as atlas_build, depths, from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
+    build as atlas_build, build_excluding_tests as atlas_build_excluding_tests, depths,
+    from_surface, layers, sort_rows, AtlasEdge, AtlasLevels,
     AtlasModel, AtlasNode, LevelData, Seam, SurfaceResult, ARCHIVO, DESPACHO, MODULO, PESO_MINIMO,
     SIMBOLO, SUELTO,
 };

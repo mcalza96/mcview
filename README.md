@@ -97,7 +97,7 @@ args = ["--mcp"]
 | Explain it to someone who will not read the code | `mcview --blueprint` |
 
 Every command also answers over MCP where a JSON result fits — MCP (15 tools), started
-as `mcview --mcp`; `mcview_calls` is newer than v0.4.0. The full question-to-command table, with the latency and provenance
+as `mcview --mcp`. The full question-to-command table, with the latency and provenance
 queries, is in [docs/commands.md](docs/commands.md). How to read each output, and what
 each number does not claim, is in [docs/reading-output.md](docs/reading-output.md).
 

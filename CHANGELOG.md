@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 One command, `mcview setup`, now gets a machine and a repository ready.
 `--diagram` draws the modules, and what changed between two commits. Go
 projects get their product roots, and far fewer false dead candidates.

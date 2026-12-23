@@ -483,6 +483,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         pattern_receivers: Vec::new(),
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
+        type_aliases: Vec::new(),
     }
 }
 

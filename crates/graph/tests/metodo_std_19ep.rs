@@ -40,6 +40,35 @@ fn construir(nombre: &str, a_src: &str, b_src: &str) -> Graph {
     g
 }
 
+/// Un solo crate (`aa`) con varios archivos en disco: el alias de tipo
+/// puede vivir en `tipos.rs` y usarse desde `uso.rs`, como en el ticket.
+fn construir_un_crate(nombre: &str, ficheros: &[(&str, &str)]) -> Graph {
+    let root = std::env::temp_dir().join(format!("mcview-19ep-{nombre}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let crate_dir = root.join("crates").join("aa");
+    std::fs::create_dir_all(crate_dir.join("src")).expect("fixture src/");
+    std::fs::write(
+        crate_dir.join("Cargo.toml"),
+        "[package]\nname = \"aa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .expect("Cargo.toml fixture");
+    let mut map: BTreeMap<String, FileFacts> = BTreeMap::new();
+    for (rel, src) in ficheros {
+        let ruta = root.join(rel);
+        if let Some(padre) = ruta.parent() {
+            std::fs::create_dir_all(padre).expect("fixture carpeta/");
+        }
+        std::fs::write(&ruta, src).expect("fixture archivo");
+        map.insert(rel.to_string(), hechos_rust(rel, src));
+    }
+    let mut cfg = config(Vec::new());
+    cfg.language = "rust".to_owned();
+    cfg.root = root.clone();
+    let g = build(&map, &cfg);
+    let _ = std::fs::remove_dir_all(&root);
+    g
+}
+
 fn id_de(g: &Graph, archivo: &str, nombre: &str) -> String {
     let encontrados: Vec<&String> = g
         .symbols
@@ -152,6 +181,113 @@ pub fn desde_propia(p: &Propia) -> bool { p.as_bytes().len() == 1 && p.contains(
             fuertes(&g, &origen)
         );
     }
+}
+
+const USO_SACO: &str = "use crate::tipos::Saco;\n\
+pub fn alias_param(b: &Saco) { b.vaciar(); }\n";
+
+const OTRO_VACIAR: &str = "pub struct Otra;\n\
+impl Otra {\n\
+    pub fn vaciar(&self) {}\n\
+}\n";
+
+/// Devolución 1, punto 1: el receptor tipado con un alias propio de un
+/// tipo propio conserva la arista firme a ese tipo (y no al homónimo).
+#[test]
+fn alias_a_tipo_propio_conserva_la_arista_firme() {
+    let tipos = "pub struct Bolsa;\n\
+impl Bolsa {\n\
+    pub fn vaciar(&self) {}\n\
+}\n\
+pub type Saco = Bolsa;\n";
+    let g = construir_un_crate(
+        "alias-propio",
+        &[
+            ("crates/aa/src/lib.rs", "pub mod tipos;\npub mod otro;\npub mod uso;\n"),
+            ("crates/aa/src/tipos.rs", tipos),
+            ("crates/aa/src/otro.rs", OTRO_VACIAR),
+            ("crates/aa/src/uso.rs", USO_SACO),
+        ],
+    );
+    let origen = id_de(&g, "crates/aa/src/uso.rs", "alias_param");
+    let destino = id_de(&g, "crates/aa/src/tipos.rs", "vaciar");
+    let homonimo = id_de(&g, "crates/aa/src/otro.rs", "vaciar");
+    assert!(
+        fuertes(&g, &origen).contains(&destino),
+        "arista firme al alias resuelto Bolsa::vaciar: {:?}",
+        fuertes(&g, &origen)
+    );
+    assert!(
+        !todas(&g, &origen).contains(&homonimo),
+        "sin arista al homónimo Otra::vaciar: {:?}",
+        todas(&g, &origen)
+    );
+}
+
+/// Devolución 1, punto 1: un alias a un tipo que no es del proyecto
+/// (`type Texto = String;`) sigue sin arista al homónimo propio.
+#[test]
+fn alias_a_tipo_no_propio_no_enlaza_al_homonimo() {
+    let tipos = "pub struct Bolsa;\n\
+impl Bolsa {\n\
+    pub fn as_bytes(&self) -> &[u8] { b\"\" }\n\
+}\n\
+pub type Texto = String;\n";
+    let uso = "use crate::tipos::Texto;\n\
+pub fn alias_texto(t: &Texto) -> usize { t.as_bytes().len() }\n";
+    let g = construir_un_crate(
+        "alias-no-propio",
+        &[
+            ("crates/aa/src/lib.rs", "pub mod tipos;\npub mod uso;\n"),
+            ("crates/aa/src/tipos.rs", tipos),
+            ("crates/aa/src/uso.rs", uso),
+        ],
+    );
+    let origen = id_de(&g, "crates/aa/src/uso.rs", "alias_texto");
+    let destino = id_de(&g, "crates/aa/src/tipos.rs", "as_bytes");
+    assert!(
+        !todas(&g, &origen).contains(&destino),
+        "sin arista de alias a String al homónimo: {:?}",
+        todas(&g, &origen)
+    );
+    assert!(
+        !fuertes(&g, &origen).contains(&destino),
+        "sin arista firme: {:?}",
+        fuertes(&g, &origen)
+    );
+}
+
+/// Devolución 1, punto 1: el lado derecho del alias puede ser genérico
+/// (`type Saco = Bolsa<i32>;`); la cabecera es el tipo dueño del método.
+#[test]
+fn alias_generico_a_tipo_propio_conserva_la_arista_firme() {
+    let tipos = "pub struct Bolsa<T>(pub T);\n\
+impl<T> Bolsa<T> {\n\
+    pub fn vaciar(&self) {}\n\
+}\n\
+pub type Saco = Bolsa<i32>;\n";
+    let g = construir_un_crate(
+        "alias-generico",
+        &[
+            ("crates/aa/src/lib.rs", "pub mod tipos;\npub mod otro;\npub mod uso;\n"),
+            ("crates/aa/src/tipos.rs", tipos),
+            ("crates/aa/src/otro.rs", OTRO_VACIAR),
+            ("crates/aa/src/uso.rs", USO_SACO),
+        ],
+    );
+    let origen = id_de(&g, "crates/aa/src/uso.rs", "alias_param");
+    let destino = id_de(&g, "crates/aa/src/tipos.rs", "vaciar");
+    let homonimo = id_de(&g, "crates/aa/src/otro.rs", "vaciar");
+    assert!(
+        fuertes(&g, &origen).contains(&destino),
+        "arista firme a Bolsa<i32>::vaciar vía el alias: {:?}",
+        fuertes(&g, &origen)
+    );
+    assert!(
+        !todas(&g, &origen).contains(&homonimo),
+        "sin arista al homónimo Otra::vaciar: {:?}",
+        todas(&g, &origen)
+    );
 }
 
 /// Punto 2 del ticket, lado grafo: un receptor cuyo tipo no consta en

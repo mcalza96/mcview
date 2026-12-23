@@ -96,7 +96,7 @@ mcview findings that external maintainers reviewed in public:
   the hardened git environment was copied in four places and the copies had drifted. The PR
   unifying them was approved with green CI.
 - [JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685): an `isRecord`
-  helper copied across many files, with two different behaviours. A maintainer confirmed the
+  helper copied across many files, with two different behaviours. A contributor confirmed the
   difference, noting it is an in-memory edge case (not reachable over the network), and agreed
   on a scoped fix with regression tests.
 

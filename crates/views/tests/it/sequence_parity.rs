@@ -1,7 +1,7 @@
 //! Parity tests for sequence/reach against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test sequence_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it sequence_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Float literals are re-parsed with the std parser (serde_json differs
@@ -10,8 +10,7 @@
 //! NOT the document order — patching is per-key over the whole document,
 //! which matches sorted-keys dumps target by target.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::Golden;
 use mcview_views::{
     collapse, collect_ids, count_leaves, mermaid, mermaid_id, reach_all, report, report_reach,

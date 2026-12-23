@@ -5,8 +5,6 @@
 //! to 141; (c) no visible Spanish and no absolute path on any of
 //! the three pages; (d) the `--mermaid` text keeps its exact bytes.
 
-mod common;
-
 use mcview_views::flow::{mermaid_sequence, route_diagram};
 use mcview_views::page::{render, render_bridges, render_sequence, BriefFlow};
 use mcview_views::{

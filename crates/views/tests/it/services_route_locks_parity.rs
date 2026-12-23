@@ -1,11 +1,10 @@
 //! Parity tests for services, route and locks against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test services_route_locks_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it services_route_locks_parity`; todo cambio se
 //! revisa en el diff del PR.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::Golden;
 use mcview_views::{
     Graph, ProjectConfig, RouteOutcome, RouteSeam, locks_verify, pagerank, propose, read_rows, resolve_target,

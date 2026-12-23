@@ -1,7 +1,7 @@
 //! Parity tests for `orient` and `consumption` against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test orient_consumption_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it orient_consumption_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Measured on this repository: `mcview.toml` declares no `[consumption]`
@@ -20,8 +20,7 @@
 //! 2dp) differ from the golden by whole rounding steps when wrong —
 //! orders of magnitude above this tolerance.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::{bless, Golden};
 use mcview_views::{
     no_consumer, orient, pagerank, resolve, resolve_with_seams, Duplicates, Graph, NoConsumerFinding,

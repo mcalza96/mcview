@@ -3,8 +3,7 @@
 //! un grupo con más lugares que el tope 4+4 de `orient` conserva todos,
 //! y el filtro por archivo deja solo los grupos/pares que tocan el target.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 use mcview_views::duplicates::{
     for_files, DuplicatesReport, DupSymbol, Type12Group, Type3Pair,

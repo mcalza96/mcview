@@ -1,7 +1,7 @@
 //! Parity tests for `duplicates` and `diff` against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test diff_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it diff_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Ordering caveat (measured, not assumed): `analyze`

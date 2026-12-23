@@ -1072,8 +1072,8 @@ mod tests {
         // Punto 4: extract recorre los fixtures de todos los crates sin
         // depender de ellos; un cambio bajo tests/ no puede quedar fuera.
         let repo = repo();
-        let base = commit(repo.path(), &[("crates/views/tests/parity.rs", "a\n")]);
-        let head = commit(repo.path(), &[("crates/views/tests/parity.rs", "b\n")]);
+        let base = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "a\n")]);
+        let head = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "b\n")]);
         assert_eq!(
             alcance(repo.path(), &pedido(&["mcview-views"]), false, Some(&base), Some(&head)).0,
             Alcance::Workspace
@@ -1165,8 +1165,8 @@ mod tests {
         // completo en el merge, pero en la entrega corren los paquetes
         // pedidos y se dice en una línea que la selección es parcial.
         let repo = repo();
-        let base = commit(repo.path(), &[("crates/views/tests/parity.rs", "a\n")]);
-        let head = commit(repo.path(), &[("crates/views/tests/parity.rs", "b\n")]);
+        let base = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "a\n")]);
+        let head = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "b\n")]);
         let (a, motivo) = alcance_entrega(repo.path(), &pedido(&["mcview-views"]), Some(&base), Some(&head));
         assert_eq!(a, sel(&["mcview-views"]));
         assert!(

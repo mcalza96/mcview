@@ -2,7 +2,7 @@
 //! similarities, combine/prune/purity/NMI, and the MCL communities.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test numeric_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it numeric_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Float parsing caveat (same as `heatmap_parity.rs`): serde_json's
@@ -12,8 +12,7 @@
 //! std parser. Values that originated as Python float32 are compared
 //! after a cast through `f32`, which recovers the exact widened value.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 use mcview_views::communities::{
     adjacency, cluster, contrast, describe, islands, matrix, mcl_on, merges, modularity, nodes_of,

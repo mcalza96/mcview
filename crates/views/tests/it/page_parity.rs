@@ -1,7 +1,7 @@
 //! Parity tests for `page` against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test page_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it page_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Las páginas del golden están guardadas con el bloque del motor reemplazado por
@@ -26,8 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

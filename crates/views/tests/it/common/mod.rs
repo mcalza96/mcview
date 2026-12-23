@@ -1,6 +1,6 @@
 //! Helpers compartidos por los tests de `views` (T-RUST-19CM): una
-//! sola definición por helper; cada test lo trae con
-//! `mod common; use common::*;`.
+//! sola definición por helper; cada módulo de `it/` lo trae con
+//! `use crate::common::*;` (T-RUST-19ET: un solo programa, una sola copia).
 #![allow(dead_code)]
 
 use mcview_views::duplicates::DupSymbol;

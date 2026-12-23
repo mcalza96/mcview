@@ -1,15 +1,14 @@
 //! Parity tests for the atlas against the versioned goldens.
 //!
 //! Provenance: instantáneas de mcview; se regeneran con
-//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test atlas_parity`; todo cambio se
+//! `MCVIEW_BLESS=1 cargo test -p mcview-views --test it atlas_parity`; todo cambio se
 //! revisa en el diff del PR.
 //!
 //! Float caveat, as in `heatmap_parity`: `serde_json`'s decimal parse
 //! can differ by 1 ulp from Python's, so `pct` literals are re-parsed
 //! with the std parser in document order and patched into the structs.
 
-mod common;
-use common::*;
+use crate::common::*;
 use mcview_golden::Golden;
 use mcview_views::{
     atlas_build, depths, from_surface, layers, pagerank, AtlasEdge, AtlasModel, AtlasNode, Graph,

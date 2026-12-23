@@ -5,7 +5,6 @@
 //! the page's tooltip reads off `symbols` minus the counted statuses);
 //! (c) no visible Spanish text on the page. (d) is `pagina_dom.rs`.
 
-mod common;
 
 use mcview_views::atlas::{build, build_excluding_tests};
 use mcview_views::canvas::{page_datos, page_datos_dia};

@@ -820,7 +820,7 @@ Two relations that are not the same:
 
 Routes are the hard case: a route is assembled across three files (`APIRouter(prefix=…)`, the
 `include_router` that mounts it, and the decorator's literal). mcview follows that chain
-through the imports and reconstructed 158 of 158 on the reference project.
+through the imports and reconstructed 176 of 176 on the reference project.
 
 ---
 

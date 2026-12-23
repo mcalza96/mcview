@@ -463,6 +463,8 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         waits: Vec::new(),
         suspense: Vec::new(),
         directive: String::new(),
+        decl_fields: Vec::new(),
+        pattern_receivers: Vec::new(),
     }
 }
 

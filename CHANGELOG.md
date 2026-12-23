@@ -91,6 +91,13 @@ two entries under Changed.
   separate count that could announce more.
 - A running MCP server notices edited, new and deleted files in every
   supported language.
+- Rust: a variable taken from a struct or enum pattern (`match`, `if let`,
+  `while let`, `let … else`) has the type its field declares, so
+  `attribution.name()` counts as a use of `Attribution::name` and `--diff`
+  reports it when the last one goes away.
+- Rust: a closure parameter without a type (`|x| x.name()`) no longer takes
+  the type of an outer `x`, and a `let` inside the value of
+  `let (a, b) = { … }` shadows the outer variable too.
 - `mcview_locks`, `mcview_orient` and `mcview_status` give the same answers as
   the terminal, and `mcview_route` and `project▸door` work in a workspace.
 - `mcview hook` no longer says that a file the session created, with the Write
